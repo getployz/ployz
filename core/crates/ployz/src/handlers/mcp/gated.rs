@@ -20,7 +20,7 @@ pub(super) enum Raced<T> {
 /// its own refusal.
 pub(super) async fn raced<T>(
     context: &RequestContext<RoleServer>,
-    until: Instant,
+    until: Option<Instant>,
     run: impl Future<Output = T>,
 ) -> Result<Raced<T>, McpError> {
     tokio::select! {
@@ -29,7 +29,15 @@ pub(super) async fn raced<T>(
         () = context.ct.cancelled() => {
             Err(McpError::internal_error("the call was cancelled", None))
         }
-        () = tokio::time::sleep_until(until) => Ok(Raced::Overdue),
+        () = past(until) => Ok(Raced::Overdue),
+    }
+}
+
+/// Resolves once `until` passes; never without one.
+pub(super) async fn past(until: Option<Instant>) {
+    match until {
+        Some(until) => tokio::time::sleep_until(until).await,
+        None => std::future::pending().await,
     }
 }
 

@@ -179,7 +179,7 @@ pub(super) fn say_waiting(shown: &mut Map<String, Value>, deployment: &Deploymen
     }
 }
 
-fn show(view: &DeploymentView) -> Value {
+pub(crate) fn show(view: &DeploymentView) -> Value {
     let mut shown = summary(&view.deployment);
     if let Value::Object(object) = &mut shown {
         object.insert("at".into(), json!(view.environment.to_string()));

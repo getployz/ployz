@@ -2505,3 +2505,238 @@ fn only_a_call_that_reached_for_cloud_may_have_landed() {
         assert!(may_have_landed(&error), "HTTP {status}");
     }
 }
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+mod tasks {
+    use ployz_core::{DeployOutcome, DeployPreview, ExecutionError, ServiceName};
+    use ployz_store::{
+        CreateService, DeploymentId, DeploymentStatus, EnvironmentRef, RunEvidence, RunnerId,
+        ServiceLineageId,
+    };
+
+    use super::*;
+
+    const CAPABLE: &str = "io.modelcontextprotocol/tasks";
+
+    /// A request as a 2026-07-28 client that takes tasks sends it.
+    fn tasked(id: u64, method: &str, mut params: Value) -> Value {
+        params["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {
+                "elicitation": { "url": {} },
+                "extensions": { CAPABLE: {} },
+            },
+        });
+        request(id, method, params)
+    }
+
+    fn deploy(id: u64, input: &Value) -> Value {
+        tasked(
+            id,
+            "tools/call",
+            json!({ "name": "deploy", "arguments": input }),
+        )
+    }
+
+    async fn task(client: &mut Client, id: u64, method: &str, task: &Value) -> Value {
+        client
+            .send(&tasked(id, method, json!({ "taskId": task })))
+            .await;
+        at_once(client.reply()).await
+    }
+
+    /// The local Store with one Service to deploy, and a server on it.
+    fn shop_with_web() -> (Arc<ConfigStore>, Server) {
+        let store = shop();
+        store
+            .write(
+                &who(),
+                &CreateService {
+                    id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000003").unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse("web").unwrap(),
+                    image: Some("nginx".into()),
+                    template: None,
+                },
+            )
+            .unwrap();
+        let store = Arc::new(store);
+        let place = transcript("deploy", StoreAt::Local).place;
+        let server = Server {
+            local: Some(Local {
+                store: Arc::clone(&store),
+                who: who(),
+            }),
+            ..on_local(place)
+        };
+        (store, server)
+    }
+
+    fn deploy_input() -> Value {
+        json!({ "message": "Ship web", "request_key": "t4Sk9sNb6YeD" })
+    }
+
+    fn deployment_of(task: &Value) -> DeploymentId {
+        let id = task.as_str().unwrap().strip_prefix("deployment:").unwrap();
+        DeploymentId::parse(id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_task_client_s_deploy_moves_from_working_to_completed_with_each_step() {
+        let (store, server) = shop_with_web();
+        let mut client = Client::connect(server);
+        client.send(&deploy(2, &deploy_input())).await;
+        let created = at_once(client.reply()).await;
+        assert_eq!(created["result"]["resultType"], "task", "{created}");
+        let id = &created["result"]["taskId"];
+        let deployment = deployment_of(id);
+
+        let queued = task(&mut client, 3, "tasks/get", id).await;
+        assert_eq!(queued["result"]["status"], "working", "{queued}");
+        assert_eq!(queued["result"]["statusMessage"], "Queued", "{queued}");
+
+        let runner = RunnerId::parse("runner").unwrap();
+        let claimed = store.claim(&deployment, &runner).unwrap();
+        let operation = json!({ "type": "remove_container", "machine_id": "a".repeat(32),
+                                "container_id": "0".repeat(64) });
+        let preview: DeployPreview = serde_json::from_value(json!({
+            "namespace": claimed.intent.namespace,
+            "operations": [{ "index": 0, "machine_id": "a".repeat(32), "service_name": "web",
+                             "operation": operation, "status": { "type": "pending" } }],
+            "warnings": [], "would_remove": [], "preserved_volumes": [],
+        }))
+        .unwrap();
+        store
+            .record(&deployment, &runner, RunEvidence::Prepared(preview))
+            .unwrap();
+        let deploying = task(&mut client, 4, "tasks/get", id).await;
+        assert_eq!(deploying["result"]["status"], "working", "{deploying}");
+        let step = deploying["result"]["statusMessage"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(step.starts_with("Deploying"), "{deploying}");
+
+        let outcome: DeployOutcome<ExecutionError> =
+            serde_json::from_value(json!({ "type": "success", "completed": [operation] })).unwrap();
+        store
+            .record(
+                &deployment,
+                &runner,
+                RunEvidence::Executed {
+                    progress: Vec::new(),
+                    outcome: Box::new(outcome),
+                    removed: Vec::new(),
+                },
+            )
+            .unwrap();
+        let done = task(&mut client, 5, "tasks/get", id).await;
+        assert_eq!(done["result"]["status"], "completed", "{done}");
+        let shown = &done["result"]["result"]["structuredContent"];
+        assert_eq!(shown["status"], "applied", "{done}");
+        assert_eq!(shown["in_flight"], false, "{done}");
+    }
+
+    #[tokio::test]
+    async fn tasks_cancel_cancels_the_deployment() {
+        let (store, server) = shop_with_web();
+        let mut client = Client::connect(server);
+        client.send(&deploy(2, &deploy_input())).await;
+        let created = at_once(client.reply()).await;
+        let id = &created["result"]["taskId"];
+        let cancelled = task(&mut client, 3, "tasks/cancel", id).await;
+        assert!(cancelled.get("error").is_none(), "{cancelled}");
+        let read = store
+            .read(
+                &who(),
+                &ployz_store::DeploymentQuery {
+                    id: deployment_of(id),
+                },
+            )
+            .unwrap();
+        assert_eq!(read.deployment.status, DeploymentStatus::Cancelled);
+        let after = task(&mut client, 4, "tasks/get", id).await;
+        assert_eq!(after["result"]["status"], "cancelled", "{after}");
+    }
+
+    #[tokio::test]
+    async fn a_client_without_tasks_gets_today_s_answer() {
+        let (_, legacy) = shop_with_web();
+        let mut client = Client::initialized(legacy, json!({})).await;
+        let today = at_once(client.call(2, "deploy", deploy_input())).await;
+        let (_, modern) = shop_with_web();
+        let mut client = Client::connect(modern);
+        client
+            .send(&request(
+                2,
+                "tools/call",
+                json!({
+                    "name": "deploy",
+                    "arguments": deploy_input(),
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": { "elicitation": { "url": {} } },
+                    },
+                }),
+            ))
+            .await;
+        let untasked = at_once(client.reply()).await;
+        assert_eq!(today["result"]["isError"], false, "{today}");
+        assert_eq!(
+            today["result"]["structuredContent"]["status"], "queued",
+            "{today}"
+        );
+        for field in ["isError", "structuredContent", "content"] {
+            assert_eq!(
+                untasked["result"][field], today["result"][field],
+                "{untasked}"
+            );
+        }
+        assert!(untasked["result"].get("taskId").is_none(), "{untasked}");
+    }
+
+    #[tokio::test]
+    async fn a_held_deploy_s_task_asks_to_open_the_page_and_accept_runs_nothing() {
+        let Held {
+            fake,
+            server,
+            deploy: transcript,
+            _home,
+        } = held(1, &["presented", "presented", "presented"]);
+        let mut client = Client::connect(server);
+        client.send(&deploy(2, &transcript.input)).await;
+        let created = at_once(client.reply()).await;
+        assert_eq!(created["result"]["resultType"], "task", "{created}");
+        let id = &created["result"]["taskId"];
+        assert_eq!(
+            *id,
+            json!(format!("proposal:{PROPOSAL}:deploy")),
+            "{created}"
+        );
+
+        let asked = task(&mut client, 3, "tasks/get", id).await;
+        assert_eq!(asked["result"]["status"], "input_required", "{asked}");
+        let page = &asked["result"]["inputRequests"]["approve"]["params"];
+        assert_eq!(page["mode"], "url", "{asked}");
+        assert_eq!(page["url"], PAGE, "{asked}");
+
+        client
+            .send(&tasked(
+                4,
+                "tasks/update",
+                json!({ "taskId": id, "inputResponses": { "approve": { "action": "accept" } } }),
+            ))
+            .await;
+        let acked = at_once(client.reply()).await;
+        assert!(acked.get("error").is_none(), "{acked}");
+
+        let waiting = task(&mut client, 5, "tasks/get", id).await;
+        assert_eq!(waiting["result"]["status"], "working", "{waiting}");
+        assert!(
+            waiting["result"].get("inputRequests").is_none(),
+            "{waiting}"
+        );
+        let seen = fake.requests();
+        wrote_once(&seen);
+        assert_eq!(standing_reads(&seen), 3, "{seen:?}");
+    }
+}

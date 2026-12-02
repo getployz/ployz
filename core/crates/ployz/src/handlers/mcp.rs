@@ -16,12 +16,13 @@ use ployz_core::{RpcError, RpcErrorCode};
 use ployz_store::{Actor, ConfigStore, OrganizationId};
 use reqwest::Method;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, CancelledNotification,
-    CancelledNotificationParam, ContentBlock, ElicitRequest, ElicitRequestParams, ElicitResult,
-    ElicitationAction, Icon, Implementation, InitializeRequestParams, InitializeResult,
-    InputRequest, InputRequiredResult, InputResponses, JsonObject, ListToolsResult,
-    PaginatedRequestParams, ProtocolVersion, RequestId, RequestStateCodec, SealOptions,
-    ServerCapabilities, ServerConfig, ServerRequest, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
+    CancelledNotification, CancelledNotificationParam, ContentBlock, ElicitRequest,
+    ElicitRequestParams, ElicitResult, ElicitationAction, GetTaskParams, GetTaskResult, Icon,
+    Implementation, InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult,
+    InputResponses, JsonObject, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    RequestId, RequestStateCodec, SealOptions, ServerCapabilities, ServerConfig, ServerRequest,
+    Tool, ToolAnnotations, UpdateTaskParams,
 };
 use rmcp::service::{
     ElicitationMode, PeerRequestOptions, RequestContext, RxJsonRpcMessage, TxJsonRpcMessage,
@@ -48,8 +49,9 @@ use crate::failure::Failure;
 use crate::published::{self, Published, PublishedCommand, Setup};
 
 mod gated;
+mod tasks;
 
-use gated::{Raced, raced, writes_unknown};
+use gated::{Raced, past, raced, writes_unknown};
 
 pub(super) fn command(command: Command) -> Command {
     command.about("Serve the agent tools to a coding agent as MCP tools over stdio")
@@ -377,6 +379,7 @@ struct Server {
     /// Reports each call to Cloud; off until `serve` turns it on.
     report: agent_call::mcp::Reporter,
     seal: RequestStateCodec,
+    tasks: tasks::Tasks,
 }
 
 #[derive(Default)]
@@ -446,6 +449,7 @@ impl Server {
             rereading: tokio::sync::Mutex::new(()),
             report: agent_call::mcp::Reporter::off(),
             seal: RequestStateCodec::new_unchecked(sealing_key()),
+            tasks: tasks::Tasks::default(),
         }
     }
 
@@ -554,6 +558,12 @@ impl Server {
         store::sweep(store, who)
             .map(|()| Backend::Local(store, who))
             .map_err(|error| Error::from(StoreCallError::Refused(error)).to_string())
+    }
+
+    async fn task_backend(&self) -> Result<Backend<'_>, McpError> {
+        self.backend()
+            .await
+            .map_err(|text| McpError::internal_error(text, None))
     }
 
     /// The agent login, read afresh for each call.
@@ -676,6 +686,7 @@ impl ServerHandler for Server {
             ServerCapabilities::builder()
                 .enable_tools()
                 .enable_tool_list_changed()
+                .enable_tasks()
                 .build(),
         )
         .with_server_info(identity())
@@ -709,6 +720,35 @@ impl ServerHandler for Server {
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
         self.tools().into_iter().find(|tool| tool.name == name)
+    }
+
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, McpError> {
+        let backend = self.task_backend().await?;
+        self.tasks.get(&backend, &request.task_id).await
+    }
+
+    async fn update_task(
+        &self,
+        request: UpdateTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        let backend = self.task_backend().await?;
+        (self.tasks)
+            .update(&backend, &request.task_id, &request.input_responses)
+            .await
+    }
+
+    async fn cancel_task(
+        &self,
+        request: CancelTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        let backend = self.task_backend().await?;
+        self.tasks.cancel(&backend, &request.task_id).await
     }
 
     /// Every call says why it was made, and is reported once it ends.
@@ -788,21 +828,25 @@ impl Server {
         };
         let key = (self.keys)(&self.session, &context.id, tool);
         let (step, state) = tools::start(tool, input.clone(), &place, &key, &self.commands());
-        let until = Instant::now() + self.deadline;
+        // A task's client follows the outcome in the task, so its call has no deadline.
+        let until = (!tasks::declared(context)).then(|| Instant::now() + self.deadline);
         let call = Call {
             tool,
             backend: &backend,
             until,
         };
         let settled = self.settle(&call, step, state);
-        let result = match raced(context, until, settled).await? {
-            Raced::Ran(result) => result,
+        let (result, wrote) = match raced(context, until, settled).await? {
+            Raced::Ran(settled) => settled,
             Raced::Overdue => return Ok(refused(overdue(tool, self.deadline)).into()),
         };
         if let ToolResult::Refused(refusal) = &result
             && refusal.code.as_str() == published::UNKNOWN_COMMAND
         {
             self.forget(tool, context).await;
+        }
+        if let Some(task) = tasks::begun(context, tool, wrote.as_ref(), &result) {
+            return Ok(task.into());
         }
         let (ToolResult::Held(held), Backend::Cloud(cloud)) = (&result, &backend) else {
             return Ok(rendered(result).into());
@@ -827,9 +871,11 @@ impl Server {
                     url: page.into(),
                     elicitation_id: proposal_id.clone(),
                 });
-                let options = PeerRequestOptions::with_timeout(
-                    until.saturating_duration_since(Instant::now()),
-                );
+                let options = until.map_or_else(PeerRequestOptions::no_options, |until| {
+                    PeerRequestOptions::with_timeout(
+                        until.saturating_duration_since(Instant::now()),
+                    )
+                });
                 let sent = context
                     .peer
                     .send_cancellable_request(ServerRequest::ElicitRequest(page), options)
@@ -1008,14 +1054,21 @@ async fn standing(credential: &Credential, proposal_id: &str) -> Option<Standing
 struct Call<'a> {
     tool: &'a str,
     backend: &'a Backend<'a>,
-    until: Instant,
+    until: Option<Instant>,
 }
 
 impl Server {
-    async fn settle(&self, call: &Call<'_>, mut step: Step, mut state: State) -> ToolResult {
+    /// The call's answer, and the write it sent.
+    async fn settle(
+        &self,
+        call: &Call<'_>,
+        mut step: Step,
+        mut state: State,
+    ) -> (ToolResult, Option<Write>) {
+        let mut wrote = None;
         loop {
             let answers = match step {
-                Step::Done { result } => return result,
+                Step::Done { result } => return (result, wrote),
                 Step::Read { asks } => call.backend.asks(&asks).await,
                 Step::Wait { ms, then } => {
                     tokio::time::sleep(Duration::from_millis(ms.into())).await;
@@ -1027,13 +1080,14 @@ impl Server {
                     let written = tokio::select! {
                         biased;
                         written = call.backend.write(&write) => written,
-                        () = tokio::time::sleep_until(call.until) => {
+                        () = past(call.until) => {
                             Err(cut_off(call.tool, self.deadline))
                         }
                     };
                     if written.is_ok() {
                         self.move_links_after_project_rename(call, &write).await;
                     }
+                    wrote = Some(*write);
                     (step, state) = tools::resume(state, vec![written]);
                     continue;
                 }
