@@ -27,6 +27,8 @@ use crate::network::{
     docker_firewall::Ipv6Off, peers_for,
 };
 
+const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 210, 7, 1);
+
 fn installed_peer(seed: u8) -> Peer {
     let mut peer = Peer::new(Key::new([seed; 32]));
     peer.allowed_ips = vec![IpAddrMask::new(IpAddr::from([10, 210, seed, 0]), 24)];
@@ -60,14 +62,21 @@ fn reconcile_keeping(
     let PeerChanges {
         updates,
         removals,
-        routes,
         settled,
-    } = peer_changes(installed, planned, set, keeps_unlisted).unwrap();
+    } = peer_changes(installed, planned, set, keeps_unlisted);
     let updates = updates.into_iter().cloned().collect::<Vec<_>>();
     let removals = removals.into_iter().cloned().collect::<Vec<_>>();
     for peer in updates {
         installed.insert(peer.public_key.clone(), peer);
     }
+    let routes = desired_routes(
+        installed.values(),
+        &removals.iter().collect::<Vec<_>>(),
+        &mut BTreeMap::new(),
+        GATEWAY,
+    )
+    .into_keys()
+    .collect();
     for key in removals {
         installed.remove(&key);
     }
@@ -267,7 +276,8 @@ fn first_snapshot_preserves_kernel_endpoint_and_updates_allowed_ips() {
                 PeerSet::Bootstrap,
             );
             let planned =
-                snapshot_peers(&observer.id, &snapshot, &bootstrap, joining, true).unwrap();
+                snapshot_peers(&observer.id, &snapshot, |_| true, &bootstrap, joining, true)
+                    .unwrap();
             let mut previous = Vec::new();
             seed_retained_selections(&planned, &mut previous, &installed, now);
             let mut planned = attach_peer_selections(planned, previous, &saved, now);
@@ -587,6 +597,7 @@ fn incomplete_snapshot_holds_peers_and_joining_keeps_bootstrap() {
             snapshot_peers(
                 &machine_id,
                 &snapshot,
+                |_| true,
                 std::slice::from_ref(&bootstrap),
                 joining,
                 true
@@ -599,6 +610,7 @@ fn incomplete_snapshot_holds_peers_and_joining_keeps_bootstrap() {
         snapshot_peers(
             &machine_id,
             &snapshot,
+            |_| true,
             std::slice::from_ref(&bootstrap),
             true,
             true
@@ -606,7 +618,7 @@ fn incomplete_snapshot_holds_peers_and_joining_keeps_bootstrap() {
         Some(vec![bootstrap.clone()])
     );
     assert_eq!(
-        snapshot_peers(&machine_id, &snapshot, &[bootstrap], false, true),
+        snapshot_peers(&machine_id, &snapshot, |_| true, &[bootstrap], false, true),
         Some(Vec::new())
     );
 }
@@ -624,8 +636,15 @@ fn a_store_that_never_held_another_machine_keeps_the_installed_peers() {
     };
     let live = installed_peer(3);
     for joining in [false, true] {
-        let planned =
-            snapshot_peers(&observer.id, &own_row_only, &bootstrap, joining, false).unwrap();
+        let planned = snapshot_peers(
+            &observer.id,
+            &own_row_only,
+            |_| true,
+            &bootstrap,
+            joining,
+            false,
+        )
+        .unwrap();
         assert_eq!(planned, bootstrap);
         let mut installed = HashMap::from([(live.public_key.clone(), live.clone())]);
         reconcile(
@@ -640,7 +659,15 @@ fn a_store_that_never_held_another_machine_keeps_the_installed_peers() {
         assert!(installed.contains_key(&Key::new(remote.public_key.0)));
     }
     // Once the store has held another Machine, its snapshot is the whole Cluster again.
-    let planned = snapshot_peers(&observer.id, &own_row_only, &bootstrap, false, true).unwrap();
+    let planned = snapshot_peers(
+        &observer.id,
+        &own_row_only,
+        |_| true,
+        &bootstrap,
+        false,
+        true,
+    )
+    .unwrap();
     let mut installed = HashMap::from([(live.public_key.clone(), live)]);
     reconcile(&mut installed, &[], snapshot());
     assert!(planned.is_empty());
@@ -739,7 +766,8 @@ fn a_rebuild_from_a_fresh_store_removes_only_peers_enforcement_refuses() {
             incomplete_ids: Vec::new(),
         };
         let bootstrap = peers_for(&own.id, &record.bootstrap());
-        let planned = snapshot_peers(&own.id, &own_row_only, &bootstrap, false, false).unwrap();
+        let planned =
+            snapshot_peers(&own.id, &own_row_only, |_| true, &bootstrap, false, false).unwrap();
         let before = installed_for(&[founder.clone(), unsigned.clone()]);
         let mut installed = before.clone();
         let (routes, _) = apply_record(&mut installed, &planned, &PeerSet::Bootstrap, &record);
@@ -759,7 +787,9 @@ struct RecreatedStore {
     record: crate::machine::LocalMachineRecord,
     rows: Vec<Machine>,
     removed: BTreeSet<MachineId>,
-    settled: Option<ReplicatedObservations<Machine, MachineId>>,
+    /// What the Machine view last read, through the record as it stood then.
+    view: Option<ReplicatedObservations<Machine, MachineId>>,
+    pending: bool,
 }
 
 impl RecreatedStore {
@@ -770,14 +800,13 @@ impl RecreatedStore {
             record,
             rows: vec![own],
             removed: BTreeSet::new(),
-            settled: None,
+            view: None,
+            pending: true,
         }
     }
 
-    /// Applies the snapshot the store reads once another Machine's key has arrived, unless
-    /// it is the last one settled, as `rebuild_when_changed` does on each tick.
+    /// The view reads the store, then the mesh applies what it read.
     fn rebuild(&mut self, installed: &mut HashMap<Key, Peer>) {
-        let own = self.record.machine().unwrap();
         let snapshot = ReplicatedObservations {
             observations: self
                 .rows
@@ -787,15 +816,44 @@ impl RecreatedStore {
                 .collect(),
             incomplete_ids: Vec::new(),
         };
-        if self.settled.as_ref() == Some(&snapshot) {
-            return;
+        if self.view.as_ref() != Some(&snapshot) {
+            self.pending = true;
         }
-        let planned = snapshot_peers(&own.id, &snapshot, &[], false, true).unwrap();
-        let mut answered = snapshot
+        self.view = Some(snapshot);
+        self.apply(installed);
+    }
+
+    /// A record change wakes the mesh only when it changes what the record accepts.
+    fn set_record(&mut self, record: crate::machine::LocalMachineRecord) {
+        if !record.peers_as(&self.record) {
+            self.pending = true;
+        }
+        self.record = record;
+    }
+
+    /// Applies the view's snapshot while a rebuild is pending, as `rebuild_when_pending`
+    /// does on each wake and tick, judging each row by the record as it is now.
+    fn apply(&mut self, installed: &mut HashMap<Key, Peer>) {
+        let Some(snapshot) = self.view.as_ref().filter(|_| self.pending) else {
+            return;
+        };
+        let own = self.record.machine().unwrap();
+        let listed = snapshot
             .observations
             .iter()
+            .filter(|machine| self.record.accepts_machine(machine))
             .map(|machine| machine.id)
             .collect::<BTreeSet<_>>();
+        let planned = snapshot_peers(
+            &own.id,
+            snapshot,
+            |machine| listed.contains(&machine.id),
+            &[],
+            false,
+            true,
+        )
+        .unwrap();
+        let mut answered = listed;
         let unlisted = self
             .record
             .unlisted_trusted_machines(|key| installed.contains_key(&Key::new(key.0)), &answered);
@@ -806,8 +864,47 @@ impl RecreatedStore {
             &PeerSet::Snapshot { answered },
             &self.record,
         );
-        self.settled = settled.then_some(snapshot);
+        self.pending = !settled;
     }
+}
+
+/// `record` after a Forget of `forgotten` ran here: its row is still in the store.
+fn forgetting(
+    record: &crate::machine::LocalMachineRecord,
+    forgotten: &Machine,
+) -> crate::machine::LocalMachineRecord {
+    let serde_json::Value::Object(mut wire) = serde_json::to_value(record).unwrap() else {
+        panic!("a record serializes as an object");
+    };
+    wire.insert(
+        "removed_members".into(),
+        serde_json::to_value([crate::machine::RemovedMember {
+            id: forgotten.id,
+            public_key: Some(forgotten.public_key),
+        }])
+        .unwrap(),
+    );
+    if let Some(serde_json::Value::Array(trusted)) = wire.get_mut("trusted_machines") {
+        trusted.retain(|member| member["id"] != serde_json::json!(forgotten.id));
+    }
+    serde_json::from_value(wire.into()).unwrap()
+}
+
+/// A Forget denies the Machine here before its replicated delete lands. The record change
+/// rebuilds from the view's last snapshot, which still lists the row; the peer must go
+/// anyway, not wait for the delete.
+#[test]
+fn a_forgotten_machine_loses_its_peer_before_its_row_is_deleted() {
+    let founder = machine(1, WireGuardPublicKey([1; 32]));
+    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
+    let mut store = RecreatedStore::new(&founder, &unsigned);
+    let mut installed = installed_for(std::slice::from_ref(&founder));
+    store.rows.push(founder.clone());
+    store.rebuild(&mut installed);
+    assert_eq!(installed, installed_for(std::slice::from_ref(&founder)));
+    store.set_record(forgetting(&store.record, &founder));
+    store.apply(&mut installed);
+    assert!(installed.is_empty());
 }
 
 /// An unsigned row reaching a recreated store before the approved rows must not cut the
@@ -1704,9 +1801,8 @@ fn a_member_between_restarts_is_stopped_and_noted_only_when_docker_would_run_it_
     assert_eq!(settle(false, false, Some(Policy::ALWAYS)), Settle::Leave);
 }
 
-#[test]
-fn a_lowered_mtu_and_probe_reports_stay_with_the_peer_that_owns_the_routes() {
-    let peer = |seed: u8, subnet: &str| MeshPeer {
+fn mesh_peer(seed: u8, subnet: &str) -> MeshPeer {
+    MeshPeer {
         machine_id: MachineId::random(),
         name: ployz_core::MachineName::parse("peer").unwrap(),
         public_key: WireGuardPublicKey([seed; 32]),
@@ -1715,52 +1811,343 @@ fn a_lowered_mtu_and_probe_reports_stay_with_the_peer_that_owns_the_routes() {
             subnet.parse().unwrap(),
         ],
         selection: super::super::EndpointSelection::new(&[], None, SystemTime::now()),
-    };
-    let installed = |peers: &[&MeshPeer]| {
-        peers
-            .iter()
-            .flat_map(|peer| peer.allowed_ips)
-            .collect::<BTreeSet<_>>()
-    };
-    let device = |peers: &[&MeshPeer]| {
-        peers
-            .iter()
-            .map(|peer| wireguard_peer(peer, None))
-            .collect::<Vec<_>>()
-    };
-    let old = peer(1, "10.210.1.0/24");
-    let owners = route_owners(&installed(&[&old]), &device(&[&old]), &[&old]);
-    assert!(owns_routes(&owners, old.machine_id, &old.allowed_ips));
+    }
+}
+
+/// The device holding `peers`, each with its full allowed IPs; a later peer takes an
+/// overlapping subnet from an earlier one, as WireGuard does.
+fn device_of(peers: &[&MeshPeer]) -> Vec<Peer> {
+    let mut device: Vec<Peer> = Vec::new();
+    for peer in peers {
+        let peer = wireguard_peer(peer, None);
+        for held in &mut device {
+            held.allowed_ips.retain(|ip| !peer.allowed_ips.contains(ip));
+        }
+        device.push(peer);
+    }
+    device
+}
+
+#[test]
+fn a_lowered_mtu_and_probe_reports_stay_with_the_peer_that_owns_the_routes() {
+    let old = mesh_peer(1, "10.210.1.0/24");
+    let owners = route_owners(&device_of(&[&old]));
+    assert!(owns_routes(&owners, old.public_key, &old.allowed_ips));
 
     // The old peer left and a new one took its IPv4 subnet. WireGuard gives the subnet to the
     // new one, so its reports count; a late report from the old one, though the bootstrap
     // peers may still name it, doesn't.
-    let replacement = peer(2, "10.210.1.0/24");
-    let mut moved = device(&[&old]);
-    moved.extend(device(&[&replacement]));
-    moved
-        .first_mut()
-        .unwrap()
-        .allowed_ips
-        .retain(|ip| ip.cidr == 128);
-    let owners = route_owners(&installed(&[&replacement]), &moved, &[&replacement, &old]);
+    let replacement = mesh_peer(2, "10.210.1.0/24");
+    let owners = route_owners(&device_of(&[&old, &replacement]));
     assert!(owns_routes(
         &owners,
-        replacement.machine_id,
+        replacement.public_key,
         &replacement.allowed_ips
     ));
-    assert!(!owns_routes(&owners, old.machine_id, &old.allowed_ips));
+    assert!(!owns_routes(&owners, old.public_key, &old.allowed_ips));
 
     // Two current peers whose subnets overlap: the subnet leads to whichever WireGuard peer
     // holds it, not the first one planned.
-    let other = peer(3, "10.210.1.0/24");
-    let mut overlapping = device(&[&old, &other]);
-    overlapping
-        .first_mut()
-        .unwrap()
-        .allowed_ips
-        .retain(|ip| ip.cidr == 128);
-    let owners = route_owners(&installed(&[&old, &other]), &overlapping, &[&old, &other]);
-    assert!(owns_routes(&owners, other.machine_id, &other.allowed_ips));
-    assert!(!owns_routes(&owners, old.machine_id, &old.allowed_ips));
+    let other = mesh_peer(3, "10.210.1.0/24");
+    let owners = route_owners(&device_of(&[&old, &other]));
+    assert!(owns_routes(&owners, other.public_key, &other.allowed_ips));
+    assert!(!owns_routes(&owners, old.public_key, &old.allowed_ips));
+}
+
+/// Stands in for `ip`: the kernel's routes on `ployz-wg`, the writes and deletes asked of
+/// it, and the prefixes whose writes and deletes fail.
+#[derive(Default)]
+struct FakeRoutes {
+    kernel: BTreeMap<IpNet, routes::KernelRoute>,
+    writes: Vec<IpNet>,
+    deletes: Vec<IpNet>,
+    failing: BTreeSet<IpNet>,
+}
+
+impl FakeRoutes {
+    fn table(&self, ipv6: bool) -> BTreeMap<IpNet, routes::KernelRoute> {
+        self.kernel
+            .iter()
+            .filter(|(prefix, _)| prefix.addr().is_ipv6() == ipv6)
+            .map(|(prefix, route)| (*prefix, *route))
+            .collect()
+    }
+
+    fn take(&mut self) -> (Vec<IpNet>, Vec<IpNet>) {
+        (
+            std::mem::take(&mut self.writes),
+            std::mem::take(&mut self.deletes),
+        )
+    }
+
+    fn refuse(prefix: IpNet) -> NetworkError {
+        NetworkError::Io(std::io::Error::other(format!("refused {prefix}")))
+    }
+}
+
+impl routes::RouteWriter for FakeRoutes {
+    fn replace(&mut self, prefix: IpNet, route: &routes::RouteSpec) -> Result<(), NetworkError> {
+        self.writes.push(prefix);
+        if self.failing.contains(&prefix) {
+            return Err(Self::refuse(prefix));
+        }
+        self.kernel.insert(
+            prefix,
+            routes::KernelRoute {
+                source: route.source.map(IpAddr::V4),
+                mtu: route.mtu,
+            },
+        );
+        Ok(())
+    }
+
+    fn delete(&mut self, prefix: IpNet) -> Result<(), NetworkError> {
+        self.deletes.push(prefix);
+        if self.failing.contains(&prefix) {
+            return Err(Self::refuse(prefix));
+        }
+        self.kernel.remove(&prefix);
+        Ok(())
+    }
+}
+
+fn wanted(
+    device: &[Peer],
+    lowered: &mut BTreeMap<MachineId, Lowered>,
+) -> BTreeMap<IpNet, routes::RouteSpec> {
+    desired_routes(device, &[], lowered, GATEWAY)
+}
+
+/// The one-second retry of a plan that didn't settle reapplies the same peers. At 250
+/// Servers each retry rewrote 498 routes; now it writes none, and a join writes only the
+/// joiner's two.
+#[test]
+fn an_unsettled_retry_writes_no_routes_and_a_join_writes_only_its_own() {
+    let peers = (1..=3)
+        .map(|seed| mesh_peer(seed, &format!("10.210.{seed}.0/24")))
+        .collect::<Vec<_>>();
+    let mut ip = FakeRoutes::default();
+    let mut managed = routes::ManagedRoutes::default();
+    let desired = wanted(
+        &device_of(&peers.iter().collect::<Vec<_>>()),
+        &mut BTreeMap::new(),
+    );
+    managed.install(&desired, &mut ip).unwrap();
+    assert_eq!(ip.take().0.len(), 6);
+
+    managed.install(&desired, &mut ip).unwrap();
+    managed.prune(&desired, &mut ip);
+    assert_eq!(ip.take(), (Vec::new(), Vec::new()));
+
+    let joiner = mesh_peer(4, "10.210.4.0/24");
+    let joined = peers.iter().chain([&joiner]).collect::<Vec<_>>();
+    let desired = wanted(&device_of(&joined), &mut BTreeMap::new());
+    managed.install(&desired, &mut ip).unwrap();
+    managed.prune(&desired, &mut ip);
+    let (mut writes, deletes) = ip.take();
+    writes.sort();
+    let mut own = joiner.allowed_ips.to_vec();
+    own.sort();
+    assert_eq!((writes, deletes), (own, Vec::new()));
+}
+
+/// A restart keeps `ployz-wg` and its peers, but not the knowledge of which routes the
+/// kernel still holds: a route deleted while the daemon was down comes back, and a peer
+/// that departed in the meantime loses both of its routes.
+#[test]
+fn a_restart_restores_a_missing_route_and_deletes_a_departed_peers() {
+    let kept = mesh_peer(1, "10.210.1.0/24");
+    let departed = mesh_peer(2, "10.210.2.0/24");
+    let device = device_of(&[&kept, &departed]);
+    let mut ip = FakeRoutes::default();
+    managed_routes_for(&device, &mut ip);
+    let [kept_v6, kept_v4] = kept.allowed_ips;
+    ip.kernel.remove(&kept_v6);
+
+    let mut managed = routes::ManagedRoutes::unconfirmed(peer_routes(device.iter()).unwrap());
+    let departing = Key::new(departed.public_key.0);
+    let desired = desired_routes(&device, &[&departing], &mut BTreeMap::new(), GATEWAY);
+    managed.install(&desired, &mut ip).unwrap();
+    managed.prune(&desired, &mut ip);
+    assert_eq!(
+        ip.kernel.keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([kept_v6, kept_v4])
+    );
+}
+
+/// Install every route `device` leads to straight into `ip`'s kernel, as an earlier run did.
+fn managed_routes_for(device: &[Peer], ip: &mut FakeRoutes) {
+    let mut earlier = routes::ManagedRoutes::default();
+    earlier
+        .install(&wanted(device, &mut BTreeMap::new()), ip)
+        .unwrap();
+    ip.take();
+}
+
+/// An endpoint write sends a peer's full allowed IPs, so it can take an overlapping subnet
+/// from a peer whose routes carry a lowered MTU. Both of that peer's routes go back to the
+/// full MTU, and a late probe report from it can't lower them again.
+#[test]
+fn an_endpoint_write_that_takes_a_subnet_clears_the_old_mtu_for_good() {
+    let old = mesh_peer(1, "10.210.1.0/24");
+    let other = mesh_peer(3, "10.210.1.0/24");
+    let mut ip = FakeRoutes::default();
+    let mut managed = routes::ManagedRoutes::default();
+    let lower = |lowered: &mut BTreeMap<MachineId, Lowered>| {
+        lowered.insert(
+            old.machine_id,
+            Lowered {
+                mtu: 1300,
+                owner: old.public_key,
+                routes: old.allowed_ips,
+            },
+        );
+    };
+    let mut lowered = BTreeMap::new();
+    lower(&mut lowered);
+    let before = device_of(&[&other, &old]);
+    managed
+        .install(&wanted(&before, &mut lowered), &mut ip)
+        .unwrap();
+    for route in old.allowed_ips {
+        assert_eq!(ip.kernel.get(&route).unwrap().mtu, Some(1300));
+    }
+    ip.take();
+
+    let after = device_of(&[&old, &other]);
+    managed
+        .install(&wanted(&after, &mut lowered), &mut ip)
+        .unwrap();
+    assert!(lowered.is_empty());
+    assert!(ip.kernel.values().all(|route| route.mtu.is_none()));
+    let (mut writes, _) = ip.take();
+    writes.sort();
+    let mut moved = old.allowed_ips.to_vec();
+    moved.sort();
+    assert_eq!(writes, moved);
+
+    lower(&mut lowered);
+    managed
+        .install(&wanted(&after, &mut lowered), &mut ip)
+        .unwrap();
+    assert_eq!(ip.take(), (Vec::new(), Vec::new()));
+    assert!(ip.kernel.values().all(|route| route.mtu.is_none()));
+}
+
+/// A write or delete that fails is tried again, and nothing that succeeded is.
+#[test]
+fn a_partial_route_change_retries_only_what_failed() {
+    let [first, second, third] =
+        [1, 2, 3].map(|seed| mesh_peer(seed, &format!("10.210.{seed}.0/24")));
+    let [first, second, third] = [&first, &second, &third];
+    let mut ip = FakeRoutes::default();
+    let mut managed = routes::ManagedRoutes::default();
+    let all = wanted(&device_of(&[first, second, third]), &mut BTreeMap::new());
+    ip.failing.insert(second.allowed_ips[1]);
+    assert!(managed.install(&all, &mut ip).is_err());
+    assert_eq!(ip.take().0.len(), 6);
+    ip.failing.clear();
+    managed.install(&all, &mut ip).unwrap();
+    assert_eq!(ip.take().0, vec![second.allowed_ips[1]]);
+
+    let without_first = wanted(&device_of(&[second, third]), &mut BTreeMap::new());
+    ip.failing.insert(first.allowed_ips[1]);
+    managed.prune(&without_first, &mut ip);
+    assert_eq!(ip.take().1.len(), 2);
+    ip.failing.clear();
+    managed.prune(&without_first, &mut ip);
+    assert_eq!(ip.take(), (Vec::new(), vec![first.allowed_ips[1]]));
+    managed.prune(&without_first, &mut ip);
+    assert_eq!(ip.take(), (Vec::new(), Vec::new()));
+}
+
+/// The audit rewrites only a managed route the kernel lost or holds differently, in either
+/// family, and leaves healthy and unmanaged routes alone. A table it couldn't read isn't
+/// an empty one: each desired route of that family is written again, and nothing is
+/// dropped unless its delete succeeds. A pending delete whose route is confirmed absent
+/// stops being retried.
+#[test]
+fn the_audit_repairs_only_missing_or_wrong_managed_routes() {
+    let healthy = mesh_peer(1, "10.210.1.0/24");
+    let damaged = mesh_peer(2, "10.210.2.0/24");
+    let leaving = mesh_peer(3, "10.210.3.0/24");
+    let mut ip = FakeRoutes::default();
+    let mut managed = routes::ManagedRoutes::default();
+    managed
+        .install(
+            &wanted(
+                &device_of(&[&healthy, &damaged, &leaving]),
+                &mut BTreeMap::new(),
+            ),
+            &mut ip,
+        )
+        .unwrap();
+    let desired = wanted(&device_of(&[&healthy, &damaged]), &mut BTreeMap::new());
+    ip.failing.insert(leaving.allowed_ips[1]);
+    managed.prune(&desired, &mut ip);
+    ip.failing.clear();
+    ip.kernel.remove(&leaving.allowed_ips[1]);
+    ip.take();
+
+    let [damaged_v6, damaged_v4] = damaged.allowed_ips;
+    ip.kernel.remove(&damaged_v6);
+    ip.kernel.get_mut(&damaged_v4).unwrap().mtu = Some(1380);
+    let unmanaged: IpNet = "10.99.0.0/16".parse().unwrap();
+    ip.kernel.insert(unmanaged, routes::KernelRoute::default());
+    for (family, ipv6) in [(routes::Family::V4, false), (routes::Family::V6, true)] {
+        let table = ip.table(ipv6);
+        managed
+            .audit(family, Some(&table), &desired, &mut ip)
+            .unwrap();
+    }
+    let (mut writes, deletes) = ip.take();
+    writes.sort();
+    assert_eq!(
+        (writes, deletes),
+        (vec![damaged_v4, damaged_v6], Vec::new())
+    );
+    assert!(ip.kernel.contains_key(&unmanaged));
+    for family in [routes::Family::V4, routes::Family::V6] {
+        let table = ip.table(family == routes::Family::V6);
+        managed
+            .audit(family, Some(&table), &desired, &mut ip)
+            .unwrap();
+    }
+    assert_eq!(ip.take(), (Vec::new(), Vec::new()));
+
+    managed
+        .audit(routes::Family::V6, None, &desired, &mut ip)
+        .unwrap();
+    let (mut writes, deletes) = ip.take();
+    writes.sort();
+    assert_eq!(
+        (writes, deletes),
+        (vec![healthy.allowed_ips[0], damaged_v6], Vec::new())
+    );
+    assert!(ip.kernel.contains_key(&unmanaged));
+}
+
+/// `ip -json route show` as iproute2 6.1 prints it: an IPv6 host route has no prefix length,
+/// and a route's MTU sits in its metrics.
+#[test]
+fn ip_route_listings_read_host_prefixes_sources_and_mtus() {
+    let v4 = br#"[{"dst":"10.210.1.0/24","scope":"link","prefsrc":"10.210.5.1","flags":[],"metrics":[{"mtu":1380}]},{"dst":"10.210.2.0/24","scope":"link","prefsrc":"10.210.5.1","flags":[]},{"dst":"default","flags":[]}]"#;
+    let v6 = br#"[{"dst":"fdcc::1","metric":1024,"flags":[],"metrics":[{"mtu":1300}],"pref":"medium"},{"dst":"fdcc::2","metric":1024,"flags":[],"pref":"medium"},{"dst":"fe80::/64","protocol":"kernel","metric":256,"flags":[],"pref":"medium"}]"#;
+    let source = Some(IpAddr::from([10, 210, 5, 1]));
+    let route = |source, mtu| routes::KernelRoute { source, mtu };
+    assert_eq!(
+        routes::parse_routes(v4).unwrap(),
+        BTreeMap::from([
+            ("10.210.1.0/24".parse().unwrap(), route(source, Some(1380))),
+            ("10.210.2.0/24".parse().unwrap(), route(source, None)),
+        ])
+    );
+    assert_eq!(
+        routes::parse_routes(v6).unwrap(),
+        BTreeMap::from([
+            ("fdcc::1/128".parse().unwrap(), route(None, Some(1300))),
+            ("fdcc::2/128".parse().unwrap(), route(None, None)),
+            ("fe80::/64".parse().unwrap(), route(None, None)),
+        ])
+    );
 }

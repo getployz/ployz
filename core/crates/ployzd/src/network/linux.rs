@@ -1,14 +1,14 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io,
     net::{IpAddr, SocketAddr},
     path::Path,
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use bollard::{Docker, models::NetworkInspect};
 use defguard_wireguard_rs::{Kernel, WGApi, WireguardInterfaceApi, host::Host, net::IpAddrMask};
-use ipnet::IpNet;
 use ployz_core::{LocalMachinePhase, Machine, MachineId};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -28,13 +28,16 @@ use crate::{
 };
 
 const NETWORK_MTU: u32 = 1420;
+/// How often the managed routes are checked against the kernel's tables, to repair one
+/// that something else deleted or changed.
+const ROUTE_AUDIT_INTERVAL: Duration = Duration::from_secs(60);
 
 pub struct NetworkPlane {
     machine: Machine,
     docker: Docker,
     wireguard: WGApi<Kernel>,
     mtu: u32,
-    routes: BTreeSet<IpNet>,
+    routes: ManagedRoutes,
     bootstrap_peers: Vec<MeshPeer>,
     endpoint_peers: Vec<MeshPeer>,
     /// Peers whose path loses packets of the full MTU.
@@ -68,8 +71,8 @@ impl NetworkPlane {
         let mut wireguard = WGApi::<Kernel>::new(WIREGUARD_INTERFACE_NAME)?;
         let retained = read_retained_device(&wireguard, &private_key, &machine)?;
         let routes = match &retained {
-            Some(host) => peer_routes(host.peers.values())?,
-            None => BTreeSet::new(),
+            Some(host) => ManagedRoutes::unconfirmed(peer_routes(host.peers.values())?),
+            None => ManagedRoutes::default(),
         };
         let wireguard_created = retained.is_none();
         let initialize = retained
@@ -141,11 +144,14 @@ impl NetworkPlane {
 
     /// Keep the mesh matching the Machine view and the WireGuard device.
     ///
-    /// Peers are rebuilt when the view publishes a different snapshot. The device
-    /// is polled every second: handshakes and endpoint roaming have no event. An
-    /// operator's endpoint from `choices` goes to WireGuard at once. The firewall
-    /// is applied again every [`FIREWALL_INTERVAL`], since ufw-docker, a
-    /// firewalld reload or a security agent can rewrite iptables at any time.
+    /// Peers are rebuilt when the view's mesh changes, or the Local Machine record changes
+    /// what it accepts, and every second until a rebuild settles. The device is polled
+    /// every second: handshakes and endpoint roaming have no event. An operator's endpoint
+    /// from `choices` goes to WireGuard at once. Routes are written only when they differ
+    /// from what was last written, and checked against the kernel every
+    /// [`ROUTE_AUDIT_INTERVAL`]. The firewall is applied again every [`FIREWALL_INTERVAL`],
+    /// since ufw-docker, a firewalld reload or a security agent can rewrite iptables at
+    /// any time.
     pub async fn run(
         &mut self,
         machines: Option<(ReplicatedStore, MachineView)>,
@@ -163,8 +169,9 @@ impl NetworkPlane {
             shutdown.cancelled().await;
             return Ok(());
         };
-        let mut machines = machines.watch();
-        machines.mark_changed();
+        let mut topology = machines.topology();
+        let mut records = local.watch();
+        let mut seen = local.record();
         let probing = shutdown.child_token();
         let _stop_probing = probing.clone().drop_guard();
         let (reports, mut path_reports) = mpsc::channel(16);
@@ -175,32 +182,52 @@ impl NetworkPlane {
             probing,
         ));
         let memory = EndpointMemory::new(local.clone());
-        let mut previous = None;
+        let mut pending = true;
         let mut ticker = tokio::time::interval(Duration::from_secs(1));
         // A slow store read must not leave ticks queued ahead of operator choices.
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut audit = tokio::time::interval_at(
+            tokio::time::Instant::now() + ROUTE_AUDIT_INTERVAL,
+            ROUTE_AUDIT_INTERVAL,
+        );
+        audit.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => break,
-                changed = machines.changed() => {
+                changed = topology.changed() => {
                     if changed.is_err() {
                         // The view stops only with the daemon; wait for shutdown.
                         shutdown.cancelled().await;
                         break;
                     }
-                    machines.borrow_and_update();
-                    self.rebuild_when_changed(&replicated, &machines, &mut previous, &local, &memory)
+                    topology.borrow_and_update();
+                    pending = true;
+                    self.rebuild_when_pending(&replicated, &machines, &mut pending, &local, &memory)
                         .await?;
+                }
+                changed = records.changed() => {
+                    if changed.is_err() {
+                        shutdown.cancelled().await;
+                        break;
+                    }
+                    let record = Arc::clone(&records.borrow_and_update());
+                    if !record.peers_as(&seen) {
+                        seen = record;
+                        pending = true;
+                        self.rebuild_when_pending(&replicated, &machines, &mut pending, &local, &memory)
+                            .await?;
+                    }
                 }
                 Some(choice) = choices.recv() => self.apply_choice(choice, &memory).await,
                 Some(report) = path_reports.recv() => self.apply_path(report),
                 _ = ticker.tick() => {
-                    // A rebuild that couldn't read the store, or only added, tries again here.
-                    self.rebuild_when_changed(&replicated, &machines, &mut previous, &local, &memory)
+                    // A rebuild that couldn't read the store, or didn't settle, tries again here.
+                    self.rebuild_when_pending(&replicated, &machines, &mut pending, &local, &memory)
                         .await?;
                     self.poll_endpoints(&memory);
                 }
+                _ = audit.tick() => self.audit_routes(),
             }
         }
         if local.record().phase() == LocalMachinePhase::Resetting {
@@ -225,7 +252,7 @@ impl NetworkPlane {
             docker: Docker::connect_with_socket_defaults()?,
             wireguard,
             mtu: record.wireguard_mtu.unwrap_or(NETWORK_MTU),
-            routes: BTreeSet::new(),
+            routes: ManagedRoutes::default(),
             bootstrap_peers: Vec::new(),
             endpoint_peers: Vec::new(),
             lowered: BTreeMap::new(),
@@ -375,12 +402,14 @@ fn leftovers(
 
 pub(crate) mod bridge;
 mod firewall_keeper;
+mod routes;
 #[cfg(test)]
 mod tests;
 mod wireguard;
 
 use bridge::{FoundNetwork, found_network, required_docker_network_options};
 use firewall_keeper::{keep_firewall, remove_bridge_fence, remove_firewall};
+use routes::ManagedRoutes;
 use wireguard::{
     Lowered, PeerSet, peer_routes, read_device, read_retained_device, validate_retained_device,
     wireguard_device_exists,

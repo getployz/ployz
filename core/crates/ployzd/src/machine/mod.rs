@@ -499,6 +499,20 @@ impl LocalMachineRecord {
         self.filters_peers
     }
 
+    /// Whether `other` would plan this Machine's WireGuard peers as this record does: the
+    /// same phase, own Machine and bootstrap, and the same authority over which rows and
+    /// peers it accepts. Saved endpoint selections don't count.
+    pub(crate) fn peers_as(&self, other: &Self) -> bool {
+        self.body == other.body
+            && self.filters_peers == other.filters_peers
+            && self.trusted_machines == other.trusted_machines
+            && self.removed_members == other.removed_members
+            && self.management_clients == other.management_clients
+            && self.passkeys == other.passkeys
+            && self.grants == other.grants
+            && self.membership_cluster == other.membership_cluster
+    }
+
     pub(crate) fn pins_machine(&self, machine: &Machine) -> bool {
         self.machine()
             .is_some_and(|own| ployz_core::authority::Member::from(own).matches(machine))
