@@ -725,8 +725,9 @@ impl ServerHandler for Server {
     async fn get_task(
         &self,
         request: GetTaskParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<GetTaskResult, McpError> {
+        tasks::require(&context)?;
         let backend = self.task_backend().await?;
         self.tasks.get(&backend, &request.task_id).await
     }
@@ -734,8 +735,9 @@ impl ServerHandler for Server {
     async fn update_task(
         &self,
         request: UpdateTaskParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<(), McpError> {
+        tasks::require(&context)?;
         let backend = self.task_backend().await?;
         (self.tasks)
             .update(&backend, &request.task_id, &request.input_responses)
@@ -745,8 +747,9 @@ impl ServerHandler for Server {
     async fn cancel_task(
         &self,
         request: CancelTaskParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<(), McpError> {
+        tasks::require(&context)?;
         let backend = self.task_backend().await?;
         self.tasks.cancel(&backend, &request.task_id).await
     }
@@ -844,7 +847,10 @@ impl Server {
         {
             self.forget(tool, context).await;
         }
-        if let Some(task) = tasks::started_task(context, tool, wrote.as_ref(), &result) {
+        if let Some(task) = self
+            .tasks
+            .started_task(context, tool, wrote.as_ref(), &result)
+        {
             return Ok(task.into());
         }
         let (ToolResult::Held(held), Backend::Cloud(cloud)) = (&result, &backend) else {

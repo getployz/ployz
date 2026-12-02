@@ -2,38 +2,49 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use ployz_agent_tools::cloud::{OperationsAnswer, RunState};
 use ployz_agent_tools::followed::{self, Followed};
-use ployz_agent_tools::{
-    Action, AttemptId, CloudQuery, HeldOn, OperationsQuery, Standing, Subject, ToolResult, Write,
-};
+use ployz_agent_tools::{HeldOn, Standing, ToolResult, Write};
 use ployz_core::RpcErrorCode;
-use ployz_store::{Admit, Cancel, Command, DeploymentId, DeploymentQuery, Trusted, VolumeId};
+use ployz_store::{Admit, Cancel, Command, DeploymentId, DeploymentQuery, Trusted};
 use reqwest::Method;
 use rmcp::model::{
-    CallToolResult, CreateTaskResult, DetailedTask, ElicitRequest, ElicitRequestParams,
-    ElicitResult, ElicitationAction, GetTaskResult, InputRequest, InputResponses, JsonObject, Task,
-    TaskPayload, TaskStatus,
+    CallToolResult, ClientCapabilities, CreateTaskResult, DetailedTask, ElicitRequest,
+    ElicitRequestParams, ElicitResult, ElicitationAction, GetTaskResult, InputRequest,
+    InputResponses, JsonObject, Task, TaskPayload, TaskStatus,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
 use serde::Deserialize;
 use tokio::time::Instant;
+use uuid::Uuid;
 
 use super::{APPROVE, Backend, Cloud, Error, approve, rendered};
 use crate::cloud;
-use crate::cloud::account::{CloudCall, StoreCallError};
+use crate::cloud::account::StoreCallError;
 
 const POLL_INTERVAL_MS: u64 = 2000;
 
+/// SEP-2663 counts only the request's own declaration, never one made at `initialize`.
+fn declared(context: &RequestContext<RoleServer>) -> Option<ClientCapabilities> {
+    context.meta.client_capabilities()
+}
+
 pub(super) fn takes_tasks(context: &RequestContext<RoleServer>) -> bool {
-    context
-        .client_capabilities()
-        .is_some_and(|capabilities| capabilities.supports_tasks())
+    declared(context).is_some_and(|capabilities| capabilities.supports_tasks())
+}
+
+/// rmcp lets a legacy session's `initialize` stand in for the request's declaration.
+pub(super) fn require(context: &RequestContext<RoleServer>) -> Result<(), McpError> {
+    if takes_tasks(context) {
+        return Ok(());
+    }
+    Err(McpError::missing_required_client_capability(
+        ClientCapabilities::builder().enable_tasks().build(),
+    ))
 }
 
 pub(super) fn deadline(
@@ -46,99 +57,33 @@ pub(super) fn deadline(
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TaskId {
     Deployment(DeploymentId),
-    Proposal {
-        id: uuid::Uuid,
-        tool: String,
-    },
-    VolumeRun {
-        volume: VolumeId,
-        attempt: AttemptId,
-    },
+    Proposal(Uuid),
 }
 
 impl fmt::Display for TaskId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Deployment(id) => write!(f, "deployment:{id}"),
-            Self::Proposal { id, tool } => write!(f, "proposal:{id}:{tool}"),
-            Self::VolumeRun { volume, attempt } => write!(f, "volume-run:{volume}:{attempt}"),
+            Self::Proposal(id) => write!(f, "proposal:{id}"),
         }
     }
 }
 
 impl TaskId {
     fn parse(task: &str) -> Result<Self, McpError> {
-        let parsed = match task.split(':').collect::<Vec<_>>()[..] {
-            ["deployment", id] => DeploymentId::parse(id).ok().map(Self::Deployment),
-            ["proposal", id, tool] => uuid::Uuid::parse_str(id).ok().map(|id| Self::Proposal {
-                id,
-                tool: tool.to_owned(),
-            }),
-            ["volume-run", volume, attempt] => VolumeId::parse(volume)
-                .ok()
-                .zip(serde_json::from_value(attempt.into()).ok())
-                .map(|(volume, attempt)| Self::VolumeRun { volume, attempt }),
+        let parsed = match task.split_once(':') {
+            Some(("deployment", id)) => DeploymentId::parse(id).ok().map(Self::Deployment),
+            Some(("proposal", id)) => Uuid::parse_str(id).ok().map(Self::Proposal),
             _ => None,
         };
         parsed.ok_or_else(|| unknown(task))
     }
 }
 
-pub(super) fn started_task(
-    context: &RequestContext<RoleServer>,
-    tool: &str,
-    wrote: Option<&Write>,
-    result: &ToolResult,
-) -> Option<CreateTaskResult> {
-    if !takes_tasks(context) {
-        return None;
-    }
-    let (task, message) = match (result, wrote) {
-        (ToolResult::Held(held), _) => {
-            let HeldOn::Proposal { proposal_id, .. } = &held.on else {
-                return None;
-            };
-            let id = uuid::Uuid::parse_str(proposal_id).ok()?;
-            let task = TaskId::Proposal {
-                id,
-                tool: tool.to_owned(),
-            };
-            (task, "Waiting for approval")
-        }
-        (ToolResult::Ok(value), Some(write)) => {
-            let task = match write {
-                Write::Store(Command::Admit(Admit::Deploy(deploy))) => {
-                    TaskId::Deployment(deploy.id.clone())
-                }
-                Write::Store(Command::Admit(Admit::Retry(retry))) => {
-                    TaskId::Deployment(retry.id.clone())
-                }
-                Write::Store(Command::Start(start)) => TaskId::Deployment(start.deployment.clone()),
-                Write::Act(act) => {
-                    let Action::Volume { volume, .. } = &act.action else {
-                        return None;
-                    };
-                    let state = serde_json::from_value::<RunState>(value.get("state")?.clone());
-                    if state.ok()?.ended() {
-                        return None;
-                    }
-                    TaskId::VolumeRun {
-                        volume: volume.clone(),
-                        attempt: act.attempt,
-                    }
-                }
-                Write::Store(_) | Write::Command(_) => return None,
-            };
-            (task, "Started")
-        }
-        (ToolResult::Ok(_) | ToolResult::Refused(_), _) => return None,
-    };
-    let now = Utc::now().to_rfc3339();
-    Some(CreateTaskResult::new(
-        Task::new(task.to_string(), TaskStatus::Working, now.clone(), now)
-            .with_status_message(message)
-            .with_poll_interval_ms(POLL_INTERVAL_MS),
-    ))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asks {
+    Page,
+    Nothing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,9 +92,19 @@ enum Answer {
     Declined,
 }
 
+/// A held call's task. It lives only in this process, so after a restart its ID is
+/// unknown and the client falls back to the held answer.
+#[derive(Clone)]
+struct Held {
+    tool: String,
+    created: DateTime<Utc>,
+    asks: Asks,
+    answer: Option<Answer>,
+}
+
 #[derive(Default)]
 pub(super) struct Tasks {
-    answered: Mutex<BTreeMap<uuid::Uuid, Answer>>,
+    held: Mutex<BTreeMap<Uuid, Held>>,
 }
 
 #[derive(Deserialize)]
@@ -184,11 +139,10 @@ struct Times {
 }
 
 impl Times {
-    fn now() -> Self {
-        let now = Utc::now();
+    fn since(created: DateTime<Utc>) -> Self {
         Self {
-            created: now,
-            updated: now,
+            created,
+            updated: Utc::now(),
         }
     }
 
@@ -202,26 +156,74 @@ impl Times {
 }
 
 impl Tasks {
+    pub(super) fn started_task(
+        &self,
+        context: &RequestContext<RoleServer>,
+        tool: &str,
+        wrote: Option<&Write>,
+        result: &ToolResult,
+    ) -> Option<CreateTaskResult> {
+        let capabilities = declared(context).filter(ClientCapabilities::supports_tasks)?;
+        let (task, message) = match (result, wrote) {
+            (ToolResult::Held(held), _) => {
+                let HeldOn::Proposal { proposal_id, .. } = &held.on else {
+                    return None;
+                };
+                let id = Uuid::parse_str(proposal_id).ok()?;
+                let url = capabilities
+                    .elicitation
+                    .is_some_and(|elicitation| elicitation.url.is_some());
+                self.held_tasks().entry(id).or_insert_with(|| Held {
+                    tool: tool.to_owned(),
+                    created: Utc::now(),
+                    asks: if url { Asks::Page } else { Asks::Nothing },
+                    answer: None,
+                });
+                (TaskId::Proposal(id), "Waiting for approval")
+            }
+            (ToolResult::Ok(_), Some(Write::Store(Command::Admit(Admit::Deploy(deploy))))) => {
+                (TaskId::Deployment(deploy.id.clone()), "Started")
+            }
+            (ToolResult::Ok(_), Some(Write::Store(Command::Admit(Admit::Retry(retry))))) => {
+                (TaskId::Deployment(retry.id.clone()), "Started")
+            }
+            (ToolResult::Ok(_), Some(Write::Store(Command::Start(start)))) => {
+                (TaskId::Deployment(start.deployment.clone()), "Started")
+            }
+            (ToolResult::Ok(_) | ToolResult::Refused(_), _) => return None,
+        };
+        let now = Utc::now().to_rfc3339();
+        Some(CreateTaskResult::new(
+            Task::new(task.to_string(), TaskStatus::Working, now.clone(), now)
+                .with_status_message(message)
+                .with_poll_interval_ms(POLL_INTERVAL_MS),
+        ))
+    }
+
+    fn held_tasks(&self) -> MutexGuard<'_, BTreeMap<Uuid, Held>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn held_task(&self, id: Uuid, task: &str) -> Result<Held, McpError> {
+        self.held_tasks()
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| unknown(task))
+    }
+
     pub(super) async fn get(
         &self,
         backend: &Backend<'_>,
         task: &str,
     ) -> Result<GetTaskResult, McpError> {
-        let id = TaskId::parse(task)?;
-        let (times, payload, message) = match &id {
-            TaskId::Deployment(deployment) => deployment_task(backend, deployment, task)
+        let (times, payload, message) = match TaskId::parse(task)? {
+            TaskId::Deployment(deployment) => deployment_task(backend, &deployment, task)
                 .await?
                 .ok_or_else(|| unknown(task))?,
-            TaskId::VolumeRun { volume, attempt } => {
-                let (times, followed) =
-                    volume_run(cloud_of(backend, task)?, volume, *attempt, task).await?;
-                let (payload, message) = payload(followed);
-                (times, payload, message)
-            }
-            TaskId::Proposal { id, tool } => {
-                let cloud = cloud_of(backend, task)?;
-                let proposal = proposal(cloud, *id, task).await?;
-                self.held(backend, task, *id, tool, &proposal).await?
+            TaskId::Proposal(id) => {
+                let held = self.held_task(id, task)?;
+                let proposal = proposal(cloud_of(backend, task)?, id, task).await?;
+                followed_held(backend, task, id, &held, &proposal).await?
             }
         };
         let mut seed = Task::new(
@@ -235,92 +237,31 @@ impl Tasks {
         Ok(GetTaskResult::new(DetailedTask::new(seed, payload)))
     }
 
-    async fn held(
-        &self,
-        backend: &Backend<'_>,
-        task: &str,
-        id: uuid::Uuid,
-        tool: &str,
-        proposal: &Proposal,
-    ) -> Result<(Times, TaskPayload, Option<String>), McpError> {
-        let standing = proposal.standing();
-        let answered = self.answered(id);
-        let held = |standing: Option<&Standing>| {
-            let result = rendered(ToolResult::held_at(
-                &id.to_string(),
-                &proposal.url,
-                standing,
-            ));
-            (Times::now(), completed(result), None)
-        };
-        Ok(match (&standing, answered) {
-            (Some(Standing::Presented), None) => {
-                let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
-                    meta: None,
-                    message: approve(tool),
-                    url: proposal.url.clone(),
-                    elicitation_id: id.to_string(),
-                });
-                let input_requests = [(APPROVE.to_owned(), InputRequest::Elicitation(page))].into();
-                (
-                    Times::now(),
-                    TaskPayload::InputRequired { input_requests },
-                    Some(format!("Waiting for approval at {}", proposal.url)),
-                )
-            }
-            (Some(Standing::Presented), Some(Answer::Accepted)) => (
-                Times::now(),
-                TaskPayload::Working,
-                Some(format!("Waiting for approval at {}", proposal.url)),
-            ),
-            (Some(Standing::Approved), _) => match &proposal.deployment_id {
-                Some(deployment) => match deployment_task(backend, deployment, task).await? {
-                    Some(followed) => followed,
-                    None => (
-                        Times::now(),
-                        TaskPayload::Working,
-                        Some("Approved; waiting for Ployz Cloud to start it".to_owned()),
-                    ),
-                },
-                None => held(standing.as_ref()),
-            },
-            _ => held(standing.as_ref()),
-        })
-    }
-
-    fn answered(&self, id: uuid::Uuid) -> Option<Answer> {
-        self.held_answers().get(&id).copied()
-    }
-
-    fn held_answers(&self) -> std::sync::MutexGuard<'_, BTreeMap<uuid::Uuid, Answer>> {
-        self.answered
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     pub(super) async fn update(
         &self,
         backend: &Backend<'_>,
         task: &str,
         responses: &InputResponses,
     ) -> Result<(), McpError> {
-        let id = TaskId::parse(task)?;
-        let TaskId::Proposal { id, .. } = id else {
+        let TaskId::Proposal(id) = TaskId::parse(task)? else {
             return Ok(());
         };
+        let held = self.held_task(id, task)?;
         let proposal = proposal(cloud_of(backend, task)?, id, task).await?;
-        let Some(response) = responses.get(APPROVE) else {
+        let response = responses
+            .get(APPROVE)
+            .and_then(|response| serde_json::from_value::<ElicitResult>(response.clone()).ok());
+        let (Some(response), Asks::Page, None, Some(Standing::Presented)) =
+            (response, held.asks, held.answer, proposal.standing())
+        else {
             return Ok(());
         };
-        let Ok(answer) = serde_json::from_value::<ElicitResult>(response.clone()) else {
-            return Ok(());
+        let answer = match response.action {
+            ElicitationAction::Accept => Answer::Accepted,
+            ElicitationAction::Decline | ElicitationAction::Cancel | _ => Answer::Declined,
         };
-        if proposal.standing() == Some(Standing::Presented) {
-            let answer = match answer.action {
-                ElicitationAction::Accept => Answer::Accepted,
-                ElicitationAction::Decline | ElicitationAction::Cancel | _ => Answer::Declined,
-            };
-            self.held_answers().entry(id).or_insert(answer);
+        if let Some(held) = self.held_tasks().get_mut(&id) {
+            held.answer.get_or_insert(answer);
         }
         Ok(())
     }
@@ -328,7 +269,8 @@ impl Tasks {
     pub(super) async fn cancel(&self, backend: &Backend<'_>, task: &str) -> Result<(), McpError> {
         let deployment = match TaskId::parse(task)? {
             TaskId::Deployment(deployment) => deployment,
-            TaskId::Proposal { id, .. } => {
+            TaskId::Proposal(id) => {
+                self.held_task(id, task)?;
                 let proposal = proposal(cloud_of(backend, task)?, id, task).await?;
                 match (proposal.standing(), proposal.deployment_id) {
                     (Some(Standing::Approved), Some(deployment)) => deployment,
@@ -345,12 +287,6 @@ impl Tasks {
                         return Err(McpError::invalid_request("It already ended", None));
                     }
                 }
-            }
-            TaskId::VolumeRun { .. } => {
-                return Err(McpError::invalid_request(
-                    "A Volume run can't be cancelled; it ends on its own",
-                    None,
-                ));
             }
         };
         backend
@@ -370,7 +306,63 @@ impl Tasks {
     }
 }
 
-/// Where Deployment `id` stands, `None` when no Deployment has that ID yet.
+async fn followed_held(
+    backend: &Backend<'_>,
+    task: &str,
+    id: Uuid,
+    held: &Held,
+    proposal: &Proposal,
+) -> Result<(Times, TaskPayload, Option<String>), McpError> {
+    let standing = proposal.standing();
+    let answered = |standing: Option<&Standing>| {
+        let result = rendered(ToolResult::held_at(
+            &id.to_string(),
+            &proposal.url,
+            standing,
+        ));
+        (Times::since(held.created), completed(result), None)
+    };
+    let waiting = || {
+        (
+            Times::since(held.created),
+            TaskPayload::Working,
+            Some(format!("Waiting for approval at {}", proposal.url)),
+        )
+    };
+    Ok(match (&standing, held.answer, held.asks) {
+        (_, Some(Answer::Declined), _) => answered(Some(&Standing::Presented)),
+        (Some(Standing::Presented), None, Asks::Page) => {
+            let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
+                meta: None,
+                message: approve(&held.tool),
+                url: proposal.url.clone(),
+                elicitation_id: id.to_string(),
+            });
+            let input_requests = [(APPROVE.to_owned(), InputRequest::Elicitation(page))].into();
+            let (times, _, message) = waiting();
+            (
+                times,
+                TaskPayload::InputRequired { input_requests },
+                message,
+            )
+        }
+        (Some(Standing::Presented), _, _) => waiting(),
+        (Some(Standing::Approved), _, _) => match &proposal.deployment_id {
+            Some(deployment) => match deployment_task(backend, deployment, task).await? {
+                Some(followed) => followed,
+                None => (
+                    Times::since(held.created),
+                    TaskPayload::Working,
+                    Some("Approved; waiting for Ployz Cloud to start it".to_owned()),
+                ),
+            },
+            None => answered(standing.as_ref()),
+        },
+        _ => answered(standing.as_ref()),
+    })
+}
+
+/// `None` when no Deployment has that ID yet.
 async fn deployment_task(
     backend: &Backend<'_>,
     id: &DeploymentId,
@@ -392,52 +384,20 @@ async fn deployment_task(
         deployment.admitted_at,
         deployment.ended_at.or(deployment.started_at),
     );
-    let (payload, message) = payload(followed::deployment(&view));
+    let (payload, message) = match followed::deployment(&view) {
+        Followed::Working(message) => (TaskPayload::Working, Some(message)),
+        Followed::Ended(value) => (completed(rendered(ToolResult::Ok(value))), None),
+        Followed::Cancelled => (TaskPayload::Cancelled, None),
+    };
     Ok(Some((times, payload, message)))
 }
 
-async fn volume_run(
-    cloud: &Cloud,
-    volume: &VolumeId,
-    attempt: AttemptId,
-    task: &str,
-) -> Result<(Times, Followed), McpError> {
-    let ask = CloudCall::Ask(CloudQuery::Operations(OperationsQuery {
-        subject: Subject::Volume {
-            volume: volume.clone(),
-        },
-        attempt: Some(attempt),
-        limit: 1,
-    }));
-    let page: OperationsAnswer = cloud::account::agent_call(&cloud.credential, &ask)
-        .await
-        .map_err(|error| refused(task, error))?;
-    let operation = page
-        .operations
-        .into_iter()
-        .find(|operation| operation.attempt == attempt)
-        .ok_or_else(|| unknown(task))?;
-    let times = Times::of(
-        operation.requested_at.0,
-        operation.ended_at.map(|ended| ended.0),
-    );
-    Ok((times, followed::volume_run(&operation)))
-}
-
-async fn proposal(cloud: &Cloud, id: uuid::Uuid, task: &str) -> Result<Proposal, McpError> {
+async fn proposal(cloud: &Cloud, id: Uuid, task: &str) -> Result<Proposal, McpError> {
     let path = format!("proposals/{id}");
     cloud::account::refusable::<Asked>(&cloud.credential, Method::GET, &path, None)
         .await
         .map(|asked| asked.proposal)
         .map_err(|error| refused(task, error))
-}
-
-fn payload(followed: Followed) -> (TaskPayload, Option<String>) {
-    match followed {
-        Followed::Working(message) => (TaskPayload::Working, Some(message)),
-        Followed::Ended(value) => (completed(rendered(ToolResult::Ok(value))), None),
-        Followed::Cancelled => (TaskPayload::Cancelled, None),
-    }
 }
 
 fn completed(result: CallToolResult) -> TaskPayload {

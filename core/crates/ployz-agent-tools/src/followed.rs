@@ -1,11 +1,9 @@
-//! Where a Deployment or a Volume run stands for an agent following it after the call
-//! that started it answered: still going with what it does now, or ended with what it
-//! did.
+//! Where a Deployment stands for an agent following it after the call that started it
+//! answered: still going with what it does now, or ended with what it did.
 
 use ployz_store::{BuildStatus, DeploymentStatus, DeploymentView, RowState};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::cloud::Operation;
 use super::deployment::show;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,14 +21,17 @@ pub fn deployment(view: &DeploymentView) -> Followed {
     if deployment.status == DeploymentStatus::Cancelled {
         return Followed::Cancelled;
     }
+    if deployment.status == DeploymentStatus::WaitingForCi {
+        return Followed::Working("Waiting for CI".to_owned());
+    }
     if !deployment.in_flight {
         return Followed::Ended(show(view));
     }
     Followed::Working(match deployment.status {
-        DeploymentStatus::WaitingForCi => "Waiting for CI".to_owned(),
         DeploymentStatus::Queued => "Queued".to_owned(),
         DeploymentStatus::Cancelling => "Cancelling".to_owned(),
         DeploymentStatus::Running
+        | DeploymentStatus::WaitingForCi
         | DeploymentStatus::Superseded
         | DeploymentStatus::Applied
         | DeploymentStatus::Failed
@@ -72,27 +73,4 @@ fn step(view: &DeploymentView) -> String {
         |phase| format!("Deploying: {phase}"),
     );
     format!("{doing} ({done} of {} Servers done)", servers.len())
-}
-
-#[must_use]
-pub fn volume_run(operation: &Operation) -> Followed {
-    let state = json!(operation.state);
-    if !operation.state.ended() {
-        return Followed::Working(format!(
-            "{}: {}",
-            operation.run,
-            state.as_str().unwrap_or_default()
-        ));
-    }
-    Followed::Ended(json!({
-        "run": operation.run,
-        "state": state,
-        "end": operation.end,
-        "reason": operation.reason,
-        "requested_at": operation.requested_at,
-        "ended_at": operation.ended_at,
-        "servers": operation.servers,
-        "kept": operation.kept,
-        "unanswered": operation.unanswered,
-    }))
 }

@@ -2518,11 +2518,15 @@ mod tasks {
 
     const CAPABLE: &str = "io.modelcontextprotocol/tasks";
 
-    fn tasked(id: u64, method: &str, mut params: Value) -> Value {
+    fn tasked(id: u64, method: &str, params: Value) -> Value {
+        tasked_with(id, method, params, &json!({ "url": {} }))
+    }
+
+    fn tasked_with(id: u64, method: &str, mut params: Value, elicitation: &Value) -> Value {
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": {
-                "elicitation": { "url": {} },
+                "elicitation": elicitation,
                 "extensions": { CAPABLE: {} },
             },
         });
@@ -2705,11 +2709,7 @@ mod tasks {
         let created = at_once(client.reply()).await;
         assert_eq!(created["result"]["resultType"], "task", "{created}");
         let id = &created["result"]["taskId"];
-        assert_eq!(
-            *id,
-            json!(format!("proposal:{PROPOSAL}:deploy")),
-            "{created}"
-        );
+        assert_eq!(*id, json!(format!("proposal:{PROPOSAL}")), "{created}");
 
         let asked = task(&mut client, 3, "tasks/get", id).await;
         assert_eq!(asked["result"]["status"], "input_required", "{asked}");
@@ -2736,5 +2736,93 @@ mod tasks {
         let seen = fake.requests();
         wrote_once(&seen);
         assert_eq!(standing_reads(&seen), 3, "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn a_declined_task_stays_ended_when_the_proposal_is_approved_later() {
+        let Held {
+            fake,
+            server,
+            deploy: transcript,
+            _home,
+        } = held(1, &["presented", "presented", "presented", "approved"]);
+        let mut client = Client::connect(server);
+        client.send(&deploy(2, &transcript.input)).await;
+        let created = at_once(client.reply()).await;
+        let id = &created["result"]["taskId"];
+        let asked = task(&mut client, 3, "tasks/get", id).await;
+        assert_eq!(asked["result"]["status"], "input_required", "{asked}");
+        client
+            .send(&tasked(
+                4,
+                "tasks/update",
+                json!({ "taskId": id, "inputResponses": { "approve": { "action": "decline" } } }),
+            ))
+            .await;
+        at_once(client.reply()).await;
+        let declined = task(&mut client, 5, "tasks/get", id).await;
+        let approved_since = task(&mut client, 6, "tasks/get", id).await;
+        for answer in [&declined, &approved_since] {
+            assert_eq!(answer["result"]["status"], "completed", "{answer}");
+            assert_eq!(
+                answer["result"]["result"]["structuredContent"]["details"]["status"], "presented",
+                "{answer}"
+            );
+        }
+        assert_eq!(standing_reads(&fake.requests()), 4);
+    }
+
+    #[tokio::test]
+    async fn a_client_that_can_t_open_a_page_gets_no_input_request() {
+        let Held {
+            server,
+            deploy: transcript,
+            _home,
+            ..
+        } = held(1, &["presented"]);
+        let mut client = Client::connect(server);
+        client
+            .send(&tasked_with(
+                2,
+                "tools/call",
+                json!({ "name": "deploy", "arguments": transcript.input }),
+                &json!({ "form": {} }),
+            ))
+            .await;
+        let created = at_once(client.reply()).await;
+        let id = &created["result"]["taskId"];
+        let waiting = task(&mut client, 3, "tasks/get", id).await;
+        assert_eq!(waiting["result"]["status"], "working", "{waiting}");
+        assert!(
+            waiting["result"].get("inputRequests").is_none(),
+            "{waiting}"
+        );
+        let message = waiting["result"]["statusMessage"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(message.contains(PAGE), "{waiting}");
+    }
+
+    #[tokio::test]
+    async fn a_task_request_without_its_own_declaration_is_refused() {
+        let (_, server) = shop_with_web();
+        let mut client = Client::initialized_at(
+            server,
+            "2025-11-25",
+            json!({ "extensions": { CAPABLE: {} } }),
+        )
+        .await;
+        let today = at_once(client.call(2, "deploy", deploy_input())).await;
+        assert!(today["result"].get("taskId").is_none(), "{today}");
+        let id = DeploymentId::parse("00000000-0000-4000-8000-000000000101").unwrap();
+        client
+            .send(&request(
+                3,
+                "tasks/get",
+                json!({ "taskId": format!("deployment:{id}") }),
+            ))
+            .await;
+        let refused = at_once(client.reply()).await;
+        assert_eq!(refused["error"]["code"], -32021, "{refused}");
     }
 }
