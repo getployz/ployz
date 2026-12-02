@@ -217,12 +217,12 @@ started keeps going in Cloud, and the error names the tool that shows where it s
 stopped while Cloud had not yet answered its change says the change may have landed, and the
 agent can resend it without running it twice.
 
-Agent apps that support MCP tasks, such as Claude Code, claude.ai and VS Code 1.149 or later,
-follow a deploy, redeploy or started deployment as a task instead. The task shows each step as
-the deployment goes, then its result, with no 30-minute limit. A deploy that waits for your
-approval shows as a task that asks you to open the approval page, or names the page in an app
-that can't open links. Opening it approves nothing: the task waits until you approve or deny on
-the page, then follows the deployment. Cancelling the task cancels the deployment, as
+Agent apps that run `ployz mcp` and support MCP tasks, such as Claude Code and VS Code 1.149 or
+later, follow a deploy, redeploy or started deployment as a task instead. The task shows each
+step as the deployment goes, then its result, with no 30-minute limit. A deploy that waits for
+your approval shows as a task that asks you to open the approval page. An app that can't open
+links gets the approval link in the tool's reply, as before. Opening the page approves nothing:
+the task waits until you approve or deny there, then follows the deployment. Cancelling the task cancels the deployment, as
 `deployment_cancel` would.
 
 ## Search the docs
