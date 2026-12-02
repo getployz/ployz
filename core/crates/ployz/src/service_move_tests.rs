@@ -486,7 +486,7 @@ fn a_down_server_leaves_the_copy_beside_it_a_source_and_reads_down_itself() {
         ..DeploySnapshot::default()
     };
     on(&mut snapshot, '2').membership = MembershipObservation::Down;
-    let missing = unread(&snapshot);
+    let (mut snapshot, missing) = snapshot.without_unread();
 
     let sources =
         move_sources(&snapshot, &missing, &ServiceSelector::parse("web").unwrap()).unwrap();

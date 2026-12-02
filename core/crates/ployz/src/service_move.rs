@@ -39,7 +39,6 @@ pub enum OldCopy {
     Unread { unconfirmed: Unconfirmed },
 }
 
-/// A Server a copy could move to, and why it can't when it can't.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct MoveDestination {
     pub server: MachineRef,
@@ -48,7 +47,6 @@ pub struct MoveDestination {
     pub refused: Option<DestinationRefused>,
 }
 
-/// A Server holding a copy the Engine would move, and where that copy could go.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct MoveSource {
     pub server: MachineRef,
@@ -517,32 +515,27 @@ impl Client {
         }
     }
 
-    /// Every Server holding a copy of `service` the Engine would move, and for each, every
-    /// Server and why its copy can't go there. A Server whose Containers went unread is
-    /// Down or Unreached, and while one is, no destination is offered.
     pub(crate) async fn move_choices(
         &mut self,
         service: &ServiceSelector,
         approvals: Approvals,
     ) -> Result<Vec<MoveSource>, MoveRefusal> {
         let machines = self.machines().await?;
-        let snapshot = self.deploy_snapshot(machines).await?;
-        let missing = unread(&snapshot);
-        let mut seen = snapshot.clone();
-        seen.container_failures.clear();
-        seen.container_omissions.clear();
+        let (seen, unread) = self.deploy_snapshot(machines).await?.without_unread();
+        let unanswered = !unread.is_empty();
+        let entry = self.entry_machine();
         let approved = Approved::new(self.clone(), approvals);
         let mut sources = Vec::new();
-        for source in move_sources(&seen, &missing, service)? {
+        for source in move_sources(&seen, &unread, service)? {
             let source = seen.machine(source).expect("a source is in the snapshot");
             let from = MachineTarget::from(&source.machine.id);
             let source_lacks = !self
-                .readers_lacking(&seen, &[source.machine.id])
+                .lacking_batched_route_reads(&seen, [source.machine.id].into_iter().chain(entry))
                 .await
                 .is_empty();
             let mut destinations = Vec::new();
             for target in &seen.machines {
-                let refused = if missing.contains(&target.machine.id) {
+                let refused = if unread.contains(&target.machine.id) {
                     Some(unread_refused(target))
                 } else {
                     let to = MachineTarget::from(&target.machine.id);
@@ -551,16 +544,20 @@ impl Client {
                         Err(refusal) => Err(refusal),
                     };
                     match destination_refused(fits)? {
+                        Some(refused) => Some(refused),
+                        None if unanswered => Some(DestinationRefused::Unanswered),
                         None if !self
-                            .readers_lacking(&seen, &[target.machine.id])
+                            .lacking_batched_route_reads(
+                                &seen,
+                                [target.machine.id].into_iter().chain(entry),
+                            )
                             .await
                             .is_empty() =>
                         {
                             Some(DestinationRefused::NeedsUpgrade)
                         }
                         None if source_lacks => Some(DestinationRefused::SourceNeedsUpgrade),
-                        None if !missing.is_empty() => Some(DestinationRefused::Unanswered),
-                        refused => refused,
+                        None => None,
                     }
                 };
                 destinations.push(MoveDestination {
@@ -576,9 +573,6 @@ impl Client {
         Ok(sources)
     }
 
-    /// What execution checks once the move is planned, before anything starts: the copy
-    /// fits on its destination with the receipt it carries, and every Server reading its
-    /// routes reads them batched.
     async fn preflight(
         &mut self,
         snapshot: &DeploySnapshot,
@@ -586,8 +580,14 @@ impl Client {
         approved: &Approved,
     ) -> Result<(), MoveRefusal> {
         self.fits_carried(snapshot, planned, approved).await?;
+        let entry = self.entry_machine();
         let names = self
-            .readers_lacking(snapshot, &[planned.copy.machine_id, planned.to.id])
+            .lacking_batched_route_reads(
+                snapshot,
+                [planned.copy.machine_id, planned.to.id]
+                    .into_iter()
+                    .chain(entry),
+            )
             .await;
         if names.is_empty() {
             return Ok(());
@@ -681,34 +681,20 @@ impl Client {
         planned.fits(snapshot, free)
     }
 
-    /// The names of the Servers among `ids`, and this entry, that can't read routes
-    /// batched.
-    async fn readers_lacking(
+    async fn lacking_batched_route_reads(
         &mut self,
         snapshot: &DeploySnapshot,
-        ids: &[ployz_core::MachineId],
+        ids: impl IntoIterator<Item = ployz_core::MachineId>,
     ) -> Vec<MachineName> {
-        let entry = self.entry_machine();
+        let ids: Vec<_> = ids.into_iter().collect();
         let readers = snapshot
             .machines
             .iter()
-            .filter(|observed| {
-                ids.contains(&observed.machine.id) || Some(observed.machine.id) == entry
-            })
+            .filter(|observed| ids.contains(&observed.machine.id))
             .map(|observed| &observed.machine);
         crate::deploy::pipeline::lacking(self, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
             .await
     }
-}
-
-/// The Servers whose Containers went unread.
-fn unread(snapshot: &DeploySnapshot) -> std::collections::BTreeSet<ployz_core::MachineId> {
-    snapshot
-        .container_failures
-        .iter()
-        .map(|failure| failure.machine_id)
-        .chain(snapshot.container_omissions.iter().copied())
-        .collect()
 }
 
 fn unread_refused(observed: &ployz_core::MachineObservation) -> DestinationRefused {
@@ -719,9 +705,6 @@ fn unread_refused(observed: &ployz_core::MachineObservation) -> DestinationRefus
     }
 }
 
-/// The read Servers holding a copy of `service` a move would take: one In, or an old copy
-/// a move already replaced, which a move finishes. Whether any destination answers
-/// doesn't matter.
 fn move_sources(
     snapshot: &DeploySnapshot,
     unread: &std::collections::BTreeSet<ployz_core::MachineId>,
@@ -729,31 +712,31 @@ fn move_sources(
 ) -> Result<Vec<ployz_core::MachineId>, MoveRefusal> {
     let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
     let identity = select_service(&services, service)?.identity.clone();
-    let holds = |id: &ployz_core::MachineId| {
+    let serves_in_rotation = |id: &ployz_core::MachineId| {
         placement::in_rotation(snapshot, &identity)
             .any(|copy| copy.machine_id == *id && *copy.rotation() == CopyRotation::In)
-            || snapshot.containers.iter().any(|old| {
-                old.machine_id == *id
-                    && old.kind == ContainerKind::ServiceContainer
-                    && old.identity() == identity
-                    && match old.rotation() {
-                        CopyRotation::In => is_active_runtime(&old.runtime),
-                        CopyRotation::Out => true,
-                        CopyRotation::Pending | CopyRotation::Held(_) => false,
-                    }
-                    && placement::promoted(snapshot, &identity, old).is_some()
-            })
+    };
+    let replaced_old_copy = |id: &ployz_core::MachineId| {
+        snapshot.containers.iter().any(|old| {
+            old.machine_id == *id
+                && old.kind == ContainerKind::ServiceContainer
+                && old.identity() == identity
+                && match old.rotation() {
+                    CopyRotation::In => is_active_runtime(&old.runtime),
+                    CopyRotation::Out => true,
+                    CopyRotation::Pending | CopyRotation::Held(_) => false,
+                }
+                && placement::promoted(snapshot, &identity, old).is_some()
+        })
     };
     Ok(snapshot
         .machines
         .iter()
         .map(|observed| observed.machine.id)
-        .filter(|id| !unread.contains(id) && holds(id))
+        .filter(|id| !unread.contains(id) && (serves_in_rotation(id) || replaced_old_copy(id)))
         .collect())
 }
 
-/// Why a destination is refused, when the refusal is that Server's own; a refusal that
-/// holds for every Server is the error.
 fn destination_refused(
     preflight: Result<(), MoveRefusal>,
 ) -> Result<Option<DestinationRefused>, MoveRefusal> {

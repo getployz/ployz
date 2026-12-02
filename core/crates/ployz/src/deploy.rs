@@ -534,6 +534,18 @@ impl DeploySnapshot {
             .find(|machine| machine.machine.id == id)
     }
 
+    /// This snapshot with its unread Servers' listing failures dropped, so planning reads
+    /// them as holding nothing, and those Servers.
+    pub(crate) fn without_unread(mut self) -> (Self, std::collections::BTreeSet<MachineId>) {
+        let unread = self
+            .container_failures
+            .drain(..)
+            .map(|failure| failure.machine_id)
+            .chain(self.container_omissions.drain(..))
+            .collect();
+        (self, unread)
+    }
+
     pub(crate) fn machine_named(&self, name: &MachineName) -> Option<&MachineObservation> {
         self.machines
             .iter()
