@@ -808,9 +808,10 @@ pub struct IngressCheck {
 /// Fails when observation fails.
 pub(crate) async fn fill_slots(
     client: &mut Client,
+    asked: &[MachineId],
     cancel: &CancellationToken,
 ) -> Result<IngressCheck, Failure> {
-    let Planned { check, missing } = plan_slots(client).await?;
+    let Planned { check, missing } = plan_slots(client, asked).await?;
     if cancel.is_cancelled() {
         return Ok(IngressCheck::default());
     }
@@ -972,7 +973,7 @@ fn stage_failure(failure: &IngressDoorsFailure) -> IngressFailure {
 ///
 /// Fails when observation fails.
 pub(crate) async fn planned_slots(client: &mut Client) -> Result<IngressCheck, Failure> {
-    Ok(plan_slots(client).await?.check)
+    Ok(plan_slots(client, &[]).await?.check)
 }
 
 /// What each ingress Server's observation asks of its Ingress Proxy.
@@ -982,12 +983,12 @@ struct Planned {
     missing: Vec<DoorMachine>,
 }
 
-async fn plan_slots(client: &mut Client) -> Result<Planned, Failure> {
+async fn plan_slots(client: &mut Client, asked: &[MachineId]) -> Result<Planned, Failure> {
     let machines = client.machines().await?;
     let doors = door_machines(&machines);
     let mut check = IngressCheck::default();
     let mut missing = Vec::new();
-    for repair in client.plan_ingress_repairs().await? {
+    for repair in client.plan_ingress_repairs(asked).await? {
         let Some(machine) = doors.iter().find(|machine| machine.id == repair.machine_id) else {
             continue;
         };

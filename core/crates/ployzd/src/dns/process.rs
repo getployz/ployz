@@ -9,7 +9,10 @@ use std::{
 use futures_util::StreamExt;
 use hickory_server::Server;
 use ployz_core::MachineId;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    time::Instant,
+};
 use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
 
@@ -36,6 +39,8 @@ use crate::{
 pub const ABDICATED: u8 = 78;
 
 const TICK: Duration = Duration::from_secs(1);
+const BATCH_QUIET: Duration = Duration::from_millis(50);
+const BATCH_LIMIT: Duration = Duration::from_millis(500);
 const BACKOFF_MIN: Duration = Duration::from_millis(250);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
 
@@ -406,9 +411,20 @@ async fn watch_projection(
         async move { (started, load_snapshot(replicated).await) }
     });
     tokio::pin!(refreshes);
-    let mut pending_snapshot = false;
+    let mut reread = Reread::Nothing;
     loop {
+        let due = match reread {
+            Reread::Batch { due, .. } => Some(due),
+            Reread::Nothing | Reread::Retry => None,
+        };
         let rebuild = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return Ok(Watched::Shutdown),
+            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
+                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
+                reloaded
+            }
             Some((started, loaded)) = refreshes.next() => {
                 if changes.stalled() || kept.stalled() {
                     return Ok(Watched::Lost(Lost::Stream(CorrosionError::SnapshotStalled)));
@@ -416,7 +432,7 @@ async fn watch_projection(
                 match loaded {
                     Ok(snapshot) if started == epoch.load(Ordering::Relaxed) => {
                         inputs.load(snapshot);
-                        pending_snapshot = false;
+                        reread = Reread::Nothing;
                         true
                     }
                     Ok(_) => false,
@@ -430,32 +446,43 @@ async fn watch_projection(
                     }
                 }
             }
-            changed = changes.changed() => {
-                if let Err(error) = changed {
-                    return Ok(Watched::Lost(Lost::Stream(error)));
+            Some(result) = membership.next() => {
+                if read_token(token_file).is_ok_and(|current| &current != token) {
+                    return Ok(Watched::Lost(Lost::TokenRotated));
                 }
-                epoch.fetch_add(1, Ordering::Relaxed);
-                pending_snapshot = true;
-                reload_snapshot(replicated, inputs, &mut pending_snapshot, &epoch).await
+                let membership = inputs.reach.update_down(result);
+                let retried = matches!(reread, Reread::Retry)
+                    && reload_snapshot(replicated, inputs, &epoch).await;
+                if retried {
+                    reread = Reread::Nothing;
+                }
+                membership || retried
             }
             changed = kept.changed() => {
                 if let Err(error) = changed {
                     return Ok(Watched::Lost(Lost::Stream(error)));
                 }
                 epoch.fetch_add(1, Ordering::Relaxed);
-                pending_snapshot = true;
-                reload_snapshot(replicated, inputs, &mut pending_snapshot, &epoch).await
+                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
+                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
+                reloaded
             }
-            Some(result) = membership.next() => {
-                if read_token(token_file).is_ok_and(|current| &current != token) {
-                    return Ok(Watched::Lost(Lost::TokenRotated));
+            changed = changes.changed() => {
+                if let Err(error) = changed {
+                    return Ok(Watched::Lost(Lost::Stream(error)));
                 }
-                let membership = inputs.reach.update_down(result);
-                let retried = pending_snapshot
-                    && reload_snapshot(replicated, inputs, &mut pending_snapshot, &epoch).await;
-                membership || retried
+                epoch.fetch_add(1, Ordering::Relaxed);
+                let now = Instant::now();
+                let limit = match reread {
+                    Reread::Batch { limit, .. } => limit,
+                    Reread::Nothing | Reread::Retry => now + BATCH_LIMIT,
+                };
+                reread = Reread::Batch {
+                    due: (now + BATCH_QUIET).min(limit),
+                    limit,
+                };
+                false
             }
-            () = shutdown.cancelled() => return Ok(Watched::Shutdown),
         };
         if rebuild {
             answers.replace(inputs.build())?;
@@ -463,16 +490,21 @@ async fn watch_projection(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Reread {
+    Nothing,
+    Batch { due: Instant, limit: Instant },
+    Retry,
+}
+
 async fn reload_snapshot(
     replicated: &ReplicatedStore,
     inputs: &mut ProjectionInputs,
-    pending: &mut bool,
     epoch: &AtomicU64,
 ) -> bool {
     match load_snapshot(replicated).await {
         Ok(snapshot) => {
             inputs.load(snapshot);
-            *pending = false;
             epoch.fetch_add(1, Ordering::Relaxed);
             true
         }

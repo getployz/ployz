@@ -1300,7 +1300,7 @@ impl Session {
             )
             .await
             .map_err(RpcError::from)?;
-            crate::ingress::fill_slots(&mut client, cancel)
+            crate::ingress::fill_slots(&mut client, &[id], cancel)
                 .await
                 .map_err(|failure| failure.report())
         })

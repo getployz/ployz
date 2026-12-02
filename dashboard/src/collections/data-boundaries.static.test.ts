@@ -116,6 +116,7 @@ const ON_DEMAND_READS = {
   strayNamespacesQueryOptions: "asks about the Namespaces the Servers report live, known only once the Runtime Watch answers",
   serviceMarkersQueryOptions: "one per canvas card, asking every Server live; the card shows nothing extra until it answers, so the canvas never waits on a slow Server",
   pendingJoinsQueryOptions: "asks every Server live for joins waiting on a passkey, so a slow Server would hold the Servers page; the list appears once they answer",
+  claimsLiveQueryOptions: "read only by people who can add a Server, to decide whether the Servers page polls for joins; the page shows nothing from it",
   deviceApprovalQueryOptions: "the Device `ployz login` files once its sign-in lands, after the page opened; polled until it does",
   installKeyQueryOptions: "asks the Servers live which passkey they trust, read fresh each time an install command is shown",
   agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
