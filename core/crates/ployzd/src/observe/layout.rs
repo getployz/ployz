@@ -77,11 +77,14 @@ impl StoreRoot {
         self.0.parent().unwrap_or(&self.0)
     }
 
-    /// Creates the store, first deleting any version dir that is not `v1`.
+    /// Creates the store, then deletes any version dir that is not `v1` and the dirs earlier
+    /// releases left in `v1`, but only once the data dir holds a Machine record.
     ///
     /// The store is disposable, so a format this release does not know is
     /// thrown away rather than migrated. Only names shaped like a version
-    /// (`v` and digits) are deleted.
+    /// (`v` and digits) are deleted. Observe starts before the daemon claims the data dir,
+    /// and until a record makes it Ployz's, these paths are someone else's: the claim
+    /// refuses a dir holding any of them.
     ///
     /// # Errors
     ///
@@ -91,6 +94,11 @@ impl StoreRoot {
     pub fn prepare(&self) -> io::Result<()> {
         let parent = self.base();
         create_store_dir(parent)?;
+        create_store_dir(&self.0)?;
+        let data_dir = parent.parent().unwrap_or(parent);
+        if !crate::machine::store::holds_record(data_dir)? {
+            return Ok(());
+        }
         for entry in fs::read_dir(parent)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -103,7 +111,6 @@ impl StoreRoot {
                 fs::remove_dir_all(entry.path())?;
             }
         }
-        create_store_dir(&self.0)?;
         let retired = RETIRED_OUTBOXES
             .iter()
             .map(|name| self.0.join(OUTBOX_DIR).join(name))
@@ -435,6 +442,7 @@ mod tests {
         std::fs::create_dir_all(parent.join("v2/outbox/x")).unwrap();
         std::fs::create_dir_all(parent.join("notes")).unwrap();
         std::fs::write(parent.join("v1x"), b"keep").unwrap();
+        std::fs::write(docker.0.join("machine.json"), b"{}").unwrap();
         let root = StoreRoot::under(&docker.0);
         root.prepare().unwrap();
         root.prepare().unwrap();
@@ -454,10 +462,32 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join("1.jsonl"), b"{}\n").unwrap();
         }
+        std::fs::write(docker.0.join("machine.json"), b"{}").unwrap();
         root.prepare().unwrap();
         root.prepare().unwrap();
         assert!(!pageviews.exists());
         assert!(!root.path().join("metrics").exists());
+    }
+
+    #[test]
+    fn prepare_deletes_nothing_in_a_data_dir_without_a_record() {
+        let docker = TestDir::new("ployzd-observe-layout-unclaimed");
+        let root = StoreRoot::under(&docker.0);
+        let foreign = [
+            docker.0.join("observe/v2/notes.txt"),
+            root.path().join("outbox/requests/notes.txt"),
+            root.path().join("analytics/notes.txt"),
+        ];
+        for file in &foreign {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"someone else's").unwrap();
+        }
+        root.prepare().unwrap();
+        for file in &foreign {
+            assert_eq!(std::fs::read(file).unwrap(), b"someone else's");
+        }
+        assert!(root.path().is_dir());
+        assert!(!holds_only_store(&docker.0).unwrap());
     }
 
     #[test]
