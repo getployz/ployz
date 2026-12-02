@@ -336,7 +336,7 @@ async fn install_locked(
             assess::verify_disk()?;
             verify_docker()?;
             finished("Checked the disk and Docker", started);
-            images::start();
+            images::spawn_first_pulls();
             prepare_storage(storage, paths)?;
             let started = Instant::now();
             install_prerequisites()?;
