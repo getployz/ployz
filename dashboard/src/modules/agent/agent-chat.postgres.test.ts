@@ -25,6 +25,7 @@ import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { scriptedAgent } from "#/test/agent-call";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000a601";
 const PROJECT = "00000000-0000-4000-8000-00000000a603";
@@ -291,7 +292,7 @@ it.live("a turn that posts the client's whole transcript back stores each tool r
   }));
 
 /** Shop's one Server, fra-1, runs the only copy of web, a Global, which refuses a drain of it. */
-const lastGlobalCopy = Effect.provideService(OrganizationRuntime, {
+const lastGlobalCopy = Effect.provideService(OrganizationRuntime, withRows({
   cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
     agentAsk: () => Effect.succeed({
@@ -310,7 +311,7 @@ const lastGlobalCopy = Effect.provideService(OrganizationRuntime, {
       }],
     })),
   }) }),
-});
+}));
 
 const admits = (writes: ReturnType<Effect.Success<ReturnType<typeof sidebar>>["watchWrites"]>) =>
   writes.mock.calls.filter(([, command]) => command.command === "admit");

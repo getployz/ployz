@@ -657,7 +657,52 @@ async fn gather_deploy_snapshot(
     }
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps && intent.options.removals.is_empty() {
+        snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
+    }
     Ok(snapshot)
+}
+
+async fn stored_namespace_holders(
+    client: &Client,
+    intent: &DeployIntent,
+) -> Option<BTreeSet<MachineId>> {
+    let view = tokio::time::timeout(crate::connect::target_read_timeout(), async {
+        client.runtime_rows().await
+    })
+    .await
+    .ok()?
+    .ok()?;
+    let undecoded = [ployz_core::RowKind::Container, ployz_core::RowKind::Volume]
+        .into_iter()
+        .any(|kind| view.incomplete(kind).next().is_some());
+    if undecoded {
+        return None;
+    }
+    let mounted: BTreeSet<_> = intent
+        .target
+        .iter()
+        .flat_map(|spec| {
+            spec.volume_graph()
+                .mounted_volumes()
+                .filter_map(|volume| volume.source.docker_volume_name().cloned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let prefix = format!("{}_", intent.namespace);
+    let containers = view
+        .containers()
+        .filter(|container| container.namespace == intent.namespace)
+        .map(|container| container.machine_id);
+    let volumes = view
+        .volumes()
+        .filter(|volume| {
+            volume.id.name.as_str().starts_with(&prefix) || mounted.contains(&volume.id.name)
+        })
+        .map(|volume| volume.id.machine_id);
+    Some(containers.chain(volumes).collect())
 }
 
 async fn hostname_warnings(

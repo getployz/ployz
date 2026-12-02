@@ -21,7 +21,7 @@ use ployz_core::{
     ExecutionError, MachineTarget, Namespace, ObservedDataLoss, OpaquePayload,
     PublishCertificateMaterialRequest, RUNTIME_CHANGES_CAPABILITY, Registered,
     RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponseBody,
-    VolumeRemoval, op,
+    RuntimeChangesRequest, VolumeRemoval, op,
 };
 
 pub use payloads::generated_files;
@@ -871,7 +871,8 @@ impl Session {
             .map(|list| list.machines)
     }
 
-    /// Open the entry's runtime changes: one snapshot, then keyed row changes.
+    /// Open the entry's runtime changes: one snapshot, then keyed row changes. Machine rows
+    /// carry their join date in place of their join approval.
     ///
     /// # Errors
     ///
@@ -883,10 +884,13 @@ impl Session {
             .await?;
         let client = self.client()?;
         let entry = MachineTarget::from(&description.machine_id);
+        let request = RuntimeChangesRequest {
+            compact_machines: true,
+        };
         let stream = tokio::select! {
             biased;
             () = self.inner.cancel.cancelled() => return Err(closed()),
-            stream = client.runtime_changes() => stream
+            stream = client.runtime_changes(request) => stream
                 .map_err(|error| name_refusal(error, op::RuntimeChanges::PATH, &entry))?,
         };
         Ok(RuntimeChanges {

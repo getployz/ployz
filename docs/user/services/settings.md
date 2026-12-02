@@ -68,8 +68,8 @@ push changes those files; patterns start at the repository root, whatever the ro
 
 ### Container image
 
-Click the pencil to run another image or tag. Deploying the same tag again doesn't fetch a newer
-copy, so give each release its own tag, like `1.5.0`. See
+Click the pencil to run another image or tag. **Deploy** may keep the image a service already runs
+while its tag is unchanged, so give each release a new tag, or a new digest for a private image. See
 [Ship a new version of your image](../deploy/docker-image.md#ship-a-new-version-of-your-image).
 
 ### Registry credentials

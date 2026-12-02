@@ -16,10 +16,11 @@ use std::{
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{Stream, StreamExt};
+use ployz_core::authority::{Signed, Timestamp, join::JoinApproval};
 use ployz_core::{
     Heard, Machine, MachineId, MachineObservation, MachineRow, ManagementAddress,
-    MembershipObservation, OpaquePayload, Row, RowKind, RowOp, RuntimeChange, RuntimeOutbox,
-    RuntimeRows,
+    MembershipObservation, OpaquePayload, Row, RowKind, RowOp, RuntimeChange,
+    RuntimeChangesRequest, RuntimeOutbox, RuntimeRows,
 };
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -68,8 +69,9 @@ impl RuntimeChanges {
         machines: Option<MachineView>,
         local: LocalMachine,
         entry: MachineId,
+        request: RuntimeChangesRequest,
     ) -> Result<RuntimeChangesStream, Error> {
-        self.subscribe_with(async || {
+        self.subscribe_with(request, async || {
             let stop = CancellationToken::new();
             let machines = machines
                 .unwrap_or_else(|| MachineView::start(store.clone(), stop.child_token()))
@@ -101,6 +103,7 @@ impl RuntimeChanges {
 
     async fn subscribe_with(
         &self,
+        request: RuntimeChangesRequest,
         start: impl AsyncFnOnce() -> Result<Arc<Producer>, Error>,
     ) -> Result<RuntimeChangesStream, Error> {
         let mut current = self.current.lock().await;
@@ -115,7 +118,7 @@ impl RuntimeChanges {
                 producer
             }
         };
-        Ok(serve(producer))
+        Ok(serve(producer, request))
     }
 }
 
@@ -403,7 +406,32 @@ async fn produce<S, SFut, T, P, PFut>(
             && let Some(snapshot) = &snapshot
         {
             let heard = heard.borrow_and_update().clone();
-            let (rows, probed) = machine_rows(snapshot, &entry, telemetry.as_ref(), &heard);
+            let opened = if ready {
+                opened_approvals(
+                    shared
+                        .lock()
+                        .expect("runtime rows lock")
+                        .rows
+                        .view()
+                        .machines(),
+                )
+            } else {
+                opened_approvals(
+                    first
+                        .get(&RowKind::Machine)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|op| {
+                            if let RowOp::Put(Row::Machine(row)) = op {
+                                Some(row)
+                            } else {
+                                None
+                            }
+                        }),
+                )
+            };
+            let (rows, probed) =
+                machine_rows(snapshot, &entry, telemetry.as_ref(), &heard, &opened);
             peers_tx.send_if_modified(|current| {
                 let changed = *current != probed;
                 if changed {
@@ -462,6 +490,24 @@ fn table_ops(view: &ployz_core::RuntimeView, kind: RowKind, change: TableChange)
     }
 }
 
+struct OpenedApproval {
+    approval: Option<Signed<JoinApproval>>,
+    joined_at: Option<Timestamp>,
+}
+
+fn opened_approvals<'a>(
+    rows: impl Iterator<Item = &'a MachineRow>,
+) -> BTreeMap<MachineId, OpenedApproval> {
+    rows.map(|row| {
+        let opened = OpenedApproval {
+            approval: row.machine.join_approval.clone(),
+            joined_at: row.joined_at,
+        };
+        (row.machine.id, opened)
+    })
+    .collect()
+}
+
 /// Each Machine's row, an incomplete mark for each Machine whose row won't decode, and the
 /// peers the entry would call, which the prober asks.
 fn machine_rows(
@@ -469,6 +515,7 @@ fn machine_rows(
     entry: &MachineId,
     telemetry: Option<&RuntimeTelemetry>,
     heard: &runtime_probe::Heard,
+    opened: &BTreeMap<MachineId, OpenedApproval>,
 ) -> (Vec<RowOp>, Vec<(MachineId, ManagementAddress)>) {
     let machines = snapshot.observations.clone();
     let observed = match telemetry {
@@ -494,11 +541,18 @@ fn machine_rows(
         } else {
             None
         };
+        let joined_at = match opened.get(&id) {
+            Some(opened) if opened.approval == observation.machine.join_approval => {
+                opened.joined_at
+            }
+            _ => observation.machine.joined_at(),
+        };
         ops.push(RowOp::Put(Row::Machine(MachineRow {
             machine: observation.machine,
             membership: observation.membership,
             membership_evidence: observation.membership_evidence,
             heard,
+            joined_at,
         })));
     }
     ops.extend(snapshot.incomplete_ids.iter().map(|id| RowOp::Incomplete {
@@ -527,19 +581,23 @@ fn unavailable_machine_observations(
 }
 
 /// One stream on `producer`: its snapshot, then its outbox as fast as the client takes it.
-fn serve(producer: Arc<Producer>) -> RuntimeChangesStream {
+fn serve(producer: Arc<Producer>, request: RuntimeChangesRequest) -> RuntimeChangesStream {
     let (sender, receiver) = mpsc::channel(1);
     tokio::spawn(async move {
         tokio::select! {
             biased;
             () = sender.closed() => {}
-            () = feed(&producer, &sender) => {}
+            () = feed(&producer, request, &sender) => {}
         }
     });
     Box::pin(ReceiverStream::new(receiver))
 }
 
-async fn feed(producer: &Producer, sender: &mpsc::Sender<Result<OpaquePayload, Status>>) {
+async fn feed(
+    producer: &Producer,
+    request: RuntimeChangesRequest,
+    sender: &mpsc::Sender<Result<OpaquePayload, Status>>,
+) {
     let mut phase = producer.phase.clone();
     let started = phase
         .wait_for(|phase| !matches!(phase, Phase::Starting))
@@ -569,7 +627,7 @@ async fn feed(producer: &Producer, sender: &mpsc::Sender<Result<OpaquePayload, S
         )
     };
     let mut messages = vec![RuntimeChange::Snapshot { entry }];
-    messages.extend(rows_messages(ops, &at));
+    messages.extend(rows_messages(projected(ops, request), &at));
     messages.push(RuntimeChange::Ready);
     for message in messages {
         if !send(sender, &message).await {
@@ -604,7 +662,7 @@ async fn feed(producer: &Producer, sender: &mpsc::Sender<Result<OpaquePayload, S
             .expect("runtime rows lock")
             .at
             .clone();
-        for message in rows_messages(ops, &at) {
+        for message in rows_messages(projected(ops, request), &at) {
             if !send(sender, &message).await {
                 return;
             }
@@ -620,6 +678,18 @@ async fn send(
         .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Internal, &error));
     let failed = payload.is_err();
     sender.send(payload).await.is_ok() && !failed
+}
+
+fn projected(mut ops: Vec<RowOp>, request: RuntimeChangesRequest) -> Vec<RowOp> {
+    if !request.compact_machines {
+        return ops;
+    }
+    for op in &mut ops {
+        if let RowOp::Put(Row::Machine(row)) = op {
+            row.machine.join_approval = None;
+        }
+    }
+    ops
 }
 
 /// `ops` cut into `Rows` messages of at most [`BATCH_BYTES`] of JSON each.
@@ -674,7 +744,7 @@ pub(crate) async fn open_fixed(
         CancellationToken::new(),
     )
     .await?;
-    Ok((serve(producer), view))
+    Ok((serve(producer, RuntimeChangesRequest::default()), view))
 }
 
 fn now() -> String {

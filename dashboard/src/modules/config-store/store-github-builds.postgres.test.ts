@@ -26,6 +26,7 @@ import { logged } from "#/test/logged";
 import {
   acmeWeb, enrollStoreServer, recordStoreSealingKey, seedStoreGitService, seedStoreOrganization, storeTestCloud,
 } from "#/test/store-cloud";
+import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b001";
 /** The worker run that starts and follows the builds. */
@@ -185,12 +186,12 @@ it.live(
       yield* Effect.promise(() => store.pinSources(serversFirst, { web: HEAD }, ATTEMPT));
       const plan = { ...data, deploymentId: serversFirst };
       expect(yield* provided(planStoreGithubBuilds(plan, ATTEMPT))).toEqual([]);
-      const noBuilders = asTestDouble<OrganizationRuntimeService>()({
+      const noBuilders = asTestDouble<OrganizationRuntimeService>()(withRows({
         cancel: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
-          runtimeRows: () => Effect.succeed({ machines: [{ machine: { accepts_builds: false } }] }),
+          runtimeRows: () => Effect.succeed({ machines: [{ machine: { accepts_builds: false } }], incomplete: [] }),
         }) }),
-      });
+      }));
       expect(yield* provided(planStoreGithubBuilds(plan, ATTEMPT).pipe(Effect.provideService(OrganizationRuntime, noBuilders))))
         .toMatchObject([{ build: `${serversFirst}.web`, hasNext: false }]);
 
@@ -225,15 +226,15 @@ it.live(
       yield* write({ command: "admit", admit: "deploy", id: oldServer, environment: here, services: [], version: null, accept_volume_loss: [] });
       yield* Effect.promise(() => store.githubBegin(oldServer, ATTEMPT));
       yield* Effect.promise(() => store.pinSources(oldServer, { web: HEAD }, ATTEMPT));
-      const lacking = asTestDouble<OrganizationRuntimeService>()({
+      const lacking = asTestDouble<OrganizationRuntimeService>()(withRows({
         cancel: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
           runtimeRows: () => Effect.succeed({ machines: [
             { machine: { name: "fsn-1", runtime: { capabilities: [] } } },
             { machine: { name: "hel-1", runtime: { capabilities: ["ployz.logs.tail.v1"] } } },
-          ] }),
+          ], incomplete: [] }),
         }) }),
-      });
+      }));
       const oldTarget = { ...target, build: `${oldServer}.web` };
       expect(yield* provided(startStoreGithubBuild(ORGANIZATION, oldTarget).pipe(Effect.provideService(OrganizationRuntime, lacking))))
         .toEqual({ kind: "done" });

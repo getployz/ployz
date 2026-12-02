@@ -213,9 +213,12 @@ fn choose_endpoint(
 }
 
 #[must_use]
-pub fn peers_for(observer_id: &MachineId, machines: &[Machine]) -> Vec<MeshPeer> {
+pub fn peers_for<'a>(
+    observer_id: &MachineId,
+    machines: impl IntoIterator<Item = &'a Machine>,
+) -> Vec<MeshPeer> {
     machines
-        .iter()
+        .into_iter()
         .filter(|machine| machine.id != *observer_id)
         .map(|machine| MeshPeer {
             machine_id: machine.id,

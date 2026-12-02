@@ -499,6 +499,17 @@ impl LocalMachineRecord {
         self.filters_peers
     }
 
+    pub(crate) fn peers_as(&self, other: &Self) -> bool {
+        self.body == other.body
+            && self.filters_peers == other.filters_peers
+            && self.trusted_machines == other.trusted_machines
+            && self.removed_members == other.removed_members
+            && self.management_clients == other.management_clients
+            && self.passkeys == other.passkeys
+            && self.grants == other.grants
+            && self.membership_cluster == other.membership_cluster
+    }
+
     pub(crate) fn pins_machine(&self, machine: &Machine) -> bool {
         self.machine()
             .is_some_and(|own| ployz_core::authority::Member::from(own).matches(machine))

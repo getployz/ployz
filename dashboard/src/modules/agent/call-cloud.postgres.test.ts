@@ -35,6 +35,7 @@ import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { approveSigned } from "#/test/passkey-approval";
+import { withRows } from "#/test/organization-runtime";
 
 /**
  * `send` from a person's own `ployz`: when Cloud asks them, they say yes, and it goes again with the digest Cloud named.
@@ -145,13 +146,13 @@ describe("callCloud", () => {
   };
   const member: Caller = { userId: "user-1", organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "agent" };
 
-  const runtime = (opened: ScopedRuntimeClientSession, opens: Array<string>) => Effect.provideService(OrganizationRuntime, {
+  const runtime = (opened: ScopedRuntimeClientSession, opens: Array<string>) => Effect.provideService(OrganizationRuntime, withRows({
     cancel: () => Effect.void, attach: () => Effect.void,
     open: (organizationId: string) => Effect.sync(() => {
       opens.push(organizationId);
       return opened;
     }),
-  });
+  }));
 
   // Catches a polled Server run named by its raw id whenever the runtime has no frame to name it.
   it.live("names a polled Server run by the name Cloud keeps when the runtime has no frame", () =>

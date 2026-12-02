@@ -10,6 +10,7 @@ import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.serv
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
+import { withRows } from "#/test/organization-runtime";
 
 const ORG = "00000000-0000-4000-8000-00000000d401";
 const PROJECT = "00000000-0000-4000-8000-00000000d402";
@@ -53,7 +54,7 @@ const write = (command: ConfigCommand) => callStore(ORG, null, { operation: "wri
 it.live("a switch redeploys the moving Service as it runs, and leaves every staged edit staged", () => Effect.gen(function* () {
   const services = yield* storeTestCloud();
   const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(
-    Effect.provideService(OrganizationRuntime, { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: servers }) }),
+    Effect.provideService(OrganizationRuntime, withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "connected" as const, connected: servers }) })),
     Effect.provide(services),
   );
   yield* provided(Effect.gen(function* () {

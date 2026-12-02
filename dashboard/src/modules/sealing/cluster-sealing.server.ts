@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { currentFounder, currentGeneration } from "#/modules/runtime/connections.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
-import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
+import { firstRuntimeRowsThrough } from "#/modules/runtime/organization-runtime.server";
 
 /**
  * The key a client seals an Organization's Sealed values to, once its Cluster has one. `publicKey` is the Cluster's
@@ -32,7 +32,7 @@ export const readClusterSealingToSeal = Effect.fn("ClusterSealing.readToSeal")(f
   const pairing = yield* currentFounder(organizationId);
   if (recorded.state === "ready" || pairing === null || pairing.founder === null) return recorded;
   const { generation, founder } = pairing;
-  const frame = yield* firstRuntimeRows(organizationId, { only: founder }).pipe(Effect.orElseSucceed(() => null));
+  const frame = yield* firstRuntimeRowsThrough(organizationId, { only: founder }).pipe(Effect.orElseSucceed(() => null));
   if (frame === null) {
     yield* Effect.logWarning("The Cluster's first Server didn't answer, so its Sealing Key stays unrecorded.")
       .pipe(Effect.annotateLogs({ organizationId, founder }));

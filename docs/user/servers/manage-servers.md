@@ -1158,6 +1158,10 @@ What Ployz Cloud shows before you say yes names the server and each volume whose
 it, as those are lost with it. A volume with a mirror or a writer on another server isn't listed.
 Without Ployz Cloud, `ployz` lists them itself, as `ployz server rm` does.
 
+If Ployz Cloud is still forgetting a server and you run `ployz server forget` for it again, Ployz
+Cloud says the server is already being forgotten instead of asking again. The server disappears from
+`ployz server ls` when the forget succeeds.
+
 Once you say yes, forgetting a server that doesn't answer takes seconds, whether it shows as
 offline or still up. `ployz server forget` says `Forgot Server web-2.` once it's done.
 

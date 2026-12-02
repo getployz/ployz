@@ -14,6 +14,7 @@ import { actOnContainer, requestServiceAct, serviceOperations } from "#/modules/
 import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000d01";
 const userId = "00000000-0000-4000-8000-000000000d02";
@@ -33,7 +34,7 @@ describe("act-service", () => {
   const runEffect = makeInngestEffectRunner(<A, E>(operation: Effect.Effect<A, E, Database | OrganizationRuntime | InngestClient>) =>
     harness.runEffect(operation.pipe(
       Effect.provideService(InngestClient, inngest),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
           observeService: () => Effect.succeed(copies),
@@ -43,7 +44,7 @@ describe("act-service", () => {
           stopContainer: (_machine: string, container: string) => { calls.push(`stop ${container}`); return answer(`stop ${container}`).pipe(Effect.asVoid); },
           startContainer: (_machine: string, container: string) => { calls.push(`start ${container}`); return answer(`start ${container}`); },
         }) }),
-      }),
+      })),
     ))) as typeof runInngestEffect;
 
   const request = (verb: ServiceVerb, attemptId: string = crypto.randomUUID()) =>

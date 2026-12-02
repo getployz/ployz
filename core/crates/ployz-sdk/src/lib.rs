@@ -1255,7 +1255,7 @@ impl RuntimeRows {
             .collect();
         let joined_at: std::collections::BTreeMap<_, _> = view
             .machines()
-            .filter_map(|row| Some((row.machine.id, row.machine.joined_at()?)))
+            .filter_map(|row| Some((row.machine.id, row.joined_at()?)))
             .collect();
         to_json(&serde_json::json!({
             "entry": view.entry(),

@@ -7,12 +7,13 @@ import { Database } from "#/server/database.server";
 import { placementChanges } from "#/modules/volume-placement/volume-placement";
 import { COPIES } from "./volume-run.test-fixture";
 import { observeVolumeMembers } from "#/modules/volume-run/volume-run.cluster.server";
+import { withRows } from "#/test/organization-runtime";
 
 const A = "a".padEnd(32, "0") as MachineId;
 const B = "b".padEnd(32, "0") as MachineId;
 
 const observing = (incomplete: readonly MachineId[]) => observeVolumeMembers("org-1", "pg-data").pipe(
-  Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
+  Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()(withRows({
     cancel: () => Effect.void,
     open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
       runtimeRows: () => Effect.succeed({
@@ -22,7 +23,7 @@ const observing = (incomplete: readonly MachineId[]) => observeVolumeMembers("or
       }),
       volumeSwitch: () => Effect.succeed({ copy: COPIES.writer }),
     }) }),
-  })),
+  }))),
   // Only a Server that lacks the verb reads its release channel from the database.
   Effect.provideService(Database, undefined as never),
   Effect.runPromise,

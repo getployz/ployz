@@ -378,13 +378,25 @@ pub(super) fn visible(view: &DeploymentView) -> bool {
         || view
             .preview
             .as_ref()
-            .is_some_and(|preview| !preview.noop() || preview.has_observation_gaps())
+            .is_some_and(|preview| !preview.noop() || observed_partly(preview))
         || view.builds.iter().any(|build| {
             matches!(
                 build.status,
                 BuildStatus::Building | BuildStatus::Built | BuildStatus::Failed
             )
         })
+}
+
+/// A Server whose observation this Deploy lacks, named in its warnings whether or not
+/// it left the result incomplete.
+fn observed_partly(preview: &ployz_core::DeployPreview) -> bool {
+    preview.warnings.iter().any(|warning| {
+        matches!(
+            warning,
+            ployz_core::DeployWarning::ObservationFailed { .. }
+                | ployz_core::DeployWarning::ObservationOmitted { .. }
+        )
+    })
 }
 
 pub(super) fn noop(view: &DeploymentView) -> bool {
@@ -398,7 +410,7 @@ pub(super) fn noop(view: &DeploymentView) -> bool {
         && view
             .preview
             .as_ref()
-            .is_some_and(|preview| preview.noop() && !preview.has_observation_gaps())
+            .is_some_and(|preview| preview.noop() && !observed_partly(preview))
 }
 
 /// Said for a Deployment that changed nothing on the Servers: it still recorded the
@@ -672,7 +684,6 @@ pub(super) fn completion(
         || !waiting(view).is_empty()
         || left_a_gap(view)
         || left_a_copy_running(view)
-        || ingress_unchecked(view).next().is_some()
     {
         return Err(Failure::partial());
     }
@@ -2629,15 +2640,14 @@ mod tests {
     }
 
     #[test]
-    fn an_applied_deploy_that_couldnt_check_ingress_is_partial() {
+    fn an_applied_deploy_that_couldnt_check_ingress_is_whole() {
         let mut view = view();
         view.deployment.status = DeploymentStatus::Applied;
         view.deployment.outcome = None;
         view.deployment.warnings = vec![DeploymentWarning::IngressUnchecked {
             cause: "Server lab-1 isn't answering".into(),
         }];
-        let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
-        assert_eq!(crate::ui::after_result(&failure), 3);
+        assert!(completion(&view, None, Again::Services(&[]), command).is_ok());
     }
 
     /// A failed `deploy` names itself again as typed, without the yes Cloud weighs against
@@ -2906,6 +2916,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_deploy_beside_a_silent_server_still_names_it() {
+        use ployz_core::{DeployPreview, DeployWarning, ObservationKind};
+        let mut view = view();
+        view.deployment.status = DeploymentStatus::Applied;
+        for node in &mut view.nodes {
+            node.outcome = NodeStatus::Unchanged;
+        }
+        let mut preview = DeployPreview::new(Vec::new(), Vec::new(), view.namespace.clone());
+        preview.warnings = vec![DeployWarning::ObservationFailed {
+            gap: None,
+            kind: ObservationKind::Container,
+            machine_id: crate::global_fixtures::machine('b', "web-2").id,
+            machine_name: Some("web-2".parse().unwrap()),
+            message: "target Machine RPC timed out".into(),
+        }];
+        view.preview = Some(preview);
+        assert!(!noop(&view) && visible(&view));
+        assert!(completion(&view, None, Again::Services(&[]), command).is_ok());
+    }
+
+    #[test]
     fn an_unchecked_ingress_is_work_with_an_unknown_row_and_a_retry_warning() {
         use ployz_core::DeployPreview;
         let mut view = view();
@@ -2929,8 +2960,7 @@ mod tests {
             },
         ];
         assert!(!noop(&view) && visible(&view));
-        let partial = completion(&view, None, Again::Services(&[]), command).unwrap_err();
-        assert_eq!(crate::ui::after_result(&partial), 3);
+        assert!(completion(&view, None, Again::Services(&[]), command).is_ok());
         assert!(frame(&view).rows.iter().any(|row| {
             row.subject == Subject::Unlocated(QualifiedService::system_ingress())
                 && row.state == State::Unknown

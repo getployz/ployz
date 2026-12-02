@@ -89,7 +89,9 @@ async fn the_snapshot_derives_services_and_keeps_incomplete_rows_apart() {
     );
     assert_eq!(
         *service.changes_requests.lock().unwrap(),
-        [RuntimeChangesRequest {}]
+        [RuntimeChangesRequest {
+            compact_machines: true
+        }]
     );
     assert_no_list_rpc(&service);
     assert_eq!(
@@ -121,7 +123,7 @@ async fn the_server_sends_negotiated_gzip() {
         .await
         .unwrap()
         .accept_compressed(CompressionEncoding::Gzip);
-    let request = op::RuntimeChanges::into_request(RuntimeChangesRequest {})
+    let request = op::RuntimeChanges::into_request(RuntimeChangesRequest::default())
         .encode()
         .unwrap();
 
@@ -288,7 +290,14 @@ async fn a_reconnect_starts_with_a_fresh_snapshot_and_no_cursor() {
     assert_ne!(reconnect.view(), first.view());
     assert_eq!(
         *service.changes_requests.lock().unwrap(),
-        [RuntimeChangesRequest {}, RuntimeChangesRequest {}]
+        [
+            RuntimeChangesRequest {
+                compact_machines: true
+            },
+            RuntimeChangesRequest {
+                compact_machines: true
+            }
+        ]
     );
     changes.cancel();
 }

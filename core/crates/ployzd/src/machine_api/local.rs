@@ -779,7 +779,8 @@ impl MachineRpc for MachineService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<Self::RuntimeChangesStream>, Status> {
-        op::RuntimeChanges::from_request_body(request_body(request)?).map_err(invalid_request)?;
+        let request = op::RuntimeChanges::from_request_body(request_body(request)?)
+            .map_err(invalid_request)?;
         let store = self
             .ready_replicated()
             .map_err(|error| Status::unavailable(error.message))?
@@ -787,7 +788,13 @@ impl MachineRpc for MachineService {
         let entry_id = self.local_record().id();
         let stream = self
             .runtime_changes
-            .subscribe(store, self.machines.clone(), self.local.clone(), entry_id)
+            .subscribe(
+                store,
+                self.machines.clone(),
+                self.local.clone(),
+                entry_id,
+                request,
+            )
             .await
             .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))?;
         Ok(Response::new(stream))

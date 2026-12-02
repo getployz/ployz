@@ -12,12 +12,13 @@ import { dockerVolumeName } from "#/modules/runtime/naming";
 import { Database } from "#/server/database.server";
 import { acmeWeb, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { nameLostVolumes, planRemove } from "./server-operations.server";
+import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f001";
 const fra1 = "f".repeat(32) as MachineId;
 
 /** A Cluster of fra-1 alone, holding Docker volume `docker`. */
-const clusterHolding = (docker: string) => Layer.succeed(OrganizationRuntime, {
+const clusterHolding = (docker: string) => Layer.succeed(OrganizationRuntime, withRows({
   cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({
     status: "connected" as const,
@@ -29,7 +30,7 @@ const clusterHolding = (docker: string) => Layer.succeed(OrganizationRuntime, {
       })),
     }),
   }),
-});
+}));
 
 it.live("a Server removal's ask names each Volume it deletes as Ployz names it, not by its Docker name", () => Effect.gen(function* () {
   const services = yield* storeTestCloud();
