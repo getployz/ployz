@@ -917,19 +917,17 @@ impl Client {
     }
 
     pub(crate) async fn observe_machine_storage(&self, machines: &mut [MachineObservation]) {
-        let observed = fan_out(
-            machines.iter().filter(|machine| machine.invites_rpc()),
-            |machine| observe_machine_storage(self.clone(), machine.machine.id),
-        )
-        .await;
-        for success in observed.successes {
-            if let Some(machine) = machines
-                .iter_mut()
-                .find(|machine| machine.machine.id == success.machine_id)
-            {
-                machine.storage = success.value;
-            }
-        }
+        let reads = machines
+            .iter_mut()
+            .filter(|machine| machine.invites_rpc())
+            .map(|machine| async move {
+                if let Some(storage) =
+                    observe_machine_storage(self.clone(), machine.machine.id).await
+                {
+                    machine.storage = Some(storage);
+                }
+            });
+        join_all(reads).await;
     }
 
     /// List Containers on every visible Machine and derive the observed Services.
@@ -1817,7 +1815,7 @@ fn server_did_not_respond(name: &MachineName) -> RpcError {
 async fn observe_machine_storage(
     client: Client,
     machine_id: MachineId,
-) -> Result<Option<Option<MachineStorageObservation>>, RpcError> {
+) -> Option<MachineStorageObservation> {
     let target = MachineTarget::from(&machine_id);
     let observation = async {
         let description = client
@@ -1826,11 +1824,11 @@ async fn observe_machine_storage(
                 Call::once().to(&target),
             )
             .await
-            .map_err(unanswered_kept)?;
+            .ok()?;
         if !description.supports(MACHINE_STORAGE_OBSERVATION_CAPABILITY) {
-            return Ok(None);
+            return None;
         }
-        Ok(client
+        client
             .call_shared::<op::Inspect>(
                 InspectRequest {
                     include_storage: true,
@@ -1839,13 +1837,13 @@ async fn observe_machine_storage(
                 Call::once().to(&target),
             )
             .await
-            .map_err(unanswered_kept)?
-            .storage)
+            .ok()?
+            .storage
     };
-    match tokio::time::timeout(crate::connect::observe_read_timeout(), observation).await {
-        Ok(observed) => observed.map(Some),
-        Err(_) => Ok(None),
-    }
+    tokio::time::timeout(crate::connect::observe_read_timeout(), observation)
+        .await
+        .ok()
+        .flatten()
 }
 
 async fn list_volumes_on_machine(

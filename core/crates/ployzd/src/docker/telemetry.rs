@@ -13,6 +13,8 @@ use ployz_core::{BridgeEndpointCapacity, ByteCapacity, MachineSubnet, MachineTel
 use super::{Error, LocalDocker};
 use crate::host_capacity::{filesystem_space, memory_capacity};
 
+const DOCKER_ROOT_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// The ployz bridge's capacity, and the addresses its Containers hold.
 pub(super) struct Bridge {
     pub(super) capacity: BridgeEndpointCapacity,
@@ -78,7 +80,14 @@ impl LocalDocker {
     }
 
     pub(super) async fn docker_root_space(&self) -> Result<ByteCapacity, Error> {
-        let info = self.client.info().await?;
+        let info = tokio::time::timeout(DOCKER_ROOT_READ_BOUND, self.client.info())
+            .await
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Docker did not say where its root is in time",
+                )
+            })??;
         Self::root_space(info.docker_root_dir)
     }
 
@@ -217,6 +226,30 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_stalled_docker_does_not_hold_the_disk_reading() {
+        let app = axum::Router::new().fallback(std::future::pending::<()>);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let docker = bollard::Docker::connect_with_http(
+            &format!("http://{address}"),
+            120,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+        let docker = LocalDocker::from_client(docker, format!("tcp://{address}"));
+
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            docker.docker_root_space(),
+        )
+        .await
+        .expect("the reading gives up on a Docker that never answers");
+
+        assert!(matches!(read, Err(Error::Io(_))), "{read:?}");
+    }
 
     #[test]
     fn host_logical_cpu_count_requires_a_positive_docker_value() {

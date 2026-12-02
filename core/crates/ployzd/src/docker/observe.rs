@@ -369,7 +369,12 @@ impl ContainerRuntime {
             .docker
             .docker_root_space()
             .await
-            .inspect_err(|error| tracing::warn!(%error, "could not read Docker root space"))
+            .inspect_err(|error| {
+                tracing::warn!(
+                    error = %ployz_core::error_chain::inline(error),
+                    "could not read Docker root space"
+                );
+            })
             .ok()
             .map(|root| root.available());
         sink.docker_disk
