@@ -88,7 +88,7 @@ fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
         let followed = follow(
             leaf_matches(&matches),
             &store,
-            &admitted,
+            FollowStart::Admitted(&admitted),
             None,
             Some(&owned),
             &signal,
@@ -195,7 +195,7 @@ fn following_returns_when_the_owned_runner_ends_not_at_the_next_poll() {
     let followed = follow(
         leaf_matches(&matches),
         &store,
-        &admitted,
+        FollowStart::Admitted(&admitted),
         Some(events),
         Some(&owned),
         &tokio_util::sync::CancellationToken::new(),
@@ -382,7 +382,7 @@ fn a_follower_returns_after_a_late_renewal_of_expired_cleanup() {
     let result = follow(
         leaf_matches(&matches),
         &store,
-        &applied,
+        FollowStart::Admitted(&applied),
         None,
         None,
         &signal,

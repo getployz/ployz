@@ -507,8 +507,9 @@ each start.
 
 ### After deleting /var/lib/ployz
 
-`/var/lib/ployz` holds the server's identity, and the `ployz-wg` interface and `ployz` Docker
-network belong to that identity. Deleting the folder doesn't remove them, so the server's next
+`/var/lib/ployz` holds the server's identity and belongs to Ployz: `--reset` empties it, apart from
+`prepare/`, so keep nothing of your own there. The `ployz-wg` interface and `ployz` Docker network
+belong to that identity. Deleting the folder doesn't remove them, so the server's next
 enrollment refuses over them. If you delete `/var/lib/ployz`, clear them too, before you add the
 server again:
 

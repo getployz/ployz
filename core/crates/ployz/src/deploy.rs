@@ -33,8 +33,8 @@ mod schedule;
 
 pub use pipeline::DeployError;
 pub use planning::{
-    DeployPlan, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan, plan_deploy,
-    plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
+    DeployPlan, IngressRepairs, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan,
+    plan_deploy, plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
 };
 pub(crate) use planning::{destinations, match_copies_to_rows, place_one, share_waits};
 pub use ployz_core::{
@@ -440,26 +440,6 @@ pub(crate) fn dead_links(
             | ployz_core::WireGuardObservation::Unrecognized => None,
         })
         .collect()
-}
-
-/// The Machine `selector` names, when the entry's listing sees it down.
-pub(crate) async fn dead_link_to(
-    client: &mut crate::connect::Client,
-    selector: &ployz_core::MachineTarget,
-) -> Option<DeadLink> {
-    let machines = tokio::time::timeout(DIAGNOSIS_WAIT, client.machines())
-        .await
-        .ok()?
-        .ok()?;
-    let ployz_core::NameMatches::One(target) =
-        selector.resolve(machines.iter().map(|observed| &observed.machine))
-    else {
-        return None;
-    };
-    let target = target.id;
-    dead_links(&machines, client.entry_machine())
-        .into_iter()
-        .find(|link| link.machine == target)
 }
 
 /// How long a command that already failed waits for the entry's listing that explains

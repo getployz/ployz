@@ -11,10 +11,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use ployz_core::{MachineId, MachineRuntime, MachineStorageObservation};
+use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation};
 use tokio_util::sync::CancellationToken;
 
-use crate::machine_pool;
+use crate::machine_pool::{self, DevicePoolFiles};
 
 const DOCKER_VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const STORAGE_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -162,6 +162,21 @@ pub(crate) async fn local_storage(
     program: &Path,
     timeout: Duration,
 ) -> Option<MachineStorageObservation> {
+    local_storage_at(
+        program,
+        timeout,
+        &DevicePoolFiles::new(MachineLayout::production().machine_pool_file()),
+        Path::new(crate::dataset_layout::MOUNT_ROOT),
+    )
+    .await
+}
+
+async fn local_storage_at(
+    program: &Path,
+    timeout: Duration,
+    files: &DevicePoolFiles,
+    volume_root: &Path,
+) -> Option<MachineStorageObservation> {
     let mut command = tokio::process::Command::new(program);
     command.args(machine_pool::ZPOOL_LIST).kill_on_drop(true);
     match tokio::time::timeout(timeout, command.output()).await {
@@ -173,7 +188,8 @@ pub(crate) async fn local_storage(
                     used_bytes: pool.used_bytes(),
                     free_bytes: pool.free_bytes(),
                 }),
-                Ok(None) => Some(MachineStorageObservation::Ready),
+                Ok(None) => (!files.has_held_a_pool(volume_root).ok()?)
+                    .then_some(MachineStorageObservation::Ready),
                 Err(_) => None,
             }
         }
@@ -296,9 +312,11 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         let program = root.join("zpool");
+        let files = DevicePoolFiles::new(root.join("machine-pool"));
+        let volume_root = root.join("volumes");
 
         assert_eq!(
-            local_storage(&program, Duration::from_secs(1)).await,
+            local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
             Some(MachineStorageObservation::Stateless)
         );
 
@@ -340,18 +358,43 @@ mod tests {
             fs::write(&program, script).unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(
-                local_storage(&program, Duration::from_secs(1)).await,
+                local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
                 expected
             );
         }
 
         fs::write(&program, "#!/bin/sh\nwhile :; do :; done\n").unwrap();
         assert_eq!(
-            local_storage(&program, Duration::from_millis(10)).await,
+            local_storage_at(&program, Duration::from_millis(10), &files, &volume_root).await,
             None
         );
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn no_imported_pool_is_unknown_if_the_machine_has_held_one() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("zpool");
+        let files = DevicePoolFiles::new(root.path().join("machine-pool"));
+        let volume_root = root.path().join("volumes");
+        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+        for record in [files.marker(), files.backing()] {
+            fs::write(record, "").unwrap();
+            assert_eq!(
+                local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
+                None
+            );
+            fs::remove_file(record).unwrap();
+        }
+
+        fs::create_dir(&volume_root).unwrap();
+        assert_eq!(
+            local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
+            None
+        );
     }
 
     #[test]

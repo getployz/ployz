@@ -82,7 +82,7 @@ pub(super) async fn connect_full(
         &ployz_core::MachineLayout::production().socket(),
     ) {
         Ok(mut selected) => {
-            selected.connections = as_device(selected.connections, &key)?;
+            (selected.connections, _) = as_device(selected.connections, &key)?;
             let connector = crate::cli::connector(matches);
             let connections = selected.connections.clone();
             crate::connect::connect_selected_with(selected, connector)
@@ -101,10 +101,18 @@ pub(super) async fn connect_full(
         return Ok(client);
     }
     let mut access = cloud::account::server_access(&credential, false).await?;
-    access.connections = as_device(access.connections, &key)?;
+    let as_this_device;
+    (access.connections, as_this_device) = as_device(access.connections, &key)?;
     let connections = access.connections.clone();
     dial(matches, access)
-        .await?
+        .await
+        .map_err(|error| {
+            if as_this_device && refused_key(&error) {
+                error.hint(Hint::Next("ployz login".into()))
+            } else {
+                error
+            }
+        })?
         .map(|client| {
             client.with_full_routes(FullRoutes::from_cloud(connections, direct.is_some()))
         })
@@ -158,12 +166,25 @@ pub(super) async fn connect_each(
     Ok(client.with_full_routes(FullRoutes::chosen(routes, false)))
 }
 
+fn refused_key(error: &Error) -> bool {
+    let Some(error) = error.connect_error() else {
+        return false;
+    };
+    if let ConnectError::AllFailed {
+        last: Some(last), ..
+    } = error
+    {
+        return matches!(**last, ConnectError::ClientRefused);
+    }
+    matches!(error, ConnectError::ClientRefused)
+}
+
 /// `connections`, each Management Capability one dialing as the Device whose key is at `key`
-/// when there is one. SSH and the local socket never read the key.
+/// when there is one, and whether any does. SSH and the local socket never read the key.
 fn as_device(
     connections: Vec<Connection>,
     key: &std::path::Path,
-) -> Result<Vec<Connection>, crate::device::key::KeyError> {
+) -> Result<(Vec<Connection>, bool), crate::device::key::KeyError> {
     let management = |connection: &Connection| {
         matches!(
             connection.transport(),
@@ -171,14 +192,17 @@ fn as_device(
         )
     };
     if !connections.iter().any(management) {
-        return Ok(connections);
+        return Ok((connections, false));
     }
     Ok(match crate::device::key::load(key)? {
-        Some(secret) => connections
-            .into_iter()
-            .map(|connection| connection.with_device(secret))
-            .collect(),
-        None => connections,
+        Some(secret) => (
+            connections
+                .into_iter()
+                .map(|connection| connection.with_device(secret))
+                .collect(),
+            true,
+        ),
+        None => (connections, false),
     })
 }
 
@@ -1149,7 +1173,7 @@ mod tests {
             ssh.clone(),
         ];
         let dialed = |connections| {
-            let dialed = as_device(connections, &key).unwrap();
+            let (dialed, _) = as_device(connections, &key).unwrap();
             let [management, other] = dialed.as_slice() else {
                 panic!("the context's two connections");
             };
@@ -1161,8 +1185,10 @@ mod tests {
         };
 
         assert_eq!(dialed(context.clone()), operator.to_secret_string());
+        assert!(!as_device(context.clone(), &key).unwrap().1);
         std::fs::write(&key, [3; 32]).unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(as_device(context.clone(), &key).unwrap().1);
         assert_eq!(
             dialed(context.clone()),
             ManagementCapability::new(*operator.machine(), [3; 32]).to_secret_string()
@@ -1170,7 +1196,10 @@ mod tests {
 
         std::fs::write(&key, b"broken").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(as_device(vec![ssh.clone()], &key).unwrap(), vec![ssh]);
+        assert_eq!(
+            as_device(vec![ssh.clone()], &key).unwrap(),
+            (vec![ssh], false)
+        );
         assert!(as_device(context, &key).is_err());
     }
 }

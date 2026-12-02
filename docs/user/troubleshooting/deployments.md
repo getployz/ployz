@@ -129,9 +129,11 @@ If Ployz cannot read every required Server's Containers and Volumes while deploy
 with an ingress hostname, it warns that hostname conflicts were not fully checked. Resolve the
 observation warnings, then deploy again.
 
-If Cloud stops answering while the CLI follows a Deployment, the command exits 1 with
+If Cloud stops answering while the CLI follows a Deployment, the CLI retries the read
+up to three times. If Cloud still doesn't answer, the command exits 1 with
 `Stopped following Deployment #N; it keeps running in Ployz Cloud.` and an `inspect:` line
-for `ployz deployment show N`. Ctrl-C stops following a Cloud Deployment and exits 130; an active Cloud Deployment
+for `ployz deployment follow N`. That command resumes watching without starting a new
+Deployment. Ctrl-C stops following a Cloud Deployment and exits 130; an active Cloud Deployment
 keeps running. The command returns its last known result when one is available, including
 a completion observed during interruption. An active
 Cloud request can take up to 15 seconds to return. For local execution, Ctrl-C requests

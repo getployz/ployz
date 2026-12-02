@@ -23,7 +23,9 @@ flowchart LR
 ![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)
 
 Ployz gives each server one replica before any server gets a second, starting from a different
-server for each service. A replica that crashes gets no traffic until it recovers. A new replica
+server for each service of each environment, so many projects with a `web` service don't all
+start it on the same servers. Where servers are otherwise equal, one with more memory is more
+likely to get a new replica. A replica that crashes gets no traffic until it recovers. A new replica
 gets none until it passes its [healthcheck](settings.md#healthcheck); once it has, it keeps getting
 traffic if the check fails later, and the dashboard warns.
 
