@@ -3055,7 +3055,7 @@ mod tests {
         view.nodes = serde_json::from_value(json!([
             {"type": "service", "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "name": "web", "outcome": "pending", "rows": [
                 {"machine_id": "a".repeat(32), "server": "edge", "state": "running", "phase": "creating_container", "serving": false,
-                 "wait": {"step": "creating"}}
+                 "wait": {"step": "creating", "slow_disk": true}}
             ]}
         ]))
         .unwrap();
