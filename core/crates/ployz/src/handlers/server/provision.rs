@@ -21,7 +21,7 @@ pub(crate) fn resolve_storage(root: &ArgMatches) -> Result<StoragePreparation, F
                 &["zfs (recommended)", "none (Docker only, not recommended)"],
                 0,
                 |why| {
-                    Failure::usage(format!(
+                    Failure::choice_required(format!(
                         "Ployz can't ask which storage to prepare, as {why}. Pass --storage zfs \
                          or --storage none."
                     ))

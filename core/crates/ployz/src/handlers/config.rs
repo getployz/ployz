@@ -534,7 +534,7 @@ fn read_secret(path: &str, stdin: impl Read, stdin_is_terminal: bool) -> Result<
         return ui::secret(
             &format!("Value for {path}"),
             |why| {
-                Error::usage(format!(
+                Error::secret_required(format!(
                     "{path}: Ployz can't ask for the value, as {why}. Pipe it in: printf %s \"$VALUE\" | ployz set {path} --secret"
                 ))
             },
@@ -852,7 +852,7 @@ mod tests {
         let message = refused.to_string();
         assert!(message.contains("web.env.TOKEN"), "{message}");
         assert!(message.contains("Pipe it in"), "{message}");
-        assert_eq!(refused.report().code, RpcErrorCode::InvalidArgument);
+        assert_eq!(refused.report().code, RpcErrorCode::from("secret_required"));
         assert!(!message.contains("SENTINEL"), "{message}");
 
         // Piped, the value is read to its end, without the newline `echo` adds.

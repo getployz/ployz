@@ -217,6 +217,14 @@ impl Failure {
         Self::coded(RpcErrorCode::InvalidArgument, message)
     }
 
+    pub(crate) fn choice_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::coded(RpcErrorCode::from(crate::ui::CHOICE_REQUIRED), message)
+    }
+
+    pub(crate) fn secret_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::coded(RpcErrorCode::from(crate::ui::SECRET_REQUIRED), message)
+    }
+
     /// The named target does not exist.
     pub fn not_found(message: impl Into<Cow<'static, str>>) -> Self {
         Self::coded(RpcErrorCode::NotFound, message)
