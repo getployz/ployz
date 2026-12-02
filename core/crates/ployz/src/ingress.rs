@@ -1065,7 +1065,11 @@ async fn plan_slots(client: &mut Client, asked: &[MachineId]) -> Result<Planned,
         system: planned
             .system
             .into_iter()
-            .filter(|container| doors.iter().any(|door| door.id == container.machine_id))
+            .filter(|container| {
+                machines.iter().any(|machine| {
+                    machine.machine.id == container.machine_id && machine.invites_rpc()
+                })
+            })
             .collect(),
     })
 }
