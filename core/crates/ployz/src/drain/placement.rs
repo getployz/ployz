@@ -927,7 +927,7 @@ pub(crate) fn machine_ref(snapshot: &DeploySnapshot, id: &MachineId) -> MachineR
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Relocated {
-    Listed,
+    Listed(ContainerId),
     Unlisted(Unconfirmed),
 }
 
@@ -1055,23 +1055,70 @@ async fn listed<C: MachineOperations>(
     if cancellation.is_cancelled() {
         return Relocated::Unlisted(Unconfirmed::Cancelled);
     }
-    Relocated::Listed
+    Relocated::Listed(new.container_id)
 }
 
+/// Retire `old` behind `new`, which every proxy lists. The owner of `old` refuses its Out
+/// (LastIn) on its own view, which may trail the entry's, so the Out waits, within one
+/// ack wait, for the owner to read `new` listed and asks again while it still refuses.
 pub(crate) async fn retire_old<C: MachineOperations>(
     client: &C,
     old: &Copy,
+    new: &ContainerId,
     name: &(dyn Fn(&MachineId) -> MachineRef + Sync),
     cancellation: &CancellationToken,
 ) -> Result<OldCopyEnd, LastIn> {
-    let retired = cleanup::retire(
-        client,
-        old,
-        EmptyPolicy::RequireOtherIn,
-        AnonymousVolumes::keep(),
-        cancellation,
-    )
-    .await;
+    let retired = if old.rotation == CopyRotation::In {
+        let deadline = tokio::time::Instant::now() + cleanup::ACK_WAIT;
+        let waited = cleanup::wait_listed_until(
+            client,
+            Some(&old.machine_id),
+            &old.service,
+            &BTreeSet::from([*new]),
+            &BTreeSet::new(),
+            cancellation,
+            |_| {},
+            deadline,
+        )
+        .await;
+        let unconfirmed = match waited.map(cleanup::Waited::failure) {
+            Ok(Ok(())) => None,
+            Ok(Err(failure)) => Some(Unconfirmed::of(failure, name)),
+            Err(error) => Some(Unconfirmed::Failed {
+                detail: error_chain::row(&error),
+            }),
+        };
+        if let Some(unconfirmed) = unconfirmed {
+            return Ok(OldCopyEnd::In { unconfirmed });
+        }
+        match cleanup::send_out_listed(client, old, cancellation, deadline).await {
+            Ok(None) => {
+                let out = Copy {
+                    rotation: CopyRotation::Out,
+                    ..old.clone()
+                };
+                cleanup::retire(
+                    client,
+                    &out,
+                    EmptyPolicy::RequireOtherIn,
+                    AnonymousVolumes::keep(),
+                    cancellation,
+                )
+                .await
+            }
+            Ok(Some(refusal)) => Ok(cleanup::Rotated::Refused(refusal)),
+            Err(error) => Err(error),
+        }
+    } else {
+        cleanup::retire(
+            client,
+            old,
+            EmptyPolicy::RequireOtherIn,
+            AnonymousVolumes::keep(),
+            cancellation,
+        )
+        .await
+    };
     let unconfirmed = match retired.map(cleanup::Rotated::failure) {
         Ok(Ok(())) => return Ok(OldCopyEnd::Stopped),
         Ok(Err(RotationFailure::Refused(refusal)))
@@ -1203,10 +1250,12 @@ fn moving(
     cancellation: &CancellationToken,
 ) -> Moving {
     let old = match relocated {
-        Relocated::Listed => {
+        Relocated::Listed(new) => {
             let client = client.clone();
             let cancellation = cancellation.clone();
-            async move { retire_old(&client, &old, &|id| named(&known, id), &cancellation).await }
+            async move {
+                retire_old(&client, &old, &new, &|id| named(&known, id), &cancellation).await
+            }
                 .boxed()
         }
         Relocated::Unlisted(unconfirmed) => ready(Ok(OldCopyEnd::In { unconfirmed })).boxed(),

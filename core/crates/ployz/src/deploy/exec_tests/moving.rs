@@ -78,7 +78,7 @@ async fn relocate_with(
     )
     .await?;
     Ok(match relocated {
-        Relocated::Listed => retire_old(client, &old_copy(), &name, cancellation).await,
+        Relocated::Listed(new) => retire_old(client, &old_copy(), &new, &name, cancellation).await,
         Relocated::Unlisted(unconfirmed) => Ok(OldCopyEnd::In { unconfirmed }),
     })
 }
@@ -178,7 +178,7 @@ async fn an_unconfirmed_listing_leaves_both_copies_in() {
     client.assert_done();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_last_copy_in_rotation_stays() {
     let client = moving(served()).with_copy(&machine(FROM), &container('a'), CopyRotation::In);
     client.moved_sibling.lock().unwrap().insert(
@@ -190,6 +190,36 @@ async fn the_last_copy_in_rotation_stays() {
     };
     assert_eq!(client.rotation(&container('a')), Some(CopyRotation::In));
     client.assert_done();
+}
+
+/// The owner of the old copy refuses its Out (LastIn) on its own view, which trails the
+/// entry's acks and then the new copy's In row, so one move waits for that view and asks
+/// again within one ack wait instead of leaving both copies In.
+#[tokio::test(start_paused = true)]
+async fn a_moved_copys_owner_sees_the_new_copy_listed_before_its_out() {
+    for (lagging, rowless) in [(3, 0), (0, 2)] {
+        let mut steps = served();
+        steps.push(ok(Call::Remove(machine(FROM), container('a'))));
+        let client = Scripted {
+            lagging: Mutex::new(BTreeMap::from([(machine(FROM), lagging)])),
+            rowless: Mutex::new(BTreeMap::from([(machine(FROM), rowless)])),
+            ..moving(steps)
+        }
+        .with_copy(&machine(FROM), &container('a'), CopyRotation::In);
+
+        let end = relocate_with(&client, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            end,
+            OldCopyEnd::Stopped,
+            "{lagging} lagging, {rowless} rowless"
+        );
+        assert_eq!(client.rotation(&container('a')), None);
+        client.assert_done();
+    }
 }
 
 #[tokio::test]
@@ -683,13 +713,14 @@ async fn a_rerun_retires_the_old_copy_behind_the_copy_an_earlier_move_brought_in
             .image_ids
             .insert(container('b'), format!("sha256:{}", image.repeat(64)));
         let cancellation = CancellationToken::new();
-        let ended =
-            match confirm_promoted(&client, &old_copy(), &promoted, &name, &cancellation).await {
-                Relocated::Listed => retire_old(&client, &old_copy(), &name, &cancellation)
-                    .await
-                    .unwrap(),
-                Relocated::Unlisted(unconfirmed) => OldCopyEnd::In { unconfirmed },
-            };
+        let ended = match confirm_promoted(&client, &old_copy(), &promoted, &name, &cancellation)
+            .await
+        {
+            Relocated::Listed(new) => retire_old(&client, &old_copy(), &new, &name, &cancellation)
+                .await
+                .unwrap(),
+            Relocated::Unlisted(unconfirmed) => OldCopyEnd::In { unconfirmed },
+        };
         assert_eq!(ended, end);
         assert_eq!(client.rotation(&container('b')), Some(CopyRotation::In));
         client.assert_done();
@@ -767,9 +798,18 @@ async fn an_old_copy_that_does_not_retire_says_why_it_still_runs() {
             CopyRotation::Held(DeploymentLogId::parse("other-run").unwrap()),
         );
     };
-    let client = Scripted::new(vec![]).with_copy(&machine(FROM), &container('a'), CopyRotation::In);
+    let client = Scripted::new(vec![])
+        .with_copy(&machine(FROM), &container('a'), CopyRotation::In)
+        .with_copy(&machine(TO), &container('b'), CopyRotation::In);
     moved(&client);
-    let refused = retire_old(&client, &old_copy(), &name, &CancellationToken::new()).await;
+    let refused = retire_old(
+        &client,
+        &old_copy(),
+        &container('b'),
+        &name,
+        &CancellationToken::new(),
+    )
+    .await;
     assert_eq!(
         refused.unwrap(),
         OldCopyEnd::Running {
@@ -783,7 +823,14 @@ async fn an_old_copy_that_does_not_retire_says_why_it_still_runs() {
         .with_copy(&machine(FROM), &container('a'), CopyRotation::In)
         .with_copy(&machine(TO), &container('b'), CopyRotation::In);
     client.acks.insert(machine('3'), Ack::Never);
-    let unconfirmed = retire_old(&client, &old_copy(), &name, &CancellationToken::new()).await;
+    let unconfirmed = retire_old(
+        &client,
+        &old_copy(),
+        &container('b'),
+        &name,
+        &CancellationToken::new(),
+    )
+    .await;
     assert_eq!(
         unconfirmed.unwrap(),
         OldCopyEnd::Running {
@@ -802,7 +849,7 @@ async fn an_old_copy_that_does_not_retire_says_why_it_still_runs() {
         Move::To(container('a'), CopyRotation::Out),
         cancellation.clone(),
     ));
-    let cancelled = retire_old(&client, &old_copy(), &name, &cancellation).await;
+    let cancelled = retire_old(&client, &old_copy(), &container('b'), &name, &cancellation).await;
     assert_eq!(
         cancelled.unwrap(),
         OldCopyEnd::Running {
