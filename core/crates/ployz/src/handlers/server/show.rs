@@ -776,7 +776,7 @@ fn observation_json(observation: &MachineObservation) -> Value {
     if let Value::Object(fields) = &mut value {
         fields.insert(
             "machine".into(),
-            crate::enrollment::output::machine_json(&observation.machine),
+            crate::enrollment::output::machine_json_without_capabilities(&observation.machine),
         );
         fields.insert(
             "gateway".into(),
@@ -1158,9 +1158,9 @@ mod tests {
         );
         assert_eq!(
             output.get("machine"),
-            Some(&crate::enrollment::output::machine_json(
-                &observation.machine
-            ))
+            Some(
+                &crate::enrollment::output::machine_json_without_capabilities(&observation.machine)
+            )
         );
     }
 }
