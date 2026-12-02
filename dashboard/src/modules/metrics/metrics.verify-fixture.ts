@@ -110,10 +110,11 @@ export function verifyServerData(machine: string, range: Range): ServerData {
   const disks = sent(starts, skipped, (bucket, index) => {
     const parts: [string, number][] = [
       [DISK_KINDS.volumes, 500_000 * MIB + index * 100 * MIB], [DISK_KINDS.mirrors, 120_000 * MIB],
-      [DISK_KINDS.logsAndMetrics, 30_000 * MIB], [DISK_KINDS.other, 150_000 * MIB],
+      [DISK_KINDS.logsAndMetrics, 30_000 * MIB], [DISK_KINDS.images, 90_000 * MIB], [DISK_KINDS.buildCache, 25_000 * MIB],
+      [DISK_KINDS.systemLogs, 4_000 * MIB], [DISK_KINDS.splitOther, 31_000 * MIB],
     ];
     const used = parts.reduce((sum, [, bytes]) => sum + bytes, 0);
-    const kinds: [string, number][] = [[DISK_KINDS.total, disk], [DISK_KINDS.free, disk - used], ...parts];
+    const kinds: [string, number][] = [[DISK_KINDS.total, disk], [DISK_KINDS.free, disk - used], [DISK_KINDS.unsplitOther, 150_000 * MIB], ...parts];
     return kinds.map(([kind, value]): DiskRow => ({ machine, kind, bucket, value }));
   });
   return { rows, disk: disks, reporting: true };
