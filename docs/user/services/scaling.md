@@ -114,9 +114,8 @@ ployz service move web --to s2
 The new replica starts on `s2` from the image the old one runs. Once it serves, traffic switches to
 it and the old one stops: `web  moved to s2, old copy stopped  done`. A service with replicas on
 more than one server needs `--from` to say which one moves. Run it again to move the next replica.
-Ctrl-C before the new replica serves removes it again and leaves the old one running. If a move
-stops after the new replica serves, run the same command again: it finishes that move before it
-moves anything else.
+Ctrl-C removes the new replica only until the move asks its server to put it in rotation. After
+that, both replicas can be left in rotation; run the same command again to finish the move.
 
 The move is refused, and nothing changes, when the server doesn't take services, can't be reached, or fits
 none of the service's rows, or when it has no room or a host port the service publishes is taken
