@@ -18,6 +18,32 @@ pub(super) fn only(input: &Value, service: &ServiceName) -> Result<Value, RpcErr
         .map_err(|error| RpcError::internal(error.to_string()))
 }
 
+/// [`only`] the build of `builder`, keeping where each Service that runs its image may
+/// run, without that Service's variables or setup commands.
+///
+/// # Errors
+/// Returns `invalid_argument` when `input` is not a lowering input, or names a Service
+/// whose image source it doesn't hold.
+pub(super) fn for_build(input: &Value, builder: &ServiceName) -> Result<Value, RpcError> {
+    let runners = super::preparation::image_builders(input)?;
+    let full = LowerDeploymentInput::deserialize(input)
+        .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+    let placed: Vec<_> = (full.snapshots.iter())
+        .filter(|snapshot| {
+            (runners.iter()).any(|(runner, from)| from == builder && snapshot.serves(runner))
+        })
+        .cloned()
+        .map(|mut snapshot| {
+            snapshot.resolved_env.clear();
+            snapshot.setup_commands.clear();
+            snapshot
+        })
+        .collect();
+    let mut narrowed = full.narrowed_to(builder);
+    narrowed.snapshots.extend(placed);
+    serde_json::to_value(narrowed).map_err(|error| RpcError::internal(error.to_string()))
+}
+
 /// What one build progress event adds to its log.
 pub(super) fn log_line(event: &Value) -> String {
     let text = |pointer: &str| event.pointer(pointer).and_then(Value::as_str);

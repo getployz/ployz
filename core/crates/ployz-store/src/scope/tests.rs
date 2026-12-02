@@ -153,7 +153,8 @@ fn observe(
         } => name.clone(),
         other @ (ServiceSource::Empty { .. }
         | ServiceSource::Git { .. }
-        | ServiceSource::Image { .. }) => panic!("web is a Git Service on a branch: {other:?}"),
+        | ServiceSource::Image { .. }
+        | ServiceSource::ImageFrom { .. }) => panic!("web is a Git Service on a branch: {other:?}"),
     };
     Ok(Observed {
         refused: refused.map(|error| (error.code.to_string(), error.details)),

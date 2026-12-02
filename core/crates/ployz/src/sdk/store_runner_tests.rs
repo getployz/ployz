@@ -1465,6 +1465,7 @@ fn a_build_with_no_server_in_its_walk_fails_with_the_reason_github_gave() {
             upload: Some(PathBuf::from("/extracted")),
             reader: None,
         },
+        &BTreeMap::new(),
     ) else {
         panic!("a build no Server takes fails");
     };
@@ -1486,6 +1487,7 @@ fn a_full_deploy_builds_each_uploaded_service_from_its_own_upload() {
             upload: Some(extracted.clone()),
             reader: None,
         },
+        &BTreeMap::new(),
     ) {
         Ok(targets) => targets,
         Err(_) => panic!("both Services build"),
@@ -2003,10 +2005,13 @@ async fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_builds_nothing(
         async move {
             let before = builds.calls.load(Ordering::SeqCst);
             let (run, claimed) = redeploy(store, actor, id, services, &commit).await;
-            let Ok((targets, _)) = targets(&claimed, checkouts()) else {
+            let Ok((targets, _)) = targets(&claimed, checkouts(), &BTreeMap::new()) else {
                 panic!("every Service has its checkout at the pinned commit");
             };
-            let Ok(Ok(receipts)) = run.build(session, &claimed, &targets).await else {
+            let Ok(Ok(receipts)) = run
+                .build(session, &claimed, &targets, &BTreeMap::new())
+                .await
+            else {
                 panic!("every Service builds");
             };
             assert_eq!(receipts.len(), 5);

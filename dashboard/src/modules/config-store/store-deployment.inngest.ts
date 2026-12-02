@@ -23,7 +23,7 @@ import { advancePlacement, type PlacementAdvance, type PlacementWait } from "#/m
 import { syncUptimeChecks } from "#/modules/uptime/uptime-sync.server";
 import { fenceDeployVolume, finishDeployVolumes, placeDeployVolumes, releaseFollowed } from "#/modules/volume-run/volume-run.deploy.server";
 import { finishedVolumeRun } from "#/modules/volume-run/volume-run.inngest";
-import { cleanOrphans } from "#/modules/volume-run/volume-run.orphans.server";
+import { cleanOrphans, scansForOrphansNow } from "#/modules/volume-run/volume-run.orphans.server";
 import { closeVolumeRun } from "#/modules/volume-run/volume-run.rows.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 
@@ -117,10 +117,11 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       if (applied && ran.ran.remove) {
         await followUp(step, await step.run("sweep", () => runEffect(sweepStore(event.data.organizationId, new Date()))), runEffect);
       }
-      // An applied Deployment can drop a Volume or an Environment, leaving its mirrors orphaned. A removed Environment
-      // holds its Volumes' names until the sweep deletes it, so the scan comes after.
       if (applied) {
-        await step.run("delete-orphan-mirrors", () => runEffect(cleanOrphans(event.data.organizationId)));
+        const removed = ran.ran.remove;
+        await step.run("delete-orphan-mirrors", () => runEffect(Effect.gen(function* () {
+          return (yield* scansForOrphansNow(organizationId, deploymentId, removed)) ? yield* cleanOrphans(organizationId) : [];
+        })));
       }
       if ("ran" in ran && deploymentTrouble(ran.ran) !== null) {
         await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));

@@ -454,6 +454,13 @@ pub enum ServiceSource {
         image: String,
         credentials: ServiceImageCredentials,
     },
+    /// Runs the image another Service of the Environment builds from its repository, by
+    /// that Service's lineage: built once per Deploy, and never by this Service.
+    ImageFrom {
+        #[ts(type = "1")]
+        version: u8,
+        lineage_id: String,
+    },
 }
 
 impl ServiceSource {
@@ -481,6 +488,15 @@ impl ServiceSource {
     #[must_use]
     pub fn builds_repository(&self, repository_id: u64) -> bool {
         matches!(self, Self::Git { repository_id: at, .. } if *at == repository_id)
+    }
+
+    /// The lineage of the Service whose image this runs, when it runs another's.
+    #[must_use]
+    pub fn image_from(&self) -> Option<&str> {
+        match self {
+            Self::ImageFrom { lineage_id, .. } => Some(lineage_id),
+            Self::Empty { .. } | Self::Git { .. } | Self::Image { .. } => None,
+        }
     }
 }
 

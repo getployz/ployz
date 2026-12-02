@@ -30,7 +30,7 @@ pub use platforms::placement_platforms;
 mod remote;
 pub use local::LocalImage;
 mod reuse;
-pub(crate) use reuse::{Cancelled, image_stores, place, place_listing};
+pub(crate) use reuse::{Cancelled, image_stores, place, place_listing, runs_everywhere};
 mod sealed;
 
 /// How one Service's checked-out source becomes an image.
@@ -191,6 +191,45 @@ pub struct CapturedBuild {
     opened: Option<OpenedSealed>,
     /// The GitHub Actions cache a local Build uses.
     local_cache: LocalCache,
+    image_runners: ImageRunners,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ImageRunners {
+    builder_of: BTreeMap<ServiceName, ServiceName>,
+}
+
+impl ImageRunners {
+    pub(crate) fn runners_of<'a>(
+        &'a self,
+        builder: &'a ServiceName,
+    ) -> impl Iterator<Item = &'a ServiceName> {
+        self.builder_of
+            .iter()
+            .filter(move |(_, from)| *from == builder)
+            .map(|(name, _)| name)
+    }
+
+    pub(crate) fn builder_of(&self, runner: &ServiceName) -> Option<&ServiceName> {
+        self.builder_of.get(runner)
+    }
+
+    #[must_use]
+    pub(crate) fn with_runners(&self, mut images: Vec<BuiltService>) -> Vec<BuiltService> {
+        let taken: Vec<BuiltService> = self
+            .builder_of
+            .iter()
+            .filter_map(|(name, from)| {
+                let built = images.iter().find(|built| built.name == *from)?;
+                Some(BuiltService {
+                    name: name.clone(),
+                    ..built.clone()
+                })
+            })
+            .collect();
+        images.extend(taken);
+        images
+    }
 }
 
 /// The GitHub Actions cache a local Build may read and write.
@@ -245,6 +284,7 @@ pub fn capture(
         targets,
         opened,
         local_cache: LocalCache::Runner,
+        image_runners: ImageRunners::default(),
     })
 }
 
@@ -401,6 +441,14 @@ impl CapturedBuild {
                 captured.access = ployz_build::Access::Free;
             }
         }
+    }
+
+    pub(crate) fn set_image_runners(&mut self, builder_of: BTreeMap<ServiceName, ServiceName>) {
+        self.image_runners = ImageRunners { builder_of };
+    }
+
+    pub(crate) fn image_runners(&self) -> &ImageRunners {
+        &self.image_runners
     }
 
     /// The Services it builds free.

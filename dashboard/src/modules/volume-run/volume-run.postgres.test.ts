@@ -65,6 +65,7 @@ import { untried } from "#/modules/machines/server-drain-volumes";
 import { cancelDrainRun, readCliServerDrain, requestServerDrain } from "#/modules/machines/server-drain.server";
 import { requestServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000e01";
 const userId = "00000000-0000-4000-8000-000000000e02";
@@ -623,14 +624,14 @@ describe("volume runs", () => {
           },
         })),
       }),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => {
           const fault = openFault?.(++opens) ?? null;
           if (fault === "unreachable") return Effect.succeed({ status: "unreachable" as const, error: null });
           return fault === null ? Effect.succeed({ status: "connected" as const, connected: session }) : Effect.fail(fault);
         },
-      }),
+      })),
     ))) as typeof runInngestEffect;
 
   const request = (input: VolumeRunInput) =>

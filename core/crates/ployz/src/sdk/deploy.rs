@@ -158,11 +158,8 @@ impl PreparedDeploy {
                 () = session_cancel.cancelled() => return Err(RpcError::unavailable("session closed; in-flight Deploy outcome may be uncertain")),
                 outcome = client.confirm(&preview, deployment_id, &token, Some(tx), switch_commit) => outcome,
             };
-            if !token.is_cancelled() {
-                token
-                    .run_until_cancelled(clean_up(&client.client, &prune_targets, &events))
-                    .await;
-            }
+            clean_up_unless_session_closes(&client.client, &prune_targets, &events, &session_cancel)
+                .await;
             // The Deploy's own work is over: what follows is its runner recording it.
             if recorded {
                 let _ = events.send(DeployEvent::Step {
@@ -199,16 +196,21 @@ impl Prep {
 }
 
 /// Automatic Image Cleanup: report it as the last event, after the Outcome.
-async fn clean_up(
+async fn clean_up_unless_session_closes(
     client: &crate::connect::Client,
     targets: &[ployz_core::PruneTarget],
     events: &mpsc::UnboundedSender<DeployEvent>,
+    session: &tokio_util::sync::CancellationToken,
 ) {
     if targets.is_empty() {
         return;
     }
-    let report = crate::image::prune_images(client, targets).await;
-    let _ = events.send(DeployEvent::ImagesPruned { report });
+    if let Some(report) = session
+        .run_until_cancelled(crate::image::prune_images(client, targets))
+        .await
+    {
+        let _ = events.send(DeployEvent::ImagesPruned { report });
+    }
 }
 
 impl Deref for PreparedDeploy {
@@ -220,7 +222,7 @@ impl Deref for PreparedDeploy {
 }
 
 impl RunningDeploy {
-    /// Cancel this Deploy. If its traffic switch committed, only cleanup is interrupted.
+    /// Cancel this Deploy. Image Cleanup still runs after it, a minute at most per Machine.
     pub fn abort(&self) {
         self.cancel.cancel();
     }

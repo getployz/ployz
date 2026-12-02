@@ -25,8 +25,11 @@ const usageText = (usage: Usage | null) => usage === null ? "–" : `${bytesText
 const SEGMENT_COLORS = {
   volumes: "var(--chart-1)",
   mirrors: "var(--chart-2)",
+  images: "var(--chart-4)",
+  buildCache: "var(--chart-6)",
   logsAndMetrics: "var(--chart-3)",
-  other: "var(--chart-4)",
+  systemLogs: "var(--chart-5)",
+  other: "var(--muted-foreground)",
   used: "var(--muted-foreground)",
   free: "var(--muted)",
 } satisfies Record<DiskSegment["key"], string>;

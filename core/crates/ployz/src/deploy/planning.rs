@@ -1613,6 +1613,23 @@ fn assemble_plan(
             steps: tail,
         });
     }
+    let picked = operations
+        .iter()
+        .map(DeployOperation::machine_id)
+        .collect::<BTreeSet<_>>();
+    observation::release_unpicked(
+        &mut warnings,
+        &intent.namespace,
+        &requested,
+        !intent.options.removals.is_empty()
+            || !retiring.is_empty()
+            || (intent.prune_refusal(true).is_none()
+                && prune_refusal.is_some()
+                && !would_remove.is_empty()),
+        snapshot,
+        &picked,
+        &intent.first_copies,
+    );
     Ok(Planned {
         operations,
         groups,

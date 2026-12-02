@@ -27,7 +27,12 @@ impl CapturedBuild {
         let mut reused = Vec::new();
         let mut remaining = Vec::new();
         for captured in std::mem::take(&mut self.targets) {
-            match reusable(&captured, intent, machines, receipts, &stores) {
+            let runners: Vec<_> = self
+                .image_runners
+                .runners_of(&captured.name)
+                .cloned()
+                .collect();
+            match reusable(&captured, (intent, &runners), machines, receipts, &stores) {
                 Some(image) => reused.push(image),
                 None => remaining.push(captured),
             }
@@ -37,11 +42,9 @@ impl CapturedBuild {
     }
 }
 
-/// The first of `receipts` for `captured` whose image covers its platforms, runs
-/// everywhere it may be placed, and a Machine still holds.
 fn reusable(
     captured: &CapturedTarget,
-    intent: &DeployIntent,
+    (intent, runners): (&DeployIntent, &[ployz_core::ServiceName]),
     machines: &[MachineObservation],
     receipts: &[BuiltService],
     stores: &ImageStores,
@@ -59,7 +62,12 @@ fn reusable(
                 .platforms
                 .iter()
                 .all(|platform| receipt.built.platforms.contains(platform));
-            if !covers_platforms {
+            let runs_for_runners = intent
+                .target
+                .iter()
+                .filter(|spec| runners.contains(&spec.name))
+                .all(|spec| runs_everywhere(&receipt.built, spec, &intent.namespace, machines));
+            if !covers_platforms || !runs_for_runners {
                 return None;
             }
             let mut image = receipt.clone();
@@ -118,7 +126,7 @@ pub(crate) async fn place_listing(
 pub(crate) type ImageStores = PartialResult<crate::cluster::MachineImagesObservation, RpcError>;
 
 /// Whether `built` has a platform for every Machine `spec` may be placed on.
-fn runs_everywhere(
+pub(crate) fn runs_everywhere(
     built: &ployz_build::BuiltImage,
     spec: &RequestedServiceSpec,
     namespace: &Namespace,

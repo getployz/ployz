@@ -24,19 +24,20 @@ impl CapturedBuild {
         machines: &[MachineObservation],
     ) -> Result<(), Error> {
         let applied = intent.applied_names();
+        let image_runners = &self.image_runners;
         for captured in self
             .targets
             .iter_mut()
             .filter(|captured| captured.build_method == BuildMethod::Railpack)
         {
-            let Some(spec) = intent
-                .target
-                .iter()
-                .find(|spec| spec.name == captured.name && applied.contains(&spec.name))
-            else {
-                continue;
-            };
-            let required = machine_platforms(spec, &intent.namespace, machines)?;
+            let mut required = BTreeSet::new();
+            for spec in intent.target.iter().filter(|spec| {
+                applied.contains(&spec.name)
+                    && (spec.name == captured.name
+                        || image_runners.builder_of(&spec.name) == Some(&captured.name))
+            }) {
+                required.extend(machine_platforms(spec, &intent.namespace, machines)?);
+            }
             // With no visible placement, the coverage check after the Build decides.
             if !required.is_empty() {
                 captured.target.platforms = required.into_iter().collect();

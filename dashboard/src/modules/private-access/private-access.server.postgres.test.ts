@@ -20,6 +20,7 @@ import {
 } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const ORG = "00000000-0000-4000-8000-0000000c4a01";
 const ADA = "00000000-0000-4000-8000-0000000c4a02";
@@ -64,10 +65,10 @@ const session: ScopedRuntimeClientSession = {
     }),
   }),
 };
-const runtime = asTestDouble<OrganizationRuntime["Service"]>()({
+const runtime = asTestDouble<OrganizationRuntime["Service"]>()(withRows({
   cancel: () => Effect.void,
   open: () => Effect.succeed<ScopedRuntimeClientSession>(session),
-});
+}));
 
 const store = asTestDouble<CloudStore["Service"]>()({});
 

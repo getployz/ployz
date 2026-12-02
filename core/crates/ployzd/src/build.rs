@@ -115,6 +115,25 @@ pub(crate) fn start(
     ReceiverStream::new(receiver)
 }
 
+fn sweep_before_cache_collection(
+    local: &crate::machine::LocalMachine,
+    floor: ployz_build::CacheFloor,
+    cancellation: &ployz_build::Cancellation,
+) {
+    let swept = tokio::runtime::Handle::current().block_on(local.sweep_images(
+        crate::docker::SweepPressure::BuildFloor(floor),
+        cancellation.cancelled(),
+    ));
+    if let Err(error) = swept
+        && !matches!(error, crate::machine::LocalMachineError::DockerUnavailable)
+    {
+        tracing::warn!(
+            error = %ployz_core::error_chain::inline(&error),
+            "Image Cleanup before the Build freed cache failed"
+        );
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 enum BuildAdmissionError {
     #[error(transparent)]
@@ -186,6 +205,8 @@ async fn attempt(
     if let Err(reason) = require_build_acceptance(&local) {
         return failed(Stage::Admission, reason.to_string()).with_work(work);
     }
+    let full =
+        (matches!(request, Input::Start(_)) && access == Access::Full).then(|| runner.full_build());
     let bound = match access {
         // Only a Full caller builds with Sealed build values, logins and other Services'
         // images. Bound before it queues, so a key change that leaves the key short of
@@ -327,6 +348,27 @@ async fn attempt(
             bound.stopped(crate::machine::Seen::NeverSent);
             return outcome;
         }
+    };
+    let turns = full.is_some().then(|| runner.cache_turns());
+    let slot = admission.slot();
+    let admission = {
+        let local = local.clone();
+        let cancellation = admission.cancellation();
+        admission.before_cache_collection(move |floor| {
+            sweep_before_cache_collection(&local, floor, &cancellation);
+        })
+    };
+    // A Deploy starts its Services' Builds at once, so the later ones wait here and the
+    // next one in this slot builds from this one's cache.
+    let admission = match turns {
+        Some(turns) => {
+            let pruned = turns.clone();
+            admission.defer_cache_collection_when(
+                move || turns.skip(slot),
+                move |ok| pruned.pruned(slot, ok),
+            )
+        }
+        None => admission,
     };
     let policy = runner.policy.clone();
     *state.evidence.lock().expect("Build evidence lock") = work;

@@ -1452,6 +1452,7 @@ fn signed_rule(
                 },
                 secrets: None,
                 seeded: None,
+                image_from: None,
             }
         })
         .collect();
@@ -3034,5 +3035,121 @@ fn a_registry_rules_proof_keeps_the_applied_login_past_a_late_report_after_a_tak
     assert_eq!(
         kept.rule.as_ref().and_then(|rule| rule.login.clone()),
         Some(ployz_store::testing::login_for("ghcr.io", "worker"))
+    );
+}
+
+#[test]
+fn a_push_under_a_rule_ships_the_service_running_its_image_once_the_rule_covers_it() {
+    ships_the_service_running_its_image_under_a_rule("web");
+}
+
+#[test]
+fn a_build_verified_for_the_service_running_its_image_is_kept_for_the_one_it_builds() {
+    ships_the_service_running_its_image_under_a_rule("worker");
+}
+
+fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
+    use ployz_core::authority::rule::Builder;
+    use ployz_core::authority::rule_draft::RuleTerms;
+    use ployz_core::authority::{AutoDeployRule, RuleId, Signed, Signer, SignerKey};
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateService {
+                id: ployz_store::ServiceLineageId::parse("00000000-0000-4000-8000-000000000007")
+                    .unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: None,
+                template: None,
+            },
+        )
+        .unwrap();
+    set(&store, &who, "worker.imageFrom", json!("web"));
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let automated = system(&store, &push(None, Some(H1), None));
+    assert!(automated.admitted.is_empty());
+    assert_eq!(
+        reasons(&automated),
+        vec![
+            "worker changed since the automatic deploy rule was approved. Approve again \
+             under Automatic deploys."
+        ]
+    );
+    let view: ployz_store::RuleView = store
+        .read(
+            &who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: true,
+            },
+        )
+        .unwrap();
+    let signer = Signer::from_seed(&[7; 32]);
+    let rule = AutoDeployRule::draft(
+        &mut view.basis(),
+        &[
+            ServiceName::parse("api").unwrap(),
+            ServiceName::parse("web").unwrap(),
+        ],
+        RuleTerms {
+            cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+            machines: Vec::new(),
+            owner_id: 1,
+            builder: Builder::pinned(),
+            platform: "linux/amd64".to_owned(),
+            new_rule: RuleId::from_bytes([8; 16]),
+            issued_at: ployz_core::authority::Timestamp::from_millis(1_800_000_000_000).unwrap(),
+            signer: SignerKey::Device(ployz_core::DeviceKey::from_bytes(
+                *signer.public().as_bytes(),
+            )),
+        },
+    )
+    .unwrap();
+    let worker = rule
+        .service(&ServiceName::parse("worker").unwrap())
+        .unwrap();
+    assert_eq!(worker.image_from, Some(ServiceName::parse("web").unwrap()));
+    let prior = kept_rule(&store, &who).map(|(id, generation, _)| (id, generation));
+    let signed = Box::new(Signed::sign(&rule, &signer).unwrap());
+    save_with_rule(&store, &who, &staged_version(&store, &who), (signed, prior)).unwrap();
+    let automated = system(&store, &push(Some(H1), Some(H2), None));
+    assert_eq!(automated.skipped, Vec::new());
+    let shipped: Vec<&str> = automated.admitted[0]
+        .deployment
+        .services
+        .iter()
+        .map(ServiceName::as_str)
+        .collect();
+    assert!(shipped.contains(&"worker"), "{shipped:?}");
+    let pushed = automated.admitted[0].deployment.id.clone();
+    let image = format!("sha256:{}", "d".repeat(64));
+    built_on_github(&store, &build_id(&pushed, "web"), 41, "token-1", &image);
+    let runner = ployz_store::RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&pushed, &runner).unwrap();
+    store
+        .keep_verified(
+            &pushed,
+            &runner,
+            &[(ServiceName::parse(verified_for).unwrap(), verified_web(2))].into(),
+        )
+        .unwrap();
+    let proof = store
+        .verified_proof(
+            &pushed,
+            (
+                &claimed.intent.namespace,
+                &ServiceName::parse("worker").unwrap(),
+            ),
+            ployz_core::authority::BuiltImageDigest::parse(&image).unwrap(),
+        )
+        .unwrap();
+    assert!(proof.is_some(), "worker runs web's verified build");
+    backend::finish(&store, &pushed, claimed);
+    assert_eq!(
+        unsigned(&store, &who),
+        [("api".to_owned(), ployz_store::Needs::Rebuild)]
     );
 }

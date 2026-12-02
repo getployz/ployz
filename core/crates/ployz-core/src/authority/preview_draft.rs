@@ -125,6 +125,17 @@ impl AutoDeployRule {
                     &basis.sample,
                     &terms.platform,
                 )?);
+            } else if let Some(source) =
+                (basis.sources.iter()).find(|source| source.shared_by.contains(name))
+            {
+                services.push(RuleService {
+                    name: name.clone(),
+                    template: preview_template(spec, &basis.sample, false)?,
+                    policy: None,
+                    secrets: None,
+                    seeded: None,
+                    image_from: Some(source.service.clone()),
+                });
             } else if basis.images.iter().any(|image| image.service == *name) {
                 if !content_addressed(&spec.container.image) {
                     return Err(RuleDraftError::Unpinned {
@@ -292,6 +303,7 @@ fn preview_service(
         policy: Some(policy),
         secrets,
         seeded: None,
+        image_from: None,
     })
 }
 

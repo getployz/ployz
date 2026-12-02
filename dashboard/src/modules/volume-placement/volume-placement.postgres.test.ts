@@ -28,6 +28,7 @@ import { testConfigEnvironment } from "#/test/config-environment";
 import { fakeGithubApi, fakeGithubAuthority } from "#/test/fake-github";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
+import { withRows } from "#/test/organization-runtime";
 
 type StoreWrites = AppConfig | GithubApi | GithubAuthority | InngestClient | OrganizationRuntime | SecretEncryption;
 
@@ -38,10 +39,10 @@ const web = (name: string) => name.padEnd(32, "0") as MachineId;
 
 const polling = { timeout: 20_000, interval: 10 };
 
-const NO_CLUSTER: OrganizationRuntimeService = { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.die("no Cluster") };
+const NO_CLUSTER: OrganizationRuntimeService = withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.die("no Cluster") });
 
 /** A Cluster whose Servers each answer the Volume's copy as `members` says, for a run's plan to read. */
-const clusterAnswering = (members: readonly Member[]) => asTestDouble<OrganizationRuntimeService>()({
+const clusterAnswering = (members: readonly Member[]) => asTestDouble<OrganizationRuntimeService>()(withRows({
   cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
     runtimeRows: () => Effect.succeed({
@@ -54,7 +55,7 @@ const clusterAnswering = (members: readonly Member[]) => asTestDouble<Organizati
     }),
     volumeSwitch: (id: string) => Effect.succeed(members.flatMap((member) => member.machine.id === id && member.answered ? [member.view] : [])[0]),
   }) }),
-});
+}));
 
 /** Polls until `ready`, on the real clock, so a test's TestClock stays where the test put it. */
 const until = (ready: () => Promise<boolean>) => Effect.promise(() => expect.poll(ready, polling).toBe(true));
@@ -336,7 +337,7 @@ describe("volume placement", () => {
     it("refuses deleting it when its pairing was removed before its Server is asked", async () => {
       await recorded(["web-2"]);
       const before = await events();
-      const unpaired = { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) };
+      const unpaired = withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) });
       const deleted = requestUnclaimedRun({ userId: null, organizationId }, deleting, { server: web("web-3"), point: null })
         .pipe(Effect.provideService(OrganizationRuntime, unpaired));
       expect(await run(deleted)).toEqual({ ok: false, refusal: { code: "unavailable", message: "Cloud has no connection to your servers. Try again once one is connected.", details: null } });

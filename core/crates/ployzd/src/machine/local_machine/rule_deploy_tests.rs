@@ -1234,6 +1234,7 @@ impl Fixture {
                 policy: None,
                 secrets: None,
                 seeded: None,
+                image_from: None,
             })
             .collect();
         rule

@@ -127,3 +127,23 @@ it("says once, under Auto-deploy, that pushes from a public repository need the 
   expect(screen.getAllByText(note)).toHaveLength(1);
   expect(screen.getByText(/Hold an auto-deploy/)).toBeTruthy();
 });
+
+it("switches a repository to an image in one edit, so a refused image keeps the repository", () => {
+  vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
+  vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue({ repositoryId: 1, installationId: 2 });
+  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(undefined);
+  vi.spyOn(selectors, "ImageSelectorDialog").mockImplementation(({ open, onSelectImage }) =>
+    open ? <button type="button" onClick={() => onSelectImage("nginx:1")}>Continue</button> : null);
+  const state = gitService("git");
+
+  render(<StoreSourceSection state={state} />);
+  fireEvent.click(screen.getByRole("button", { name: "Source actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Switch to container image" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+  expect(state.set).not.toHaveBeenCalled();
+  expect(state.edit).toHaveBeenCalledWith([
+    { op: "unset", path: "web.repository" },
+    { op: "set", path: "web.image", value: "nginx:1" },
+  ]);
+});

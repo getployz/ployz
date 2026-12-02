@@ -30,11 +30,28 @@ export function isMachineRemoveUniqueViolation(cause: unknown) {
   );
 }
 
-function alreadyInProgress() {
+export function machineRemovalInProgress() {
   return new Conflict({
-    message: "A machine remove is already in progress.",
+    userFacing: true,
+    message: "This Server is already being forgotten. It disappears from `ployz server ls` when the forget succeeds.",
   });
 }
+
+export const hasActiveMachineRemoveAttempt = Effect.fn(
+  "MachineRemovalRepository.hasActiveAttempt",
+)(function* (organizationId: string, machineId: MachineId) {
+  const { drizzle } = yield* Database;
+  const [active] = yield* drizzle
+    .select({ id: schemaMachineRemoveAttempt.id })
+    .from(schemaMachineRemoveAttempt)
+    .where(and(
+      eq(schemaMachineRemoveAttempt.organizationId, organizationId),
+      eq(schemaMachineRemoveAttempt.machineId, machineId),
+      sql`${schemaMachineRemoveAttempt.state} in ('pending', 'running')`,
+    ))
+    .limit(1);
+  return active !== undefined;
+});
 
 function toContext(attempt: Attempt): MachineRemoveAttemptContext {
   return {
@@ -153,9 +170,7 @@ export const requestMachineRemoveAttempt = Effect.fn(
     })
     .returning()
     .pipe(
-      Effect.catchIf(isMachineRemoveUniqueViolation, () =>
-        alreadyInProgress(),
-      ),
+      Effect.catchIf(isMachineRemoveUniqueViolation, machineRemovalInProgress),
     );
   if (!attempt) {
     return yield* Effect.die(
@@ -233,7 +248,9 @@ export const claimMachineRemoveAttempt = Effect.fn(
       });
     }),
   ).pipe(
-    Effect.catchIf(isMachineRemoveUniqueViolation, () => alreadyInProgress()),
+    Effect.catchIf(isMachineRemoveUniqueViolation, () =>
+      new Conflict({ message: "A machine remove is already in progress." }),
+    ),
   );
 });
 

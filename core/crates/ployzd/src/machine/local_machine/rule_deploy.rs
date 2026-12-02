@@ -189,7 +189,10 @@ pub(crate) struct HookPlace {
 /// under one generation.
 #[derive(Clone, Debug)]
 enum HookPush {
-    Build(Box<BuildClaim>),
+    Build {
+        service: ServiceName,
+        claim: Box<BuildClaim>,
+    },
     Image {
         service: ServiceName,
         generation: u64,
@@ -206,9 +209,9 @@ impl HookPlace {
     pub(crate) fn take(&self, approvals: &super::ConsumptionLog) -> Result<(), Error> {
         let refused = |refusal| Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal));
         match &self.push {
-            HookPush::Build(claim) => approvals.consume_rule_hook(
+            HookPush::Build { service, claim } => approvals.consume_rule_hook(
                 (self.rule, self.preview.as_ref()),
-                claim,
+                (service, claim),
                 &self.slot,
                 refused,
             ),
@@ -453,7 +456,10 @@ impl LocalMachine {
         let hook = (new.slot.kind == ContainerKind::PreDeployHook).then(|| HookPlace {
             rule: rule.rule,
             preview: rule.preview.as_ref().map(|_| new.slot.namespace.clone()),
-            push: HookPush::Build(Box::new(claim.clone())),
+            push: HookPush::Build {
+                service: new.slot.service.clone(),
+                claim: Box::new(claim.clone()),
+            },
             slot: new.slot.creation_key.clone(),
         });
         tracing::info!(

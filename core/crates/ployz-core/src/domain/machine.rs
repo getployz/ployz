@@ -99,6 +99,40 @@ pub struct Machine {
 }
 
 impl Machine {
+    #[must_use]
+    pub fn without_join_approval(&self) -> Self {
+        let Self {
+            join_approval: _,
+            labels,
+            accepts_builds,
+            accepts_services,
+            accepts_ingress,
+            id,
+            name,
+            subnet,
+            public_key,
+            public_ip,
+            advertised_endpoints,
+            runtime,
+            build_concurrency,
+        } = self;
+        Self {
+            join_approval: None,
+            labels: labels.clone(),
+            accepts_builds: *accepts_builds,
+            accepts_services: *accepts_services,
+            accepts_ingress: *accepts_ingress,
+            id: *id,
+            name: name.clone(),
+            subnet: *subnet,
+            public_key: *public_key,
+            public_ip: *public_ip,
+            advertised_endpoints: advertised_endpoints.clone(),
+            runtime: runtime.clone(),
+            build_concurrency: *build_concurrency,
+        }
+    }
+
     /// The set build concurrency, or the automatic value from this record.
     #[must_use]
     pub fn effective_build_concurrency(&self) -> BuildConcurrency {
@@ -336,6 +370,11 @@ pub struct MachineRuntime {
 pub struct DockerDiskReading {
     pub free_bytes: u64,
     pub observed_at_unix_seconds: u64,
+    /// Free bytes a build keeps on the Docker root before it frees cache. Absent from a
+    /// Machine that takes no Builds, keeps no such floor, or predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub build_cache_floor_bytes: Option<u64>,
 }
 
 impl DockerDiskReading {
@@ -347,9 +386,18 @@ impl DockerDiskReading {
         self.free_bytes < crate::DOCKER_ROOT_NEARLY_FULL_BYTES
     }
 
+    /// Whether builds here free cache because the Docker root is under their floor.
+    #[must_use]
+    pub const fn under_build_floor(&self) -> bool {
+        match self.build_cache_floor_bytes {
+            Some(floor) => self.free_bytes < floor,
+            None => false,
+        }
+    }
+
     /// Whether `free_bytes` differs from this published reading enough to publish: it
-    /// crosses the nearly-full line, or moves by a tenth of the published free space, at
-    /// least 100 MB.
+    /// crosses the nearly-full line or the build-cache floor, or moves by a tenth of the
+    /// published free space, at least 100 MB.
     #[must_use]
     pub fn republishes(&self, free_bytes: u64) -> bool {
         let read = Self {
@@ -357,6 +405,7 @@ impl DockerDiskReading {
             ..*self
         };
         read.nearly_full() != self.nearly_full()
+            || read.under_build_floor() != self.under_build_floor()
             || self.free_bytes.abs_diff(free_bytes)
                 >= (self.free_bytes / 10).max(Self::DRIFT_FLOOR_BYTES)
     }
@@ -1784,6 +1833,7 @@ mod docker_disk_tests {
         DockerDiskReading {
             free_bytes,
             observed_at_unix_seconds: 0,
+            build_cache_floor_bytes: None,
         }
     }
 
@@ -1801,5 +1851,17 @@ mod docker_disk_tests {
         assert!(published(500_000_000).republishes(390_000_000));
         assert!(!published(200_000_000_000).republishes(185_000_000_000));
         assert!(published(200_000_000_000).republishes(175_000_000_000));
+    }
+
+    #[test]
+    fn a_small_move_across_the_build_floor_publishes_both_ways() {
+        let floored = |free_bytes| DockerDiskReading {
+            build_cache_floor_bytes: Some(8_000_000_000),
+            ..published(free_bytes)
+        };
+        assert!(floored(8_100_000_000).republishes(7_900_000_000));
+        assert!(floored(7_900_000_000).republishes(8_100_000_000));
+        assert!(!floored(8_300_000_000).republishes(8_100_000_000));
+        assert!(!published(8_100_000_000).republishes(7_900_000_000));
     }
 }

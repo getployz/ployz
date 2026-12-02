@@ -8,9 +8,13 @@ use crate::machine::LocalMachineRecord;
 use ployz_build::{BuildError, HostPolicy};
 use ployz_core::{BuildConcurrency, Machine};
 use std::{
+    collections::BTreeSet,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context, Poll, Waker},
 };
 use tokio::{
@@ -26,6 +30,7 @@ pub(crate) struct Runner {
     waiting: Arc<Semaphore>,
     /// Builds running now, for the Machine's published observation.
     running: watch::Sender<u32>,
+    cache: Arc<CacheTurns>,
     /// Whether startup's cleanup of abandoned build slots has finished. Builds
     /// wait for it instead of counting slots it still holds as busy.
     cleaned: watch::Sender<bool>,
@@ -61,6 +66,47 @@ impl Slot {
     }
 }
 
+/// The Full Builds that started here and haven't ended, queued or running, and the build
+/// slots whose next Full Build must collect: its last one skipped, or its prune failed.
+#[derive(Default)]
+pub(super) struct CacheTurns {
+    started: AtomicUsize,
+    must_collect: Mutex<BTreeSet<usize>>,
+}
+
+impl CacheTurns {
+    /// Leave slot `slot`'s Full cache to a later Build: only while another Full Build is
+    /// queued or running here, and only when the slot's last Full Build pruned, so its
+    /// cache grows past the floor by one Build at most.
+    pub(super) fn skip(&self, slot: usize) -> bool {
+        let mut must_collect = self.must_collect.lock().expect("cache turns lock");
+        let skip = self.started.load(Ordering::SeqCst) > 1 && !must_collect.contains(&slot);
+        if skip {
+            must_collect.insert(slot);
+        }
+        skip
+    }
+
+    /// A Full Build pruned slot `slot`'s cache, or failed to.
+    pub(super) fn pruned(&self, slot: usize, pruned: bool) {
+        let mut must_collect = self.must_collect.lock().expect("cache turns lock");
+        if pruned {
+            must_collect.remove(&slot);
+        } else {
+            must_collect.insert(slot);
+        }
+    }
+}
+
+/// A Full Build counted from its start until it ends.
+pub(super) struct FullBuild(Arc<CacheTurns>);
+
+impl Drop for FullBuild {
+    fn drop(&mut self) {
+        self.0.started.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Drop for Slot {
     fn drop(&mut self) {
         if let Some(running) = self.running.take() {
@@ -77,6 +123,10 @@ impl Drop for Slot {
 }
 
 impl Runner {
+    pub(crate) fn cache_floor_bytes(&self, docker_root_total_bytes: u64) -> Option<u64> {
+        self.policy.cache_floor_bytes(docker_root_total_bytes)
+    }
+
     pub(crate) fn new(
         policy: HostPolicy,
         shutdown: CancellationToken,
@@ -87,12 +137,23 @@ impl Runner {
             active: Arc::new(Semaphore::new(1)),
             slots: Arc::new(Mutex::new(Slots { size: 1, debt: 0 })),
             running: watch::Sender::new(0),
+            cache: Arc::default(),
             cleaned: watch::Sender::new(true),
             policy,
             shutdown,
             #[cfg(test)]
             returning: Mutex::default(),
         }))
+    }
+
+    /// Count a Full Build that started here until the returned guard drops.
+    pub(super) fn full_build(&self) -> FullBuild {
+        self.cache.started.fetch_add(1, Ordering::SeqCst);
+        FullBuild(self.cache.clone())
+    }
+
+    pub(super) fn cache_turns(&self) -> Arc<CacheTurns> {
+        self.cache.clone()
     }
 
     /// The number of Builds running now; it changes as they start and end.

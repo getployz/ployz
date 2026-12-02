@@ -9,7 +9,10 @@ pub(crate) use doors::{DoorFacts, NetnsId};
 pub(crate) mod holder;
 mod http_health;
 mod images;
+pub(crate) use images::CONTAINERD_ROOT;
+pub(crate) use images::ClusterServices;
 pub use images::Images;
+pub(crate) use images::SweepPressure;
 mod exec_watch;
 mod inspect;
 mod kept_volumes;
@@ -1197,7 +1200,7 @@ fn project_image(image: bollard::models::ImageSummary) -> ImageSummary {
     }
 }
 
-fn containerd_store(status: &[Vec<String>]) -> bool {
+pub(crate) fn containerd_store(status: &[Vec<String>]) -> bool {
     status.iter().flatten().any(|value| {
         value.eq_ignore_ascii_case("io.containerd.snapshotter.v1")
             || value.to_ascii_lowercase().contains("containerd")

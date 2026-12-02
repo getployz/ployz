@@ -142,7 +142,9 @@ pub(crate) fn targets(
                         service: Uuid::parse_str(&service.id).ok(),
                         image: match &service.config.source {
                             ServiceSource::Image { image, .. } => Some(image.clone()),
-                            ServiceSource::Empty { .. } | ServiceSource::Git { .. } => None,
+                            ServiceSource::Empty { .. }
+                            | ServiceSource::Git { .. }
+                            | ServiceSource::ImageFrom { .. } => None,
                         },
                     })
                 })

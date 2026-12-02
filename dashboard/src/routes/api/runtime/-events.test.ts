@@ -9,6 +9,7 @@ import { Auth, type AuthService } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { publicErrorResponse } from "#/server/public-error";
 import { testConfigLayer } from "#/test/config-environment";
+import { withRows } from "#/test/organization-runtime";
 
 describe("runtime events route", () => {
   it("answers 401 before opening a runtime when the request has no session", async () => {
@@ -20,7 +21,7 @@ describe("runtime events route", () => {
         Effect.provideService(InngestClient, new Inngest({ id: "runtime-events-test" })),
         Effect.provideService(
           OrganizationRuntime,
-          asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.die("must not open runtime") }),
+          asTestDouble<OrganizationRuntimeService>()(withRows({ open: () => Effect.die("must not open runtime") })),
         ),
         Effect.provide(testConfigLayer({ DATABASE_URL: "postgres://unused" })),
       ),

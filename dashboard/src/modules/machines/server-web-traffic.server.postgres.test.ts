@@ -9,6 +9,7 @@ import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.serv
 import { PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import * as ids from "#/test/ids";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000e01";
 const userId = "00000000-0000-4000-8000-000000000e02";
@@ -24,14 +25,14 @@ describe("executeWebTrafficOnce", () => {
   let stopAnswer: () => Effect.Effect<void, PloyzSdkError>;
 
   const execute = () => executeWebTrafficOnce(request, "run-1").pipe(
-    Effect.provideService(OrganizationRuntime, {
+    Effect.provideService(OrganizationRuntime, withRows({
       cancel: () => Effect.void, attach: () => Effect.void,
       open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
         updateMachine: (_machine: string, update: { accepts_ingress: boolean }) => Effect.sync(() => { role = update.accepts_ingress; }),
         startIngress: () => startAnswer(),
         stopIngress: () => stopAnswer(),
       }) }),
-    }),
+    })),
   );
   /** A pending row bound to run-1, as the bind step leaves it. */
   const pending = (want: "on" | "off") => harness.pool.query(

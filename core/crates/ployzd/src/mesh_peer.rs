@@ -12,9 +12,9 @@ use std::{
 
 use ployz_core::{
     CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation,
-    InspectContainerRequest, ListMachinesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
-    Machine, MachineId, MachineRpcClient, RequestedServiceSpec, ResolvedServiceSpec, SpecChange,
-    compare_specs, op,
+    InspectContainerRequest, ListMachinesRequest, ListedProjection, MACHINE_API_PORT,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId, MachineRpcClient, RequestedServiceSpec,
+    ResolvedServiceSpec, SpecChange, compare_specs, op,
 };
 use tonic::transport::Endpoint;
 
@@ -44,7 +44,12 @@ async fn versions_on(address: SocketAddr) -> Result<BTreeMap<String, i64>, PeerE
         .connect()
         .await?;
     MachineRpcClient::new(channel)
-        .list_machines(op::ListMachines::into_request(ListMachinesRequest::default()).encode()?)
+        .list_machines(
+            op::ListMachines::into_request(ListMachinesRequest::projected(
+                ListedProjection::Versions,
+            ))
+            .encode()?,
+        )
         .await?
         .into_inner()
         .decode_response()?

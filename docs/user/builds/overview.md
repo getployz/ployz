@@ -25,6 +25,24 @@ moves to the newest commit on its Git branch, even if you changed only one servi
 If a build fails, the deploy stops before anything changes, and your current version keeps
 running. Images that did build are reused when you deploy again.
 
+## Build once for several services
+
+A web app and its background worker often run the same code with different start commands.
+To build it once, open the worker's **Source**, choose **Another service's image** and pick
+the web service. From the CLI:
+
+```sh
+ployz set worker.imageFrom=web worker.startCommand="node worker.js"
+```
+
+Each deploy builds web once and runs that image in both services, each with its own start
+command. Deploying either service deploys both, so they never run different builds. If the
+build fails, neither changes. When pushes to web's branch deploy automatically, approve
+automatic deploys again once, and every push then deploys both.
+
+The service you pick must build from a GitHub repository, and can't run another service's
+image itself. To give the worker its own source again, switch it from the source's **⋯** menu.
+
 ## Read the build log
 
 1. Open the deployment. **Deploy** opens it for you; later, find it in the service's

@@ -122,6 +122,33 @@ describe("runtimeRecords", () => {
     expect(await machineName()).toBe("web-1");
   });
 
+  it("names 250 Servers, renames only the one renamed, and never names another pairing's", async () => {
+    const ids = Array.from({ length: 250 }, (_, index) => `c${index.toString(16).padStart(31, "0")}`);
+    await harness.pool.query(
+      `insert into organization_machine (organization_id, machine_id, cluster_key, encrypted_capability)
+       select $1, id, $2, $3 from unnest($4::text[]) as id`,
+      [organizationId, clusterKey, encryption.encrypt("ployz1:cloud:many"), ids],
+    );
+    const fleet = (renamed: string) => runtimeViewFixture({
+      machines: ids.map((id, index) => machineRowFixture({ machine: machineFixture(id, index === 7 ? renamed : `web-${index}`) })),
+    });
+    const names = async () => new Map((await harness.pool.query<{ machine_id: string; machine_name: string | null }>(
+      "select machine_id, machine_name from organization_machine where organization_id = $1", [organizationId],
+    )).rows.map((row) => [row.machine_id, row.machine_name]));
+    const record = (generation: string, view: RuntimeView) => harness.runEffect(runtimeRecords.pipe(
+      Effect.flatMap(({ records: [names] }) => (names ?? expect.fail("no names record")).write(organizationId, generation, view)),
+      Effect.provideService(SecretEncryption, encryption),
+      Effect.provideService(InngestClient, inngest),
+    ));
+    await record(clusterKey, fleet("web-7"));
+    expect((await names()).get(ids[200] ?? "")).toBe("web-200");
+    await record(clusterKey, fleet("api-7"));
+    expect((await names()).get(ids[7] ?? "")).toBe("api-7");
+    expect((await names()).get(ids[8] ?? "")).toBe("web-8");
+    await record("another-pairing", fleet("old-7"));
+    expect((await names()).get(ids[7] ?? "")).toBe("api-7");
+  });
+
   it("asks from rows the Organization Runtime reads for an operation, with no hub open", async () => {
     const ployz = makePloyzLayer({
       connect: async () => asTestDouble<Client>()({

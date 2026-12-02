@@ -13,14 +13,14 @@ use ployz_core::{
     DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest, Forgotten,
     IngressDoorsSet, InspectRequest, InspectStorageRequest, LeaveRequest, Left,
     ListContainersRequest, ListImagesRequest, ListMachinesRequest, ListVolumesRequest,
-    LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY, Machine,
-    MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName, MachineObservation,
-    MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate, NameMatches,
-    ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet, RUNTIME_CHANGES_CAPABILITY,
-    RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
-    SetIngressDoorsRequest, SetPrivateAccessRequest, StopOptions, StorageCapacity,
-    UnconfirmedDataLoss, VolumeInventory, VolumeRemoval, VolumeRemovalOutcome,
-    derive_live_services, op,
+    ListedProjection, LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY,
+    Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
+    MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
+    NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
+    RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError,
+    RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
+    StopOptions, StorageCapacity, UnconfirmedDataLoss, VolumeInventory, VolumeRemoval,
+    VolumeRemovalOutcome, derive_live_services, op,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -538,11 +538,7 @@ impl Client {
         &mut self,
         request: RemoveVolumesRequest,
     ) -> Result<Vec<VolumeRemoval>, RpcError> {
-        let machines = self
-            .machine_list_uncapped()
-            .await
-            .map_err(RpcError::from)?
-            .machines;
+        let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
         Ok(remove_volumes_on(self, &machines, request).await)
     }
 
@@ -558,11 +554,7 @@ impl Client {
         &mut self,
         sought: Vec<DockerVolumeName>,
     ) -> Result<ployz_store::VolumeObservation, RpcError> {
-        let machines = self
-            .machine_list_uncapped()
-            .await
-            .map_err(RpcError::from)?
-            .machines;
+        let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
         let inspector = self.clone();
         // Seeking nothing asks only who answers: storage holds nothing sought.
         let storage: &[MachineObservation] = match sought.is_empty() {
@@ -624,11 +616,7 @@ impl Client {
     ///
     /// Returns a generated [`RpcError`] when listing Machines fails.
     pub async fn observe_running(&mut self) -> Result<ployz_store::RunningObservation, RpcError> {
-        let machines = self
-            .machine_list_uncapped()
-            .await
-            .map_err(RpcError::from)?
-            .machines;
+        let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
         let live = self
             .live_services_from(&machines, EnvironmentValues::Redacted)
             .await
@@ -679,11 +667,7 @@ impl Client {
     ///
     /// Returns a generated [`RpcError`] when listing Machines fails.
     pub async fn observe_copies(&mut self) -> Result<crate::sdk::CopyObservation, RpcError> {
-        let machines = self
-            .machine_list_uncapped()
-            .await
-            .map_err(RpcError::from)?
-            .machines;
+        let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
         let inspected = self.inspect_storage(&machines).await;
         let unanswered: BTreeSet<MachineId> = inspected
             .failures
@@ -884,15 +868,18 @@ impl Client {
     /// call, including unary retries, is capped at 10 seconds and surfaces as
     /// deadline exceeded when that cap elapses.
     pub async fn machines(&mut self) -> Result<Vec<MachineObservation>, ConnectError> {
-        let request = ListMachinesRequest {
-            enrollment: ployz_core::ListedJoinRecords::Omitted,
-        };
-        self.capped_list(request).await.map(|list| list.machines)
+        self.capped_list(ListMachinesRequest::OMITTED)
+            .await
+            .map(|list| list.machines)
     }
 
-    /// The entry Machine's listing of the Cluster, with the enrollment snapshot it carries.
-    pub async fn machine_list(&mut self) -> Result<ployz_core::MachineList, ConnectError> {
-        self.capped_list(ListMachinesRequest::default()).await
+    /// The entry Machine's listing of the Cluster narrowed to `projection`.
+    pub async fn machine_list(
+        &mut self,
+        projection: ListedProjection,
+    ) -> Result<ployz_core::MachineList, ConnectError> {
+        self.capped_list(ListMachinesRequest::projected(projection))
+            .await
     }
 
     async fn capped_list(
@@ -906,14 +893,19 @@ impl Client {
         }
     }
 
-    /// [`Self::machine_list`] with only the unary retries to bound it. The reads that listed
-    /// Machines this way before the Machine list had a deadline keep it: a slow daemon still
-    /// answers them.
+    pub(crate) async fn machines_uncapped(
+        &mut self,
+    ) -> Result<Vec<MachineObservation>, ConnectError> {
+        self.machine_list_uncapped(ListMachinesRequest::OMITTED)
+            .await
+            .map(|list| list.machines)
+    }
+
     pub(crate) async fn machine_list_uncapped(
         &mut self,
+        request: ListMachinesRequest,
     ) -> Result<ployz_core::MachineList, ConnectError> {
-        self.call::<op::ListMachines>(ListMachinesRequest::default(), Call::read())
-            .await
+        self.call::<op::ListMachines>(request, Call::read()).await
     }
 
     pub(crate) async fn observe_machine_storage(&self, machines: &mut [MachineObservation]) {
@@ -1289,6 +1281,7 @@ pub(crate) fn snapshot_from_partial(
         container_failures,
         container_omissions,
         capacity: Some(capacity),
+        known_namespace_holders: None,
     })
 }
 

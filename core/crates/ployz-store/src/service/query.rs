@@ -118,6 +118,8 @@ pub enum SourceKind {
     Git,
     /// Pulled from a registry by reference; nothing is built.
     Image,
+    /// Runs the image another Service builds.
+    ImageFrom,
 }
 
 /// One Service by name.
@@ -238,6 +240,7 @@ fn listed(tx: &mut dyn Tx, environment: &scope::Environment) -> Result<Vec<Liste
                         ServiceSource::Empty { .. } => SourceKind::Empty,
                         ServiceSource::Git { .. } => SourceKind::Git,
                         ServiceSource::Image { .. } => SourceKind::Image,
+                        ServiceSource::ImageFrom { .. } => SourceKind::ImageFrom,
                     },
                     change: change.map(|change| change.lifecycle),
                     applied: applied.services.iter().any(|service| service.id == node.id),

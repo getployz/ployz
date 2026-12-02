@@ -1177,19 +1177,14 @@ impl ConsumptionLog {
         })
     }
 
-    /// Take the hook place of `claim`'s push under `place`, a rule and for a preview rule
-    /// the preview, for the slot named `slot`, refusing one taken for another slot. A
-    /// request resent for the same slot passes: the Machine adopts the hook that ran. A
-    /// later push of the Service replaces the entry, so a push runs its hook once in each
-    /// place; a force push back to an earlier commit can run that commit's hook again.
     pub(crate) fn consume_rule_hook(
         &self,
         place: (RuleId, Option<&ployz_core::Namespace>),
-        claim: &BuildClaim,
+        (service, claim): (&ServiceName, &BuildClaim),
         slot: &ployz_core::CreationKey,
         refused: impl FnOnce(AuthorityRefusal) -> Error,
     ) -> Result<(), Error> {
-        let key = rule_service_key(place, &claim.service);
+        let key = rule_service_key(place, service);
         self.transact(Error::ApprovalRecord, |tx| {
             let commit = json(&claim.commit)?;
             let generation = int(claim.generation)?;
