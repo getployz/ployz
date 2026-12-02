@@ -114,15 +114,17 @@ ployz service move web --to s2
 The new replica starts on `s2` from the image the old one runs. Once it serves, traffic switches to
 it and the old one stops: `web  moved to s2, old copy stopped  done`. A service with replicas on
 more than one server needs `--from` to say which one moves. Run it again to move the next replica.
-Ctrl-C before the new replica serves removes it again and leaves the old one running.
+Ctrl-C before the new replica serves removes it again and leaves the old one running. If a move
+stops after the new replica serves, run the same command again: it finishes that move before it
+moves anything else.
 
-The move is refused, and nothing changes, when the server doesn't take services, is down, or fits
+The move is refused, and nothing changes, when the server doesn't take services, can't be reached, or fits
 none of the service's rows, or when it has no room or a host port the service publishes is taken
 there. A service with a volume moves with its volume: `ployz volume move data --to s2`. An avoided
 server is no reason to refuse: the move goes ahead and says `web avoids spot=true; moved anyway`.
 
-Nothing is pinned. The next deploy keeps the moved replica where it runs, unless the service's
-rows or `placement` would move it.
+Nothing is pinned. The next deploy places replicas by its usual spread, so it may move this one
+again, even when the service has no rows or `placement`.
 
 **CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
 doesn't check that a server has room for them, so leave some headroom.

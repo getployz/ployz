@@ -131,7 +131,7 @@ pub(in crate::handlers) fn move_command(command: Command) -> Command {
         command,
         "Move one copy of a Service to another Server: the new copy serves before the old one stops",
     ))
-    .long_about("Start one copy of a replicated Service on --to from the image its copy runs, switch traffic to it, then stop the old copy. --from names the Server to take the copy from, and is needed only when the Service runs on more than one. Nothing is pinned: the next deploy keeps the copy where it runs unless the Service's replicas rows or placement move it. Ctrl-C before the new copy serves leaves the old one running. A Service that mounts a volume moves with its volume: ployz volume move.")
+    .long_about("Start one copy of a replicated Service on --to from the image its copy runs, switch traffic to it, then stop the old copy. --from names the Server to take the copy from, and is needed only when the Service runs on more than one. Nothing is pinned: the next deploy spreads copies as it always does, and may move this one again. Run the move again when it stops after the new copy serves: it finishes that move first. Ctrl-C before the new copy serves leaves the old one running. A Service that mounts a volume moves with its volume: ployz volume move.")
     .arg(positional("service", true).help("Service name"))
     .arg(value("to", None).required(true).help("Server to move the copy to"))
     .arg(value("from", None).help("Server to take the copy from, when the Service runs on several"))
