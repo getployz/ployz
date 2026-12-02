@@ -2494,9 +2494,9 @@ pub(crate) fn place_one(
 }
 
 /// The Machines that could take one more Container of a running replicated Service:
-/// eligible, with a free address in the part its copy takes and its host ports. Never
-/// empty. A moved copy goes with the signed versions it was admitted under, so it takes
-/// the Signed part, or the Free part when it carries a Free receipt (`options.free`).
+/// eligible, with a free bridge endpoint and its host ports. Never empty. A drain can't
+/// tell whether its Servers admit the copy Signed or Free, which rests on who drives it,
+/// so it counts the whole bridge rather than one part of it.
 pub(crate) fn destinations<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -2504,18 +2504,11 @@ pub(crate) fn destinations<'snapshot>(
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
     let machines = eligible_machines(requested, namespace, snapshot, options)?;
-    let part = ployz_core::part_of(
-        &ployz_core::QualifiedService::new(namespace.clone(), requested.name.clone()),
-        Some(if options.free.contains(&requested.name) {
-            ployz_core::Admission::Free
-        } else {
-            ployz_core::Admission::Signed
-        }),
-        requested.volume_graph(),
-    );
     let free = |id: &MachineId| {
         snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
-            capacity.get(id).map(|capacity| capacity.free_in(part))
+            capacity
+                .get(id)
+                .map(ployz_core::BridgeEndpointCapacity::free_endpoints)
         })
     };
     let fits = |id: &MachineId| free(id).is_some_and(|free| free > 0);
@@ -2540,7 +2533,11 @@ pub(crate) fn destinations<'snapshot>(
     {
         Err(PlanError::CapacityUnknown)
     } else {
-        Err(PlanError::InsufficientCapacity { part })
+        Err(PlanError::InsufficientCapacity {
+            part: *address_parts(namespace, std::slice::from_ref(requested), options)
+                .get(&requested.name)
+                .expect("the parts name every Service they're asked for"),
+        })
     }
 }
 
