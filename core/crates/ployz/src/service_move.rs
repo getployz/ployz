@@ -249,10 +249,23 @@ pub(crate) fn plan(
         .map(|machine| machine.name.clone())
         .collect::<Vec<_>>();
     holders.sort();
-    let from = match (from, holding.as_slice()) {
-        (Some(from), _) => from,
-        (None, [only]) => (*only).clone(),
-        (None, _) => {
+    let unfinished = copies
+        .iter()
+        .filter(|old| from.as_ref().is_none_or(|from| old.machine_id == from.id))
+        .filter(|old| {
+            placement::promoted(snapshot, &service, old)
+                .is_some_and(|new| new.machine_id == to.machine.id)
+        })
+        .max_by_key(|old| (old.copy_gen(), old.recency_key()))
+        .map(|old| (*old).clone());
+    let from = match (from, holding.as_slice(), &unfinished) {
+        (Some(from), _, _) => from,
+        (None, _, Some(old)) => snapshot
+            .machine(old.machine_id)
+            .map(|observed| observed.machine.clone())
+            .expect("a copy's Server is in the snapshot"),
+        (None, [only], None) => (*only).clone(),
+        (None, _, None) => {
             return Err(MoveRefusal::WhichCopy {
                 service,
                 servers: holders,
@@ -307,12 +320,13 @@ pub(crate) fn plan(
             reason: Box::new(StayReason::MidRollout),
         });
     }
-    let Some(copy) = copies
-        .iter()
-        .filter(|copy| copy.machine_id == from.id && copy.resolved_spec.serving_shape() == shape)
-        .max_by_key(|copy| (copy.copy_gen(), copy.recency_key()))
-        .map(|copy| (*copy).clone())
-    else {
+    let Some(copy) = unfinished.or_else(|| {
+        copies
+            .iter()
+            .filter(|copy| copy.machine_id == from.id && copy.resolved_spec.serving_shape() == shape)
+            .max_by_key(|copy| (copy.copy_gen(), copy.recency_key()))
+            .map(|copy| (*copy).clone())
+    }) else {
         return Err(MoveRefusal::NoCopy {
             service,
             from: from.name,

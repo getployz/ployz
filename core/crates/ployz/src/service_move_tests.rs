@@ -101,6 +101,16 @@ fn rotated(copy: ContainerObservation, rotation: CopyRotation) -> ContainerObser
     .unwrap()
 }
 
+fn made_by_move_of(copy: ContainerObservation, old: &ContainerObservation) -> ContainerObservation {
+    let parts = ContainerObservationParts::from(copy);
+    let mut labels = parts.labels.clone();
+    labels.insert(
+        ployz_core::labels::CREATION_KEY.into(),
+        format!("move:{}:0f3a", old.container_id),
+    );
+    ContainerObservation::try_from(ContainerObservationParts { labels, ..parts }).unwrap()
+}
+
 fn cluster(copies: Vec<ContainerObservation>) -> DeploySnapshot {
     DeploySnapshot {
         machines: vec![server('1'), server('2'), server('3')],
@@ -363,4 +373,20 @@ fn a_move_is_weighed_on_the_spec_its_copy_sends() {
     let planned = moving(&snapshot, "s2", Some("s1")).unwrap();
 
     assert_eq!(planned.avoids.as_deref(), Some("spot=true"));
+}
+
+#[test]
+fn a_rerun_finishes_the_move_that_left_both_copies_in() {
+    let spec = replicated(1);
+    let old = copy('a', '1', 1, &spec);
+    let new = made_by_move_of(copy('b', '2', 1, &spec), &old);
+    let snapshot = cluster(vec![old.clone(), new.clone()]);
+
+    let planned = moving(&snapshot, "s2", None).unwrap();
+
+    assert_eq!(planned.copy.container_id, old.container_id);
+    assert_eq!(
+        planned.already_in_on_to.map(|copy| copy.container_id),
+        Some(new.container_id)
+    );
 }
