@@ -11,6 +11,7 @@ mod http_health;
 mod images;
 pub(crate) use images::ClusterServices;
 pub use images::Images;
+pub(crate) use images::SweepPressure;
 mod exec_watch;
 mod inspect;
 mod kept_volumes;
