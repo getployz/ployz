@@ -175,6 +175,7 @@ impl Fixture {
             .hook
             .expect("a hook's admission names its place")
             .take(&self.machine.approvals)
+            .await
     }
 }
 
@@ -591,7 +592,7 @@ async fn what_a_rule_admitted_stops_standing_once_a_newer_generation_arrives() {
         .by;
     let standing = fixture.machine.standing();
     assert_eq!(
-        standing.admits(&by, std::convert::identity).unwrap(),
+        standing.admits(&by, Error::ApprovalRecord).await.unwrap(),
         Ok(())
     );
 
@@ -608,7 +609,7 @@ async fn what_a_rule_admitted_stops_standing_once_a_newer_generation_arrives() {
         .unwrap();
 
     assert_eq!(
-        standing.admits(&by, std::convert::identity).unwrap(),
+        standing.admits(&by, Error::ApprovalRecord).await.unwrap(),
         Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Generation
         }),
@@ -913,6 +914,7 @@ async fn a_moved_volume_starts_under_a_verified_rule_only_where_the_rule_places_
             .machine
             .approvals
             .rule_generation(rule.rule, Error::ApprovalRecord)
+            .await
             .unwrap(),
         Some(3)
     );
@@ -1195,6 +1197,7 @@ impl Registry for FixedRegistry<'_> {
                 .mark_rule(newer, Admit::Record, |refusal| {
                     Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal))
                 })
+                .await
                 .unwrap();
         }
         match &self.answered {
@@ -1287,6 +1290,7 @@ impl Fixture {
             .hook
             .expect("a hook's admission names its place")
             .take(&self.machine.approvals)
+            .await
     }
 }
 
@@ -1443,9 +1447,14 @@ async fn a_registry_hook_runs_once_per_service_image_and_generation() {
         hook_run
     );
     // A slot whose hook was made is never made again, once its Container is gone.
-    assert!(!fixture.machine.approvals.hook_made("k1").unwrap());
-    fixture.machine.approvals.mark_hook_made("k1").unwrap();
-    assert!(fixture.machine.approvals.hook_made("k1").unwrap());
+    assert!(!fixture.machine.approvals.hook_made("k1").await.unwrap());
+    fixture
+        .machine
+        .approvals
+        .mark_hook_made("k1")
+        .await
+        .unwrap();
+    assert!(fixture.machine.approvals.hook_made("k1").await.unwrap());
     // A newer approval runs the image's hook once more.
     let newer = fixture.registry_proof(&fixture.registry_rule(4, &["api", "web"]));
     fixture
@@ -1521,6 +1530,7 @@ async fn switching_a_registry_rule_to_another_repository_ends_the_one_before() {
         .mark_rule(&api, Admit::Record, |refusal| {
             Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal))
         })
+        .await
         .expect("a newer generation may move a registry rule to another repository");
     assert_eq!(
         refused_admission(

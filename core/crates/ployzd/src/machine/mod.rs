@@ -37,7 +37,8 @@ pub(crate) use local_machine::{
     Scope, SealingError,
 };
 pub use local_machine::{
-    Bound, Cause, Error as LocalMachineError, LocalMachine, Recheck, Seen, Tie, Work,
+    Bound, Cause, Error as LocalMachineError, LocalMachine, LogUnavailable, Recheck, Seen, Tie,
+    Work,
 };
 #[cfg(test)]
 pub(crate) use local_machine::{EnsurePause, EnsurePausePoint, STOP_WITHIN};

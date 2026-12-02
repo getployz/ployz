@@ -2,8 +2,10 @@ use ployz_core::authority::MismatchField;
 use std::{
     io,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
+    thread,
 };
 
 use ployz_core::{
@@ -20,6 +22,10 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use crate::sealing_key::Floors;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use tokio::sync::{
+    mpsc::{self, error::TrySendError},
+    oneshot,
+};
 
 use super::{Admit, Error};
 
@@ -91,9 +97,36 @@ CREATE TABLE IF NOT EXISTS previews (
 );
 ";
 
+/// How many operations wait for the writer beside the one it runs. Past it an operation
+/// is refused before it is taken, so a burst never parks unbounded work on one Server.
+const WAITING: usize = 255;
+
+/// An operation the writer runs on its connection, which answers its own caller.
+type Job = Box<dyn FnOnce(&mut Log) + Send>;
+
+/// This Machine's record of consumed approvals: a SQLite database one thread owns and runs
+/// each operation of in turn, so no async worker waits on its lock or its disk. An
+/// operation taken runs whole even when its caller stops waiting. No operation calls back
+/// into the record owner, which waits on this thread to close it.
 pub(crate) struct ConsumptionLog {
+    /// Taken by [`Self::close`], so a handle that outlives it takes nothing more.
+    lane: Mutex<Option<mpsc::Sender<Job>>>,
+    writer: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+/// The writer's connection, opened at its first operation.
+struct Log {
     path: PathBuf,
-    connection: Mutex<Option<Connection>>,
+    connection: Option<Connection>,
+}
+
+/// Why the record took no operation: nothing the operation would write was written.
+#[derive(Clone, Copy, Debug, thiserror::Error, Eq, PartialEq)]
+pub enum LogUnavailable {
+    #[error("this Server's record of consumed approvals has too many operations waiting")]
+    Busy,
+    #[error("this Server's record of consumed approvals is closed")]
+    Closed,
 }
 
 /// How far a preview got on this Machine. It only moves forward, so a closed preview
@@ -150,7 +183,20 @@ struct RuleMark {
     namespace: String,
 }
 
-fn check_mark(mark: Option<&RuleMark>, rule: &RuleIdentity<'_>) -> Result<(), AuthorityRefusal> {
+impl RuleMark {
+    fn of(rule: &RuleIdentity<'_>) -> Self {
+        Self {
+            generation: rule.generation,
+            repository_id: rule.repository_id,
+            branch: rule.branch.to_owned(),
+            registry: rule.registry.clone(),
+            namespace: rule.namespace.as_str().to_owned(),
+        }
+    }
+}
+
+/// Whether `rule`, the identity a signed rule brings, passes `mark`, the one kept.
+fn check_mark(mark: Option<&RuleMark>, rule: &RuleMark) -> Result<(), AuthorityRefusal> {
     let refused = |field| Err(AuthorityRefusal::Mismatch { field });
     let Some(mark) = mark else {
         return Ok(());
@@ -167,13 +213,13 @@ fn check_mark(mark: Option<&RuleMark>, rule: &RuleIdentity<'_>) -> Result<(), Au
     if rule.registry != mark.registry && !switched_registry(mark, rule) {
         return refused(MismatchField::Repository);
     }
-    if rule.namespace.as_str() != mark.namespace {
+    if rule.namespace != mark.namespace {
         return refused(MismatchField::Namespace);
     }
     Ok(())
 }
 
-fn switched_registry(mark: &RuleMark, rule: &RuleIdentity<'_>) -> bool {
+fn switched_registry(mark: &RuleMark, rule: &RuleMark) -> bool {
     rule.generation > mark.generation && rule.registry.is_some() && mark.registry.is_some()
 }
 
@@ -329,8 +375,9 @@ fn rule_mark(tx: &Transaction<'_>, rule: RuleId) -> rusqlite::Result<Option<Rule
 
 fn raise_mark(
     tx: &Transaction<'_>,
+    id: RuleId,
     mark: Option<&RuleMark>,
-    rule: &RuleIdentity<'_>,
+    rule: &RuleMark,
 ) -> rusqlite::Result<()> {
     match mark {
         None => {
@@ -338,19 +385,19 @@ fn raise_mark(
                 "INSERT INTO rules (rule, generation, repository_id, branch, registry, namespace)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
-                    rule.rule.to_string(),
+                    id.to_string(),
                     int(rule.generation)?,
                     int(rule.repository_id)?,
                     rule.branch,
                     rule.registry,
-                    rule.namespace.as_str(),
+                    rule.namespace,
                 ],
             )?;
         }
         Some(mark) if rule.generation > mark.generation => {
             tx.execute(
                 "UPDATE rules SET generation = ?2, registry = ?3 WHERE rule = ?1",
-                params![rule.rule.to_string(), int(rule.generation)?, rule.registry],
+                params![id.to_string(), int(rule.generation)?, rule.registry],
             )?;
         }
         Some(_) => {}
@@ -469,27 +516,16 @@ fn open(path: &Path) -> io::Result<Connection> {
     Ok(connection)
 }
 
-impl ConsumptionLog {
-    pub(crate) fn new(data_dir: &Path) -> Arc<Self> {
-        Arc::new(Self {
-            path: data_dir.join(FILE_NAME),
-            connection: Mutex::new(None),
-        })
-    }
-
+impl Log {
     fn transact<R, E>(
-        &self,
+        &mut self,
         map_io: fn(io::Error) -> E,
         edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Decision<R, E>>,
     ) -> Result<R, E> {
-        let mut guard = self
-            .connection
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.is_none() {
-            *guard = Some(open(&self.path).map_err(map_io)?);
+        if self.connection.is_none() {
+            self.connection = Some(open(&self.path).map_err(map_io)?);
         }
-        let connection = guard.as_mut().expect("opened above");
+        let connection = self.connection.as_mut().expect("opened above");
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql)
@@ -504,30 +540,121 @@ impl ConsumptionLog {
     }
 
     fn read<R, E>(
-        &self,
+        &mut self,
         map_io: fn(io::Error) -> E,
         read: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<R>,
     ) -> Result<R, E> {
         self.transact(map_io, |tx| read(tx).map(Commit))
     }
 
+    fn observed_now(&mut self, now: Timestamp) -> Result<Timestamp, Error> {
+        self.transact(Error::ApprovalRecord, |tx| {
+            let floored = floored(tx, now)?;
+            keep_floor(tx, floored)?;
+            Ok(Commit(floored))
+        })
+    }
+}
+
+impl ConsumptionLog {
+    /// Start the writer of the record kept in `data_dir`. It opens the database at its
+    /// first operation.
+    ///
+    /// # Errors
+    /// Returns the OS error when the thread cannot be spawned.
+    pub(crate) fn spawn(data_dir: &Path) -> io::Result<Arc<Self>> {
+        let (lane, mut jobs) = mpsc::channel::<Job>(WAITING);
+        let mut log = Log {
+            path: data_dir.join(FILE_NAME),
+            connection: None,
+        };
+        let writer = thread::Builder::new()
+            .name("ployzd-consumption-log".into())
+            .spawn(move || {
+                while let Some(job) = jobs.blocking_recv() {
+                    if catch_unwind(AssertUnwindSafe(|| job(&mut log))).is_err() {
+                        // Every later operation is refused rather than run against a log
+                        // in a state nobody checked.
+                        tracing::error!(
+                            "an operation on the record of consumed approvals panicked; refusing further operations"
+                        );
+                        return;
+                    }
+                }
+            })?;
+        Ok(Arc::new(Self {
+            lane: Mutex::new(Some(lane)),
+            writer: Mutex::new(Some(writer)),
+        }))
+    }
+
+    /// Take no more operations, run every one already taken, and close the database. The
+    /// record owner's thread calls it before it lets the data directory go, and a reset
+    /// before it clears that directory, so nothing writes there after.
+    pub(crate) fn close(&self) {
+        drop(
+            self.lane
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        let writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
+    }
+
+    /// Hand `job` to the writer, which runs it once whether or not its answer is awaited.
+    fn submit<R: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Log) -> R + Send + 'static,
+    ) -> Result<oneshot::Receiver<R>, LogUnavailable> {
+        let (reply, answer) = oneshot::channel();
+        let job: Job = Box::new(move |log| {
+            let _ = reply.send(job(log));
+        });
+        let sent = match &*self.lane.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(lane) => lane.try_send(job),
+            None => return Err(LogUnavailable::Closed),
+        };
+        sent.map_err(|refused| match refused {
+            TrySendError::Full(_) => LogUnavailable::Busy,
+            TrySendError::Closed(_) => LogUnavailable::Closed,
+        })?;
+        Ok(answer)
+    }
+
+    async fn run<R: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Log) -> R + Send + 'static,
+    ) -> Result<R, LogUnavailable> {
+        let answer = self.submit(job)?;
+        answer.await.map_err(|_| LogUnavailable::Closed)
+    }
+
     /// The floor of `service` in `cluster`, and this Machine's floored clock at `now`.
     ///
     /// # Errors
-    /// Returns `unread`'s error when the record cannot be read.
-    pub(crate) fn floor<E>(
+    /// Returns `unread`'s error when the record cannot be read, and [`LogUnavailable`]'s
+    /// when it takes no operation.
+    pub(crate) async fn floor<E: From<LogUnavailable> + Send + 'static>(
         &self,
         cluster: SealingPublicKey,
         service: &QualifiedService,
         now: Timestamp,
         unread: fn(io::Error) -> E,
     ) -> Result<(Option<Timestamp>, Timestamp), E> {
-        self.read(unread, |tx| {
-            Ok((
-                service_floor_of(tx, &floor_key(cluster, service))?,
-                floored(tx, now)?,
-            ))
+        let key = floor_key(cluster, service);
+        self.run(move |log| {
+            log.read(unread, |tx| {
+                Ok((service_floor_of(tx, &key)?, floored(tx, now)?))
+            })
         })
+        .await?
     }
 
     /// Admit `signatures` for a new Container of `service` in `cluster` at `now`, as
@@ -537,54 +664,60 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn admit_versions<K: Copy + PartialEq>(
+    pub(crate) async fn admit_versions<K: Copy + PartialEq + Send + 'static>(
         &self,
         cluster: SealingPublicKey,
         service: &QualifiedService,
-        signatures: &[Signature<K>],
+        signatures: Vec<Signature<K>>,
         now: Timestamp,
         admit: Admit,
     ) -> Result<Result<Vec<(K, Timestamp)>, Refused>, Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            let key = floor_key(cluster, service);
-            let floor = service_floor_of(tx, &key)?;
-            Ok(Commit(
-                match service_floor::admit(signatures, floor, floored(tx, now)?) {
-                    Ok(admitted) => {
-                        if let Some(raised) = admitted.floor
-                            && admitted.floor != floor
-                            && admit == Admit::Record
-                        {
-                            set_service_floor(tx, &key, raised)?;
+        let key = floor_key(cluster, service);
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let floor = service_floor_of(tx, &key)?;
+                Ok(Commit(
+                    match service_floor::admit(&signatures, floor, floored(tx, now)?) {
+                        Ok(admitted) => {
+                            if let Some(raised) = admitted.floor
+                                && admitted.floor != floor
+                                && admit == Admit::Record
+                            {
+                                set_service_floor(tx, &key, raised)?;
+                            }
+                            Ok(admitted.keys)
                         }
-                        Ok(admitted.keys)
-                    }
-                    Err(refused) => Err(refused),
-                },
-            ))
+                        Err(refused) => Err(refused),
+                    },
+                ))
+            })
         })
+        .await?
     }
 
     /// Every floor this Machine keeps in `cluster`, to seal beside its Sealing Key.
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(crate) fn floors_in(&self, cluster: SealingPublicKey) -> Result<Floors, Error> {
+    pub(crate) async fn floors_in(&self, cluster: SealingPublicKey) -> Result<Floors, Error> {
         let prefix = format!("{cluster}/");
-        self.read(Error::ApprovalRecord, |tx| {
-            let mut statement = tx.prepare("SELECT place, floor FROM floors")?;
-            let rows = statement.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?;
-            let mut floors = Floors::new();
-            for row in rows {
-                let (key, floor) = row?;
-                if let Some(service) = key.strip_prefix(&prefix).and_then(|s| s.parse().ok()) {
-                    floors.insert(service, timestamp(floor)?);
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                let mut statement = tx.prepare("SELECT place, floor FROM floors")?;
+                let rows = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                let mut floors = Floors::new();
+                for row in rows {
+                    let (key, floor) = row?;
+                    if let Some(service) = key.strip_prefix(&prefix).and_then(|s| s.parse().ok()) {
+                        floors.insert(service, timestamp(floor)?);
+                    }
                 }
-            }
-            Ok(floors)
+                Ok(floors)
+            })
         })
+        .await?
     }
 
     /// Take `floors`, sealed beside `cluster`'s Sealing Key, keeping the higher of each and
@@ -593,27 +726,37 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn install_floors(
+    pub(crate) async fn install_floors(
         &self,
         cluster: SealingPublicKey,
-        floors: &Floors,
+        floors: Floors,
     ) -> Result<(), Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            for (service, &floor) in floors {
-                set_service_floor(tx, &floor_key(cluster, service), floor)?;
-            }
-            Ok(Commit(()))
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                for (service, &floor) in &floors {
+                    set_service_floor(tx, &floor_key(cluster, service), floor)?;
+                }
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// Whether this Machine keeps a floor for any Service of any Cluster.
     ///
     /// # Errors
-    /// Returns `unread`'s error when the record cannot be read.
-    pub(crate) fn keeps_floors<E>(&self, unread: fn(io::Error) -> E) -> Result<bool, E> {
-        self.read(unread, |tx| {
-            tx.query_row("SELECT EXISTS (SELECT 1 FROM floors)", [], |row| row.get(0))
+    /// Returns `unread`'s error when the record cannot be read, and [`LogUnavailable`]'s
+    /// when it takes no operation.
+    pub(crate) async fn keeps_floors<E: From<LogUnavailable> + Send + 'static>(
+        &self,
+        unread: fn(io::Error) -> E,
+    ) -> Result<bool, E> {
+        self.run(move |log| {
+            log.read(unread, |tx| {
+                tx.query_row("SELECT EXISTS (SELECT 1 FROM floors)", [], |row| row.get(0))
+            })
         })
+        .await?
     }
 
     /// Raise the floor of each forget's Service in `cluster` to its time, at `now`, and
@@ -621,41 +764,51 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn raise_floors(
+    pub(crate) async fn raise_floors(
         &self,
         cluster: SealingPublicKey,
-        forgets: &[Forget],
+        forgets: Vec<Forget>,
         now: Timestamp,
     ) -> Result<Vec<Result<Raise, Refused>>, Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            let now = floored(tx, now)?;
-            let mut answers = Vec::with_capacity(forgets.len());
-            for forget in forgets {
-                let key = floor_key(cluster, &forget.service);
-                let answer =
-                    service_floor::raise(service_floor_of(tx, &key)?, forget.signed_at, now);
-                if let Ok(Raise::Raised(floor)) = answer {
-                    set_service_floor(tx, &key, floor)?;
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let now = floored(tx, now)?;
+                let mut answers = Vec::with_capacity(forgets.len());
+                for forget in &forgets {
+                    let key = floor_key(cluster, &forget.service);
+                    let answer =
+                        service_floor::raise(service_floor_of(tx, &key)?, forget.signed_at, now);
+                    if let Ok(Raise::Raised(floor)) = answer {
+                        set_service_floor(tx, &key, floor)?;
+                    }
+                    answers.push(answer);
                 }
-                answers.push(answer);
-            }
-            Ok(Commit(answers))
+                Ok(Commit(answers))
+            })
         })
+        .await?
     }
 
     /// Whether a rule deploy's hook was already made in the slot `key` names.
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(in crate::machine::local_machine) fn hook_made(&self, key: &str) -> Result<bool, Error> {
-        self.read(Error::ApprovalRecord, |tx| {
-            tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM rule_hooks WHERE made AND slot = ?1)
-                     OR EXISTS (SELECT 1 FROM registry_hooks WHERE made AND slot = ?1)",
-                [key],
-                |row| row.get(0),
-            )
+    pub(in crate::machine::local_machine) async fn hook_made(
+        &self,
+        key: &str,
+    ) -> Result<bool, Error> {
+        let key = key.to_owned();
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM rule_hooks WHERE made AND slot = ?1)
+                         OR EXISTS (SELECT 1 FROM registry_hooks WHERE made AND slot = ?1)",
+                    [&key],
+                    |row| row.get(0),
+                )
+            })
         })
+        .await?
     }
 
     /// Record that a rule deploy's hook is about to start in the slot `key` names, so no
@@ -664,78 +817,103 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(in crate::machine::local_machine) fn mark_hook_made(&self, key: &str) -> Result<(), Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            tx.execute(
-                "UPDATE rule_hooks SET made = 1 WHERE NOT made AND slot = ?1",
-                [key],
-            )?;
-            tx.execute(
-                "UPDATE registry_hooks SET made = 1 WHERE NOT made AND slot = ?1",
-                [key],
-            )?;
-            Ok(Commit(()))
+    pub(in crate::machine::local_machine) async fn mark_hook_made(
+        &self,
+        key: &str,
+    ) -> Result<(), Error> {
+        let key = key.to_owned();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                tx.execute(
+                    "UPDATE rule_hooks SET made = 1 WHERE NOT made AND slot = ?1",
+                    [&key],
+                )?;
+                tx.execute(
+                    "UPDATE registry_hooks SET made = 1 WHERE NOT made AND slot = ?1",
+                    [&key],
+                )?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
-    pub(crate) fn join_result(&self, machine: MachineId) -> Result<Option<JoinResult>, Error> {
-        self.read(Error::JoinRecord, |tx| stored_join(tx, machine))
+    pub(crate) async fn join_result(
+        &self,
+        machine: MachineId,
+    ) -> Result<Option<JoinResult>, Error> {
+        self.run(move |log| log.read(Error::JoinRecord, |tx| stored_join(tx, machine)))
+            .await?
     }
 
-    pub(crate) fn unexpired_admissions(
+    pub(crate) async fn unexpired_admissions(
         &self,
         now: Timestamp,
     ) -> Result<Vec<ployz_core::authority::join::JoinAllocation>, Error> {
-        self.read(Error::JoinRecord, |tx| {
-            let at = floored(tx, now)?;
-            let mut statement = tx.prepare("SELECT approval, reply FROM joins")?;
-            let rows = statement.query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            let mut admitted = Vec::new();
-            for row in rows {
-                let (approval, reply) = row?;
-                if !matches!(parsed::<JoinReply>(&reply)?, JoinReply::Register(_)) {
-                    continue;
+        self.run(move |log| {
+            log.read(Error::JoinRecord, |tx| {
+                let at = floored(tx, now)?;
+                let mut statement = tx.prepare("SELECT approval, reply FROM joins")?;
+                let rows = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                let mut admitted = Vec::new();
+                for row in rows {
+                    let (approval, reply) = row?;
+                    if !matches!(parsed::<JoinReply>(&reply)?, JoinReply::Register(_)) {
+                        continue;
+                    }
+                    let approval: Signed<JoinApproval> = parsed(&approval)?;
+                    if let Ok(body) = approval.open()
+                        && ployz_core::authority::join::windows(&approval, at).is_ok()
+                    {
+                        admitted.push(body.machine);
+                    }
                 }
-                let approval: Signed<JoinApproval> = parsed(&approval)?;
-                if let Ok(body) = approval.open()
-                    && ployz_core::authority::join::windows(&approval, at).is_ok()
-                {
-                    admitted.push(body.machine);
-                }
-            }
-            Ok(admitted)
+                Ok(admitted)
+            })
         })
+        .await?
     }
 
     #[cfg(test)]
-    pub(crate) fn require_unused_join(&self, machine: MachineId) -> Result<(), Error> {
-        match self.join_result(machine)? {
+    pub(crate) async fn require_unused_join(&self, machine: MachineId) -> Result<(), Error> {
+        match self.join_result(machine).await? {
             Some(_) => Err(Error::JoinConsumed(machine)),
             None => Ok(()),
         }
     }
 
-    pub(crate) fn consume_join(&self, result: JoinResult, now: Timestamp) -> Result<(), Error> {
-        self.transact(Error::JoinRecord, |tx| {
-            let at = floored(tx, now)?;
-            let machine = match result.approval.open() {
-                Ok(approval) => approval.machine.id,
-                Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
-            };
-            if stored_join(tx, machine)?.is_some() {
-                return Ok(Refuse(Error::JoinConsumed(machine)));
-            }
-            keep_floor(tx, at)?;
-            if let Err(refusal) = ployz_core::authority::join::windows(&result.approval, at) {
-                return Ok(Commit(Err(Error::JoinRefused(refusal))));
-            }
-            write_join(tx, machine, &result)?;
-            keep_keyed_draft_unapproved(tx, machine)?;
-            prune_drafts(tx, now)?;
-            Ok(Commit(Ok(())))
-        })?
+    /// Record `result` as the answer to its join, read against the floored clock as the
+    /// writer takes the operation.
+    ///
+    /// # Errors
+    /// Returns [`Error::JoinConsumed`] for a join already answered, [`Error::JoinRefused`]
+    /// for an approval whose window does not hold, which still keeps the clock it read, and
+    /// [`Error::JoinRecord`] when the record cannot be read or written.
+    pub(crate) async fn consume_join(&self, result: JoinResult) -> Result<(), Error> {
+        self.run(move |log| {
+            let now = Timestamp::now();
+            log.transact(Error::JoinRecord, |tx| {
+                let at = floored(tx, now)?;
+                let machine = match result.approval.open() {
+                    Ok(approval) => approval.machine.id,
+                    Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
+                };
+                if stored_join(tx, machine)?.is_some() {
+                    return Ok(Refuse(Error::JoinConsumed(machine)));
+                }
+                keep_floor(tx, at)?;
+                if let Err(refusal) = ployz_core::authority::join::windows(&result.approval, at) {
+                    return Ok(Commit(Err(Error::JoinRefused(refusal))));
+                }
+                write_join(tx, machine, &result)?;
+                keep_keyed_draft_unapproved(tx, machine)?;
+                prune_drafts(tx, now)?;
+                Ok(Commit(Ok(())))
+            })?
+        })
+        .await?
     }
 
     /// Drop the stored answer to `machine`'s join when another approval than `fresh` made
@@ -744,19 +922,22 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::JoinRecord`] when the record cannot be read or written.
-    pub(crate) fn release_join(
+    pub(crate) async fn release_join(
         &self,
         machine: MachineId,
-        fresh: &Signed<JoinApproval>,
+        fresh: Signed<JoinApproval>,
         verified_at: Timestamp,
     ) -> Result<(), Error> {
-        self.transact(Error::JoinRecord, |tx| {
-            if stored_join(tx, machine)?.is_some_and(|stored| &stored.approval != fresh) {
-                keep_floor(tx, verified_at)?;
-                tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
-            }
-            Ok(Commit(()))
+        self.run(move |log| {
+            log.transact(Error::JoinRecord, |tx| {
+                if stored_join(tx, machine)?.is_some_and(|stored| stored.approval != fresh) {
+                    keep_floor(tx, verified_at)?;
+                    tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
+                }
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// Replace the stored answer to a join already consumed with `result`, for the same
@@ -765,158 +946,176 @@ impl ConsumptionLog {
     /// # Errors
     /// Returns [`Error::JoinRecord`] when the record cannot be read or written, and
     /// [`Error::JoinConsumed`] when the stored answer is for another approval.
-    pub(crate) fn replace_join_result(&self, result: JoinResult) -> Result<(), Error> {
-        self.transact(Error::JoinRecord, |tx| {
-            let machine = match result.approval.open() {
-                Ok(approval) => approval.machine.id,
-                Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
-            };
-            match stored_join(tx, machine)? {
-                Some(stored) if stored.approval == result.approval => {
-                    write_join(tx, machine, &result)?;
-                    Ok(Commit(()))
+    pub(crate) async fn replace_join_result(&self, result: JoinResult) -> Result<(), Error> {
+        self.run(move |log| {
+            log.transact(Error::JoinRecord, |tx| {
+                let machine = match result.approval.open() {
+                    Ok(approval) => approval.machine.id,
+                    Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
+                };
+                match stored_join(tx, machine)? {
+                    Some(stored) if stored.approval == result.approval => {
+                        write_join(tx, machine, &result)?;
+                        Ok(Commit(()))
+                    }
+                    _ => Ok(Refuse(Error::JoinConsumed(machine))),
                 }
-                _ => Ok(Refuse(Error::JoinConsumed(machine))),
-            }
+            })
         })
+        .await?
     }
 
-    pub(crate) fn join_draft(&self, machine: MachineId) -> Result<Option<JoinDraft>, Error> {
-        self.read(Error::JoinRecord, |tx| {
-            tx.query_row(
-                "SELECT body, approval, first_key FROM join_drafts WHERE machine = ?1",
-                [machine.as_str()],
-                |row| {
+    pub(crate) async fn join_draft(&self, machine: MachineId) -> Result<Option<JoinDraft>, Error> {
+        self.run(move |log| {
+            log.read(Error::JoinRecord, |tx| {
+                tx.query_row(
+                    "SELECT body, approval, first_key FROM join_drafts WHERE machine = ?1",
+                    [machine.as_str()],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    },
+                )
+                .optional()?
+                .map(|(body, approval, first_key)| {
+                    Ok(JoinDraft {
+                        body: parsed(&body)?,
+                        approval: approval.as_deref().map(parsed).transpose()?,
+                        first_key: first_key.as_deref().map(parsed).transpose()?,
+                    })
+                })
+                .transpose()
+            })
+        })
+        .await?
+    }
+
+    pub(crate) async fn unapproved_joins(&self, now: Timestamp) -> Result<Vec<Unapproved>, Error> {
+        self.run(move |log| {
+            log.read(Error::JoinRecord, |tx| {
+                let mut statement = tx.prepare(
+                    "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust, d.adding_cli_until
+                     FROM join_drafts d LEFT JOIN joins j ON j.machine = d.machine
+                     WHERE d.approval IS NULL AND d.expires_at >= ?1
+                     ORDER BY d.machine",
+                )?;
+                let rows = statement.query_map([millis(now)?], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<bool>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
                     ))
-                },
-            )
-            .optional()?
-            .map(|(body, approval, first_key)| {
-                Ok(JoinDraft {
-                    body: parsed(&body)?,
-                    approval: approval.as_deref().map(parsed).transpose()?,
-                    first_key: first_key.as_deref().map(parsed).transpose()?,
-                })
+                })?;
+                let mut unapproved = Vec::new();
+                for row in rows {
+                    let (body, first_key, approval, reply, sealed_trust, adding_cli_until) = row?;
+                    let stored = match (approval, reply, sealed_trust) {
+                        (Some(approval), Some(reply), Some(sealed_trust)) => Some(JoinResult {
+                            approval: parsed(&approval)?,
+                            reply: parsed(&reply)?,
+                            sealed_trust,
+                        }),
+                        _ => None,
+                    };
+                    unapproved.push(Unapproved {
+                        body: parsed(&body)?,
+                        first_key: first_key.as_deref().map(parsed).transpose()?,
+                        adding_cli_until: adding_cli_until.map(timestamp).transpose()?,
+                        stored,
+                    });
+                }
+                Ok(unapproved)
             })
-            .transpose()
         })
+        .await?
     }
 
-    pub(crate) fn unapproved_joins(&self, now: Timestamp) -> Result<Vec<Unapproved>, Error> {
-        self.read(Error::JoinRecord, |tx| {
-            let mut statement = tx.prepare(
-                "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust, d.adding_cli_until
-                 FROM join_drafts d LEFT JOIN joins j ON j.machine = d.machine
-                 WHERE d.approval IS NULL AND d.expires_at >= ?1
-                 ORDER BY d.machine",
-            )?;
-            let rows = statement.query_map([millis(now)?], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<bool>>(4)?,
-                    row.get::<_, Option<i64>>(5)?,
-                ))
-            })?;
-            let mut unapproved = Vec::new();
-            for row in rows {
-                let (body, first_key, approval, reply, sealed_trust, adding_cli_until) = row?;
-                let stored = match (approval, reply, sealed_trust) {
-                    (Some(approval), Some(reply), Some(sealed_trust)) => Some(JoinResult {
-                        approval: parsed(&approval)?,
-                        reply: parsed(&reply)?,
-                        sealed_trust,
-                    }),
-                    _ => None,
-                };
-                unapproved.push(Unapproved {
-                    body: parsed(&body)?,
-                    first_key: first_key.as_deref().map(parsed).transpose()?,
-                    adding_cli_until: adding_cli_until.map(timestamp).transpose()?,
-                    stored,
-                });
-            }
-            Ok(unapproved)
-        })
-    }
-
-    pub(crate) fn draft_join(
+    pub(crate) async fn draft_join(
         &self,
-        body: &JoinApproval,
+        body: JoinApproval,
         first_key: Option<FirstKeyHint>,
         adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
-        self.transact(Error::JoinRecord, |tx| {
-            prune_drafts(tx, body.issued_at)?;
-            tx.execute(
-                "INSERT INTO join_drafts
-                     (machine, body, approval, first_key, adding_cli_until, expires_at)
-                 VALUES (?1, ?2, NULL, ?3, ?4, ?5)
-                 ON CONFLICT (machine) DO UPDATE SET
-                     body = excluded.body,
-                     approval = NULL,
-                     first_key = excluded.first_key,
-                     adding_cli_until = excluded.adding_cli_until,
-                     expires_at = excluded.expires_at",
-                params![
-                    body.machine.id.as_str(),
-                    json(body)?,
-                    first_key.as_ref().map(json).transpose()?,
-                    adding_cli_until.map(millis).transpose()?,
-                    millis(body.expires_at)?,
-                ],
-            )?;
-            Ok(Commit(()))
+        self.run(move |log| {
+            log.transact(Error::JoinRecord, |tx| {
+                prune_drafts(tx, body.issued_at)?;
+                tx.execute(
+                    "INSERT INTO join_drafts
+                         (machine, body, approval, first_key, adding_cli_until, expires_at)
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5)
+                     ON CONFLICT (machine) DO UPDATE SET
+                         body = excluded.body,
+                         approval = NULL,
+                         first_key = excluded.first_key,
+                         adding_cli_until = excluded.adding_cli_until,
+                         expires_at = excluded.expires_at",
+                    params![
+                        body.machine.id.as_str(),
+                        json(&body)?,
+                        first_key.as_ref().map(json).transpose()?,
+                        adding_cli_until.map(millis).transpose()?,
+                        millis(body.expires_at)?,
+                    ],
+                )?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
-    pub(crate) fn approve_join(
+    pub(crate) async fn approve_join(
         &self,
-        body: &JoinApproval,
-        approval: &Signed<JoinApproval>,
+        body: JoinApproval,
+        approval: Signed<JoinApproval>,
         verified_at: Timestamp,
     ) -> Result<(), Error> {
-        self.transact(Error::JoinRecord, |tx| {
-            keep_floor(tx, verified_at)?;
-            tx.execute(
-                "INSERT INTO join_drafts (machine, body, approval, first_key, expires_at)
-                 VALUES (?1, ?2, ?3, NULL, ?4)
-                 ON CONFLICT (machine) DO UPDATE SET
-                     body = excluded.body,
-                     approval = excluded.approval,
-                     expires_at = excluded.expires_at",
-                params![
-                    body.machine.id.as_str(),
-                    json(body)?,
-                    json(approval)?,
-                    millis(body.expires_at)?,
-                ],
-            )?;
-            prune_drafts(tx, Timestamp::now())?;
-            Ok(Commit(()))
+        self.run(move |log| {
+            log.transact(Error::JoinRecord, |tx| {
+                keep_floor(tx, verified_at)?;
+                tx.execute(
+                    "INSERT INTO join_drafts (machine, body, approval, first_key, expires_at)
+                     VALUES (?1, ?2, ?3, NULL, ?4)
+                     ON CONFLICT (machine) DO UPDATE SET
+                         body = excluded.body,
+                         approval = excluded.approval,
+                         expires_at = excluded.expires_at",
+                    params![
+                        body.machine.id.as_str(),
+                        json(&body)?,
+                        json(&approval)?,
+                        millis(body.expires_at)?,
+                    ],
+                )?;
+                prune_drafts(tx, Timestamp::now())?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
-    pub(crate) fn settle_join(
+    pub(crate) async fn settle_join(
         &self,
         machine: MachineId,
         verified_at: Timestamp,
     ) -> Result<(), Error> {
-        self.transact(Error::JoinRecord, |tx| {
-            keep_floor(tx, verified_at)?;
-            tx.execute(
-                "DELETE FROM join_drafts WHERE machine = ?1",
-                [machine.as_str()],
-            )?;
-            prune_drafts(tx, Timestamp::now())?;
-            Ok(Commit(()))
+        self.run(move |log| {
+            log.transact(Error::JoinRecord, |tx| {
+                keep_floor(tx, verified_at)?;
+                tx.execute(
+                    "DELETE FROM join_drafts WHERE machine = ?1",
+                    [machine.as_str()],
+                )?;
+                prune_drafts(tx, Timestamp::now())?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// Take `copy`, a Copy step verified at the floored clock. A step taken before is taken
@@ -927,62 +1126,87 @@ impl ConsumptionLog {
     /// Returns [`Error::CopyRefused`] for a step past its window that was never taken, or
     /// for another step at the same place, and [`Error::ApprovalRecord`] when the record
     /// cannot be read or written.
-    pub(crate) fn take_copy(&self, copy: &CopyVerified) -> Result<(), Error> {
+    pub(crate) async fn take_copy(&self, copy: &CopyVerified) -> Result<(), Error> {
         let key = copy_key(copy.step.proposal);
-        self.transact(Error::ApprovalRecord, |tx| {
-            let digest = json(&copy.digest)?;
-            let taken: Option<String> = tx
-                .query_row(
-                    "SELECT digest FROM copies WHERE place = ?1",
-                    [&key],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            Ok(match taken {
-                Some(taken) if taken == digest => Commit(()),
-                Some(_) => Refuse(Error::CopyRefused(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Step,
-                })),
-                None if copy.window == CopyWindow::Closed => {
-                    Refuse(Error::CopyRefused(AuthorityRefusal::Expired))
-                }
-                None => {
-                    tx.execute(
-                        "INSERT INTO copies (place, digest) VALUES (?1, ?2)",
-                        params![key, digest],
-                    )?;
-                    Commit(())
-                }
+        let (step, window) = (copy.digest, copy.window);
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let digest = json(&step)?;
+                let taken: Option<String> = tx
+                    .query_row(
+                        "SELECT digest FROM copies WHERE place = ?1",
+                        [&key],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                Ok(match taken {
+                    Some(taken) if taken == digest => Commit(()),
+                    Some(_) => Refuse(Error::CopyRefused(AuthorityRefusal::Mismatch {
+                        field: MismatchField::Step,
+                    })),
+                    None if window == CopyWindow::Closed => {
+                        Refuse(Error::CopyRefused(AuthorityRefusal::Expired))
+                    }
+                    None => {
+                        tx.execute(
+                            "INSERT INTO copies (place, digest) VALUES (?1, ?2)",
+                            params![key, digest],
+                        )?;
+                        Commit(())
+                    }
+                })
             })
         })
+        .await?
     }
 
-    /// This Machine's clock for a one-shot window: `now`, raised to the highest time this
-    /// log has taken, which it keeps.
+    /// This Machine's clock for a one-shot window: the time `read` gives as the writer
+    /// takes the operation, raised to the highest time this log has taken, which it keeps.
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn observed_now(&self, now: Timestamp) -> Result<Timestamp, Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            let floored = floored(tx, now)?;
-            keep_floor(tx, floored)?;
-            Ok(Commit(floored))
-        })
+    pub(crate) async fn observed_now(
+        &self,
+        read: impl FnOnce() -> Timestamp + Send + 'static,
+    ) -> Result<Timestamp, Error> {
+        self.run(move |log| log.observed_now(read())).await?
     }
 
-    pub(crate) fn pass_or_keep_refusal<T>(
+    /// [`Self::observed_now`] for the record owner's thread, which waits for it there: a
+    /// key step reads the clock inside its record write. Nothing else blocks on the log.
+    ///
+    /// # Errors
+    /// As [`Self::observed_now`].
+    pub(crate) fn observed_now_blocking(
         &self,
-        now: Timestamp,
-        check: impl FnOnce(Timestamp) -> Result<T, AuthorityRefusal>,
+        read: impl FnOnce() -> Timestamp + Send + 'static,
+    ) -> Result<Timestamp, Error> {
+        self.submit(move |log| log.observed_now(read()))?
+            .blocking_recv()
+            .map_err(|_| LogUnavailable::Closed)?
+    }
+
+    /// Run `check` at this Machine's floored clock as the writer takes the operation, and
+    /// keep that clock when it refuses, so a refused window stays refused.
+    ///
+    /// # Errors
+    /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
+    pub(crate) async fn pass_or_keep_refusal<T: Send + 'static>(
+        &self,
+        check: impl FnOnce(Timestamp) -> Result<T, AuthorityRefusal> + Send + 'static,
     ) -> Result<Result<(T, Timestamp), AuthorityRefusal>, Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            let now = floored(tx, now)?;
-            let answer = check(now);
-            if answer.is_err() {
-                keep_floor(tx, now)?;
-            }
-            Ok(Commit(answer.map(|checked| (checked, now))))
+        self.run(move |log| {
+            let now = Timestamp::now();
+            log.transact(Error::ApprovalRecord, |tx| {
+                let now = floored(tx, now)?;
+                let answer = check(now);
+                if answer.is_err() {
+                    keep_floor(tx, now)?;
+                }
+                Ok(Commit(answer.map(|checked| (checked, now))))
+            })
         })
+        .await?
     }
 
     /// Spend the GitHub token `jti`, valid until `expires_at`, on a grant under `rule` for
@@ -991,50 +1215,55 @@ impl ConsumptionLog {
     /// that moves the rule to another repository, branch or Namespace, and a rule the
     /// floor refuses. Raises the rule's mark. Written before the grant is minted, so a
     /// crash after it costs the builder a new token, never a second grant.
-    pub(crate) fn consume_rule_proof(
+    pub(crate) async fn consume_rule_proof(
         &self,
         rule: &AutoDeployRule,
         floor: &str,
-        refused: impl FnOnce(AuthorityRefusal) -> Error,
+        refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
         jti: &str,
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<(), Error> {
         let identity = rule.identity();
-        self.transact(Error::ApprovalRecord, |tx| {
-            let now = floored(tx, now)?;
-            let mark = rule_mark(tx, identity.rule)?;
-            if let Err(refusal) = check_mark(mark.as_ref(), &identity) {
-                return Ok(Refuse(refused(refusal)));
-            }
-            // Read after GitHub answered, so a forget acknowledged during that wait
-            // refuses the grant.
-            if let Err(below) =
-                service_floor::admits(rule.issued_at, service_floor_of(tx, floor)?, now)
-            {
-                return Ok(Refuse(refused(super::admission::floor_refusal(below))));
-            }
-            let spent = hex::encode(Sha256::digest(jti.as_bytes()));
-            let replayed: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM proofs WHERE spent = ?1)",
-                [&spent],
-                |row| row.get(0),
-            )?;
-            if replayed {
-                return Ok(Refuse(refused(AuthorityRefusal::ProofReplayed)));
-            }
-            keep_floor(tx, now)?;
-            tx.execute(
-                "DELETE FROM proofs WHERE expires_at < ?1",
-                [millis(now)? - int(ployz_core::authority::validity::CLOCK_SKEW_MILLIS)?],
-            )?;
-            tx.execute(
-                "INSERT INTO proofs (spent, expires_at) VALUES (?1, ?2)",
-                params![spent, millis(expires_at)?],
-            )?;
-            raise_mark(tx, mark.as_ref(), &identity)?;
-            Ok(Commit(()))
+        let (id, proposed, issued_at) = (identity.rule, RuleMark::of(&identity), rule.issued_at);
+        let floor = floor.to_owned();
+        let spent = hex::encode(Sha256::digest(jti.as_bytes()));
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let now = floored(tx, now)?;
+                let mark = rule_mark(tx, id)?;
+                if let Err(refusal) = check_mark(mark.as_ref(), &proposed) {
+                    return Ok(Refuse(refused(refusal)));
+                }
+                // Read after GitHub answered, so a forget acknowledged during that wait
+                // refuses the grant.
+                if let Err(below) =
+                    service_floor::admits(issued_at, service_floor_of(tx, &floor)?, now)
+                {
+                    return Ok(Refuse(refused(super::admission::floor_refusal(below))));
+                }
+                let replayed: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM proofs WHERE spent = ?1)",
+                    [&spent],
+                    |row| row.get(0),
+                )?;
+                if replayed {
+                    return Ok(Refuse(refused(AuthorityRefusal::ProofReplayed)));
+                }
+                keep_floor(tx, now)?;
+                tx.execute(
+                    "DELETE FROM proofs WHERE expires_at < ?1",
+                    [millis(now)? - int(ployz_core::authority::validity::CLOCK_SKEW_MILLIS)?],
+                )?;
+                tx.execute(
+                    "INSERT INTO proofs (spent, expires_at) VALUES (?1, ?2)",
+                    params![spent, millis(expires_at)?],
+                )?;
+                raise_mark(tx, id, mark.as_ref(), &proposed)?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// Record that a validly signed `rule` exists, ended or not, before anything else
@@ -1042,35 +1271,42 @@ impl ConsumptionLog {
     /// `refused`, a generation lower than the mark, or one that moves the rule to another
     /// repository, branch or Namespace. Writes only when the mark rises and `admit`
     /// records.
-    pub(crate) fn mark_rule(
+    pub(crate) async fn mark_rule(
         &self,
         rule: &AutoDeployRule,
         admit: Admit,
-        refused: impl FnOnce(AuthorityRefusal) -> Error,
+        refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
     ) -> Result<(), Error> {
-        let rule = rule.identity();
-        self.transact(Error::ApprovalRecord, |tx| {
-            let mark = rule_mark(tx, rule.rule)?;
-            if let Err(refusal) = check_mark(mark.as_ref(), &rule) {
-                return Ok(Refuse(refused(refusal)));
-            }
-            if admit == Admit::Record {
-                raise_mark(tx, mark.as_ref(), &rule)?;
-            }
-            Ok(Commit(()))
+        let identity = rule.identity();
+        let (id, proposed) = (identity.rule, RuleMark::of(&identity));
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let mark = rule_mark(tx, id)?;
+                if let Err(refusal) = check_mark(mark.as_ref(), &proposed) {
+                    return Ok(Refuse(refused(refusal)));
+                }
+                if admit == Admit::Record {
+                    raise_mark(tx, id, mark.as_ref(), &proposed)?;
+                }
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// The newest generation of `rule` this Machine has seen, ended or not, and `None`
     /// when it has seen none.
-    pub(crate) fn rule_generation<E>(
+    pub(crate) async fn rule_generation<E: From<LogUnavailable> + Send + 'static>(
         &self,
         rule: RuleId,
         map_io: fn(io::Error) -> E,
     ) -> Result<Option<u64>, E> {
-        self.read(map_io, |tx| {
-            Ok(rule_mark(tx, rule)?.map(|mark| mark.generation))
+        self.run(move |log| {
+            log.read(map_io, |tx| {
+                Ok(rule_mark(tx, rule)?.map(|mark| mark.generation))
+            })
         })
+        .await?
     }
 
     /// Open `preview` for a Container about to be created in it, or data about to arrive
@@ -1078,20 +1314,24 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn open_preview(
+    pub(crate) async fn open_preview(
         &self,
         preview: &Namespace,
     ) -> Result<Result<(), PreviewRefusal>, Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            Ok(Commit(match preview_state(tx, preview)? {
-                Some(PreviewState::Open) => Ok(()),
-                Some(PreviewState::Closing | PreviewState::Closed) => Err(closed(preview)),
-                None => {
-                    set_preview_state(tx, preview, PreviewState::Open)?;
-                    Ok(())
-                }
-            }))
+        let preview = preview.clone();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                Ok(Commit(match preview_state(tx, &preview)? {
+                    Some(PreviewState::Open) => Ok(()),
+                    Some(PreviewState::Closing | PreviewState::Closed) => Err(closed(&preview)),
+                    None => {
+                        set_preview_state(tx, &preview, PreviewState::Open)?;
+                        Ok(())
+                    }
+                }))
+            })
         })
+        .await?
     }
 
     /// Refuse a start of, or data arriving into, `preview` once its Close began. A
@@ -1100,16 +1340,20 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(crate) fn preview_runs(
+    pub(crate) async fn preview_runs(
         &self,
         preview: &Namespace,
     ) -> Result<Result<(), PreviewRefusal>, Error> {
-        self.read(Error::ApprovalRecord, |tx| {
-            Ok(match preview_state(tx, preview)? {
-                Some(PreviewState::Closing | PreviewState::Closed) => Err(closed(preview)),
-                Some(PreviewState::Open) | None => Ok(()),
+        let preview = preview.clone();
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                Ok(match preview_state(tx, &preview)? {
+                    Some(PreviewState::Closing | PreviewState::Closed) => Err(closed(&preview)),
+                    Some(PreviewState::Open) | None => Ok(()),
+                })
             })
         })
+        .await?
     }
 
     /// Begin closing `preview`, written before anything of it is removed. Refuses a
@@ -1117,22 +1361,26 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn begin_close(
+    pub(crate) async fn begin_close(
         &self,
         preview: &Namespace,
     ) -> Result<Result<(), PreviewRefusal>, Error> {
-        self.transact(Error::ApprovalRecord, |tx| {
-            Ok(Commit(match preview_state(tx, preview)? {
-                None => Err(PreviewRefusal::NeverOpened {
-                    namespace: preview.clone(),
-                }),
-                Some(PreviewState::Closing | PreviewState::Closed) => Ok(()),
-                Some(PreviewState::Open) => {
-                    set_preview_state(tx, preview, PreviewState::Closing)?;
-                    Ok(())
-                }
-            }))
+        let preview = preview.clone();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                Ok(Commit(match preview_state(tx, &preview)? {
+                    None => Err(PreviewRefusal::NeverOpened {
+                        namespace: preview.clone(),
+                    }),
+                    Some(PreviewState::Closing | PreviewState::Closed) => Ok(()),
+                    Some(PreviewState::Open) => {
+                        set_preview_state(tx, &preview, PreviewState::Closing)?;
+                        Ok(())
+                    }
+                }))
+            })
         })
+        .await?
     }
 
     /// Mark `preview` closed once its sweep finished, and drop the hook record each of its
@@ -1140,16 +1388,20 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn finish_close(&self, preview: &Namespace) -> Result<(), Error> {
+    pub(crate) async fn finish_close(&self, preview: &Namespace) -> Result<(), Error> {
         let infix = format!("/{preview}/");
-        self.transact(Error::ApprovalRecord, |tx| {
-            set_preview_state(tx, preview, PreviewState::Closed)?;
-            tx.execute(
-                "DELETE FROM rule_hooks WHERE instr(place, ?1) > 0",
-                [&infix],
-            )?;
-            Ok(Commit(()))
+        let preview = preview.clone();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                set_preview_state(tx, &preview, PreviewState::Closed)?;
+                tx.execute(
+                    "DELETE FROM rule_hooks WHERE instr(place, ?1) > 0",
+                    [&infix],
+                )?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// Every preview in `state`: Closing ones a daemon start resumes, and Open ones Cloud
@@ -1157,24 +1409,28 @@ impl ConsumptionLog {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(crate) fn previews(&self, state: PreviewState) -> Result<Vec<Namespace>, Error> {
-        self.read(Error::ApprovalRecord, |tx| {
-            let mut statement =
-                tx.prepare("SELECT namespace FROM previews WHERE state = ?1 ORDER BY namespace")?;
-            let rows = statement.query_map([json(&state)?], |row| row.get::<_, String>(0))?;
-            let mut previews = Vec::new();
-            for row in rows {
-                let name = row?;
-                previews.push(Namespace::parse(&name).map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(error),
-                    )
-                })?);
-            }
-            Ok(previews)
+    pub(crate) async fn previews(&self, state: PreviewState) -> Result<Vec<Namespace>, Error> {
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                let mut statement = tx.prepare(
+                    "SELECT namespace FROM previews WHERE state = ?1 ORDER BY namespace",
+                )?;
+                let rows = statement.query_map([json(&state)?], |row| row.get::<_, String>(0))?;
+                let mut previews = Vec::new();
+                for row in rows {
+                    let name = row?;
+                    previews.push(Namespace::parse(&name).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            0,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?);
+                }
+                Ok(previews)
+            })
         })
+        .await?
     }
 
     /// Take the hook place of `claim`'s push under `place`, a rule and for a preview rule
@@ -1182,47 +1438,52 @@ impl ConsumptionLog {
     /// request resent for the same slot passes: the Machine adopts the hook that ran. A
     /// later push of the Service replaces the entry, so a push runs its hook once in each
     /// place; a force push back to an earlier commit can run that commit's hook again.
-    pub(crate) fn consume_rule_hook(
+    pub(crate) async fn consume_rule_hook(
         &self,
         place: (RuleId, Option<&ployz_core::Namespace>),
         claim: &BuildClaim,
         slot: &ployz_core::CreationKey,
-        refused: impl FnOnce(AuthorityRefusal) -> Error,
+        refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
     ) -> Result<(), Error> {
         let key = rule_service_key(place, &claim.service);
-        self.transact(Error::ApprovalRecord, |tx| {
-            let commit = json(&claim.commit)?;
-            let generation = int(claim.generation)?;
-            let taken: Option<(i64, String, String)> = tx
-                .query_row(
-                    "SELECT generation, commit_sha, slot FROM rule_hooks WHERE place = ?1",
-                    [&key],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            if let Some((taken_generation, taken_commit, taken_slot)) = taken
-                && taken_generation == generation
-                && taken_commit == commit
-            {
-                if taken_slot == slot.as_str() {
-                    return Ok(Commit(()));
+        let (commit, generation) = (claim.commit, claim.generation);
+        let slot = slot.as_str().to_owned();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let commit = json(&commit)?;
+                let generation = int(generation)?;
+                let taken: Option<(i64, String, String)> = tx
+                    .query_row(
+                        "SELECT generation, commit_sha, slot FROM rule_hooks WHERE place = ?1",
+                        [&key],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((taken_generation, taken_commit, taken_slot)) = taken
+                    && taken_generation == generation
+                    && taken_commit == commit
+                {
+                    if taken_slot == slot {
+                        return Ok(Commit(()));
+                    }
+                    return Ok(Refuse(refused(AuthorityRefusal::Mismatch {
+                        field: MismatchField::HookRun,
+                    })));
                 }
-                return Ok(Refuse(refused(AuthorityRefusal::Mismatch {
-                    field: MismatchField::HookRun,
-                })));
-            }
-            tx.execute(
-                "INSERT INTO rule_hooks (place, generation, commit_sha, slot, made)
-                 VALUES (?1, ?2, ?3, ?4, 0)
-                 ON CONFLICT (place) DO UPDATE SET
-                     generation = excluded.generation,
-                     commit_sha = excluded.commit_sha,
-                     slot = excluded.slot,
-                     made = 0",
-                params![key, generation, commit, slot.as_str()],
-            )?;
-            Ok(Commit(()))
+                tx.execute(
+                    "INSERT INTO rule_hooks (place, generation, commit_sha, slot, made)
+                     VALUES (?1, ?2, ?3, ?4, 0)
+                     ON CONFLICT (place) DO UPDATE SET
+                         generation = excluded.generation,
+                         commit_sha = excluded.commit_sha,
+                         slot = excluded.slot,
+                         made = 0",
+                    params![key, generation, commit, slot],
+                )?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 
     /// Take the hook place of `service`'s image `pin` under `rule` at `generation` for the
@@ -1230,67 +1491,71 @@ impl ConsumptionLog {
     /// generation, the Service, the repository and the digest, so each Service runs its
     /// own hook once for an image, and once again only under a newer approval. A request
     /// resent for the same slot passes, as [`Self::consume_rule_hook`] lets one.
-    pub(crate) fn consume_registry_hook(
+    pub(crate) async fn consume_registry_hook(
         &self,
         (rule, generation): (RuleId, u64),
         service: &ServiceName,
         pin: &ployz_core::authority::RegistryPin,
         slot: &ployz_core::CreationKey,
-        refused: impl FnOnce(AuthorityRefusal) -> Error,
+        refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
     ) -> Result<(), Error> {
         let image = pin.reference();
         let place = rule_service_key((rule, None), service);
+        let slot = slot.as_str().to_owned();
         let superseded = AuthorityRefusal::Mismatch {
             field: MismatchField::Generation,
         };
-        self.transact(Error::ApprovalRecord, |tx| {
-            // A newer approval landed after this one was admitted, for this Service's
-            // hooks or any of the rule's.
-            if rule_mark(tx, rule)?.is_some_and(|mark| mark.generation > generation) {
-                return Ok(Refuse(refused(superseded)));
-            }
-            let held: Option<i64> = tx.query_row(
-                "SELECT max(generation) FROM registry_hooks WHERE place = ?1",
-                [&place],
-                |row| row.get(0),
-            )?;
-            let held = held.map(uint).transpose()?;
-            if held.is_some_and(|held| held > generation) {
-                return Ok(Refuse(refused(superseded)));
-            }
-            if held.is_some_and(|held| held < generation) {
-                tx.execute("DELETE FROM registry_hooks WHERE place = ?1", [&place])?;
-            }
-            let taken: Option<String> = tx
-                .query_row(
-                    "SELECT slot FROM registry_hooks WHERE place = ?1 AND image = ?2",
-                    params![place, image],
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                // A newer approval landed after this one was admitted, for this Service's
+                // hooks or any of the rule's.
+                if rule_mark(tx, rule)?.is_some_and(|mark| mark.generation > generation) {
+                    return Ok(Refuse(refused(superseded)));
+                }
+                let held: Option<i64> = tx.query_row(
+                    "SELECT max(generation) FROM registry_hooks WHERE place = ?1",
+                    [&place],
                     |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(taken) = taken {
-                return Ok(if taken == slot.as_str() {
-                    Commit(())
-                } else {
-                    Refuse(refused(AuthorityRefusal::Mismatch {
-                        field: MismatchField::HookRun,
-                    }))
-                });
-            }
-            tx.execute(
-                "DELETE FROM registry_hooks WHERE rowid IN (
-                     SELECT rowid FROM registry_hooks WHERE place = ?1
-                     ORDER BY rowid DESC LIMIT -1 OFFSET ?2
-                 )",
-                params![place, REGISTRY_HOOKS_KEPT - 1],
-            )?;
-            tx.execute(
-                "INSERT INTO registry_hooks (place, generation, image, slot, made)
-                 VALUES (?1, ?2, ?3, ?4, 0)",
-                params![place, int(generation)?, image, slot.as_str()],
-            )?;
-            Ok(Commit(()))
+                )?;
+                let held = held.map(uint).transpose()?;
+                if held.is_some_and(|held| held > generation) {
+                    return Ok(Refuse(refused(superseded)));
+                }
+                if held.is_some_and(|held| held < generation) {
+                    tx.execute("DELETE FROM registry_hooks WHERE place = ?1", [&place])?;
+                }
+                let taken: Option<String> = tx
+                    .query_row(
+                        "SELECT slot FROM registry_hooks WHERE place = ?1 AND image = ?2",
+                        params![place, image],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(taken) = taken {
+                    return Ok(if taken == slot {
+                        Commit(())
+                    } else {
+                        Refuse(refused(AuthorityRefusal::Mismatch {
+                            field: MismatchField::HookRun,
+                        }))
+                    });
+                }
+                tx.execute(
+                    "DELETE FROM registry_hooks WHERE rowid IN (
+                         SELECT rowid FROM registry_hooks WHERE place = ?1
+                         ORDER BY rowid DESC LIMIT -1 OFFSET ?2
+                     )",
+                    params![place, REGISTRY_HOOKS_KEPT - 1],
+                )?;
+                tx.execute(
+                    "INSERT INTO registry_hooks (place, generation, image, slot, made)
+                     VALUES (?1, ?2, ?3, ?4, 0)",
+                    params![place, int(generation)?, image, slot],
+                )?;
+                Ok(Commit(()))
+            })
         })
+        .await?
     }
 }
 

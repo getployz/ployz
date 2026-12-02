@@ -1512,6 +1512,12 @@ impl LocalMachineStore {
     }
 
     pub fn complete_reset(&self) -> Result<(), StoreError> {
+        self.complete_reset_closing(|| ())
+    }
+
+    /// [`Self::complete_reset`], calling `close` once the record proves this reset owns the
+    /// data directory and before anything in it is removed.
+    pub(crate) fn complete_reset_closing(&self, close: impl FnOnce()) -> Result<(), StoreError> {
         if self.record.phase() != LocalMachinePhase::Resetting {
             return Err(StoreError::NotResetting);
         }
@@ -1520,6 +1526,7 @@ impl LocalMachineStore {
         if persisted != self.record {
             return Err(StoreError::OwnershipLost(self.data_dir.clone()));
         }
+        close();
         // Spent before anything goes, and the lock held until the record is gone, so no
         // install line arms this disk while it still shows an enrollment.
         let file = self.first_key_file();

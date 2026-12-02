@@ -105,6 +105,7 @@ pub use bound::{Bound, Cause, Recheck, Seen, Tie, Work};
 pub use call::FullCaller;
 pub(crate) use call::{Call, Caller, Checked, Scope};
 pub(crate) use consumption::ConsumptionLog;
+pub use consumption::LogUnavailable;
 #[cfg(test)]
 pub(crate) use container::names_content;
 pub(crate) use container::{CutRefusal, PlacedHolder};
@@ -249,6 +250,8 @@ pub enum Error {
     JoinConsumed(MachineId),
     #[error("could not keep the record of consumed approvals")]
     ApprovalRecord(#[source] std::io::Error),
+    #[error(transparent)]
+    ApprovalRecordUnavailable(#[from] LogUnavailable),
     #[error(transparent)]
     RecordOwner(#[from] RecordOwnerStopped),
     #[error(transparent)]

@@ -835,7 +835,7 @@ async fn finish_reset(
 ) -> Result<(), Error> {
     remove_network.await?;
     remove_corrosion.await?;
-    Ok(local.mutate(|store| store.complete_reset()).await??)
+    Ok(local.complete_reset().await??)
 }
 
 async fn start_corrosion(
@@ -1224,9 +1224,11 @@ exit 0
         let home = ployz_core::PreviewHome::of(&machine);
         let preview =
             ployz_core::Namespace::parse(format!("pv-0123456789abcdef-{home}-00c0ffee")).unwrap();
-        let approvals = crate::machine::local_machine::ConsumptionLog::new(&config.data_dir);
-        approvals.open_preview(&preview).unwrap().unwrap();
-        approvals.begin_close(&preview).unwrap().unwrap();
+        let approvals =
+            crate::machine::local_machine::ConsumptionLog::spawn(&config.data_dir).unwrap();
+        approvals.open_preview(&preview).await.unwrap().unwrap();
+        approvals.begin_close(&preview).await.unwrap().unwrap();
+        approvals.close();
         let (capture, _logging) = crate::diag::test_support::capture();
 
         let daemon = Daemon::start(config).await.unwrap();

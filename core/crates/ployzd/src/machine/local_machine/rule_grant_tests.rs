@@ -396,7 +396,8 @@ impl Github for ForgetDuringWait<'_> {
         };
         self.machine
             .approvals
-            .raise_floors(self.cluster, &[forget], now())
+            .raise_floors(self.cluster, vec![forget], now())
+            .await
             .unwrap();
         self.github.head(repository_id, branch, reader).await
     }

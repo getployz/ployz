@@ -35,7 +35,7 @@ impl LocalMachine {
             let replicated = local.replicated()?;
             let public_key = match replicated.machine(request.machine_id.as_str()).await? {
                 Some(row) => Some(row.public_key),
-                None => local.joining_key(request.machine_id)?,
+                None => local.joining_key(request.machine_id).await?,
             };
             let removed = crate::machine::RemovedMember {
                 id: request.machine_id,

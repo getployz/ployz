@@ -35,16 +35,16 @@ impl LocalMachine {
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(crate) fn list_previews(&self) -> Result<PreviewsHeld, Error> {
+    pub(crate) async fn list_previews(&self) -> Result<PreviewsHeld, Error> {
         Ok(PreviewsHeld {
-            open: self.approvals.previews(PreviewState::Open)?,
-            closing: self.approvals.previews(PreviewState::Closing)?,
+            open: self.approvals.previews(PreviewState::Open).await?,
+            closing: self.approvals.previews(PreviewState::Closing).await?,
         })
     }
 
     /// Run again the Close of every preview whose sweep a stop interrupted.
     pub(crate) async fn resume_preview_closes(&self) {
-        let closing = match self.approvals.previews(PreviewState::Closing) {
+        let closing = match self.approvals.previews(PreviewState::Closing).await {
             Ok(closing) => closing,
             Err(error) => {
                 tracing::warn!(error = %ployz_core::error_chain::inline(&error), "couldn't read which previews are closing");
@@ -64,20 +64,25 @@ impl LocalMachine {
     /// Write `namespace` Closing as a Close does first, without its switch or its sweep,
     /// so a test lands it at a moment it picks.
     #[cfg(test)]
-    pub(crate) fn begin_close_for_test(&self, namespace: &Namespace) {
-        self.approvals.begin_close(namespace).unwrap().unwrap();
+    pub(crate) async fn begin_close_for_test(&self, namespace: &Namespace) {
+        self.approvals
+            .begin_close(namespace)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// Refuse a start of, or data arriving into, a preview whose Close began.
     ///
     /// # Errors
     /// Returns [`Error::PreviewRefused`] once its Close began.
-    pub(crate) fn admit_preview_runs(&self, namespace: &Namespace) -> Result<(), Error> {
+    pub(crate) async fn admit_preview_runs(&self, namespace: &Namespace) -> Result<(), Error> {
         if PreviewNamespace::of(namespace).is_none() {
             return Ok(());
         }
         self.approvals
-            .preview_runs(namespace)?
+            .preview_runs(namespace)
+            .await?
             .map_err(Error::PreviewRefused)
     }
 }
@@ -85,7 +90,8 @@ impl LocalMachine {
 impl Checked {
     async fn sweep_preview(&self, namespace: &Namespace) -> Result<PreviewClosed, Error> {
         self.approvals
-            .begin_close(namespace)?
+            .begin_close(namespace)
+            .await?
             .map_err(Error::PreviewRefused)?;
         let containers = self.docker()?;
         containers.lifecycle().remove_namespace(namespace).await?;
@@ -106,7 +112,7 @@ impl Checked {
                 closed.kept.push(name);
             }
         }
-        self.approvals.finish_close(namespace)?;
+        self.approvals.finish_close(namespace).await?;
         Ok(closed)
     }
 }

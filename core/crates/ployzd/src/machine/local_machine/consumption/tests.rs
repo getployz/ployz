@@ -1,14 +1,16 @@
 use super::*;
+use futures_util::FutureExt as _;
 use ployz_core::authority::StepDigest;
+use std::sync::mpsc as std_mpsc;
 
-#[test]
-fn an_unreadable_record_refuses_rather_than_forgetting() {
+#[tokio::test]
+async fn an_unreadable_record_refuses_rather_than_forgetting() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(FILE_NAME), [b'{'; 4096]).unwrap();
-    let log = ConsumptionLog::new(dir.path());
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
     let machine = ployz_core::MachineId::parse("1".repeat(32)).unwrap();
     assert!(matches!(
-        log.require_unused_join(machine),
+        log.require_unused_join(machine).await,
         Err(Error::JoinRecord(_))
     ));
 }
@@ -53,24 +55,32 @@ fn copy_step(index: u32, window: CopyWindow, body: &str) -> CopyVerified {
 /// A step taken inside its window is taken again after a restart whatever its window, so a
 /// resend can finish its copy; another step at its place, or a new step past its window,
 /// is refused.
-#[test]
-fn a_copy_step_is_taken_once_and_kept_across_a_restart() {
+#[tokio::test]
+async fn a_copy_step_is_taken_once_and_kept_across_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let log = ConsumptionLog::new(dir.path());
-    log.take_copy(&copy_step(0, CopyWindow::Open, "a")).unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    log.take_copy(&copy_step(0, CopyWindow::Open, "a"))
+        .await
+        .unwrap();
+    log.close();
 
-    let restarted = ConsumptionLog::new(dir.path());
+    let restarted = ConsumptionLog::spawn(dir.path()).unwrap();
     restarted
         .take_copy(&copy_step(0, CopyWindow::Closed, "a"))
+        .await
         .unwrap();
     assert!(matches!(
-        restarted.take_copy(&copy_step(0, CopyWindow::Open, "b")),
+        restarted
+            .take_copy(&copy_step(0, CopyWindow::Open, "b"))
+            .await,
         Err(Error::CopyRefused(AuthorityRefusal::Mismatch {
             field: MismatchField::Step
         }))
     ));
     assert!(matches!(
-        restarted.take_copy(&copy_step(1, CopyWindow::Closed, "c")),
+        restarted
+            .take_copy(&copy_step(1, CopyWindow::Closed, "c"))
+            .await,
         Err(Error::CopyRefused(AuthorityRefusal::Expired))
     ));
 }
@@ -78,49 +88,59 @@ fn a_copy_step_is_taken_once_and_kept_across_a_restart() {
 /// A closed preview's hook entries leave the record, so it grows with the previews still
 /// open rather than every preview a rule ever ran. Another preview's entries and the
 /// Closed mark stay, and the preview still refuses a create after a restart.
-#[test]
-fn a_closed_previews_hook_entries_leave_the_record() {
+#[tokio::test]
+async fn a_closed_previews_hook_entries_leave_the_record() {
     let dir = tempfile::tempdir().unwrap();
-    let log = ConsumptionLog::new(dir.path());
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
     let rule = RuleId::from_bytes([7; 16]);
     let [closing, open] = ["0000aaaa", "0000bbbb"]
         .map(|nonce| Namespace::parse(format!("pv-{}-00000000-{nonce}", "7".repeat(16))).unwrap());
     let web = ServiceName::parse("web").unwrap();
     for preview in [&closing, &open] {
-        log.open_preview(preview).unwrap().unwrap();
-        log.transact(Error::ApprovalRecord, |tx| {
-            tx.execute(
-                "INSERT INTO rule_hooks (place, generation, commit_sha, slot, made)
-                 VALUES (?1, 1, ?2, ?3, 1)",
-                params![
-                    rule_service_key((rule, Some(preview)), &web),
-                    json(&ployz_core::authority::CommitSha::parse(&"a".repeat(40)).unwrap())?,
-                    ployz_core::CreationKey::for_move(
-                        &ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
-                        uuid::Uuid::nil(),
-                    )
-                    .as_str(),
-                ],
-            )?;
-            Ok(Commit(()))
+        log.open_preview(preview).await.unwrap().unwrap();
+        let place = rule_service_key((rule, Some(preview)), &web);
+        log.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                tx.execute(
+                    "INSERT INTO rule_hooks (place, generation, commit_sha, slot, made)
+                     VALUES (?1, 1, ?2, ?3, 1)",
+                    params![
+                        place,
+                        json(&ployz_core::authority::CommitSha::parse(&"a".repeat(40)).unwrap())?,
+                        ployz_core::CreationKey::for_move(
+                            &ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
+                            uuid::Uuid::nil(),
+                        )
+                        .as_str(),
+                    ],
+                )?;
+                Ok(Commit(()))
+            })
         })
+        .await
+        .unwrap()
         .unwrap();
     }
 
-    log.begin_close(&closing).unwrap().unwrap();
-    log.finish_close(&closing).unwrap();
+    log.begin_close(&closing).await.unwrap().unwrap();
+    log.finish_close(&closing).await.unwrap();
 
     let hooks: Vec<String> = log
-        .read(Error::ApprovalRecord, |tx| {
-            tx.prepare("SELECT place FROM rule_hooks")?
-                .query_map([], |row| row.get(0))?
-                .collect()
+        .run(|log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                tx.prepare("SELECT place FROM rule_hooks")?
+                    .query_map([], |row| row.get(0))?
+                    .collect()
+            })
         })
+        .await
+        .unwrap()
         .unwrap();
     assert_eq!(hooks, [rule_service_key((rule, Some(&open)), &web)]);
-    let restarted = ConsumptionLog::new(dir.path());
+    log.close();
+    let restarted = ConsumptionLog::spawn(dir.path()).unwrap();
     assert_eq!(
-        restarted.open_preview(&closing).unwrap(),
+        restarted.open_preview(&closing).await.unwrap(),
         Err(closed(&closing))
     );
 }
@@ -128,13 +148,13 @@ fn a_closed_previews_hook_entries_leave_the_record() {
 /// A creation admitted under one approval, whose image's hook place that approval took
 /// already, is refused as superseded once a newer approval of the rule reached this
 /// Machine, not as a hook that already ran.
-#[test]
-fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
+#[tokio::test]
+async fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
     use ployz_core::authority::{
         AutoDeployRule, RegistryPin, RegistrySource, RuleId, RuleSource, SignerKey,
     };
     let dir = tempfile::tempdir().unwrap();
-    let log = ConsumptionLog::new(dir.path());
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
     let rule = RuleId::from_bytes([0x11; 16]);
     let service = ServiceName::parse("web").unwrap();
     let source = RegistrySource {
@@ -147,6 +167,7 @@ fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
     };
     let slot = |key: &str| ployz_core::CreationKey::try_from(key.to_owned()).unwrap();
     log.consume_registry_hook((rule, 2), &service, &pin, &slot("k1"), Error::DeployRefused)
+        .await
         .unwrap();
     // Generation 3 reaches this Machine through another Service's creation.
     let newer = AutoDeployRule {
@@ -164,10 +185,12 @@ fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
         preview: None,
     };
     log.mark_rule(&newer, Admit::Record, Error::DeployRefused)
+        .await
         .unwrap();
 
-    let older =
-        log.consume_registry_hook((rule, 2), &service, &pin, &slot("k2"), Error::DeployRefused);
+    let older = log
+        .consume_registry_hook((rule, 2), &service, &pin, &slot("k2"), Error::DeployRefused)
+        .await;
     assert!(
         matches!(
             older,
@@ -177,4 +200,219 @@ fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
         ),
         "{older:?}"
     );
+}
+
+/// The writer inside a transaction, held there until the test releases it, as a commit
+/// stuck on the disk holds it.
+struct Held {
+    release: std_mpsc::Sender<()>,
+    answer: oneshot::Receiver<Result<(), Error>>,
+}
+
+fn hold(log: &ConsumptionLog) -> Held {
+    let (entered, inside) = std_mpsc::channel();
+    let (release, released) = std_mpsc::channel::<()>();
+    let answer = log
+        .submit(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                keep_floor(tx, Timestamp::from_millis(1).unwrap())?;
+                entered.send(()).unwrap();
+                let _ = released.recv();
+                Ok(Commit(()))
+            })
+        })
+        .unwrap();
+    inside.recv().unwrap();
+    Held { release, answer }
+}
+
+fn taken_copies(dir: &Path) -> Vec<String> {
+    let connection = open(&dir.join(FILE_NAME)).unwrap();
+    connection
+        .prepare("SELECT place FROM copies ORDER BY place")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// While one transaction holds the writer, the log takes exactly its bound of operations
+/// beside it and refuses the next before taking it: a refused step is not spent, even
+/// once every operation taken has run and the record is read again.
+#[tokio::test]
+async fn a_full_log_refuses_an_operation_and_spends_nothing_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    let held = hold(&log);
+    let steps: Vec<_> = (0..WAITING)
+        .map(|index| copy_step(u32::try_from(index).unwrap(), CopyWindow::Open, "a"))
+        .collect();
+    let waiting: Vec<_> = steps
+        .iter()
+        .map(|step| {
+            let mut taking = Box::pin(log.take_copy(step));
+            assert!((&mut taking).now_or_never().is_none());
+            taking
+        })
+        .collect();
+
+    let refused = log
+        .take_copy(&copy_step(9_999, CopyWindow::Open, "a"))
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(Error::ApprovalRecordUnavailable(LogUnavailable::Busy))
+        ),
+        "{refused:?}"
+    );
+    held.release.send(()).unwrap();
+    held.answer.await.unwrap().unwrap();
+    for taking in waiting {
+        taking.await.unwrap();
+    }
+    log.close();
+    let taken = taken_copies(dir.path());
+    assert_eq!(taken.len(), WAITING);
+    assert!(!taken.iter().any(|place| place.ends_with("/9999")));
+}
+
+/// An operation the writer took runs whole even when its caller stops waiting for the
+/// answer; a caller that stops before it is taken writes nothing.
+#[tokio::test]
+async fn an_operation_taken_runs_once_its_caller_stops_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    let held = hold(&log);
+    let step = copy_step(0, CopyWindow::Open, "a");
+    let mut taken = Box::pin(log.take_copy(&step));
+    assert!((&mut taken).now_or_never().is_none());
+    drop(taken);
+    drop(log.take_copy(&copy_step(1, CopyWindow::Open, "a")));
+
+    held.release.send(()).unwrap();
+    log.close();
+
+    let places = taken_copies(dir.path());
+    assert!(
+        matches!(places.as_slice(), [only] if only.ends_with("/0")),
+        "{places:?}"
+    );
+}
+
+/// Closing runs every operation already taken before it returns, then takes none: a
+/// handle that outlives the close neither writes nor opens the database again, even once
+/// its files are gone.
+#[tokio::test]
+async fn a_closed_log_runs_what_it_took_and_never_opens_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    let held = hold(&log);
+    let step = copy_step(0, CopyWindow::Open, "a");
+    let mut taken = Box::pin(log.take_copy(&step));
+    assert!((&mut taken).now_or_never().is_none());
+    let closing = {
+        let log = Arc::clone(&log);
+        std::thread::spawn(move || log.close())
+    };
+    held.release.send(()).unwrap();
+    closing.join().unwrap();
+    taken.await.unwrap();
+    assert_eq!(taken_copies(dir.path()).len(), 1);
+
+    for entry in std::fs::read_dir(dir.path()).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    assert!(matches!(
+        log.take_copy(&copy_step(1, CopyWindow::Open, "a")).await,
+        Err(Error::ApprovalRecordUnavailable(LogUnavailable::Closed))
+    ));
+    assert!(matches!(
+        log.observed_now_blocking(Timestamp::now),
+        Err(Error::ApprovalRecordUnavailable(LogUnavailable::Closed))
+    ));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// An operation that panics stops the writer: every later one is refused rather than run
+/// against a log nobody checked, and none taken behind it runs.
+#[tokio::test]
+async fn a_panicked_operation_refuses_every_later_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    let panicked = log
+        .run(|_| -> () { panic!("operation invariant violated") })
+        .await;
+    assert_eq!(panicked, Err(LogUnavailable::Closed));
+    assert!(matches!(
+        log.take_copy(&copy_step(0, CopyWindow::Open, "a")).await,
+        Err(Error::ApprovalRecordUnavailable(LogUnavailable::Closed))
+    ));
+    log.close();
+}
+
+/// While a transaction holds the writer, as a commit stuck on the disk does, and other
+/// callers wait their turn behind it, the runtime's workers stay free: other tasks run, and
+/// a caller waiting its turn still wakes for its own work, as a progress stream's ticker
+/// does. On a lock taken on the worker itself, both workers block and nothing runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commit_stuck_on_the_disk_leaves_the_workers_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::spawn(dir.path()).unwrap();
+    let mut held = hold(&log);
+    let release = held.release.clone();
+    let (ran, watchdog) = std_mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        // real-wait: frees the stuck commit if the runtime never runs again, so the test
+        // fails on its assertions instead of hanging.
+        if watchdog
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_err()
+        {
+            let _ = release.send(());
+        }
+    });
+    let cluster = SealingPublicKey::from_bytes([5; 32]);
+    let service = QualifiedService::parse("app/web").unwrap();
+    let waiters: Vec<_> = (0..4)
+        .map(|_| {
+            let (log, service) = (Arc::clone(&log), service.clone());
+            tokio::spawn(async move {
+                log.floor(cluster, &service, Timestamp::now(), Error::ApprovalRecord)
+                    .await
+            })
+        })
+        .collect();
+
+    let ping = Arc::new(tokio::sync::Notify::new());
+    let woke = tokio::spawn({
+        let (log, ping) = (Arc::clone(&log), Arc::clone(&ping));
+        async move {
+            tokio::select! {
+                biased;
+                _ = log.observed_now(Timestamp::now) => false,
+                () = ping.notified() => true,
+            }
+        }
+    });
+    ping.notify_one();
+    assert!(
+        woke.await.unwrap(),
+        "a waiting caller woke for its own work"
+    );
+    for _ in 0..8 {
+        tokio::spawn(async {}).await.unwrap();
+    }
+    assert!(
+        held.answer.try_recv().is_err(),
+        "every task ran while the commit was still stuck"
+    );
+    ran.send(()).unwrap();
+
+    held.release.send(()).unwrap();
+    held.answer.await.unwrap().unwrap();
+    for waiter in waiters {
+        waiter.await.unwrap().unwrap();
+    }
 }

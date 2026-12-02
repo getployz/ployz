@@ -668,7 +668,7 @@ impl MachineRpc for MachineService {
     async fn list_previews(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         expect::<op::ListPreviews>(request)?;
-        finish(local.list_previews())
+        finish(local.list_previews().await)
     }
 
     async fn build(
@@ -1357,7 +1357,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
-        LocalMachineError::DeclaredDoorsUnread(_) | LocalMachineError::CallerLeft => {
+        LocalMachineError::DeclaredDoorsUnread(_)
+        | LocalMachineError::CallerLeft
+        | LocalMachineError::ApprovalRecordUnavailable(_) => {
             Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))
         }
         LocalMachineError::MissingAssignment

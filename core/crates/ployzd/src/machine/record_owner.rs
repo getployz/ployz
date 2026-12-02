@@ -23,7 +23,7 @@ use std::{
 use thiserror::Error;
 use tokio::sync::{oneshot, watch};
 
-use super::{LocalMachineRecord, LocalMachineStore};
+use super::{LocalMachineRecord, LocalMachineStore, StoreError, local_machine::ConsumptionLog};
 use crate::mutation::MutationGate;
 use crate::sealing_key::KeyFile;
 
@@ -61,7 +61,7 @@ pub struct RecordOwner {
 
 /// Values fixed for the lifetime of the store, readable without a mutation.
 struct Shared {
-    approvals: Arc<super::local_machine::ConsumptionLog>,
+    approvals: Arc<ConsumptionLog>,
     data_dir: std::path::PathBuf,
     run_dir: std::path::PathBuf,
     admission_lock: Arc<tokio::sync::RwLock<()>>,
@@ -74,15 +74,18 @@ struct Shared {
 }
 
 impl RecordOwner {
-    pub(super) fn restart_approvals(&self) -> Arc<super::local_machine::ConsumptionLog> {
+    pub(super) fn restart_approvals(&self) -> Arc<ConsumptionLog> {
         Arc::clone(&self.shared.approvals)
     }
-    /// Take ownership of an opened store on a dedicated thread.
+    /// Take ownership of an opened store on a dedicated thread, with the consumption log of
+    /// its data directory, which that thread closes before it lets the directory go.
     ///
     /// # Errors
     ///
-    /// Returns the OS error when the owner thread cannot be spawned.
+    /// Returns the OS error when the owner thread or the log's writer cannot be spawned.
     pub fn spawn(store: LocalMachineStore) -> std::io::Result<Self> {
+        let approvals = ConsumptionLog::spawn(&store.data_dir)?;
+        let log = Arc::clone(&approvals);
         let (mailbox, messages) = mpsc::channel::<Message>();
         let (published, record) = watch::channel(Arc::new(store.record().clone()));
         let sealing = store.sealing.subscribe();
@@ -100,6 +103,7 @@ impl RecordOwner {
                     let mutation = match message {
                         Message::Mutate(mutation) => mutation,
                         Message::Close(closed) => {
+                            log.close();
                             drop(store);
                             let _ = closed.send(());
                             return;
@@ -117,6 +121,7 @@ impl RecordOwner {
                         return;
                     }
                 }
+                log.close();
             })?;
         Ok(Self {
             mailbox,
@@ -124,7 +129,7 @@ impl RecordOwner {
             sealing,
             restart,
             shared: Arc::new(Shared {
-                approvals: super::local_machine::ConsumptionLog::new(&data_dir),
+                approvals,
                 data_dir,
                 run_dir,
                 admission_lock,
@@ -152,6 +157,21 @@ impl RecordOwner {
             .send(Message::Close(closed))
             .map_err(|_| RecordOwnerStopped)?;
         confirmation.await.map_err(|_| RecordOwnerStopped)
+    }
+
+    /// Finish this Machine's reset. The consumption log closes once the store proves the
+    /// reset still owns the data directory, before anything in it is removed, so no
+    /// operation writes or reopens the database there after.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordOwnerStopped`] when the owner thread has stopped.
+    pub(crate) async fn complete_reset(
+        &self,
+    ) -> Result<Result<(), StoreError>, RecordOwnerStopped> {
+        let log = Arc::clone(&self.shared.approvals);
+        self.mutate(move |store| store.complete_reset_closing(|| log.close()))
+            .await
     }
 
     /// The last published record. Never blocks on a save.
@@ -481,6 +501,30 @@ mod tests {
         );
         assert_eq!(other.close().await, Err(RecordOwnerStopped));
         assert_eq!(other.record().phase(), LocalMachinePhase::Participating);
+    }
+
+    /// Closing the owner closes the consumption log before the data directory goes: a handle
+    /// that outlives it takes no operation and opens no database there again.
+    #[tokio::test]
+    async fn close_closes_the_consumption_log_before_releasing_the_data_directory() {
+        let (dir, owner) = owner();
+        let approvals = owner.restart_approvals();
+        approvals
+            .observed_now(ployz_core::authority::Timestamp::now)
+            .await
+            .unwrap();
+
+        owner.close().await.unwrap();
+
+        let log = dir.path().join("consumption.db");
+        std::fs::remove_file(&log).unwrap();
+        assert!(matches!(
+            approvals
+                .observed_now(ployz_core::authority::Timestamp::now)
+                .await,
+            Err(crate::machine::local_machine::Error::ApprovalRecordUnavailable(_))
+        ));
+        assert!(!log.exists());
     }
 
     #[test]

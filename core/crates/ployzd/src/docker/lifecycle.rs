@@ -508,6 +508,7 @@ impl Lifecycle {
         // never starts a Container another key's creation left in the slot.
         admitted
             .still_holds(Error::AdmissionUnread)
+            .await
             .map_err(E::from)?
             .map_err(|refusal| E::from(Error::Unadmitted(refusal)))?;
         // Held until this create ends, so a retry of the slot waits for its spec and
@@ -669,7 +670,8 @@ impl Lifecycle {
         // its rule may have arrived, while the image pulled.
         creating
             .admitted
-            .still_holds(Error::AdmissionUnread)?
+            .still_holds(Error::AdmissionUnread)
+            .await?
             .map_err(Error::Unadmitted)?;
         // Read last, under the caller's switch guard, so no promote or seed lands other
         // data under a mounted name before Docker makes the Container.

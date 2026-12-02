@@ -32,7 +32,8 @@ impl LocalMachine {
     ) -> Result<Enrolled, Error> {
         let now = self
             .approvals
-            .observed_now(ployz_core::authority::Timestamp::now())?;
+            .observed_now(ployz_core::authority::Timestamp::now)
+            .await?;
         // Held from the read to the spend, so no re-arm lands between them.
         let first_key = ployz_core::first_key::FirstKeyFile::beside(self.owner.data_dir());
         let held = first_key.lock().map_err(StoreError::from)?;
@@ -111,11 +112,14 @@ impl LocalMachine {
     async fn install(&self, installation: Installation) -> Result<(), Error> {
         self.depart_storage(StorageExit::KeepEveryCopy).await?;
         if let Some((cluster, floors)) = installation.floors() {
-            self.approvals.install_floors(cluster, floors)?;
+            self.approvals
+                .install_floors(cluster, floors.clone())
+                .await?;
         }
         let now = self
             .approvals
-            .observed_now(ployz_core::authority::Timestamp::now())?;
+            .observed_now(ployz_core::authority::Timestamp::now)
+            .await?;
         self.owner
             .mutate(move |store| store.install(installation, now))
             .await??;

@@ -1185,7 +1185,7 @@ async fn a_seed_queued_behind_a_close_lands_nothing() {
     .await
     .expect("the Seed queues on the switch")
     .unwrap();
-    local.begin_close_for_test(&namespace);
+    local.begin_close_for_test(&namespace).await;
     drop(held);
 
     let seeded = call.await.unwrap();

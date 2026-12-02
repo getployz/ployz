@@ -175,7 +175,7 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
     let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
     let reopened = LocalMachine::new(owner);
     assert!(matches!(
-        reopened.require_unused_join(request.machine_id),
+        reopened.require_unused_join(request.machine_id).await,
         Err(LocalMachineError::JoinConsumed(_))
     ));
     server.abort();
@@ -437,9 +437,12 @@ async fn an_expired_join_still_raises_the_persisted_clock_floor() {
             .await,
         Err(LocalMachineError::JoinRefused(AuthorityRefusal::Expired))
     ));
-    let floor = crate::machine::local_machine::ConsumptionLog::new(&directory)
-        .observed_now(Timestamp::from_millis(0).unwrap())
+    let log = crate::machine::local_machine::ConsumptionLog::spawn(&directory).unwrap();
+    let floor = log
+        .observed_now(|| Timestamp::from_millis(0).unwrap())
+        .await
         .unwrap();
+    log.close();
     assert!(floor.as_millis() >= before.as_millis());
     server.abort();
     drop(entry);
@@ -652,9 +655,11 @@ async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     drop(entry);
-    crate::machine::local_machine::ConsumptionLog::new(&directory)
-        .observed_now(Timestamp::now().plus(18 * 60 * 1000))
+    let log = crate::machine::local_machine::ConsumptionLog::spawn(&directory).unwrap();
+    log.observed_now(|| Timestamp::now().plus(18 * 60 * 1000))
+        .await
         .unwrap();
+    log.close();
     let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
     let entry = LocalMachine::new(owner).with_cluster(Some((
         replicated.clone(),
@@ -1672,9 +1677,9 @@ async fn a_joiner_refuses_an_approval_its_kept_clock_has_passed() {
     let store = LocalMachineStore::open(join_dir.path()).unwrap();
     let (_, registration) = approved_registration(&entry, &store, &signer).await;
     let later = Timestamp::now().plus(24 * 60 * 60 * 1000);
-    crate::machine::local_machine::ConsumptionLog::new(join_dir.path())
-        .observed_now(later)
-        .unwrap();
+    let log = crate::machine::local_machine::ConsumptionLog::spawn(join_dir.path()).unwrap();
+    log.observed_now(move || later).await.unwrap();
+    log.close();
     let joiner = LocalMachine::new(RecordOwner::spawn(store).unwrap());
 
     assert!(matches!(

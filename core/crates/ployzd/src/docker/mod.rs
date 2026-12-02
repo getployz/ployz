@@ -1609,6 +1609,8 @@ pub enum Error {
     /// not be read right before Docker made the Container.
     #[error("could not read this Server's record of automatic deploy rules")]
     AdmissionUnread(#[source] std::io::Error),
+    #[error(transparent)]
+    AdmissionUnavailable(#[from] crate::machine::LogUnavailable),
     /// A registry or peer pull failed while the Docker root had almost no free space.
     #[error("{full}")]
     DiskFull {
@@ -1692,7 +1694,8 @@ impl Error {
             | Self::PeerPull(_)
             | Self::UnregistryNotReady { .. }
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
-            | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_)) => {
+            | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_))
+            | Self::AdmissionUnavailable(_) => {
                 RpcErrorCode::Unavailable
             }
             Self::Sealed(_) | Self::MissingPreDeployHook

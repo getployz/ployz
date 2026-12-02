@@ -157,12 +157,18 @@ impl LocalMachine {
             let containers = local.docker()?;
             let record = local.record();
             let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
-            for name in specs.iter().flat_map(|spec| {
-                spec.volume_graph()
-                    .mounted_volumes()
-                    .filter_map(|volume| volume.source.managed_docker_volume_name())
-            }) {
-                local.open_preview_arrival(name)?;
+            let arriving: Vec<_> = specs
+                .iter()
+                .flat_map(|spec| {
+                    spec.volume_graph()
+                        .mounted_volumes()
+                        .filter_map(|volume| volume.source.managed_docker_volume_name())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for name in &arriving {
+                local.open_preview_arrival(name).await?;
             }
             let storage = local.observe_storage().await;
             let mut requested = std::collections::BTreeMap::new();
@@ -2160,7 +2166,8 @@ impl LocalMachine {
                     }
                     local
                         .approvals
-                        .mark_hook_made(new.slot.creation_key.as_str())?;
+                        .mark_hook_made(new.slot.creation_key.as_str())
+                        .await?;
                 }
                 if let Some((run, expect)) = fence {
                     let refusal = rotation::start_fenced(
@@ -2213,7 +2220,8 @@ impl LocalMachine {
         .map_err(Error::PreviewRefused)?;
         if ployz_core::PreviewNamespace::of(namespace).is_some() {
             self.approvals
-                .open_preview(namespace)?
+                .open_preview(namespace)
+                .await?
                 .map_err(Error::PreviewRefused)?;
         }
         // Only a key or a rule keeps a name: Cloud never learns of a deploy through this
@@ -2252,7 +2260,7 @@ impl LocalMachine {
                         // A deploy's hook runs once: a slot whose hook was made and
                         // is now gone is never made again, so it never reruns.
                         if kind == ContainerKind::PreDeployHook
-                            && self.approvals.hook_made(&creation_key)?
+                            && self.approvals.hook_made(&creation_key).await?
                         {
                             return Err(Error::DeployRefused(
                                 ployz_core::authority::AuthorityRefusal::Mismatch {
@@ -2289,7 +2297,7 @@ impl LocalMachine {
                         // Taken last, under the turn that checked the caller, so neither an
                         // admission that never got here nor a create refused above keeps it.
                         if let Some(hook) = &hook {
-                            hook.take(&self.approvals)?;
+                            hook.take(&self.approvals).await?;
                         }
                         Ok(())
                     },
