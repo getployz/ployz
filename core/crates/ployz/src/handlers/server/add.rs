@@ -255,7 +255,6 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
     )
 }
 
-/// The Member a Server still joining was admitted by, from the approval it holds.
 fn admitted_by(joining: &Machine) -> Option<MachineId> {
     let approval = joining.join_approval.as_ref()?.open().ok()?;
     approval.admitting_machines.first().copied()

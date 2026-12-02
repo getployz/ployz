@@ -704,9 +704,7 @@ impl ConsumptionLog {
         self.read(Error::JoinRecord, |tx| stored_join(tx, machine))
     }
 
-    /// The Machines this log admitted under an approval still open at `now`, whose rows may
-    /// not have reached the replica yet.
-    pub(crate) fn admitted_within_window(
+    pub(crate) fn unexpired_admissions(
         &self,
         now: Timestamp,
     ) -> Result<Vec<ployz_core::authority::join::JoinAllocation>, Error> {

@@ -45,8 +45,6 @@ pub(crate) fn enrollment_snapshot(list: MachineList) -> Result<EnrollmentSnapsho
         .ok_or_else(|| RpcError::unavailable("Entry Machine returned no enrollment snapshot"))
 }
 
-/// The Member that admits `joiner`, spread by rendezvous hash over the Members that hold the
-/// Sealing Key and answer, so each joiner keeps its pick while others come and go.
 #[must_use]
 pub(crate) fn admitter_for(list: &MachineList, joiner: MachineId) -> Option<MachineId> {
     list.machines
@@ -57,13 +55,15 @@ pub(crate) fn admitter_for(list: &MachineList, joiner: MachineId) -> Option<Mach
                 && observed.machine.standing() == ployz_core::RowStanding::Versioned
                 && observed.machine.held_sealing_key().is_some()
         })
-        .max_by_key(|observed| {
-            Sha256::new()
-                .chain_update(joiner.as_str())
-                .chain_update(observed.machine.id.as_str())
-                .finalize()
-        })
+        .max_by_key(|observed| rendezvous_rank(joiner, observed.machine.id))
         .map(|observed| observed.machine.id)
+}
+
+fn rendezvous_rank(joiner: MachineId, candidate: MachineId) -> impl Ord {
+    Sha256::new()
+        .chain_update(joiner.as_str())
+        .chain_update(candidate.as_str())
+        .finalize()
 }
 
 /// What a CLI that runs a joiner's catch-up claims in its Register: it follows the

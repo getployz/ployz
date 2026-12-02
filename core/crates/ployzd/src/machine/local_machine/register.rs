@@ -97,7 +97,7 @@ impl LocalMachine {
         let subnet = ipnet::Ipv4Net::from(assignment.machine.subnet);
         let admitted = self
             .approvals
-            .admitted_within_window(ployz_core::authority::Timestamp::now())?;
+            .unexpired_admissions(ployz_core::authority::Timestamp::now())?;
         let unpublished = admitted.iter().filter(|joiner| {
             joiner.id != request.machine_id
                 && snapshot.machines.iter().all(|peer| peer.id != joiner.id)
