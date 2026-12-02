@@ -97,30 +97,20 @@ CREATE TABLE IF NOT EXISTS previews (
 );
 ";
 
-/// How many operations wait for the writer beside the one it runs. Past it an operation
-/// is refused before it is taken, so a burst never parks unbounded work on one Server.
-const WAITING: usize = 255;
+const MAX_WAITING_OPERATIONS: usize = 255;
 
-/// An operation the writer runs on its connection, which answers its own caller.
 type Job = Box<dyn FnOnce(&mut Log) + Send>;
 
-/// This Machine's record of consumed approvals: a SQLite database one thread owns and runs
-/// each operation of in turn, so no async worker waits on its lock or its disk. An
-/// operation taken runs whole even when its caller stops waiting. No operation calls back
-/// into the record owner, which waits on this thread to close it.
 pub(crate) struct ConsumptionLog {
-    /// Taken by [`Self::close`], so a handle that outlives it takes nothing more.
     lane: Mutex<Option<mpsc::Sender<Job>>>,
     writer: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
-/// The writer's connection, opened at its first operation.
 struct Log {
     path: PathBuf,
     connection: Option<Connection>,
 }
 
-/// Why the record took no operation: nothing the operation would write was written.
 #[derive(Clone, Copy, Debug, thiserror::Error, Eq, PartialEq)]
 pub enum LogUnavailable {
     #[error("this Server's record of consumed approvals has too many operations waiting")]
@@ -195,32 +185,31 @@ impl RuleMark {
     }
 }
 
-/// Whether `rule`, the identity a signed rule brings, passes `mark`, the one kept.
-fn check_mark(mark: Option<&RuleMark>, rule: &RuleMark) -> Result<(), AuthorityRefusal> {
+fn check_mark(kept: Option<&RuleMark>, proposed: &RuleMark) -> Result<(), AuthorityRefusal> {
     let refused = |field| Err(AuthorityRefusal::Mismatch { field });
-    let Some(mark) = mark else {
+    let Some(kept) = kept else {
         return Ok(());
     };
-    if rule.generation < mark.generation {
+    if proposed.generation < kept.generation {
         return refused(MismatchField::Generation);
     }
-    if rule.repository_id != mark.repository_id {
+    if proposed.repository_id != kept.repository_id {
         return refused(MismatchField::Repository);
     }
-    if rule.branch != mark.branch {
+    if proposed.branch != kept.branch {
         return refused(MismatchField::Branch);
     }
-    if rule.registry != mark.registry && !switched_registry(mark, rule) {
+    if proposed.registry != kept.registry && !switched_registry(kept, proposed) {
         return refused(MismatchField::Repository);
     }
-    if rule.namespace != mark.namespace {
+    if proposed.namespace != kept.namespace {
         return refused(MismatchField::Namespace);
     }
     Ok(())
 }
 
-fn switched_registry(mark: &RuleMark, rule: &RuleMark) -> bool {
-    rule.generation > mark.generation && rule.registry.is_some() && mark.registry.is_some()
+fn switched_registry(kept: &RuleMark, proposed: &RuleMark) -> bool {
+    proposed.generation > kept.generation && proposed.registry.is_some() && kept.registry.is_some()
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -557,13 +546,8 @@ impl Log {
 }
 
 impl ConsumptionLog {
-    /// Start the writer of the record kept in `data_dir`. It opens the database at its
-    /// first operation.
-    ///
-    /// # Errors
-    /// Returns the OS error when the thread cannot be spawned.
     pub(crate) fn spawn(data_dir: &Path) -> io::Result<Arc<Self>> {
-        let (lane, mut jobs) = mpsc::channel::<Job>(WAITING);
+        let (lane, mut jobs) = mpsc::channel::<Job>(MAX_WAITING_OPERATIONS);
         let mut log = Log {
             path: data_dir.join(FILE_NAME),
             connection: None,
@@ -573,8 +557,6 @@ impl ConsumptionLog {
             .spawn(move || {
                 while let Some(job) = jobs.blocking_recv() {
                     if catch_unwind(AssertUnwindSafe(|| job(&mut log))).is_err() {
-                        // Every later operation is refused rather than run against a log
-                        // in a state nobody checked.
                         tracing::error!(
                             "an operation on the record of consumed approvals panicked; refusing further operations"
                         );
@@ -588,9 +570,6 @@ impl ConsumptionLog {
         }))
     }
 
-    /// Take no more operations, run every one already taken, and close the database. The
-    /// record owner's thread calls it before it lets the data directory go, and a reset
-    /// before it clears that directory, so nothing writes there after.
     pub(crate) fn close(&self) {
         drop(
             self.lane
@@ -608,8 +587,7 @@ impl ConsumptionLog {
         }
     }
 
-    /// Hand `job` to the writer, which runs it once whether or not its answer is awaited.
-    fn submit<R: Send + 'static>(
+    fn submit_detached<R: Send + 'static>(
         &self,
         job: impl FnOnce(&mut Log) -> R + Send + 'static,
     ) -> Result<oneshot::Receiver<R>, LogUnavailable> {
@@ -632,15 +610,14 @@ impl ConsumptionLog {
         &self,
         job: impl FnOnce(&mut Log) -> R + Send + 'static,
     ) -> Result<R, LogUnavailable> {
-        let answer = self.submit(job)?;
+        let answer = self.submit_detached(job)?;
         answer.await.map_err(|_| LogUnavailable::Closed)
     }
 
     /// The floor of `service` in `cluster`, and this Machine's floored clock at `now`.
     ///
     /// # Errors
-    /// Returns `unread`'s error when the record cannot be read, and [`LogUnavailable`]'s
-    /// when it takes no operation.
+    /// Returns `unread`'s error when the record cannot be read.
     pub(crate) async fn floor<E: From<LogUnavailable> + Send + 'static>(
         &self,
         cluster: SealingPublicKey,
@@ -745,8 +722,7 @@ impl ConsumptionLog {
     /// Whether this Machine keeps a floor for any Service of any Cluster.
     ///
     /// # Errors
-    /// Returns `unread`'s error when the record cannot be read, and [`LogUnavailable`]'s
-    /// when it takes no operation.
+    /// Returns `unread`'s error when the record cannot be read.
     pub(crate) async fn keeps_floors<E: From<LogUnavailable> + Send + 'static>(
         &self,
         unread: fn(io::Error) -> E,
@@ -884,13 +860,6 @@ impl ConsumptionLog {
         }
     }
 
-    /// Record `result` as the answer to its join, read against the floored clock as the
-    /// writer takes the operation.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinConsumed`] for a join already answered, [`Error::JoinRefused`]
-    /// for an approval whose window does not hold, which still keeps the clock it read, and
-    /// [`Error::JoinRecord`] when the record cannot be read or written.
     pub(crate) async fn consume_join(&self, result: JoinResult) -> Result<(), Error> {
         self.run(move |log| {
             let now = Timestamp::now();
@@ -1160,8 +1129,8 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// This Machine's clock for a one-shot window: the time `read` gives as the writer
-    /// takes the operation, raised to the highest time this log has taken, which it keeps.
+    /// This Machine's clock for a one-shot window: `read`, raised to the highest time this
+    /// log has taken, which it keeps.
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
@@ -1172,25 +1141,16 @@ impl ConsumptionLog {
         self.run(move |log| log.observed_now(read())).await?
     }
 
-    /// [`Self::observed_now`] for the record owner's thread, which waits for it there: a
-    /// key step reads the clock inside its record write. Nothing else blocks on the log.
-    ///
-    /// # Errors
-    /// As [`Self::observed_now`].
     pub(crate) fn observed_now_blocking(
         &self,
+        _on_record_owner: &crate::machine::LocalMachineStore,
         read: impl FnOnce() -> Timestamp + Send + 'static,
     ) -> Result<Timestamp, Error> {
-        self.submit(move |log| log.observed_now(read()))?
+        self.submit_detached(move |log| log.observed_now(read()))?
             .blocking_recv()
             .map_err(|_| LogUnavailable::Closed)?
     }
 
-    /// Run `check` at this Machine's floored clock as the writer takes the operation, and
-    /// keep that clock when it refuses, so a refused window stays refused.
-    ///
-    /// # Errors
-    /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
     pub(crate) async fn pass_or_keep_refusal<T: Send + 'static>(
         &self,
         check: impl FnOnce(Timestamp) -> Result<T, AuthorityRefusal> + Send + 'static,

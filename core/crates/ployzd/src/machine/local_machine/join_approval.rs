@@ -150,9 +150,8 @@ impl LocalMachine {
 
     /// Before a joiner registers again: when a person approved its join afresh to replace
     /// an answer the joiner refused, drop that answer so the fresh approval admits it. An
-    /// approval that no longer verifies here leaves the answer as it is, but a record that
-    /// takes no operation refuses the Register. `confirmed` when the joiner's row is out,
-    /// which keeps the answer it confirmed.
+    /// approval that no longer verifies here leaves the answer as it is. `confirmed` when
+    /// the joiner's row is out, which keeps the answer it confirmed.
     pub(crate) async fn give_way_to_a_fresh_approval(
         &self,
         machine: MachineId,
@@ -320,8 +319,6 @@ impl LocalMachine {
         self.approvals.consume_join(result).await
     }
 
-    /// Verify `approval` for `machine` against this Machine's record and its floored clock,
-    /// read as the log takes the check, which keeps that clock when it refuses.
     pub(crate) async fn verify_join(
         &self,
         approval: &Signed<JoinApproval>,

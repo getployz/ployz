@@ -154,7 +154,11 @@ impl LocalMachine {
         // free the next request to plan against a cut still running. The task runs this
         // one transition and ends when ZFS or Docker answers; it never retries or starts
         // other work.
-        tokio::spawn(async move { switch.set_copy_planned(request, admitted).await }).await?
+        switch
+            .finish_detached(move |switch| async move {
+                switch.set_copy_planned(request, admitted).await
+            })
+            .await
     }
 
     /// Volume.Seed, under the switch lock.
@@ -179,17 +183,15 @@ impl LocalMachine {
             switch.check_gen(&request.into, r#gen).await?;
         }
         let request = request.clone();
-        // Detached with the switch guard from the preview's opening on, as
-        // [`SwitchGuard::finish_verb`] detaches a verb, so a caller that hangs up never
-        // frees the switch while the opening or the seed it started still runs.
-        tokio::spawn(async move {
-            // Opened once the Seed is admitted, so a refused one opens no preview.
-            switch.open_preview_arrival(&request.into).await?;
-            switch
-                .volume_verb("SeedVolume", VOLUME_SEED_ROUTE, &request)
-                .await
-        })
-        .await?
+        switch
+            .finish_detached(move |switch| async move {
+                // Opened once the Seed is admitted, so a refused one opens no preview.
+                switch.open_preview_arrival(&request.into).await?;
+                switch
+                    .volume_verb("SeedVolume", VOLUME_SEED_ROUTE, &request)
+                    .await
+            })
+            .await
     }
 
     /// SeedCopy: a Volume.Seed an Operator sends under a person's Copy step, under the
@@ -216,56 +218,53 @@ impl LocalMachine {
         if let Some(r#gen) = request.seed.r#gen {
             switch.check_gen(&request.seed.into, r#gen).await?;
         }
-        // Detached with the switch guard before the step is read and taken, as
-        // [`SwitchGuard::finish_verb`] detaches a verb, so a caller that hangs up never frees
-        // the switch for a key change while the step it spends or the seed it starts still
-        // runs.
-        tokio::spawn(async move {
-            let record = switch.record();
-            if !record.has_cluster_identity() {
-                return Err(Error::NotParticipating);
-            }
-            let trusted = record.trusted_keys();
-            let read = Timestamp::now();
-            let now = switch.approvals.observed_now(move || read).await?;
-            let facts = CopyFacts {
-                trusted: &trusted,
-                cluster: switch.cluster_key(record.phase()),
-                machine: record.id(),
-                now,
-            };
-            let verified =
-                copy::verify(&request.step, &request.seed, &facts).map_err(Error::CopyRefused)?;
-            let birth = verified.origin().map_err(|error| {
-                Error::CopyRefused(AuthorityRefusal::Malformed {
-                    purpose: Purpose::Workflow,
-                    problem: error.to_string(),
-                })
-            })?;
-            // Opened once the step is admitted, so a refused one opens no preview.
-            switch.open_preview_arrival(&request.seed.into).await?;
-            switch.approvals.take_copy(&verified).await?;
-            let step = &verified.step;
-            let seed = SeedCopy {
-                seed: request.seed,
-                copy: CopyBinding {
-                    birth,
-                    source: step.origin,
-                    taken_at: step.taken_at,
-                    step: verified.digest,
-                    window: match verified.window {
-                        CopyWindow::Open => StartWindow::Open {
-                            closes: plugin_closes(&verified, (read, now)),
+        switch
+            .finish_detached(move |switch| async move {
+                let record = switch.record();
+                if !record.has_cluster_identity() {
+                    return Err(Error::NotParticipating);
+                }
+                let trusted = record.trusted_keys();
+                let read = Timestamp::now();
+                let now = switch.approvals.observed_now(move || read).await?;
+                let facts = CopyFacts {
+                    trusted: &trusted,
+                    cluster: switch.cluster_key(record.phase()),
+                    machine: record.id(),
+                    now,
+                };
+                let verified = copy::verify(&request.step, &request.seed, &facts)
+                    .map_err(Error::CopyRefused)?;
+                let birth = verified.origin().map_err(|error| {
+                    Error::CopyRefused(AuthorityRefusal::Malformed {
+                        purpose: Purpose::Workflow,
+                        problem: error.to_string(),
+                    })
+                })?;
+                // Opened once the step is admitted, so a refused one opens no preview.
+                switch.open_preview_arrival(&request.seed.into).await?;
+                switch.approvals.take_copy(&verified).await?;
+                let step = &verified.step;
+                let seed = SeedCopy {
+                    seed: request.seed,
+                    copy: CopyBinding {
+                        birth,
+                        source: step.origin,
+                        taken_at: step.taken_at,
+                        step: verified.digest,
+                        window: match verified.window {
+                            CopyWindow::Open => StartWindow::Open {
+                                closes: plugin_closes(&verified, (read, now)),
+                            },
+                            CopyWindow::Closed => StartWindow::Closed,
                         },
-                        CopyWindow::Closed => StartWindow::Closed,
                     },
-                },
-            };
-            switch
-                .volume_verb::<VolumeCopyView>("SeedCopy", VOLUME_SEED_COPY_ROUTE, &seed)
-                .await
-        })
-        .await?
+                };
+                switch
+                    .volume_verb::<VolumeCopyView>("SeedCopy", VOLUME_SEED_COPY_ROUTE, &seed)
+                    .await
+            })
+            .await
     }
 
     /// SetVolumeSize, under the switch lock.
@@ -336,20 +335,18 @@ impl LocalMachine {
             })?;
         let name = entry.name.clone();
         let request = request.clone();
-        // Detached with the switch guard from the preview's opening on, as
-        // [`SwitchGuard::finish_verb`] detaches a verb, so a caller that hangs up never
-        // frees the switch while the opening or the restore it started still runs.
-        tokio::spawn(async move {
-            switch.open_preview_arrival(&name).await?;
-            switch
-                .volume_verb(
-                    "RestoreTrash",
-                    crate::volume_copy::TRASH_RESTORE_ROUTE,
-                    &request,
-                )
-                .await
-        })
-        .await?
+        switch
+            .finish_detached(move |switch| async move {
+                switch.open_preview_arrival(&name).await?;
+                switch
+                    .volume_verb(
+                        "RestoreTrash",
+                        crate::volume_copy::TRASH_RESTORE_ROUTE,
+                        &request,
+                    )
+                    .await
+            })
+            .await
     }
 
     /// Destroy the Trash entries `request` names, refused before the plugin changes
@@ -424,7 +421,19 @@ impl SwitchGuard {
         T: serde::de::DeserializeOwned + Send + 'static,
         R: serde::Serialize + Send + Sync + 'static,
     {
-        tokio::spawn(async move { self.volume_verb(verb, route, &request).await }).await?
+        self.finish_detached(move |switch| async move {
+            switch.volume_verb(verb, route, &request).await
+        })
+        .await
+    }
+
+    async fn finish_detached<T, F, Fut>(self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Self) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        tokio::spawn(work(self)).await?
     }
 
     async fn set_copy_planned(

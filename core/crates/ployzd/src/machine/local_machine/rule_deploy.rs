@@ -489,9 +489,8 @@ impl LocalMachine {
     /// refused until it is approved again.
     ///
     /// # Errors
-    /// The inner error is the refusal, and [`AuthorityRefusal::Mismatch`] naming the record
-    /// when it cannot be read. The outer one is [`Error::ApprovalRecordUnavailable`] when
-    /// the record takes no operation.
+    /// Returns the refusal, and [`AuthorityRefusal::Mismatch`] naming the record when it
+    /// cannot be read.
     pub(super) async fn rule_floor(
         &self,
         cluster: ployz_core::SealingPublicKey,

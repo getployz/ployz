@@ -77,12 +77,11 @@ impl RecordOwner {
     pub(super) fn restart_approvals(&self) -> Arc<ConsumptionLog> {
         Arc::clone(&self.shared.approvals)
     }
-    /// Take ownership of an opened store on a dedicated thread, with the consumption log of
-    /// its data directory, which that thread closes before it lets the directory go.
+    /// Take ownership of an opened store on a dedicated thread.
     ///
     /// # Errors
     ///
-    /// Returns the OS error when the owner thread or the log's writer cannot be spawned.
+    /// Returns the OS error when the owner thread cannot be spawned.
     pub fn spawn(store: LocalMachineStore) -> std::io::Result<Self> {
         let approvals = ConsumptionLog::spawn(&store.data_dir)?;
         let log = Arc::clone(&approvals);
@@ -159,13 +158,6 @@ impl RecordOwner {
         confirmation.await.map_err(|_| RecordOwnerStopped)
     }
 
-    /// Finish this Machine's reset. The consumption log closes once the store proves the
-    /// reset still owns the data directory, before anything in it is removed, so no
-    /// operation writes or reopens the database there after.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RecordOwnerStopped`] when the owner thread has stopped.
     pub(crate) async fn complete_reset(
         &self,
     ) -> Result<Result<(), StoreError>, RecordOwnerStopped> {
@@ -503,8 +495,6 @@ mod tests {
         assert_eq!(other.record().phase(), LocalMachinePhase::Participating);
     }
 
-    /// Closing the owner closes the consumption log before the data directory goes: a handle
-    /// that outlives it takes no operation and opens no database there again.
     #[tokio::test]
     async fn close_closes_the_consumption_log_before_releasing_the_data_directory() {
         let (dir, owner) = owner();

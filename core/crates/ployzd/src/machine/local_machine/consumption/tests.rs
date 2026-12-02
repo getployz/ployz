@@ -202,8 +202,6 @@ async fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() 
     );
 }
 
-/// The writer inside a transaction, held there until the test releases it, as a commit
-/// stuck on the disk holds it.
 struct Held {
     release: std_mpsc::Sender<()>,
     answer: oneshot::Receiver<Result<(), Error>>,
@@ -213,7 +211,7 @@ fn hold(log: &ConsumptionLog) -> Held {
     let (entered, inside) = std_mpsc::channel();
     let (release, released) = std_mpsc::channel::<()>();
     let answer = log
-        .submit(move |log| {
+        .submit_detached(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
                 keep_floor(tx, Timestamp::from_millis(1).unwrap())?;
                 entered.send(()).unwrap();
@@ -237,15 +235,12 @@ fn taken_copies(dir: &Path) -> Vec<String> {
         .unwrap()
 }
 
-/// While one transaction holds the writer, the log takes exactly its bound of operations
-/// beside it and refuses the next before taking it: a refused step is not spent, even
-/// once every operation taken has run and the record is read again.
 #[tokio::test]
 async fn a_full_log_refuses_an_operation_and_spends_nothing_of_it() {
     let dir = tempfile::tempdir().unwrap();
     let log = ConsumptionLog::spawn(dir.path()).unwrap();
     let held = hold(&log);
-    let steps: Vec<_> = (0..WAITING)
+    let steps: Vec<_> = (0..MAX_WAITING_OPERATIONS)
         .map(|index| copy_step(u32::try_from(index).unwrap(), CopyWindow::Open, "a"))
         .collect();
     let waiting: Vec<_> = steps
@@ -274,12 +269,10 @@ async fn a_full_log_refuses_an_operation_and_spends_nothing_of_it() {
     }
     log.close();
     let taken = taken_copies(dir.path());
-    assert_eq!(taken.len(), WAITING);
+    assert_eq!(taken.len(), MAX_WAITING_OPERATIONS);
     assert!(!taken.iter().any(|place| place.ends_with("/9999")));
 }
 
-/// An operation the writer took runs whole even when its caller stops waiting for the
-/// answer; a caller that stops before it is taken writes nothing.
 #[tokio::test]
 async fn an_operation_taken_runs_once_its_caller_stops_waiting() {
     let dir = tempfile::tempdir().unwrap();
@@ -301,9 +294,6 @@ async fn an_operation_taken_runs_once_its_caller_stops_waiting() {
     );
 }
 
-/// Closing runs every operation already taken before it returns, then takes none: a
-/// handle that outlives the close neither writes nor opens the database again, even once
-/// its files are gone.
 #[tokio::test]
 async fn a_closed_log_runs_what_it_took_and_never_opens_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -328,15 +318,9 @@ async fn a_closed_log_runs_what_it_took_and_never_opens_again() {
         log.take_copy(&copy_step(1, CopyWindow::Open, "a")).await,
         Err(Error::ApprovalRecordUnavailable(LogUnavailable::Closed))
     ));
-    assert!(matches!(
-        log.observed_now_blocking(Timestamp::now),
-        Err(Error::ApprovalRecordUnavailable(LogUnavailable::Closed))
-    ));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-/// An operation that panics stops the writer: every later one is refused rather than run
-/// against a log nobody checked, and none taken behind it runs.
 #[tokio::test]
 async fn a_panicked_operation_refuses_every_later_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -352,10 +336,6 @@ async fn a_panicked_operation_refuses_every_later_one() {
     log.close();
 }
 
-/// While a transaction holds the writer, as a commit stuck on the disk does, and other
-/// callers wait their turn behind it, the runtime's workers stay free: other tasks run, and
-/// a caller waiting its turn still wakes for its own work, as a progress stream's ticker
-/// does. On a lock taken on the worker itself, both workers block and nothing runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_commit_stuck_on_the_disk_leaves_the_workers_free() {
     let dir = tempfile::tempdir().unwrap();
@@ -364,8 +344,6 @@ async fn a_commit_stuck_on_the_disk_leaves_the_workers_free() {
     let release = held.release.clone();
     let (ran, watchdog) = std_mpsc::channel::<()>();
     std::thread::spawn(move || {
-        // real-wait: frees the stuck commit if the runtime never runs again, so the test
-        // fails on its assertions instead of hanging.
         if watchdog
             .recv_timeout(std::time::Duration::from_secs(10))
             .is_err()
