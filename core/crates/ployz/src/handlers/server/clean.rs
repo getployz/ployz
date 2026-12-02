@@ -55,7 +55,7 @@ struct Cleaned {
     outcome: DeployOutcome<ployz_core::ExecutionError>,
 }
 
-pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn clean(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let named = matches
         .get_one::<String>("namespace")
@@ -67,7 +67,7 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
     if let Some(namespace) = &named {
         let runtime = runtime()?;
         if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
-            return through_cloud(&runtime, root, &credential, namespace);
+            return through_cloud(&runtime, root, &credential, namespace, out);
         }
     }
     let store = store::store(root)?;
@@ -119,13 +119,13 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
             ]);
         }
         gaps.warn();
-        crate::ui::finish(&report, || {
+        let done = out.reply(&report, || {
             crate::ui::rows(&table);
             if let Some(next) = next.clone() {
                 crate::ui::hint(&Hint::Next(next));
             }
         })?;
-        return gaps.outcome();
+        return gaps.outcome().map(|()| done);
     };
     if let Some(owner) = owner(&owned, &namespace) {
         return Err(Error::detailed(
@@ -158,7 +158,7 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
                 "No Server runs Namespace {namespace}"
             )));
         }
-        return crate::ui::finish_fanout("namespace", &None::<()>, &gaps, || {
+        return out.fanout("namespace", &None::<()>, &gaps, || {
             crate::ui::stream(format_args!(
                 "Namespace {namespace} isn't on the Servers that answered, but some didn't; \
                  run the same command again."
@@ -200,7 +200,7 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
         volumes,
         outcome,
     };
-    crate::ui::finish(&report, || match removed {
+    let done = out.reply(&report, || match removed {
         true => crate::ui::stream(format_args!(
             "Removed Namespace {} and the data of Volumes {}.",
             report.namespace,
@@ -212,7 +212,7 @@ pub(crate) fn clean(root: &ArgMatches) -> Result<(), Error> {
         )),
     })?;
     match removed {
-        true => Ok(()),
+        true => Ok(done),
         false => Err(Error::partial()),
     }
 }
@@ -223,7 +223,8 @@ fn through_cloud(
     root: &ArgMatches,
     credential: &Credential,
     namespace: &Namespace,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let body = json!({});
     let key = uuid::Uuid::new_v4().to_string();
     let id = crate::yes::answered(leaf_matches(root), &retry(root, namespace), |approval| {
@@ -249,7 +250,7 @@ fn through_cloud(
     ))?;
     let volumes = settled.finished()?.volumes;
     let report = json!({ "namespace": namespace, "volumes": volumes });
-    crate::ui::finish(&report, || match volumes.len() {
+    out.reply(&report, || match volumes.len() {
         0 => crate::ui::stream(format_args!("Removed Namespace {namespace}.")),
         1 => crate::ui::stream(format_args!(
             "Removed Namespace {namespace} and the data of its Volume."

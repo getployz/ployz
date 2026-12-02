@@ -244,11 +244,11 @@ pub(crate) const CLOUD_RESET: Verb = Verb::cloud_as(
     cloud::reset_command,
     Run::Result(cloud::reset),
 );
-pub(crate) const CLUSTER_NAME: Verb = Verb::cloud(
+pub(crate) const CLUSTER_NAME: Verb = Verb::cloud_as(
     "cluster name",
     Depends,
     cluster::name_command,
-    cluster::name,
+    Run::Result(cluster::name),
 )
 .docs("services/private-networking.md");
 pub(crate) const COMPLETION: Verb =
@@ -623,14 +623,18 @@ pub(crate) const HISTORY: Verb = Verb::cloud_as(
     Run::Result(review::history),
 )
 .docs("cli/overview.md");
-pub(crate) const INGRESS: Verb =
-    Verb::cloud("ingress", Never, ingress::show_command, ingress::show)
-        .docs("services/cloudflare-tunnel.md");
-pub(crate) const INGRESS_USE: Verb = Verb::cloud(
+pub(crate) const INGRESS: Verb = Verb::cloud_as(
+    "ingress",
+    Never,
+    ingress::show_command,
+    Run::Result(ingress::show),
+)
+.docs("services/cloudflare-tunnel.md");
+pub(crate) const INGRESS_USE: Verb = Verb::cloud_as(
     "ingress use",
     Never,
     ingress::use_command,
-    ingress::use_doors_on,
+    Run::Result(ingress::use_doors_on),
 )
 .stdin(&[("--token-stdin", Stdin::Only)])
 .docs("services/cloudflare-tunnel.md");
@@ -676,26 +680,26 @@ pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud_as(
     Run::Result(permissions::check),
 )
 .docs("account/permissions.md");
-pub(crate) const PRIVATE_ACCESS: Verb = Verb::cloud(
+pub(crate) const PRIVATE_ACCESS: Verb = Verb::cloud_as(
     "private-access",
     Never,
     private_access::show_command,
-    private_access::show,
+    Run::Result(private_access::show),
 )
 .docs("services/private-networking.md");
-pub(crate) const PRIVATE_ACCESS_ON: Verb = Verb::cloud(
+pub(crate) const PRIVATE_ACCESS_ON: Verb = Verb::cloud_as(
     "private-access on",
     Never,
     private_access::on_command,
-    private_access::on,
+    Run::Result(private_access::on),
 )
 .stdin(&[("--auth-key-stdin", Stdin::Only)])
 .docs("services/private-networking.md");
-pub(crate) const PRIVATE_ACCESS_OFF: Verb = Verb::cloud(
+pub(crate) const PRIVATE_ACCESS_OFF: Verb = Verb::cloud_as(
     "private-access off",
     Never,
     private_access::off_command,
-    private_access::off,
+    Run::Result(private_access::off),
 )
 .docs("services/private-networking.md");
 pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud_as(
@@ -817,28 +821,33 @@ pub(crate) const PS: Verb = Verb::cloud_as(
     Run::Result(service::processes),
 )
 .docs("troubleshooting/deployments.md");
-pub(crate) const RECOVER: Verb = Verb::local(
+pub(crate) const RECOVER: Verb = Verb::local_as(
     "recover",
     Never,
     recovery::recover_command,
-    recovery::recover,
+    Run::Result(recovery::recover),
 )
 .stdin(&[("--code-stdin", Stdin::Only)])
 .docs("servers/recovery-code.md");
-pub(crate) const RECOVERY_ROTATE: Verb = Verb::cloud(
+pub(crate) const RECOVERY_ROTATE: Verb = Verb::cloud_as(
     "recovery rotate",
     Always,
     recovery::rotate_command,
-    recovery::rotate,
+    Run::Result(recovery::rotate),
 )
 .docs("servers/recovery-code.md");
-pub(crate) const REGION_LS: Verb = Verb::cloud("region ls", Never, region::ls_command, region::ls)
-    .docs("servers/manage-servers.md");
-pub(crate) const REGION_RENAME: Verb = Verb::cloud(
+pub(crate) const REGION_LS: Verb = Verb::cloud_as(
+    "region ls",
+    Never,
+    region::ls_command,
+    Run::Result(region::ls),
+)
+.docs("servers/manage-servers.md");
+pub(crate) const REGION_RENAME: Verb = Verb::cloud_as(
     "region rename",
     Never,
     region::rename_command,
-    region::rename,
+    Run::Result(region::rename),
 )
 .needs(Permission::ServersOperate)
 .docs("servers/manage-servers.md");
@@ -853,32 +862,32 @@ pub(crate) const SERVER_ADD: Verb = Verb::cloud_as(
 .stdin(&[("--token-stdin", Stdin::Only)])
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("servers/add-a-server.md");
-pub(crate) const SERVER_BUILD_CACHE_CLEAR: Verb = Verb::local(
+pub(crate) const SERVER_BUILD_CACHE_CLEAR: Verb = Verb::local_as(
     "server build-cache-clear",
     Never,
     server::clear_build_cache_command,
-    server::clear_build_cache,
+    Run::Result(server::clear_build_cache),
 )
 .docs("builds/build-resources-and-cache.md");
-pub(crate) const SERVER_CLEAN: Verb = Verb::cloud(
+pub(crate) const SERVER_CLEAN: Verb = Verb::cloud_as(
     "server clean",
     Depends,
     server::clean::command,
-    server::clean::clean,
+    Run::Result(server::clean::clean),
 )
 .docs("servers/manage-servers.md");
-pub(crate) const SERVER_DRAIN: Verb = Verb::cloud(
+pub(crate) const SERVER_DRAIN: Verb = Verb::cloud_as(
     "server drain",
     Depends,
     server::drain_command,
-    server::drain::drain,
+    Run::Result(server::drain::drain),
 )
 .docs("servers/manage-servers.md");
-pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
+pub(crate) const SERVER_FORGET: Verb = Verb::cloud_as(
     "server forget",
     Always,
     server::forget::command,
-    server::forget::forget,
+    Run::Result(server::forget::forget),
 )
 .docs("servers/manage-servers.md");
 pub(crate) const SERVER_LOGS: Verb = Verb::cloud_as(
@@ -895,34 +904,46 @@ pub(crate) const SERVER_LS: Verb = Verb::cloud_as(
     Run::Result(server::list),
 )
 .docs("servers/manage-servers.md");
-pub(crate) const SERVER_RM: Verb =
-    Verb::cloud("server rm", Always, server::remove_command, server::remove)
-        .docs("servers/manage-servers.md");
-pub(crate) const SERVER_SET: Verb =
-    Verb::cloud("server set", Depends, server::set_command, server::set)
-        .docs("servers/manage-servers.md");
-pub(crate) const SERVER_SHOW: Verb =
-    Verb::cloud("server show", Never, server::show_command, server::show)
-        .docs("servers/manage-servers.md");
-pub(crate) const SERVER_UPGRADE: Verb = Verb::cloud(
+pub(crate) const SERVER_RM: Verb = Verb::cloud_as(
+    "server rm",
+    Always,
+    server::remove_command,
+    Run::Result(server::remove),
+)
+.docs("servers/manage-servers.md");
+pub(crate) const SERVER_SET: Verb = Verb::cloud_as(
+    "server set",
+    Depends,
+    server::set_command,
+    Run::Result(server::set),
+)
+.docs("servers/manage-servers.md");
+pub(crate) const SERVER_SHOW: Verb = Verb::cloud_as(
+    "server show",
+    Never,
+    server::show_command,
+    Run::Result(server::show),
+)
+.docs("servers/manage-servers.md");
+pub(crate) const SERVER_UPGRADE: Verb = Verb::cloud_as(
     "server upgrade",
     Depends,
     server::upgrade_command,
-    server::upgrade,
+    Run::Result(server::upgrade),
 )
 .docs("servers/manage-servers.md");
-pub(crate) const SERVER_VOLUMES: Verb = Verb::cloud(
+pub(crate) const SERVER_VOLUMES: Verb = Verb::cloud_as(
     "server volumes",
     Depends,
     server::volumes::command,
-    server::volumes::volumes,
+    Run::Result(server::volumes::volumes),
 )
 .docs("troubleshooting/servers.md");
-pub(crate) const SERVER_UPGRADE_POLICY_SET: Verb = Verb::cloud(
+pub(crate) const SERVER_UPGRADE_POLICY_SET: Verb = Verb::cloud_as(
     "server upgrade-policy set",
     Never,
     server::upgrade_policy::set_command,
-    server::upgrade_policy::set,
+    Run::Result(server::upgrade_policy::set),
 )
 .docs("servers/manage-servers.md");
 pub(crate) const SERVICE_ADD: Verb = Verb::cloud_as(

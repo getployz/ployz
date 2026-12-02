@@ -29,7 +29,10 @@ pub(in crate::handlers) fn set_command(command: Command) -> Command {
         )
 }
 
-pub(in crate::handlers) fn set(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn set(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let channel = matches.get_one::<ReleaseChannel>("channel").copied();
     let automatic = matches.get_one::<bool>("automatic").copied();
@@ -68,5 +71,5 @@ pub(in crate::handlers) fn set(root: &ArgMatches) -> Result<(), Error> {
         (None, Some(true)) => "Servers upgrade automatically.".to_owned(),
         (None, _) => "Servers upgrade only when you start one.".to_owned(),
     };
-    crate::ui::done(&shown, message.unwrap_or(sentence))
+    out.done(&shown, message.unwrap_or(sentence))
 }

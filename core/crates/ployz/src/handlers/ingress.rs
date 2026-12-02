@@ -63,7 +63,7 @@ pub(crate) fn use_command(command: Command) -> Command {
     )
 }
 
-pub(crate) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     with_client(root, |client| {
         Box::pin(async move {
             let observed = crate::ingress::observe_doors(client).await?;
@@ -82,7 +82,7 @@ pub(crate) fn show(root: &ArgMatches) -> Result<(), Error> {
                 .collect::<Vec<_>>();
             let gaps = gaps(&observed);
             let table = table(&rows);
-            ui::finish_fanout("machines", &rows, &gaps, || {
+            out.fanout("machines", &rows, &gaps, || {
                 if rows.is_empty() && gaps.is_complete() {
                     ui::note("No Server takes web traffic.");
                     ui::hint(&Hint::Next(
@@ -96,7 +96,7 @@ pub(crate) fn show(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(crate) fn use_doors_on(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn use_doors_on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let doors = leaf
         .get_one::<fn() -> IngressDoors>("door")
@@ -122,7 +122,7 @@ pub(crate) fn use_doors_on(root: &ArgMatches) -> Result<(), Error> {
             let changed = use_doors(client, observed, doors, &CancellationToken::new()).await?;
             let gaps = gaps_of(&changed.machines, changed.failures);
             let table = table(&changed.machines);
-            ui::finish_fanout("machines", &changed.machines, &gaps, || {
+            out.fanout("machines", &changed.machines, &gaps, || {
                 if changed.machines.is_empty() && gaps.is_complete() {
                     ui::note("No Server takes web traffic.");
                     ui::hint(&Hint::Next(

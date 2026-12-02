@@ -67,12 +67,15 @@ impl Removal {
     }
 }
 
-pub(in crate::handlers) fn remove(root: &ArgMatches) -> Result<(), Error> {
-    leave(root, Removal::Remove)
+pub(in crate::handlers) fn remove(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    leave(root, Removal::Remove, out)
 }
 
-pub(super) fn forget(root: &ArgMatches) -> Result<(), Error> {
-    leave(root, Removal::Forget)
+pub(super) fn forget(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    leave(root, Removal::Forget, out)
 }
 
 /// Refuse, before anything is asked or sent, a removal the entry would refuse: the
@@ -159,7 +162,11 @@ enum Started {
     CloudHasNone(RpcError),
 }
 
-fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
+fn leave(
+    root: &ArgMatches,
+    removal: Removal,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let options = ConnectionOptions::from_matches(root)?;
     let matches = leaf_matches(root);
     let selector = target(matches, "server")?.to_owned();
@@ -182,7 +189,7 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
     let mut client = match reached {
         Reached::Client(client) => client,
         Reached::Unanswered(credential) => {
-            return super::forget::forget_unanswered(&runtime, root, &credential, &selector);
+            return super::forget::forget_unanswered(&runtime, root, &credential, &selector, out);
         }
     };
     // Before anything is listed or confirmed: a removal that can't happen asks nothing.
@@ -222,7 +229,7 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
         })
     })?;
     if let Reply::Gone(_) = &chosen.reply {
-        return already_forgotten(&chosen.selected);
+        return already_forgotten(&chosen.selected, out);
     }
     let surveyed = runtime.block_on(survey(removal, matches, &mut client, &chosen))?;
     warn_before(matches, &chosen, &surveyed);
@@ -232,7 +239,7 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
     let run = match started {
         Started::Run(run) => run,
         Started::CloudHasNone(refused) => {
-            return runtime.block_on(cloud_forgot(&mut client, &chosen.selected, refused));
+            return runtime.block_on(cloud_forgot(&mut client, &chosen.selected, refused, out));
         }
     };
     let release = runtime.block_on(depart(
@@ -243,7 +250,9 @@ fn leave(root: &ArgMatches, removal: Removal) -> Result<(), Error> {
         &confirmed,
         &run,
     ))?;
-    report(removal, &options, &chosen, &surveyed, &confirmed, release)
+    report(
+        removal, &options, &chosen, &surveyed, &confirmed, release, out,
+    )
 }
 
 async fn survey(
@@ -488,7 +497,8 @@ fn report(
     surveyed: &Surveyed,
     confirmed: &Confirmed,
     release: Option<Release>,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let selected = &chosen.selected;
     let Surveyed {
         observed, short, ..
@@ -523,7 +533,7 @@ fn report(
     }
 
     // The removal is committed: print it before local cleanup can fail.
-    crate::ui::emit(&json!({
+    let done = out.json_only(&json!({
         "server": crate::enrollment::output::server_json(selected),
         "data_loss": observed.data_loss,
         "under_replicated": short.under_replicated,
@@ -548,7 +558,7 @@ fn report(
             })
             .map_err(|error| error.context("Server removed; local context cleanup failed."))?;
     }
-    Ok(())
+    Ok(done)
 }
 
 /// Cloud manages this Server, so Cloud removes it through its durable removal and drops
