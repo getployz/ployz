@@ -1531,11 +1531,17 @@ impl Session {
             })?;
             let image = &details.container.resolved_spec.container.image;
             let naming = client.image_naming(&dest.id);
-            crate::image::copy_running_image(&client, &source, &dest, image, &image_id, naming)
-                .await
-                .map_err(|error| {
-                    RpcError::new(crate::coded::Coded::code(&error), error.to_string())
-                })
+            crate::image::copy_running_image(
+                &client,
+                &source,
+                &dest,
+                image,
+                &image_id,
+                naming,
+                &self.inner.cancel,
+            )
+            .await
+            .map_err(|error| RpcError::new(crate::coded::Coded::code(&error), error.to_string()))
         })
         .await
     }

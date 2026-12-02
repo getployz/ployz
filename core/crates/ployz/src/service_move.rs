@@ -527,42 +527,30 @@ impl Client {
     ) -> Result<Vec<MoveSource>, MoveRefusal> {
         let machines = self.machines().await?;
         let snapshot = self.deploy_snapshot(machines).await?;
-        let missing = snapshot
-            .container_failures
-            .iter()
-            .map(|failure| failure.machine_id)
-            .chain(snapshot.container_omissions.iter().copied())
-            .collect::<std::collections::BTreeSet<_>>();
+        let missing = unread(&snapshot);
         let mut seen = snapshot.clone();
         seen.container_failures.clear();
         seen.container_omissions.clear();
         let approved = Approved::new(self.clone(), approvals);
         let mut sources = Vec::new();
-        for source in &seen.machines {
-            if missing.contains(&source.machine.id) {
-                continue;
-            }
+        for source in move_sources(&seen, &missing, service)? {
+            let source = seen.machine(source).expect("a source is in the snapshot");
             let from = MachineTarget::from(&source.machine.id);
             let source_lacks = !self
                 .readers_lacking(&seen, &[source.machine.id])
                 .await
                 .is_empty();
             let mut destinations = Vec::new();
-            let mut moves_something = false;
             for target in &seen.machines {
                 let refused = if missing.contains(&target.machine.id) {
-                    Some(if target.membership == MembershipObservation::Down {
-                        DestinationRefused::Down
-                    } else {
-                        DestinationRefused::Unreached
-                    })
+                    Some(unread_refused(target))
                 } else {
                     let to = MachineTarget::from(&target.machine.id);
                     let fits = match plan(&seen, service, &to, Some(&from)) {
                         Ok(planned) => self.fits_carried(&seen, &planned, &approved).await,
                         Err(refusal) => Err(refusal),
                     };
-                    let refused = match destination_refused(fits)? {
+                    match destination_refused(fits)? {
                         None if !self
                             .readers_lacking(&seen, &[target.machine.id])
                             .await
@@ -570,15 +558,6 @@ impl Client {
                         {
                             Some(DestinationRefused::NeedsUpgrade)
                         }
-                        refused => refused,
-                    };
-                    if !matches!(
-                        refused,
-                        Some(DestinationRefused::Here | DestinationRefused::Unfinished)
-                    ) {
-                        moves_something = true;
-                    }
-                    match refused {
                         None if source_lacks => Some(DestinationRefused::SourceNeedsUpgrade),
                         None if !missing.is_empty() => Some(DestinationRefused::Unanswered),
                         refused => refused,
@@ -589,22 +568,10 @@ impl Client {
                     refused,
                 });
             }
-            if moves_something {
-                sources.push(MoveSource {
-                    server: MachineRef::from(&source.machine),
-                    destinations,
-                });
-            }
-        }
-        if sources.is_empty()
-            && let Some(first) = seen.machines.first()
-        {
-            plan(
-                &seen,
-                service,
-                &MachineTarget::from(&first.machine.id),
-                None,
-            )?;
+            sources.push(MoveSource {
+                server: MachineRef::from(&source.machine),
+                destinations,
+            });
         }
         Ok(sources)
     }
@@ -732,6 +699,57 @@ impl Client {
         crate::deploy::pipeline::lacking(self, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
             .await
     }
+}
+
+/// The Servers whose Containers went unread.
+fn unread(snapshot: &DeploySnapshot) -> std::collections::BTreeSet<ployz_core::MachineId> {
+    snapshot
+        .container_failures
+        .iter()
+        .map(|failure| failure.machine_id)
+        .chain(snapshot.container_omissions.iter().copied())
+        .collect()
+}
+
+fn unread_refused(observed: &ployz_core::MachineObservation) -> DestinationRefused {
+    if observed.membership == MembershipObservation::Down {
+        DestinationRefused::Down
+    } else {
+        DestinationRefused::Unreached
+    }
+}
+
+/// The read Servers holding a copy of `service` a move would take: one In, or an old copy
+/// a move already replaced, which a move finishes. Whether any destination answers
+/// doesn't matter.
+fn move_sources(
+    snapshot: &DeploySnapshot,
+    unread: &std::collections::BTreeSet<ployz_core::MachineId>,
+    service: &ServiceSelector,
+) -> Result<Vec<ployz_core::MachineId>, MoveRefusal> {
+    let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
+    let identity = select_service(&services, service)?.identity.clone();
+    let holds = |id: &ployz_core::MachineId| {
+        placement::in_rotation(snapshot, &identity)
+            .any(|copy| copy.machine_id == *id && *copy.rotation() == CopyRotation::In)
+            || snapshot.containers.iter().any(|old| {
+                old.machine_id == *id
+                    && old.kind == ContainerKind::ServiceContainer
+                    && old.identity() == identity
+                    && match old.rotation() {
+                        CopyRotation::In => is_active_runtime(&old.runtime),
+                        CopyRotation::Out => true,
+                        CopyRotation::Pending | CopyRotation::Held(_) => false,
+                    }
+                    && placement::promoted(snapshot, &identity, old).is_some()
+            })
+    };
+    Ok(snapshot
+        .machines
+        .iter()
+        .map(|observed| observed.machine.id)
+        .filter(|id| !unread.contains(id) && holds(id))
+        .collect())
 }
 
 /// Why a destination is refused, when the refusal is that Server's own; a refusal that
