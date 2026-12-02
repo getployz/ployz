@@ -88,9 +88,22 @@ A crash or OOM kill also emails the organization, as
 
 ## See a server's metrics
 
-Open a server from **Servers** to see its CPU, memory, network per interface, and how its disk
-space splits between volumes, mirrors, logs and metrics, and everything else. Managed volumes
-report their usage every minute.
+Open a server from **Servers** to see its CPU, memory, network per interface, and what fills its
+disk. The parts update every minute.
+
+| Part | What it counts |
+| --- | --- |
+| Volumes | Managed volumes |
+| Mirrors | Mirrors of volumes from other servers |
+| Images | Docker images, each layer once |
+| Build cache | What Ployz keeps to speed up builds |
+| Logs and metrics | What the server keeps in `/var/lib/ployz/observe` until Cloud has it, such as crashes |
+| System logs | Everything under `/var/log`, the systemd journal included |
+| Other | The rest: the OS, containers' own files, plain Docker volumes |
+
+Only what sits on the server's main disk counts, so images on a separate disk don't show. When a
+part can't be read, its bytes show as **Used** rather than in **Other**. A server on an older
+Ployz counts images, build cache and system logs as **Other**.
 
 ```sh
 ployz metrics --server web-1

@@ -36,7 +36,10 @@ describe("the verify-dashboard fixture, read as ClickHouse rows", () => {
     expect(normal.availability).toEqual({ type: "normal" });
     expect(normal.interfaces.map((entry) => entry.name)).toEqual(["eth0"]);
     expect(normal.gaps).toHaveLength(1);
-    expect(normal.disk[0]).toMatchObject({ volumes: expect.any(Number), mirrors: expect.any(Number), logsAndMetrics: expect.any(Number), other: expect.any(Number) });
+    expect(normal.disk[0]).toMatchObject({
+      volumes: expect.any(Number), mirrors: expect.any(Number), images: expect.any(Number), buildCache: expect.any(Number),
+      logsAndMetrics: expect.any(Number), systemLogs: expect.any(Number), other: expect.any(Number),
+    });
     expect(server(FOURS).availability).toEqual({ type: "no_readings" });
     expect(verifyServerData("f".repeat(32), range).reporting).toBe(false);
   });

@@ -41,7 +41,7 @@ const LAYER_WRITES: [&str; 3] = [
     "failed commit on ref",
 ];
 /// Where containerd keeps the image store Ployz has Docker use.
-const CONTAINERD_ROOT: &str = "/var/lib/containerd";
+pub(crate) const CONTAINERD_ROOT: &str = "/var/lib/containerd";
 /// How long a failed pull waits on `docker info` before reporting the failure as is.
 const DISK_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
 
