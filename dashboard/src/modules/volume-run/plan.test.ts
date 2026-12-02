@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MachineId, VolumeCopy } from "@ployz/sdk";
-import { confirmedCopy, expectOf, observedEpoch, type PlanInput, planForwardRelease, planFromCopies, restoreSource, type Role, roleOf, withdrawnMessage } from "#/modules/volume-run/plan";
+import { confirmedCopy, destroyedBy, expectOf, observedEpoch, type PlanInput, planForwardRelease, planFromCopies, restoreSource, type Role, roleOf, withdrawnMessage } from "#/modules/volume-run/plan";
 import type { AnsweredMember, ConfirmedCopy, Discard, Member } from "#/modules/volume-run/volume-run";
 import type { DeploymentsSeen } from "#/modules/volume-run/resize";
 import { COPIES, type Copy, member } from "#/modules/volume-run/volume-run.test-fixture";
@@ -95,6 +95,19 @@ describe("a Server whose Ployz deletes any slot a Forget names", () => {
     if (!each.answered || each.view.copy?.kind !== "slot") throw new Error("a slot");
     const first: Member = { ...each, view: { copy: { ...each.view.copy, newest: null } } };
     expect(planFromCopies(sync(true), [member("a", "writer"), first])).toEqual(deletes);
+  });
+
+  it("takes no mirror rm of a mirror whose first pull hasn't landed yet, which it would delete once the pull lands", () => {
+    const each = older("b", "pulling");
+    if (!each.answered || each.view.copy?.kind !== "slot") throw new Error("a slot");
+    const first: Member = { ...each, view: { copy: { ...each.view.copy, newest: null } } };
+    expect(planFromCopies(remove("b"), [member("a", "writer"), first])).toEqual(deletes);
+    expect(planFromCopies(remove(null), [member("a", "writer"), member("c", "mirror"), first])).toEqual(deletes);
+  });
+
+  it("counts every Forget but a Writer's as a delete, since a slot expected empty may have taken its first pull since", () => {
+    expect(destroyedBy({ kind: "none" }, { kind: "forget" })).toBe("forget");
+    expect(destroyedBy({ kind: "writer", epoch: 1 }, { kind: "forget" })).toBeNull();
   });
 
   it("leaves a Server a Ployz Cloud from before keep-written looked at to the check at each step's send", () => {

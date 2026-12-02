@@ -171,7 +171,6 @@ export function planFromCopies(input: PlanInput, observed: readonly Member[]): P
   return older === undefined ? planned : refuse("server_lacks", upgradeFirst(input.volumeName, older.on.machine.name, older.by));
 }
 
-/** How a step deletes a copy or may replace it: a Forget of a slot holding one, or a pull onto it. */
 export type Destroy = "forget" | "pull";
 
 /** What a run would destroy on a Server. */
@@ -184,7 +183,7 @@ type Destroys = { readonly on: AnsweredMember; readonly by: Destroy };
 function destroys(phase: Extract<Planned, { ok: true }>["phase"]): Destroys[] {
   switch (phase.kind) {
     case "delete_mirror":
-      return phase.destroy.filter(holdsCopy).map((on) => ({ on, by: "forget" }));
+      return phase.destroy.filter((on) => on.view.copy?.kind === "slot").map((on) => ({ on, by: "forget" }));
     // A full sync forgets the Mirror whatever it holds, a first pull still running included.
     case "sync":
       return phase.full ? [{ on: phase.mirror, by: "forget" }] : [];
@@ -202,9 +201,6 @@ function destroys(phase: Extract<Planned, { ok: true }>["phase"]): Destroys[] {
   }
 }
 
-/** A slot holding a snapshot, whose Forget deletes it. */
-export const holdsCopy = (member: AnsweredMember) => member.view.copy?.kind === "slot" && member.view.copy.newest !== null;
-
 /**
  * Whether a pull from `writer` onto `onto` may replace the slot's copy with a full send. Only an incremental never
  * does: the slot's newest is the Writer's own, no interrupted receive waits on it, and the run snapshots the Writer
@@ -216,13 +212,8 @@ export function mayReplace(onto: AnsweredMember, writer: AnsweredMember) {
   return copy.resume_token !== null || copy.newest.guid !== newestGuid(writer.view.copy);
 }
 
-/**
- * What one SetVolumeCopy deletes or may replace on its Server, read from the request alone: a Forget that says discard
- * or names a slot holding a snapshot, or a pull onto such a slot unless the slot's newest is `adds`, the Writer's
- * snapshot the pull adds to. A Forget of a Writer drops only its run snapshots.
- */
 export function destroyedBy(expect: ExpectedCopy, want: WantedCopy, adds?: SnapshotGuid): Destroy | null {
-  if (want.kind === "forget") return want.discard === true || expect.kind === "mirror" ? "forget" : null;
+  if (want.kind === "forget") return expect.kind === "writer" && want.discard !== true ? null : "forget";
   if (want.kind !== "mirror" || want.from === null || expect.kind !== "mirror") return null;
   return expect.newest === adds ? null : "pull";
 }
