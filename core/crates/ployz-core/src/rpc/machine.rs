@@ -276,11 +276,56 @@ impl ListedJoinRecords {
     }
 }
 
+/// The part of a Machine listing one reader needs. Every projection leaves out the join
+/// approvals, and parts of the enrollment snapshot it doesn't name are empty. A daemon
+/// that predates a projection, or doesn't know the one asked for, answers with the full
+/// listing, which carries every projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListedProjection {
+    /// The Machines and the declared Doors.
+    Doors,
+    /// The enrollment snapshot's network and Machines, with no Machines beside it.
+    Allocation,
+    /// The enrollment snapshot's network and store versions only.
+    Versions,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListMachinesRequest {
-    /// Whether the answer carries the join records; see [`ListedJoinRecords`].
+    /// Whether the answer carries the join records; see [`ListedJoinRecords`]. A
+    /// `projection` overrides it.
     #[serde(default, skip_serializing_if = "ListedJoinRecords::is_included")]
     pub enrollment: ListedJoinRecords,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_projection"
+    )]
+    pub projection: Option<ListedProjection>,
+}
+
+impl ListMachinesRequest {
+    pub const OMITTED: Self = Self {
+        enrollment: ListedJoinRecords::Omitted,
+        projection: None,
+    };
+
+    #[must_use]
+    pub const fn projected(projection: ListedProjection) -> Self {
+        Self {
+            enrollment: ListedJoinRecords::Included,
+            projection: Some(projection),
+        }
+    }
+}
+
+fn known_projection<'de, D>(decoder: D) -> Result<Option<ListedProjection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as Deserialize>::deserialize(decoder)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// An operator's endpoint for reaching `peer` from the Machine that takes the request.

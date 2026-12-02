@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use ployz_core::{
     Claim, ContainerId, ContainerObservation, ContainerRuntimeObservation, DescribeContractRequest,
     DoorChange, DoorOutcome, EnvironmentValues, HeldDoor, IngressDoor, IngressDoors,
-    IngressDoorsFailure, IngressDoorsSet, IngressStage, Machine, MachineFailure, MachineId,
-    MachineName, MachineObservation, MachineTarget, PartialResult, PlatformPurpose,
+    IngressDoorsFailure, IngressDoorsSet, IngressStage, ListedProjection, Machine, MachineFailure,
+    MachineId, MachineName, MachineObservation, MachineTarget, PartialResult, PlatformPurpose,
     QualifiedService, RpcError, RpcErrorCode, SET_CLUSTER_DOORS_CAPABILITY,
     SET_INGRESS_DOORS_CAPABILITY, SET_INGRESS_TUNNEL_CAPABILITY, SealingPublicKey, ServiceId,
     ServiceObservation, SetClusterDoorsRequest, cluster_sealing_key, op, seal_platform,
@@ -267,7 +267,7 @@ pub(crate) async fn checked_doors(
 }
 
 pub(crate) async fn observe_doors(client: &mut Client) -> Result<Doors, Failure> {
-    let list = client.machine_list().await?;
+    let list = client.machine_list(ListedProjection::Doors).await?;
     let declared = list
         .enrollment
         .as_ref()

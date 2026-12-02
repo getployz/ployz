@@ -17,7 +17,8 @@ pub(crate) use plan::EnrollPlan;
 use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, ConnectError};
 use ployz_core::{
-    EnrollmentAssignment, EnrollmentSnapshot, MachineId, RegisterRequest, Registered, RpcError, op,
+    EnrollmentAssignment, EnrollmentSnapshot, ListMachinesRequest, ListedProjection, MachineId,
+    RegisterRequest, Registered, RpcError, op,
 };
 
 /// Observe the Entry Machine's enrollment facts before taking an operator lock.
@@ -25,8 +26,15 @@ use ployz_core::{
 /// # Errors
 /// Returns transport errors or missing enrollment facts.
 pub async fn observe_enrollment(entry: &mut Client) -> Result<EnrollmentSnapshot, RpcError> {
+    snapshot_of(entry, ListMachinesRequest::default()).await
+}
+
+async fn snapshot_of(
+    entry: &mut Client,
+    request: ListMachinesRequest,
+) -> Result<EnrollmentSnapshot, RpcError> {
     entry
-        .machine_list_uncapped()
+        .machine_list_uncapped(request)
         .await?
         .enrollment
         .ok_or_else(|| RpcError::unavailable("Entry Machine returned no enrollment snapshot"))
@@ -148,7 +156,11 @@ pub async fn publish_enrollment(
     entry: &mut Client,
     assignment: &EnrollmentAssignment,
 ) -> Result<Registered, RpcError> {
-    let snapshot = observe_enrollment(entry).await?;
+    let snapshot = snapshot_of(
+        entry,
+        ListMachinesRequest::projected(ListedProjection::Allocation),
+    )
+    .await?;
     let request = checked_registration(assignment, &snapshot)?;
     let entry_machine = entry.entry_machine();
     entry

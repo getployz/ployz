@@ -99,6 +99,41 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// A copy without the join approval, made without copying the approval.
+    #[must_use]
+    pub fn without_join_approval(&self) -> Self {
+        let Self {
+            join_approval: _,
+            labels,
+            accepts_builds,
+            accepts_services,
+            accepts_ingress,
+            id,
+            name,
+            subnet,
+            public_key,
+            public_ip,
+            advertised_endpoints,
+            runtime,
+            build_concurrency,
+        } = self;
+        Self {
+            join_approval: None,
+            labels: labels.clone(),
+            accepts_builds: *accepts_builds,
+            accepts_services: *accepts_services,
+            accepts_ingress: *accepts_ingress,
+            id: *id,
+            name: name.clone(),
+            subnet: *subnet,
+            public_key: *public_key,
+            public_ip: *public_ip,
+            advertised_endpoints: advertised_endpoints.clone(),
+            runtime: runtime.clone(),
+            build_concurrency: *build_concurrency,
+        }
+    }
+
     /// The set build concurrency, or the automatic value from this record.
     #[must_use]
     pub fn effective_build_concurrency(&self) -> BuildConcurrency {

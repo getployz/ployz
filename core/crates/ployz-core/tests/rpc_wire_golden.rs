@@ -436,3 +436,19 @@ fn codec_errors_keep_their_sentences() {
         assert_eq!(error.to_string(), text);
     }
 }
+
+/// A daemon that doesn't know a projection a newer reader asks for answers the full listing
+/// instead of refusing the read.
+#[test]
+fn an_unknown_listing_projection_asks_for_the_full_listing() {
+    let request: ListMachinesRequest =
+        serde_json::from_value(json!({ "projection": "addresses" })).unwrap();
+    assert_eq!(request, ListMachinesRequest::default());
+    assert_eq!(
+        serde_json::to_value(ListMachinesRequest::projected(
+            ployz_core::ListedProjection::Doors
+        ))
+        .unwrap(),
+        json!({ "projection": "doors" })
+    );
+}
