@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { Operation, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { Data, Effect } from "effect";
+import { Data, Effect, Schema } from "effect";
 import { type ServiceActRequestedEventData, serviceActRequested } from "#/modules/service-act/service-act.events";
 import type { Admission } from "#/modules/operations/keyed.server";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
@@ -179,6 +179,12 @@ const writeLegs = (request: ActRequest, runId: string, legs: ServiceActLeg[]) =>
     drizzle.update(serviceAct).set({ legs }).where(and(owned(request, runId), eq(serviceAct.state, "running"))).returning({ id: serviceAct.id }))
     .pipe(Effect.map((rows) => rows.length > 0));
 
+/** The Server confirmed it has no Container `container`, such as an old copy a move's retirement removed. */
+const absent = (error: PloyzSdkError, container: string) =>
+  Schema.is(Schema.Struct({ code: Schema.Literal("not_found"), message: Schema.Literal(`container ${container} was not found`) }))(
+    "cause" in error ? error.cause : undefined,
+  );
+
 export const actOnContainer = Effect.fn("ServiceAct.leg")(function* (
   request: ActRequest,
   runId: string,
@@ -222,6 +228,8 @@ export const actOnContainer = Effect.fn("ServiceAct.leg")(function* (
       Effect.catch((error) => Effect.succeed(
         error instanceof ServerLacks
           ? ["failed", needsNewerPloyz(leg.server, side)] as const
+          : side === "stop" && absent(error, leg.container)
+          ? ["already_there", leg.reason] as const
           : rpcErrorCode(error) === "unavailable"
           ? ["unknown", `${leg.server} didn't answer.`] as const
           : ["failed", `${leg.server} couldn't ${side} it.`] as const,
