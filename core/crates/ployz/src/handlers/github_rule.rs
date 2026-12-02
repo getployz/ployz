@@ -62,7 +62,7 @@ struct Ended<'a> {
     services: Vec<&'a ServiceName>,
 }
 
-pub(super) fn end(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let signer = signer(root)?;
     let store = store::store(root)?;
@@ -73,8 +73,10 @@ pub(super) fn end(root: &ArgMatches) -> Result<(), Error> {
     })?;
     let basis = view.basis();
     if basis.kept().is_some_and(|kept| kept.ended) {
-        crate::ui::stream("Automatic deploys are already off for this environment.");
-        return Ok(());
+        return out.done(
+            &serde_json::json!({ "ended": true }),
+            "Automatic deploys are already off for this environment.",
+        );
     }
     if basis
         .kept()
@@ -115,7 +117,7 @@ pub(super) fn end(root: &ArgMatches) -> Result<(), Error> {
          device approval.",
         github.branch
     ));
-    crate::ui::emit(&Ended {
+    out.json_only(&Ended {
         rule: rule.rule,
         generation: rule.generation,
         ended: true,
@@ -123,8 +125,7 @@ pub(super) fn end(root: &ArgMatches) -> Result<(), Error> {
         branch: &github.branch,
         builder: &github.builder,
         services: rule.services.iter().map(|service| &service.name).collect(),
-    })?;
-    Ok(())
+    })
 }
 
 /// This CLI's Device signer. Only a Device signs a rule: it stands for every future push.

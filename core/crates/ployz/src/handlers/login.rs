@@ -148,15 +148,15 @@ fn own_login(verb: &str, agent: bool) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn logout(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     own_login("logout", leaf_matches(root).get_flag("agent"))?;
     if leaf_matches(root).get_flag("agent") {
-        return agent::logout(root);
+        return agent::logout(root, out);
     }
     let store = CredentialStore::beside(&config_path(leaf_matches(root))?);
     readable_cloud(&store, "Forgetting it.")?;
-    let out = runtime()?.block_on(cloud::login::logout(&store))?;
-    if let Some(error) = out.as_ref().and_then(|out| out.unrevoked.as_ref()) {
+    let signed_out = runtime()?.block_on(cloud::login::logout(&store))?;
+    if let Some(error) = signed_out.as_ref().and_then(|out| out.unrevoked.as_ref()) {
         let why = if matches!(error, LoginError::NotMember(_)) {
             format!("Cloud refused to sign this device out: {error}.")
         } else {
@@ -167,20 +167,22 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
         ));
     }
     let report = LogoutReport {
-        signed_out: out.is_some(),
-        cloud: out.as_ref().map(|out| out.cloud.as_str()),
-        device: out.as_ref().and_then(|out| out.device.as_deref()),
-        servers: out.as_ref().map(|out| &out.servers),
+        signed_out: signed_out.is_some(),
+        cloud: signed_out.as_ref().map(|out| out.cloud.as_str()),
+        device: signed_out.as_ref().and_then(|out| out.device.as_deref()),
+        servers: signed_out.as_ref().map(|out| &out.servers),
     };
-    crate::ui::finish(&report, || match &out {
+    let done = out.reply(&report, || match &signed_out {
         Some(out) => {
             crate::ui::stream(format_args!("Signed out of {}.", out.cloud));
             super::account::say_clears(&out.servers);
         }
         None => crate::ui::stream(format_args!("Not signed in.")),
     })?;
-    out.as_ref()
+    signed_out
+        .as_ref()
         .map_or(Ok(()), |out| super::account::unconfirmed(&out.servers))
+        .map(|()| done)
 }
 
 /// The stored sign-in's Cloud, warning with `then` when it is unreadable and so is none.

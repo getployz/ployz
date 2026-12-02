@@ -38,12 +38,14 @@ pub(super) fn runtime_rows_command(command: Command) -> Command {
         .arg(switch("follow", None).help("Keep folding and print the rows after each change"))
 }
 
-pub(super) fn runtime_rows(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done, Error> {
     let follow = leaf_matches(root).get_flag("follow");
     with_client(root, |client| {
         Box::pin(async move {
             if !follow {
-                return ui::show(&rows_json(&client.runtime_rows().await?));
+                return out
+                    .breach("one object without --follow")
+                    .show(&rows_json(&client.runtime_rows().await?));
             }
             let mut stream = client.runtime_changes().await?;
             let mut rows = RuntimeRows::new();
@@ -73,11 +75,23 @@ pub(super) fn runtime_rows(root: &ArgMatches) -> Result<(), Error> {
                     )
                 })?;
                 if rows.ready() {
-                    ui::emit_line(&rows_json(rows.view()))?;
+                    out.put(&Rows(rows_json(rows.view())))?;
                 }
             }
         })
     })
+}
+
+struct Rows(serde_json::Value);
+
+impl ui::Item for Rows {
+    fn value(&self) -> Option<serde_json::Value> {
+        Some(self.0.clone())
+    }
+
+    fn text(&self) -> Option<(Vec<u8>, ui::Std)> {
+        None
+    }
 }
 
 fn rows_json(view: &RuntimeView) -> serde_json::Value {

@@ -1034,18 +1034,48 @@ fn typed_code(leaf: &ArgMatches) -> Result<DeviceCode, Error> {
 /// the removal itself where the key is a Device.
 pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
-    remove_key(leaf, typed_code(leaf)?, out)
+    let code = typed_code(leaf)?;
+    remove_key(leaf, code)?.answer(code, out)
 }
 
-/// Stop trusting the CI or agent key `code` on every Server, and print what each answered.
-///
-/// # Errors
-/// Returns `not_found` when no Server holds it, and a partial result when one didn't answer.
-pub(super) fn remove_key(
-    leaf: &ArgMatches,
-    code: DeviceCode,
-    out: ui::Answer,
-) -> Result<ui::Done, Error> {
+pub(super) enum Removing {
+    Unread(Gaps),
+    Removed {
+        servers: Vec<Answer>,
+        gaps: Gaps,
+        cloud_tokens: Option<Vec<String>>,
+    },
+}
+
+impl Removing {
+    pub(super) fn answer(self, code: DeviceCode, out: ui::Answer) -> Result<ui::Done, Error> {
+        match self {
+            Self::Unread(unread) => out.fanout("servers", &None::<Vec<Answer>>, &unread, || {
+                ui::note(format_args!(
+                    "No server that answered holds a CI or agent key {code}. Nothing was removed."
+                ));
+            }),
+            Self::Removed {
+                servers,
+                gaps,
+                cloud_tokens,
+            } => {
+                let done = out.fanout("servers", &servers, &gaps, || {
+                    ui::rows(&results(&servers));
+                    if cloud_tokens
+                        .as_ref()
+                        .is_some_and(|tokens| !tokens.is_empty())
+                    {
+                        ui::note("Revoked its Ployz Cloud token.");
+                    }
+                })?;
+                cloud_tokens.map(|_| done).ok_or_else(Error::partial)
+            }
+        }
+    }
+}
+
+pub(super) fn remove_key(leaf: &ArgMatches, code: DeviceCode) -> Result<Removing, Error> {
     runtime()?.block_on(async {
         let mut client = route::connect_full(leaf, context(leaf)).await?;
         let reach = Reach::every_member(&mut client).await?;
@@ -1060,11 +1090,7 @@ pub(super) fn remove_key(
                 ))
                 .hint(Hint::Next("ployz key ls".to_owned())));
             }
-            return out.fanout("servers", &None::<Vec<Answer>>, &unread, || {
-                ui::note(format_args!(
-                    "No server that answered holds a CI or agent key {code}. Nothing was removed."
-                ));
-            });
+            return Ok(Removing::Unread(unread));
         };
         let (removed, gaps) = remove_everywhere(&client, &reach, key, &Removal::Grant).await;
         if gaps.is_complete() {
@@ -1073,16 +1099,11 @@ pub(super) fn remove_key(
         }
         let servers = answered(&reach, removed);
         let cloud_tokens = revoke_ci_tokens(leaf, code).await;
-        let done = out.fanout("servers", &servers, &gaps, || {
-            ui::rows(&results(&servers));
-            if cloud_tokens
-                .as_ref()
-                .is_some_and(|tokens| !tokens.is_empty())
-            {
-                ui::note("Revoked its Ployz Cloud token.");
-            }
-        })?;
-        cloud_tokens.map(|_| done).ok_or_else(Error::partial)
+        Ok(Removing::Removed {
+            servers,
+            gaps,
+            cloud_tokens,
+        })
     })
 }
 
