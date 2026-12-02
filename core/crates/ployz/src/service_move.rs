@@ -296,7 +296,7 @@ pub(crate) fn plan(
         });
     }
     let shape = newest.serving_shape();
-    if copies.iter().any(|copy| {
+    if placement::in_rotation(snapshot, &service).any(|copy| {
         copy.resolved_spec.serving_shape() != shape
             && !placement::left_behind(snapshot, &service, &newest, copy)
     }) {

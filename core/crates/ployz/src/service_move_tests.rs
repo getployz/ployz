@@ -93,6 +93,14 @@ fn made(
     .unwrap()
 }
 
+fn rotated(copy: ContainerObservation, rotation: CopyRotation) -> ContainerObservation {
+    ContainerObservation::try_from(ContainerObservationParts {
+        rotation: Some(rotation),
+        ..ContainerObservationParts::from(copy)
+    })
+    .unwrap()
+}
+
 fn cluster(copies: Vec<ContainerObservation>) -> DeploySnapshot {
     DeploySnapshot {
         machines: vec![server('1'), server('2'), server('3')],
@@ -260,6 +268,16 @@ fn what_a_move_would_lose_refuses_it() {
         refusal(
             &cluster(vec![copy('a', '1', 1, &spec), copy('b', '1', 2, &newer)]),
             "s2",
+            None
+        ),
+        "app/web can't move now: mid-rollout: deploy it first"
+    );
+
+    let pending = rotated(copy('c', '2', 1, &spec), CopyRotation::Pending);
+    assert_eq!(
+        refusal(
+            &cluster(vec![copy('b', '1', 2, &newer), pending]),
+            "s3",
             None
         ),
         "app/web can't move now: mid-rollout: deploy it first"
