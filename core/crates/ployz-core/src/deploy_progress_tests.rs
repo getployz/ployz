@@ -17,9 +17,11 @@ fn a_server_waits_for_the_switch_only_once_each_new_container_is_ready() {
         phase: OperationPhase::WaitingForSwitch {
             container_id: ContainerId::parse("a".repeat(64)).unwrap(),
         },
+        work: None,
     };
     let creating = OperationStatus::Running {
         phase: OperationPhase::CreatingContainer,
+        work: None,
     };
     let running = |phase| RowState::Running {
         phase,

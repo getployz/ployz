@@ -10,6 +10,10 @@
 /// Variant: (method, request, response, CAPABILITY, "capability.v1", Advertisement, Scope)
 /// ```
 ///
+/// Progress rows take the same columns as unary rows. Each is answered on a server stream:
+/// zero or more [`ProgressFrame::Progress`](crate::ProgressFrame) frames while the Machine
+/// works, then exactly one response, so a caller can tell a slow Machine from a stuck one.
+///
 /// Streaming rows have no single response and name none:
 ///
 /// ```text
@@ -85,14 +89,10 @@ macro_rules! rpc_catalog {
                 Forget: (forget, ForgetRequest, Forgotten, FORGET_MACHINE_CAPABILITY, "ployz.machine.forget.v1", Always, Operator),
                 ListContainers: (list_containers, ListContainersRequest, ContainerList, LIST_CONTAINERS_CAPABILITY, "ployz.container.list.v1", Container, Operator),
                 InspectContainer: (inspect_container, InspectContainerRequest, ContainerDetails, INSPECT_CONTAINER_CAPABILITY, "ployz.container.inspect.v1", Container, Operator),
-                EnsureContainer: (ensure_container, EnsureContainerRequest, EnsuredContainer, ENSURE_CONTAINER_CAPABILITY, "ployz.container.ensure.v1", Container, Operator),
-                EnsurePinnedContainer: (ensure_pinned_container, EnsureContainerRequest, EnsuredContainer, ENSURE_PINNED_CONTAINER_CAPABILITY, "ployz.container.ensure-pinned.v1", Container, Operator),
                 UpdateContainerLimits: (update_container_limits, UpdateContainerLimitsRequest, ContainerLimitsUpdated, UPDATE_CONTAINER_LIMITS_CAPABILITY, "ployz.container.limits.update.v1", Container, Operator),
                 UpdateContainerPlacement: (update_container_placement, UpdateContainerPlacementRequest, ContainerPlacementUpdated, UPDATE_CONTAINER_PLACEMENT_CAPABILITY, "ployz.container.placement.update.v1", Container, Operator),
                 InspectStorage: (inspect_storage, InspectStorageRequest, StorageCapacity, INSPECT_STORAGE_CAPABILITY, "ployz.storage.inspect.v1", Container, Operator),
-                PrepareVolumes: (prepare_volumes, PrepareVolumesRequest, PreparedVolumes, PREPARE_VOLUMES_CAPABILITY, "ployz.storage.prepare.v1", Container, Operator),
                 ListVolumes: (list_volumes, ListVolumesRequest, VolumeInventory, LIST_VOLUMES_CAPABILITY, "ployz.volume.list.v1", Container, Operator),
-                RemoveVolume: (remove_volume, RemoveVolumeRequest, VolumeRemoved, REMOVE_VOLUME_CAPABILITY, "ployz.volume.remove.v1", Container, Operator),
                 ListKeptVolumes: (list_kept_volumes, ListKeptVolumesRequest, KeptVolumes, LIST_KEPT_VOLUMES_CAPABILITY, "ployz.volume.kept.list.v1", Container, Operator),
                 RemoveKeptVolumes: (remove_kept_volumes, RemoveKeptVolumesRequest, KeptVolumesRemoved, REMOVE_KEPT_VOLUMES_CAPABILITY, "ployz.volume.kept.remove.v1", Container, Operator),
                 InspectVolumeCopy: (inspect_volume_copy, InspectVolumeCopyRequest, VolumeCopyView, INSPECT_VOLUME_COPY_CAPABILITY, "ployz.volume.copy.inspect.v1", Container, Operator),
@@ -108,9 +108,6 @@ macro_rules! rpc_catalog {
                 ListImages: (list_images, ListImagesRequest, MachineImages, LIST_IMAGES_CAPABILITY, "ployz.image.list.v1", Container, Operator),
                 PruneImages: (prune_images, PruneImagesRequest, ImagesRemoved, PRUNE_IMAGES_CAPABILITY, "ployz.image.prune.v1", Container, Operator),
                 EnsureImageIngest: (ensure_image_ingest, EnsureImageIngestRequest, ImageIngestOpened, ENSURE_IMAGE_INGEST_CAPABILITY, "ployz.image.ingest.ensure.v1", Container, Operator),
-                PullImage: (pull_image, PullImageRequest, ImagePulled, PULL_IMAGE_CAPABILITY, "ployz.image.pull.v1", Container, Operator),
-                PullFreeImage: (pull_free_image, PullFreeImageRequest, ImagePulled, PULL_FREE_IMAGE_CAPABILITY, "ployz.image.pull-free.v1", Container, Operator),
-                PullImageFromMachine: (pull_image_from_machine, PullImageFromMachineRequest, ImagePulled, PULL_IMAGE_FROM_MACHINE_CAPABILITY, "ployz.image.pull-from-machine.v1", Container, Operator),
                 AwaitPeerPullSent: (await_peer_pull_sent, AwaitPeerPullSentRequest, PeerPullSent, AWAIT_PEER_PULL_SENT_CAPABILITY, "ployz.image.pull-from-machine.sent.v1", Container, Operator),
                 MintBuildGrant: (mint_build_grant, MintBuildGrantRequest, BuildGrantMinted, MINT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.mint.v1", Container, Operator),
                 InspectBuildGrant: (inspect_build_grant, InspectBuildGrantRequest, BuildGrantInspected, INSPECT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.inspect.v1", Container, Operator),
@@ -124,6 +121,15 @@ macro_rules! rpc_catalog {
                 SetClusterName: (set_cluster_name, SetClusterNameRequest, ClusterNamed, SET_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.v1", Cluster, Operator),
                 SetClusterDoors: (set_cluster_doors, SetClusterDoorsRequest, ClusterDoorsDeclared, SET_CLUSTER_DOORS_CAPABILITY, "ployz.cluster.doors.v1", Cluster, Operator),
                 MetricsLive: (metrics_live, MetricsLiveRequest, MetricsLiveReply, METRICS_LIVE_CAPABILITY, "ployz.metrics.live.v1", Container, Operator),
+            }
+            progress_streaming {
+                EnsureContainer: (ensure_container, EnsureContainerRequest, EnsuredContainer, ENSURE_CONTAINER_CAPABILITY, "ployz.container.ensure.v1", Container, Operator),
+                EnsurePinnedContainer: (ensure_pinned_container, EnsureContainerRequest, EnsuredContainer, ENSURE_PINNED_CONTAINER_CAPABILITY, "ployz.container.ensure-pinned.v1", Container, Operator),
+                PrepareVolumes: (prepare_volumes, PrepareVolumesRequest, PreparedVolumes, PREPARE_VOLUMES_CAPABILITY, "ployz.storage.prepare.v1", Container, Operator),
+                RemoveVolume: (remove_volume, RemoveVolumeRequest, VolumeRemoved, REMOVE_VOLUME_CAPABILITY, "ployz.volume.remove.v1", Container, Operator),
+                PullImage: (pull_image, PullImageRequest, ImagePulled, PULL_IMAGE_CAPABILITY, "ployz.image.pull.v1", Container, Operator),
+                PullFreeImage: (pull_free_image, PullFreeImageRequest, ImagePulled, PULL_FREE_IMAGE_CAPABILITY, "ployz.image.pull-free.v1", Container, Operator),
+                PullImageFromMachine: (pull_image_from_machine, PullImageFromMachineRequest, ImagePulled, PULL_IMAGE_FROM_MACHINE_CAPABILITY, "ployz.image.pull-from-machine.v1", Container, Operator),
             }
             server_streaming {
                 TailLogs: (tail_logs, TailLogsRequest, TAIL_LOGS_CAPABILITY, "ployz.logs.tail.v1", Container, Operator),

@@ -1815,6 +1815,11 @@ pub enum OperationStatus {
     Pending,
     Running {
         phase: OperationPhase,
+        /// What the Server last reported doing for the call under way, when that call
+        /// reports progress.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        work: Option<crate::ServerWork>,
     },
     Completed,
     Failed {

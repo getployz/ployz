@@ -191,14 +191,8 @@ async fn call(channel: Channel, sample: &Sample, caller: Caller) -> String {
         Sample::Unary(path, request) => {
             let mut grpc = tonic::client::Grpc::new(channel);
             grpc.ready().await.unwrap();
-            let result = grpc
-                .unary(
-                    marked(Request::new(request.encode().unwrap()), caller),
-                    tonic::codegen::http::uri::PathAndQuery::from_static(path),
-                    tonic::codec::ProstCodec::<OpaquePayload, OpaquePayload>::default(),
-                )
-                .await;
-            describe(result.map(|reply| reply.into_inner().decode_response().unwrap()))
+            let call = marked(Request::new(request.encode().unwrap()), caller);
+            describe(super::answer_on(&mut grpc, call, path).await)
         }
         Sample::Exec | Sample::Build => {
             let mut client = MachineRpcClient::new(channel);

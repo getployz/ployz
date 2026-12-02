@@ -157,7 +157,7 @@ impl LocalMachine {
     pub(super) async fn take_switch(&self) -> OwnedMutexGuard<()> {
         #[cfg(test)]
         self.switch_asked.send_modify(|asked| *asked += 1);
-        Arc::clone(&self.switch).lock_owned().await
+        crate::progress::queued(None, Arc::clone(&self.switch).lock_owned()).await
     }
 
     /// How many calls have asked for the switch lock so far.

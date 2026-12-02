@@ -28,9 +28,8 @@ use std::{
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use hyper_util::rt::TokioIo;
 use ployz_core::{
-    CodecError, FramingError, MachineId, MachineLayout, MachineTarget, ResolvedServiceSpec, Retry,
-    RoutingMetadataError, RpcError, RpcErrorCode, SETTLE_INSPECT_GRACE, apply_one_target,
-    settle_deadline,
+    CodecError, FramingError, MachineId, MachineLayout, MachineTarget, Retry, RoutingMetadataError,
+    RpcError, RpcErrorCode, apply_one_target,
 };
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -61,6 +60,7 @@ pub(crate) const UNARY_RETRY_DELAYS: [Duration; 3] = [
 ];
 
 pub(crate) const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
 
 /// How long a targeted read waits before the target counts as silent.
 pub(crate) fn target_read_timeout() -> Duration {
@@ -96,20 +96,6 @@ const MANAGEMENT_DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The SSH setup budget when the caller sets none, and `--ssh-timeout`'s default.
 pub(crate) const DEFAULT_SSH_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// The deadline of a stop RPC that waits behind `queued - 1` other stops on its
-/// Machine: a Machine stops its containers one at a time, each taking up to its grace.
-pub(crate) fn stop_rpc_timeout(grace_period_seconds: Option<u16>, queued: u32) -> Option<Duration> {
-    grace_period_seconds
-        .map(|seconds| TARGET_RPC_TIMEOUT + Duration::from_secs(u64::from(seconds)) * queued.max(1))
-}
-
-/// The deadline of an In RPC: the owner settles the copy's health before it
-/// writes In, so the ask waits out the copy's settle deadline, plus the grace its
-/// last inspect may run past it, on top of the RPC.
-pub(crate) fn in_rpc_timeout(spec: &ResolvedServiceSpec) -> Duration {
-    TARGET_RPC_TIMEOUT + settle_deadline(spec) + SETTLE_INSPECT_GRACE
-}
 
 pub trait ProxyStream: AsyncRead + AsyncWrite + Send + Unpin {}
 
@@ -1659,6 +1645,10 @@ impl ConnectError {
         matches!(self, Self::Rpc(error) if error.budget_expired)
     }
 
+    pub(crate) fn stalled(&self) -> bool {
+        matches!(self, Self::Rpc(error) if error.stalled)
+    }
+
     /// A daemon sent this status itself, so the target was not silent. A call on
     /// a closed session never left this client, so nothing replied to it.
     pub(crate) fn target_replied(&self) -> bool {
@@ -1758,6 +1748,8 @@ pub struct TransportError {
     routed: Option<Routed>,
     /// The client's own deadline for the whole call elapsed.
     budget_expired: bool,
+    stalled: bool,
+    answered_earlier: bool,
     /// The status carried details, which ployzd attaches and tonic or a proxy never does.
     detailed: bool,
     /// Why the client's connection or stream failed, below tonic's own words.
@@ -1809,7 +1801,8 @@ impl TransportError {
             unreachable: self.is_unavailable(),
             unreached: self.is_local() || self.budget_expired,
             routed_by_entry: self.routed.is_some() && self.origin == Origin::Remote,
-            target_unanswered: self.budget_expired || self.routed.is_some(),
+            target_unanswered: (self.budget_expired && !self.answered_earlier)
+                || self.routed.is_some(),
             target_replied: self.origin != Origin::SessionClosed && !unreplied,
             unreplied,
             target_unreached: self.routed == Some(Routed::Unreached),
@@ -1830,6 +1823,32 @@ impl TransportError {
             budget_expired: true,
             ..Self::from(tonic::Status::deadline_exceeded(message))
         }
+    }
+
+    pub(crate) fn stalled() -> Self {
+        Self {
+            stalled: true,
+            ..Self::budget_expired("target Machine stopped making progress")
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn after_a_reply(self) -> Self {
+        Self {
+            answered_earlier: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn cut_off(status: tonic::Status) -> Self {
+        let mut error = Self::from(status);
+        if !error.answered() {
+            error.unanswered = true;
+            if error.code != tonic::Code::Cancelled {
+                error.code = tonic::Code::Unavailable;
+            }
+        }
+        error
     }
 
     pub(crate) fn from_stream_status(status: tonic::Status) -> Self {
@@ -1901,9 +1920,10 @@ impl TransportError {
                 self.details.clone()
             })
             .with_causes(ployz_core::error_chain::causes(self));
-        match self.budget_expired {
-            true => error.timed_out_call(),
-            false => error,
+        match (self.stalled, self.budget_expired) {
+            (true, _) => error.stalled_call(),
+            (false, true) => error.timed_out_call(),
+            (false, false) => error,
         }
     }
 }
@@ -1953,6 +1973,8 @@ impl From<tonic::Status> for TransportError {
                 Origin::Remote
             },
             budget_expired: false,
+            stalled: false,
+            answered_earlier: false,
             routed,
             detailed: !status.details().is_empty(),
             cause,

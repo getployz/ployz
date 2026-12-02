@@ -4,6 +4,7 @@
 //! socket, so an enforcing Machine treats it as an Operator's, as it treats Cloud's. Each
 //! case gets a fresh Machine, so "nothing changed" compares one case's effects only.
 
+use crate::progress::Answered as _;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -890,14 +891,35 @@ async fn unary_at(
             tonic::metadata::MetadataValue::from_static("1"),
         );
     }
-    let result = grpc
-        .unary(
-            call,
-            tonic::codegen::http::uri::PathAndQuery::from_static(path),
-            tonic::codec::ProstCodec::<OpaquePayload, OpaquePayload>::default(),
-        )
-        .await;
-    Answer::of(result.map(|response| response.into_inner().decode_response().unwrap()))
+    Answer::of(answer_on(&mut grpc, call, path).await)
+}
+
+async fn answer_on(
+    grpc: &mut tonic::client::Grpc<tonic::transport::Channel>,
+    call: Request<OpaquePayload>,
+    path: &'static str,
+) -> Result<ployz_core::RpcResponse, Status> {
+    let codec = tonic::codec::ProstCodec::<OpaquePayload, OpaquePayload>::default();
+    let route = tonic::codegen::http::uri::PathAndQuery::from_static(path);
+    if !ployz_core::streams_progress(path) {
+        let reply = grpc.unary(call, route, codec).await?;
+        return Ok(reply.into_inner().decode_response().unwrap());
+    }
+    let mut frames = grpc
+        .server_streaming(call, route, codec)
+        .await?
+        .into_inner();
+    loop {
+        let frame = frames
+            .message()
+            .await?
+            .expect("a progress row ends with its answer");
+        if let ployz_core::ProgressFrame::Answer(response) =
+            ployz_core::ProgressFrame::decode(&frame).unwrap()
+        {
+            return Ok(response);
+        }
+    }
 }
 
 async fn running_container(machine: &Enforcing) -> ployz_core::ContainerId {
@@ -1344,6 +1366,7 @@ mod revoked {
             .clone()
             .with_management_client(key)
             .ensure_container(Request::new(ensure(want).encode().unwrap()))
+            .answered()
             .await
             .map(|reply| reply.into_inner().decode_response().unwrap())
     }
@@ -1399,6 +1422,7 @@ mod revoked {
                 service
                     .with_management_client(device.into())
                     .ensure_container(Request::new(start.encode().unwrap()))
+                    .answered()
                     .await
                     .map(|reply| reply.into_inner().decode_response().unwrap())
             }
@@ -1623,7 +1647,8 @@ mod revoked {
         let pull = request::<op::PullImage>(json!({
             "image": "redis:7-alpine", "policy": "always", "registry_auth": null,
         }));
-        let answer = downgraded_before_its_turn(&machine, device, caller.pull_image(pull)).await;
+        let answer =
+            downgraded_before_its_turn(&machine, device, caller.pull_image(pull).answered()).await;
         assert!(!tagged(&machine, "redis:7-alpine"), "{answer:?}");
         refused_naming(&answer, ployz_core::PULL_IMAGE_CAPABILITY);
         machine.remove();
@@ -1643,7 +1668,8 @@ mod revoked {
         }));
         let before = machine.fake.requests.lock().unwrap().len();
         let answer =
-            downgraded_before_its_turn(&machine, device, caller.pull_free_image(pull)).await;
+            downgraded_before_its_turn(&machine, device, caller.pull_free_image(pull).answered())
+                .await;
         assert!(matches!(answer, Answer::Served), "{answer:?}");
         assert!(!tagged(&machine, "redis:7-alpine"), "{answer:?}");
         // Only an Operator's pull asks the registry what the tag names, then pulls that.
@@ -1716,9 +1742,12 @@ mod revoked {
             "source": {"management_address": "fd00::1", "port": 7570},
             "platform": "linux/amd64",
         }));
-        let answer =
-            downgraded_before_its_turn(&machine, device, caller.pull_image_from_machine(pull))
-                .await;
+        let answer = downgraded_before_its_turn(
+            &machine,
+            device,
+            caller.pull_image_from_machine(pull).answered(),
+        )
+        .await;
         refused_naming(&answer, ployz_core::PULL_IMAGE_FROM_MACHINE_CAPABILITY);
         machine.remove();
     }
@@ -1756,7 +1785,8 @@ mod revoked {
             "container": {"existing": {"id": hook}},
         }}));
         let answer =
-            downgraded_before_its_turn(&machine, device, caller.ensure_container(start)).await;
+            downgraded_before_its_turn(&machine, device, caller.ensure_container(start).answered())
+                .await;
         assert_eq!(
             sent(&machine, before, http::Method::POST, "/start"),
             0,
@@ -1781,8 +1811,12 @@ mod revoked {
         let create =
             request::<op::EnsureContainer>(json!({ "want": want_of("cache", resolved, false) }));
         let before = machine.fake.requests.lock().unwrap().len();
-        let answer =
-            downgraded_before_its_turn(&machine, device, caller.ensure_container(create)).await;
+        let answer = downgraded_before_its_turn(
+            &machine,
+            device,
+            caller.ensure_container(create).answered(),
+        )
+        .await;
         assert_eq!(
             sent(&machine, before, http::Method::POST, "/images/create"),
             0,
@@ -1972,8 +2006,12 @@ mod revoked {
             .with_management_client(device.into());
         let before = machine.fake.requests.lock().unwrap().len();
         let create = request::<op::EnsureContainer>(json!({ "want": want }));
-        let answer =
-            downgraded_before_its_turn(&machine, device, caller.ensure_container(create)).await;
+        let answer = downgraded_before_its_turn(
+            &machine,
+            device,
+            caller.ensure_container(create).answered(),
+        )
+        .await;
         assert_eq!(
             sent(&machine, before, http::Method::POST, "/start"),
             0,
@@ -2071,7 +2109,7 @@ mod revoked {
         let service = machine.service.clone();
         let mut ensure = tokio::spawn(async move {
             let create = request::<op::EnsureContainer>(json!({ "want": want }));
-            answered(service.ensure_container(create).await)
+            answered(service.ensure_container(create).answered().await)
         });
         let answer = tokio::select! {
             answer = &mut ensure => answer.unwrap(),

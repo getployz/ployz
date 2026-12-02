@@ -31,6 +31,7 @@ use crate::{
     },
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
+    progress::ProgressStream,
     route_acks::{Ackers, routed},
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
@@ -272,6 +273,17 @@ impl MachineService {
 /// What a unary handler answers.
 type Answer = Result<Response<OpaquePayload>, Status>;
 
+type Progressed = Result<Response<ProgressStream>, Status>;
+
+fn served(
+    local: &LocalMachine,
+    asked: bool,
+    work: impl std::future::Future<Output = Answer> + Send + 'static,
+) -> Response<ProgressStream> {
+    let (pulse, probe) = local.progress();
+    crate::progress::serve(pulse, probe, asked, crate::progress::busy(work))
+}
+
 macro_rules! catalog_ops {
     (package $package:literal unary { $($variant:ident: ($method:ident, $($row:tt)*),)+ } $($rest:tt)*) => {
         /// The catalog's op for a unary method.
@@ -313,6 +325,13 @@ impl MachineRpc for MachineService {
     type BuildFreeStream = RpcStream;
     type TailLogsStream = RpcStream;
     type RuntimeChangesStream = RuntimeChangesStream;
+    type EnsureContainerStream = ProgressStream;
+    type EnsurePinnedContainerStream = ProgressStream;
+    type PrepareVolumesStream = ProgressStream;
+    type RemoveVolumeStream = ProgressStream;
+    type PullImageStream = ProgressStream;
+    type PullFreeImageStream = ProgressStream;
+    type PullImageFromMachineStream = ProgressStream;
 
     pass_through! {
         enroll,
@@ -483,22 +502,32 @@ impl MachineRpc for MachineService {
         }
     }
 
-    async fn ensure_container(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn ensure_container(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::EnsureContainer>(request)?;
-        if let Some(refusal) = pin_on_ensure(&request.want) {
-            return respond(refusal);
-        }
-        self.ensure(local, request).await
+        let refusal = pin_on_ensure(&request.want);
+        let service = self.clone();
+        Ok(served(&local.clone(), asked, async move {
+            match refusal {
+                Some(refusal) => respond(refusal),
+                None => service.ensure(local, request).await,
+            }
+        }))
     }
 
-    async fn ensure_pinned_container(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn ensure_pinned_container(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::EnsurePinnedContainer>(request)?;
-        if let Some(refusal) = pinned_shape(&request.want) {
-            return respond(refusal);
-        }
-        self.ensure(local, request).await
+        let refusal = pinned_shape(&request.want);
+        let service = self.clone();
+        Ok(served(&local.clone(), asked, async move {
+            match refusal {
+                Some(refusal) => respond(refusal),
+                None => service.ensure(local, request).await,
+            }
+        }))
     }
 
     async fn update_container_limits(&self, request: Request<OpaquePayload>) -> Answer {
@@ -534,10 +563,14 @@ impl MachineRpc for MachineService {
         }
     }
 
-    async fn prepare_volumes(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn prepare_volumes(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PrepareVolumes>(request)?;
-        finish(local.prepare_volumes(request.specs).await)
+        Ok(served(&local.clone(), asked, async move {
+            crate::progress::phase(ployz_core::ServerPhase::PreparingVolumes);
+            finish(local.prepare_volumes(request.specs).await)
+        }))
     }
 
     async fn list_volumes(&self, request: Request<OpaquePayload>) -> Answer {
@@ -553,10 +586,14 @@ impl MachineRpc for MachineService {
         }
     }
 
-    async fn remove_volume(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn remove_volume(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::RemoveVolume>(request)?;
-        finish(local.remove_volume(request.name, request.force).await)
+        Ok(served(&local.clone(), asked, async move {
+            crate::progress::phase(ployz_core::ServerPhase::Removing);
+            finish(local.remove_volume(request.name, request.force).await)
+        }))
     }
 
     async fn inspect_volume_copy(&self, request: Request<OpaquePayload>) -> Answer {
@@ -789,31 +826,40 @@ impl MachineRpc for MachineService {
         finish(local.ensure_image_ingest(Arc::clone(&self.ingest)).await)
     }
 
-    async fn pull_image(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn pull_image(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PullImage>(request)?;
-        if request.image.is_empty() {
-            return respond(RpcError::invalid_argument("image is required"));
-        }
-        finish(local.pull_image(request).await)
+        Ok(served(&local.clone(), asked, async move {
+            if request.image.is_empty() {
+                return respond(RpcError::invalid_argument("image is required"));
+            }
+            finish(local.pull_image(request).await)
+        }))
     }
 
-    async fn pull_free_image(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn pull_free_image(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PullFreeImage>(request)?;
-        if request.image.is_empty() {
-            return respond(RpcError::invalid_argument("image is required"));
-        }
-        finish(local.pull_free_image(request).await)
+        Ok(served(&local.clone(), asked, async move {
+            if request.image.is_empty() {
+                return respond(RpcError::invalid_argument("image is required"));
+            }
+            finish(local.pull_free_image(request).await)
+        }))
     }
 
-    async fn pull_image_from_machine(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn pull_image_from_machine(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::PullImageFromMachine>(request)?;
-        if request.pull.image().is_empty() {
-            return respond(RpcError::invalid_argument("image is required"));
-        }
-        finish(local.pull_image_from_machine(request).await)
+        Ok(served(&local.clone(), asked, async move {
+            if request.pull.image().is_empty() {
+                return respond(RpcError::invalid_argument("image is required"));
+            }
+            finish(local.pull_image_from_machine(request).await)
+        }))
     }
 
     async fn await_peer_pull_sent(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1312,7 +1358,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
-        LocalMachineError::DeclaredDoorsUnread(_) => {
+        LocalMachineError::DeclaredDoorsUnread(_) | LocalMachineError::CallerLeft => {
             Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))
         }
         LocalMachineError::MissingAssignment

@@ -2,12 +2,11 @@ use super::cleanup;
 use super::report::{Left, left_by};
 use super::stop_first::{Withdrawn, leave_unstopped};
 use super::{Shared, machine_error, stop};
-use crate::connect::{ConnectError, TransportError};
 use crate::deploy::cleanup::EmptyPolicy;
 use crate::deploy::machine_calls::CopyLifecycle;
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::machine_calls::SlotPolicy;
-use crate::deploy::machine_calls::{Outstanding, RESTART_WAIT, RestartTolerant};
+use crate::deploy::machine_calls::{Outstanding, RestartTolerant};
 use crate::deploy::progress::Progress;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
@@ -38,7 +37,6 @@ pub(super) async fn discard_new<C: MachineOperations>(
         ContainerLocator::Id(container_id),
         Drain::NONE,
         AnonymousVolumes::keep(),
-        None,
     )
     .await;
     let now = match gone {
@@ -76,15 +74,14 @@ pub(super) async fn discard_new<C: MachineOperations>(
         Ok(step) => Option::<Left>::from(step),
         Err(error) => Some(Left::Failed(error)),
     };
-    let spec = observed.resolved_spec.clone();
     match (hold, left) {
         (None, None) => Withdrawn::Gone,
         (Some(run), None) => {
             copy.rotation = CopyRotation::Held(run.clone());
             match stop(client, machine_id, &container_id, Drain::DEFAULT, None).await {
-                Ok(()) => Withdrawn::Held(Box::new(spec), copy),
+                Ok(()) => Withdrawn::Held(copy),
                 Err(error) => {
-                    leave_unstopped(client, progress, &copy, &spec, shared, left_by(error)).await;
+                    leave_unstopped(client, progress, &copy, shared, left_by(error)).await;
                     running()
                 }
             }
@@ -95,7 +92,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
         }
         (Some(run), Some(left)) => {
             copy.rotation = CopyRotation::Held(run.clone());
-            leave_unstopped(client, progress, &copy, &spec, shared, left).await;
+            leave_unstopped(client, progress, &copy, shared, left).await;
             running()
         }
     }
@@ -109,16 +106,12 @@ pub(super) async fn remove_stray<C: MachineOperations>(
     cancellation: &CancellationToken,
 ) {
     let stopping = progress.step(StepName::StoppingOld, Some(&service.name));
-    let removed = within_restart(
+    let removed = cleanup::gone(
+        client,
         machine_id,
-        cleanup::gone(
-            client,
-            machine_id,
-            ContainerLocator::Id(container_id),
-            Drain::NONE,
-            AnonymousVolumes::keep(),
-            Some(RESTART_WAIT),
-        ),
+        ContainerLocator::Id(container_id),
+        Drain::NONE,
+        AnonymousVolumes::keep(),
     );
     let answer = tokio::select! {
         answer = removed => answer,
@@ -401,9 +394,6 @@ pub(crate) async fn move_container<C: MachineOperations>(
     })
 }
 
-/// Ask `slot` on `machine_id` Gone, sent again while the Machine restarts, and say whether
-/// the Machine answered that nothing of it is there. A removal unanswered for as long as a
-/// restart takes may not have happened, and one that reads back a Container left one.
 async fn emptied<C: CopyLifecycle>(
     client: &RestartTolerant<'_, C>,
     machine_id: &MachineId,
@@ -414,13 +404,12 @@ async fn emptied<C: CopyLifecycle>(
         drain: Drain::NONE,
         anonymous_volumes: AnonymousVolumes::keep(),
     };
-    let gone = client.ensure_unsettled(machine_id, want, Some(RESTART_WAIT));
-    match tokio::time::timeout(RESTART_WAIT, gone).await {
-        Ok(Ok(EnsuredContainer::Ensured { now, .. })) => now.present().is_none(),
-        Ok(Ok(EnsuredContainer::Refused { now, refusal })) => {
+    match client.ensure_unsettled(machine_id, want).await {
+        Ok(EnsuredContainer::Ensured { now, .. }) => now.present().is_none(),
+        Ok(EnsuredContainer::Refused { now, refusal }) => {
             refusal.reason == ContainerRefusalReason::NotFound && now.present().is_none()
         }
-        Ok(Err(_)) | Err(_) => false,
+        Err(_) => false,
     }
 }
 
@@ -493,6 +482,14 @@ impl<C> Attempt<'_, C> {
             row.running(phase);
         }
     }
+
+    pub(super) async fn showing<T>(&self, call: impl Future<Output = T>) -> T {
+        let call = Box::pin(call);
+        match self.row {
+            Some(row) => row.showing(call).await,
+            None => call.await,
+        }
+    }
 }
 
 /// The progress row of one operation.
@@ -505,6 +502,21 @@ pub(super) struct Row<'a> {
 impl Row<'_> {
     pub(super) fn running(self, phase: OperationPhase) {
         self.progress.set_running(self.index, phase);
+    }
+
+    pub(super) async fn showing<T>(self, call: impl Future<Output = T>) -> T {
+        let (heard, mut reports) = tokio::sync::watch::channel(None);
+        let mut call = Box::pin(crate::cluster::progress::reporting(heard, call));
+        loop {
+            tokio::select! {
+                answer = &mut call => return answer,
+                Ok(()) = reports.changed() => {
+                    if let Some(work) = reports.borrow_and_update().clone() {
+                        self.progress.set_work(self.index, work);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -579,40 +591,22 @@ pub(super) async fn adopts_running<C: MachineOperations>(
         .unwrap_or(true)
 }
 
-/// Remove what a failed creation left in `slot`, resending while its Machine is away
-/// for as long as a restart takes, then giving up.
 pub(super) async fn discard_attempt<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
     slot: SlotKey,
 ) -> Result<(), RpcError> {
-    let discarded = client.ensure_container(
-        machine_id,
-        ContainerWant::Gone {
-            container: ContainerLocator::Key(slot),
-            drain: Drain::NONE,
-            anonymous_volumes: AnonymousVolumes::keep(),
-        },
-    );
-    within_restart(machine_id, discarded).await.map(|_| ())
-}
-
-/// `removal`'s answer, or, once it has gone unanswered for as long as a restart takes,
-/// the error of a target Machine that timed out.
-async fn within_restart<T>(
-    machine_id: &MachineId,
-    removal: impl std::future::Future<Output = Result<T, RpcError>>,
-) -> Result<T, RpcError> {
-    tokio::time::timeout(RESTART_WAIT, removal)
+    client
+        .ensure_container(
+            machine_id,
+            ContainerWant::Gone {
+                container: ContainerLocator::Key(slot),
+                drain: Drain::NONE,
+                anonymous_volumes: AnonymousVolumes::keep(),
+            },
+        )
         .await
-        .unwrap_or_else(|_| {
-            Err(crate::cluster::answered_by(
-                machine_id,
-                ConnectError::Rpc(TransportError::budget_expired(
-                    "target Machine RPC timed out",
-                )),
-            ))
-        })
+        .map(|_| ())
 }
 
 pub(super) async fn run_new<C: MachineOperations>(
@@ -645,7 +639,7 @@ pub(super) async fn run_new<C: MachineOperations>(
         }),
         rotation: RunRotation::Pending,
     };
-    let ensured = attempt.client.ensure_container(machine_id, want);
+    let ensured = attempt.showing(attempt.client.ensure_container(machine_id, want));
     let ensured = match answer {
         AnswerWhen::Started => ensured.await,
         // A cancel abandons the Machine's health wait; the caller then discards

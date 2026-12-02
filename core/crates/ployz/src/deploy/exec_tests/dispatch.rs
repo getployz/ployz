@@ -1424,7 +1424,7 @@ async fn stop_and_remove_rows_never_read_as_starting() {
     let ran = |phase| {
         vec![
             OperationStatus::Pending,
-            OperationStatus::Running { phase },
+            OperationStatus::Running { phase, work: None },
             OperationStatus::Completed,
         ]
     };

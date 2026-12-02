@@ -1669,13 +1669,11 @@ fn frame_stream(frames: Vec<OpaquePayload>, hold: bool) -> FrameStream {
     ReceiverStream::new(receiver)
 }
 
-/// Builds the service impl from the catalog: every unary RPC
-/// forwards to [`FleetService::unary`], every server stream to [`FleetService::stream`],
-/// every bidirectional stream to [`FleetService::bare`].
 macro_rules! fleet_service {
     (
         package $package:literal
         unary { $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident $(, $($unary_more:tt)*)?),)+ }
+        progress_streaming { $($progress_variant:ident: ($progress_method:ident, $progress_request:ty, $progress_response:ty, $progress_capability:ident, $progress_capability_name:literal, $progress_advertisement:ident, $progress_scope:ident $(, $($progress_more:tt)*)?),)+ }
         server_streaming { $($stream_variant:ident: ($stream_method:ident, $stream_request:ty, $stream_capability:ident, $stream_capability_name:literal, $stream_advertisement:ident, $stream_scope:ident $(, $($stream_more:tt)*)?),)+ }
         bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident $(, $($bidi_more:tt)*)?),)+ }
         capabilities { $($(#[$extra_meta:meta])* $extra_capability:ident: ($extra_capability_name:literal, $extra_advertisement:ident),)+ }
@@ -1687,6 +1685,13 @@ macro_rules! fleet_service {
             type BuildFreeStream = FrameStream;
             type TailLogsStream = FrameStream;
             type RuntimeChangesStream = FrameStream;
+            type EnsureContainerStream = FrameStream;
+            type EnsurePinnedContainerStream = FrameStream;
+            type PrepareVolumesStream = FrameStream;
+            type RemoveVolumeStream = FrameStream;
+            type PullImageStream = FrameStream;
+            type PullFreeImageStream = FrameStream;
+            type PullImageFromMachineStream = FrameStream;
 
             $(
                 async fn $unary_method(
@@ -1694,6 +1699,16 @@ macro_rules! fleet_service {
                     request: Request<OpaquePayload>,
                 ) -> Result<Response<OpaquePayload>, Status> {
                     self.unary(request)
+                }
+            )+
+
+            $(
+                async fn $progress_method(
+                    &self,
+                    request: Request<OpaquePayload>,
+                ) -> Result<Response<FrameStream>, Status> {
+                    let answer = self.unary(request)?;
+                    Ok(Response::new(frame_stream(vec![answer.into_inner()], false)))
                 }
             )+
 

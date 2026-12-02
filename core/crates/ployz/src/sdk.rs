@@ -177,7 +177,7 @@ fn volume_switch_path(body: &RpcRequestBody) -> Result<&'static str, RpcError> {
         | Body::SeedVolume(_)
         | Body::SeedCopy(_)
         | Body::SetVolumeCopy(_)
-        | Body::SetVolumeSize(_) => body.unary_path().ok_or_else(|| {
+        | Body::SetVolumeSize(_) => body.answered_once_path().ok_or_else(|| {
             RpcError::invalid_argument(format!("{} is not a unary RPC", body.command()))
         }),
         _ => Err(RpcError::invalid_argument(format!(

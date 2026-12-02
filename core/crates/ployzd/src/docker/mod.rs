@@ -115,6 +115,12 @@ pub struct LocalDocker {
     peer_pulls: Arc<peer_pull::PeerPulls>,
 }
 
+impl LocalDocker {
+    pub(crate) async fn ping(&self) -> bool {
+        self.client.ping().await.is_ok()
+    }
+}
+
 #[derive(Default)]
 struct Creates {
     started: std::sync::atomic::AtomicU64,

@@ -125,6 +125,9 @@ macro_rules! fake_machine {
         unary {
             $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident $(, $($unary_more:tt)*)?),)+
         }
+        progress_streaming {
+            $($progress_variant:ident: ($progress_method:ident, $progress_request:ty, $progress_response:ty, $progress_capability:ident, $progress_capability_name:literal, $progress_advertisement:ident, $progress_scope:ident $(, $($progress_more:tt)*)?),)+
+        }
         server_streaming {
             $($stream_variant:ident: ($stream_method:ident, $stream_request:ty, $stream_capability:ident, $stream_capability_name:literal, $stream_advertisement:ident, $stream_scope:ident $(, $($stream_more:tt)*)?),)+
         }
@@ -144,6 +147,15 @@ macro_rules! fake_machine {
                     _request: Request<OpaquePayload>,
                 ) -> Result<Response<OpaquePayload>, Status> {
                     Err(Status::unimplemented(concat!(stringify!($unary_variant), " is not used by this fixture")))
+                }
+            )+
+            $(
+                /// Answered once, as a progress row with no progress.
+                async fn $progress_method(
+                    &self,
+                    _request: Request<OpaquePayload>,
+                ) -> Result<Response<OpaquePayload>, Status> {
+                    Err(Status::unimplemented(concat!(stringify!($progress_variant), " is not used by this fixture")))
                 }
             )+
             $(
@@ -171,6 +183,13 @@ macro_rules! fake_machine {
             type BuildFreeStream = FakeStream;
             type TailLogsStream = FakeStream;
             type RuntimeChangesStream = FakeStream;
+            type EnsureContainerStream = FakeStream;
+            type EnsurePinnedContainerStream = FakeStream;
+            type PrepareVolumesStream = FakeStream;
+            type RemoveVolumeStream = FakeStream;
+            type PullImageStream = FakeStream;
+            type PullFreeImageStream = FakeStream;
+            type PullImageFromMachineStream = FakeStream;
 
             $(
                 async fn $unary_method(
@@ -178,6 +197,15 @@ macro_rules! fake_machine {
                     request: Request<OpaquePayload>,
                 ) -> Result<Response<OpaquePayload>, Status> {
                     self.0.$unary_method(request).await
+                }
+            )+
+            $(
+                async fn $progress_method(
+                    &self,
+                    request: Request<OpaquePayload>,
+                ) -> Result<Response<FakeStream>, Status> {
+                    let answer = self.0.$progress_method(request).await?;
+                    Ok(Response::new(Box::pin(tokio_stream::once(Ok(answer.into_inner())))))
                 }
             )+
             $(

@@ -209,6 +209,25 @@ async fn one_budget_covers_every_attempt_and_a_silent_machine_costs_it_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_budget_that_runs_out_after_an_earlier_reply_still_says_it_timed_out() {
+    let (mut client, record, server) = daemon(|attempt| async move {
+        if attempt == 1 {
+            return Err(tonic::Status::unavailable("restarting"));
+        }
+        std::future::pending::<()>().await;
+        Ok(listed())
+    })
+    .await;
+
+    let answer = ask(&mut client, Call::keyed().budget(Duration::from_secs(3))).await;
+
+    let error = answer.unwrap_err();
+    assert!(error.timed_out(), "{error:?}");
+    assert_eq!(record.sent().len(), 2);
+    server.abort();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_deadline_on_a_call_made_once_speaks_in_its_own_words() {
     for (deadline, words, after) in [
         (

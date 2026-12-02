@@ -145,7 +145,7 @@ fn send(
         )
     })?;
     let path = body
-        .unary_path()
+        .answered_once_path()
         .ok_or_else(|| Error::usage("request names a streaming RPC; debug sends unary RPCs"))?;
     let request = RpcRequest::from(body);
     with_client(root, |client| {

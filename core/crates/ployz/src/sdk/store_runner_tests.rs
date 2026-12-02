@@ -1081,7 +1081,6 @@ async fn a_service_created_after_its_hook_carries_the_verified_build_the_hook_go
             &client,
             &one.machine.id,
             creation(&spec, kind, key),
-            None,
         )
         .await;
         assert!(
@@ -1151,7 +1150,6 @@ async fn each_creation_under_a_registry_rule_carries_its_services_login() {
             &client,
             &one.machine.id,
             creation(&spec, kind, key),
-            None,
         )
         .await;
         assert!(
@@ -1220,7 +1218,7 @@ async fn a_drained_copy_under_a_registry_rule_pulls_with_the_applied_login() {
     );
 
     let created =
-        crate::deploy::CopyLifecycle::ensure_unsettled(&client, &one.machine.id, want, None).await;
+        crate::deploy::CopyLifecycle::ensure_unsettled(&client, &one.machine.id, want).await;
 
     assert!(
         matches!(created, Ok(ployz_core::EnsuredContainer::Ensured { .. })),

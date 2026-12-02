@@ -3306,7 +3306,8 @@ mod tests {
             [
                 &OperationStatus::Unrecognized,
                 &OperationStatus::Running {
-                    phase: OperationPhase::Unrecognized
+                    phase: OperationPhase::Unrecognized,
+                    work: None,
                 },
                 &OperationStatus::Failed {
                     error: ExecutionError::Unrecognized

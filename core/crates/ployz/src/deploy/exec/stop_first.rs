@@ -139,7 +139,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
         .map(|(machine, _, _)| *machine)
         .collect();
     join_all(withdrawn.into_iter().filter_map(|withdrawn| {
-        let Withdrawn::Held(spec, copy) = withdrawn else {
+        let Withdrawn::Held(copy) = withdrawn else {
             return None;
         };
         let (cleanup, may_run) = (&cleanup, &may_run);
@@ -172,7 +172,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
                 );
             } else {
                 // No old copy came back, so the healthy new copy serves again.
-                leave_unstopped(client, progress, &copy, &spec, shared, Left::DeployFailed).await;
+                leave_unstopped(client, progress, &copy, shared, Left::DeployFailed).await;
             }
         })
     }))
@@ -182,7 +182,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
 pub(super) enum Withdrawn {
     Gone,
     /// Held by this run and stopped: it can go back In if no old copy does.
-    Held(Box<ResolvedServiceSpec>, cleanup::Copy),
+    Held(cleanup::Copy),
     /// It may still run on this Machine.
     Running(MachineId),
 }
@@ -460,7 +460,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
 ) -> Result<cleanup::Copy, ExecutionError> {
     match shared.stop_first.claim(index) {
         Claim::Withdrawn(copy) => {
-            return stop_held(client, index, progress, old, shared, copy).await;
+            return stop_held(client, index, progress, shared, copy).await;
         }
         Claim::Restored => return Err(ExecutionError::Cancelled),
         Claim::Own => {}
@@ -477,7 +477,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
         let (left, error) = match step.map(cleanup::Rotated::failure) {
             Ok(Ok(())) => {
                 copy.rotation = now;
-                return stop_held(client, index, progress, old, shared, copy).await;
+                return stop_held(client, index, progress, shared, copy).await;
             }
             // Answered before the Machine acted, so there is nothing to put back.
             Ok(Err(RotationFailure::Refused(refusal))) => {
@@ -494,7 +494,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
             ),
         };
         copy.rotation = now;
-        leave_unstopped(client, progress, &copy, &old.resolved_spec, shared, left).await;
+        leave_unstopped(client, progress, &copy, shared, left).await;
         return Err(error);
     }
     stop_withdrawn(client, index, progress, &copy).await?;
@@ -505,7 +505,6 @@ pub(super) async fn stop_held<C: MachineOperations>(
     client: &C,
     index: usize,
     progress: &Progress,
-    old: &ContainerObservation,
     shared: &Shared<'_>,
     copy: cleanup::Copy,
 ) -> Result<cleanup::Copy, ExecutionError> {
@@ -513,7 +512,7 @@ pub(super) async fn stop_held<C: MachineOperations>(
         Ok(()) => Ok(copy),
         Err(error) => {
             let left = left_by(error.clone());
-            leave_unstopped(client, progress, &copy, &old.resolved_spec, shared, left).await;
+            leave_unstopped(client, progress, &copy, shared, left).await;
             Err(error)
         }
     }
@@ -526,14 +525,15 @@ pub(super) async fn stop_withdrawn<C: MachineOperations>(
     copy: &cleanup::Copy,
 ) -> Result<(), ExecutionError> {
     progress.set_running(index, OperationPhase::StoppingContainer);
-    stop(
-        client,
-        &copy.machine_id,
-        &copy.container_id,
-        Drain::DEFAULT,
-        None,
-    )
-    .await
+    Row { progress, index }
+        .showing(stop(
+            client,
+            &copy.machine_id,
+            &copy.container_id,
+            Drain::DEFAULT,
+            None,
+        ))
+        .await
 }
 
 /// A copy this run Held goes back In, so a Service it was serving keeps serving.
@@ -541,7 +541,6 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
     client: &C,
     progress: &Progress,
     copy: &cleanup::Copy,
-    spec: &ResolvedServiceSpec,
     shared: &Shared<'_>,
     left: Left,
 ) {
@@ -549,18 +548,18 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
         shared.report.leave_running(progress, copy, left);
         return;
     }
-    let not_restored =
-        match cleanup::bring_in(client, copy, spec, Some(shared.plan.run().clone())).await {
-            Ok(brought) => match brought.not_in() {
-                Ok(()) => None,
-                Err(NotIn::Health(_)) => Some("it failed health".to_owned()),
-                Err(NotIn::OlderThanIn(_)) => {
-                    return retire_older(client, progress, copy, shared).await;
-                }
-                Err(NotIn::Refused(refusal)) => Some(refusal.message),
-            },
-            Err(error) => Some(error.message),
-        };
+    let not_restored = match cleanup::bring_in(client, copy, Some(shared.plan.run().clone())).await
+    {
+        Ok(brought) => match brought.not_in() {
+            Ok(()) => None,
+            Err(NotIn::Health(_)) => Some("it failed health".to_owned()),
+            Err(NotIn::OlderThanIn(_)) => {
+                return retire_older(client, progress, copy, shared).await;
+            }
+            Err(NotIn::Refused(refusal)) => Some(refusal.message),
+        },
+        Err(error) => Some(error.message),
+    };
     match not_restored {
         None => shared.report.leave_running(progress, copy, left),
         Some(why) => {
@@ -672,7 +671,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
         }
         CopyRotation::In | CopyRotation::Held(_) => {}
     }
-    match cleanup::bring_in(client, old, spec, Some(shared.plan.run().clone()))
+    match cleanup::bring_in(client, old, Some(shared.plan.run().clone()))
         .await
         .map(cleanup::BroughtIn::not_in)
     {
@@ -745,8 +744,7 @@ struct Inspected {
 /// a new copy left Pending would keep every proxy routing the copies not
 /// yet withdrawn.
 enum StepCopy {
-    /// The copy and the spec it ran.
-    Unclaimed(cleanup::Copy, Box<ResolvedServiceSpec>),
+    Unclaimed(cleanup::Copy),
     /// The Service failed before the task claimed it, so it was brought back.
     Restored,
 }
@@ -847,7 +845,7 @@ impl<'a> StopFirstSteps<'a> {
         };
         let mut withdrawn = inspected.withdrawn.lock().expect("withdrawn copies lock");
         match withdrawn.remove(&index) {
-            Some(StepCopy::Unclaimed(copy, _)) => Claim::Withdrawn(copy),
+            Some(StepCopy::Unclaimed(copy)) => Claim::Withdrawn(copy),
             Some(StepCopy::Restored) => {
                 withdrawn.insert(index, StepCopy::Restored);
                 Claim::Restored
@@ -874,16 +872,16 @@ impl<'a> StopFirstSteps<'a> {
                 if !in_group(*task) {
                     continue;
                 }
-                if let StepCopy::Unclaimed(copy, spec) =
-                    std::mem::replace(entry, StepCopy::Restored)
-                {
-                    unclaimed.push((copy, spec));
+                if let StepCopy::Unclaimed(copy) = std::mem::replace(entry, StepCopy::Restored) {
+                    unclaimed.push(copy);
                 }
             }
         }
-        join_all(unclaimed.iter().map(|(copy, spec)| {
-            leave_unstopped(client, progress, copy, spec, shared, Left::Interrupted)
-        }))
+        join_all(
+            unclaimed
+                .iter()
+                .map(|copy| leave_unstopped(client, progress, copy, shared, Left::Interrupted)),
+        )
         .await;
     }
 }
@@ -970,31 +968,19 @@ async fn withdraw_step<C: MachineOperations>(
         if let Some(error) = error {
             failed.get_or_insert(error);
         }
-        withdrawn.push((task, observed, copy, left));
+        withdrawn.push((task, copy, left));
     }
     if failed.is_some() {
-        join_all(withdrawn.iter().map(|(_, observed, copy, left)| {
+        join_all(withdrawn.iter().map(|(_, copy, left)| {
             let left = left.clone().unwrap_or(Left::Interrupted);
-            leave_unstopped(
-                client,
-                progress,
-                copy,
-                &observed.resolved_spec,
-                shared,
-                left,
-            )
+            leave_unstopped(client, progress, copy, shared, left)
         }))
         .await;
         withdrawn.clear();
     }
     let withdrawn = withdrawn
         .into_iter()
-        .map(|(task, observed, copy, _)| {
-            (
-                task,
-                StepCopy::Unclaimed(copy, Box::new(observed.resolved_spec.clone())),
-            )
-        })
+        .map(|(task, copy, _)| (task, StepCopy::Unclaimed(copy)))
         .collect();
     Inspected {
         old,
