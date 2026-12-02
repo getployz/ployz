@@ -30,6 +30,7 @@ import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.serve
 export const RUN_STORE_DEPLOYMENT_FUNCTION_ID = "run-store-deployment";
 /** A step's tries past its first. Each step gets them anew. */
 const STORE_DEPLOYMENT_RETRIES = 2;
+const SERVERS_UNCHECKED = "Couldn't check whether your servers can deploy this. Nothing was deployed. Try again.";
 
 /**
  * Cloud's worker runs each admitted Config Store Deployment: one step claims, prepares, confirms and records it in
@@ -62,15 +63,19 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         return { outranked: event.data.deploymentId };
       }
       const runner = storeDeploymentRunner(runId);
-      const lacking = await step.run("servers-lacking", () => runEffect(serversLackingWhilePrefetching(event.data, runner)));
-      if (lacking.length > 0) {
-        const failure = `Deploys need a newer Ployz on ${lacking.join(", ")}`;
+      const lastTry = attempt + 1 >= (maxAttempts ?? STORE_DEPLOYMENT_RETRIES + 1);
+      const read = await step.run("servers-lacking", () => runEffect(serversLackingWhilePrefetching(event.data, runner).pipe(
+        Effect.filterOrFail((servers) => servers.checked || lastTry, () => new Error(SERVERS_UNCHECKED)),
+      )));
+      const servers = Array.isArray(read) ? { checked: true as const, lacking: read } : read;
+      if (!servers.checked || servers.lacking.length > 0) {
+        const failure = servers.checked ? `Deploys need a newer Ployz on ${servers.lacking.join(", ")}` : SERVERS_UNCHECKED;
         const failed = await step.run("servers-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, failure)));
         await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
         return failed;
       }
       const github = await step.run("plan-builds", () => runEffect(planStoreGithubBuilds(event.data, runner)));
-      const started = await startGithubBuilds(step, runEffect, event.data, github, runner, attempt + 1 >= (maxAttempts ?? STORE_DEPLOYMENT_RETRIES + 1));
+      const started = await startGithubBuilds(step, runEffect, event.data, github, runner, lastTry);
       const walked = await Promise.all(github.map((target, index) => walkGithub(event.data.organizationId, target, started[index], runner, step, runEffect)));
       const disconnected = walked.find((failed) => failed !== null);
       if (disconnected !== undefined) {
