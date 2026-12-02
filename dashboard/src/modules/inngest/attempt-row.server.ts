@@ -125,7 +125,8 @@ export function attemptRows<T extends AttemptTable>(concrete: T, notFound: strin
   /**
    * Ask the Engine once. The row is claimed (`running`) right before the call and ended with its answer right after,
    * in one step: a retry that finds the row running knows the Engine may have been asked, ends it with `lost` and never
-   * asks again; one that finds it ended returns what's there. `prepare` reads whatever the call needs while the row is
+   * asks again, or, with `lost` null, leaves it running for the caller to wait on; one that finds it ended returns what's
+   * there. `prepare` reads whatever the call needs while the row is
    * still pending, so a failure there is retried rather than ending a row the Engine was never asked about; it may
    * settle the row itself instead. `call` answers with the values that end the row; the write is retried here rather
    * than by asking again. An end replaces only a row in `endsFrom`.
@@ -134,7 +135,7 @@ export function attemptRows<T extends AttemptTable>(concrete: T, notFound: strin
     input: {
       readonly id: string;
       readonly runId: string;
-      readonly lost: Values<T>;
+      readonly lost: Values<T> | null;
       readonly endsFrom: readonly StateOf<T>[];
       readonly prepare: Effect.Effect<Prepared<Ready, StateOf<T>>, PrepareError, PrepareContext>;
       readonly call: (ready: Ready) => Effect.Effect<Values<T>, CallError, CallContext>;
@@ -143,7 +144,7 @@ export function attemptRows<T extends AttemptTable>(concrete: T, notFound: strin
     const { id, runId } = input;
     const current = yield* stateOf(id);
     if (current === "running") {
-      yield* end(id, runId, input.lost, ["running"]);
+      if (input.lost !== null) yield* end(id, runId, input.lost, ["running"]);
       return yield* stateOf(id);
     }
     if (current !== "pending") return current;

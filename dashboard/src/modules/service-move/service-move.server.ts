@@ -134,16 +134,10 @@ export const bindServiceMoveRun = (request: MoveRequest, runId: string) =>
 export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function* (request: MoveRequest, runId: string) {
   const { drizzle } = yield* Database;
   const id = request.attemptId;
-  const [current] = yield* drizzle.select({ state: serviceMove.state, startedAt: serviceMove.startedAt }).from(serviceMove)
-    .where(rows.owned(id, runId));
-  const now = yield* Clock.currentTimeMillis;
-  if (current?.state === "running" && current.startedAt !== null && now < current.startedAt.getTime() + SERVICE_MOVE_ALIVE_MS) {
-    return { attemptId: id, state: "running" as const };
-  }
   const state = yield* rows.executeOnce({
     id,
     runId,
-    lost: ended("lost"),
+    lost: null,
     endsFrom: ["running"],
     prepare: Effect.gen(function* () {
       const [row] = yield* drizzle.select().from(serviceMove).where(eq(serviceMove.id, id));
@@ -161,7 +155,11 @@ export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function*
         Effect.catchDefect(() => Effect.succeed(ended("lost"))),
       ),
   });
-  return { attemptId: id, state };
+  if (state !== "running") return { attemptId: id, state };
+  const [running] = yield* drizzle.select({ startedAt: serviceMove.startedAt }).from(serviceMove).where(rows.owned(id, runId));
+  const now = yield* Clock.currentTimeMillis;
+  if (running?.startedAt == null || now < running.startedAt.getTime() + SERVICE_MOVE_ALIVE_MS) return { attemptId: id, state };
+  return { attemptId: id, state: (yield* rows.end(id, runId, ended("lost"), ["running"])) ?? (yield* rows.stateOf(id)) };
 });
 
 const RUN_ENDS = { failure: "not_started", cancellation: "cancelled" } as const satisfies Record<string, Exclude<ServiceMoveEndCode, "refused">>;

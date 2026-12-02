@@ -62,7 +62,7 @@ export function moveAlert(latest: ServiceMoveProgress | null | undefined) {
     case null:
       return null;
     case "running":
-      return { title: `Moved to ${landedOn}`, description: `The old copy is still running on ${from}.` };
+      return { title: `Moved to ${landedOn}`, description: `Couldn't confirm the old copy on ${from} stopped.` };
     case "in":
       return { title: UNCONFIRMED, description: `The old copy still serves on ${from}. Move it again to finish.` };
     case "not_routed":

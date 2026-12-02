@@ -168,6 +168,25 @@ describe("move-service", () => {
     expect((await request()).ok).toBe(true);
   });
 
+  it("leaves the row running when two invocations race to claim it, and asks the Engine once", async () => {
+    let settle: (moved: ServiceMoveReport) => void = () => undefined;
+    answer = () => new Promise((resolve) => { settle = resolve; });
+    const admitted = await request();
+    if (!admitted.ok) throw new Error("refused");
+    const request_ = { attemptId: admitted.id, organizationId };
+    await runEffect(bindServiceMoveRun(request_, "run-race"));
+    const invocations = [runEffect(executeServiceMoveOnce(request_, "run-race")), runEffect(executeServiceMoveOnce(request_, "run-race"))];
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const second = await Promise.race(invocations);
+    expect(second).toEqual({ attemptId: admitted.id, state: "running" });
+    expect(await latest()).toMatchObject({ state: "running" });
+
+    settle(report({ kind: "stopped" }));
+    expect((await Promise.all(invocations)).map(({ state }) => state).sort()).toEqual(["moved", "running"]);
+    expect(calls).toHaveLength(1);
+    expect(await latest()).toMatchObject({ state: "moved" });
+  });
+
   it("admits only one of a move and a restart asked at the same instant", async () => {
     const inTransaction = <A, E extends Error>(admit: Effect.Effect<A, E, Database | InngestClient>) =>
       runEffect(Effect.gen(function* () { return yield* (yield* Database).transaction(admit); }));

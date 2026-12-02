@@ -15,12 +15,14 @@ export function MoveServiceDialog({ subject, open, onOpenChange, onMove }: {
   onMove: (from: string, to: string) => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
-  const [to, setTo] = useState<string | null>(null);
+  const [pair, setPair] = useState<{ readonly from: string; readonly to: string } | null>(null);
   const choices = useMoveChoices(subject, { enabled: open });
   const sources: readonly MoveSource[] = choices.data ?? [];
   const source = sources.length === 1 ? sources[0] : sources.find(({ server }) => server.id === picked);
   const from = source?.server.id ?? null;
   const destinations = source?.destinations ?? [];
+  const eligible = (id: string) => destinations.some(({ server, refused }) => server.id === id && refused === undefined);
+  const to = pair !== null && pair.from === from && eligible(pair.to) ? pair.to : null;
   const nameOf = (id: string | null, servers: readonly { readonly id: string; readonly name: string }[]) => servers.find((server) => server.id === id)?.name;
 
   return (
@@ -32,7 +34,7 @@ export function MoveServiceDialog({ subject, open, onOpenChange, onMove }: {
         {sources.length > 1 ? (
           <Field>
             <FieldLabel>From</FieldLabel>
-            <Select value={from} onValueChange={(next) => { setPicked(next); setTo(null); }}>
+            <Select value={from} onValueChange={setPicked}>
               <SelectTrigger aria-label="From"><SelectValue placeholder="Pick a server">{nameOf(from, sources.map(({ server }) => server))}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectGroup>
@@ -44,7 +46,7 @@ export function MoveServiceDialog({ subject, open, onOpenChange, onMove }: {
         ) : null}
         <Field data-invalid={choices.isError || undefined}>
           <FieldLabel>To</FieldLabel>
-          <Select value={to} disabled={source === undefined} onValueChange={setTo}>
+          <Select value={to} disabled={from === null} onValueChange={(next) => setPair(from === null || next === null ? null : { from, to: next })}>
             <SelectTrigger aria-label="To">
               <SelectValue placeholder={choices.isFetching ? "Loading…" : "Pick a server"}>{nameOf(to, destinations.map(({ server }) => server))}</SelectValue>
             </SelectTrigger>
