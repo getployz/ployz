@@ -619,7 +619,21 @@ fn filter_bridged() -> Result<(), NetworkError> {
     let sysctl = |family| format!("/proc/sys/net/bridge/bridge-nf-call-{family}");
     let mut turned_on = Vec::new();
     if !Path::new(&sysctl("iptables")).exists() {
-        super::checked_command("modprobe", &["br_netfilter"])?;
+        let cause = match Command::new("modprobe").arg("br_netfilter").output() {
+            Ok(output) if output.status.success() => None,
+            Ok(output) => Some(format!(
+                "`modprobe br_netfilter` failed: {}. This kernel may not have the module",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(
+                "modprobe isn't installed to load it. Install the kmod package, then `systemctl restart ployz`"
+                    .to_owned(),
+            ),
+            Err(error) => Some(format!("`modprobe br_netfilter` couldn't run: {error}")),
+        };
+        if let Some(cause) = cause {
+            return Err(NetworkError::BridgeFilterMissing { cause });
+        }
         turned_on.push("loaded br_netfilter".to_owned());
     }
     for family in ["iptables", "ip6tables"] {

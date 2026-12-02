@@ -121,6 +121,10 @@ pub enum NetworkError {
     #[error("{program} failed: {stderr}")]
     Command { program: String, stderr: String },
     #[error(
+        "traffic between Containers on this Server has to pass the firewall, which needs the kernel's br_netfilter module, and {cause}"
+    )]
+    BridgeFilterMissing { cause: String },
+    #[error(
         "UDP port {port} is in use by {}, so WireGuard can't listen; find it with sudo ss -ulpn 'sport = :{port}' and free the port",
         holder.as_deref().unwrap_or("another program")
     )]
