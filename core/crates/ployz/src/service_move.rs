@@ -74,13 +74,13 @@ pub enum MoveRefusal {
     #[error("{service} runs on {}; add {}", names(.servers), from_flags(.servers))]
     WhichCopy {
         service: QualifiedService,
-        servers: Vec<MachineName>,
+        servers: Vec<MachineTarget>,
     },
     #[error("{service} has no copy on {from}; it runs on {}", names(.servers))]
     NoCopy {
         service: QualifiedService,
         from: MachineName,
-        servers: Vec<MachineName>,
+        servers: Vec<MachineTarget>,
     },
     #[error("{service} already runs on {to}; name another server with --to")]
     SameServer {
@@ -153,7 +153,7 @@ impl fmt::Display for NoServices {
     }
 }
 
-fn names(servers: &[MachineName]) -> String {
+fn names(servers: &[MachineTarget]) -> String {
     listed(servers, ", ")
 }
 
@@ -165,7 +165,7 @@ fn listed(items: &[impl fmt::Display], separator: &str) -> String {
         .join(separator)
 }
 
-fn from_flags(servers: &[MachineName]) -> String {
+fn from_flags(servers: &[MachineTarget]) -> String {
     servers
         .iter()
         .map(|server| format!("--from {server}"))
@@ -261,9 +261,19 @@ pub(crate) fn plan(
         .collect::<Vec<_>>();
     let mut holders = holding
         .iter()
-        .map(|machine| machine.name.clone())
+        .map(|machine| {
+            if holding
+                .iter()
+                .any(|other| other.id != machine.id && other.name == machine.name)
+            {
+                MachineTarget::from(&machine.id)
+            } else {
+                MachineTarget::parse(machine.name.as_str())
+                    .expect("a Machine Name is a Machine Target")
+            }
+        })
         .collect::<Vec<_>>();
-    holders.sort();
+    holders.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     let unfinished = snapshot
         .containers
         .iter()

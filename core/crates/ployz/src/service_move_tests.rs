@@ -203,10 +203,15 @@ fn two_servers_under_one_name_are_two_holders() {
     let mut snapshot = cluster(vec![copy('a', '1', 1, &spec), copy('b', '2', 1, &spec)]);
     on(&mut snapshot, '2').machine.name = MachineName::parse("s1").unwrap();
 
-    assert!(matches!(
-        moving(&snapshot, "s3", None),
-        Err(MoveRefusal::WhichCopy { .. })
-    ));
+    let (one, two) = (id('1').to_string(), id('2').to_string());
+    assert_eq!(
+        refusal(&snapshot, "s3", None),
+        format!("app/web runs on {one}, {two}; add --from {one} or --from {two}")
+    );
+    assert_eq!(
+        moving(&snapshot, "s3", Some(&two)).unwrap().copy.machine_id,
+        id('2')
+    );
 }
 
 #[test]
