@@ -525,10 +525,7 @@ pub struct DeploySnapshot {
     pub container_omissions: Vec<MachineId>,
     /// Fresh telemetry by Machine, or `None` for snapshot paths that cannot create endpoints.
     pub capacity: Option<BTreeMap<MachineId, BridgeEndpointCapacity>>,
-    /// The Servers the entry's store shows holding a Container or Volume of the Deploy's
-    /// Namespace, read only when a listing went unanswered; `None` when unread or when
-    /// any stored row didn't decode.
-    pub stored_holders: Option<BTreeSet<MachineId>>,
+    pub known_namespace_holders: Option<BTreeSet<MachineId>>,
 }
 
 impl DeploySnapshot {

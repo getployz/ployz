@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::DeploySnapshot;
 use crate::deploy::ListingGapKind;
 use ployz_core::{
-    DeployWarning, DockerVolumeName, MachineId, MembershipEvidence, Namespace, ObservationGap,
-    ObservationGapReason, ObservationKind, QualifiedService, RequestedServiceSpec, ServiceMode,
-    ServicePlacementEligibility, ServiceRemovals,
+    DeployWarning, DockerVolumeName, MachineId, MachineObservation, MembershipEvidence, Namespace,
+    ObservationGap, ObservationGapReason, ObservationKind, QualifiedService, RequestedServiceSpec,
+    ServiceMode, ServicePlacementEligibility, ServiceRemovals,
 };
 
 /// `removals` names the Services this Deploy must take out wherever they run, and
@@ -205,11 +205,6 @@ pub(super) fn warnings(
     warnings
 }
 
-/// Clear the gap of each Server this Deploy picked nothing on, that went unanswered or
-/// down, and that the entry's store shows holding nothing of `namespace`: its warning
-/// still names it, and the Deploy is whole without it. A Deploy that removes anything,
-/// a Global Service it could run, a first copy pinned to it, or a store that couldn't
-/// be read keeps the gap.
 pub(super) fn release_unpicked(
     warnings: &mut Vec<DeployWarning>,
     namespace: &Namespace,
@@ -219,7 +214,7 @@ pub(super) fn release_unpicked(
     picked: &BTreeSet<MachineId>,
     first_copies: &BTreeMap<DockerVolumeName, MachineId>,
 ) {
-    let Some(holders) = &snapshot.stored_holders else {
+    let Some(holders) = &snapshot.known_namespace_holders else {
         return;
     };
     if removing {
@@ -259,38 +254,14 @@ pub(super) fn release_unpicked(
         let Some(machine) = snapshot.machine(machine_id) else {
             continue;
         };
-        let unanswered = match kind {
-            ObservationKind::Container => snapshot.silent(machine),
-            ObservationKind::Volume => {
-                snapshot
-                    .volume_snapshot
-                    .machine_failures
-                    .iter()
-                    .any(|failure| {
-                        failure.machine_id == machine_id && failure.error.target_unanswered()
-                    })
-            }
-            ObservationKind::Unrecognized => false,
-        };
         let down = gap
             .as_ref()
             .is_some_and(|gap| gap.reason == ObservationGapReason::Down);
-        let global = requested.iter().any(|spec| {
-            matches!(spec.mode, ServiceMode::Global)
-                && !matches!(
-                    spec.placement_eligibility_in_namespace(
-                        namespace,
-                        &machine.machine,
-                        machine.storage.as_ref()
-                    ),
-                    ServicePlacementEligibility::Ineligible(_)
-                )
-        });
-        if (unanswered || down)
-            && !global
+        if (down || unanswered(snapshot, kind, machine))
             && !picked.contains(&machine_id)
             && !holders.contains(&machine_id)
             && !first_copies.values().any(|home| *home == machine_id)
+            && !runs_a_global_service(namespace, requested, machine)
             && !affected_existing(kind, machine_id, namespace, requested, &[], snapshot)
         {
             *gap = None;
@@ -338,6 +309,44 @@ pub(super) fn release_unpicked(
             *machine_name = Some(machine.machine.name.clone());
         }
     }
+}
+
+fn unanswered(
+    snapshot: &DeploySnapshot,
+    kind: ObservationKind,
+    machine: &MachineObservation,
+) -> bool {
+    match kind {
+        ObservationKind::Container => snapshot.silent(machine),
+        ObservationKind::Volume => {
+            snapshot
+                .volume_snapshot
+                .machine_failures
+                .iter()
+                .any(|failure| {
+                    failure.machine_id == machine.machine.id && failure.error.target_unanswered()
+                })
+        }
+        ObservationKind::Unrecognized => false,
+    }
+}
+
+fn runs_a_global_service(
+    namespace: &Namespace,
+    requested: &[RequestedServiceSpec],
+    machine: &MachineObservation,
+) -> bool {
+    requested.iter().any(|spec| {
+        matches!(spec.mode, ServiceMode::Global)
+            && !matches!(
+                spec.placement_eligibility_in_namespace(
+                    namespace,
+                    &machine.machine,
+                    machine.storage.as_ref()
+                ),
+                ServicePlacementEligibility::Ineligible(_)
+            )
+    })
 }
 
 fn relevant_kind(kind: ObservationKind, spec: &RequestedServiceSpec) -> bool {
@@ -740,7 +749,7 @@ mod tests {
                         "target Machine RPC timed out".into(),
                     ),
                 }],
-                stored_holders: holders,
+                known_namespace_holders: holders,
                 ..Default::default()
             };
             let namespace = Namespace::parse("shop").unwrap();

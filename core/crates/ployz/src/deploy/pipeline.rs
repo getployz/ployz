@@ -597,12 +597,15 @@ async fn gather_deploy_snapshot(
     snapshot.storage_capacity = storage_capacity;
     if snapshot.listing_gaps().next().is_some() || snapshot.volume_snapshot.gaps().next().is_some()
     {
-        snapshot.stored_holders = stored_holders(client, intent).await;
+        snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
     }
     Ok(snapshot)
 }
 
-async fn stored_holders(client: &Client, intent: &DeployIntent) -> Option<BTreeSet<MachineId>> {
+async fn stored_namespace_holders(
+    client: &Client,
+    intent: &DeployIntent,
+) -> Option<BTreeSet<MachineId>> {
     let view = tokio::time::timeout(crate::connect::target_read_timeout(), async {
         client.runtime_rows().await
     })
