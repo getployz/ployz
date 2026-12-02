@@ -332,7 +332,7 @@ pub(super) fn current(
     in_scope(selector, scoped)
 }
 
-pub fn exec(root: &ArgMatches) -> Result<(), Error> {
+pub fn exec(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let typed = leaf
         .get_one::<String>("service")
@@ -376,11 +376,12 @@ pub fn exec(root: &ArgMatches) -> Result<(), Error> {
                     } = &error
                     {
                         let gaps = crate::ui::Gaps::of(gaps).named(names.iter());
-                        return crate::ui::finish_fanout("container", &None::<()>, &gaps, || {
-                            crate::ui::note(format_args!(
-                                "No running container of {service:?} on the Servers that answered."
-                            ));
-                        });
+                        crate::ui::note(format_args!(
+                            "No running container of {service:?} on the Servers that answered."
+                        ));
+                        crate::ui::printed();
+                        gaps.warn();
+                        return gaps.outcome().map(|()| out.end());
                     }
                     return Err(error.into());
                 }
@@ -393,12 +394,12 @@ pub fn exec(root: &ArgMatches) -> Result<(), Error> {
                 (!detach && stdin_is_readable()).then(|| spawn_stdin(session.input.clone()));
             let resize_task = tty.then(|| spawn_resize(session.input.clone()));
             drop(session.input);
-            let ended = forward_exec(&mut session.output, detach).await;
+            let ended = forward_exec(&mut session.output, detach, out).await;
             if let Some(task) = resize_task {
                 task.abort();
             }
             if detach {
-                return ended.map(drop);
+                return ended.map(|_| out.end());
             }
             if !matches!(ended, Ok(0))
                 && let Ok(Ok(Some(stopped))) = tokio::time::timeout(
@@ -417,7 +418,7 @@ pub fn exec(root: &ArgMatches) -> Result<(), Error> {
                 );
             }
             match ended? {
-                0 => Ok(()),
+                0 => Ok(out.end()),
                 exit => Err(Error::exit(u8::try_from(exit).unwrap_or(1))),
             }
         })
@@ -433,13 +434,10 @@ const EXEC_STOPPED_CHECK: std::time::Duration = std::time::Duration::from_secs(3
 async fn forward_exec(
     output: &mut crate::operator::ExecOutput,
     detach: bool,
+    out: crate::ui::Raw,
 ) -> Result<i32, Error> {
     let mut written = ExecWriter::default();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a container's output, relayed byte for byte"
-    )]
-    let (mut stdout, mut stderr) = (crate::ui::relayed_stdout(), crate::ui::relayed_stderr());
+    let (mut stdout, mut stderr) = (out.stdout(), out.stderr());
     while let Some(payload) = output.next().await {
         let frame = match payload.map(|payload| ExecResponseFrame::decode(&payload)) {
             Ok(Ok(frame)) => frame,
@@ -545,12 +543,12 @@ impl ExecWriter {
 }
 
 /// Stream Service logs; every Service of the Environment when none is named.
-pub fn logs(root: &ArgMatches) -> Result<(), Error> {
+pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let named = string_values(leaf, "service-or-container");
     let options = log_options(leaf)?;
     if leaf.get_flag("history") {
-        return history_logs(root, &named, &options);
+        return history_logs(root, &named, &options, out).map(|()| out.end());
     }
     let store = leaf
         .get_one::<String>("deployment")
@@ -562,7 +560,7 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
         .map(|store| super::deploy::deployment_id(leaf, store, "deployment"))
         .transpose()?;
     if let Some(id) = deployment.as_ref().filter(|_| leaf.get_flag("build")) {
-        return build_logs(root, id, &named);
+        return build_logs(root, id, &named, out.one_object());
     }
     // A Deployment names its Environment, whatever the scope says.
     let namespace = match (&deployment, &store) {
@@ -622,7 +620,16 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
             || args.iter().any(|arg| !arg.containers.is_empty()),
     };
     if args.is_empty() && !removed.is_empty() {
-        return removed_logs(root, namespace.as_ref(), &removed, &read, &machines, utc);
+        return removed_logs(
+            root,
+            namespace.as_ref(),
+            &removed,
+            &read,
+            &machines,
+            utc,
+            out,
+        )
+        .map(|()| out.end());
     }
     let (reading_read, reading_machines) = (read.clone(), machines.clone());
     let asked_services = args
@@ -644,6 +651,7 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
                 deployment,
                 utc,
                 nothing_running: &reading_nothing,
+                out,
             };
             reading.run(client, reading_read, cancellation).await
         })
@@ -660,19 +668,19 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
                     .iter()
                     .map(|asked| (asked.namespace == scoped.namespace).then(|| asked.name.clone()))
                     .collect::<Option<Vec<_>>>()?;
-                Some(kept_in_cloud(root, scoped, &names, &read, utc))
+                Some(kept_in_cloud(root, scoped, &names, &read, utc, out))
             }) {
-                Some(Ok(Some(outcome))) => outcome,
+                Some(Ok(Some(outcome))) => outcome.map(|()| out.end()),
                 Some(Ok(None) | Err(_)) | None => Err(error),
             };
         }
         credential => credential?,
     };
     if let Some(credential) = credential {
-        return super::cloud_read::logs(&credential, fallback);
+        return super::cloud_read::logs(&credential, fallback, out.one_object());
     }
     if removed.is_empty() {
-        return Ok(());
+        return Ok(out.end());
     }
     removed_logs(
         root,
@@ -681,12 +689,19 @@ pub fn logs(root: &ArgMatches) -> Result<(), Error> {
         &read,
         &machines,
         utc,
+        out,
     )
+    .map(|()| out.end())
 }
 
 /// `--history`: what Ployz Cloud stored of the Environment's logs, searched with `--grep`,
 /// without asking a Server.
-fn history_logs(root: &ArgMatches, named: &[String], options: &LogsOptions) -> Result<(), Error> {
+fn history_logs(
+    root: &ArgMatches,
+    named: &[String],
+    options: &LogsOptions,
+    out: crate::ui::Lines,
+) -> Result<(), Error> {
     let leaf = leaf_matches(root);
     let runtime = super::runtime()?;
     let Some(credential) = super::route::signed_in(&runtime, leaf)? else {
@@ -758,7 +773,7 @@ fn history_logs(root: &ArgMatches, named: &[String], options: &LogsOptions) -> R
     }
     let utc = leaf.get_flag("utc");
     for line in &stored.lines {
-        print_stored(line, utc)?;
+        out.put(&Stored { line, utc })?;
     }
     Ok(())
 }
@@ -770,6 +785,7 @@ fn removed_logs(
     options: &LogsOptions,
     machines: &[FanoutSelector],
     utc: bool,
+    out: crate::ui::Lines,
 ) -> Result<(), Error> {
     let scoped =
         scoped.ok_or_else(|| Error::usage("Name the Environment with --project and --env"))?;
@@ -803,7 +819,7 @@ fn removed_logs(
     )?;
     let Some(first) = stored.missing.first() else {
         for line in &stored.lines {
-            print_stored(line, utc)?;
+            out.put(&Stored { line, utc })?;
         }
         return Ok(());
     };
@@ -811,7 +827,7 @@ fn removed_logs(
         return Err(scoped.no_service(first));
     }
     for line in &stored.lines {
-        print_stored(line, utc)?;
+        out.put(&Stored { line, utc })?;
     }
     for name in &stored.missing {
         crate::ui::warn(format!(
@@ -830,6 +846,7 @@ fn kept_in_cloud(
     names: &[ployz_core::ServiceName],
     options: &LogsOptions,
     utc: bool,
+    out: crate::ui::Lines,
 ) -> Result<Option<Result<(), Error>>, Error> {
     let runtime = super::runtime()?;
     let Some(credential) = super::route::cloud_runs(&runtime, leaf_matches(root))? else {
@@ -852,7 +869,7 @@ fn kept_in_cloud(
         return Ok(None);
     }
     for line in &stored.lines {
-        print_stored(line, utc)?;
+        out.put(&Stored { line, utc })?;
     }
     Ok(Some(if stored.missing.is_empty() {
         Ok(())
@@ -870,6 +887,7 @@ struct Reading<'a> {
     utc: bool,
     /// Set when the first look found no container to read, so the caller may ask Cloud.
     nothing_running: &'a std::cell::Cell<bool>,
+    out: crate::ui::Lines,
 }
 
 const FOLLOW_LOOK: std::time::Duration = std::time::Duration::from_secs(2);
@@ -942,6 +960,7 @@ impl Reading<'_> {
             let deployments = scope.deployments();
             printed.borrow_mut().begin_round();
             let print = print_logs(
+                self.out,
                 merge_logs(inputs, round.clone()),
                 self.utc,
                 &deployments,
@@ -1062,7 +1081,12 @@ impl Reading<'_> {
 }
 
 /// Print Deployment `id`'s build logs: each Service in `named`, or every build.
-fn build_logs(root: &ArgMatches, id: &DeploymentId, named: &[String]) -> Result<(), Error> {
+fn build_logs(
+    root: &ArgMatches,
+    id: &DeploymentId,
+    named: &[String],
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let store = super::store::store(root)?;
     let services = if named.is_empty() {
         store
@@ -1083,7 +1107,7 @@ fn build_logs(root: &ArgMatches, id: &DeploymentId, named: &[String]) -> Result<
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    crate::ui::finish(&serde_json::json!({ "builds": builds }), || {
+    out.reply(&serde_json::json!({ "builds": builds }), || {
         if builds.is_empty() {
             crate::ui::note("That Deployment built nothing.");
         }
@@ -1107,7 +1131,7 @@ fn build_logs(root: &ArgMatches, id: &DeploymentId, named: &[String]) -> Result<
     })
 }
 
-pub fn machine_logs(root: &ArgMatches) -> Result<(), Error> {
+pub fn machine_logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let services = leaf
         .get_many::<String>("service")
@@ -1135,6 +1159,7 @@ pub fn machine_logs(root: &ArgMatches) -> Result<(), Error> {
                 open_machine_logs(client, &services, &machines, options, cancellation.clone())
                     .await?;
             print_logs(
+                out,
                 merge_logs(inputs, cancellation),
                 utc,
                 &HashMap::new(),
@@ -1143,13 +1168,13 @@ pub fn machine_logs(root: &ArgMatches) -> Result<(), Error> {
                 None,
             )
             .await?;
-            gaps.outcome()
+            gaps.outcome().map(|()| out.end())
         })
     })
 }
 
 /// Forward a loopback port to a container of the Service that may serve, until interrupted.
-pub fn port_forward(root: &ArgMatches) -> Result<(), Error> {
+pub fn port_forward(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let service = ServiceSelector::parse(
         leaf.get_one::<String>("service")
@@ -1162,7 +1187,7 @@ pub fn port_forward(root: &ArgMatches) -> Result<(), Error> {
             .ok_or_else(|| Error::usage("port is required"))?,
     )?;
     with_full_client(root, |client| {
-        Box::pin(async move { run_port_forward(client, &service, ports).await })
+        Box::pin(async move { run_port_forward(client, &service, ports, out).await })
     })
 }
 
@@ -1170,7 +1195,8 @@ async fn run_port_forward(
     client: &mut crate::connect::Client,
     service_selector: &ServiceSelector,
     ports: ProxyPorts,
-) -> Result<(), Error> {
+    out: crate::ui::Lines,
+) -> Result<crate::ui::Done, Error> {
     if matches!(client.connection().transport(), Transport::Tcp(_)) {
         return Err(Error::coded(
             ployz_core::RpcErrorCode::Unsupported,
@@ -1191,12 +1217,12 @@ async fn run_port_forward(
     let listener = listen(ports.local).await?;
     let local = listener.local_addr()?;
     if crate::ui::json() {
-        crate::ui::emit_line(&serde_json::json!({
+        out.put(&Forwarding(serde_json::json!({
             "local": local,
             "remote": remote,
             "service": service_selector.to_string(),
             "container": container.container_id,
-        }))?;
+        })))?;
     } else {
         crate::ui::stream(format_args!(
             "Forwarding {local} to {service_selector} ({}) port {}.",
@@ -1231,9 +1257,21 @@ async fn run_port_forward(
             result = tokio::signal::ctrl_c() => {
                 result?;
                 // Dropping the set aborts every open connection and its tunnel.
-                return Ok(());
+                return Ok(out.end());
             }
         }
+    }
+}
+
+struct Forwarding(serde_json::Value);
+
+impl crate::ui::Item for Forwarding {
+    fn value(&self) -> Option<serde_json::Value> {
+        Some(self.0.clone())
+    }
+
+    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
+        None
     }
 }
 
@@ -1307,43 +1345,61 @@ fn docker_tail(matches: &ArgMatches, options: &LogsOptions) -> i32 {
     }
 }
 
-fn print_stored(line: &StoredLine, utc: bool) -> Result<(), Error> {
-    let container = line.container();
-    let view = LogLine {
-        time_ns: line.timestamp,
-        machine: line.machine_name.as_str(),
-        label: line.service.as_str(),
-        service: Some(line.service.as_str()),
-        container: container.as_ref(),
-        deployment: None,
-        hook: None,
-    };
-    let stderr = line.stream == StoredStream::Stderr;
-    let text = line
-        .message
-        .strip_suffix('\n')
-        .map_or(line.message.as_str(), |text| {
-            text.strip_suffix('\r').unwrap_or(text)
-        });
-    if crate::ui::json() {
-        crate::ui::emit_line(&view.json(serde_json::json!({
-            "stream": if stderr { "stderr" } else { "stdout" },
-            "level": log_level(text.as_bytes()),
-            "line": text,
-            "message": format!("{text}\n"),
-        })))?;
-        return Ok(());
+struct Stored<'a> {
+    line: &'a StoredLine,
+    utc: bool,
+}
+
+impl Stored<'_> {
+    fn stderr(&self) -> bool {
+        self.line.stream == StoredStream::Stderr
     }
-    let output: &mut dyn Write = if stderr {
-        &mut crate::ui::stderr_bytes()
-    } else {
-        &mut crate::ui::stdout_bytes()
-    };
-    output.write_all(view.prefix(utc).as_bytes())?;
-    output.write_all(text.as_bytes())?;
-    output.write_all(b"\n")?;
-    crate::ui::printed();
-    Ok(())
+
+    fn message(&self) -> &str {
+        let message = self.line.message.as_str();
+        message
+            .strip_suffix('\n')
+            .map_or(message, |text| text.strip_suffix('\r').unwrap_or(text))
+    }
+
+    fn with<R>(&self, read: impl FnOnce(&LogLine<'_>) -> R) -> R {
+        let container = self.line.container();
+        read(&LogLine {
+            time_ns: self.line.timestamp,
+            machine: self.line.machine_name.as_str(),
+            label: self.line.service.as_str(),
+            service: Some(self.line.service.as_str()),
+            container: container.as_ref(),
+            deployment: None,
+            hook: None,
+        })
+    }
+}
+
+impl crate::ui::Item for Stored<'_> {
+    fn value(&self) -> Option<serde_json::Value> {
+        let text = self.message();
+        Some(self.with(|view| {
+            view.json(serde_json::json!({
+                "stream": if self.stderr() { "stderr" } else { "stdout" },
+                "level": log_level(text.as_bytes()),
+                "line": text,
+                "message": format!("{text}\n"),
+            }))
+        }))
+    }
+
+    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
+        let prefix = self.with(|view| view.prefix(self.utc));
+        Some((
+            format!("{prefix}{}\n", self.message()).into_bytes(),
+            if self.stderr() {
+                crate::ui::Std::Err
+            } else {
+                crate::ui::Std::Out
+            },
+        ))
+    }
 }
 
 /// What `-f` printed, so a read that starts again after a redeploy neither repeats nor
@@ -1381,6 +1437,7 @@ impl Printed {
 
 /// Print `entries` as they arrive, or, with `keep`, only the newest `keep` once they end.
 async fn print_logs(
+    out: crate::ui::Lines,
     mut entries: tokio::sync::mpsc::Receiver<Result<LogEntry, crate::operator::LogFault>>,
     utc: bool,
     deployments: &HashMap<ContainerId, String>,
@@ -1395,9 +1452,7 @@ async fn print_logs(
             Err(crate::operator::LogFault::Error(error)) => return Err(Error::unavailable(error)),
             Err(crate::operator::LogFault::Stalled(machine_id)) => {
                 gaps.stopped(machine_id);
-                if crate::ui::json() {
-                    crate::ui::emit_line(&*gaps)?;
-                }
+                out.stopped(gaps)?;
                 continue;
             }
         };
@@ -1405,7 +1460,11 @@ async fn print_logs(
             continue;
         }
         let Some(keep) = keep else {
-            print_entry(&entry, utc, deployments)?;
+            out.put(&Live {
+                entry: &entry,
+                utc,
+                deployments,
+            })?;
             continue;
         };
         if printable_log_bytes(&entry.body).is_none() {
@@ -1416,36 +1475,39 @@ async fn print_logs(
             newest.pop_front();
         }
     }
-    newest
-        .iter()
-        .try_for_each(|entry| print_entry(entry, utc, deployments))
+    newest.iter().try_for_each(|entry| {
+        out.put(&Live {
+            entry,
+            utc,
+            deployments,
+        })
+    })
 }
 
-fn print_entry(
-    entry: &LogEntry,
+struct Live<'a> {
+    entry: &'a LogEntry,
     utc: bool,
-    deployments: &HashMap<ContainerId, String>,
-) -> Result<(), Error> {
-    if crate::ui::json() {
-        if let Some(line) = log_line(entry, deployments) {
-            crate::ui::emit_line(&line)?;
-        }
-        return Ok(());
+    deployments: &'a HashMap<ContainerId, String>,
+}
+
+impl crate::ui::Item for Live<'_> {
+    fn value(&self) -> Option<serde_json::Value> {
+        log_line(self.entry, self.deployments)
     }
-    let prefix = LogLine::from_live(entry, deployments).prefix(utc);
-    let Some((message, stderr)) = printable_log_bytes(&entry.body) else {
-        return Ok(());
-    };
-    let output: &mut dyn Write = if stderr {
-        &mut crate::ui::stderr_bytes()
-    } else {
-        &mut crate::ui::stdout_bytes()
-    };
-    output
-        .write_all(prefix.as_bytes())
-        .and_then(|()| output.write_all(message))?;
-    crate::ui::printed();
-    Ok(())
+
+    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
+        let (message, stderr) = printable_log_bytes(&self.entry.body)?;
+        let mut text = LogLine::from_live(self.entry, self.deployments)
+            .prefix(self.utc)
+            .into_bytes();
+        text.extend_from_slice(message);
+        let onto = if stderr {
+            crate::ui::Std::Err
+        } else {
+            crate::ui::Std::Out
+        };
+        Some((text, onto))
+    }
 }
 
 /// One `--json` log line; heartbeats and stream errors carry no log text.
@@ -1958,9 +2020,17 @@ mod scope_tests {
             stream: Box::pin(futures_util::stream::pending()),
         };
         let entries = merge_logs(vec![silent], tokio_util::sync::CancellationToken::new());
-        print_logs(entries, true, &HashMap::new(), &mut gaps, |_| false, None)
-            .await
-            .unwrap();
+        print_logs(
+            crate::ui::Lines::granted(),
+            entries,
+            true,
+            &HashMap::new(),
+            &mut gaps,
+            |_| false,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(gaps.omitted, [machine]);
         assert_eq!(
             gaps.stopped_answering(&machine),

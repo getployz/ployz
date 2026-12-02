@@ -66,7 +66,7 @@ struct Status {
 const RECENT: usize = 5;
 
 /// `ployz status`: one call that orients an agent.
-pub(super) fn status(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     crate::context::Config::load_or_empty(config_path(matches)?)?;
     let local = super::runtime()
@@ -202,12 +202,12 @@ pub(super) fn status(root: &ArgMatches) -> Result<(), Error> {
         attention,
     };
     let followed = Next::new(&status, hint);
-    crate::ui::fields(&followed, &status_record(&status))?;
+    let done = out.fields(&followed, &status_record(&status))?;
     followed.say();
     if partial {
         return Err(Error::partial());
     }
-    Ok(())
+    Ok(done)
 }
 
 /// How long `status` waits for this host's daemon to say whether it still runs a Machine.

@@ -23,6 +23,7 @@ pub(in crate::handlers) fn take_off(
     at: &EnvironmentRef,
     version: Option<String>,
     events: Option<std::io::BufWriter<std::fs::File>>,
+    out: &crate::ui::Follow,
 ) -> Result<(DeploymentView, Result<(), Error>), Error> {
     deploy::refuse_local_detach(matches, store)?;
     let id = DeploymentId::parse(mint())?;
@@ -37,7 +38,7 @@ pub(in crate::handlers) fn take_off(
         })
         .map_err(|error| store.accepting(error))?;
     let deploy::Shipped { view, ran, .. } =
-        deploy::execute(matches, store, &admitted, None, events)?;
+        deploy::execute(matches, store, &admitted, None, events, out)?;
     Ok((view, ran))
 }
 
@@ -48,11 +49,12 @@ pub(in crate::handlers) fn unfinished(
     view: &DeploymentView,
     ran: Result<(), Error>,
     again: &Rerun,
-) -> Result<(), Error> {
-    crate::ui::finish(&crate::ui::Next::new(view, Some(again.line())), || {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let done = out.reply(&crate::ui::Next::new(view, Some(again.line())), || {
         deploy::say_view(view);
     })?;
-    not_applied(matches, ran, again.clone())
+    not_applied(matches, ran, again.clone()).map(|()| done)
 }
 
 /// How a command ends after a removal Deployment didn't apply: how running it

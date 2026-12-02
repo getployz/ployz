@@ -80,6 +80,7 @@ pub(in crate::handlers) async fn trust_this_device(
     key: DeviceKey,
     shown: bool,
     wait: bool,
+    out: &ui::Follow,
 ) -> Result<DeviceStep, Error> {
     let code = key.check_code();
     let credential = &Credential::Device(signed_in.clone());
@@ -150,7 +151,7 @@ pub(in crate::handlers) async fn trust_this_device(
             super::super::login::open_browser(&url);
         }
     }
-    ui::event(
+    out.event(
         "approval",
         json!({ "state": "waiting", "url": url, "device": code }),
     );

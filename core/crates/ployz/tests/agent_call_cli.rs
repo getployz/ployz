@@ -61,13 +61,13 @@ fn an_agent_is_refused_until_it_says_why() {
     ] {
         let refused = ployz(home.path(), "some-agent", args);
         assert_eq!(refused.status.code(), Some(2), "{args:?}");
-        let stderr = text(&refused.stderr);
-        assert!(stderr.contains(REASON_REQUIRED), "{args:?}: {stderr}");
-        assert!(
-            stderr.contains("next: ployz --why '<the goal this command serves>' status"),
-            "{args:?}: {stderr}"
+        let error: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(error["error"]["message"], REASON_REQUIRED, "{args:?}");
+        assert_eq!(
+            error["error"]["details"]["next"],
+            "ployz --why '<the goal this command serves>' status",
+            "{args:?}: {error}"
         );
-        assert!(refused.stdout.is_empty(), "{args:?}: nothing ran");
     }
     let json = ployz(home.path(), "some-agent", &["status", "--json"]);
     assert_eq!(json.status.code(), Some(2));
@@ -85,10 +85,10 @@ fn an_agent_is_refused_until_it_says_why() {
         &["status", "--why", "see what is signed in"],
     );
     assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let status: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
     assert!(
-        text(&ran.stdout).contains("signed in as"),
-        "{}",
-        text(&ran.stdout)
+        status.is_object(),
+        "an agent reads JSON without --json: {status}"
     );
 }
 
@@ -154,10 +154,19 @@ fn a_refusal_repeats_no_value_that_did_not_parse_as_its_kind() {
     ] {
         let refused = ployz(home.path(), "some-agent", command);
         let stderr = text(&refused.stderr);
-        let line = stderr
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("next: "))
-            .unwrap_or_else(|| panic!("{command:?}: no next line in {stderr}"));
+        let error: serde_json::Value = if command.first() == Some(&"exec") {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&refused.stdout).unwrap()
+        };
+        let line = if error.is_null() {
+            stderr
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("next: "))
+        } else {
+            error["error"]["details"]["next"].as_str()
+        }
+        .unwrap_or_else(|| panic!("{command:?}: no next line in {stderr}"));
         assert_eq!(
             line,
             format!("ployz --why '<the goal this command serves>' {next}"),
@@ -558,7 +567,7 @@ fn a_report_cloud_cannot_take_changes_nothing_the_run_shows() {
         );
         assert!(output.status.success(), "{cloud}: {}", text(&output.stderr));
         assert!(
-            text(&output.stdout).contains("NAME\tCURRENT"),
+            text(&output.stdout).contains("\"contexts\""),
             "{cloud}: {}",
             text(&output.stdout)
         );

@@ -27,7 +27,8 @@ pub(crate) fn run(
     root: &ArgMatches,
     command: &PublishedCommand,
     setup: &Setup,
-) -> Result<(), Failure> {
+    out: ui::Answer,
+) -> Result<ui::Done, Failure> {
     let leaf = leaf_matches(root);
     let mut input = input(leaf, command);
     scope(&mut input, command, &setup.config)?;
@@ -54,7 +55,7 @@ pub(crate) fn run(
         ))
     })
     .map_err(|failure| refused(failure, command, setup))?;
-    print(command, ran.output, ran.message)
+    print(command, ran.output, ran.message, out)
 }
 
 pub(crate) async fn run_on(
@@ -170,10 +171,11 @@ fn print(
     command: &PublishedCommand,
     output: Value,
     message: Option<String>,
-) -> Result<(), Failure> {
+    out: ui::Answer,
+) -> Result<ui::Done, Failure> {
     match command.render {
-        Render::Message => ui::done(&output, message.unwrap_or_default()),
-        Render::Record => ui::fields(&output, &record(&command.output, &output)),
+        Render::Message => out.done(&output, message.unwrap_or_default()),
+        Render::Record => out.fields(&output, &record(&command.output, &output)),
         Render::Table => {
             let columns = properties(items_of(&command.output));
             let mut table = ui::Table::new(
@@ -190,7 +192,7 @@ fn print(
                         .map(|column| cell(row.get(column), property(items, column))),
                 );
             }
-            ui::list(&output, &table)
+            out.list(&output, &table)
         }
     }
 }

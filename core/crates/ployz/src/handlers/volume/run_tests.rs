@@ -300,6 +300,7 @@ fn a_deployed_volume_resizes_only_with_ployz_cloud() {
         .unwrap();
     let error = super::super::set_storage(
         &root,
+        crate::ui::Answer::granted(),
         &store,
         VolumeName::parse("data").unwrap(),
         ployz_core::config::VolumeKind::Provisioned {
@@ -316,6 +317,7 @@ fn a_deployed_volume_resizes_only_with_ployz_cloud() {
     );
     let settle = super::super::set_storage(
         &root,
+        crate::ui::Answer::granted(),
         &store,
         VolumeName::parse("data").unwrap(),
         ployz_core::config::VolumeKind::provisioned_default(),
@@ -616,7 +618,13 @@ fn a_run_that_did_not_finish_is_the_command_s_failure() {
         serde_json::from_value(run("failed", "mirror", json!({ "to": "web-2" }))).unwrap();
     failed.message = Some("data-web-2 diverged".to_owned());
     let follow = format!("ployz volume runs data {RUN}");
-    let error = ended(&failed, "Mirror of Volume data onto web-2", follow.clone()).unwrap_err();
+    let error = ended(
+        crate::ui::Answer::granted(),
+        &failed,
+        "Mirror of Volume data onto web-2",
+        follow.clone(),
+    )
+    .unwrap_err();
     assert_eq!(error.hints(), [Hint::Inspect(follow.clone())]);
     let error = error.report();
     assert_eq!(error.code, RpcErrorCode::Conflict);
@@ -628,7 +636,9 @@ fn a_run_that_did_not_finish_is_the_command_s_failure() {
     assert_eq!(error.details["run"]["id"], json!(RUN));
 
     failed.state = MaybeKnown::Known(VolumeRunState::Lost);
-    let error = ended(&failed, "Mirror", follow).unwrap_err().report();
+    let error = ended(crate::ui::Answer::granted(), &failed, "Mirror", follow)
+        .unwrap_err()
+        .report();
     assert_eq!(error.code, RpcErrorCode::Unavailable);
 }
 
@@ -646,6 +656,7 @@ fn a_resize_reads_back_its_size_and_names_it_when_it_fails() {
     assert_eq!(asked(&failed.args), "to 20 GB");
     failed.message = Some("db-1 has no room to grow data to 20 GB (it lacks 4 GB)".to_owned());
     let error = ended(
+        crate::ui::Answer::granted(),
         &failed,
         "resize of Volume data to 20 GB",
         format!("ployz volume runs data {RUN}"),
@@ -665,9 +676,14 @@ fn a_yielded_run_says_a_deploy_took_its_volume() {
         serde_json::from_value(run("yielded", "move", json!({ "to": "web-2" }))).unwrap();
     assert_eq!(yielded.state, MaybeKnown::Known(VolumeRunState::Yielded));
     yielded.message = Some("a Deploy took the Volume".to_owned());
-    let error = ended(&yielded, "Move", format!("ployz volume runs data {RUN}"))
-        .unwrap_err()
-        .report();
+    let error = ended(
+        crate::ui::Answer::granted(),
+        &yielded,
+        "Move",
+        format!("ployz volume runs data {RUN}"),
+    )
+    .unwrap_err()
+    .report();
     assert_eq!(error.code, RpcErrorCode::Conflict);
     assert_eq!(
         error.message,
@@ -774,9 +790,14 @@ fn a_wait_stops_on_a_state_this_cli_predates_and_names_it() {
     let paused: VolumeRun =
         serde_json::from_value(run("paused_for_review", "move", json!({ "to": "web-2" }))).unwrap();
     assert!(paused.state.ended());
-    let error = ended(&paused, "Move", format!("ployz volume runs data {RUN}"))
-        .unwrap_err()
-        .report();
+    let error = ended(
+        crate::ui::Answer::granted(),
+        &paused,
+        "Move",
+        format!("ployz volume runs data {RUN}"),
+    )
+    .unwrap_err()
+    .report();
     assert_eq!(error.code, RpcErrorCode::Conflict);
     assert_eq!(
         error.message,

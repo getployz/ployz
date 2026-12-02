@@ -91,7 +91,7 @@ fn located(config: PathBuf) -> Locate {
 const CLOUD_CREDENTIAL: &str =
     "ployz mcp: tools run as this computer's agent login, never its Device key.";
 
-pub(super) fn serve(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn serve(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let config = super::config_path(leaf_matches(root))?;
     let local = if store::local_mode() {
         store::backend_at(&config)?
@@ -158,7 +158,7 @@ pub(super) fn serve(root: &ArgMatches) -> Result<(), Error> {
     });
     // A thread may still be blocked reading stdin; exit without waiting for it.
     runtime.shutdown_background();
-    served
+    served.map(|()| out.end())
 }
 
 /// Newline-delimited JSON-RPC over a byte stream. Unlike rmcp's own stdio transport, a

@@ -371,10 +371,11 @@ async fn cloud_removes_its_last_server_for_the_cli() {
     );
     assert_eq!(result.get("cloud_released"), Some(&json!(true)), "{result}");
     assert_eq!(result.get("still_running"), Some(&json!(true)), "{result}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("is the last Server: removing it lets go of the Cluster"),
-        "{stderr}"
+        result
+            .to_string()
+            .contains("is the last Server: removing it lets go of the Cluster"),
+        "{result}"
     );
 }
 
@@ -802,11 +803,13 @@ async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
         .await
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "Server two was already forgotten. Nothing to do.\n"
-    );
+    assert!(output.stderr.is_empty(), "{output:?}");
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        result.get("notes"),
+        Some(&json!(["Server two was already forgotten. Nothing to do."])),
+        "{result}"
+    );
     assert_eq!(
         result.get("already_forgotten"),
         Some(&json!(true)),
@@ -820,7 +823,7 @@ async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
         .cloned()
         .collect::<Vec<_>>();
     fields.sort();
-    assert_eq!(fields, ["already_forgotten", "server"], "{result}");
+    assert_eq!(fields, ["already_forgotten", "notes", "server"], "{result}");
     assert!(removals.lock().unwrap().is_empty());
     server.abort();
 }

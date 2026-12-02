@@ -19,7 +19,7 @@ pub(super) fn reset_command(command: Command) -> Command {
                 )
 }
 
-pub(super) fn reset(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn reset(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     if !matches.get_flag("yes") {
         return Err(Error::usage(
@@ -44,6 +44,6 @@ pub(super) fn reset(root: &ArgMatches) -> Result<(), Error> {
         .await?;
         ui::stream(format_args!("Reset the founding of {}.", organization.slug));
 
-        crate::ui::emit(&serde_json::json!({ "reset": true, "organization": organization }))
+        out.json_only(&serde_json::json!({ "reset": true, "organization": organization }))
     })
 }

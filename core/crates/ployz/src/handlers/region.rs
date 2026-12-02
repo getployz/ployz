@@ -47,7 +47,7 @@ fn server_region(machine: &ployz_core::Machine) -> (&str, Option<&str>) {
     (machine.name.as_str(), region)
 }
 
-pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let store = store(root)?;
     let machines = machines(leaf_matches(root))?;
     let servers = machines
@@ -68,11 +68,10 @@ pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
             region.servers.join(", "),
         ]);
     }
-    ui::finish(&listed, || ui::rows(&table))?;
-    Ok(())
+    out.reply(&listed, || ui::rows(&table))
 }
 
-pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rename(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let key = region_key(required(matches, "region")?)?;
     let name = RegionName::parse(required(matches, "name")?)?;
@@ -86,9 +85,8 @@ pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
         labels,
         creates: false,
     })?;
-    ui::done(
+    out.done(
         &json!({ "region": named.key, "name": named.name }),
         format!("Renamed {} to {}. Nothing restarts.", named.key, named.name),
-    )?;
-    Ok(())
+    )
 }

@@ -187,12 +187,12 @@ pub(super) fn approval_wait_command(command: Command) -> Command {
 
 /// `approval wait ID`: follow a deploy that printed its approval link, to the end deploy
 /// itself would have reached.
-pub(super) fn approval_wait(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn approval_wait(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let proposal = required(matches, "id")?;
-    let admitted = linked::awaited(&store, &proposal).map_err(|error| store.fail(error))?;
-    ship(matches, &store, &admitted, None)
+    let admitted = linked::awaited(&out, &store, &proposal).map_err(|error| store.fail(error))?;
+    ship(matches, &store, &admitted, None, out)
 }
 
 pub(super) fn ls_command(command: Command) -> Command {
@@ -245,7 +245,7 @@ fn id() -> clap::Arg {
     positional("id", true).help("The Deployment's ID, or its number in the Environment")
 }
 
-pub(super) fn deploy(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let services = super::store::service_names(matches, "service")?;
     let source = matches
@@ -256,10 +256,10 @@ pub(super) fn deploy(root: &ArgMatches) -> Result<(), Error> {
     let no_prune = matches.get_flag("no-prune");
     let store = store(root)?;
     if skip {
-        return save(matches, &store);
+        return save(matches, &store, out.answer());
     }
     if matches.get_flag("plan") {
-        return plan(matches, &store, services, no_prune);
+        return plan(matches, &store, services, no_prune, out.answer());
     }
     let events = open_events(matches)?;
     let request = Request {
@@ -270,7 +270,7 @@ pub(super) fn deploy(root: &ArgMatches) -> Result<(), Error> {
         message: matches.get_one::<String>("message").cloned(),
         no_prune,
     };
-    upload_and_ship(matches, &store, request, events)?.finish()
+    upload_and_ship(matches, &store, request, events, &out)?.finish(out.answer())
 }
 
 /// The Services whose running Containers `deploy --recreate` replaces: those it names,
@@ -301,7 +301,7 @@ fn recreates(
 }
 
 /// `deploy --skip-deploy`: save everything staged for the next deploy.
-fn save(matches: &ArgMatches, store: &Store) -> Result<(), Error> {
+fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done, Error> {
     let environment = environment(matches)?;
     let message = matches.get_one::<String>("message").cloned();
     let saved = store
@@ -321,13 +321,13 @@ fn save(matches: &ArgMatches, store: &Store) -> Result<(), Error> {
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let where_ = saved.environment.to_string();
     let Some(version) = saved.saved else {
-        return ui::done(
+        return out.done(
             &Next::new(&saved, None),
             format_args!("Nothing staged in {where_}."),
         );
     };
     let followed = Next::new(&saved, Some(next(matches, &["deploy"])));
-    ui::finish(&followed, || {
+    out.reply(&followed, || {
         if saved.created {
             ui::stream(format_args!(
                 "Saved version #{version} of {where_}. Not deployed."
@@ -358,6 +358,7 @@ pub(super) fn upload_and_ship(
     store: &Store,
     request: Request,
     events: Option<std::io::BufWriter<std::fs::File>>,
+    out: &ui::Follow,
 ) -> Result<Shipped, Error> {
     let Request {
         environment,
@@ -443,13 +444,13 @@ pub(super) fn upload_and_ship(
                         .and_then(|device| device.rule.clone())
                         .map(Box::new),
                 }))
-                .or_else(|refused| linked::admitted(store, refused, &id, approval))
+                .or_else(|refused| linked::admitted(out, store, refused, &id, approval))
         })
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let forgot = (!forgets.is_empty())
         .then(|| forget::everywhere(matches, forgets))
         .transpose()?;
-    let mut shipped = execute(matches, store, &admitted, source.as_deref(), events)?;
+    let mut shipped = execute(matches, store, &admitted, source.as_deref(), events, out)?;
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)
@@ -472,9 +473,9 @@ fn wants_a_person(matches: &ArgMatches, error: &Error) -> bool {
 }
 
 /// The plan event: the nodes `view`'s Deployment targets, as Cloud admitted it.
-fn stream_plan(view: &DeploymentView) {
+fn stream_plan(out: &ui::Follow, view: &DeploymentView) {
     let nodes: Vec<_> = view.nodes.iter().map(|node| &node.node).collect();
-    ui::event(
+    out.event(
         "plan",
         serde_json::json!({
             "deployment": view.deployment.id,
@@ -485,8 +486,8 @@ fn stream_plan(view: &DeploymentView) {
 }
 
 /// The event that says this command follows `deployment`.
-fn stream_started(deployment: &DeploymentSummary) {
-    ui::event(
+fn stream_started(out: &ui::Follow, deployment: &DeploymentSummary) {
+    out.event(
         "deployment",
         serde_json::json!({
             "state": "started",
@@ -679,10 +680,11 @@ fn ship(
     store: &Store,
     admitted: &DeploymentSummary,
     events: Option<std::io::BufWriter<std::fs::File>>,
-) -> Result<(), Error> {
-    let shipped = execute(matches, store, admitted, None, events)?;
+    out: ui::Follow,
+) -> Result<ui::Done, Error> {
+    let shipped = execute(matches, store, admitted, None, events, &out)?;
     let again = progress::removal_retry(&shipped.view, |words| Rerun::then(matches, words));
-    shipped.finish().map_err(|error| match again {
+    shipped.finish(out.answer()).map_err(|error| match again {
         Some(again) => error.hint(again),
         None => error,
     })
@@ -715,7 +717,7 @@ struct WithApproved<'a> {
 }
 
 impl Shipped {
-    pub(super) fn finish(self) -> Result<(), Error> {
+    pub(super) fn finish(self, out: ui::Answer) -> Result<ui::Done, Error> {
         if let Some(skipped) = prune_skipped(&self.view.deployment, self.view.preview.as_ref()) {
             ui::warn(skipped);
         }
@@ -725,11 +727,11 @@ impl Shipped {
             forgot: self.forgot.as_ref(),
         };
         let next = Next::new(&result, Some(self.hint));
-        if self.presented {
-            ui::finish(&next, || say_unserved(&self.view))?;
+        let done = if self.presented {
+            out.reply(&next, || say_unserved(&self.view))?
         } else {
-            ui::finish(&next, || say_view(&self.view))?;
-        }
+            out.reply(&next, || say_view(&self.view))?
+        };
         if self.needs_upload {
             next.say();
         }
@@ -741,7 +743,7 @@ impl Shipped {
         self.ran.and(if missed {
             Err(Error::partial())
         } else {
-            Ok(())
+            Ok(done)
         })
     }
 }
@@ -767,9 +769,10 @@ pub(super) fn execute(
     admitted: &DeploymentSummary,
     source: Option<&Path>,
     events: Option<std::io::BufWriter<std::fs::File>>,
+    out: &ui::Follow,
 ) -> Result<Shipped, Error> {
     let hint = hint_for(matches, admitted);
-    stream_started(admitted);
+    stream_started(out, admitted);
     let (signal, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let mut runner = match store.local() {
         // Admission can end it at once, with nothing to run.
@@ -791,7 +794,15 @@ pub(super) fn execute(
                 successor: None,
             })
     } else {
-        follow(matches, store, admitted, events, runner.as_ref(), &signal)
+        follow(
+            matches,
+            store,
+            admitted,
+            events,
+            runner.as_ref(),
+            &signal,
+            out,
+        )
     };
     let mut followed = match followed {
         Ok(followed) => followed,
@@ -845,9 +856,10 @@ pub(super) fn execute(
                     Disposition::Settled
                 },
             );
-            ui::finish(&Next::new(&followed.view, Some(hint)), || {
-                say_unserved(&followed.view);
-            })?;
+            out.failing()
+                .reply(&Next::new(&followed.view, Some(hint)), || {
+                    say_unserved(&followed.view);
+                })?;
             return Err(if interrupted {
                 error.interrupted()
             } else {
@@ -1195,6 +1207,7 @@ fn follow(
     mut events: Option<std::io::BufWriter<std::fs::File>>,
     runner: Option<&OwnedRunner<'_, '_>>,
     signal: &tokio_util::sync::CancellationToken,
+    out: &ui::Follow,
 ) -> Result<Followed, Error> {
     let wait_runtime = runtime()?;
     let mut last = None;
@@ -1301,7 +1314,7 @@ fn follow(
             })?;
             match newer {
                 Some(Replacement::Follow(newer)) => {
-                    stream_started(&newer);
+                    stream_started(out, &newer);
                     id = newer.id.clone();
                     tracked = newer;
                     last = None;
@@ -1319,7 +1332,7 @@ fn follow(
             .as_ref()
             .expect("a successful read installed its view");
         if planned.as_ref() != Some(&current.view.deployment.id) {
-            stream_plan(&current.view);
+            stream_plan(out, &current.view);
             planned = Some(current.view.deployment.id.clone());
         }
         tap(&current.view, &mut events, &mut last);
@@ -1548,7 +1561,8 @@ fn plan(
     store: &Store,
     services: Vec<ServiceName>,
     no_prune: bool,
-) -> Result<(), Error> {
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let prunes = services.is_empty() && !no_prune;
     let plan = store.read(&PlanQuery {
         environment: environment(matches)?,
@@ -1625,7 +1639,7 @@ fn plan(
         prunes,
     };
     let followed = Next::new(&shown, Some(hint));
-    crate::ui::finish(&followed, || {
+    out.reply(&followed, || {
         let where_ = plan.environment.to_string();
         if plan.changes.is_empty() && plan.regions.is_empty() {
             crate::ui::stream(format_args!("No authored changes to deploy in {where_}."));
@@ -1921,7 +1935,7 @@ fn uploaded_source(
     })
 }
 
-pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let page = store(root)?.read(&DeploymentsQuery {
         environment: environment(matches)?,
@@ -1951,9 +1965,9 @@ pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
         ]);
     }
     let followed = Next::new(&page, hint);
-    ui::list(&followed, &table)?;
+    let done = out.list(&followed, &table)?;
     followed.say();
-    Ok(())
+    Ok(done)
 }
 
 /// A Deployment's status in a word or two; a push waiting for CI says how its CI stands,
@@ -2058,7 +2072,7 @@ fn id_hint(matches: &ArgMatches, id: &DeploymentId) -> String {
     Rerun::then(matches, &["deployment", "show", id.as_str()]).line()
 }
 
-pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn redeploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let yes = matches.get_flag("yes");
     let store = store(root)?;
@@ -2086,7 +2100,7 @@ pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
                         versions: Vec::new(),
                         copies: Vec::new(),
                     }))
-                    .or_else(|refused| linked::admitted(&store, refused, &id, approval))
+                    .or_else(|refused| linked::admitted(&out, &store, refused, &id, approval))
             },
         )
         .map_err(|error| {
@@ -2097,7 +2111,7 @@ pub(super) fn redeploy(root: &ArgMatches) -> Result<(), Error> {
                 false => refused(matches, &store, &source)(error),
             }
         })?;
-    ship(matches, &store, &admitted, events)
+    ship(matches, &store, &admitted, events, out)
 }
 
 /// Ask before redeploying `source` rolls back the Deployments that ran after it.
@@ -2161,7 +2175,7 @@ fn prune_skipped(
     })
 }
 
-pub(super) fn start(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn start(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let id = deployment_id(matches, &store, "id")?;
@@ -2175,10 +2189,10 @@ pub(super) fn start(root: &ArgMatches) -> Result<(), Error> {
             &["deployment", "ls"],
         )
         .map_err(refused(matches, &store, &id))?;
-    ship(matches, &store, &queued, events)
+    ship(matches, &store, &queued, events, out)
 }
 
-pub(super) fn cancel(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn cancel(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let id = deployment_id(matches, &store, "id")?;
@@ -2191,19 +2205,20 @@ pub(super) fn cancel(root: &ArgMatches) -> Result<(), Error> {
         )
         .map_err(refused(matches, &store, &id))?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
-    finish_view(&view, Some(hint_for(matches, &view.deployment)))
+    out.reply(
+        &Next::new(&view, Some(hint_for(matches, &view.deployment))),
+        || {
+            say_view(&view);
+        },
+    )
 }
 
-pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let id = deployment_id(matches, &store, "id")?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
-    finish_view(&view, None)
-}
-
-pub(super) fn finish_view(view: &DeploymentView, hint: Option<String>) -> Result<(), Error> {
-    crate::ui::finish(&Next::new(view, hint), || say_view(view))
+    out.reply(&Next::new(&view, None), || say_view(&view))
 }
 
 /// A Deployment as human text.

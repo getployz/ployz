@@ -15,7 +15,11 @@ use super::{Error, runtime};
 use crate::cluster::{Call, fan_out_entry_last};
 use crate::first_key_line;
 
-pub(super) fn add(leaf: &ArgMatches, line: &str) -> Result<(), Error> {
+pub(super) fn add(
+    leaf: &ArgMatches,
+    line: &str,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let line = first_key_line::parse(line)?;
     let layout = MachineLayout::production();
     refuse_elsewhere(leaf, layout.data_dir(), &line)?;
@@ -27,7 +31,7 @@ pub(super) fn add(leaf: &ArgMatches, line: &str) -> Result<(), Error> {
             ));
         }
         first_key_line::rearm(layout.data_dir(), &line)?;
-        return crate::ui::finish(
+        return out.reply(
             &Armed {
                 waiting: line.hint(),
             },
@@ -36,7 +40,7 @@ pub(super) fn add(leaf: &ArgMatches, line: &str) -> Result<(), Error> {
             },
         );
     }
-    runtime()?.block_on(add_here(&layout.socket(), line))
+    runtime()?.block_on(add_here(&layout.socket(), line, out))
 }
 
 fn refuse_elsewhere(leaf: &ArgMatches, data_dir: &Path, line: &LineKey) -> Result<(), Error> {
@@ -75,7 +79,11 @@ struct Added {
 
 /// Trust `line` on the Server behind the local socket, then name the Members still
 /// without it, so none is left out silently.
-async fn add_here(socket: &Path, line: LineKey) -> Result<(), Error> {
+async fn add_here(
+    socket: &Path,
+    line: LineKey,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let mut client = crate::connect::connect(
         Path::new(&crate::context::default_config_path()),
         Some(&format!("unix://{}", socket.display())),
@@ -131,7 +139,7 @@ async fn add_here(socket: &Path, line: LineKey) -> Result<(), Error> {
         .map(|observed| observed.machine.name.to_string())
         .collect();
     let added = Added { set, still_without };
-    crate::ui::finish(&added, || {
+    out.reply(&added, || {
         crate::ui::stream(match added.set {
             DeviceSet::AlreadyApproved { .. } => {
                 format!("This Server already trusts {}.", line.describe())

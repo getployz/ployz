@@ -17,7 +17,7 @@ pub(super) fn command(command: Command) -> Command {
     )
 }
 
-pub(super) fn run(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn run(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let query = leaf_matches(root)
         .get_many::<String>("query")
         .into_iter()
@@ -26,7 +26,7 @@ pub(super) fn run(root: &ArgMatches) -> Result<(), Error> {
         .collect::<Vec<_>>()
         .join(" ");
     match docs::lookup(&query) {
-        Lookup::Search(found) => Ok(ui::finish(&found, || {
+        Lookup::Search(found) => Ok(out.reply(&found, || {
             if found.results.is_empty() {
                 ui::note(format_args!("No docs match {query}."));
             }
@@ -39,7 +39,7 @@ pub(super) fn run(root: &ArgMatches) -> Result<(), Error> {
                 ui::stream(format_args!("  {}", hit.excerpt));
             }
         })?),
-        Lookup::Page(page) => Ok(ui::finish(&page, || ui::stream(&page.content))?),
+        Lookup::Page(page) => Ok(out.reply(&page, || ui::stream(&page.content))?),
         Lookup::Missing { path, closest } => Err(Error::not_found(format!("No docs page {path}"))
             .hint(closest.map(|page| Hint::Closest(page.to_owned())))
             .hint(Hint::valid(docs::pages()))),

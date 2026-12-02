@@ -81,10 +81,10 @@ pub(crate) fn remove_command(command: Command) -> Command {
         )
 }
 
-pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn approve(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     if leaf.get_flag("this-device") {
-        return runtime()?.block_on(approve_this_device(leaf));
+        return runtime()?.block_on(approve_this_device(leaf, out));
     }
     if leaf.get_flag("join") {
         let code = leaf
@@ -92,14 +92,14 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
             .expect("required code")
             .trim()
             .to_ascii_lowercase();
-        return runtime()?.block_on(approve_waiting_join(leaf, &code));
+        return runtime()?.block_on(approve_waiting_join(leaf, &code, out));
     }
     let store = CredentialStore::beside(&config_path(leaf)?);
     let code = CheckCode::parse(typed(leaf))?;
     runtime()?.block_on(async {
         let credential = cloud::account::from_env(&store).await?;
         if let Some(yours) = passkey::named(&credential, code).await? {
-            return approve_passkey(root, &yours).await;
+            return approve_passkey(root, &yours, out).await;
         }
         let settled = approve_with(&credential, code, async |request| {
             confirm_device(root, code)?;
@@ -110,11 +110,15 @@ pub(crate) fn approve(root: &ArgMatches) -> Result<(), Error> {
             .await
         })
         .await?;
-        settled.finish()
+        settled.finish(out)
     })
 }
 
-async fn approve_passkey(root: &ArgMatches, yours: &passkey::Yours) -> Result<(), Error> {
+async fn approve_passkey(
+    root: &ArgMatches,
+    yours: &passkey::Yours,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
         Error::conflict("Approving a passkey needs this computer's approved device.")
@@ -125,7 +129,7 @@ async fn approve_passkey(root: &ArgMatches, yours: &passkey::Yours) -> Result<()
         passkey::confirm(root, yours, servers)
     })
     .await?
-    .finish()
+    .finish(out)
 }
 
 /// Approve this computer's Device key, made now if it has none, on the Server `client` reaches
@@ -161,7 +165,7 @@ pub(crate) fn own_key(config: &Path) -> Result<DeviceKey, Error> {
 /// computer's own file, never from Ployz Cloud, though with no `--connect` the route may run
 /// through Cloud's Server Access. Refused over a Server's own socket, where the key would be
 /// root's on that Server and ride into every later join approval.
-async fn approve_this_device(leaf: &ArgMatches) -> Result<(), Error> {
+async fn approve_this_device(leaf: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let mut client = route::connect_full(leaf, context(leaf)).await?;
     if client
         .full_routes()
@@ -183,7 +187,7 @@ async fn approve_this_device(leaf: &ArgMatches) -> Result<(), Error> {
         set_on::<op::SetDevice>(client, machine_id, SET_DEVICE_CAPABILITY, request.clone())
     })
     .await?
-    .finish()
+    .finish(out)
 }
 
 /// Say what approving the Device `code` grants, and ask. A code copied from a compromised
@@ -209,7 +213,11 @@ fn confirm_device(root: &ArgMatches, code: CheckCode) -> Result<(), Error> {
     )
 }
 
-async fn approve_waiting_join(leaf: &ArgMatches, code: &str) -> Result<(), Error> {
+async fn approve_waiting_join(
+    leaf: &ArgMatches,
+    code: &str,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let mut client = route::connect(leaf, context(leaf)).await?;
     let reach = Reach::of(&mut client).await?;
     let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
@@ -272,14 +280,14 @@ async fn approve_waiting_join(leaf: &ArgMatches, code: &str) -> Result<(), Error
         )
         .await
         .map_err(crate::connect::rpc_error)?;
-    ui::finish(&json!({ "approved_join": body.machine.id }), || {
+    out.reply(&json!({ "approved_join": body.machine.id }), || {
         ui::stream(
             "Approved the Server join. Enroll it again from the dashboard, or rerun its join command.",
         )
     })
 }
 
-pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let code = typed_code(leaf).or_else(|named| {
         CheckCode::parse(typed(leaf))
@@ -305,11 +313,11 @@ pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
         })
         .await?;
         settled.warn_approved_passkeys(code);
-        settled.finish()
+        settled.finish(out)
     })
 }
 
-pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let own = key::load(&key::path(&config_path(leaf)?))?.map(|secret| key::public(&secret));
     runtime()?.block_on(async {
@@ -367,7 +375,7 @@ pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
                 Cell::from(missing),
             ]);
         }
-        ui::finish_fanout("devices", &roster, &reach.named(gaps), || {
+        out.fanout("devices", &roster, &reach.named(gaps), || {
             ui::rows(&table);
         })
     })
@@ -1011,9 +1019,9 @@ impl Settled {
 
     /// Finish as a fan-out does, and as a partial result when a Server couldn't mark the
     /// key removed.
-    fn finish(&self) -> Result<(), Error> {
+    fn finish(&self, out: ui::Answer) -> Result<ui::Done, Error> {
         let table = self.table();
-        let finished = ui::finish_fanout("machines", &self.answers, &self.gaps, || {
+        let finished = out.fanout("machines", &self.answers, &self.gaps, || {
             if let Some(table) = &table {
                 ui::rows(table);
             }

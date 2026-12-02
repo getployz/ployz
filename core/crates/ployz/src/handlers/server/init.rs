@@ -10,7 +10,10 @@ use crate::{
 };
 use serde_json::json;
 
-pub(in crate::handlers) fn init(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn init(
+    root: &ArgMatches,
+    out: crate::ui::Follow,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let policy = super::enrollment_policy(matches)?;
     if crate::cli::connection(matches).is_some() {
@@ -177,7 +180,8 @@ pub(in crate::handlers) fn init(root: &ArgMatches) -> Result<(), Error> {
         "cluster": named.as_ref().ok(),
         "ingress": ingress.as_ref().ok().and_then(Option::as_ref),
     });
-    crate::ui::emit_committed(result, ingress.map(drop).and(named.map(drop)))
+    out.answer()
+        .committed(result, ingress.map(drop).and(named.map(drop)))
 }
 
 fn founding_name(root: &ArgMatches) -> Result<Option<ClusterName>, Error> {

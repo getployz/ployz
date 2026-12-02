@@ -55,12 +55,12 @@ pub(super) fn rotate_command(command: Command) -> Command {
         .arg(switch("show-recovery-code", None).help("Print the recovery code under --json"))
 }
 
-pub(super) fn recover(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn recover(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     // Unlocked: the hidden prompt reads stdin itself, and would wait forever on a held lock.
-    recover_from(root, std::io::stdin())
+    recover_from(root, std::io::stdin(), out)
 }
 
-fn recover_from(root: &ArgMatches, stdin: impl Read) -> Result<(), Error> {
+fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let runtime = runtime()?;
     let mut client = runtime.block_on(dial(matches, "ployz recover"))?;
@@ -102,7 +102,7 @@ fn recover_from(root: &ArgMatches, stdin: impl Read) -> Result<(), Error> {
             ))?
         }
     };
-    ui::fields(
+    out.fields(
         &json!({ "publicKey": recovered }),
         &Fields::new().field("Sealing key", recovered),
     )
@@ -141,11 +141,15 @@ fn sign_in_for_backup() -> Error {
     .hint(Hint::Next("ployz login".to_owned()))
 }
 
-pub(super) fn rotate(root: &ArgMatches) -> Result<(), Error> {
-    rotate_for(root, ui::stdout_is_terminal())
+pub(super) fn rotate(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    rotate_for(root, ui::stdout_is_terminal(), out)
 }
 
-fn rotate_for(root: &ArgMatches, stdout_is_terminal: bool) -> Result<(), Error> {
+fn rotate_for(
+    root: &ArgMatches,
+    stdout_is_terminal: bool,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     // Rotating retires the old code, so never mint a new one no one will see.
     if !shows_code(
@@ -201,24 +205,24 @@ fn rotate_for(root: &ArgMatches, stdout_is_terminal: bool) -> Result<(), Error> 
         }
         Ok((wrapped.public_key, code))
     })?;
-    print_code(public_key, &code, KEEP_THE_CODE)
+    print_code(public_key, &code, KEEP_THE_CODE, out)
 }
 
 pub(crate) fn print_code(
     public_key: SealingPublicKey,
     code: &RecoveryCode,
     keep: &str,
-) -> Result<(), Error> {
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let code = code.reveal();
-    if ui::json() {
-        return ui::emit(&json!({ "publicKey": public_key, "recoveryCode": code.as_str() }))
-            .map_err(|error| error.context(RECOVERY_CODE_NOT_SAVED));
+    if !ui::json() {
+        ui::write_fields(&Fields::new().field("Recovery code", code.as_str())).map_err(
+            |error| Error::caused(RpcErrorCode::Unavailable, RECOVERY_CODE_NOT_SAVED, error),
+        )?;
+        ui::note(keep);
     }
-    ui::write_fields(&Fields::new().field("Recovery code", code.as_str())).map_err(|error| {
-        Error::caused(RpcErrorCode::Unavailable, RECOVERY_CODE_NOT_SAVED, error)
-    })?;
-    ui::note(keep);
-    Ok(())
+    out.json_only(&json!({ "publicKey": public_key, "recoveryCode": code.as_str() }))
+        .map_err(|error| error.context(RECOVERY_CODE_NOT_SAVED))
 }
 
 pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Error> {
@@ -673,14 +677,14 @@ mod tests {
             .unwrap()
     }
 
-    fn rotate_json(root: &ArgMatches) -> (Result<(), Error>, Option<Value>) {
+    fn rotate_json(root: &ArgMatches) -> (Result<ui::Done, Error>, Option<Value>) {
         let _mode = ui::test_mode(true);
-        ui::captured(|| rotate(root))
+        ui::captured(|| rotate(root, ui::Answer::granted()))
     }
 
-    fn recover_json(root: &ArgMatches, stdin: &str) -> (Result<(), Error>, Option<Value>) {
+    fn recover_json(root: &ArgMatches, stdin: &str) -> (Result<ui::Done, Error>, Option<Value>) {
         let _mode = ui::test_mode(true);
-        ui::captured(|| recover_from(root, Cursor::new(stdin.to_owned())))
+        ui::captured(|| recover_from(root, Cursor::new(stdin.to_owned()), ui::Answer::granted()))
     }
 
     fn dashless(code: &str) -> String {
@@ -726,7 +730,8 @@ mod tests {
             let root = root(dir.path(), Some(&daemon.socket), tail);
             let _mode = ui::test_mode(json);
 
-            let (result, printed) = ui::captured(|| rotate_for(&root, terminal));
+            let (result, printed) =
+                ui::captured(|| rotate_for(&root, terminal, ui::Answer::granted()));
 
             let error = result.unwrap_err();
             assert!(printed.is_none());
@@ -1200,7 +1205,7 @@ mod tests {
             let daemon = daemon(dir.path(), key(1), true);
             let root = root(dir.path(), Some(&daemon.socket), &["recovery", "rotate"]);
             ui::init(false, ui::Color::Never);
-            rotate_for(&root, true).unwrap();
+            rotate_for(&root, true, ui::Answer::granted()).unwrap();
             return;
         }
         let output = std::process::Command::new(std::env::current_exe().unwrap())

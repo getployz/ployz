@@ -72,7 +72,7 @@ struct ContextEntry<'a> {
     connections: Vec<String>,
 }
 
-pub(super) fn list(matches: &ArgMatches) -> Result<(), Error> {
+pub(super) fn list(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let config = config(matches)?;
     let contexts = config
         .contexts
@@ -104,17 +104,17 @@ pub(super) fn list(matches: &ArgMatches) -> Result<(), Error> {
         ]);
     }
     if !contexts.is_empty() {
-        return ui::list(&json!({ "contexts": contexts }), &table);
+        return out.list(&json!({ "contexts": contexts }), &table);
     }
     let Some(next) = no_contexts_next(leaf_matches(matches)) else {
-        return ui::list(&json!({ "contexts": contexts }), &table);
+        return out.list(&json!({ "contexts": contexts }), &table);
     };
-    ui::list(&json!({ "contexts": contexts, "next": next }), &table)?;
+    let done = out.list(&json!({ "contexts": contexts, "next": next }), &table)?;
     ui::hint(&Hint::Next(next));
-    Ok(())
+    Ok(done)
 }
 
-pub(super) fn select(matches: &ArgMatches) -> Result<(), Error> {
+pub(super) fn select(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(matches);
     let mut config = config(matches)?;
     if config.contexts.is_empty() {
@@ -153,7 +153,7 @@ pub(super) fn select(matches: &ArgMatches) -> Result<(), Error> {
                 &choices,
                 current.unwrap_or(0),
                 |why| {
-                    Error::usage(format!(
+                    Error::choice_required(format!(
                         "Ployz can't ask which context, as {why}. Name one instead."
                     ))
                     .hint(Rerun::again(matches).placeholder("context-name", "CONTEXT"))
@@ -169,7 +169,7 @@ pub(super) fn select(matches: &ArgMatches) -> Result<(), Error> {
     };
     config.set_current_context(Some(selected.clone()))?;
     let connection = save_selection(&config, &selected, requested_connection.map(String::as_str))?;
-    crate::ui::finish(
+    out.reply(
         &json!({ "context": selected, "connection": connection }),
         || {
             crate::ui::stream(format_args!(
@@ -232,7 +232,7 @@ fn save_selection(
     Ok(connection)
 }
 
-pub(super) fn remove(matches: &ArgMatches) -> Result<(), Error> {
+pub(super) fn remove(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let mut config = config(matches)?;
     let name = required(leaf_matches(matches), "context-name")?;
     let mut removed = config.remove_context(&name)?;
@@ -241,7 +241,7 @@ pub(super) fn remove(matches: &ArgMatches) -> Result<(), Error> {
         Ok::<_, Error>(())
     })?;
     let was_current = removed == RemovedContext::Current;
-    crate::ui::finish(
+    out.reply(
         &json!({ "removed": name, "was_current": was_current }),
         || {
             crate::ui::stream(format_args!("Removed context {}.", name.escape_debug()));

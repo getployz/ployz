@@ -12,7 +12,10 @@ use serde_json::json;
 use crate::enrollment::machine;
 use crate::handlers::{Error, leaf_matches};
 
-pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn add(
+    root: &ArgMatches,
+    out: crate::ui::Follow,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let policy = super::enrollment_policy(matches)?;
     let options = ConnectionOptions::from_matches(root)?;
@@ -218,7 +221,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         crate::ui::stream(format_args!("Server {} is ready.", assigned.name));
         Ok(())
     })();
-    crate::ui::emit_committed(
+    out.answer().committed(
         json!({ "server": crate::enrollment::output::server_json(&assigned) }),
         follow_up,
     )

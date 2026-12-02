@@ -33,6 +33,11 @@ pub fn exit_code(code: &RpcErrorCode) -> u8 {
         RpcErrorCode::InvalidArgument | RpcErrorCode::Ambiguous => USAGE_EXIT,
         RpcErrorCode::ConfirmationRequired => APPROVAL_EXIT,
         RpcErrorCode::Unknown(code) if code == ployz_core::APPROVAL_REQUIRED_CODE => APPROVAL_EXIT,
+        RpcErrorCode::Unknown(code)
+            if code == super::prompt::CHOICE_REQUIRED || code == super::prompt::SECRET_REQUIRED =>
+        {
+            APPROVAL_EXIT
+        }
         RpcErrorCode::Unknown(code) if code == ployz_core::FORBIDDEN_CODE => DENIED_EXIT,
         RpcErrorCode::Unsupported
         | RpcErrorCode::NotFound
@@ -107,7 +112,14 @@ fn render<W: io::Write>(
     let report = failure.report();
     // Nothing is left to report a failed write to.
     if mode == Mode::Json && !emitted {
-        let _ = stdout.write(&json!({ "error": failure.json() }), false);
+        let mut error = serde_json::Map::from_iter([("error".to_owned(), failure.json())]);
+        let (notes, warnings) = super::result::kept();
+        for (key, said) in [("notes", notes), ("warnings", warnings)] {
+            if !said.is_empty() {
+                error.insert(key.to_owned(), json!(said));
+            }
+        }
+        let _ = stdout.write(&error, false);
     } else {
         let causes = failure.causes();
         let _ = error::write(
@@ -250,6 +262,8 @@ mod tests {
             (RpcErrorCode::InvalidArgument, 2),
             (RpcErrorCode::ConfirmationRequired, 4),
             (RpcErrorCode::from("approval_required"), 4),
+            (RpcErrorCode::from("choice_required"), 4),
+            (RpcErrorCode::from("secret_required"), 4),
             (RpcErrorCode::from("forbidden"), 5),
             (RpcErrorCode::Ambiguous, 2),
             (RpcErrorCode::Unsupported, 1),

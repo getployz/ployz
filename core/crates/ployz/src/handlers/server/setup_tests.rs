@@ -273,7 +273,8 @@ async fn a_leave_that_could_not_remove_its_row_says_so() {
         .unwrap();
 
     daemon.shutdown_background();
-    let (_, json) = crate::ui::captured(|| crate::ui::show(&serde_json::json!({})));
+    let (_, json) =
+        crate::ui::captured(|| crate::ui::Answer::granted().show(&serde_json::json!({})));
     let warnings = json.and_then(|json| json.get("warnings").cloned());
     let warning = warnings
         .as_ref()

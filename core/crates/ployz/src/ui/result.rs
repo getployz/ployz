@@ -4,7 +4,10 @@
 //! lines, or under `--json` exactly one JSON object (one per line for a
 //! streaming command, and after the events of a command that follows work, such as a
 //! deploy, as the last line). stderr carries everything else: progress, notes,
-//! warnings, hints and prompts. `--json` never prompts.
+//! warnings, hints and prompts. `--json` never prompts, and keeps stderr quiet: a note
+//! or a warning is part of the JSON, as the result's `notes` and `warnings`, an error's,
+//! or a stream's `note` and `warning` events. Only what is said after the result
+//! printed still goes to stderr.
 
 use std::{
     cell::{Cell, RefCell},
@@ -30,14 +33,58 @@ thread_local! {
     static CAPTURED: RefCell<Option<Option<serde_json::Value>>> = const { RefCell::new(None) };
     /// Warnings said so far; the next JSON result carries them as `warnings`.
     static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+static KIND: std::sync::Mutex<super::Output> = std::sync::Mutex::new(super::Output::Result);
+
+pub(super) fn set_kind(output: super::Output) {
+    *KIND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = output;
+}
+
+fn kind() -> super::Output {
+    *KIND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+enum Aside {
+    Stderr,
+    Kept,
+    Events,
+    Lines,
+}
+
+fn aside() -> Aside {
+    if !json() || RESULT_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Aside::Stderr;
+    }
+    match kind() {
+        super::Output::Events => Aside::Events,
+        super::Output::Lines => Aside::Lines,
+        super::Output::Result | super::Output::Raw => Aside::Kept,
+    }
+}
+
+pub(super) fn kept() -> (Vec<String>, Vec<String>) {
+    (NOTES.take(), WARNINGS.take())
 }
 
 /// Whether this process streamed an [`event`]. Process-wide, since a progress worker streams
 /// from its own thread; [`super::init`] clears it.
 static STREAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+static RESULT_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(super) fn reset_stream() {
     STREAMED.store(false, std::sync::atomic::Ordering::Relaxed);
+    RESULT_PRINTED.store(false, std::sync::atomic::Ordering::Relaxed);
+    set_kind(super::Output::Result);
+    EMITTED.set(false);
+    NOTES.take();
+    WARNINGS.take();
 }
 
 #[must_use]
@@ -56,22 +103,35 @@ fn aligned() -> bool {
     super::stdout_is_terminal()
 }
 
-/// One line of the result on stdout; under `--json`, on stderr beside the object.
 pub(crate) fn stream(line: impl Display) {
     if json() {
-        let _ = writeln!(super::stderr(), "{line}");
+        note(line);
     } else {
         let _ = writeln!(super::stdout(), "{line}");
     }
 }
 
-/// One line beside the result, on stderr: progress, a heads-up, a prompt's context.
 pub(crate) fn note(line: impl Display) {
-    let _ = writeln!(super::stderr(), "{line}");
+    match aside() {
+        Aside::Stderr => {
+            let _ = writeln!(super::stderr(), "{line}");
+        }
+        Aside::Kept => NOTES.with_borrow_mut(|notes| notes.push(unstyled(line))),
+        Aside::Events | Aside::Lines => {
+            event("note", serde_json::json!({ "message": unstyled(line) }))
+        }
+    }
+}
+
+fn unstyled(line: impl Display) -> String {
+    console::strip_ansi_codes(&line.to_string()).into_owned()
 }
 
 /// Text on stderr with no newline, flushed: a prompt, or a line that finishes later.
 pub(crate) fn note_inline(text: impl Display) {
+    if json() {
+        return note(text.to_string().trim_end());
+    }
     let mut stderr = super::stderr();
     let _ = write!(stderr, "{text}");
     let _ = stderr.flush();
@@ -107,26 +167,29 @@ impl<'a, T> Next<'a, T> {
     }
 }
 
-/// Warn on one stderr line; the command's JSON result lists it under `warnings`.
 pub(crate) fn warn(warning: impl Into<String>) {
     let warning = warning.into();
-    flag(&warning);
-    record_warning(warning);
+    match aside() {
+        Aside::Stderr => {
+            let _ = writeln!(
+                super::stderr(),
+                "{} {}",
+                Tone::Change.paint("!"),
+                escaped_lines(&warning)
+            );
+            record_warning(warning);
+        }
+        Aside::Kept | Aside::Events => record_warning(unstyled(warning)),
+        Aside::Lines => event(
+            "warning",
+            serde_json::json!({ "message": unstyled(warning) }),
+        ),
+    }
 }
 
 /// Retain a warning in the next JSON result when a progress worker owns its display.
 pub(crate) fn record_warning(warning: String) {
     WARNINGS.with_borrow_mut(|warnings| warnings.push(warning));
-}
-
-/// A warning on stderr that the JSON result already carries elsewhere.
-fn flag(warning: &str) {
-    let _ = writeln!(
-        super::stderr(),
-        "{} {}",
-        Tone::Change.paint("!"),
-        escaped_lines(warning)
-    );
 }
 
 /// Run a command as one step of another: the JSON result it would print is
@@ -144,7 +207,7 @@ pub(crate) fn captured<R>(step: impl FnOnce() -> R) -> (R, Option<serde_json::Va
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn finish<T: Serialize + ?Sized>(
+pub(super) fn finish<T: Serialize + ?Sized>(
     value: &T,
     human: impl FnOnce(),
 ) -> Result<(), Failure> {
@@ -157,31 +220,12 @@ pub(crate) fn finish<T: Serialize + ?Sized>(
     }
 }
 
-/// Finish with a list: `value` under `--json`, else `table` on stdout. An
-/// empty list says so on stderr, and a pipe still gets the header.
-///
-/// # Errors
-///
-/// Returns a serialization or stdout write error.
-pub(crate) fn list<T: Serialize + ?Sized>(value: &T, table: &Table) -> Result<(), Failure> {
-    finish(value, || rows(table))
-}
-
 /// A list's human form, inside a `finish` that owns the result.
 pub(crate) fn rows(table: &Table) {
     if table.is_empty() {
         note(table.empty_sentence());
     }
     let _ = table.write(&mut super::stdout(), aligned());
-}
-
-/// Finish with one record: `value` under `--json`, else `record` on stdout.
-///
-/// # Errors
-///
-/// Returns a serialization or stdout write error.
-pub(crate) fn fields<T: Serialize + ?Sized>(value: &T, fields: &Fields) -> Result<(), Failure> {
-    finish(value, || record(fields))
 }
 
 /// A record's human form, inside a `finish` that owns the result.
@@ -198,29 +242,20 @@ pub(crate) fn write_fields(record: &Fields) -> io::Result<()> {
     record.write(&mut super::stdout(), aligned())
 }
 
-/// Finish with what the command did: `value` under `--json`, else `sentence`
-/// on stdout.
-///
-/// # Errors
-///
-/// Returns a serialization or stdout write error.
-pub(crate) fn done<T: Serialize + ?Sized>(
-    value: &T,
-    sentence: impl Display,
-) -> Result<(), Failure> {
-    finish(value, || stream(sentence))
-}
-
 /// Print `value` as pretty JSON in both modes, for inspect-style commands.
 ///
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     let warnings = WARNINGS.take();
     let mut value = serde_json::to_value(value)?;
     if let (false, Some(fields)) = (warnings.is_empty(), value.as_object_mut()) {
         fields.insert("warnings".into(), serde_json::json!(warnings));
+    }
+    let notes = NOTES.take();
+    if let (false, Some(fields)) = (notes.is_empty(), value.as_object_mut()) {
+        fields.insert("notes".into(), serde_json::json!(notes));
     }
     if CAPTURED.with_borrow(Option::is_some) {
         CAPTURED.set(Some(Some(value)));
@@ -229,6 +264,7 @@ pub(crate) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     // After events, the result is the stream's last line.
     let pretty = !STREAMED.load(std::sync::atomic::Ordering::Relaxed);
     super::Json::stdout().write(&value, pretty)?;
+    RESULT_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     EMITTED.set(true);
     Ok(())
 }
@@ -238,7 +274,7 @@ pub(crate) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     if json() {
         show(value)
     } else {
@@ -253,7 +289,7 @@ pub(crate) fn emit<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or the follow-up failure.
-pub(crate) fn emit_committed(
+pub(super) fn emit_committed(
     mut result: serde_json::Value,
     follow_up: Result<(), Failure>,
 ) -> Result<(), Failure> {
@@ -269,7 +305,7 @@ pub(crate) fn emit_committed(
 /// # Errors
 ///
 /// Returns a serialization or stdout write error.
-pub(crate) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
+pub(super) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     if json() {
         super::Json::stdout().write(value, false)?;
     }
@@ -280,7 +316,7 @@ pub(crate) fn emit_line<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure>
 /// Under `--json`, one event on its own stdout line as it happens: `{"event": name, "at": now}`
 /// with `fields`. The command's result still follows, as the stream's last line. A no-op
 /// without `--json`, and from any thread, so a progress worker streams too.
-pub(crate) fn event(name: &str, fields: serde_json::Value) {
+pub(super) fn event(name: &str, fields: serde_json::Value) {
     if !json() {
         return;
     }
@@ -436,7 +472,7 @@ impl Gaps {
             return;
         }
         self.omitted.push(machine_id);
-        flag(&self.stopped_answering(&machine_id));
+        warn(self.stopped_answering(&machine_id));
     }
 
     pub(crate) fn stopped_answering(&self, machine_id: &MachineId) -> String {
@@ -468,13 +504,13 @@ impl Gaps {
     pub(crate) fn warn_that(&self, missing: &str) {
         for failure in &self.failures {
             let (warning, under) = self.warning(failure, missing);
-            flag(&warning);
+            warn(warning);
             if let Some(under) = under {
                 under.print();
             }
         }
         for machine_id in &self.omitted {
-            flag(&self.silence(machine_id, missing));
+            warn(self.silence(machine_id, missing));
             if let Some(under) = self.dead_link(machine_id) {
                 under.print();
             }
@@ -617,7 +653,7 @@ fn unanswered_that(server: &str, missing: &str) -> String {
 }
 
 fn did_not_answer(server: &str) {
-    flag(&unanswered_that(server, ROWS_MISSING));
+    warn(unanswered_that(server, ROWS_MISSING));
 }
 
 /// The end of a read Cloud fanned out for us: one warning per Server it names
@@ -643,7 +679,7 @@ pub(crate) fn unanswered<'a>(
 /// # Errors
 ///
 /// Returns a serialization or stdout write error, or [`Failure::partial`].
-pub(crate) fn finish_fanout(
+pub(super) fn finish_fanout(
     key: &str,
     value: &impl Serialize,
     gaps: &Gaps,

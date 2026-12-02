@@ -58,7 +58,7 @@ pub(super) struct Linked {
 }
 
 /// `ployz link`: resolve the scope in the Store now, then record it for this directory.
-pub(super) fn link(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn link(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let config = config_path(matches)?;
     let store = store(root)?;
@@ -70,7 +70,7 @@ pub(super) fn link(root: &ArgMatches) -> Result<(), Error> {
     let view = store.read(&query)?;
     let linked = record(&config, view.environment)?;
     let followed = Next::new(&linked, Some("ployz status".to_owned()));
-    crate::ui::done(
+    let done = out.done(
         &followed,
         format_args!(
             "Linked {} to {}/{}.",
@@ -78,7 +78,7 @@ pub(super) fn link(root: &ArgMatches) -> Result<(), Error> {
         ),
     )?;
     followed.say();
-    Ok(())
+    Ok(done)
 }
 
 /// Link this directory to `environment`, which the Store just resolved.
@@ -196,7 +196,7 @@ const LISTING: Duration = Duration::from_secs(2);
 
 /// The scope, the acting Organization and how Servers are reached: `ployz ctx`.
 /// Only with no Project named does it ask the Store, once, what the Projects are.
-pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn show(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     #[derive(Serialize)]
     struct Context<'a> {
         organization: Option<Organization>,
@@ -293,9 +293,9 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
         .field("environment", environment)
         .field("servers", context.servers.label());
     let followed = Next::new(&context, hint);
-    crate::ui::fields(&followed, &record)?;
+    let done = out.fields(&followed, &record)?;
     followed.say();
-    Ok(())
+    Ok(done)
 }
 
 /// The Projects the Store holds, and with just one its Default Environment.

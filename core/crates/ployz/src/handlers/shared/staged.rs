@@ -150,12 +150,16 @@ impl<'a, V: Serialize> StagedReport<'a, V> {
     }
 
     /// The sentence, then `details` for a person, whether or not anything changed.
-    pub(in crate::handlers) fn print(self, details: impl FnOnce()) -> Result<Next<'a, V>, Error> {
+    pub(in crate::handlers) fn reply(
+        self,
+        out: ui::Answer,
+        details: impl FnOnce(),
+    ) -> Result<(Next<'a, V>, ui::Done), Error> {
         let next = self
             .waiting
             .then(|| store::next(self.matches, self.then.words()));
         let followed = Next::new(self.value, next);
-        ui::finish(&followed, || {
+        let done = out.reply(&followed, || {
             // A mutation always says what it did, nothing included.
             if self.nothing {
                 ui::stream(format_args!(
@@ -167,16 +171,17 @@ impl<'a, V: Serialize> StagedReport<'a, V> {
             }
             details();
         })?;
-        Ok(followed)
+        Ok((followed, done))
     }
 
     /// The sentence, then `details` for a person when something changed.
-    pub(in crate::handlers) fn print_changes(
+    pub(in crate::handlers) fn reply_changes(
         self,
+        out: ui::Answer,
         details: impl FnOnce(),
-    ) -> Result<Next<'a, V>, Error> {
+    ) -> Result<(Next<'a, V>, ui::Done), Error> {
         let nothing = self.nothing;
-        self.print(|| {
+        self.reply(out, || {
             if !nothing {
                 details();
             }

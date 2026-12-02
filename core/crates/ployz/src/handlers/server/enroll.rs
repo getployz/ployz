@@ -110,13 +110,13 @@ pub(crate) fn command(command: Command) -> Command {
     )
 }
 
-pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let _exporting = crate::trace::export();
     let traced = crate::trace::phase("server.add");
     let _in_add = traced.enter();
     if matches.get_flag("standalone") {
-        return standalone(root);
+        return standalone(root, out);
     }
     // Before any token is asked for or minted, so a mistyped destination costs none.
     if let Some(destination) = matches.get_one::<String>("destination") {
@@ -124,7 +124,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
     }
     let cloud = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, token, cloud, None, &[]);
+        return enroll(root, out, token, cloud, None, &[]);
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -135,7 +135,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         {
             drop(runtime);
             let remote = matches.get_one::<String>("destination").is_some();
-            return enroll(root, prompted_token(remote)?, cloud, None, &[]);
+            return enroll(root, out, prompted_token(remote)?, cloud, None, &[]);
         }
         credential => credential?,
     };
@@ -147,7 +147,7 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         })
     })?;
     if let Some(enrollment) = matches.get_one::<String>("wait") {
-        return runtime.block_on(wait_joined(&acting, enrollment, another(root)));
+        return runtime.block_on(wait_joined(out, &acting, enrollment, another(root)));
     }
     // Before Cloud mints a token, so a bad flag costs none.
     let shape = Shaping::from_matches(matches).pasted_args()?;
@@ -190,11 +190,12 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
         let key = ployz_core::first_key::LineKey::Device {
             key: super::super::device::own_key(&config_path(matches)?)?,
         };
-        return runtime.block_on(paste(&acting, &minted, &shape, &key, another(root)));
+        return runtime.block_on(paste(out, &acting, &minted, &shape, &key, another(root)));
     }
     drop(runtime);
     enroll(
         root,
+        out,
         CloudEnrollToken::parse(minted.token)?,
         acting.credential.cloud(),
         Some(&acting.organization.id),
@@ -206,15 +207,17 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
 /// to `DESTINATION`, or on the host this runs on.
 fn enroll(
     root: &ArgMatches,
+    out: crate::ui::Follow,
     token: CloudEnrollToken,
     cloud_url: &str,
     organization: Option<&str>,
     passkeys: &[ployz_core::authority::Passkey],
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     let plan = EnrollPlan::from_matches(root);
     if plan.destination().is_some() {
         // A remote host is provisioned up front, in the enrollment's first step.
         return enroll_as_add(
+            out,
             &plan,
             &token,
             cloud_url,
@@ -230,6 +233,7 @@ fn enroll(
         )?;
     }
     enroll_as_add(
+        out,
         &plan,
         &token,
         cloud_url,
@@ -269,7 +273,13 @@ where
         )
     })?;
     let cloud_url = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the seam a test runs server add through, past dispatch"
+    )]
+    let out = crate::ui::Follow::past_dispatch();
     enroll_as_add(
+        out,
         &EnrollPlan::from_matches(root),
         &token,
         cloud_url,
@@ -277,17 +287,19 @@ where
         &[],
         install,
     )
+    .map(drop)
 }
 
 /// Enroll as `server add` does, with the Cloud enrollment's follow-up failure as its own.
 fn enroll_as_add<Install, InstallFuture>(
+    out: crate::ui::Follow,
     plan: &EnrollPlan,
     token: &CloudEnrollToken,
     cloud_url: &str,
     organization: Option<&str>,
     passkeys: &[ployz_core::authority::Passkey],
     install: &Install,
-) -> Result<(), Error>
+) -> Result<crate::ui::Done, Error>
 where
     Install: Fn(Installation) -> InstallFuture,
     InstallFuture: Future<Output = Result<(), Error>>,
@@ -300,18 +312,18 @@ where
         organization,
         passkeys,
         install,
-        progress: &|stage| {
+        progress: &|out, stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {
                 crate::ui::note("Asking Cloud to enroll this Server…");
             }
             if streamed.replace(Some(stage)) != Some(stage) {
-                crate::ui::event("phase", json!({ "phase": stage.as_str() }));
+                out.event("phase", json!({ "phase": stage.as_str() }));
             }
         },
     };
     runtime()?
-        .block_on(enrollment.run())
-        .and_then(|enrolled| enrolled.follow_up.map_or(Ok(()), Err))
+        .block_on(enrollment.run(out))
+        .and_then(|enrolled| enrolled.printed)
 }
 
 /// The enrollment token from its one source: `--token-stdin`, `--token-file` or
@@ -466,15 +478,16 @@ struct PendingReport<'a> {
 }
 
 async fn paste(
+    out: crate::ui::Follow,
     acting: &Acting,
     minted: &Minted,
     shape: &[String],
     key: &ployz_core::first_key::LineKey,
     another: Rerun,
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     let line = pasted_command(acting.credential.cloud(), shape, key);
     if crate::ui::json() {
-        return crate::ui::emit(&PendingReport {
+        return out.answer().json_only(&PendingReport {
             status: "pending",
             enrollment: &minted.id,
             command: line,
@@ -489,7 +502,7 @@ async fn paste(
         env::ENROLL_TOKEN,
         minted.token
     ));
-    wait_joined(acting, &minted.id, another).await
+    wait_joined(out, acting, &minted.id, another).await
 }
 
 /// A Server added from here runs this CLI's release, so a CLI older than the newest Server
@@ -555,7 +568,12 @@ fn another(root: &ArgMatches) -> Rerun {
     Rerun::again(root).without("wait").switch("command")
 }
 
-async fn wait_joined(acting: &Acting, enrollment: &str, another: Rerun) -> Result<(), Error> {
+async fn wait_joined(
+    out: crate::ui::Follow,
+    acting: &Acting,
+    enrollment: &str,
+    another: Rerun,
+) -> Result<crate::ui::Done, Error> {
     crate::ui::note("Waiting for the Server to join...");
     loop {
         let read = acting
@@ -580,9 +598,9 @@ async fn wait_joined(acting: &Acting, enrollment: &str, another: Rerun) -> Resul
                 }
                 Enrollment::Joined { machine_id } => {
                     crate::ui::stream("The Server joined.");
-                    return crate::ui::emit(
-                        &json!({ "server": { "id": machine_id }, "status": "joined" }),
-                    );
+                    return out
+                        .answer()
+                        .json_only(&json!({ "server": { "id": machine_id }, "status": "joined" }));
                 }
             },
         }
@@ -590,7 +608,7 @@ async fn wait_joined(acting: &Acting, enrollment: &str, another: Rerun) -> Resul
 }
 
 /// Without Cloud: found a new context's Cluster, or join the selected context's.
-fn standalone(root: &ArgMatches) -> Result<(), Error> {
+fn standalone(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let options = super::ConnectionOptions::from_matches(root)?;
     let config = options.load_or_empty_config()?;
     let joins = config
@@ -604,9 +622,9 @@ fn standalone(root: &ArgMatches) -> Result<(), Error> {
         if leaf_matches(root).get_flag("ingress-closed") {
             crate::enrollment::plan::joined_open();
         }
-        super::add(root)
+        super::add(root, out)
     } else {
-        super::init(root)
+        super::init(root, out)
     }
 }
 
@@ -723,9 +741,14 @@ mod tests {
         let waiting = crate::cli::command()
             .try_get_matches_from(["ployz", "server", "add", "--wait", "e1"])
             .unwrap();
-        let error = wait_joined(&acting, "e1", another(&waiting))
-            .await
-            .unwrap_err();
+        let error = wait_joined(
+            crate::ui::Follow::granted(),
+            &acting,
+            "e1",
+            another(&waiting),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "the enrollment ended before a Server joined: forgetting this Organization's Servers voids its token"

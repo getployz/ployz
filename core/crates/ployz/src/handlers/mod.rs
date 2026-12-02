@@ -111,7 +111,7 @@ pub fn run() -> Result<(), Error> {
         .map_or("", String::as_str);
     // Before `ui::init`, which settles whether this run can ask.
     let login = crate::agent_login::select(&command_path(&matches));
-    crate::ui::init(matches.get_flag("json"), crate::ui::Color::named(color));
+    crate::ui::init(answers_in_json(&matches), crate::ui::Color::named(color));
     // An agent or a script says why it runs a command, and the run is reported once.
     let internal = verbs::find(&command_path(&matches))
         .is_some_and(|verb| verb.surface == verbs::Surface::Internal);
@@ -131,6 +131,30 @@ pub fn run() -> Result<(), Error> {
     follow_cloud_revision();
     run.finish(&result);
     result
+}
+
+fn answers_in_json(matches: &ArgMatches) -> bool {
+    if matches.get_flag("json") {
+        return true;
+    }
+    if crate::agent_call::agent_name().is_none()
+        || matches.get_flag("version")
+        || matches.subcommand().is_none()
+    {
+        return false;
+    }
+    let path = command_path(matches);
+    match verbs::find(&path) {
+        Some(verb) => verb.json == verbs::Json::Result,
+        None => config_path(leaf_matches(matches)).is_ok_and(|config| {
+            crate::published::Setup::beside(
+                &config,
+                crate::cloud::origin::CloudOrigin::named_by_env(),
+            )
+            .cached()
+            .is_some_and(|published| published.find(&path).is_some())
+        }),
+    }
 }
 
 /// The refusal of `--yes` from the agent login: it answers no ask of its own, so a person
@@ -519,10 +543,17 @@ fn clap_usage(error: &clap::Error) -> Error {
 
 fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
     if matches.get_flag("version") {
-        return crate::ui::finish(
-            &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
-            || crate::ui::stream(format_args!("{}", env!("CARGO_PKG_VERSION"))),
-        );
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "--version answers before any command runs"
+        )]
+        let out = crate::ui::Answer::unlisted();
+        return out
+            .done(
+                &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
+                env!("CARGO_PKG_VERSION"),
+            )
+            .map(drop);
     }
     if matches.subcommand().is_none() {
         if matches.get_flag("json") {
@@ -545,7 +576,12 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
             if matches.value_source("context") == Some(clap::parser::ValueSource::CommandLine) {
                 return Err(Error::usage(format!("ployz {path} doesn't use a context")));
             }
-            return crate::published::run(matches, published, &setup);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a published command is no Verb, and its answer is always a result"
+            )]
+            let out = crate::ui::Answer::unlisted();
+            return crate::published::run(matches, published, &setup, out).map(drop);
         }
         if matches.get_flag("json") {
             return Err(Error::usage(format!("ployz {path} requires a subcommand")));
@@ -574,13 +610,13 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
             format!("ployz {path} doesn't use a context")
         }));
     }
-    (verb.run)(matches)
+    verb.call(matches)
         .map_err(|failure| context::with_context_next(failure, leaf_matches(matches)))
 }
 
 /// Print the shell hook that asks `ployz` itself for completions, so Setting paths
 /// and Service names complete from the catalog and the Store.
-pub(super) fn completion(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn completion(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let shell = leaf_matches(root)
         .get_one::<Shell>("shell")
         .copied()
@@ -594,9 +630,9 @@ pub(super) fn completion(root: &ArgMatches) -> Result<(), Error> {
         "ployz",
         "ployz",
         "ployz",
-        &mut crate::ui::stdout_bytes(),
+        &mut out.stdout(),
     )?;
-    Ok(())
+    Ok(out.end())
 }
 
 /// Items as one line of text: `a, b, c`.
@@ -685,11 +721,11 @@ async fn reconnect_client(
     .map_err(Into::into)
 }
 
-fn with_client<F>(root: &ArgMatches, work: F) -> Result<(), Error>
+fn with_client<F, T>(root: &ArgMatches, work: F) -> Result<T, Error>
 where
     F: for<'a> FnOnce(
         &'a mut crate::connect::Client,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
+    ) -> Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>,
 {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
@@ -699,11 +735,11 @@ where
     })
 }
 
-fn with_full_client<F>(root: &ArgMatches, work: F) -> Result<(), Error>
+fn with_full_client<F, T>(root: &ArgMatches, work: F) -> Result<T, Error>
 where
     F: for<'a> FnOnce(
         &'a mut crate::connect::Client,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
+    ) -> Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>,
 {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
@@ -724,32 +760,38 @@ where
         &'a mut crate::connect::Client,
     ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
 {
-    with_lister(root, || Err(route::no_servers()), work)
+    with_lister(
+        root,
+        (),
+        |()| Err(route::no_servers()),
+        |client, ()| work(client),
+    )
+    .map(|listed| listed.err().map(|(credential, ())| credential))
 }
 
 /// [`with_reader`] for a list: an Organization with no Servers yet runs `empty` instead.
-fn with_lister<F>(
+fn with_lister<F, W, T>(
     root: &ArgMatches,
-    empty: impl FnOnce() -> Result<(), Error>,
+    out: W,
+    empty: impl FnOnce(W) -> Result<T, Error>,
     work: F,
-) -> Result<Option<crate::cloud::account::Credential>, Error>
+) -> Result<Result<T, (crate::cloud::account::Credential, W)>, Error>
 where
     F: for<'a> FnOnce(
         &'a mut crate::connect::Client,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
+        W,
+    ) -> Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>,
 {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
     runtime()?.block_on(async {
         match route::reach(leaf, context).await? {
-            Some(route::Reach::Dial(mut client)) => work(&mut client).await.map(|()| None),
-            Some(route::Reach::Ask(credential)) => Ok(Some(credential)),
-            None => empty().map(|()| None),
+            Some(route::Reach::Dial(mut client)) => work(&mut client, out).await.map(Ok),
+            Some(route::Reach::Ask(credential)) => Ok(Err((credential, out))),
+            None => empty(out).map(Ok),
         }
     })
 }
-
-pub(crate) type Handler = fn(&ArgMatches) -> Result<(), Error>;
 
 #[cfg(test)]
 mod tests {
@@ -1044,7 +1086,7 @@ mod tests {
         assert!(error.is_interrupted());
         let mode = crate::ui::test_mode(true);
         let (result, captured) = crate::ui::captured(|| {
-            crate::ui::emit_committed(
+            crate::ui::Answer::granted().committed(
                 serde_json::json!({"server": {"machine": {"id": original}}}),
                 Err(error),
             )

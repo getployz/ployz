@@ -13,7 +13,7 @@ use super::{
     operator::{in_scope, scope},
     route,
     store::scoped,
-    with_reader,
+    with_lister,
 };
 use report::{HISTORY_NOTE, NOT_ENABLED_NOTE, report, reports, services};
 
@@ -55,7 +55,7 @@ pub(super) fn command(command: Command) -> Command {
 /// Print the subject's history from Cloud: its newest values and the range's average and
 /// peak. Without a Cloud connection, or on a Cloud that keeps no metrics, print what it
 /// uses now, read from the Servers.
-pub fn metrics(root: &ArgMatches) -> Result<(), Error> {
+pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let since = leaf
         .get_one::<String>("since")
@@ -98,18 +98,19 @@ pub fn metrics(root: &ArgMatches) -> Result<(), Error> {
             (Asked::Services(asked), MetricsAsked::Services(fallback))
         }
     };
-    let unread = match route::cloud_runs(&super::runtime()?, leaf)? {
-        Some(credential) => match cloud_read::metrics(&credential, fallback, since_seconds)? {
-            CloudMetrics::Shown => return Ok(()),
-            CloudMetrics::NotEnabled(refusal) => Unread::NotEnabled(refusal),
+    let (unread, out) = match route::cloud_runs(&super::runtime()?, leaf)? {
+        Some(credential) => match cloud_read::metrics(&credential, fallback, since_seconds, out)? {
+            CloudMetrics::Shown(done) => return Ok(done),
+            CloudMetrics::NotEnabled(refusal, out) => (Unread::NotEnabled(refusal), out),
         },
-        None => Unread::Ask(fallback),
+        None => (Unread::Ask(fallback), out),
     };
     let note = match unread {
         Unread::Ask(_) => HISTORY_NOTE,
         Unread::NotEnabled(_) => NOT_ENABLED_NOTE,
     };
-    let credential = with_reader(root, |client| {
+    let none = |_| Err(route::no_servers());
+    let read = with_lister(root, out, none, |client, out| {
         Box::pin(async move {
             let machines = client.machines().await?;
             let mut gaps = Gaps::default().observed(&machines);
@@ -124,7 +125,7 @@ pub fn metrics(root: &ArgMatches) -> Result<(), Error> {
                     gaps.extend(&live.unanswered, &[]);
                     let table = report(&live, &name);
                     let services = services(&live);
-                    return ui::finish_fanout("metrics", &live, &gaps, || {
+                    return out.fanout("metrics", &live, &gaps, || {
                         ui::stream(&name);
                         ui::rows(&table);
                         if !services.is_empty() {
@@ -165,7 +166,7 @@ pub fn metrics(root: &ArgMatches) -> Result<(), Error> {
                     return Err(refusal);
                 }
                 let table = report(live, &asked.named);
-                return ui::finish_fanout("metrics", live, &gaps, || {
+                return out.fanout("metrics", live, &gaps, || {
                     ui::stream(&asked.named);
                     ui::rows(&table);
                     ui::note(note);
@@ -187,20 +188,21 @@ pub fn metrics(root: &ArgMatches) -> Result<(), Error> {
                     metrics: live,
                 })
                 .collect();
-            ui::finish_fanout("metrics", &shown, &gaps, || {
+            let done = out.fanout("metrics", &shown, &gaps, || {
                 ui::rows(&table);
                 ui::note(note);
             })?;
-            refusals.next().map_or(Ok(()), Err)
+            refusals.next().map_or(Ok(done), Err)
         })
     })?;
-    let Some(credential) = credential else {
-        return Ok(());
+    let (credential, out) = match read {
+        Ok(done) => return Ok(done),
+        Err(asked) => asked,
     };
     match unread {
-        Unread::Ask(asked) => match cloud_read::metrics(&credential, asked, since_seconds)? {
-            CloudMetrics::Shown => Ok(()),
-            CloudMetrics::NotEnabled(refusal) => Err(refusal),
+        Unread::Ask(asked) => match cloud_read::metrics(&credential, asked, since_seconds, out)? {
+            CloudMetrics::Shown(done) => Ok(done),
+            CloudMetrics::NotEnabled(refusal, _) => Err(refusal),
         },
         Unread::NotEnabled(refusal) => Err(refusal),
     }

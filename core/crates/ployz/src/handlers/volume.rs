@@ -82,7 +82,7 @@ pub(super) fn remove_command(command: Command) -> Command {
     .arg(positional("volume", true).help("Volume name"))
 }
 
-pub(super) fn add(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let name = volume_name(matches, "name")?;
     let mounts = matches
@@ -117,7 +117,7 @@ pub(super) fn add(root: &ArgMatches) -> Result<(), Error> {
     if matches!(storage, VolumeKind::Provisioned { .. }) && no_managed_host(matches) {
         crate::ui::warn(NO_MANAGED_HOST);
     }
-    staged(matches, &created, "Staged new Volume", "", true)
+    staged(matches, out, &created, "Staged new Volume", "", true)
 }
 
 const NO_MANAGED_HOST: &str = "No Server here can host Managed volumes yet, so a Deploy of this one fails until one can: add a Server with Managed volumes, or use --docker instead.";
@@ -194,7 +194,7 @@ fn requested_storage(matches: &ArgMatches) -> VolumeKind {
     }
 }
 
-pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = volume_name(matches, "volume")?;
     if let Some(shared_writes) = matches.get_one::<bool>("shared-writes") {
@@ -203,7 +203,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
             volume,
             shared_writes: *shared_writes,
         })?;
-        return crate::ui::finish(&changed, || {
+        return out.reply(&changed, || {
             crate::ui::stream(format_args!(
                 "Shared writes {} for Volume {} in {}/{}; this applies now.",
                 shared_writes_word(changed.volume.shared_writes),
@@ -215,6 +215,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
     }
     set_storage(
         root,
+        out,
         &store::store(root)?,
         volume,
         requested_storage(matches),
@@ -258,10 +259,11 @@ fn storage_change(listing: &VolumeListing, asked: VolumeKind) -> StorageChange {
 
 fn set_storage(
     root: &ArgMatches,
+    out: crate::ui::Answer,
     store: &store::Store<'_>,
     volume: VolumeName,
     asked: VolumeKind,
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let environment = store::environment(matches)?;
     let view = store.read(&VolumeQuery {
@@ -271,7 +273,7 @@ fn set_storage(
     let storage = match storage_change(&view.volume, asked) {
         StorageChange::Stage(storage) => storage,
         StorageChange::Resize(maximum_bytes) => {
-            return run::resize(root, store, &view, maximum_bytes);
+            return run::resize(root, out, store, &view, maximum_bytes);
         }
     };
     let changed = store.write(&SetVolumeStorage {
@@ -285,6 +287,7 @@ fn set_storage(
     warn_docker(storage);
     staged(
         matches,
+        out,
         &changed,
         "Staged Volume storage",
         "already has that storage",
@@ -312,7 +315,7 @@ fn storage_word(storage: VolumeKind) -> String {
     }
 }
 
-pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let view = store::store(root)?.read(&VolumesQuery {
         environment: store::environment(matches)?,
@@ -350,10 +353,10 @@ pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
             ),
         ]);
     }
-    crate::ui::list(&view, &table)
+    out.list(&view, &table)
 }
 
-pub(super) fn inspect(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = volume_name(matches, "volume")?;
     let view = store::store(root)?.read(&VolumeQuery {
@@ -391,10 +394,10 @@ pub(super) fn inspect(root: &ArgMatches) -> Result<(), Error> {
             format_args!("{} at {}", mount.service, mount.path),
         );
     }
-    crate::ui::fields(&view, &record)
+    out.fields(&view, &record)
 }
 
-pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = volume_name(matches, "volume")?;
     let name = volume_name(matches, "name")?;
@@ -405,6 +408,7 @@ pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
     })?;
     staged(
         matches,
+        out,
         &renamed,
         "Staged rename of Volume",
         "already has that name",
@@ -412,14 +416,21 @@ pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
     )
 }
 
-pub(super) fn remove(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn remove(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = volume_name(matches, "volume")?;
     let removed = store::store(root)?.write(&RemoveVolume {
         environment: store::environment(matches)?,
         volume,
     })?;
-    staged(matches, &removed, "Staged removal of Volume", "", false)
+    staged(
+        matches,
+        out,
+        &removed,
+        "Staged removal of Volume",
+        "",
+        false,
+    )
 }
 
 /// Servers were seen and each says it is Docker only; one not
@@ -436,19 +447,20 @@ fn none_hosts_managed(machines: &[MachineObservation]) -> bool {
 /// has that name`. `storage`: say the Volume's storage too, when the change set it.
 fn staged(
     matches: &ArgMatches,
+    out: crate::ui::Answer,
     result: &VolumeStaged,
     what: &str,
     already: &str,
     storage: bool,
-) -> Result<(), Error> {
-    let followed = StagedReport::of(
+) -> Result<crate::ui::Done, Error> {
+    let (followed, done) = StagedReport::of(
         matches,
         result,
         format!("{what} {}", result.volume.name),
         format!("Volume {} {already}", result.volume.name),
         Then::Deploy,
     )
-    .print_changes(|| {
+    .reply_changes(out, || {
         if storage {
             crate::ui::stream(format_args!(
                 "Storage: {}",
@@ -457,7 +469,7 @@ fn staged(
         }
     })?;
     followed.say();
-    Ok(())
+    Ok(done)
 }
 
 use super::store::volume_name;
