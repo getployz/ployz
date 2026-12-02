@@ -87,13 +87,29 @@ fn server<'a>(config: &'a Value, listen: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no server listens on {listen}"))
 }
 
-/// The routes the listener on `listen` runs for `host`, or for any other hostname with
-/// `None`.
-fn site<'a>(config: &'a Value, listen: &str, host: Option<&str>) -> Option<&'a [Value]> {
+/// The routes the listener on `listen` runs ahead of every site.
+fn shared<'a>(config: &'a Value, listen: &str) -> &'a [Value] {
+    let routes = server(config, listen)["routes"].as_array().unwrap();
+    let sites = routes
+        .iter()
+        .position(|route| route["terminal"] == true)
+        .unwrap_or(routes.len());
+    &routes[..sites]
+}
+
+/// The site routes of the listener on `listen`, each terminal.
+fn sites<'a>(config: &'a Value, listen: &str) -> impl Iterator<Item = &'a Value> {
     server(config, listen)["routes"]
         .as_array()
         .unwrap()
         .iter()
+        .skip(shared(config, listen).len())
+}
+
+/// The routes the listener on `listen` runs for `host`, or for any other hostname with
+/// `None`, after its shared routes.
+fn site<'a>(config: &'a Value, listen: &str, host: Option<&str>) -> Option<&'a [Value]> {
+    sites(config, listen)
         .find(|route| match host {
             Some(host) => route["match"] == json!([{"host": [host]}]),
             None => route.get("match").is_none(),
@@ -278,7 +294,7 @@ fn every_reverse_proxy_balances_by_load_dials_briefly_and_bounds_the_wait_for_he
 
     let mut proxies = 0;
     for listen in [HTTP, HTTPS, origin.as_str()] {
-        for route in server(&config, listen)["routes"].as_array().unwrap() {
+        for route in sites(&config, listen) {
             let proxy = answer(route["handle"][0]["routes"].as_array().unwrap());
             if proxy["handler"] != "reverse_proxy" {
                 continue;
@@ -375,13 +391,16 @@ fn only_cloudflare_peers_may_set_the_client_address() {
         "an app behind Ployz may forward its headers to a site behind Cloudflare"
     );
     // A peer Caddy doesn't trust may not pass Cloudflare's header on.
-    assert!(
-        site.contains(&json!({
-            "match": [{"not": [{"vars": {"trusted_proxy": ["true"]}}]}],
-            "handle": [{"handler": "headers", "request": {"delete": ["CF-Connecting-IP"]}}],
-        })),
-        "{site:?}"
-    );
+    for listen in [HTTP, HTTPS, tunnel_origin_listener().as_str()] {
+        let shared = shared(&config, listen);
+        assert!(
+            shared.contains(&json!({
+                "match": [{"not": [{"vars": {"trusted_proxy": ["true"]}}]}],
+                "handle": [{"handler": "headers", "request": {"delete": ["CF-Connecting-IP"]}}],
+            })),
+            "{shared:?}"
+        );
+    }
 }
 
 #[test]
@@ -1871,12 +1890,13 @@ fn every_routed_hostname_has_a_tunnel_site_that_keeps_the_visitors_scheme() {
         })),
         "{secure:?}"
     );
+    let shared = shared(&config, &origin);
     assert!(
-        secure.contains(&json!({
+        shared.contains(&json!({
             "match": [{"header": {"X-Forwarded-Proto": null}}],
             "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
         })),
-        "{secure:?}"
+        "{shared:?}"
     );
     assert_eq!(upstreams(&secure), ["10.210.1.3:8443"]);
     assert_eq!(

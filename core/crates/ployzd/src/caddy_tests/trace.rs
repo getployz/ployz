@@ -2,7 +2,7 @@
 
 use super::{HTTP, HTTPS, ingress, observation, projection};
 use crate::ingress::{
-    caddy::trace::{TRACE_PATH, ployz_headers},
+    caddy::trace::{CLOUDFLARE_LINES, TRACE_PATH, ployz_headers, prelude},
     projection::IngressProjection,
     publication_trace::PublicationTrace,
 };
@@ -290,21 +290,32 @@ fn count_and_label_changes_change_the_projection() {
     assert_ne!(derive(base()), derive(relabeled));
 }
 
-/// The trace page's two bodies on a site, the one for Cloudflare peers first.
+/// The trace page's two bodies on a site, the one for Cloudflare peers first, as Caddy
+/// answers them once the listener's prelude has set the Cloudflare lines.
 fn bodies(site: &[Value]) -> [String; 2] {
     let page = site
         .iter()
         .find(|route| route["match"] == json!([{"method": ["GET"], "path": [TRACE_PATH]}]))
         .expect("the site answers the trace page");
-    let routes = page["handle"][0]["routes"].as_array().unwrap();
-    let body = |route: &Value| {
-        route["handle"][0]["routes"][0]["handle"][0]["body"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert!(routes[1]["match"][0]["remote_ip"]["ranges"][0] == "173.245.48.0/20");
-    [body(&routes[1]), body(&routes[2])]
+    let body = page["handle"][0]["body"].as_str().unwrap();
+    let prelude = prelude();
+    let handlers = prelude["handle"].as_array().unwrap();
+    let cloudflare = &handlers.last().unwrap()["routes"][0];
+    assert_eq!(
+        cloudflare["match"][0]["remote_ip"]["ranges"][0],
+        "173.245.48.0/20"
+    );
+    let lines = |vars: &Value| vars[CLOUDFLARE_LINES].as_str().unwrap().to_owned();
+    let unset = handlers
+        .iter()
+        .find(|handler| handler["handler"] == "vars")
+        .expect("the prelude empties the Cloudflare lines");
+    let placeholder = format!("{{http.vars.{CLOUDFLARE_LINES}}}");
+    assert!(body.ends_with(&placeholder), "{body}");
+    [
+        body.replace(&placeholder, &lines(&cloudflare["handle"][0])),
+        body.replace(&placeholder, &lines(unset)),
+    ]
 }
 
 fn facts(site: &[Value]) -> String {
@@ -391,13 +402,15 @@ fn every_site_and_the_error_page_set_the_ployz_headers() {
         .unwrap()
         .values()
     {
-        for route in server["routes"].as_array().unwrap() {
-            let site = route["handle"][0]["routes"].as_array().unwrap();
-            assert!(
-                site[0]["handle"].as_array().unwrap().contains(&headers),
-                "{route}"
-            );
-            bodies(site);
+        let listen = server["listen"][0].as_str().unwrap();
+        let shared = super::shared(&config, listen);
+        assert!(
+            shared[0]["handle"].as_array().unwrap().contains(&headers),
+            "{server}"
+        );
+        assert!(shared.contains(&prelude()), "{server}");
+        for route in super::sites(&config, listen) {
+            bodies(route["handle"][0]["routes"].as_array().unwrap());
             sites += 1;
         }
         assert!(
