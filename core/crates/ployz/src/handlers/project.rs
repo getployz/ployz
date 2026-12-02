@@ -58,7 +58,7 @@ pub(super) fn rm_command(command: Command) -> Command {
     )
 }
 
-pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let name = ProjectName::parse(required(matches, "name")?)?;
     let store = store(root)?;
@@ -69,7 +69,7 @@ pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
         region: store.new_environment_region(),
     };
     let created = store.write(&create)?;
-    crate::ui::finish(&created, || {
+    out.reply(&created, || {
         crate::ui::stream(format_args!(
             "Created Project {} with Environment {}.",
             created.project.name, created.environment.name
@@ -77,7 +77,7 @@ pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let listed = store(root)?.read(&ployz_store::ProjectsQuery {})?;
     let mut table = Table::new(
         ["PROJECT", "DEFAULT ENVIRONMENT", "ENVIRONMENTS"],
@@ -90,14 +90,14 @@ pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
             super::joined(&project.environments),
         ]);
     }
-    crate::ui::list(&listed, &table)?;
+    let done = out.list(&listed, &table)?;
     if listed.projects.is_empty() {
         crate::ui::hint(&Hint::Next("ployz project new NAME".to_owned()));
     }
-    Ok(())
+    Ok(done)
 }
 
-pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let rename = RenameProject {
         project: ProjectName::parse(required(matches, "project")?)?,
@@ -109,7 +109,7 @@ pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
     let acting = super::link::identity(&store)?.organization;
     let renamed = store.write(&rename)?;
     if renamed.name == rename.project {
-        return crate::ui::done(
+        return out.done(
             &json!({ "project": renamed, "links": 0 }),
             format_args!(
                 "Nothing changed; Project {} already has that name.",
@@ -135,7 +135,7 @@ pub(super) fn rename(root: &ArgMatches) -> Result<(), Error> {
         )),
         Ok(0) | Err(_) => {}
     }
-    crate::ui::emit_committed(
+    out.committed(
         json!({ "project": renamed, "links": links.as_ref().ok() }),
         links.map(drop),
     )
@@ -152,7 +152,7 @@ struct Removal<'a> {
 
 /// Remove a Project: each Environment of it that may still run comes off the
 /// Servers first (Branches before their Parents), then the Store deletes it all.
-pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let name = ProjectName::parse(required(matches, "name")?)?;
     let store = store(root)?;
@@ -171,22 +171,20 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
         .map(|listing| listing.environments)
         .unwrap_or_default();
     let events = deploy::open_events(matches)?;
-    let Some(removed) = teardown::remove(matches, &store, (&name, None), shown.as_ref(), events)?
-    else {
-        return Ok(());
-    };
+    let (removed, out) =
+        teardown::remove(matches, &store, (&name, None), shown.as_ref(), events, out)?;
     let removal = Removal {
         project: json!({ "name": name }),
         environments: &environments,
         removed: &removed,
     };
-    crate::ui::finish(&removal, || {
+    let done = out.reply(&removal, || {
         removed.say(&format!(
             "Project {name} and its Environments ({})",
             super::joined(&environments)
         ));
     })?;
-    removed.ended(matches)
+    removed.ended(matches).map(|()| done)
 }
 
 /// Refuse an unconfirmed `project rm`, naming every Environment with what goes

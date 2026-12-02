@@ -41,7 +41,7 @@ fn server_one(on: bool) -> ployz_core::MachineObservation {
 /// web traffic afterwards.
 async fn turn_web_traffic_on(
     service: support::DeployService,
-) -> (Result<(), crate::failure::Failure>, bool) {
+) -> (Result<crate::ui::Done, crate::failure::Failure>, bool) {
     let id = support::machine('a', "one").machine.id;
     set_web_traffic_on(service, id.as_str(), None).await
 }
@@ -53,7 +53,7 @@ async fn set_web_traffic_on(
     service: support::DeployService,
     typed: &str,
     name: Option<&str>,
-) -> (Result<(), crate::failure::Failure>, bool) {
+) -> (Result<crate::ui::Done, crate::failure::Failure>, bool) {
     let (mut client, server, _) = support::connected_in_memory(service.lists_created()).await;
     let id = support::machine('a', "one").machine.id;
     let mut args = vec!["ployz", "server", "set", typed, "--accepts-ingress=true"];
@@ -75,6 +75,7 @@ async fn set_web_traffic_on(
         None,
         format!("ployz server set {typed} --accepts-ingress=true"),
         recovery,
+        crate::ui::Answer::granted(),
     )
     .await;
     let details = client
@@ -392,6 +393,7 @@ async fn set_on_a_silent_server(wireguard: Option<ployz_core::WireGuardObservati
         None,
         "ployz server set two --accepts-ingress=true".to_owned(),
         recovery,
+        crate::ui::Answer::granted(),
     )
     .await;
     server.abort();

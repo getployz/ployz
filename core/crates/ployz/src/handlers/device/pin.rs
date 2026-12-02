@@ -42,7 +42,7 @@ struct Pinned<'a> {
     replaced: Option<SealingPublicKey>,
 }
 
-pub(crate) fn pin(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn pin(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let runtime = runtime()?;
     let Some(credential) = route::signed_in(&runtime, matches)? else {
@@ -70,7 +70,7 @@ pub(crate) fn pin(root: &ArgMatches) -> Result<(), Error> {
     if let Some(old) = replaced {
         record = record.field("Replaced", old.to_string());
     }
-    ui::fields(&serde_json::json!({ "pin": pinned }), &record)
+    out.fields(&serde_json::json!({ "pin": pinned }), &record)
 }
 
 /// Pin the key `client`'s entry reports for the Organization `credential` acts in,

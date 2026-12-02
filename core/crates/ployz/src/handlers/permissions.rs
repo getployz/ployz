@@ -250,7 +250,7 @@ fn heading(answer: &Answer) -> String {
     format!("{who}, as {role}, {place}:")
 }
 
-pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let answer = ask(root, None)?;
     let mut table = Table::new(["EFFECT", "ACTION", "PLACE", "SOURCE"], "No rules.");
     for rule in &answer.rules {
@@ -295,7 +295,7 @@ pub(super) fn show(root: &ArgMatches) -> Result<(), Error> {
             )),
         ]);
     }
-    ui::finish(&answer, || {
+    out.reply(&answer, || {
         ui::note(heading(&answer));
         ui::rows(&table);
         ui::note("Organization rules:");
@@ -317,7 +317,7 @@ struct SetRule {
     kind: Option<String>,
 }
 
-fn set(root: &ArgMatches, effect: Effect) -> Result<(), Error> {
+fn set(root: &ArgMatches, effect: Effect, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     if matches.get_one::<String>("as").is_some() {
         return Err(Error::usage(
@@ -349,22 +349,22 @@ fn set(root: &ArgMatches, effect: Effect) -> Result<(), Error> {
         Effect::Ask => "now waits for a person's yes",
         Effect::Deny => "is now refused",
     };
-    ui::done(
+    out.done(
         &answer,
         format_args!("{}{place}{kind} {said}.", rule.action),
     )
 }
 
-pub(super) fn allow(root: &ArgMatches) -> Result<(), Error> {
-    set(root, Effect::Allow)
+pub(super) fn allow(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    set(root, Effect::Allow, out)
 }
 
-pub(super) fn ask_rule(root: &ArgMatches) -> Result<(), Error> {
-    set(root, Effect::Ask)
+pub(super) fn ask_rule(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    set(root, Effect::Ask, out)
 }
 
-pub(super) fn deny(root: &ArgMatches) -> Result<(), Error> {
-    set(root, Effect::Deny)
+pub(super) fn deny(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    set(root, Effect::Deny, out)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -372,7 +372,7 @@ struct Removed {
     removed: String,
 }
 
-pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rm(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let id = leaf_matches(root)
         .get_one::<String>("id")
         .expect("id is required");
@@ -383,7 +383,7 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
     let answer: Removed = in_cloud(root, async |_, credential| {
         cloud::account::call(credential, Method::DELETE, &path, None).await
     })?;
-    ui::done(&answer, format_args!("Removed rule {}.", answer.removed))
+    out.done(&answer, format_args!("Removed rule {}.", answer.removed))
 }
 
 /// The answer `check` gives for `rule`, the other answer it notes, and its exit code:
@@ -411,7 +411,7 @@ fn verdict(
     (answered, other, code)
 }
 
-pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn check(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let action = matches
         .get_one::<String>("action")
@@ -422,7 +422,7 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
         return Err(Error::usage("Cloud answered no rule for that action"));
     };
     let (answered, other, code) = verdict(rule, destroys);
-    ui::finish(&answer, || {
+    let done = out.reply(&answer, || {
         let mut stdout = ui::stdout();
         let _ = writeln!(stdout, "{}", said(&rule.action, answered, ""));
         if let Some(reason) = &answered.reason {
@@ -432,7 +432,7 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
             ui::note(said(&rule.action, outcome, when));
         }
     })?;
-    code.map_or(Ok(()), |code| Err(Error::exit(code)))
+    code.map_or(Ok(done), |code| Err(Error::exit(code)))
 }
 
 #[cfg(test)]

@@ -2376,7 +2376,7 @@ mod tests {
         let complete = |view: &DeploymentView| {
             let (failure, output) = crate::ui::captured(|| {
                 let failure = completion(view, None, Again::Services(&[]), command).unwrap_err();
-                crate::ui::show(&json!({})).unwrap();
+                crate::ui::Answer::granted().show(&json!({})).unwrap();
                 failure
             });
             (crate::ui::after_result(&failure), output.unwrap())

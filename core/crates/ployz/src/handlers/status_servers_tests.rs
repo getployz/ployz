@@ -181,7 +181,7 @@ fn judged_authoring(observed: Observed, deployed: &[(&str, &str)], authored: &[&
 
 fn warned(check: &Check) -> Vec<String> {
     check.warn();
-    let (_, json) = crate::ui::captured(|| crate::ui::show(&json!({})));
+    let (_, json) = crate::ui::captured(|| crate::ui::Answer::granted().show(&json!({})));
     json.and_then(|json| json.get("warnings").cloned())
         .map(|warnings| serde_json::from_value(warnings).unwrap())
         .unwrap_or_default()
@@ -2343,7 +2343,7 @@ fn status_warnings(config: &std::path::Path, flags: &[&str]) -> (Vec<String>, bo
     let namespace = qualified("app", "web").namespace;
     let check = attention(&root, &namespace, &BTreeMap::new(), None, &[]);
     assert!(check.attention.is_empty());
-    let (_, json) = crate::ui::captured(|| crate::ui::show(&json!({})));
+    let (_, json) = crate::ui::captured(|| crate::ui::Answer::granted().show(&json!({})));
     let warnings = json
         .and_then(|json| json.get("warnings").cloned())
         .map(|warnings| serde_json::from_value(warnings).unwrap())

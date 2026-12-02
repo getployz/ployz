@@ -32,7 +32,7 @@ struct Named {
     cluster: ClusterNamed,
 }
 
-pub(crate) fn name(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn name(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let given = leaf
         .get_one::<String>("name")
@@ -43,7 +43,7 @@ pub(crate) fn name(root: &ArgMatches) -> Result<(), Error> {
     if let Some(name) = &given
         && let Some(credential) = route::cloud_runs(&runtime, leaf)?
     {
-        return through_cloud(&runtime, root, &credential, name);
+        return through_cloud(&runtime, root, &credential, name, out);
     }
     runtime.block_on(async {
         let client = route::connect(leaf, context).await?;
@@ -54,12 +54,12 @@ pub(crate) fn name(root: &ArgMatches) -> Result<(), Error> {
                     "Named the Cluster {}.",
                     named.name.as_ref().map_or("", ClusterName::as_str)
                 );
-                ui::done(&Named { cluster: named }, sentence)
+                out.done(&Named { cluster: named }, sentence)
             }
             None => {
                 let named = read(&client).await?;
                 let shown = named.name.clone();
-                ui::finish(&Named { cluster: named }, || match shown {
+                out.reply(&Named { cluster: named }, || match shown {
                     Some(name) => ui::stream(name),
                     None => {
                         ui::note("This Cluster has no name.");
@@ -76,7 +76,8 @@ fn through_cloud(
     root: &ArgMatches,
     credential: &Credential,
     name: &ClusterName,
-) -> Result<(), Error> {
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let key = uuid::Uuid::new_v4().to_string();
     let input = json!({ "name": name.as_str() });
     let retry = crate::cli::Rerun::again(root);
@@ -98,7 +99,7 @@ fn through_cloud(
         },
     };
     let sentence = ran.message.unwrap_or_else(|| saved(name.as_str()));
-    ui::done(&named, sentence)
+    out.done(&named, sentence)
 }
 
 fn saved(name: &str) -> String {

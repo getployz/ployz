@@ -5,6 +5,7 @@
 mod error;
 pub(crate) mod exit;
 mod mode;
+mod out;
 pub(crate) mod progress;
 mod prompt;
 mod result;
@@ -22,13 +23,16 @@ pub use exit::{PARTIAL_EXIT, exit, exit_code};
 pub(crate) use exit::{after_result, plain};
 pub(crate) use mode::unattended;
 pub use mode::{Mode, Surroundings, mode};
-pub(crate) use prompt::{Unasked, agree, can_prompt, confirm, input, secret, select};
+pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
+pub(crate) use prompt::{
+    CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm, input, secret, select,
+};
 pub use result::json;
 pub(crate) use result::{
-    Gaps, Next, captured, done, emit, emit_committed, emit_line, emitted, event, fields, finish,
-    finish_fanout, hint, interactive, list, note, note_inline, printed, record, record_warning,
-    rows, show, stream, unanswered, warn, write_fields,
+    Gaps, Next, captured, emitted, hint, interactive, note, note_inline, printed, record,
+    record_warning, rows, stream, unanswered, warn, write_fields,
 };
+use result::{emit, emit_committed, emit_line, event, finish, finish_fanout, show};
 pub use stream::mask_panics;
 pub(crate) use stream::{
     Json, async_stdout, child_stderr, relayed_stderr, relayed_stdout, stderr, stderr_bytes,

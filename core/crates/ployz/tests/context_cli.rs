@@ -333,7 +333,7 @@ fn explicit_config_beats_environment_and_interactive_errors_do_not_mutate() {
         .env("CI", "1")
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("Ployz can't ask which context, as nothing prompts while CI is set."),

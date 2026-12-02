@@ -29,7 +29,7 @@ pub(super) fn ship(store: &Store<'_>, environment: EnvironmentRef) -> &'static s
 /// `env sync --from ENV`: compare ENV with this Environment, show the rows it would
 /// bring in, and on a yes stage them here. `--only` and `--skip` narrow the rows;
 /// `--plan` shows them and syncs nothing.
-pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn sync(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let query = SyncQuery {
         from: EnvironmentRef {
@@ -42,7 +42,7 @@ pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
     let view = store.read(&query)?;
     let rows = picked(matches, &view)?;
     if matches.get_flag("plan") || rows.is_empty() {
-        return plan_out(&view, &rows);
+        return plan_out(out, &view, &rows);
     }
     if !matches.get_flag("yes") {
         if !crate::ui::json() {
@@ -79,7 +79,7 @@ pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
     let fail = |error: StoreCallError| store.fail(error);
     let request = store.seal_sync_values(request, fail)?;
     let synced = store.try_write(&request).map_err(fail)?;
-    synced_out(matches, &synced)
+    synced_out(matches, out, &synced)
 }
 
 /// The rows `--only` names (a row, or every row under a prefix such as `web` or
@@ -152,7 +152,11 @@ fn rows_out(view: &SyncView, rows: &[&SyncRow]) {
 }
 
 /// `--plan`, or nothing to sync: the rows, and the sync that brings them in.
-fn plan_out(view: &SyncView, rows: &[&SyncRow]) -> Result<(), Error> {
+fn plan_out(
+    out: crate::ui::Answer,
+    view: &SyncView,
+    rows: &[&SyncRow],
+) -> Result<crate::ui::Done, Error> {
     #[derive(serde::Serialize)]
     struct Plan<'a> {
         from: &'a EnvironmentSummary,
@@ -164,7 +168,7 @@ fn plan_out(view: &SyncView, rows: &[&SyncRow]) -> Result<(), Error> {
         into: &view.into,
         rows,
     };
-    crate::ui::finish(&shown, || {
+    out.reply(&shown, || {
         if rows.is_empty() {
             crate::ui::stream(format_args!(
                 "{} already has everything {} has to sync.",
@@ -177,12 +181,16 @@ fn plan_out(view: &SyncView, rows: &[&SyncRow]) -> Result<(), Error> {
 }
 
 /// What landed, what changed since it was shown, and `deploy` of where it landed.
-fn synced_out(matches: &ArgMatches, synced: &Synced) -> Result<(), Error> {
+fn synced_out(
+    matches: &ArgMatches,
+    out: crate::ui::Answer,
+    synced: &Synced,
+) -> Result<crate::ui::Done, Error> {
     let into = &synced.into;
     let next = (!synced.landed.is_empty())
         .then(|| in_project(matches, &["deploy", "--env", into.name.as_str()]));
     let followed = Next::new(synced, next);
-    crate::ui::finish(&followed, || {
+    out.reply(&followed, || {
         let from = &synced.from.name;
         if !synced.landed.is_empty() {
             crate::ui::stream(format_args!(

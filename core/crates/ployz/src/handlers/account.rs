@@ -115,7 +115,7 @@ pub(super) fn say_clears(servers: &ServerClears) {
     }
 }
 
-pub(super) fn org_list(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn org_list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let organizations = in_cloud(root, async |_, credential| {
         cloud::account::organizations(credential).await
     })?;
@@ -131,13 +131,13 @@ pub(super) fn org_list(root: &ArgMatches) -> Result<(), Error> {
             },
         ]);
     }
-    ui::list(
+    out.list(
         &serde_json::json!({ "organizations": organizations }),
         &table,
     )
 }
 
-pub(super) fn org_build_order(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn org_build_order(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let order = leaf_matches(root).get_one::<String>("order");
     let store = super::store::store(root)?;
     let view = match order {
@@ -160,7 +160,7 @@ pub(super) fn org_build_order(root: &ArgMatches) -> Result<(), Error> {
     if let (Some(_), Some(fields)) = (order, json.as_object_mut()) {
         fields.insert("immediate".to_owned(), serde_json::json!(true));
     }
-    crate::ui::finish(&json, || match (order, view.build_order) {
+    out.reply(&json, || match (order, view.build_order) {
         (Some(_), _) => ui::stream(format_args!(
             "Builds try {builders} from the next build on."
         )),
@@ -169,7 +169,7 @@ pub(super) fn org_build_order(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn org_use(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn org_use(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let slug = leaf_matches(root)
         .get_one::<String>("organization")
         .expect("organization is required");
@@ -177,7 +177,7 @@ pub(super) fn org_use(root: &ArgMatches) -> Result<(), Error> {
         cloud::account::use_organization(store, credential, cloud::account::Target::Slug(slug))
             .await
     })?;
-    crate::ui::finish(&serde_json::json!({ "organization": organization }), || {
+    out.reply(&serde_json::json!({ "organization": organization }), || {
         crate::ui::stream(format_args!(
             "This device now acts in Organization {}.",
             organization.slug
@@ -185,7 +185,7 @@ pub(super) fn org_use(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn org_new(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn org_new(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let name = matches.get_one::<String>("name").expect("name is required");
     let slug = matches.get_one::<String>("slug").map(String::as_str);
@@ -211,7 +211,7 @@ pub(super) fn org_new(root: &ArgMatches) -> Result<(), Error> {
                 }
             })
     })?;
-    crate::ui::finish(&serde_json::json!({ "organization": organization }), || {
+    out.reply(&serde_json::json!({ "organization": organization }), || {
         crate::ui::stream(format_args!(
             "Made Organization {}. This device now acts in it.",
             organization.slug
@@ -222,7 +222,7 @@ pub(super) fn org_new(root: &ArgMatches) -> Result<(), Error> {
 /// Leave the Organization through Cloud's `org_leave`. Cloud refuses a device everything
 /// in an Organization it left, so a signed-in device lists the others first and moves to
 /// one, as `org rm` does.
-pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn org_leave(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -271,7 +271,7 @@ pub(super) fn org_leave(root: &ArgMatches) -> Result<(), Error> {
         "organization": organization,
         "acting": acting.as_ref().and_then(|acting| acting.as_ref().ok()),
     });
-    ui::finish(&value, || {
+    out.reply(&value, || {
         ui::stream(format_args!("Left Organization {organization}."));
         report_move(&acting);
     })
@@ -313,7 +313,7 @@ fn report_move(acting: &Moved) {
 
 /// Delete the Organization: Cloud refuses while it has a Project, then unpairs its
 /// Servers. Not every Server confirmed: exit 3 naming the same command.
-pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn org_remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let slug = matches
         .get_one::<String>("organization")
@@ -377,7 +377,7 @@ pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
         "acting": acting.as_ref().and_then(|acting| acting.as_ref().ok()),
     });
     let report = Next::new(&value, next.as_ref().map(Rerun::line));
-    ui::finish(&report, || {
+    let done = out.reply(&report, || {
         if !removal.servers.confirmed.is_empty() {
             ui::note(format_args!(
                 "Unpaired {} Server(s).",
@@ -406,7 +406,7 @@ pub(super) fn org_remove(root: &ArgMatches) -> Result<(), Error> {
         }
     })?;
     match removal.removed {
-        true => Ok(()),
+        true => Ok(done),
         false => Err(Error::partial()),
     }
 }

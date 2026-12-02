@@ -25,7 +25,7 @@ struct Report<'a> {
     servers: &'a [key::Answer],
 }
 
-pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn login(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let config = config_path(leaf)?;
     if let Some(held) = AgentLogin::load(&config)? {
@@ -107,7 +107,7 @@ pub(super) fn login(root: &ArgMatches) -> Result<(), Error> {
         token: &login.token_id,
         servers: &made.servers,
     };
-    ui::finish_fanout("agent_login", &report, &gaps, || {
+    out.fanout("agent_login", &report, &gaps, || {
         ui::rows(&key::results(&made.servers));
         ui::stream(format_args!(
             "Logged in as an agent in {}, with key {code}.",
@@ -163,11 +163,11 @@ fn undo(person: &Credential, token: &str, code: ployz_core::DeviceCode) {
     ));
 }
 
-pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn logout(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let config = config_path(leaf)?;
     let Some(login) = AgentLogin::load(&config)? else {
-        return ui::finish(&serde_json::json!({ "agent_login": null }), || {
+        return out.reply(&serde_json::json!({ "agent_login": null }), || {
             ui::stream(format_args!("No agent login on this computer."));
         });
     };
@@ -190,19 +190,25 @@ pub(super) fn logout(root: &ArgMatches) -> Result<(), Error> {
         Err(error) => return Err(error.into()),
     }
     ui::note(format_args!("Revoked the agent token {}.", login.token_id));
-    match key::remove_key(leaf, code) {
-        Ok(()) => {}
-        Err(error) if error.report().code == RpcErrorCode::NotFound => ui::warn(format!(
-            "These servers don't trust agent key {code}. If another cluster does, run ployz key rm {code} there."
-        )),
+    let answered = match key::remove_key(leaf, code) {
+        Ok(removing) => Ok(removing.answer(code, out)?),
+        Err(error) if error.report().code == RpcErrorCode::NotFound => {
+            ui::warn(format!(
+                "These servers don't trust agent key {code}. If another cluster does, run ployz key rm {code} there."
+            ));
+            Err(out)
+        }
         Err(error) => return Err(error),
-    }
+    };
     std::fs::remove_file(AgentLogin::path(&config)).map_err(|source| LoginError::Store {
         path: AgentLogin::path(&config),
         source,
     })?;
     ui::note("Logged the agent out.");
-    Ok(())
+    match answered {
+        Ok(done) => Ok(done),
+        Err(out) => out.json_only(&serde_json::json!({ "servers": [] })),
+    }
 }
 
 #[cfg(test)]

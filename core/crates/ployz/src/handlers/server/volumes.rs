@@ -54,7 +54,7 @@ pub(crate) fn command(command: Command) -> Command {
     .arg(crate::cli::yes("Delete without asking"))
 }
 
-pub(crate) fn volumes(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn volumes(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let server = matches
         .get_one::<String>("server")
@@ -72,7 +72,7 @@ pub(crate) fn volumes(root: &ArgMatches) -> Result<(), Error> {
         Ok::<_, Error>((client, kept))
     })?;
     if matches.get_one::<String>("action").is_none() {
-        return show(matches, server, &kept);
+        return show(matches, server, &kept, out);
     }
     let named: Vec<&str> = matches
         .get_many::<String>("volume")
@@ -87,7 +87,7 @@ pub(crate) fn volumes(root: &ArgMatches) -> Result<(), Error> {
             Some(_) => format!("{server} kept no volume that long ago. Nothing deleted."),
             None => format!("{server} has no kept volumes. Nothing deleted."),
         };
-        return ui::done(&json!({ "removals": [] }), printable(&why));
+        return out.done(&json!({ "removals": [] }), printable(&why));
     }
     let described = match chosen.len() {
         1 => "1 kept volume".to_owned(),
@@ -112,7 +112,7 @@ pub(crate) fn volumes(root: &ArgMatches) -> Result<(), Error> {
     }
     let names = chosen.iter().map(|volume| volume.name.clone()).collect();
     let removals = runtime.block_on(remove(&client, &target, server, names))?;
-    report(server, &removals)
+    report(server, &removals, out)
 }
 
 /// The kept volumes on `server`, refused legibly when its daemon predates them.
@@ -248,10 +248,15 @@ fn choose(
     Ok(chosen.into_iter().cloned().collect())
 }
 
-fn show(matches: &ArgMatches, server: &str, kept: &[KeptVolume]) -> Result<(), Error> {
+fn show(
+    matches: &ArgMatches,
+    server: &str,
+    kept: &[KeptVolume],
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let empty = format!("{} has no kept volumes.", printable(server));
     let table = table(kept, &empty);
-    ui::finish(&json!({ "kept_volumes": kept }), || {
+    out.reply(&json!({ "kept_volumes": kept }), || {
         ui::rows(&table);
         if !kept.is_empty() {
             ui::hint(&Hint::Next(rerun(
@@ -279,7 +284,11 @@ fn table(kept: &[KeptVolume], empty: &str) -> Table {
 }
 
 /// What a prune did with each volume; a failure when any stayed.
-fn report(server: &str, removals: &[KeptVolumeRemoval]) -> Result<(), Error> {
+fn report(
+    server: &str,
+    removals: &[KeptVolumeRemoval],
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     let mut table = Table::new(["VOLUME", "RESULT"], "");
     for removal in removals {
         table.row([
@@ -287,13 +296,13 @@ fn report(server: &str, removals: &[KeptVolumeRemoval]) -> Result<(), Error> {
             printable(&result(&removal.outcome)),
         ]);
     }
-    ui::finish(&json!({ "removals": removals }), || ui::rows(&table))?;
+    let done = out.reply(&json!({ "removals": removals }), || ui::rows(&table))?;
     let deleted = removals
         .iter()
         .filter(|removal| removal.outcome == KeptVolumeRemovalOutcome::Removed)
         .count();
     if deleted == removals.len() {
-        return Ok(());
+        return Ok(done);
     }
     let message = if deleted == 0 {
         format!("Nothing deleted on {}.", printable(server))

@@ -104,12 +104,12 @@ impl Linked {
         }
     }
 
-    fn event(&self, state: &str, fields: serde_json::Value) {
+    fn event(&self, out: &crate::ui::Follow, state: &str, fields: serde_json::Value) {
         let mut event = json!({ "state": state, "id": self.proposal_id });
         if let (Some(event), serde_json::Value::Object(fields)) = (event.as_object_mut(), fields) {
             event.extend(fields);
         }
-        crate::ui::event("approval", event);
+        out.event("approval", event);
     }
 }
 
@@ -133,6 +133,7 @@ impl Stand {
 /// Any other refusal comes back as it came; a link `approval` doesn't wait for comes back
 /// as the command's failure, whose next step follows the link.
 pub(super) fn admitted(
+    out: &crate::ui::Follow,
     store: &Store,
     refused: StoreCallError,
     id: &DeploymentId,
@@ -145,18 +146,22 @@ pub(super) fn admitted(
         return Err(StoreCallError::Stopped(Error::from(refused)));
     };
     if approval == Approval::AtOnce {
-        linked.event("waiting", json!({ "url": linked.url }));
+        linked.event(out, "waiting", json!({ "url": linked.url }));
         let StoreCallError::Refused(refused) = refused else {
             unreachable!("only a refusal carries a link");
         };
         return Err(linked.not_yet(unapproved(refused.message)));
     }
-    followed((runtime, credential), &linked, id)
+    followed(out, (runtime, credential), &linked, id)
 }
 
 /// The Deployment the proposal `proposal` asked for, once someone approves it: `ployz
 /// approval wait`, for a deploy that printed its link and didn't wait.
-pub(super) fn awaited(store: &Store, proposal: &str) -> Result<DeploymentSummary, StoreCallError> {
+pub(super) fn awaited(
+    out: &crate::ui::Follow,
+    store: &Store,
+    proposal: &str,
+) -> Result<DeploymentSummary, StoreCallError> {
     #[derive(Deserialize)]
     struct Read {
         proposal: Asked,
@@ -187,11 +192,12 @@ pub(super) fn awaited(store: &Store, proposal: &str) -> Result<DeploymentSummary
         wait: None,
     }
     .followed_by(store);
-    followed((runtime, credential), &linked, &id)
+    followed(out, (runtime, credential), &linked, &id)
 }
 
 /// Follow `linked` until its Deployment `id` is admitted, it is denied, or [`WAIT`] runs out.
 fn followed(
+    out: &crate::ui::Follow,
     (runtime, credential): (&tokio::runtime::Runtime, &Credential),
     linked: &Linked,
     id: &DeploymentId,
@@ -203,6 +209,7 @@ fn followed(
     ));
     crate::ui::note(format_args!("  {}", linked.url));
     linked.event(
+        out,
         "waiting",
         json!({
             "url": linked.url,
@@ -231,7 +238,7 @@ fn followed(
         Stand::Denied(Some(reason)) => json!({ "reason": reason }),
         Stand::Waiting | Stand::Approved | Stand::Denied(None) | Stand::Admitted(_) => json!({}),
     };
-    linked.event(state, fields);
+    linked.event(out, state, fields);
     match ended {
         Some(lost) => linked.ended(last, lost),
         None => Err(linked.not_yet(unapproved(linked.left(&last)).interrupted())),

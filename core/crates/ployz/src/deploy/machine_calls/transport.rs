@@ -21,11 +21,6 @@ use super::{CopyLifecycle, DeployOperations, Listed, ProxyPlacement, RedialFailu
 pub(in crate::deploy) const RESTART_WAIT: Duration = Duration::from_secs(60);
 pub(in crate::deploy) const RESTART_POLL: Duration = Duration::from_millis(250);
 
-// Wait out a target daemon restart on the same Machine. A new Container's
-// creation key makes a resent Running find the Container the lost reply made.
-// An entry daemon restart closes the session every call goes out on, so the
-// same connection is dialed again. Do not walk to another connection; that is
-// a different command-entry problem.
 pub(crate) struct RestartTolerant<'a, C> {
     inner: &'a C,
     cancellation: &'a CancellationToken,
@@ -225,6 +220,9 @@ where
         // as before.
         if error.never_reached() && error.code == RpcErrorCode::Unauthenticated {
             return Err(still_lost(error, lost.as_ref().or(silent.as_ref())));
+        }
+        if error.timed_out() {
+            return Err(lost.map_or(error, RpcError::timed_out_call));
         }
         let closed = crate::connect::on_closed_session(&error);
         // A send that never reached the Machine, or met a closed session, says nothing of

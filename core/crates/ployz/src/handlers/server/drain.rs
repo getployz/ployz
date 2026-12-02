@@ -28,7 +28,10 @@ pub(super) const DRAIN_FOLLOW: std::time::Duration = std::time::Duration::from_s
 
 const NOTHING_MOVES_BACK: &str = "Turning the services role back on does not move anything back.";
 
-pub(in crate::handlers) fn drain(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn drain(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let selector = target(matches, "server")?;
     let target = MachineTarget::parse(selector)?;
@@ -44,7 +47,7 @@ pub(in crate::handlers) fn drain(root: &ArgMatches) -> Result<(), Error> {
         for service in &report.services {
             show(DrainStep::Service { server, service });
         }
-        return render(&report);
+        return render(&report, out);
     }
     drop(runtime);
     // Store reads block on their own runtime, so they run before the Cluster's.
@@ -74,7 +77,7 @@ pub(in crate::handlers) fn drain(root: &ArgMatches) -> Result<(), Error> {
             .drain(&target, &scope, approvals, &cancellation, &mut show)
             .await
             .map_err(|error| refusal(matches, error))?;
-        render(&report)
+        render(&report, out)
     })
 }
 
@@ -112,7 +115,7 @@ fn show(step: DrainStep<'_>) {
     }
 }
 
-fn render(report: &DrainReport) -> Result<(), Error> {
+fn render(report: &DrainReport, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     if let Some(stop) = &report.stopped {
         crate::ui::warn(format!("Drain stopped: {stop}"));
     }
@@ -124,18 +127,18 @@ fn render(report: &DrainReport) -> Result<(), Error> {
     if let Value::Object(fields) = &mut json {
         fields.insert(
             "server".into(),
-            crate::enrollment::output::machine_json(&report.server),
+            crate::enrollment::output::machine_json_without_capabilities(&report.server),
         );
         fields.insert("note".into(), NOTHING_MOVES_BACK.into());
     }
-    crate::ui::finish(&json, || {
+    let done = out.reply(&json, || {
         if let Ok(line) = &remaining {
             crate::ui::stream(format_args!("{line}"));
         }
         crate::ui::note(NOTHING_MOVES_BACK);
     })?;
     if report.complete() {
-        return Ok(());
+        return Ok(done);
     }
     Err(incomplete(report))
 }

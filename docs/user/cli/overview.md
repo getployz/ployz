@@ -189,7 +189,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (no terminal, `CI`, or a coding agent) refuses with exit code 2, naming which,
+  can't prompt (no terminal, `CI`, or a coding agent) refuses with exit code 4 and `secret_required`, naming which,
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -216,6 +216,14 @@ does it, such as ``This drain of fra-1 needs a person. Do it in Ployz Cloud (or 
 started keeps going in Cloud, and the error names the tool that shows where it stands. A call
 stopped while Cloud had not yet answered its change says the change may have landed, and the
 agent can resend it without running it twice.
+
+Agent apps that run `ployz mcp` and support MCP tasks, such as Claude Code and VS Code 1.149 or
+later, follow a deploy, redeploy or started deployment as a task instead. The task shows each
+step as the deployment goes, then its result, with no 30-minute limit. A deploy that waits for
+your approval shows as a task that asks you to open the approval page. An app that can't open
+links gets the approval link in the tool's reply, as before. Opening the page approves nothing:
+the task waits until you approve or deny there, then follows the deployment. Cancelling the task cancels the deployment, as
+`deployment_cancel` would.
 
 ## Search the docs
 
@@ -360,8 +368,9 @@ A deploy that needs a person's yes asks at the terminal. With no terminal to ask
 and names `--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set
 once for a script or agent, it doesn't ask, even at a terminal: it prints a link, waits up to 10
 minutes for a person to approve it with their passkey, then follows the deploy, even with
-`--json`. `--forget-older` still asks, since only this computer's yes can forget. This also works with a device key or
-`PLOYZ_KEY`, for a deploy the key can't sign alone.
+`--json`. `--forget-older` still needs this computer's yes, which a link can't give: answer at
+the terminal, or pass `--yes`. This also works with a device key or `PLOYZ_KEY`, for a deploy
+the key can't sign alone.
 
 ```sh
 PLOYZ_APPROVE=link ployz deploy --json
@@ -454,6 +463,12 @@ context's name as a positional argument.
 
 A command prints its result on stdout and everything else on stderr: progress, warnings, the
 `next:` line, prompts and errors. `ployz service ls > services.txt` saves only the table.
+With `--json` everything is in the JSON instead and stderr stays quiet: what a person would read
+beside the result is the result's `notes` and `warnings`, and an error carries the ones said
+before it. A command that prints events sends each note as it happens, as a `note` event with
+its `message`. A command that prints lines, such as `ployz logs`, has no result, so its warnings
+come as `warning` events too. Only a failure after the result has printed still goes to stderr, along with whatever a program
+Ployz runs for you writes there itself, such as `ssh` and the installer during `ployz server add`.
 
 A `retry:` line is the command you ran, with every flag you typed, such as `--ployz-config`,
 `--json` and `--why`, plus what the retry adds, such as `--yes`. Flags that
@@ -600,14 +615,18 @@ reaches your servers the way `ployz ps` does, so it takes the same `--context` a
 `--ssh-timeout` options.
 
 Human output names things: Servers by name and Deployments as `#3`. It shows a short Container
-ID only where two rows would otherwise read the same. `--json` keeps every ID.
+ID only where two rows would otherwise read the same. `--json` keeps every ID. The list of what a
+Server's daemon can do, `runtime.capabilities`, is in `ployz server show --json` only.
 
 After 20 failed sign-ins in a minute, or 100 in an hour, from one address, Ployz Cloud refuses
 the commands it serves from that address for a while, even one with a working token. The command
 fails with `Too many failed sign-ins from this address. Try again in 55 minutes.` Wait that long,
 and fix what keeps failing first, such as a script that still sends a revoked token.
 
-Add `--json` to any command to get one JSON object instead of text. A stream, such as `ployz logs`,
+Add `--json` to any command to get one JSON object instead of text. A coding agent gets JSON
+without asking: when Ployz recognizes one, every command that takes `--json` answers as if it
+were given, and so does its error. Commands that pass bytes through, such as `ployz exec`,
+`--help`, `--version` and a command line Ployz can't parse stay as they are. A stream, such as `ployz logs`,
 prints JSON Lines instead: one object per line. `ployz deploy`, `ployz up`, `ployz deployment redeploy` and
 `ployz server add` print events as they happen, one per line, and end with the same result
 object as the last line:
@@ -624,7 +643,7 @@ object as the last line:
 
 `plan` comes once for each deployment it follows, and lists what that deployment ships. `approval` comes only while a deploy waits on a link,
 and ends `approved`, `denied` (with the `reason` given), `timed_out` or `stopped`. `service` and
-`node` events use the words the progress lines on stderr use. `server add` sends `phase` events
+`node` events use the words the progress lines use, and those lines come too, as `note` events. `server add` sends `phase` events
 instead: `installing`, `enrolling`, `storage`, `joining` and `publishing`. Read the last line for
 the result. Without `--json`, when stderr isn't a terminal, the same progress prints one line at a
 time and nothing is redrawn. If the command fails before it prints anything,
@@ -644,7 +663,7 @@ Scripts can tell failures apart by exit code:
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old container running or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
-| 4 | It needs a yes nobody gave: a question with no terminal to ask in, such as a missing `--yes`, or an approval link nobody approved yet. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
+| 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required` or `secret_required`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
 | 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
@@ -679,9 +698,9 @@ can't be reached at all, the error says `Could not reach Cloud` and nothing chan
 
 A command that deletes something, such as `ployz project rm shop`, shows what goes and asks
 `Remove Project shop? [y/N]`. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
-terminal, in CI, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
+terminal, in CI, with `--json`, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
 prints the command to run again with `--yes`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
-a name or the storage choice in `ployz server add`, exit 2 and name the flag or argument that chooses. A `deploy`, with or without
+a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. A `deploy`, with or without
 `--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
 nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).
@@ -708,13 +727,14 @@ When one of them didn't apply, it also reports that deployment in full under `de
 in `server` and its ID in `server_id`.
 
 Ployz colors its output in a terminal. With `CI` set or `TERM=dumb`, it prints plain text even in
-one. A question goes to the terminal itself (`/dev/tty`), so it still asks with `TERM=dumb`, with
-stdin or stderr piped, and with `--json`, whose stdout keeps only the result.
+one. A question goes to the terminal itself (`/dev/tty`), so it still asks with `TERM=dumb` and with
+stdin or stderr piped. With `--json` nothing asks: the command exits 4 and its error names the
+flag that answers.
 
 ### When nobody is there to answer
 
 When a coding agent runs `ployz`, nothing prompts and nothing waits for a person, even under a
-terminal: Ployz runs as it does in CI. A yes-or-no question exits 4 with the
+terminal: Ployz runs as it does in CI, and answers in JSON as if `--json` were given. A yes-or-no question exits 4 with the
 command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or

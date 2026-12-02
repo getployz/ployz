@@ -403,7 +403,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         organization: None,
         passkeys: &[],
         install: &install,
-        progress: &|_| {},
+        progress: &|_, _| {},
     };
     let identified = identified(&machine, details, policy);
     let enrolling = async {
@@ -416,6 +416,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
             };
             enrollment
                 .found(
+                    ui::Follow::granted(),
                     client,
                     identified,
                     Default::default(),
@@ -430,7 +431,14 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
                 registration: registered(machine),
             };
             enrollment
-                .join(client, identified, join, Default::default(), &mut report)
+                .join(
+                    ui::Follow::granted(),
+                    client,
+                    identified,
+                    join,
+                    Default::default(),
+                    &mut report,
+                )
                 .await
         }
     };
@@ -533,7 +541,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
         };
         let mut report = SetupReport::start();
         let stages = RefCell::new(Vec::new());
-        let progress = |stage| stages.borrow_mut().push(stage);
+        let progress = |_: &ui::Follow, stage| stages.borrow_mut().push(stage);
         let install = |_| async { Ok(()) };
         let enrollment = Enrollment {
             plan: matches,
@@ -555,6 +563,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
                 };
                 enrollment
                     .found(
+                        ui::Follow::granted(),
                         client,
                         identified,
                         Default::default(),
@@ -569,7 +578,14 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
                     registration: registered(machine),
                 };
                 enrollment
-                    .join(client, identified, join, Default::default(), &mut report)
+                    .join(
+                        ui::Follow::granted(),
+                        client,
+                        identified,
+                        join,
+                        Default::default(),
+                        &mut report,
+                    )
                     .await
             }
         };
@@ -754,9 +770,10 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             organization: None,
             passkeys: &[],
             install: &|_| async { Ok(()) },
-            progress: &|_| {},
+            progress: &|_, _| {},
         }
         .join(
+            ui::Follow::granted(),
             client,
             identified,
             join,

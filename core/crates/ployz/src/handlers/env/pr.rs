@@ -10,22 +10,28 @@ use super::super::{Error, leaf_matches};
 use crate::handlers::shared::accepted::{take_off, unfinished};
 
 /// Take an Environment off the Servers and keep everything else of it.
-pub(crate) fn shutdown(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn shutdown(
+    root: &ArgMatches,
+    out: crate::ui::Follow,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let (name, at) = named_environment(matches, "name")?;
     let store = store(root)?;
     let again = store.again();
     let events = deploy::open_events(matches)?;
     let version = matches.get_one::<String>("expect-version").cloned();
-    let (view, ran) = take_off(matches, &store, &at, version, events)?;
+    let (view, ran) = take_off(matches, &store, &at, version, events, &out)?;
     if view.deployment.status != DeploymentStatus::Applied {
-        return unfinished(matches, &view, ran, &again);
+        return unfinished(matches, &view, ran, &again, out.answer());
     }
     let on = store::next(matches, &["deploy", "--env", name.as_str()]);
-    deploy::finish_view(&view, Some(on))
+    out.answer()
+        .reply(&crate::ui::Next::new(&view, Some(on)), || {
+            deploy::say_view(&view)
+        })
 }
 
-pub(crate) fn pr(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn pr(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let start_from = matches
         .get_one::<String>("from")
@@ -94,5 +100,5 @@ pub(crate) fn pr(root: &ArgMatches) -> Result<(), Error> {
             ),
         ]);
     }
-    crate::ui::list(&json, &table)
+    out.list(&json, &table)
 }

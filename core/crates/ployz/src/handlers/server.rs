@@ -49,7 +49,10 @@ pub(super) use remove::remove;
 pub(super) use show::{list, show};
 pub(super) use upgrade::upgrade;
 
-pub(super) fn clear_build_cache(matches: &ArgMatches) -> Result<(), Error> {
+pub(super) fn clear_build_cache(
+    matches: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(matches);
     if route::names_cluster(leaf) {
         return Err(Error::usage(
@@ -63,7 +66,7 @@ pub(super) fn clear_build_cache(matches: &ArgMatches) -> Result<(), Error> {
             error,
         )
     })?;
-    crate::ui::finish(&json!({ "build_cache": { "cleared": true } }), || {
+    out.reply(&json!({ "build_cache": { "cleared": true } }), || {
         crate::ui::stream(format_args!("Cleared this host user's Ployz build cache."));
     })
 }
@@ -151,7 +154,7 @@ pub(super) fn target<'a>(matches: &'a ArgMatches, name: &str) -> Result<&'a str,
         .ok_or_else(|| Error::usage(format!("{name} is required")))
 }
 
-pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let selector = target(matches, "server")?;
     let update = parse_update(matches)?;
@@ -175,7 +178,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
                     let doors = open_doors(client, &machines).await?;
                     confirm_ingress_off(&machines, &doors, &selector, yes)?;
                 }
-                apply_update(client, selector, update, None, rerun, recovery).await
+                apply_update(client, selector, update, None, rerun, recovery, out).await
             })
         });
     };
@@ -207,6 +210,7 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
             Some(seeding),
             rerun,
             recovery,
+            out,
         )
         .await
     })
@@ -359,7 +363,8 @@ pub(crate) async fn apply_update(
     seeding: Option<endpoint::Seeding>,
     rerun: String,
     recovery: ArgMatches,
-) -> Result<(), Error> {
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let planned = crate::cluster::PlannedChange::of(&update);
     let accepts_ingress = update.accepts_ingress;
     let renamed = update.name.is_some();
@@ -393,7 +398,7 @@ pub(crate) async fn apply_update(
             } else {
                 format!("{name} couldn't take the change; its record is unchanged.")
             });
-            return crate::ui::emit(&json!({
+            return out.json_only(&json!({
                 "server": null,
                 "endpoint": seeding,
                 "target_error": error,
@@ -459,7 +464,7 @@ pub(crate) async fn apply_update(
     // follow-up. Turning the role off leaves the proxy serving: Hosted DNS stops
     // advertising the Server at its next sync, and `server rm` stops the proxy.
     if accepts_ingress != Some(true) {
-        return crate::ui::emit(&json!({
+        return out.json_only(&json!({
             "server": server_json(&machine),
             "endpoint": seeding,
             "public_ip_pinned": public_ip_pinned,
@@ -520,7 +525,7 @@ pub(crate) async fn apply_update(
             (None, Err(error))
         }
     };
-    crate::ui::emit_committed(
+    out.committed(
         json!({
             "server": server_json(&machine),
             "endpoint": seeding,
@@ -1009,6 +1014,7 @@ mod tests {
                 None,
                 String::new(),
                 recovery,
+                crate::ui::Answer::granted(),
             );
             tokio::pin!(setting);
             tokio::select! {
@@ -1158,6 +1164,7 @@ mod tests {
                 None,
                 String::new(),
                 recovery,
+                crate::ui::Answer::granted(),
             );
             tokio::pin!(setting);
             for listed in 0..steps.len() {
@@ -1249,6 +1256,7 @@ mod tests {
                         None,
                         String::new(),
                         recovery,
+                        crate::ui::Answer::granted(),
                     ),
                 )
                 .await
@@ -1404,7 +1412,10 @@ mod tests {
                 .is_some()
         );
         let server = server_json(&machine).get("machine").cloned().unwrap();
-        for json in [crate::enrollment::output::machine_json(&machine), server] {
+        for json in [
+            crate::enrollment::output::machine_json_without_capabilities(&machine),
+            server,
+        ] {
             let runtime = runtime(&json);
             assert!(runtime.get("sealing").is_none(), "{json}");
             assert_eq!(

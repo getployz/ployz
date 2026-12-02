@@ -75,7 +75,7 @@ fn writes(written_here: Option<bool>) -> Cell {
     }
 }
 
-pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let store = store::store(root)?;
     let (runtime, credential) = run::cloud(store.backend())?;
     let listed: Leftovers = runtime
@@ -109,11 +109,10 @@ pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
             Cell::from(&copy.confirm),
         ]);
     }
-    crate::ui::list(&listed, &table)?;
-    Ok(())
+    out.list(&listed, &table)
 }
 
-pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn remove(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = super::super::required(matches, "volume")?;
     let server = super::super::required(matches, "on")?;
@@ -143,7 +142,7 @@ pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
     let started = format!("delete of {volume}'s copy on {server}");
     let follow = store::next(matches, &["volume", "leftovers"]);
     if !matches.get_flag("wait") {
-        return crate::ui::finish(&run::Started { run: &run }, || {
+        return out.reply(&run::Started { run: &run }, || {
             crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
         });
     }
@@ -154,5 +153,5 @@ pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
     let run = runtime
         .block_on(run::settle(credential, run, Pacing::default()))
         .map_err(|error| store.fail(error))?;
-    run::ended(&run, &started, follow)
+    run::ended(out, &run, &started, follow)
 }

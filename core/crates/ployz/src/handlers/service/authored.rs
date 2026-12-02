@@ -56,7 +56,7 @@ pub(crate) fn remove_command(command: Command) -> Command {
 }
 
 /// Add an image, GitHub repository or empty Service to Working State.
-pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let id = ServiceLineageId::parse(store::mint())?;
     let environment = store::environment(matches)?;
@@ -86,11 +86,11 @@ pub(crate) fn add(root: &ArgMatches) -> Result<(), Error> {
             template: None,
         })?
     };
-    staged(matches, &created, "Staged new Service")
+    staged(matches, out, &created, "Staged new Service")
 }
 
 /// List Working State's Services, and deployed ones a removal dropped from it.
-pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let query = ServicesQuery {
         environment: store::environment(matches)?,
@@ -111,19 +111,19 @@ pub(crate) fn list(root: &ArgMatches) -> Result<(), Error> {
             ),
         ]);
     }
-    crate::ui::list(&view, &table)?;
+    let done = out.list(&view, &table)?;
     if view.services.is_empty() {
         crate::ui::hint(&Hint::Next(store::next(
             matches,
             &["service", "add", "NAME", "--image", "REF"],
         )));
     }
-    Ok(())
+    Ok(done)
 }
 
 /// Show one Service: its identity, every Setting with its default, its domains and
 /// staged changes.
-pub(crate) fn inspect(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let environment = store::environment(matches)?;
     let name = service_name(matches, "service")?;
@@ -188,7 +188,7 @@ pub(crate) fn inspect(root: &ArgMatches) -> Result<(), Error> {
         domains: &domains,
         domain_changes: store::domain_changes(&view.changes),
     };
-    crate::ui::fields(&inspected, &record)
+    out.fields(&inspected, &record)
 }
 
 /// Whether `service inspect`'s Settings or domains were read in another Environment or
@@ -213,7 +213,7 @@ struct Inspected<'view> {
     domain_changes: Vec<store::DomainLine>,
 }
 
-pub(crate) fn rename(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let rename = RenameService {
         environment: store::environment(matches)?,
@@ -221,36 +221,41 @@ pub(crate) fn rename(root: &ArgMatches) -> Result<(), Error> {
         name: service_name(matches, "name")?,
     };
     let renamed = store::store(root)?.write(&rename)?;
-    staged(matches, &renamed, "Staged rename of Service")
+    staged(matches, out, &renamed, "Staged rename of Service")
 }
 
 /// Remove a Service from Working State; the next Deploy removes it from the Servers.
-pub(crate) fn remove(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn remove(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let remove = RemoveService {
         environment: store::environment(matches)?,
         service: service_name(matches, "service")?,
     };
     let removed = store::store(root)?.write(&remove)?;
-    staged(matches, &removed, "Staged removal of Service")
+    staged(matches, out, &removed, "Staged removal of Service")
 }
 
 /// A staged Service change and, when it changed anything, `ployz deploy` to ship it.
-fn staged(matches: &ArgMatches, result: &ServiceStaged, what: &str) -> Result<(), Error> {
-    let followed = StagedReport::of(
+fn staged(
+    matches: &ArgMatches,
+    out: crate::ui::Answer,
+    result: &ServiceStaged,
+    what: &str,
+) -> Result<crate::ui::Done, Error> {
+    let (followed, done) = StagedReport::of(
         matches,
         result,
         format!("{what} {}", result.service.name),
         format!("{} already has that name", result.service.name),
         Then::Deploy,
     )
-    .print_changes(|| {
+    .reply_changes(out, || {
         for reference in &result.broken {
             crate::ui::stream(format_args!("  {}", store::broken_line(matches, reference)));
         }
     })?;
     followed.say();
-    Ok(())
+    Ok(done)
 }
 
 use crate::handlers::store::service_name;
