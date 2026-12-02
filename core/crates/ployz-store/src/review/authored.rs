@@ -948,6 +948,13 @@ fn source_changes(
             let _ = (version, image, credentials);
             None
         }
+        ServiceSource::ImageFrom {
+            version,
+            lineage_id,
+        } => {
+            let _ = (version, lineage_id);
+            None
+        }
     };
     match (git(before), git(after)) {
         (Some((before, bb)), Some((after, ab))) => {
@@ -999,6 +1006,10 @@ impl GitSelection {
                 version: _,
                 image: _,
                 credentials: _,
+            }
+            | ServiceSource::ImageFrom {
+                version: _,
+                lineage_id: _,
             } => Err(error::conflict(
                 "The Git source this change belongs to was replaced",
                 json!({}),
@@ -1714,6 +1725,10 @@ impl ServiceField {
                     version: _,
                     image: _,
                     credentials: _,
+                }
+                | ServiceSource::ImageFrom {
+                    version: _,
+                    lineage_id: _,
                 } => {
                     return Err(error::conflict(
                         "The Git source this branch belongs to was replaced",
@@ -1779,11 +1794,22 @@ impl Plan {
             let (path, at, left, right, config_name) = match effect {
                 Effect::Service { field, .. } => {
                     let (path, at, left, right) = field.render();
+                    let with_image_from_name =
+                        |mut value: Value, intent: &SavedEnvironmentIntent| {
+                            if let Some(source) = value.as_object_mut()
+                                && let Some(lineage) =
+                                    source.get("lineageId").and_then(Value::as_str)
+                            {
+                                let service = crate::settings::image_from_name(intent, lineage);
+                                source.insert("service".to_owned(), service);
+                            }
+                            value
+                        };
                     (
                         format!("{name}.{path}"),
                         at.clone(),
-                        public_setting(path, at.as_ref(), left),
-                        public_setting(path, at.as_ref(), right),
+                        public_setting(path, at.as_ref(), with_image_from_name(left, before)),
+                        public_setting(path, at.as_ref(), with_image_from_name(right, after)),
                         None,
                     )
                 }
@@ -2045,6 +2071,10 @@ fn public_source(source: &ServiceSource) -> Value {
             image,
             credentials,
         } => json!({ "type": "image", "image": image, "credentials": credentials }),
+        ServiceSource::ImageFrom {
+            version: _,
+            lineage_id,
+        } => json!({ "type": "image-from", "lineageId": lineage_id }),
     }
 }
 fn node_info(

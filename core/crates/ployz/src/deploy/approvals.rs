@@ -163,6 +163,17 @@ impl RuleProofs {
         self.rules.contains_key(service)
     }
 
+    pub(crate) fn share(&mut self, rule: &ployz_core::authority::AutoDeployRule) {
+        for service in &rule.services {
+            let Some(kept) = (service.image_from.as_ref()).and_then(|from| self.rules.get(from))
+            else {
+                continue;
+            };
+            let kept = kept.clone();
+            self.rules.entry(service.name.clone()).or_insert(kept);
+        }
+    }
+
     /// Each Service a rule's proof covers.
     pub(crate) fn services(&self) -> impl Iterator<Item = &ServiceName> {
         self.rules.keys()

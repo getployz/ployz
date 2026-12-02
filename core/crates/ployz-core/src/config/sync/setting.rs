@@ -79,7 +79,9 @@ const TABLE: &[Def; 20] = &[
         default: || Value::Null,
         read: |config, _| match &config.source {
             ServiceSource::Git { branch, .. } => json!(branch),
-            ServiceSource::Empty { .. } | ServiceSource::Image { .. } => Value::Null,
+            ServiceSource::Empty { .. }
+            | ServiceSource::Image { .. }
+            | ServiceSource::ImageFrom { .. } => Value::Null,
         },
         write: Some(|config, _, value| {
             if let ServiceSource::Git { branch, .. } = &mut config.source

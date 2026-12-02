@@ -44,6 +44,10 @@ pub struct RuleSourceView {
     /// Whether a push to its branch deploys it: its Auto-deploy is on.
     #[serde(default = "pushes")]
     pub on_push: bool,
+    /// The Saved Services that run its image, which a rule covering it covers too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub shared_by: Vec<ServiceName>,
 }
 
 const fn pushes() -> bool {
@@ -371,6 +375,7 @@ impl RuleBasis {
             policy: Some(policy),
             secrets,
             seeded: None,
+            image_from: None,
         })
     }
 
@@ -436,11 +441,16 @@ impl AutoDeployRule {
         // keys each nonce, so every approval mints births no other one can.
         // Only the specs this rule approves get births, so the Store records none for a
         // Volume no Service of the rule mounts.
+        let mut sharing = Vec::new();
+        for name in names {
+            for shared in &basis.source(name)?.shared_by {
+                sharing.push((shared.clone(), name.clone()));
+            }
+        }
         basis.minted = birth::mint(
-            basis
-                .target
-                .iter_mut()
-                .filter(|spec| names.contains(&spec.name)),
+            basis.target.iter_mut().filter(|spec| {
+                names.contains(&spec.name) || sharing.iter().any(|(shared, _)| *shared == spec.name)
+            }),
             (&basis.namespace, &basis.volumes),
             terms.issued_at,
             |name| birth::nonce(terms.new_rule.as_bytes(), name),
@@ -449,6 +459,16 @@ impl AutoDeployRule {
             .iter()
             .map(|name| basis.rule_service(name, &terms.platform))
             .collect::<Result<Vec<_>, _>>()?;
+        for (shared, from) in sharing {
+            services.push(RuleService {
+                template: template(basis.spec(&shared)?, &basis.namespace)?,
+                name: shared,
+                policy: None,
+                secrets: None,
+                seeded: None,
+                image_from: Some(from),
+            });
+        }
         services.sort_by(|left, right| left.name.cmp(&right.name));
         services.dedup_by(|left, right| left.name == right.name);
         let mut machines = terms.machines;
@@ -548,6 +568,7 @@ impl AutoDeployRule {
                     policy: None,
                     secrets: None,
                     seeded: None,
+                    image_from: None,
                 })
             })
             .collect::<Result<Vec<_>, RuleDraftError>>()?;
@@ -662,11 +683,14 @@ impl AutoDeployRule {
                     let mounted = spec.map(|spec| mounts.asked(spec)).unwrap_or_default();
                     RuleServiceSummary {
                         name: service.name.clone(),
-                        builds: service
-                            .policy
-                            .as_ref()
-                            .map(|policy| builds(policy).into())
-                            .unwrap_or_default(),
+                        builds: match (&service.policy, &service.image_from) {
+                            (Some(policy), _) => builds(policy).into(),
+                            (None, Some(from)) => Shown::words("runs ")
+                                .and_text(from.as_str())
+                                .and_words("'s build")
+                                .into(),
+                            (None, None) => String::new(),
+                        },
                         changes: match &kept {
                             Some(kept) => changes(kept.service(&service.name), service),
                             None => Vec::new(),
@@ -766,6 +790,7 @@ fn changes(kept: Option<&RuleService>, next: &RuleService) -> Vec<String> {
     };
     [
         ("settings", kept.template != next.template),
+        ("image source", kept.image_from != next.image_from),
         (
             "build secrets",
             kept.secrets != next.secrets || policy(|policy| json(&policy.secrets)),

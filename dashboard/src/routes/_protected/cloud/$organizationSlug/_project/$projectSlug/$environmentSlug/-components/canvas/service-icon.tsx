@@ -1,4 +1,4 @@
-import { PackageIcon, TerminalIcon } from "lucide-react";
+import { Link2Icon, PackageIcon, TerminalIcon } from "lucide-react";
 import type { ServiceListing } from "@ployz/sdk";
 import { GitHubMarkIcon } from "#/components/icons/github-mark";
 
@@ -12,5 +12,7 @@ export function serviceIcon(source: ServiceListing["source"]) {
       return <GitHubMarkIcon />;
     case "image":
       return <PackageIcon />;
+    case "image_from":
+      return <Link2Icon />;
   }
 }

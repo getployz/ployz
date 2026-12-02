@@ -378,7 +378,7 @@ fn lower_snapshot(
     } = parsed;
     let image = match &config.source {
         ServiceSource::Empty { .. } => return Ok(None),
-        ServiceSource::Git { .. } => {
+        ServiceSource::Git { .. } | ServiceSource::ImageFrom { .. } => {
             return Err(ConfigError::at(
                 "source",
                 "Git service is missing a pullable image",

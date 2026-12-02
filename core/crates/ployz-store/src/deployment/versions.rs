@@ -1047,8 +1047,8 @@ pub(crate) fn unsigned(
         .and_then(crate::auto_rule::opened);
     let ruled = ruled(stored.as_ref());
     let ended = stored.as_ref().is_some_and(|rule| rule.ended);
-    let approved: Vec<ServiceName> = match stored.filter(|rule| !rule.ended) {
-        Some(rule) => crate::auto_rule::approved(&rule, namespace, saved, target),
+    let approved: Vec<ServiceName> = match stored.as_ref().filter(|rule| !rule.ended) {
+        Some(rule) => crate::auto_rule::approved(rule, namespace, saved, target),
         None => Vec::new(),
     };
     let mut unsigned = Vec::new();
@@ -1079,7 +1079,13 @@ pub(crate) fn unsigned(
         let needs = match (built, approved.contains(&spec.name)) {
             (true, true)
                 if reused.is_some()
-                    && proven(tx, (environment, organization, namespace), &spec.name)? =>
+                    && proven(
+                        tx,
+                        (environment, organization, namespace),
+                        stored
+                            .as_ref()
+                            .map_or(&spec.name, |rule| rule.built_by(&spec.name)),
+                    )? =>
             {
                 continue;
             }

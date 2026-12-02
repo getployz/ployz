@@ -234,6 +234,7 @@ fn rule_over_web(ended: bool) -> ployz_core::authority::AutoDeployRule {
             }),
             secrets: None,
             seeded: None,
+            image_from: None,
         }],
         issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
         ended,
@@ -634,4 +635,45 @@ fn a_no_to_the_marked_data_signs_nothing() {
     )
     .unwrap_err();
     assert!(error.is_interrupted(), "{}", error.report().message);
+}
+
+/// The kept rule over web and worker, which runs web's image; only web has a source.
+fn kept_over_web_and_its_runner() -> Ruled {
+    let mut rule = rule_over_web(false);
+    let mut worker = rule.services.first().unwrap().clone();
+    worker.name = ServiceName::parse("worker").unwrap();
+    worker.policy = None;
+    worker.image_from = Some(ServiceName::parse("web").unwrap());
+    rule.services.push(worker);
+    Ruled {
+        kept: Some(rule),
+        ..kept_over_web(false)
+    }
+}
+
+fn web_and_worker() -> Option<Vec<RequestedServiceSpec>> {
+    let mut worker = spec("ployz-build/worker:pending");
+    worker.name = ServiceName::parse("worker").unwrap();
+    Some(vec![spec("ployz-build/web:pending"), worker])
+}
+
+#[test]
+fn a_service_running_anothers_build_builds_under_the_rule_that_tracks_its_builder() {
+    let signed = kept_over_web_and_its_runner()
+        .building(web_and_worker())
+        .unwrap()
+        .unwrap();
+
+    assert!(signed.is_empty());
+}
+
+#[test]
+fn a_service_running_anothers_build_is_refused_once_its_own_settings_changed() {
+    let changed = Ruled {
+        changed: vec![ServiceName::parse("worker").unwrap()],
+        ..kept_over_web_and_its_runner()
+    };
+
+    let error = changed.building(web_and_worker()).unwrap_err();
+    assert!(error.report().message.contains("covers worker"));
 }

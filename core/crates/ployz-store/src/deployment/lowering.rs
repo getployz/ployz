@@ -340,6 +340,34 @@ pub(crate) fn changed(
         })
 }
 
+pub(crate) fn ship_shared_images(
+    saved: &SavedEnvironmentIntent,
+    named: &mut Vec<ServiceName>,
+) -> Result<(), RpcError> {
+    let mut at = 0;
+    while let Some(name) = named.get(at).cloned() {
+        at += 1;
+        let Some(shipped) = saved
+            .services
+            .iter()
+            .find(|service| service.slug == name.as_str())
+        else {
+            continue;
+        };
+        let sharing = saved.services.iter().filter(|other| {
+            shipped.config.source.image_from() == Some(other.lineage_id.as_str())
+                || other.config.source.image_from() == Some(shipped.lineage_id.as_str())
+        });
+        for other in sharing {
+            let other = crate::scope::service_name(other)?;
+            if !named.contains(&other) {
+                named.push(other);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Freeze a Deployment of `saved` over `scope`, diffed against `landing`: its
 /// target nodes, checked to lower to a Deploy Intent. Generated domains expand
 /// under `cluster_domain`; a plan, which has none, checks the rest. A preview's
@@ -382,6 +410,7 @@ pub(crate) fn freeze(
             }
         }
     }
+    ship_shared_images(saved, &mut named)?;
     let services = named.as_slice();
     let mut removals = ServiceRemovals::default();
     for (at, gone) in retire.iter().enumerate() {
@@ -744,7 +773,10 @@ pub(super) fn lower(
         .filter_map(|node| match node.snapshot.0 {
             CompiledNodeConfig::Service(config)
                 if narrowed
-                    && matches!(config.settings.source, ServiceSource::Git { .. })
+                    && matches!(
+                        config.settings.source,
+                        ServiceSource::Git { .. } | ServiceSource::ImageFrom { .. }
+                    )
                     && !targeted.contains(&node.node_id.as_str()) =>
             {
                 None
@@ -959,6 +991,16 @@ pub(super) fn lower(
             environment: environment.uuid(),
         }),
     };
+    let builder_method = |config: &ServiceConfig| match config.settings.source.image_from() {
+        Some(lineage) => saved
+            .services
+            .iter()
+            .find(|service| service.lineage_id == lineage)
+            .map_or(config.settings.build.build_method, |from| {
+                from.config.build.build_method
+            }),
+        None => config.settings.build.build_method,
+    };
     // `uploaded` also gives each named source-less Service the image its upload
     // builds, as the SDK's preparation does.
     let with = |built_later: bool, uploaded: &dyn Fn(&str) -> bool| {
@@ -967,7 +1009,7 @@ pub(super) fn lower(
             .map(|(config, snapshot)| {
                 let build = built_later
                     && match config.settings.source {
-                        ServiceSource::Git { .. } => true,
+                        ServiceSource::Git { .. } | ServiceSource::ImageFrom { .. } => true,
                         ServiceSource::Empty { .. } => {
                             snapshot.service_id.as_deref().is_some_and(uploaded)
                         }
@@ -975,7 +1017,7 @@ pub(super) fn lower(
                     };
                 LowerDeploymentSnapshot {
                     config: json_value(&if build { built(config) } else { config.clone() }),
-                    built_with: build.then_some(config.settings.build.build_method),
+                    built_with: build.then(|| builder_method(config)),
                     ..snapshot.clone()
                 }
             })
@@ -1141,7 +1183,7 @@ pub(super) fn built(config: &ServiceConfig) -> ServiceConfig {
     let mut config = config.clone();
     if matches!(
         config.settings.source,
-        ServiceSource::Git { .. } | ServiceSource::Empty { .. }
+        ServiceSource::Git { .. } | ServiceSource::Empty { .. } | ServiceSource::ImageFrom { .. }
     ) {
         config.settings.source = ServiceSource::pending(&config.settings.private_dns);
     }

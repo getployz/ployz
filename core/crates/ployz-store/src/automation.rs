@@ -593,7 +593,8 @@ fn admit(
     if trusted.runnable().is_err() {
         return Ok(Some(Deploy::NoServers));
     }
-    let names = plan.names(&selected)?;
+    let mut names = plan.names(&selected)?;
+    deployment::ship_shared_images(&saved.intent, &mut names)?;
     // A push of a live rule's branch deploys only the settings the rule approves: any
     // other Deployment would fail on every Server, so it waits for a person instead.
     let rule = crate::auto_rule::stored(tx, id)?
@@ -619,6 +620,7 @@ fn admit(
             .map(|(service, _)| service.config.private_dns.clone())
             .collect();
         let sources = crate::auto_rule::sources(&saved.intent);
+        let ships = crate::auto_rule::with_image_runners(&sources, ships);
         let changed = crate::auto_rule::changed(&rule, &namespace, &target, &sources, &ships);
         if !changed.is_empty() {
             return Ok(Some(Deploy::Reapprove(changed)));
@@ -768,6 +770,9 @@ pub(crate) fn auto_admit(
     trusted: &Trusted,
 ) -> Result<DeploymentSummary, RpcError> {
     let id = &environment.summary.id;
+    let mut services = services.to_vec();
+    deployment::ship_shared_images(&saved.intent, &mut services)?;
+    let services = services.as_slice();
     let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
     crate::deployment::admit::gate(
         tx,

@@ -165,6 +165,7 @@ pub(crate) fn rule_for(
             policy: Some(policy()),
             secrets: Some(SealedDigest::of(record).unwrap()),
             seeded: None,
+            image_from: None,
         }],
         issued_at: Timestamp::from_millis(now().as_millis() - 60_000).unwrap(),
         ended: false,

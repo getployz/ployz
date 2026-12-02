@@ -106,6 +106,7 @@ pub(crate) enum Needs {
     /// Anything built: a repository, or uploads to a Service without a source.
     Built,
     Git,
+    ImageFrom,
 }
 
 /// A command's schema.
@@ -121,6 +122,7 @@ pub(crate) enum ServiceSetting {
     /// An HTTP readiness check each replica must pass.
     Healthcheck,
     Image,
+    ImageFrom,
     MaxRetries,
     MemLimit,
     Placement,
@@ -145,10 +147,11 @@ pub(crate) enum ServiceSetting {
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 27] = [
         Self::CpuLimit,
         Self::Healthcheck,
         Self::Image,
+        Self::ImageFrom,
         Self::MaxRetries,
         Self::MemLimit,
         Self::Placement,
@@ -256,6 +259,20 @@ impl ServiceSetting {
                 unset: None,
                 expected: || json!({ "type": "string", "pattern": "^[^\\u0000]*$", "minLength": 1, "maxLength": IMAGE_MAX }),
                 examples: || json!(["nginx:1.27", "ghcr.io/acme/web:1.4.0"]),
+            },
+            Self::ImageFrom => Spec {
+                name: "imageFrom",
+                label: "Image from",
+                description: "The Service whose image it runs, by name. That Service builds from a repository, once for both.",
+                field: "source.lineageId",
+                access: None,
+                core: None,
+                apply: Apply::Staged,
+                needs: Needs::ImageFrom,
+                default: |_| Value::Null,
+                unset: None,
+                expected: || json!({ "type": "string", "pattern": crate::catalog::NODE_NAME, "maxLength": 63 }),
+                examples: || json!(["web"]),
             },
             Self::MaxRetries => Spec {
                 name: "maxRetries",
@@ -536,6 +553,7 @@ impl ServiceSetting {
         if matches!(
             self,
             Self::Image
+                | Self::ImageFrom
                 | Self::RegistryCredential
                 | Self::Git(GitSetting::Repository | GitSetting::RootDir)
         ) {
@@ -571,6 +589,7 @@ impl ServiceSetting {
             Self::CpuLimit
             | Self::Healthcheck
             | Self::Image
+            | Self::ImageFrom
             | Self::MaxRetries
             | Self::MemLimit
             | Self::Placement
@@ -614,8 +633,12 @@ impl ServiceSetting {
         match self.spec().needs {
             Needs::Any => true,
             Needs::Image => matches!(config.source, ServiceSource::Image { .. }),
-            Needs::Built => !matches!(config.source, ServiceSource::Image { .. }),
+            Needs::Built => matches!(
+                config.source,
+                ServiceSource::Empty { .. } | ServiceSource::Git { .. }
+            ),
             Needs::Git => matches!(config.source, ServiceSource::Git { .. }),
+            Needs::ImageFrom => matches!(config.source, ServiceSource::ImageFrom { .. }),
         }
     }
 
@@ -623,18 +646,20 @@ impl ServiceSetting {
     pub(crate) fn not_for(self, service: &ServiceName, source: &ServiceSource) -> RpcError {
         let needs = match self.spec().needs {
             Needs::Image => "an image source",
+            Needs::ImageFrom => "another Service's image",
             Needs::Any | Needs::Built | Needs::Git => "a repository source",
         };
         let has = match source {
             ServiceSource::Image { .. } => "runs an image",
             ServiceSource::Git { .. } => "builds a repository",
             ServiceSource::Empty { .. } => "has no source",
+            ServiceSource::ImageFrom { .. } => "runs another Service's image",
         };
         self.invalid(&format!("needs {needs}, and {service} {has}"))
     }
 
     /// Its value for a Service with `config` and Deployment Policy `policy`.
-    pub(crate) fn value(self, config: &AuthoredServiceConfig, policy: &Policy) -> Value {
+    pub(crate) fn stored_value(self, config: &AuthoredServiceConfig, policy: &Policy) -> Value {
         if let Some(access) = self.spec().access {
             return self.shown((access.read)(config));
         }
@@ -642,11 +667,13 @@ impl ServiceSetting {
             (Self::Git(git), _) => git.value(config),
             (Self::Policy(setting), _) => setting.value(policy),
             (Self::Image, ServiceSource::Image { image, .. }) => json!(image),
+            (Self::ImageFrom, ServiceSource::ImageFrom { lineage_id, .. }) => json!(lineage_id),
             (Self::RegistryCredential, ServiceSource::Image { credentials, .. }) => {
                 self.shown(json!(credentials))
             }
             (
                 Self::Image
+                | Self::ImageFrom
                 | Self::RegistryCredential
                 | Self::CpuLimit
                 | Self::Healthcheck
@@ -664,6 +691,18 @@ impl ServiceSetting {
                 | Self::StopGracePeriod,
                 _,
             ) => Value::Null,
+        }
+    }
+
+    pub(crate) fn read(
+        self,
+        intent: &ployz_core::config::SavedEnvironmentIntent,
+        config: &AuthoredServiceConfig,
+        policy: &Policy,
+    ) -> Value {
+        match (self, config.source.image_from()) {
+            (Self::ImageFrom, Some(lineage)) => image_from_name(intent, lineage),
+            _ => self.stored_value(config, policy),
         }
     }
 
@@ -688,6 +727,7 @@ impl ServiceSetting {
                 _ => Value::Null,
             },
             Self::Image
+            | Self::ImageFrom
             | Self::Policy(_)
             | Self::CpuLimit
             | Self::MaxRetries
@@ -727,12 +767,19 @@ impl ServiceSetting {
         if let Self::Policy(_) = self {
             return Err(self.invalid("the Deployment Policy is not in the config"));
         }
+        if self == Self::ImageFrom {
+            return Err(
+                self.invalid("names a Service, which only an edit of its Environment finds")
+            );
+        }
         if self == Self::Image {
             // An empty or repository Service takes an image as its source. Build settings mean
             // nothing to an image, so they return to their defaults rather than resurface later.
             let credentials = match &config.source {
                 ServiceSource::Image { credentials, .. } => credentials.clone(),
-                ServiceSource::Empty { .. } | ServiceSource::Git { .. } => {
+                ServiceSource::Empty { .. }
+                | ServiceSource::Git { .. }
+                | ServiceSource::ImageFrom { .. } => {
                     config.build = ServiceBuildConfig::default();
                     ServiceImageCredentials::None
                 }
@@ -843,6 +890,11 @@ impl ServiceSetting {
                 Ok(self.coerce_number(value))
             }
             Self::Replicas | Self::Placement | Self::StopSignal => Ok(self.coerce(value)),
+            Self::ImageFrom => {
+                return value
+                    .as_str()
+                    .is_some_and(|name| ServiceName::parse(name.trim()).is_ok());
+            }
             Self::PrivateDns | Self::RestartPolicy | Self::UpdateOrder | Self::Image => Ok(value),
             Self::Healthcheck
             | Self::PreDeployCommand
@@ -894,7 +946,8 @@ impl ServiceSetting {
         }
         match (self, &mut config.source) {
             // Disconnected, the Service is empty until it gets a source again.
-            (Self::Image, ServiceSource::Image { .. }) => {
+            (Self::Image, ServiceSource::Image { .. })
+            | (Self::ImageFrom, ServiceSource::ImageFrom { .. }) => {
                 config.source = ServiceSource::empty();
                 Ok(())
             }
@@ -903,7 +956,7 @@ impl ServiceSetting {
                 Ok(())
             }
             // A Setting the source does not have is already unset.
-            (Self::Image | Self::RegistryCredential, _) => Ok(()),
+            (Self::Image | Self::ImageFrom | Self::RegistryCredential, _) => Ok(()),
             (Self::Healthcheck, _) => {
                 config.healthcheck = ServiceHealthcheck::None;
                 Ok(())
@@ -1038,6 +1091,56 @@ impl ServiceSetting {
                 error::invalid("Unknown Service Setting", details)
             })
     }
+}
+
+pub(crate) fn set_image_from(
+    environment: &mut crate::scope::Environment,
+    service: &ServiceName,
+    value: &Value,
+) -> Result<bool, RpcError> {
+    let setting = ServiceSetting::ImageFrom;
+    let from = value
+        .as_str()
+        .and_then(|name| ServiceName::parse(name.trim()).ok())
+        .ok_or_else(|| setting.invalid("expected a Service's name"))?;
+    if from == *service {
+        return Err(setting.invalid(&format!("{service} can't run its own image")));
+    }
+    let lineage_id = environment.service(&from)?.lineage_id.clone();
+    let config = &mut environment.service_mut(service)?.config;
+    let refusal = match &config.source {
+        ServiceSource::Git { repository, .. } => Some(format!(
+            "{service} already builds {repository}. Unset {service}.repository first"
+        )),
+        ServiceSource::Image { image, .. } => Some(format!(
+            "{service} already runs {image}. Unset {service}.image first"
+        )),
+        ServiceSource::Empty { .. } | ServiceSource::ImageFrom { .. } => None,
+    };
+    if let Some(refusal) = refusal {
+        return Err(setting.invalid(&refusal));
+    }
+    let source = ServiceSource::ImageFrom {
+        version: 1,
+        lineage_id,
+    };
+    if config.source == source {
+        return Ok(false);
+    }
+    config.source = source;
+    config.build = ServiceBuildConfig::default();
+    Ok(true)
+}
+
+pub(crate) fn image_from_name(
+    intent: &ployz_core::config::SavedEnvironmentIntent,
+    lineage: &str,
+) -> Value {
+    intent
+        .services
+        .iter()
+        .find(|service| service.lineage_id == lineage)
+        .map_or(Value::Null, |service| json!(service.slug))
 }
 
 /// Whether `value` is text that names no HTTP path and spells no object.

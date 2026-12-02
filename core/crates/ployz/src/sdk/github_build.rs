@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use super::build::OutsideBuild;
 use super::preparation::{BuildReceipt, OutsideBuildInput};
-use super::run_support::{log_line, only};
+use super::run_support::{for_build, log_line, only};
 use super::store_call;
 use super::{Dialed, Session};
 use crate::connect::{ClusterExpectation, ConnectError, SystemConnector};
@@ -124,7 +124,7 @@ pub async fn github_start(
             .filter(|rule| rule.source.github().is_some()),
         None => None,
     };
-    let deployment = only(&built.input, &id.service)?;
+    let deployment = for_build(&built.input, &id.service)?;
     let commit = built.commit;
     let mut receipt: Option<BuildReceipt> = built
         .receipt
