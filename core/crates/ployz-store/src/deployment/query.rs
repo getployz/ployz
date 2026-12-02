@@ -5,7 +5,9 @@ use ployz_core::authority::PlannedVolumes;
 use ployz_core::config::{
     SavedEnvironmentIntent, canonicalize_environment_intent, lower_placement,
 };
-use ployz_core::{Region, ReplicaRowSpec, RequestedServiceSpec, RpcError, ServiceName};
+use ployz_core::{
+    PlacementPreferences, Region, ReplicaRowSpec, RequestedServiceSpec, RpcError, ServiceName,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,6 +108,11 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<ServiceName, Vec<ReplicaRowSpec>>>")]
     pub rows: BTreeMap<ServiceName, Vec<ReplicaRowSpec>>,
+    /// The Placement Preferences of each Service this Deploy ships that sets them.
+    /// Absent from an older Store.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, PlacementPreferences>>")]
+    pub preferences: BTreeMap<ServiceName, PlacementPreferences>,
     /// The Volumes `target` may mount, by the name it declares each under, when the query
     /// asked for `target`: which ones the approval mints a birth for.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -452,6 +459,15 @@ pub(crate) fn plan(
             frozen.ships(&name).then_some((name, rows))
         })
         .collect();
+    let preferences = target
+        .services
+        .iter()
+        .filter_map(|service| {
+            let preferences = service.config.placement.clone()?;
+            let name = ServiceName::parse(service.slug.as_str()).ok()?;
+            frozen.ships(&name).then_some((name, preferences))
+        })
+        .collect();
     let changes = review
         .view
         .changes
@@ -471,6 +487,7 @@ pub(crate) fn plan(
         regions,
         replicas,
         rows,
+        preferences,
         volumes,
         unsigned,
         sources,
@@ -523,6 +540,7 @@ fn redeploy_plan(
         regions: BTreeMap::new(),
         replicas: BTreeMap::new(),
         rows: BTreeMap::new(),
+        preferences: BTreeMap::new(),
         volumes,
         unsigned: Vec::new(),
         sources: Vec::new(),

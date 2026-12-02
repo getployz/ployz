@@ -653,6 +653,7 @@ pub fn admit_placement(
         placement: spec.placement.clone(),
         regions: spec.regions.clone(),
         rows: spec.rows.clone(),
+        preferences: spec.preferences.clone(),
         ..stored.clone()
     };
     match crate::compare_specs(stored, &spec.to_requested()) {

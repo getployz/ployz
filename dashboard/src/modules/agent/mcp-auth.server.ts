@@ -1,15 +1,20 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { cimd } from "@better-auth/cimd";
+import { createCimdClientDiscovery } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { defineRequestState } from "@better-auth/core/context";
 import { mcp } from "@better-auth/mcp";
-import type { OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
+import { type ClientDiscovery, extendOAuthProvider, getOAuthProviderApi, type OAuthClaimExtensionInput } from "@better-auth/oauth-provider";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
-import { Option, Schema } from "effect";
+import { Context, Option, Schema } from "effect";
 
 export const MCP_SCOPES = ["ployz", "offline_access"] as const;
+
+export const ClientMetadataFetch = Context.Reference<{ readonly fetch: typeof fetchClientMetadataResource }>("ployz/ClientMetadataFetch", {
+  defaultValue: () => ({ fetch: fetchClientMetadataResource }),
+});
 const CONNECT_PAGE = "/connect";
 
 export const mcpEndpoints = (appUrl: URL) => ({
@@ -105,7 +110,7 @@ const presented = async (adapter: Adapter, request: typeof TokenRequest.Type): P
 };
 
 const OFFLINE_ACCESS = "offline_access";
-const ScopedAuthorize = Schema.Struct({ client_id: Schema.String, scope: Schema.String });
+const ScopedAuthorize = Schema.Struct({ response_type: Schema.Literal("code"), client_id: Schema.String, scope: Schema.String });
 const ClientScopes = Schema.Struct({ scopes: Schema.NullOr(Schema.Array(Schema.String)) });
 
 /**
@@ -129,7 +134,9 @@ const askForRefresh: BetterAuthPlugin = {
           if (Option.isNone(asked)) return;
           const scopes = asked.value.scope.split(" ").filter((scope) => scope !== "");
           if (scopes.includes(OFFLINE_ACCESS)) return;
-          const row = await ctx.context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: asked.value.client_id }] });
+          const provider = ctx.context.getPlugin("oauth-provider");
+          if (provider === null) return;
+          const row = await getOAuthProviderApi(ctx, provider.options).getClient(asked.value.client_id);
           const client = Schema.decodeUnknownOption(ClientScopes)(row);
           if (!Option.exists(client, ({ scopes: allowed }) => (allowed ?? MCP_SCOPES).includes(OFFLINE_ACCESS))) return;
           return { context: { [source]: { ...params, scope: [...scopes, OFFLINE_ACCESS].join(" ") } } };
@@ -217,7 +224,29 @@ const refuseServerFetchedUrls: BetterAuthPlugin = {
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
-export const mcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
+type Resolved = ReturnType<ClientDiscovery["resolve"]>;
+const resolvedThisRequest = defineRequestState(() => new Map<string, Resolved>());
+
+const metadataDocuments = (fetch: typeof fetchClientMetadataResource): BetterAuthPlugin => {
+  const discovery = createCimdClientDiscovery({ fetchClientMetadataResource: fetch, metadataProfile: "mcp-2026-07-28" });
+  const clientDiscovery: ClientDiscovery = {
+    ...discovery,
+    resolve: async (ctx, clientId, existing) => {
+      const resolved = await resolvedThisRequest.get();
+      const first = resolved.get(clientId) ?? discovery.resolve(ctx, clientId, existing);
+      resolved.set(clientId, first);
+      return first;
+    },
+  };
+  return {
+    id: "cimd",
+    init: (ctx) => {
+      extendOAuthProvider(ctx, { clientDiscovery });
+    },
+  };
+};
+
+export const mcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
   const { issuer, resource } = mcpEndpoints(appUrl);
   return [
     jwt({ jwt: { issuer }, disableSettingJwtHeader: true }),
@@ -236,7 +265,7 @@ export const mcpPlugins = (appUrl: URL, signedIn: GrantSignedIn) => {
       },
       extensions: [{ claims: { accessToken: grantClaims(signedIn) } }],
     }),
-    cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+    metadataDocuments(metadataFetch),
     bindCredentialsToGrant(resource),
     refuseServerFetchedUrls,
     askForRefresh,

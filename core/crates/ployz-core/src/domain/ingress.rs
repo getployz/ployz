@@ -156,6 +156,7 @@ pub fn holder_service_spec(image: &str, ports: IngressPorts) -> RequestedService
         placement: Placement::default(),
         regions: BTreeMap::new(),
         rows: Vec::new(),
+        preferences: None,
         ports: match ports {
             IngressPorts::Public => caddy_ports(),
             IngressPorts::Closed => Vec::new(),
@@ -177,6 +178,7 @@ fn legacy_caddy_spec(
         placement: Placement { constraints },
         regions: BTreeMap::new(),
         rows: Vec::new(),
+        preferences: None,
         ports: caddy_ports(),
         mount_graph: ServiceMountGraph::parse(caddy_volume_graph(), Default::default())
             .expect("built-in Caddy mounts are valid"),

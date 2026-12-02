@@ -23,6 +23,8 @@ pub fn compare_specs(
     if current.serving_shape() == requested.serving_shape()
         && current.regions == requested.regions
         && current.rows == requested.rows
+        && (current.preferences == requested.preferences
+            || matches!(requested.mode, ServiceMode::Global))
     {
         resources
     } else if resources == SpecChange::UpToDate && differs_in_placement_only(current, requested) {

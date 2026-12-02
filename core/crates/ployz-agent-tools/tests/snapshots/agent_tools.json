@@ -610,6 +610,79 @@
                 "title": "Mounts",
                 "type": "object"
               },
+              "placement": {
+                "additionalProperties": false,
+                "description": "Servers new replicas fill first or skip. Never holds one back.",
+                "examples": [
+                  {
+                    "avoid": {
+                      "services": [
+                        "db"
+                      ]
+                    }
+                  }
+                ],
+                "properties": {
+                  "avoid": {
+                    "additionalProperties": false,
+                    "description": "Servers skipped while another can take a replica.",
+                    "properties": {
+                      "labels": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Servers with any of these labels.",
+                        "type": "object"
+                      },
+                      "servers": {
+                        "description": "Server names.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "services": {
+                        "description": "Servers running these Services.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "prefer": {
+                    "additionalProperties": false,
+                    "description": "Servers new replicas start on before any other.",
+                    "properties": {
+                      "labels": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "Servers with any of these labels.",
+                        "type": "object"
+                      },
+                      "servers": {
+                        "description": "Server names.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "services": {
+                        "description": "Servers running these Services.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "title": "Placement",
+                "type": "object"
+              },
               "preDeployCommand": {
                 "description": "Runs once in a new replica before a Deploy starts the Service.",
                 "examples": [
@@ -882,6 +955,7 @@
                     "image",
                     "maxRetries",
                     "memLimit",
+                    "placement",
                     "preDeployCommand",
                     "preferredBuilder",
                     "privateDns",

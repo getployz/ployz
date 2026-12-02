@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import crypto from "node:crypto";
 
 /** The HMAC key for one use of the app secret, so a signature made for one purpose never verifies for another. */
-const keyFor = (purpose: string, secret: string) =>
+export const keyFor = (purpose: string, secret: string) =>
   crypto.createHash("sha256").update(purpose).update("\0").update(secret).digest();
 
 /** The base64url HMAC-SHA256 of `message` under the key `purpose` derives from `secret`. */

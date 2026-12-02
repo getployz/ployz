@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
+import dns from "node:dns";
 import { readFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { it } from "@effect/vitest";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { type CallToolResult, Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { and, desc, eq, sql, type Table } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { PgAsyncSelectBuilder, PgTable, SelectedFields } from "drizzle-orm/pg-core";
@@ -24,6 +26,8 @@ import { REQUEST_KEY_HEADER } from "#/modules/operations/keyed.server";
 import { removeMembership } from "#/modules/organization/membership.server";
 import { CLI_USER_AGENT_PREFIX, revokeCredential } from "#/modules/identity/organization-token.server";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
+import { ClientMetadataFetch } from "#/modules/agent/mcp-auth.server";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { BetterAuthDatabase, Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, type StoreCloud, storeTestCloudWith } from "#/test/store-cloud";
 import { approveSigned } from "#/test/passkey-approval";
@@ -72,8 +76,28 @@ const Structured = Schema.Struct({
   value: Schema.optional(Schema.Unknown),
 });
 
+type Published = { readonly document: ReturnType<typeof clientDocument>; readonly cacheControl?: string; readonly endless?: true };
+const documents = new Map<string, Published>();
+const endlessBody = (document: Published["document"]) => new ReadableStream<Uint8Array>({
+  start: (controller) => controller.enqueue(new TextEncoder().encode(JSON.stringify({ ...document, padding: "x".repeat(6 * 1024) }))),
+});
+const fetchedDocuments: Array<string> = [];
+const PublishedDocuments = Layer.succeed(ClientMetadataFetch, {
+  fetch: async (input, init) => {
+    const url = new Request(input, init).url;
+    const published = documents.get(url);
+    if (published === undefined) return fetchClientMetadataResource(input, init);
+    fetchedDocuments.push(url);
+    const headers = new Headers({ "content-type": "application/json" });
+    if (published.cacheControl !== undefined) headers.set("cache-control", published.cacheControl);
+    return new Response(published.endless ? endlessBody(published.document) : JSON.stringify(published.document), { headers });
+  },
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  documents.clear();
+  fetchedDocuments.length = 0;
 });
 
 type Hold = { readonly table: Table; skip: number; readonly reached: () => void; readonly wait: Promise<void> };
@@ -139,7 +163,7 @@ let signingKey: typeof jwks.$inferSelect | undefined;
 
 /** A Cloud, hosted or self-hosted, with every route the remote endpoint answers on, run as a browser or agent would. */
 const cloudOf = Effect.fn(function* (hosted: boolean) {
-  const services = yield* storeTestCloudWith(AuthLive.pipe(Layer.provide(HoldableBetterAuthDatabase)), {
+  const services = yield* storeTestCloudWith(AuthLive.pipe(Layer.provide(HoldableBetterAuthDatabase), Layer.provide(PublishedDocuments)), {
     env: hosted ? HOSTED_ENV : undefined,
     polar: hosted ? hostedPolar : undefined,
   });
@@ -548,6 +572,149 @@ it.live("a remote agent reaches a restart through a proposal's link, alone or st
     expect(yield* call("proposal_status", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
 
     expect(JSON.stringify(answers)).not.toMatch(SECRET_KEY);
+  }).pipe(Effect.scoped), 30_000);
+
+const modernAgentWith = Effect.fn(function* (shop: Shop, token: string, urls: boolean) {
+  const transport = new StreamableHTTPClientTransport(new URL(MCP), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    fetch: (url, init) => shop.run(serveRemoteMcp(new Request(url, init))),
+  });
+  const client = new Client({ name: "test-agent", version: "1.0.0" }, {
+    capabilities: urls ? { elicitation: { url: {} } } : {},
+    versionNegotiation: { mode: { pin: "2026-07-28" } },
+    inputRequired: { autoFulfill: false },
+  });
+  yield* Effect.acquireRelease(Effect.promise(() => client.connect(transport)), () => Effect.promise(() => client.close()));
+  const call = (name: string, args: JsonObject, retry: { readonly action: "accept" | "decline" | "cancel"; readonly requestState: string } | null = null) =>
+    Effect.promise(() => client.callTool({
+      name,
+      arguments: { intent: "Test the tool.", ...args },
+      ...(retry !== null && { inputResponses: { approve: { action: retry.action } }, requestState: retry.requestState }),
+    }, { allowInputRequired: true }));
+  return { client, call };
+});
+
+const Asked = Schema.Struct({
+  resultType: Schema.Literal("input_required"),
+  inputRequests: Schema.Struct({
+    approve: Schema.Struct({
+      method: Schema.Literal("elicitation/create"),
+      params: Schema.Struct({ mode: Schema.Literal("url"), url: Schema.String, message: Schema.String }),
+    }),
+  }),
+  requestState: Schema.String,
+});
+const SealedState = Schema.Struct({ p: Schema.Record(Schema.String, Schema.Unknown) });
+
+const askedOf = (answer: CallToolResult) => {
+  const asked = Schema.decodeUnknownSync(Asked)(answer);
+  const [, body] = asked.requestState.split(".");
+  const sealed = Schema.decodeUnknownSync(SealedState)(JSON.parse(Buffer.from(body ?? "", "base64url").toString("utf8"))).p;
+  return { elicitation: asked.inputRequests.approve.params, requestState: asked.requestState, sealed };
+};
+
+const Linked = Schema.Struct({ structuredContent: Schema.Struct({ ok: Schema.Literal(true), value: Schema.Struct({ proposal_id: Schema.String, status: Schema.String, url: Schema.String }) }) });
+const linkedOf = (answer: CallToolResult) => Schema.decodeUnknownSync(Linked)(answer).structuredContent.value;
+
+const proposalCount = (shop: Shop) => shop.provided(Effect.gen(function* () {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.execute<{ count: number }>(sql`select count(*)::int as count from operation_proposals where organization_id = ${ORGANIZATION}`, "objects");
+  return row?.count ?? 0;
+}));
+
+it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's approval page, and neither the ask nor a decline carries a yes", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const writes = vi.spyOn(shop.store, "write");
+
+    const answer = yield* agent.call("deploy", SHOP);
+    const asked = askedOf(answer);
+    expect(asked.elicitation).toEqual({ mode: "url", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\/[0-9a-f-]{36}$/), message: 'Approve "Deploy all services" in shop/production. Nothing runs until you do.' });
+    expect(Object.keys(asked.sealed).sort()).toEqual(["input_digest", "proposal_id", "request_key", "tool"]);
+    expect(asked.sealed).toMatchObject({ tool: "deploy", proposal_id: asked.elicitation.url.split("/").at(-1) });
+    expect(JSON.stringify(answer)).not.toMatch(SECRET_KEY);
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+
+    const declined = yield* agent.call("deploy", SHOP, { action: "decline", requestState: asked.requestState });
+    expect(linkedOf(declined)).toEqual({ proposal_id: asked.sealed["proposal_id"], status: "presented", url: asked.elicitation.url });
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+    expect(yield* proposalCount(shop)).toBe(1);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("accepting the ask runs nothing: the retry asks again until the person approves, then answers the approval and deploys once", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const writes = vi.spyOn(shop.store, "write");
+
+    const first = askedOf(yield* agent.call("deploy", SHOP));
+    const again = askedOf(yield* agent.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
+    expect(again.sealed).toEqual(first.sealed);
+    expect(again.elicitation.url).toBe(first.elicitation.url);
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+    expect(yield* proposalCount(shop)).toBe(1);
+    writes.mockClear();
+
+    const id = String(first.sealed["proposal_id"]);
+    expect(yield* shop.provided(approveSigned(shop.ada, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(admitted(writes)).toEqual([{ approved: expect.any(String) }]);
+    writes.mockClear();
+
+    const approved = yield* agent.call("deploy", SHOP, { action: "accept", requestState: again.requestState });
+    expect(linkedOf(approved)).toMatchObject({ proposal_id: id, status: "approved" });
+    expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
+    expect(yield* proposalCount(shop)).toBe(1);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a request state minted for another connection, or for other input, rides no Proposal: the call asks again for its own", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const clientId = yield* registerAgent(shop);
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, clientId), true);
+    const first = askedOf(yield* agent.call("deploy", SHOP));
+
+    const reworded = askedOf(yield* agent.call("deploy", { ...SHOP, intent: "Ship the change." }, { action: "accept", requestState: first.requestState }));
+    expect(reworded.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
+    expect(reworded.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
+
+    const other = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const borrowed = askedOf(yield* other.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
+    expect(borrowed.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
+    expect(borrowed.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
+    expect(yield* proposalCount(shop)).toBe(3);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("presenting a staged proposal asks to open its approval page, and the retry asks again without presenting it twice", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
+    const created = yield* agent.call("proposal_create", SHOP);
+    const proposal = Schema.decodeUnknownSync(Schema.Struct({ structuredContent: Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }) }))(created).structuredContent.value.proposal_id;
+    expect(yield* agent.call("service_stop", { ...SHOP, service: "web", proposal })).toMatchObject({ isError: false });
+
+    const first = askedOf(yield* agent.call("proposal_present", { proposal }));
+    expect(first.elicitation.url).toBe(`http://localhost:3000/cloud/shop/approve/${proposal}`);
+    const again = askedOf(yield* agent.call("proposal_present", { proposal }, { action: "accept", requestState: first.requestState }));
+    expect(again.sealed).toEqual(first.sealed);
+    expect(yield* proposalCount(shop)).toBe(1);
+
+    expect(yield* shop.provided(approveSigned(shop.ada, proposal))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    const approved = yield* agent.call("proposal_present", { proposal }, { action: "accept", requestState: again.requestState });
+    expect(linkedOf(approved)).toEqual({ proposal_id: proposal, status: "approved", url: first.elicitation.url });
+    expect(yield* proposalCount(shop)).toBe(1);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a client that doesn't open URLs hears the held deploy's link as today, on 2026-07-28 and 2025-11-25 alike", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const token = yield* connect(shop, yield* registerAgent(shop));
+    const modern = yield* modernAgentWith(shop, token, false);
+    const today = linkedOf(yield* modern.call("deploy", SHOP));
+    expect(today).toMatchObject({ status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) });
+
+    const legacy = yield* agentWith(shop, token);
+    expect(yield* legacy.call("deploy", SHOP)).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented" } } });
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a keyed create replays under the same request key, which the result and the response header name", () =>
@@ -1005,7 +1172,7 @@ it.live("/connect names the agent asking and the host its code returns to, and n
     const { toConnect } = yield* authorize(shop, yield* registerAgent(shop));
     const choices = (pageQuery: string) => shop.provided(connectChoices(new Headers({ cookie: shop.cookie }), pageQuery));
     const signed = toConnect.search.slice(1);
-    expect((yield* choices(signed))?.agent).toEqual({ name: "test agent", host: "127.0.0.1:9999" });
+    expect((yield* choices(signed))?.agent).toEqual({ name: "test agent", host: "127.0.0.1:9999", publisher: null });
 
     const tampered = new URLSearchParams(signed);
     tampered.set("redirect_uri", "https://attacker.example/callback");
@@ -1449,3 +1616,143 @@ for (const path of ["/revoke-session", "/revoke-other-sessions"] as const) {
       expect(yield* refresh(shop, clientId, issued.refresh_token ?? expect.fail("connect issued no refresh token"))).toMatchObject(STOPPED);
     }).pipe(Effect.scoped), 30_000);
 }
+
+const CIMD_CLIENT = "https://agent.example/oauth/client.json";
+
+function clientDocument(clientId: string) {
+  return {
+    client_id: clientId, client_name: "Example Agent", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none",
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"],
+  };
+}
+
+const authorizeAnswer = Effect.fn(function* (shop: Shop, clientId: string, redirect = REDIRECT, scope = "ployz offline_access") {
+  const url = new URL("/api/auth/oauth2/authorize", origin);
+  url.search = form({
+    response_type: "code", client_id: clientId, redirect_uri: redirect, scope, state: "state-1",
+    code_challenge: createHash("sha256").update(randomBytes(32)).digest("base64url"), code_challenge_method: "S256", resource: MCP,
+  }).toString();
+  const asked = yield* Effect.promise(() => shop.run(serveAuth(new Request(url, { headers: { cookie: shop.cookie } }))));
+  const location = asked.headers.get("location");
+  const text = yield* Effect.promise(() => asked.text());
+  return { status: asked.status, location: location === null ? null : new URL(location, origin), body: text === "" ? null : JSON.parse(text) };
+});
+
+const storedClients = (shop: Shop, clientId: string) => shop.provided(Effect.gen(function* () {
+  const { drizzle } = yield* Database;
+  return yield* drizzle.select({ clientId: oauthClient.clientId }).from(oauthClient).where(eq(oauthClient.clientId, clientId));
+}));
+
+const issuerOf = Effect.fn(function* (shop: Shop) {
+  const metadata = yield* Effect.promise(() => shop.run(serveMcpMetadata(new Request(`${origin}/.well-known/oauth-authorization-server`))));
+  return Schema.decodeUnknownSync(Schema.Struct({
+    issuer: Schema.String,
+    client_id_metadata_document_supported: Schema.Literal(true),
+    authorization_response_iss_parameter_supported: Schema.Literal(true),
+    token_endpoint_auth_methods_supported: Schema.Array(Schema.String),
+  }))(yield* Effect.promise(() => metadata.json()));
+});
+
+it.live("an agent named by its metadata document's URL connects without registering, /connect shows that host, and its token works", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const metadata = yield* issuerOf(shop);
+    expect(metadata.token_endpoint_auth_methods_supported).toContain("none");
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT) });
+
+    const { toConnect, verifier } = yield* authorize(shop, CIMD_CLIENT);
+    const choices = yield* shop.provided(connectChoices(new Headers({ cookie: shop.cookie }), toConnect.search.slice(1)));
+    expect(choices?.agent).toEqual({ name: "Example Agent", host: "127.0.0.1:9999", publisher: "agent.example" });
+
+    const decided = yield* shop.provided(connectAgent(new Headers({ cookie: shop.cookie }), {
+      organizationId: ORGANIZATION, accept: true, oauthQuery: toConnect.search.slice(1),
+    }));
+    const answered = new URL(decided.url);
+    expect(answered.searchParams.get("iss")).toBe(metadata.issuer);
+    const code = answered.searchParams.get("code") ?? expect.fail(`consent answered ${decided.url}`);
+    const issued = Schema.decodeUnknownSync(Issued)((yield* redeem(shop, { clientId: CIMD_CLIENT, code, verifier })).body);
+    expect(issued.refresh_token).toBeDefined();
+    expect((yield* raw(shop, issued.access_token)).status).toBe(200);
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("every authorization response names the issuer: an allow, a deny and a refused scope", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const { issuer } = yield* issuerOf(shop);
+    const clientId = yield* registerAgent(shop);
+    const answer = (accept: boolean) => Effect.flatMap(authorize(shop, clientId), ({ toConnect }) =>
+      shop.provided(connectAgent(new Headers({ cookie: shop.cookie }), { organizationId: ORGANIZATION, accept, oauthQuery: toConnect.search.slice(1) })));
+
+    const denied = new URL((yield* answer(false)).url);
+    expect(Object.fromEntries(denied.searchParams)).toMatchObject({ error: "access_denied", state: "state-1", iss: issuer });
+    const allowed = new URL((yield* answer(true)).url);
+    expect(Object.fromEntries(allowed.searchParams)).toMatchObject({ code: expect.any(String), state: "state-1", iss: issuer });
+    const refused = yield* authorizeAnswer(shop, clientId, REDIRECT, "admin");
+    expect(refused.location?.origin).toBe(new URL(REDIRECT).origin);
+    expect(Object.fromEntries(refused.location?.searchParams ?? [])).toMatchObject({ error: "invalid_scope", state: "state-1", iss: issuer });
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a metadata document that names another client, or a redirect it doesn't list, is refused", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const impostor = "https://agent.example/oauth/impostor.json";
+    documents.set(impostor, { document: clientDocument(CIMD_CLIENT) });
+    expect(yield* authorizeAnswer(shop, impostor)).toMatchObject({ status: 400, location: null, body: { error: "invalid_client" } });
+    expect(yield* storedClients(shop, impostor)).toEqual([]);
+
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT) });
+    const elsewhere = yield* authorizeAnswer(shop, CIMD_CLIENT, "https://attacker.example/callback");
+    expect(elsewhere.location?.origin).toBe(origin);
+    expect(elsewhere.location?.searchParams.get("error")).toBe("invalid_redirect");
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("an agent whose document is served no-store connects on the last metadata fetch its origin has left this minute", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    for (const n of Array.from({ length: 29 }, (_, i) => i)) {
+      const other = `https://agent.example/oauth/other-${n}.json`;
+      documents.set(other, { document: clientDocument(other) });
+      expect((yield* authorizeAnswer(shop, other)).location?.pathname).toBe("/connect");
+    }
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), cacheControl: "no-store" });
+    expect((yield* authorizeAnswer(shop, CIMD_CLIENT, REDIRECT, "ployz")).location?.pathname).toBe("/connect");
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a metadata document past the size limit is refused at once, not when the fetch times out", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), endless: true });
+    const started = Date.now();
+    expect(yield* authorizeAnswer(shop, CIMD_CLIENT, REDIRECT, "ployz")).toMatchObject({ status: 400, body: { error: "invalid_client" } });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  }).pipe(Effect.scoped), 30_000);
+
+for (const cacheControl of [undefined, "no-store"]) {
+  it.live(`an agent named by its metadata document (${cacheControl ?? "cacheable"}) that asks only for ployz gets a refresh token on its first connect`, () =>
+    Effect.gen(function* () {
+      const shop = yield* shopCloud();
+      documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), cacheControl });
+      const { toConnect, verifier } = yield* authorize(shop, CIMD_CLIENT, MCP, "ployz");
+      expect(fetchedDocuments).toEqual([CIMD_CLIENT]);
+      const decided = yield* shop.provided(connectAgent(new Headers({ cookie: shop.cookie }), {
+        organizationId: ORGANIZATION, accept: true, oauthQuery: toConnect.search.slice(1),
+      }));
+      const code = new URL(decided.url).searchParams.get("code") ?? expect.fail(`consent answered ${decided.url}`);
+      const issued = Schema.decodeUnknownSync(Issued)((yield* redeem(shop, { clientId: CIMD_CLIENT, code, verifier })).body);
+      const renewed = yield* refresh(shop, CIMD_CLIENT, issued.refresh_token ?? expect.fail("connect issued no refresh token"));
+      expect(renewed.status).toBe(200);
+    }).pipe(Effect.scoped), 30_000);
+}
+
+it.live("a metadata document on a private, link-local or loopback address is never fetched", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const lookup = vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "10.0.0.7", family: 4 }] as never);
+    syncBuiltinESMExports();
+    yield* Effect.addFinalizer(() => Effect.sync(() => { lookup.mockRestore(); syncBuiltinESMExports(); }));
+    for (const clientId of ["https://169.254.169.254/client.json", "https://127.0.0.1/client.json", "https://internal.agent.example/client.json"]) {
+      expect(yield* authorizeAnswer(shop, clientId), clientId).toMatchObject({ status: 400, location: null, body: { error: "invalid_client" } });
+      expect(yield* storedClients(shop, clientId)).toEqual([]);
+    }
+    expect(lookup).toHaveBeenCalledOnce();
+  }).pipe(Effect.scoped), 30_000);
