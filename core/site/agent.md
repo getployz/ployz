@@ -21,7 +21,9 @@ curl -fsSL https://ployz.sh | INSTALL_BIN_DIR="$HOME/.local/bin" sh
 Check it with `ployz --version`.
 
 Pass `--why "<goal>"` to every other `ployz` command you run: a coding agent's command without it
-exits 2 and does nothing. `ployz --help` lists the commands.
+exits 2 and does nothing. `ployz --help` lists the commands. You don't need `--json`: Ployz
+recognizes a coding agent and answers in JSON, one object per result and one per line for a
+stream.
 
 ## 2. Sign in
 
