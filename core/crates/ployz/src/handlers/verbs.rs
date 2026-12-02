@@ -656,11 +656,11 @@ pub(crate) const REGION_RENAME: Verb = Verb::cloud(
 .docs("servers/manage-servers.md");
 pub(crate) const SCHEMA: Verb =
     Verb::cloud("schema", Never, catalog::schema_command, catalog::schema).docs("cli/overview.md");
-pub(crate) const SERVER_ADD: Verb = Verb::cloud(
+pub(crate) const SERVER_ADD: Verb = Verb::cloud_as(
     "server add",
     Depends,
     server::enroll::command,
-    server::enroll::add,
+    Run::Events(server::enroll::add),
 )
 .stdin(&[("--token-stdin", Stdin::Only)])
 .keeps_running(KeepsRunning::With("--wait"))

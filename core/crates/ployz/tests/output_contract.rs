@@ -19,6 +19,7 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 }
 
 const CALLS: &[Call] = &[
+    call("server add", &["server", "add"]),
     call("server ls", &["server", "ls"]),
     Call {
         command: "deploy",
@@ -55,6 +56,7 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
         "PLOYZ_CONTEXT",
         "PLOYZ_CONNECT",
         "PLOYZ_KEY",
+        "PLOYZ_ENROLL_TOKEN",
         "PLOYZ_LOGIN",
         "PLOYZ_PROJECT",
         "PLOYZ_ENV",

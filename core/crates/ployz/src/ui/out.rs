@@ -58,6 +58,18 @@ impl Answer {
         self.reply(value, || super::stream(sentence))
     }
 
+    pub(crate) fn json_only<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
+        super::emit(value).map(|()| Done(()))
+    }
+
+    pub(crate) fn committed(
+        self,
+        result: serde_json::Value,
+        follow_up: Result<(), Failure>,
+    ) -> Result<Done, Failure> {
+        super::emit_committed(result, follow_up).map(|()| Done(()))
+    }
+
     pub(crate) fn fanout(
         self,
         key: &str,
