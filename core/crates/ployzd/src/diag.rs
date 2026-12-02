@@ -16,7 +16,8 @@ use tracing_subscriber::{
 /// Environment variable that raises verbosity without editing the unit file.
 pub const ENV: &str = "PLOYZ_LOG";
 
-const DEFAULT: &str = "info";
+// hickory-server logs two INFO lines per DNS query, which floods the journal.
+const DEFAULT: &str = "info,hickory_server=warn";
 
 /// Invalid `PLOYZ_LOG` / `--log-level` filter.
 #[derive(Debug, Error)]
@@ -35,7 +36,8 @@ pub enum Spans {
     JournalOnly,
 }
 
-/// Install the journal subscriber. `--log-level` overrides [`ENV`]; default is `info`.
+/// Install the journal subscriber. `--log-level` overrides [`ENV`]; either replaces the
+/// default, `info` keeping only hickory-server's WARN and ERROR events.
 ///
 /// # Errors
 ///
