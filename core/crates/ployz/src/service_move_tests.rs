@@ -166,7 +166,7 @@ fn copies_of_one_deploy_move_the_one_made_last_whatever_the_listing_order() {
     let newer = made('b', '1', (4, 20), &spec);
     for listed in [
         vec![older.clone(), newer.clone()],
-        vec![newer.clone(), older.clone()],
+        vec![newer.clone(), older],
     ] {
         let planned = moving(&cluster(listed), "s2", None).unwrap();
 
@@ -367,7 +367,10 @@ fn a_move_is_weighed_on_the_spec_its_copy_sends() {
     avoiding.preferences = Some(Box::new(
         serde_json::from_value(json!({ "avoid": { "labels": { "spot": "true" } } })).unwrap(),
     ));
-    let mut snapshot = cluster(vec![copy('a', '1', 1, &avoiding), copy('b', '3', 2, &plain)]);
+    let mut snapshot = cluster(vec![
+        copy('a', '1', 1, &avoiding),
+        copy('b', '3', 2, &plain),
+    ]);
     *on(&mut snapshot, '2') = labelled(server('2'), "spot", "true");
 
     let planned = moving(&snapshot, "s2", Some("s1")).unwrap();
