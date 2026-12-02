@@ -197,16 +197,7 @@ impl SystemConnector {
                 let locks = control_path()
                     .and_then(|path| ssh_sessions::SessionLocks::beside(&path, destination));
                 let session = match &locks {
-                    Some(locks) => {
-                        locks
-                            .session(|| {
-                                crate::ui::stream(format_args!(
-                                    "Waiting for a free SSH session to {}…",
-                                    crate::context::redacted(destination.target())
-                                ));
-                            })
-                            .await?
-                    }
+                    Some(locks) => Some(locks.session().await?),
                     None => None,
                 };
                 tokio::time::timeout(

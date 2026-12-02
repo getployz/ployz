@@ -641,21 +641,53 @@ async fn connect_context_chosen(
     matches: &ArgMatches,
     context: Option<&str>,
 ) -> Result<crate::connect::Client, Error> {
-    let direct = crate::cli::connection(matches);
-    let selected = crate::connect::resolve_connections(
-        &config_path(matches)?,
-        direct,
-        context,
-        &ployz_core::MachineLayout::production().socket(),
-    )?;
-    let connections = selected.connections.clone();
-    let connector = crate::cli::connector(matches);
-    Ok(crate::connect::connect_selected_with(selected, connector)
-        .await?
-        .with_full_routes(crate::cluster::FullRoutes::chosen(
-            connections,
-            direct.is_some(),
-        )))
+    let until = tokio::time::Instant::now() + UNANSWERED_WAIT;
+    let mut attempt = 0;
+    loop {
+        let direct = crate::cli::connection(matches);
+        let selected = crate::connect::resolve_connections(
+            &config_path(matches)?,
+            direct,
+            context,
+            &ployz_core::MachineLayout::production().socket(),
+        )?;
+        let connections = selected.connections.clone();
+        match crate::connect::connect_selected_with(selected, crate::cli::connector(matches)).await
+        {
+            Ok(client) => {
+                return Ok(client.with_full_routes(crate::cluster::FullRoutes::chosen(
+                    connections,
+                    direct.is_some(),
+                )));
+            }
+            Err(error) if error.is_setup_retryable() && tokio::time::Instant::now() < until => {
+                if attempt == 0 {
+                    crate::ui::stream("Waiting for the Cluster to answer…");
+                }
+                // real-wait: no entry answered, and none signals when it will; each retry
+                // rereads the context, so Servers that joined meanwhile take a share.
+                tokio::time::sleep(unanswered_backoff(attempt)).await;
+                attempt += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// How long `server add` keeps dialing a Cluster none of whose entries answers.
+const UNANSWERED_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Doubling from one second to 16, each scaled by a factor between one half and three
+/// halves, so commands turned away together come back spread out.
+fn unanswered_backoff(attempt: u32) -> std::time::Duration {
+    use sha2::Digest as _;
+    let base = std::time::Duration::from_secs(1 << attempt.min(4));
+    let drawn = sha2::Sha256::new()
+        .chain_update(std::process::id().to_be_bytes())
+        .chain_update(attempt.to_be_bytes())
+        .finalize();
+    let spread = f64::from(drawn.first().copied().unwrap_or_default()) / 255.0;
+    base.mul_f64(0.5 + spread)
 }
 
 /// Re-establish a management connection after setup has already started.

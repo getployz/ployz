@@ -17,7 +17,7 @@ use crate::context::SshDestination;
 /// its own for it: the login a 1 GB Server can't take ninety of.
 pub(super) const SESSIONS: usize = 8;
 
-const SLOT_WAIT: Duration = Duration::from_secs(600);
+const SLOT_WAIT: Duration = Duration::from_secs(20);
 const SLOT_POLL: Duration = Duration::from_millis(250);
 
 /// The locks that keep this computer's sessions to one Server within its shared connection,
@@ -44,23 +44,23 @@ impl SessionLocks {
         Some(Self { directory, key })
     }
 
-    /// One of [`SESSIONS`] places, held until the returned file drops. `None` once every
-    /// place stayed taken for ten minutes: a session that runs anyway beats one that never
-    /// does.
-    pub(super) async fn session(&self, waiting: impl FnOnce()) -> io::Result<Option<File>> {
-        let mut waiting = Some(waiting);
+    /// One of [`SESSIONS`] places, held until the returned file drops. A dial that finds
+    /// none free for 20 seconds fails as one to retry, so a caller can try another Server.
+    pub(super) async fn session(&self) -> io::Result<File> {
         let until = Instant::now() + SLOT_WAIT;
         loop {
             for place in 0..SESSIONS {
                 if let Some(held) = self.try_lock(&format!("session{place}"))? {
-                    return Ok(Some(held));
+                    return Ok(held);
                 }
             }
             if Instant::now() >= until {
-                return Ok(None);
-            }
-            if let Some(waiting) = waiting.take() {
-                waiting();
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!(
+                        "all {SESSIONS} SSH sessions this computer keeps to the Server are in use"
+                    ),
+                ));
             }
             tokio::time::sleep(SLOT_POLL).await;
         }

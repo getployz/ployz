@@ -2619,26 +2619,13 @@ async fn dials_past_a_servers_session_limit_wait_instead_of_opening_their_own_lo
     let locks = move || ssh_sessions::SessionLocks::beside(&control, &destination).unwrap();
     let mut held = Vec::new();
     for _ in 0..ssh_sessions::SESSIONS {
-        held.push(
-            locks()
-                .session(|| panic!("a free place waits"))
-                .await
-                .unwrap(),
-        );
+        held.push(locks().session().await.unwrap());
     }
-    let waited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let noted = waited.clone();
-    let next = tokio::spawn(async move {
-        locks()
-            .session(move || noted.store(true, std::sync::atomic::Ordering::SeqCst))
-            .await
-            .unwrap()
-    });
+    let next = tokio::spawn(async move { locks().session().await });
     // real-wait: the place is a file lock another process could hold, which signals no
     // release to wait on.
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(!next.is_finished(), "a dial past the limit took a session");
-    assert!(waited.load(std::sync::atomic::Ordering::SeqCst));
     held.pop();
-    assert!(next.await.unwrap().is_some());
+    assert!(next.await.unwrap().is_ok());
 }
