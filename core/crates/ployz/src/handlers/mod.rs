@@ -677,22 +677,40 @@ async fn connect_context_chosen(
     matches: &ArgMatches,
     context: Option<&str>,
 ) -> Result<crate::connect::Client, Error> {
+    let config = config_path(matches)?;
     let direct = crate::cli::connection(matches);
-    let selected = crate::connect::resolve_connections(
-        &config_path(matches)?,
-        direct,
-        context,
-        &ployz_core::MachineLayout::production().socket(),
-    )?;
-    let connections = selected.connections.clone();
-    let connector = crate::cli::connector(matches);
-    Ok(crate::connect::connect_selected_with(selected, connector)
-        .await?
-        .with_full_routes(crate::cluster::FullRoutes::chosen(
-            connections,
-            direct.is_some(),
-        )))
+    crate::setup_retry::run_expecting(
+        &mut (),
+        &crate::ui::WaitNotices,
+        "Connecting to the Cluster",
+        Some(crate::setup_retry::Expected(
+            "Waiting for the Cluster to answer…",
+        )),
+        UNANSWERED_WAIT,
+        crate::connect::ConnectError::is_setup_retryable,
+        async |_| {
+            let selected = crate::connect::resolve_connections(
+                &config,
+                direct,
+                context,
+                &ployz_core::MachineLayout::production().socket(),
+            )?;
+            let connections = selected.connections.clone();
+            Ok(
+                crate::connect::connect_selected_with(selected, crate::cli::connector(matches))
+                    .await?
+                    .with_full_routes(crate::cluster::FullRoutes::chosen(
+                        connections,
+                        direct.is_some(),
+                    )),
+            )
+        },
+    )
+    .await
+    .map_err(Into::into)
 }
+
+const UNANSWERED_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Re-establish a management connection after setup has already started.
 async fn reconnect_client(

@@ -1761,12 +1761,18 @@ async fn a_child_stream_ends_with_the_last_line_of_a_failed_child() {
             "-c".into(),
             "echo note >&2; echo 'ployzd refused to start: refusing' >&2; exit 1".into(),
         ],
+        None,
     )
     .unwrap();
     let error = failed.read_to_end(&mut Vec::new()).await.unwrap_err();
     assert_eq!(error.to_string(), "ployzd refused to start: refusing");
 
-    let mut clean = spawn_session(Path::new("sh"), &["-c".into(), "echo note >&2".into()]).unwrap();
+    let mut clean = spawn_session(
+        Path::new("sh"),
+        &["-c".into(), "echo note >&2".into()],
+        None,
+    )
+    .unwrap();
     assert_eq!(clean.read_to_end(&mut Vec::new()).await.unwrap(), 0);
 }
 
@@ -2603,4 +2609,21 @@ fn an_enforcement_refusal_is_read_by_its_code_and_capability_whatever_else_it_ca
     for (name, error, expected) in cases {
         assert_eq!(refused_by_enforcement(&error, build), expected, "{name}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn dials_past_a_servers_session_limit_wait_instead_of_opening_their_own_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().join("ployz_ssh_%C.sock");
+    let destination = SshDestination::parse("root@203.0.113.7").unwrap();
+    let locks = move || ssh_sessions::SessionLocks::beside(&control, &destination).unwrap();
+    let mut held = Vec::new();
+    for _ in 0..ssh_sessions::SESSIONS {
+        held.push(locks().session().await.unwrap());
+    }
+    let next = tokio::spawn(async move { locks().session().await });
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!next.is_finished(), "a dial past the limit took a session");
+    held.pop();
+    assert!(next.await.unwrap().is_ok());
 }
