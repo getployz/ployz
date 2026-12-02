@@ -118,9 +118,6 @@ fn registration(assignment: &EnrollmentAssignment) -> RegisterRequest {
     request
 }
 
-/// The Register request for an assignment, once the Cluster's snapshot still agrees with the
-/// identity it saved. The saved assignment never holds a claim or a First Key hint, so the
-/// check compares without them.
 fn checked_registration(
     assignment: &EnrollmentAssignment,
     snapshot: &ployz_core::EnrollmentSnapshot,

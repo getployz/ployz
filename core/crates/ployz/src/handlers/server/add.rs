@@ -161,7 +161,6 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                 };
                 let mut approved = assignment.clone();
                 approved.request.join_approval = Some(approval);
-                approved.request.adding_cli_approves = false;
                 crate::enrollment::publish_enrollment(&mut entry, &approved).await?
             }
             result => result?,
