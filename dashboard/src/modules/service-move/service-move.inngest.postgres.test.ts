@@ -211,17 +211,21 @@ describe("move-service", () => {
   });
 
   it("lets the sweep end a running move only past the longest a retiring call can take", async () => {
-    answer = () => new Promise(() => undefined);
+    let settle: (moved: ServiceMoveReport) => void = () => undefined;
+    answer = () => new Promise((resolve) => { settle = resolve; });
     const admitted = await request();
     if (!admitted.ok) throw new Error("refused");
     const request_ = { attemptId: admitted.id, organizationId };
     await runEffect(bindServiceMoveRun(request_, "run-gone"));
-    void runEffect(executeServiceMoveOnce(request_, "run-gone"));
+    const late = runEffect(executeServiceMoveOnce(request_, "run-gone"));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await harness.pool.query("update service_move set started_at = now() - make_interval(secs => $1) where id = $2", [SERVICE_MOVE_RUNNING_LIMIT_MS / 1000 + 60, admitted.id]);
 
     expect(await runEffect(closeStaleServiceMoves())).toEqual({ failed: 0, unknown: 1 });
     expect(await latest()).toMatchObject({ state: "unknown", endCode: "lost" });
+
+    settle(report({ kind: "stopped" }));
+    expect(await late).toEqual({ attemptId: admitted.id, state: "unknown" });
   });
 
   it("admits only one of a move and a restart asked at the same instant", async () => {
