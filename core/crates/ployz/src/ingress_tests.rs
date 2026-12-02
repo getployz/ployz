@@ -512,7 +512,7 @@ async fn a_deploy_sets_the_doors_only_where_caddy_is_at_rest() {
         .await
         .unwrap();
 
-        let check = fill_slots(&mut client, &CancellationToken::new())
+        let check = fill_slots(&mut client, &[], &CancellationToken::new())
             .await
             .unwrap();
 
@@ -588,7 +588,7 @@ async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running()
         .unwrap();
         let before = fleet.ledger().unwrap().len();
 
-        let check = fill_slots(&mut client, &CancellationToken::new())
+        let check = fill_slots(&mut client, &[], &CancellationToken::new())
             .await
             .unwrap();
 
@@ -625,6 +625,45 @@ async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running()
             }
         }
     }
+}
+
+#[tokio::test]
+async fn a_server_asked_for_by_name_is_listed_even_when_its_stored_proxy_runs() {
+    use ployz_testkit::fake_fleet::{FakeFleet, RunState, Scenario};
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(
+        ingress_fleet(3, |_| RunState::Running),
+        Scenario::default(),
+        sockets.path(),
+        None,
+    )
+    .unwrap();
+    let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
+    let mut client = crate::connect::connect_selected_with(
+        crate::context::SelectedConnections {
+            source: crate::context::ConnectionSource::Direct,
+            connections: vec![crate::context::Connection::unix(socket).unwrap()],
+        },
+        std::sync::Arc::new(crate::connect::SystemConnector::default()),
+    )
+    .await
+    .unwrap();
+    let before = fleet.ledger().unwrap().len();
+    let asked = MachineId::parse(format!("{:032x}", 3)).unwrap();
+
+    fill_slots(&mut client, &[asked], &CancellationToken::new())
+        .await
+        .unwrap();
+
+    let listed = fleet
+        .ledger()
+        .unwrap()
+        .split_off(before)
+        .into_iter()
+        .filter(|entry| entry.command == "list_containers")
+        .map(|entry| entry.machine.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(listed, vec!["m2".to_owned()]);
 }
 
 async fn entry_of(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> crate::connect::Client {

@@ -64,10 +64,15 @@ impl Client {
     /// # Errors
     ///
     /// Returns when snapshot gathering fails.
-    pub async fn plan_ingress_repairs(&mut self) -> Result<Vec<super::SlotRepair>, DeployError> {
+    pub async fn plan_ingress_repairs(
+        &mut self,
+        asked: &[MachineId],
+    ) -> Result<Vec<super::SlotRepair>, DeployError> {
         let machines = self.machines().await?;
         let read_through = self.entry_machine();
-        let snapshot = self.stored_ingress_with_live_suspects(machines).await?;
+        let snapshot = self
+            .stored_ingress_with_live_suspects(machines, asked)
+            .await?;
         let repairs = planning::plan_ingress_repairs(&snapshot);
         if !repairs
             .iter()
@@ -90,6 +95,7 @@ impl Client {
     async fn stored_ingress_with_live_suspects(
         &self,
         machines: Vec<MachineObservation>,
+        asked: &[MachineId],
     ) -> Result<DeploySnapshot, DeployError> {
         let stored = tokio::time::timeout(crate::connect::target_read_timeout(), async {
             self.runtime_rows().await
@@ -117,6 +123,7 @@ impl Client {
         let suspects: BTreeSet<MachineId> = planning::plan_ingress_repairs(&snapshot)
             .into_iter()
             .map(|repair| repair.machine_id)
+            .chain(asked.iter().copied())
             .collect();
         if suspects.is_empty() {
             return Ok(snapshot);

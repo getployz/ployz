@@ -837,7 +837,7 @@ impl Run {
             Ok(mut client) => {
                 let message = ingress_failure_message(&client, machine_names);
                 let stop = CancellationToken::new();
-                self.renewing(crate::ingress::fill_slots(&mut client, &stop), || {
+                self.renewing(crate::ingress::fill_slots(&mut client, &[], &stop), || {
                     stop.cancel()
                 })
                 .await
