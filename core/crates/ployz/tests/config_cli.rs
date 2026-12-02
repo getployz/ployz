@@ -5894,6 +5894,7 @@ fn a_login_is_never_sealed_for_a_registry_only_cloud_names() {
         "first-token\n",
     );
     assert_eq!(code, Some(4), "{refused}");
+    assert!(refused.contains("choice_required"), "{refused}");
     let body = r#"{"registryCredential":{"username":"octo","secret":"second-token"}}"#;
     let (code, refused) = ployz_with_stdin(&cloud, &["set", "web", "--patch", "-"], body);
     assert_eq!(code, Some(4), "{refused}");
