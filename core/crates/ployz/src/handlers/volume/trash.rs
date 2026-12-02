@@ -69,7 +69,10 @@ struct Server {
     name: String,
 }
 
-pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn list(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let (server, trash) = runtime()?.block_on(async {
         let server = connect(root).await?;
         let trash = read(&server).await?;
@@ -98,11 +101,14 @@ pub(in crate::handlers) fn list(root: &ArgMatches) -> Result<(), Error> {
     }
     // Warned before the result, so `--json` lists them under `warnings`.
     let unread = unreadable(&server.name, &trash.unreadable);
-    crate::ui::list(&json!({ "server": server.name, "trash": trash }), &table)?;
-    unread
+    let done = out.list(&json!({ "server": server.name, "trash": trash }), &table)?;
+    unread.map(|()| done)
 }
 
-pub(in crate::handlers) fn restore(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn restore(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let id = *leaf_matches(root)
         .get_one::<TrashId>("id")
         .ok_or_else(|| Error::usage("ID is required"))?;
@@ -135,7 +141,7 @@ pub(in crate::handlers) fn restore(root: &ArgMatches) -> Result<(), Error> {
         TrashPlace::Root => volume_next(root, &restored.name),
         TrashPlace::Slot | TrashPlace::Copy => (None, Vec::new()),
     };
-    crate::ui::finish(
+    out.reply(
         &json!({ "server": server.name, "restored": restored, "next": next }),
         || {
             crate::ui::stream(match restored.place {
@@ -286,7 +292,10 @@ fn empty_retry(root: &ArgMatches, ids: &[TrashId]) -> Rerun {
     Rerun::then(root, &args).sudo_as_invoked()
 }
 
-pub(in crate::handlers) fn empty(root: &ArgMatches) -> Result<(), Error> {
+pub(in crate::handlers) fn empty(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let named = named(root);
     let runtime = runtime()?;
     let (server, ids, kept, restoring) = runtime.block_on(async {
@@ -308,8 +317,8 @@ pub(in crate::handlers) fn empty(root: &ArgMatches) -> Result<(), Error> {
         Ok::<_, Error>((server, ids, kept, restoring))
     })?;
     let unread = unreadable(&server.name, &kept);
-    let nothing = || {
-        crate::ui::finish(
+    let nothing = |out: crate::ui::Answer| {
+        out.reply(
             &json!({
                 "server": server.name,
                 "emptied": TrashEmptied {
@@ -333,8 +342,8 @@ pub(in crate::handlers) fn empty(root: &ArgMatches) -> Result<(), Error> {
         )
     };
     if ids.is_empty() {
-        nothing()?;
-        return unread;
+        let done = nothing(out)?;
+        return unread.map(|()| done);
     }
     if named.is_empty()
         && let Err(refused) = confirm_all(&server.name, empty_retry(root, &ids), ids.len())
@@ -342,7 +351,7 @@ pub(in crate::handlers) fn empty(root: &ArgMatches) -> Result<(), Error> {
         // With unreadable entries left, the result says nothing was deleted and the
         // refusal, with its retry naming the readable entries, ends it partial.
         if !kept.is_empty() {
-            nothing()?;
+            nothing(out)?;
         }
         return Err(refused);
     }
@@ -355,7 +364,7 @@ pub(in crate::handlers) fn empty(root: &ArgMatches) -> Result<(), Error> {
     })?;
     // The entries left out of the request stay too, beside any the Server found pinned.
     emptied.restoring.extend(restoring);
-    crate::ui::finish(
+    let done = out.reply(
         &json!({ "server": server.name, "emptied": emptied }),
         || {
             crate::ui::stream(if emptied.emptied.is_empty() {
@@ -383,7 +392,7 @@ pub(in crate::handlers) fn empty(root: &ArgMatches) -> Result<(), Error> {
     )?;
     unread?;
     if emptied.failed.is_empty() {
-        Ok(())
+        Ok(done)
     } else {
         Err(Error::partial())
     }

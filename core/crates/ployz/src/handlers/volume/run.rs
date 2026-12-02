@@ -526,28 +526,33 @@ fn located(
     })
 }
 
-pub(crate) fn mirror(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn mirror(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let to = server_name(matches, "to")?;
-    start_located(root, &volume, RunAsk::Mirror { to })
+    start_located(root, out, &volume, RunAsk::Mirror { to })
 }
 
-pub(crate) fn sync(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn sync(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     if !matches.get_flag("full") {
-        return hand_off(root, &volume);
+        return hand_off(root, out, &volume);
     }
-    start_located(root, &volume, RunAsk::Sync { full: Full })
+    start_located(root, out, &volume, RunAsk::Sync { full: Full })
 }
 
 /// Ask Cloud to start `ask` on `volume` of the Environment the command names.
-fn start_located(root: &ArgMatches, volume: &VolumeName, ask: RunAsk) -> Result<(), Error> {
+fn start_located(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+    volume: &VolumeName,
+    ask: RunAsk,
+) -> Result<crate::ui::Done, Error> {
     let store = store::store(root)?;
     cloud(store.backend())?;
     let found = located(&store, leaf_matches(root), volume)?;
-    request(root, &store, volume, found, ask)
+    request(root, out, &store, volume, found, ask)
 }
 
 /// What `POST volumes/{id}/sync` asks for.
@@ -580,7 +585,11 @@ pub(crate) async fn sync_mirror(
     .await
 }
 
-fn hand_off(root: &ArgMatches, volume: &VolumeName) -> Result<(), Error> {
+fn hand_off(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+    volume: &VolumeName,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store::store(root)?;
     let (runtime, credential) = cloud(store.backend())?;
@@ -594,30 +603,33 @@ fn hand_off(root: &ArgMatches, volume: &VolumeName) -> Result<(), Error> {
     let synced = runtime
         .block_on(sync_mirror(credential, &found.volume_id, &asked))
         .map_err(|error| store.fail(error))?;
-    crate::ui::finish(&Next::new(&synced, None), || {
+    out.reply(&Next::new(&synced, None), || {
         for line in &synced.lines {
             crate::ui::stream(format_args!("{line}"));
         }
     })
 }
 
-pub(crate) fn move_volume(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn move_volume(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let to = server_name(matches, "to")?;
-    start_located(root, &volume, RunAsk::Move { to })
+    start_located(root, out, &volume, RunAsk::Move { to })
 }
 
-pub(crate) fn release(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn release(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let store = store::store(root)?;
     cloud(store.backend())?;
     let found = located(&store, matches, &volume)?;
-    request(root, &store, &volume, found, RunAsk::Release)
+    request(root, out, &store, &volume, found, RunAsk::Release)
 }
 
-pub(crate) fn restore(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let from = server_name(matches, "from")?;
@@ -626,6 +638,7 @@ pub(crate) fn restore(root: &ArgMatches) -> Result<(), Error> {
         let found = located(&store, matches, &volume)?;
         return super::restore::standalone(
             root,
+            out,
             &store,
             &volume,
             &found.volume_id,
@@ -635,17 +648,18 @@ pub(crate) fn restore(root: &ArgMatches) -> Result<(), Error> {
     }
     cloud(store.backend())?;
     let found = located(&store, matches, &volume)?;
-    request(root, &store, &volume, found, RunAsk::Restore { from })
+    request(root, out, &store, &volume, found, RunAsk::Restore { from })
 }
 
 /// `volume set NAME --size N` on a deployed Volume: Cloud sets every copy's size, then records
 /// it. Without Cloud the refusal names the resize and the limit the Volume keeps.
 pub(crate) fn resize(
     root: &ArgMatches,
+    out: crate::ui::Answer,
     store: &store::Store<'_>,
     view: &VolumeView,
     maximum_bytes: ProvisionedVolumeMaximumBytes,
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     let volume = &view.volume.volume.name;
     if let (Backend::Local(..), Some(kept)) = (store.backend(), view.volume.recorded_storage) {
         return Err(Error::coded(
@@ -660,10 +674,20 @@ pub(crate) fn resize(
         volume_id: volume_id.clone(),
         environment: view.environment.clone(),
     };
-    request(root, store, volume, found, RunAsk::Resize { maximum_bytes })
+    request(
+        root,
+        out,
+        store,
+        volume,
+        found,
+        RunAsk::Resize { maximum_bytes },
+    )
 }
 
-pub(crate) fn remove_mirror(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn remove_mirror(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let mirror = super::super::required(matches, "mirror")?;
     let confirm = matches.get_one::<String>("confirm").cloned();
@@ -685,17 +709,18 @@ pub(crate) fn remove_mirror(root: &ArgMatches) -> Result<(), Error> {
     } else {
         RunAsk::DeleteMirror { slot, confirm }
     };
-    request(root, &store, &volume, found, ask)
+    request(root, out, &store, &volume, found, ask)
 }
 
 /// Start `ask` on the Volume `found`, saying what started it by `ask.started`.
 fn request(
     root: &ArgMatches,
+    out: crate::ui::Answer,
     store: &store::Store<'_>,
     volume: &VolumeName,
     found: Located,
     ask: RunAsk,
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let (runtime, credential) = cloud(store.backend())?;
     let started = ask.started(volume);
@@ -723,7 +748,7 @@ fn request(
     if !matches.get_flag("wait") {
         let started_run = Started { run: &run };
         let followed = Next::new(&started_run, Some(follow));
-        return crate::ui::finish(&followed, || {
+        return out.reply(&followed, || {
             crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
             followed.say();
         });
@@ -735,7 +760,7 @@ fn request(
     let run = runtime
         .block_on(settle(credential, run, Pacing::default()))
         .map_err(|error| store.fail(error))?;
-    ended(&run, &started, follow)
+    ended(out, &run, &started, follow)
 }
 
 /// A run as `ployz volume` prints it.
@@ -744,9 +769,14 @@ pub(super) struct Started<'a> {
     pub(super) run: &'a VolumeRun,
 }
 
-pub(super) fn ended(run: &VolumeRun, started: &str, follow: String) -> Result<(), Error> {
+pub(super) fn ended(
+    out: crate::ui::Answer,
+    run: &VolumeRun,
+    started: &str,
+    follow: String,
+) -> Result<crate::ui::Done, Error> {
     if run.state == MaybeKnown::Known(VolumeRunState::Done) {
-        return crate::ui::finish(&Started { run }, || {
+        return out.reply(&Started { run }, || {
             crate::ui::stream(format_args!("The {started} is done: run {}.", run.id));
             if let Some(message) = &run.message {
                 crate::ui::stream(format_args!("{message}."));
@@ -808,7 +838,7 @@ fn refused(
     failure
 }
 
-pub(crate) fn runs(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn runs(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let wanted = matches
@@ -829,7 +859,7 @@ pub(crate) fn runs(root: &ArgMatches) -> Result<(), Error> {
                 )),
             );
         }
-        return crate::ui::fields(&OneRun { run: run.clone() }, &record(&run));
+        return out.fields(&OneRun { run: run.clone() }, &record(&run));
     }
     let runs = runtime
         .block_on(list(credential, &found.volume_id, &found.environment.id))
@@ -848,7 +878,7 @@ pub(crate) fn runs(root: &ArgMatches) -> Result<(), Error> {
             Cell::from(run.message.clone().unwrap_or_default()),
         ]);
     }
-    crate::ui::list(&Runs { runs }, &table)
+    out.list(&Runs { runs }, &table)
 }
 
 fn record(run: &VolumeRun) -> Fields {

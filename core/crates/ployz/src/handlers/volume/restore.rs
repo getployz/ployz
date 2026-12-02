@@ -334,12 +334,13 @@ async fn seen_on(
 /// `ployz volume restore VOLUME --from SERVER` on a Cluster with no Cloud.
 pub(super) fn standalone(
     root: &ArgMatches,
+    out: crate::ui::Answer,
     store: &store::Store<'_>,
     volume: &VolumeName,
     volume_id: &VolumeId,
     environment: &EnvironmentSummary,
     from: &MachineName,
-) -> Result<(), Error> {
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let context = matches
         .try_get_one::<String>("context")
@@ -377,7 +378,7 @@ pub(super) fn standalone(
         already_writer: matches!(planned, Planned::AlreadyWriter),
     };
     let followed = Next::new(&restored, Some(deploy));
-    crate::ui::finish(&followed, || {
+    out.reply(&followed, || {
         match (&planned, &lost_after) {
             (Planned::AlreadyWriter, _) => crate::ui::stream(format_args!(
                 "{volume}'s writer is already on {from}; nothing to restore."
