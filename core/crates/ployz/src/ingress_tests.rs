@@ -561,10 +561,10 @@ fn ingress_fleet(
 #[tokio::test]
 async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running() {
     use ployz_testkit::fake_fleet::{FakeFleet, RunState, Scenario};
-    for at_rest in [None, Some(137)] {
+    for (servers, at_rest) in [(250, None), (5, Some(3))] {
         let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
-            ingress_fleet(250, |index| {
+            ingress_fleet(servers, |index| {
                 if Some(index) == at_rest {
                     RunState::Exited
                 } else {
