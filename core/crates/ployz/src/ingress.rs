@@ -849,25 +849,28 @@ async fn repair_doors(
     client: &mut Client,
     system: Vec<ContainerObservation>,
 ) -> Result<(ServiceId, ClusterDoors), Failure> {
-    let services = derive_services(system);
-    let runs_a_proxy = services
+    let proxies: std::collections::BTreeSet<_> = system
         .iter()
-        .any(|service| service.identity == QualifiedService::system_ingress());
-    let declared = if runs_a_proxy {
+        .filter(|container| container.identity() == QualifiedService::system_ingress())
+        .map(ContainerObservation::service_id)
+        .collect();
+    let one_proxy = proxies.len() == 1;
+    let services = derive_services(system);
+    let declared = if one_proxy {
         client
             .machine_list(ListedProjection::Doors)
             .await?
             .enrollment
             .and_then(|snapshot| snapshot.doors)
-            .filter(IngressDoors::is_known)
+            .filter(|doors| doors.is_known() && !doors.has(IngressDoor::Tunnel))
     } else {
         None
     };
     if let Some(declared) = declared {
-        let cluster = cluster_doors(Some(declared), &services);
-        if !cluster.doors.has(IngressDoor::Tunnel) || cluster.sealed_token.is_some() {
-            return Ok((proxy_service(&services), cluster));
-        }
+        return Ok((
+            proxy_service(&services),
+            cluster_doors(Some(declared), &services),
+        ));
     }
     let doors = observe_doors(client).await?;
     Ok((doors.proxy, doors.cluster))
@@ -1059,7 +1062,11 @@ async fn plan_slots(client: &mut Client, asked: &[MachineId]) -> Result<Planned,
     Ok(Planned {
         check,
         missing,
-        system: planned.system,
+        system: planned
+            .system
+            .into_iter()
+            .filter(|container| doors.iter().any(|door| door.id == container.machine_id))
+            .collect(),
     })
 }
 
