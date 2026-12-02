@@ -817,7 +817,11 @@ mod tests {
         let snapshot = DeploySnapshot {
             machines: vec![
                 MachineObservation::new(a.clone(), MembershipObservation::Up),
-                MachineObservation::new(b.clone(), MembershipObservation::Down),
+                {
+                    let mut down = MachineObservation::new(b.clone(), MembershipObservation::Down);
+                    down.membership_evidence = Some(MembershipEvidence::Down);
+                    down
+                },
             ],
             container_omissions: vec![b.id],
             known_namespace_holders: Some(BTreeSet::new()),
