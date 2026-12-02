@@ -35,7 +35,7 @@ These scripts are dev tooling that an operator runs on their own checkout. They 
 
 Each `.md` holds one block per command with its exit code, stdout and stderr. Each `.ansi` holds the same commands run under a terminal. Exit 124 means the capture's own timeout killed the command.
 
-Totals: 693 command blocks (store 244, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x403, 1 x171, 2 x93, 3 x10, 124 x7, 127 x1, 7 x1, none x7 (piped, typed TTY or killed runs).
+Totals: 679 command blocks (store 230, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x386, 1 x163, 2 x94, 3 x13, 4 x7, 124 x9, 127 x1, 7 x1, none x5 (piped, typed TTY or killed runs).
 
 ## The contract as the code states it
 
@@ -59,7 +59,7 @@ prompts           only on a TTY (stdin+out)    never
 - Fan-outs print `{…, failures, omitted}`, warn `! <Server> did not answer; its rows are missing.` for each gap, and exit 3 if either list is non-empty.
 - After a result is printed, any later error goes to stderr and the exit becomes 3, unless the printed result is itself the failure: a failed deploy exits 1.
 - Human errors print `error: <message>`, then `  cause: <deepest cause>`, then hint lines: `next:`, `inspect:`, `retry:`, `undo:` and `valid:`.
-- Exit codes: 0 success; 1 any command failure; 2 when the error code is `invalid_argument`, `confirmation_required` or `ambiguous` (`exit_code`); 3 partial (`PARTIAL_EXIT`, "some Servers failed or did not answer"); 130 interrupted. `ployz exec` passes through the remote exit code.
+- Exit codes: 0 success; 1 any other command failure; 2 when the error code is `invalid_argument` or `ambiguous` (`exit_code`); 4 when the command waits on an answer (`confirmation_required`, `approval_required`, `choice_required`, `secret_required`); 5 when access refused it; 3 partial (`PARTIAL_EXIT`, "some Servers failed or did not answer"); 130 interrupted. `ployz exec` passes through the remote exit code.
 
 ## 1. Lists and tables
 

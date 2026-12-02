@@ -29,7 +29,7 @@ stdout:
     {
       "copied_from": null,
       "default": true,
-      "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+      "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
       "merged": false,
       "name": "production",
       "protected": true,
@@ -38,7 +38,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "91013f77-8aea-406a-bd4d-a82d55630975",
+    "id": "6f246556-5fa7-4b97-bfaa-7cb3321e0fe8",
     "name": "shop"
   }
 }
@@ -67,7 +67,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "72f8c310-690c-4f59-9442-d1b9239a3996",
+    "id": "276ea605-78ff-4921-be53-51715e17c173",
     "name": "qa",
     "project": "shop",
     "revision": 1
@@ -140,7 +140,7 @@ stdout:
     {
       "copied_from": null,
       "default": true,
-      "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+      "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
       "merged": false,
       "name": "production",
       "protected": true,
@@ -150,7 +150,7 @@ stdout:
     {
       "copied_from": null,
       "default": false,
-      "id": "72f8c310-690c-4f59-9442-d1b9239a3996",
+      "id": "276ea605-78ff-4921-be53-51715e17c173",
       "merged": false,
       "name": "qa",
       "protected": false,
@@ -160,7 +160,7 @@ stdout:
     {
       "copied_from": null,
       "default": false,
-      "id": "fdcb99ed-7411-477a-b0d6-4db4417ffb55",
+      "id": "0fe6a7de-2f4c-474c-a1ac-13a2334b7f60",
       "merged": false,
       "name": "staging",
       "protected": false,
@@ -169,7 +169,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "91013f77-8aea-406a-bd4d-a82d55630975",
+    "id": "6f246556-5fa7-4b97-bfaa-7cb3321e0fe8",
     "name": "shop"
   }
 }
@@ -219,7 +219,7 @@ stdout:
 {
   "copied_from": "production",
   "environment": {
-    "id": "b3bced4f-56cb-4f35-9f7c-f69cb0b62c12",
+    "id": "1d88c9ec-fcc6-4ed7-86af-11207d4b2879",
     "name": "fix-db",
     "project": "shop",
     "revision": 2
@@ -302,7 +302,7 @@ stdout:
     {
       "copied_from": "production",
       "default": false,
-      "id": "b3bced4f-56cb-4f35-9f7c-f69cb0b62c12",
+      "id": "1d88c9ec-fcc6-4ed7-86af-11207d4b2879",
       "merged": false,
       "name": "fix-db",
       "protected": false,
@@ -312,7 +312,7 @@ stdout:
     {
       "copied_from": "production",
       "default": false,
-      "id": "ebe979f0-1c56-4b14-9bd9-aa14af83eb37",
+      "id": "8b6ae8bb-6b92-4552-95a1-25181e494ed0",
       "merged": false,
       "name": "fix-web",
       "protected": false,
@@ -322,7 +322,7 @@ stdout:
     {
       "copied_from": null,
       "default": true,
-      "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+      "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
       "merged": false,
       "name": "production",
       "protected": true,
@@ -332,7 +332,7 @@ stdout:
     {
       "copied_from": null,
       "default": false,
-      "id": "72f8c310-690c-4f59-9442-d1b9239a3996",
+      "id": "276ea605-78ff-4921-be53-51715e17c173",
       "merged": false,
       "name": "qa",
       "protected": false,
@@ -342,7 +342,7 @@ stdout:
     {
       "copied_from": null,
       "default": false,
-      "id": "fdcb99ed-7411-477a-b0d6-4db4417ffb55",
+      "id": "0fe6a7de-2f4c-474c-a1ac-13a2334b7f60",
       "merged": false,
       "name": "staging",
       "protected": false,
@@ -351,7 +351,7 @@ stdout:
     }
   ],
   "project": {
-    "id": "91013f77-8aea-406a-bd4d-a82d55630975",
+    "id": "6f246556-5fa7-4b97-bfaa-7cb3321e0fe8",
     "name": "shop"
   }
 }
@@ -380,13 +380,13 @@ stdout:
 ```
 {
   "from": {
-    "id": "ebe979f0-1c56-4b14-9bd9-aa14af83eb37",
+    "id": "8b6ae8bb-6b92-4552-95a1-25181e494ed0",
     "name": "fix-web",
     "project": "shop",
     "revision": 2
   },
   "into": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
     "name": "production",
     "project": "shop",
     "revision": 29
@@ -450,13 +450,13 @@ stdout:
 ```
 {
   "from": {
-    "id": "ebe979f0-1c56-4b14-9bd9-aa14af83eb37",
+    "id": "8b6ae8bb-6b92-4552-95a1-25181e494ed0",
     "name": "fix-web",
     "project": "shop",
     "revision": 3
   },
   "into": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
     "name": "production",
     "project": "shop",
     "revision": 29
@@ -479,7 +479,7 @@ stdout:
       "name": "source",
       "node": "web",
       "requires": null,
-      "row": "bee4323e-f6f8-4b69-929b-980110d64610:source",
+      "row": "ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:source",
       "secret": false,
       "text": "web source nginx:1.27 → nginx:1.28",
       "ticked": true
@@ -493,7 +493,7 @@ stdout:
       "name": "env.DEBUG",
       "node": "web",
       "requires": null,
-      "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG",
+      "row": "ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:variables.DEBUG",
       "secret": false,
       "text": "web DEBUG 1",
       "ticked": true
@@ -507,7 +507,7 @@ stdout:
       "name": "env.NEW",
       "node": "web",
       "requires": null,
-      "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.NEW",
+      "row": "ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:variables.NEW",
       "secret": false,
       "text": "web NEW 1",
       "ticked": true
@@ -520,12 +520,12 @@ stdout:
 
 ```console
 $ ployz --json env sync --from fix-web
-# exit 2
+# exit 4
 ```
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"retry":"ployz --json env sync --from fix-web --project shop --yes","rows":[{"change":"edited","fingerprint":"221158ea61201f50","from":{"credentials":false,"image":"nginx:1.28","type":"image"},"into":{"credentials":false,"image":"nginx:1.27","type":"image"},"kind":"service","name":"source","node":"web","requires":null,"row":"bee4323e-f6f8-4b69-929b-980110d64610:source","secret":false,"text":"web source nginx:1.27 → nginx:1.28","ticked":true},{"change":"new","fingerprint":"8c55f6ed954a2950","from":"1","into":null,"kind":"service","name":"env.DEBUG","node":"web","requires":null,"row":"bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG","secret":false,"text":"web DEBUG 1","ticked":true},{"change":"new","fingerprint":"8c55f6ed954a2950","from":"1","into":null,"kind":"service","name":"env.NEW","node":"web","requires":null,"row":"bee4323e-f6f8-4b69-929b-980110d64610:variables.NEW","secret":false,"text":"web NEW 1","ticked":true}]},"message":"Sync 3 changes from fix-web into production? needs a yes. Nothing changed."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"retry":"ployz --json env sync --from fix-web --project shop --yes","rows":[{"change":"edited","fingerprint":"221158ea61201f50","from":{"credentials":false,"image":"nginx:1.28","type":"image"},"into":{"credentials":false,"image":"nginx:1.27","type":"image"},"kind":"service","name":"source","node":"web","requires":null,"row":"ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:source","secret":false,"text":"web source nginx:1.27 → nginx:1.28","ticked":true},{"change":"new","fingerprint":"8c55f6ed954a2950","from":"1","into":null,"kind":"service","name":"env.DEBUG","node":"web","requires":null,"row":"ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:variables.DEBUG","secret":false,"text":"web DEBUG 1","ticked":true},{"change":"new","fingerprint":"8c55f6ed954a2950","from":"1","into":null,"kind":"service","name":"env.NEW","node":"web","requires":null,"row":"ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:variables.NEW","secret":false,"text":"web NEW 1","ticked":true}]},"message":"Sync 3 changes from fix-web into production? needs your yes, and nothing prompts under --json. Nothing changed."}}
 ```
 
 ### env sync --only unknown
@@ -571,13 +571,13 @@ stdout:
 {
   "clashed": [],
   "from": {
-    "id": "ebe979f0-1c56-4b14-9bd9-aa14af83eb37",
+    "id": "8b6ae8bb-6b92-4552-95a1-25181e494ed0",
     "name": "fix-web",
     "project": "shop",
     "revision": 3
   },
   "into": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
     "name": "production",
     "project": "shop",
     "revision": 31
@@ -592,7 +592,7 @@ stdout:
       "name": "env.DEBUG",
       "node": "web",
       "requires": null,
-      "row": "bee4323e-f6f8-4b69-929b-980110d64610:variables.DEBUG",
+      "row": "ce7c3bb7-d29e-4f05-8795-1f08fe4f8049:variables.DEBUG",
       "secret": false,
       "text": "web DEBUG 1",
       "ticked": true
@@ -682,7 +682,7 @@ stdout:
 {
   "plans": [],
   "project": {
-    "id": "91013f77-8aea-406a-bd4d-a82d55630975",
+    "id": "6f246556-5fa7-4b97-bfaa-7cb3321e0fe8",
     "name": "shop"
   }
 }
@@ -726,50 +726,10 @@ $ ployz --json env shutdown qa
 
 stdout:
 ```
-{
-  "admitted_at": 1795938045,
-  "admitted_by": null,
-  "builds": [],
-  "ci": null,
-  "ended_at": 1795938045,
-  "environment": {
-    "id": "72f8c310-690c-4f59-9442-d1b9239a3996",
-    "name": "qa",
-    "project": "shop",
-    "revision": 1
-  },
-  "environment_id": "72f8c310-690c-4f59-9442-d1b9239a3996",
-  "held": false,
-  "id": "3a6afd1b-b039-47a9-bf8c-069ad5bb9b33",
-  "in_flight": false,
-  "message": null,
-  "namespace": "shop-qa",
-  "next": "ployz deploy --env qa --project shop",
-  "nodes": [],
-  "number": 2,
-  "outcome": {
-    "type": "never_ran"
-  },
-  "preview": null,
-  "prune": true,
-  "push": null,
-  "remove": true,
-  "rolls_back": [],
-  "runner": null,
-  "runtime_names": {},
-  "saved": 0,
-  "services": [],
-  "ships": [],
-  "started_at": null,
-  "status": "applied",
-  "steps": [],
-  "upload": null
-}
-```
-
-stderr:
-```
-Deploying #2 of shop/qa
+{"at":"2026-12-02T04:37:38Z","event":"deployment","id":"8af2a000-09cc-4824-840e-5b1cc87b37f3","number":2,"state":"started"}
+{"at":"2026-12-02T04:37:38Z","deployment":"8af2a000-09cc-4824-840e-5b1cc87b37f3","environment":"shop/qa","event":"plan","nodes":[]}
+{"at":"2026-12-02T04:37:38Z","event":"note","message":"Deploying #2 of shop/qa"}
+{"admitted_at":1796186258,"admitted_by":null,"builds":[],"ci":null,"ended_at":1796186258,"environment":{"id":"276ea605-78ff-4921-be53-51715e17c173","name":"qa","project":"shop","revision":1},"environment_id":"276ea605-78ff-4921-be53-51715e17c173","held":false,"id":"8af2a000-09cc-4824-840e-5b1cc87b37f3","in_flight":false,"message":null,"namespace":"shop-qa","next":"ployz deploy --env qa --project shop","nodes":[],"number":2,"outcome":{"type":"never_ran"},"preview":null,"prune":true,"push":null,"remove":true,"rolls_back":[],"runner":null,"runtime_names":{},"saved":0,"services":[],"ships":[],"started_at":null,"status":"applied","steps":[],"trace_id":"8af2a00009cc4824840e5b1cc87b37f3","upload":null}
 ```
 
 ### env protect
@@ -788,133 +748,52 @@ staging is Protected
 
 ```console
 $ ployz env rm staging --confirm shop/staging
-# exit 1
+# exit 2
 ```
 
 stderr:
 ```
-error: staging is Protected: unprotect it first
-next: ployz env protect staging --off --project shop
+error: unexpected argument '--confirm' found
+
+  tip: 'env rm' takes no --confirm
 ```
 
 ### env protect --json --off
 
 ```console
 $ ployz --json env protect staging --off
-# exit 0
+# exit 4
 ```
 
 stdout:
 ```
-{
-  "environment": "fdcb99ed-7411-477a-b0d6-4db4417ffb55",
-  "environments": [
-    {
-      "copied_from": "production",
-      "default": false,
-      "id": "b3bced4f-56cb-4f35-9f7c-f69cb0b62c12",
-      "merged": false,
-      "name": "fix-db",
-      "protected": false,
-      "protections": 0,
-      "removal": null
-    },
-    {
-      "copied_from": "production",
-      "default": false,
-      "id": "ebe979f0-1c56-4b14-9bd9-aa14af83eb37",
-      "merged": false,
-      "name": "fix-web",
-      "protected": false,
-      "protections": 0,
-      "removal": null
-    },
-    {
-      "copied_from": null,
-      "default": true,
-      "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
-      "merged": false,
-      "name": "production",
-      "protected": true,
-      "protections": 1,
-      "removal": null
-    },
-    {
-      "copied_from": null,
-      "default": false,
-      "id": "72f8c310-690c-4f59-9442-d1b9239a3996",
-      "merged": false,
-      "name": "qa",
-      "protected": false,
-      "protections": 0,
-      "removal": {
-        "admitted_at": 1795938045,
-        "admitted_by": null,
-        "ci": null,
-        "ended_at": 1795938045,
-        "environment_id": "72f8c310-690c-4f59-9442-d1b9239a3996",
-        "held": false,
-        "id": "3a6afd1b-b039-47a9-bf8c-069ad5bb9b33",
-        "in_flight": false,
-        "kind": "deployment",
-        "message": null,
-        "number": 2,
-        "outcome": {
-          "type": "never_ran"
-        },
-        "prune": true,
-        "push": null,
-        "remove": true,
-        "runner": null,
-        "saved": 0,
-        "services": [],
-        "ships": [],
-        "started_at": null,
-        "status": "applied",
-        "upload": null
-      }
-    },
-    {
-      "copied_from": null,
-      "default": false,
-      "id": "fdcb99ed-7411-477a-b0d6-4db4417ffb55",
-      "merged": false,
-      "name": "staging",
-      "protected": false,
-      "protections": 1,
-      "removal": null
-    }
-  ],
-  "project": {
-    "id": "91013f77-8aea-406a-bd4d-a82d55630975",
-    "name": "shop"
-  }
-}
+{"error":{"cause":[],"code":"confirmation_required","details":{"asked":"Unprotect staging?","does":["Anyone who can stage can then remove staging or change its repository or deploy branch."],"retry":"ployz --json env protect staging --off --project shop --yes"},"message":"Unprotect staging needs your yes, and nothing prompts under --json. Nothing changed."}}
 ```
 
 ### env rm without --confirm
 
 ```console
 $ ployz env rm qa
-# exit 2
+# exit 4
 ```
 
 stderr:
 ```
-error: Removing Environment qa deletes its configuration, history and every Service and Volume in it; this can't be undone. No changes made.
-retry: ployz env rm qa --project shop --confirm shop/qa
+Removing Environment shop/qa deletes, for good:
+error: Removing Environment qa deletes its configuration, history and every Service and Volume in it, for good. It needs your yes, and there's no terminal to ask in. Nothing was removed.
+retry: ployz env rm qa --project shop --yes
 ```
 
 ### env rm --json without --confirm
 
 ```console
 $ ployz --json env rm qa
-# exit 2
+# exit 4
 ```
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"environment":{"id":"72f8c310-690c-4f59-9442-d1b9239a3996","name":"qa","project":"shop","revision":1},"retry":"ployz --json env rm qa --project shop --confirm shop/qa","services":[],"volumes":[]},"message":"Removing Environment qa deletes its configuration, history and every Service and Volume in it; this can't be undone. No changes made."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"environment":{"id":"276ea605-78ff-4921-be53-51715e17c173","name":"qa","project":"shop","revision":1},"retry":"ployz --json env rm qa --project shop --yes","services":[],"volumes":[]},"message":"Removing Environment qa deletes its configuration, history and every Service and Volume in it, for good. It needs your yes, and nothing prompts under --json. Nothing was removed."}}
 ```
 
 ### env rm: --confirm mismatch
@@ -926,68 +805,62 @@ $ ployz env rm qa --confirm qa
 
 stderr:
 ```
-error: --confirm qa does not match Environment shop/qa. No changes made.
-retry: ployz env rm qa --confirm shop/qa --project shop
+error: unexpected argument '--confirm' found
+
+  tip: 'env rm' takes no --confirm
 ```
 
 ### env rm --confirm
 
 ```console
 $ ployz env rm qa --confirm shop/qa
-# exit 0
+# exit 2
 ```
 
-stdout:
+stderr:
 ```
-Removed Environment shop/qa.
+error: unexpected argument '--confirm' found
+
+  tip: 'env rm' takes no --confirm
 ```
 
 ### env rm --json --confirm
 
 ```console
 $ ployz --json env rm fix-db --confirm shop/fix-db
-# exit 0
+# exit 2
 ```
 
 stdout:
 ```
-{
-  "deployments": [],
-  "environment": {
-    "id": "b3bced4f-56cb-4f35-9f7c-f69cb0b62c12",
-    "name": "fix-db",
-    "project": "shop",
-    "revision": 2
-  },
-  "removal": "removed",
-  "residuals": []
-}
+{"error":{"cause":[],"code":"invalid_argument","details":null,"message":"unexpected argument '--confirm' found\n\n  tip: 'env rm' takes no --confirm"}}
 ```
 
 ### env rm: Default Environment
 
 ```console
 $ ployz env rm production --confirm shop/production
-# exit 1
+# exit 2
 ```
 
 stderr:
 ```
-error: production is the Default Environment: it goes only with Project shop
-next: ployz env default ENV --project shop
+error: unexpected argument '--confirm' found
+
+  tip: 'env rm' takes no --confirm
 ```
 
 ### env rm: unknown Environment
 
 ```console
 $ ployz env rm nope --confirm shop/nope
-# exit 1
+# exit 2
 ```
 
 stderr:
 ```
-error: No Environment named nope in Project shop
-next: ployz env ls --project shop
-valid: fix-web, production, staging
+error: unexpected argument '--confirm' found
+
+  tip: 'env rm' takes no --confirm
 ```
 
