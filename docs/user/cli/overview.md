@@ -607,7 +607,8 @@ reaches your servers the way `ployz ps` does, so it takes the same `--context` a
 `--ssh-timeout` options.
 
 Human output names things: Servers by name and Deployments as `#3`. It shows a short Container
-ID only where two rows would otherwise read the same. `--json` keeps every ID.
+ID only where two rows would otherwise read the same. `--json` keeps every ID. The list of what a
+Server's daemon can do, `runtime.capabilities`, is in `ployz server show --json` only.
 
 After 20 failed sign-ins in a minute, or 100 in an hour, from one address, Ployz Cloud refuses
 the commands it serves from that address for a while, even one with a working token. The command
