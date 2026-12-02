@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { RuntimeView } from "@ployz/sdk";
+import type { RuntimeView, TrustedPasskey } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
@@ -47,7 +47,7 @@ import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
-import { NOT_YOUR_PASSKEY, PasskeyTrust, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b301";
 const PROJECT = "00000000-0000-4000-8000-00000000b303";
@@ -227,13 +227,49 @@ it.live("an approval without the decider's passkey answering this proposal as it
     expect(yield* refused(signed)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
     yield* swap(steps);
     // A passkey no Server trusts, while the Servers answer.
-    const untrusted = { trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: null }]) };
+    const untrusted = { entry: () => Effect.succeed(null), trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: null }]) };
     expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, untrusted))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY });
     expect(yield* acts).toEqual([]);
     expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: { status: "presented" } });
     // The same answer from the owner's own passkey, trusted by a Server, approves it and starts the first step.
     expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
+it.live("the entry trusting the passkey approves without asking every Server, and the rest are asked only when it doesn't", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, ended, cluster, provided, owner } = yield* shop();
+    const passkey = yield* provided(passkeyOf(owner.userId));
+    // 250 Servers, of which only the last trusts the passkey.
+    type Answer = { id: string; server: string; keys: null; passkeys: { code: string; trusted: TrustedPasskey }[] | null };
+    const servers = Array.from({ length: 250 }, (_, index): Answer => ({
+      id: index.toString(16).padStart(32, "0"), server: `machine-${index}`, keys: null,
+      passkeys: index === 249 ? [{ code: passkey.code, trusted: asTestDouble<TrustedPasskey>()({}) }] : [],
+    }));
+    let fannedOut = 0;
+    const trust = (entry: string[] | null, answering = servers) => ({
+      entry: () => Effect.succeed(entry === null ? null : { passkeys: entry, devices: [] as string[] }),
+      trusted: () => Effect.sync(() => { fannedOut += 1; return answering; }),
+    });
+    const decide = (trusts: ReturnType<typeof trust>) => Effect.gen(function* () {
+      const id = yield* staged;
+      yield* call("proposal_present", { proposal: id });
+      const signed = yield* provided(signedApproval(owner, id));
+      const decided = yield* cluster(decideProposal(owner, id, signed)).pipe(Effect.provideService(PasskeyTrust, trusts));
+      // Its stop ends, so the next proposal's isn't held up behind it.
+      for (const act of yield* acts) yield* ended(act.id, "done");
+      return decided;
+    });
+    expect(yield* decide(trust([passkey.code]))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(fannedOut).toBe(0);
+    expect(yield* decide(trust(["aaaaaaaaaa"]))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(fannedOut).toBe(1);
+    expect(yield* decide(trust(null))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(fannedOut).toBe(2);
+    // An entry that doesn't answer, or doesn't list it, never stands in for the Servers' answer.
+    expect(yield* decide(trust(null, servers.slice(0, 249)))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY });
+    expect(yield* decide(trust([], servers.map((server) => ({ ...server, passkeys: null }))))).toEqual({ ok: false, message: UNREACHED_PASSKEY });
+    expect(fannedOut).toBe(4);
   }));
 
 it.live("a step with more than one run reads as its newest", () =>

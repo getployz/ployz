@@ -260,7 +260,8 @@ export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor:
   } satisfies InstallKey;
 });
 
-const entryTrust = Effect.fn("Passkeys.entryTrust")(function* (organizationId: string) {
+/** What the Server Cloud enters by trusts: its passkeys' codes and its Devices. Null when Cloud couldn't read it. */
+export const entryTrust = Effect.fn("Passkeys.entryTrust")(function* (organizationId: string) {
   const loaded = yield* loadOrganizationConnections(organizationId);
   if (loaded.kind !== "ready" || loaded.connections.length === 0) return null;
   const ployz = yield* Ployz;
