@@ -141,6 +141,11 @@ pub struct MachineTelemetry {
     docker_root_total_bytes: u64,
     /// Docker-root filesystem free bytes.
     docker_root_free_bytes: u64,
+    /// Free bytes a build keeps on the Docker root before it frees cache. Absent from a
+    /// Machine that takes no Builds, keeps no such floor, or predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub build_cache_floor_bytes: Option<u64>,
 }
 
 /// Under this much free space on a Docker root a pull fails or soon will.
@@ -228,6 +233,7 @@ impl MachineTelemetry {
             memory_available_bytes: memory.available(),
             docker_root_total_bytes: docker_root.total(),
             docker_root_free_bytes: docker_root.available(),
+            build_cache_floor_bytes: None,
         }
     }
 
@@ -262,6 +268,8 @@ impl<'de> Deserialize<'de> for MachineTelemetry {
             memory_available_bytes: u64,
             docker_root_total_bytes: u64,
             docker_root_free_bytes: u64,
+            #[serde(default)]
+            build_cache_floor_bytes: Option<u64>,
         }
 
         let wire = Wire::deserialize(deserializer)?;
@@ -270,14 +278,17 @@ impl<'de> Deserialize<'de> for MachineTelemetry {
         let docker_root =
             ByteCapacity::parse(wire.docker_root_total_bytes, wire.docker_root_free_bytes)
                 .map_err(|_| de::Error::custom("Docker-root byte counts are inconsistent"))?;
-        Ok(Self::new(
-            wire.observed_at_unix_seconds,
-            wire.managed_containers,
-            wire.cpu_count,
-            wire.load_average_milli,
-            memory,
-            docker_root,
-        ))
+        Ok(Self {
+            build_cache_floor_bytes: wire.build_cache_floor_bytes,
+            ..Self::new(
+                wire.observed_at_unix_seconds,
+                wire.managed_containers,
+                wire.cpu_count,
+                wire.load_average_milli,
+                memory,
+                docker_root,
+            )
+        })
     }
 }
 

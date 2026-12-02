@@ -123,6 +123,10 @@ impl Drop for Slot {
 }
 
 impl Runner {
+    pub(crate) fn cache_floor_bytes(&self, docker_root_total_bytes: u64) -> Option<u64> {
+        self.policy.cache_floor_bytes(docker_root_total_bytes)
+    }
+
     pub(crate) fn new(
         policy: HostPolicy,
         shutdown: CancellationToken,

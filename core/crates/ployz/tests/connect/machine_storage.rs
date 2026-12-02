@@ -47,6 +47,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     listed.machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
         free_bytes: 30_000_000,
         observed_at_unix_seconds: 1_700_000_000,
+        build_cache_floor_bytes: None,
     });
     let inspect_calls = std::sync::Arc::clone(&service.inspect_calls);
     let (address, server) = serve_discovery(service).await;

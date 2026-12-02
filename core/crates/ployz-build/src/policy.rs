@@ -159,7 +159,7 @@ impl Resources {
         &self,
         docker: &Docker<'_>,
         builder: &str,
-    ) -> Result<(), BuildError> {
+    ) -> Result<Option<FreedCache>, BuildError> {
         let min_free_bytes = match self.cache_floor() {
             CacheFloor::Bytes(bytes) => Some(bytes),
             CacheFloor::CacheSizeOnly => None,
@@ -167,7 +167,7 @@ impl Resources {
             // prune; a developer's worker still applies its percentage on its own GC.
             CacheFloor::FifthOfRoot => match docker_root_total_bytes(docker) {
                 Some(total) => CacheFloor::FifthOfRoot.bytes(total),
-                None => return Ok(()),
+                None => return Ok(None),
             },
         };
         let arguments = self.prune_arguments(builder, min_free_bytes);
@@ -177,7 +177,7 @@ impl Resources {
                 &arguments.iter().map(String::as_str).collect::<Vec<_>>(),
                 Streams::Captured,
             )
-            .map(|_| ())
+            .map(|printed| reclaimed(&printed))
     }
 
     /// Always capped: with only a free-space target that is already met,
@@ -230,6 +230,20 @@ impl Resources {
     }
 }
 
+/// The total `buildx prune` printed, `Total reclaimed space: 1.2GB` or an older Buildx's
+/// `Total:\t1.2GB`, as `1.2 GB`; `None` for a zero or missing total.
+fn reclaimed(printed: &str) -> Option<FreedCache> {
+    let total = printed
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Total")?.split_once(':'))?
+        .1
+        .trim();
+    let unit = total.find(|c: char| c.is_ascii_alphabetic())?;
+    let (number, unit) = total.split_at(unit);
+    (number.parse::<f64>().ok()? > 0.0).then(|| FreedCache(format!("{number} {unit}")))
+}
+
 /// The free space a Build keeps on its Docker root before it frees cache.
 #[derive(Clone, Copy, Debug)]
 pub enum CacheFloor {
@@ -248,6 +262,14 @@ impl CacheFloor {
             Self::FifthOfRoot => Some(docker_root_total_bytes / 100 * DEFAULT_MIN_FREE_PERCENT),
             Self::CacheSizeOnly => None,
         }
+    }
+}
+
+pub(crate) struct FreedCache(String);
+
+impl std::fmt::Display for FreedCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -402,6 +424,25 @@ fn holds_cache(docker: &Docker<'_>, builder: &str) -> Result<bool, BuildError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prune_says_what_it_freed_only_when_it_freed_something() {
+        let rows = "ID\tRECLAIMABLE\tSIZE\tLAST ACCESSED\nabc\ttrue\t1.2GB\t2 days ago\n";
+        assert_eq!(
+            reclaimed(&format!("{rows}Total reclaimed space: 1.234GB\n"))
+                .map(|freed| freed.to_string())
+                .as_deref(),
+            Some("1.234 GB")
+        );
+        assert_eq!(
+            reclaimed(&format!("{rows}Total:\t512MB\n"))
+                .map(|freed| freed.to_string())
+                .as_deref(),
+            Some("512 MB")
+        );
+        assert!(reclaimed("Total reclaimed space: 0B\n").is_none());
+        assert!(reclaimed("").is_none());
+    }
 
     #[test]
     fn host_configuration_rejects_invalid_limits_and_defaults_gc_to_a_fifth_free() {
