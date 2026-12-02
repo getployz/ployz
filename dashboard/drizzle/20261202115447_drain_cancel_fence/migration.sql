@@ -1,0 +1,1 @@
+ALTER TABLE "server_drain_attempt" ADD COLUMN "cancelled_at" timestamp with time zone;

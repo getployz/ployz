@@ -62,7 +62,7 @@ import { invokeOnFailure } from "#/test/inngest-failure";
 import { executeDrainServer } from "#/modules/machines/server-drain.inngest";
 import { admitDrainVolume, drainMoveId, drainMoveState, planDrainVolumes, readVolumeLines, targetedMessage, volumeRunTargeting } from "#/modules/machines/server-drain-volumes.server";
 import { untried } from "#/modules/machines/server-drain-volumes";
-import { closeDrainRun, readCliServerDrain, requestServerDrain } from "#/modules/machines/server-drain.server";
+import { cancelDrainRun, readCliServerDrain, requestServerDrain } from "#/modules/machines/server-drain.server";
 import { requestServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -1991,7 +1991,7 @@ describe("volume runs", () => {
       await answered();
       const runMoves = runActive;
       runActive = async () => {
-        await runEffect(closeDrainRun("run-drain", "cancellation", DRAIN));
+        await runEffect(cancelDrainRun("run-drain", DRAIN));
         return runMoves();
       };
 
@@ -2185,7 +2185,7 @@ describe("volume runs", () => {
     it("admits no move once the drain's row ended", async () => {
       await answered();
       const item = first(await runEffect(planDrainVolumes(request, "run-drain")));
-      await runEffect(closeDrainRun("run-drain", "cancellation", DRAIN));
+      await runEffect(cancelDrainRun("run-drain", DRAIN));
 
       expect(await runEffect(admitDrainVolume(request, "run-drain", item))).toEqual({ admitted: false });
 
@@ -2328,7 +2328,7 @@ describe("volume runs", () => {
     it("reads a move's outcome and its line from one look at its row", async () => {
       await answered();
       runActive = async () => {
-        await runEffect(closeDrainRun("run-drain", "cancellation", DRAIN));
+        await runEffect(cancelDrainRun("run-drain", DRAIN));
         return null;
       };
       await drain();

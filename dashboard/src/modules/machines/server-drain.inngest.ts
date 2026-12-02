@@ -9,7 +9,8 @@ import { finishedVolumeRun } from "#/modules/volume-run/volume-run.inngest";
 import { closeVolumeRun } from "#/modules/volume-run/volume-run.rows.server";
 import {
   bindDrainRun,
-  closeDrainRun,
+  cancelDrainRun,
+  failDrainRun,
   closeStaleDrains,
   executeDrainOnce,
 } from "#/modules/machines/server-drain.server";
@@ -95,8 +96,10 @@ const lifecycle = attemptLifecycle({
   },
   cancelId: "cancel-server-drain",
   triggeringEvent: Schema.Struct({ data: Schema.Struct({ attemptId: Schema.String }) }),
-  closeRun: (runId, end, triggering) =>
-    closeDrainRun(runId, end, Option.isSome(triggering) ? triggering.value.data.attemptId : undefined),
+  closeRun: (runId, end, triggering) => {
+    const unbound = Option.isSome(triggering) ? triggering.value.data.attemptId : undefined;
+    return end === "cancellation" ? cancelDrainRun(runId, unbound) : failDrainRun(runId, unbound);
+  },
   sweep: { id: "close-stale-server-drains", closeStale: closeStaleDrains },
 });
 
