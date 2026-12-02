@@ -114,8 +114,8 @@ c "$S" "server build-cache-clear --json" -- $P server build-cache-clear --json
 m "$S" "server set (labels)" -- $P server set gamma --label-add zone=b
 m "$S" "server set --json" -- $P server set gamma --label-rm zone --json
 m "$S" "server set (no change flags)" -- $P server set gamma
-m "$S" "server upgrade (fails at launch: the testkit has no systemd)" -- $P server upgrade 0.2.3 gamma
-m "$S" "server upgrade --json (fails at launch)" -- $P server upgrade 0.2.3 gamma --json
+m "$S" "server upgrade to an older release, without --allow-downgrade" -- $P server upgrade 0.2.3 gamma
+m "$S" "server upgrade to an older release --json, without --allow-downgrade" -- $P server upgrade 0.2.3 gamma --json
 m "$S" "server forget (standalone)" -- $P server forget
 
 D=$CAPTURES/deploy.md
@@ -191,8 +191,8 @@ m "$O" "volume rm (never-deployed Managed volume)" -- $P volume rm cache
 m "$O" "deploy with volumes" -- $P deploy --yes
 c "$O" "volume ls after deploy" -- $P volume ls
 m "$O" "volume rm" -- $P volume rm store
-m "$O" "deploy refused: volume loss" -- $P deploy
-m "$O" "deploy refused: volume loss (--json)" -- $P deploy --json
+m "$O" "deploy that deletes a Volume, without --yes" -- $P deploy
+m "$O" "deploy that deletes a Volume --json, without --yes" -- $P deploy --json
 m "$O" "volume inspect unknown" -- $P volume inspect nope
 
 m "$O" "build without a Cloud Build Grant" -- $P build --grant x --deployment 1 --commit abc --fingerprint f

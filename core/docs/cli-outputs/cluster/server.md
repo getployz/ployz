@@ -910,7 +910,7 @@ stderr:
 error: at least one setting flag is required
 ```
 
-### server upgrade (fails at launch: the testkit has no systemd)
+### server upgrade to an older release, without --allow-downgrade
 
 ```console
 $ ployz server upgrade 0.2.3 gamma
@@ -923,7 +923,7 @@ error: Upgrading to 0.2.3 would downgrade Server gamma from 0.4.0-beta.5, which 
 retry: ployz server upgrade 0.2.3 gamma --allow-downgrade
 ```
 
-### server upgrade --json (fails at launch)
+### server upgrade to an older release --json, without --allow-downgrade
 
 ```console
 $ ployz server upgrade 0.2.3 gamma --json

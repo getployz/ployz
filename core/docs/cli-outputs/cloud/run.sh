@@ -177,7 +177,7 @@ c org "org rm ada --yes (has Projects)" $P org rm ada --yes
 c org "org rm ada --yes --json (has Projects)" $P org rm ada --yes --json
 c org "org rm babbage while acting in ada" $P org rm babbage --yes
 "$REAL" org use babbage >/dev/null
-m org "org rm babbage --yes (empty, acting in it)" $P org rm babbage --yes
+need m org "org rm babbage --yes (empty, acting in it)" $P org rm babbage --yes
 c org "org ls after removal" $P org ls
 c org "status after removing the acting Organization" $P status
 "$REAL" org use ada >/dev/null 2>&1 || true

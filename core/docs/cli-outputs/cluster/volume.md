@@ -342,7 +342,7 @@ stderr:
 next: ployz deploy
 ```
 
-### deploy refused: volume loss
+### deploy that deletes a Volume, without --yes
 
 ```console
 $ ployz deploy
@@ -359,7 +359,7 @@ retry: ployz deploy --yes
 retry: ployz deploy --approve link
 ```
 
-### deploy refused: volume loss (--json)
+### deploy that deletes a Volume --json, without --yes
 
 ```console
 $ ployz deploy --json
