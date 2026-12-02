@@ -1,8 +1,6 @@
 use std::fmt;
 
-use ployz_core::{
-    ByteCapacity, DOCKER_ROOT_NEARLY_FULL_BYTES, MachineId, MachineName, MachineObservation,
-};
+use ployz_core::{MachineName, MachineObservation, MembershipObservation};
 
 /// Bytes in decimal units, as storage limits are written, with at most one decimal. Every
 /// table says bytes this way, and so does Cloud; --json keeps the bytes.
@@ -25,6 +23,8 @@ pub(in crate::handlers) fn size(bytes: u64) -> String {
 pub(in crate::handlers) struct FullDisk<'a> {
     pub(in crate::handlers) machine: &'a MachineName,
     pub(in crate::handlers) free_bytes: u64,
+    /// How long ago the Server read it, when it is not up to publish a newer reading.
+    as_of: Option<String>,
 }
 
 impl FullDisk<'_> {
@@ -41,26 +41,40 @@ impl fmt::Display for FullDisk<'_> {
         }
         write!(
             f,
-            "disk is nearly full: {} free for Docker. Pulling an image onto it can fail until you free space.",
+            "disk is nearly full: {} free for Docker",
             size(self.free_bytes)
+        )?;
+        if let Some(ago) = &self.as_of {
+            write!(f, " as of {ago}")?;
+        }
+        write!(
+            f,
+            ". Pulling an image onto it can fail until you free space."
         )
     }
 }
 
-/// Each listed Server whose Docker root has under [`DOCKER_ROOT_NEARLY_FULL_BYTES`] free.
-pub(in crate::handlers) fn full_disks<'a>(
-    machines: &'a [MachineObservation],
-    disks: &[(MachineId, ByteCapacity)],
-) -> Vec<FullDisk<'a>> {
+/// Each listed Server whose row reads its Docker root nearly full. A Server that isn't up
+/// keeps the reading it last published, so its warning says how old that is.
+pub(in crate::handlers) fn full_disks(
+    machines: &[MachineObservation],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<FullDisk<'_>> {
     machines
         .iter()
         .filter_map(|observed| {
-            let (_, disk) = disks
-                .iter()
-                .find(|(machine, _)| *machine == observed.machine.id)?;
-            (disk.available() < DOCKER_ROOT_NEARLY_FULL_BYTES).then_some(FullDisk {
+            let disk = observed.machine.runtime.docker_disk?;
+            disk.nearly_full().then(|| FullDisk {
                 machine: &observed.machine.name,
-                free_bytes: disk.available(),
+                free_bytes: disk.free_bytes,
+                as_of: (observed.membership != MembershipObservation::Up)
+                    .then(|| {
+                        i64::try_from(disk.observed_at_unix_seconds)
+                            .ok()
+                            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+                    })
+                    .flatten()
+                    .map(|at| crate::ui::ago(at, now)),
             })
         })
         .collect()
@@ -68,30 +82,32 @@ pub(in crate::handlers) fn full_disks<'a>(
 
 #[cfg(test)]
 mod tests {
-    use ployz_core::{MachineObservation, MembershipObservation};
+    use ployz_core::{DockerDiskReading, MachineObservation, MembershipObservation};
 
     use super::full_disks;
 
+    fn reading(machine: char, name: &str, free_bytes: u64) -> ployz_core::Machine {
+        let mut machine = crate::global_fixtures::machine(machine, name);
+        machine.runtime.docker_disk = Some(DockerDiskReading {
+            free_bytes,
+            observed_at_unix_seconds: 1_700_000_000,
+        });
+        machine
+    }
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(1_700_007_200, 0).unwrap()
+    }
+
     #[test]
     fn a_server_whose_docker_disk_is_nearly_full_is_named() {
-        let [full, roomy, unread] = [
-            crate::global_fixtures::machine('a', "machine-1"),
-            crate::global_fixtures::machine('b', "machine-2"),
+        let machines = [
+            reading('a', "machine-1", 30_000_000),
+            reading('b', "machine-2", 1_000_000_000),
             crate::global_fixtures::machine('c', "machine-3"),
-        ];
-        let disks = [
-            (
-                full.id,
-                ployz_core::ByteCapacity::parse(24_000_000_000, 30_000_000).unwrap(),
-            ),
-            (
-                roomy.id,
-                ployz_core::ByteCapacity::parse(24_000_000_000, 1_000_000_000).unwrap(),
-            ),
-        ];
-        let machines = [full, roomy, unread]
-            .map(|machine| MachineObservation::new(machine, MembershipObservation::Up));
-        let named: Vec<String> = full_disks(&machines, &disks)
+        ]
+        .map(|machine| MachineObservation::new(machine, MembershipObservation::Up));
+        let named: Vec<String> = full_disks(&machines, now())
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -105,27 +121,21 @@ mod tests {
     }
 
     #[test]
-    fn the_boundary_is_one_billion_free_bytes() {
-        let [edge, under] = [
-            crate::global_fixtures::machine('a', "machine-1"),
-            crate::global_fixtures::machine('b', "machine-2"),
-        ];
-        let disks = [
-            (
-                edge.id,
-                ployz_core::ByteCapacity::parse(2_000_000_000, 1_000_000_000).unwrap(),
-            ),
-            (
-                under.id,
-                ployz_core::ByteCapacity::parse(2_000_000_000, 999_999_999).unwrap(),
-            ),
-        ];
-        let machines = [edge, under]
-            .map(|machine| MachineObservation::new(machine, MembershipObservation::Up));
-        let named: Vec<&str> = full_disks(&machines, &disks)
+    fn a_server_that_is_down_says_how_old_its_reading_is() {
+        let machines = [MachineObservation::new(
+            reading('a', "machine-1", 30_000_000),
+            MembershipObservation::Down,
+        )];
+        let named: Vec<String> = full_disks(&machines, now())
             .iter()
-            .map(|full| full.machine.as_str())
+            .map(ToString::to_string)
             .collect();
-        assert_eq!(named, ["machine-2"]);
+        assert_eq!(
+            named,
+            [
+                "Server machine-1's disk is nearly full: 30 MB free for Docker as of 2h ago. \
+              Pulling an image onto it can fail until you free space."
+            ]
+        );
     }
 }

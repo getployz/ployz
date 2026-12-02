@@ -260,8 +260,9 @@ pub struct ConfirmJoinRequest {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct JoinConfirmed {}
 
-/// Whether a Machine listing carries the enrollment snapshot. A daemon that predates the
-/// choice ignores it and always sends the snapshot.
+/// Whether a Machine listing carries the enrollment snapshot and each row's join approval,
+/// whose member list makes it most of a large Cluster's listing. A daemon that predates the
+/// choice ignores it and always sends both.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ListedEnrollment {

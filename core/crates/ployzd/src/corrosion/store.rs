@@ -74,6 +74,7 @@ pub(crate) struct RuntimeOverlay {
     pub(crate) storage: Option<ployz_core::StorageReading>,
     pub(crate) disk_sync: Option<ployz_core::DiskSyncReading>,
     pub(crate) memory_available_bytes: Option<u64>,
+    pub(crate) docker_disk: Option<ployz_core::DockerDiskReading>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
 }
 
@@ -263,6 +264,7 @@ pub(crate) fn publishable_machine(
             machine.runtime.storage = overlay.storage;
             machine.runtime.disk_sync = overlay.disk_sync;
             machine.runtime.memory_available_bytes = overlay.memory_available_bytes;
+            machine.runtime.docker_disk = overlay.docker_disk;
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());

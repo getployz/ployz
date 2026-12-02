@@ -333,6 +333,7 @@ fn machine() -> Machine {
             storage: None,
             disk_sync: None,
             memory_available_bytes: None,
+            docker_disk: None,
         },
         join_approval: None,
         build_concurrency: None,

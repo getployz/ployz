@@ -244,18 +244,14 @@ fn judged(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Ch
 
 #[test]
 fn status_names_a_server_whose_docker_disk_is_nearly_full() {
-    let [one, two, _] = machines();
-    let disks = [
-        (
-            one.id,
-            ployz_core::ByteCapacity::parse(24_000_000_000, 30_000_000).unwrap(),
-        ),
-        (
-            two.id,
-            ployz_core::ByteCapacity::parse(24_000_000_000, 12_000_000_000).unwrap(),
-        ),
-    ];
-    let attention = disk_attention(&listed(&[&one, &two], &[]), &disks);
+    let [mut one, mut two, _] = machines();
+    for (machine, free_bytes) in [(&mut one, 30_000_000), (&mut two, 12_000_000_000)] {
+        machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
+            free_bytes,
+            observed_at_unix_seconds: 1_700_000_000,
+        });
+    }
+    let attention = disk_attention(&listed(&[&one, &two], &[]));
     assert_eq!(
         serde_json::to_value(&attention).unwrap(),
         json!([{

@@ -65,9 +65,13 @@ impl LocalMachine {
             mesh_rtts: BTreeMap::new(),
         };
         if enrollment == ListedEnrollment::Omitted {
+            let mut listed = telemetry.overlay(machines, &entry_id);
+            for observed in &mut listed {
+                observed.machine.join_approval = None;
+            }
             return Ok(MachineList {
                 enrollment: None,
-                machines: telemetry.overlay(machines, &entry_id),
+                machines: listed,
             });
         }
         // A listing never fails for the declaration: without it, readers infer the Doors.

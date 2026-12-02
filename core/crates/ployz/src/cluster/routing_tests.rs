@@ -562,12 +562,4 @@ async fn a_read_fan_out_omits_machines_that_do_not_invite_it_and_reports_the_res
         [machine_id('c'), machine_id('b'), machine_id('a')]
     );
     assert!(images.omissions.is_empty());
-
-    assert!(
-        pinned
-            .client
-            .observe_docker_disks(&machines)
-            .await
-            .is_empty()
-    );
 }

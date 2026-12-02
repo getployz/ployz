@@ -139,7 +139,7 @@ fn no_managed_host(matches: &ArgMatches) -> bool {
                 .await
                 .ok()?;
             let mut machines = client.machines().await.ok()?;
-            client.published_machine_storage(&mut machines).await;
+            crate::cluster::published_machine_storage(&mut machines);
             Some(none_hosts_managed(&machines))
         };
         tokio::time::timeout(std::time::Duration::from_secs(5), observe)

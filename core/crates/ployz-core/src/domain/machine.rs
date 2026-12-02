@@ -322,6 +322,46 @@ pub struct MachineRuntime {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub memory_available_bytes: Option<u64>,
+    /// Free space under this Machine's Docker root, republished only when it moves past
+    /// [`DockerDiskReading::republishes`]. Live, never persisted. Absent before the
+    /// Machine's first reading, when it could not read it, from older daemons, and when
+    /// an older entry relays the row, so absence claims nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub docker_disk: Option<DockerDiskReading>,
+}
+
+/// The bytes free under a Machine's Docker root, and when it published them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct DockerDiskReading {
+    pub free_bytes: u64,
+    pub observed_at_unix_seconds: u64,
+}
+
+impl DockerDiskReading {
+    /// Free bytes that move a published reading less than this stay unpublished: each
+    /// Machine row change wakes every Server's Machine view.
+    const DRIFT_FLOOR_BYTES: u64 = crate::DOCKER_ROOT_NEARLY_FULL_BYTES / 10;
+
+    /// Whether a Docker root this close to full fails or soon fails a pull.
+    #[must_use]
+    pub const fn nearly_full(&self) -> bool {
+        self.free_bytes < crate::DOCKER_ROOT_NEARLY_FULL_BYTES
+    }
+
+    /// Whether `free_bytes` differs from this published reading enough to publish: it
+    /// crosses the nearly-full line, or moves by a tenth of the published free space, at
+    /// least 100 MB.
+    #[must_use]
+    pub fn republishes(&self, free_bytes: u64) -> bool {
+        let read = Self {
+            free_bytes,
+            ..*self
+        };
+        read.nearly_full() != self.nearly_full()
+            || self.free_bytes.abs_diff(free_bytes)
+                >= (self.free_bytes / 10).max(Self::DRIFT_FLOOR_BYTES)
+    }
 }
 
 /// How long one synced 4 KiB write to a file in a Machine's data directory took: the
@@ -1735,5 +1775,33 @@ mod mesh_prefix_tests {
             address.0.to_string(),
             "fdcc:abab:abab:abab:abab:abab:abab:abab"
         );
+    }
+}
+
+#[cfg(test)]
+mod docker_disk_tests {
+    use super::DockerDiskReading;
+
+    fn published(free_bytes: u64) -> DockerDiskReading {
+        DockerDiskReading {
+            free_bytes,
+            observed_at_unix_seconds: 0,
+        }
+    }
+
+    #[test]
+    fn the_line_is_one_billion_free_bytes() {
+        assert!(!published(1_000_000_000).nearly_full());
+        assert!(published(999_999_999).nearly_full());
+    }
+
+    #[test]
+    fn a_small_move_across_the_line_publishes_and_drift_beside_it_does_not() {
+        assert!(published(1_020_000_000).republishes(990_000_000));
+        assert!(published(990_000_000).republishes(1_020_000_000));
+        assert!(!published(500_000_000).republishes(450_000_000));
+        assert!(published(500_000_000).republishes(390_000_000));
+        assert!(!published(200_000_000_000).republishes(185_000_000_000));
+        assert!(published(200_000_000_000).republishes(175_000_000_000));
     }
 }

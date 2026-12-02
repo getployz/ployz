@@ -114,14 +114,12 @@ async fn servers(
             if let Some(only) = only {
                 machines.retain(|machine| &machine.machine.name == only);
             }
-            let gaps = client.published_machine_storage(&mut machines).await;
+            crate::cluster::published_machine_storage(&mut machines);
             let live = client
                 .observe_services(&machines)
                 .await
                 .map_err(RpcError::from)?;
-            let mut unanswered = unanswered_live(&machines, &live);
-            unanswered.extend(gaps.failures.iter().map(|failure| failure.machine_id));
-            unanswered.extend(gaps.omissions.iter().copied());
+            let unanswered = unanswered_live(&machines, &live);
             let mut namespaces = BTreeMap::<MachineId, BTreeSet<Namespace>>::new();
             for container in live
                 .containers
