@@ -1019,37 +1019,58 @@ fn plan_web(client: &Scripted, ended: &[&str]) -> crate::deploy::DeployPlan {
     crate::deploy::plan_deploy(&intent, &client.snapshot()).unwrap()
 }
 
-/// A runner that lost its claim still acts until it next polls, so the copy it
-/// left Pending can come In after the next Deploy read it. That Deploy leaves the
-/// copy serving and names it, since it serves beside the Deploy's new copies.
 #[tokio::test(start_paused = true)]
-async fn a_left_copy_that_came_in_before_its_removal_keeps_serving_and_is_named() {
+async fn a_left_copy_that_came_in_before_its_removal_goes_out_once_the_deploy_serves() {
     let machine = machine('1');
     let serving = container('b');
     let promoted = container('c');
     let new = container('d');
-    let client = Scripted::new(vec![created(
-        Call::Run(machine, ContainerKind::ServiceContainer),
-        &new,
-    )])
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        ok(Call::Remove(machine, promoted)),
+    ])
     .with_copy(&machine, &serving, CopyRotation::In)
     .with_copy(&machine, &promoted, CopyRotation::Pending)
     .with_deploy(&promoted, &DeploymentLogId::parse("superseded").unwrap())
     .with_key(&promoted, "superseded:0123456789abcdef:0");
     let plan = plan_web(&client, &["superseded"]);
-    client
-        .copies
-        .lock()
-        .unwrap()
-        .get_mut(&promoted)
-        .unwrap()
-        .rotation = CopyRotation::In;
+    bring_in_after_planned_removal(&client, &promoted);
+
+    let (outcome, warnings) = committed_warnings(&plan, &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    client.assert_done();
+    assert_eq!(client.rotation(&promoted), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_left_copy_that_came_in_stays_serving_when_the_deploy_fails() {
+    let machine = machine('1');
+    let serving = container('b');
+    let promoted = container('c');
+    let client = Scripted::new(vec![
+        failed(
+            Call::Run(machine, ContainerKind::ServiceContainer),
+            "image not found",
+        ),
+        ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+    ])
+    .with_copy(&machine, &serving, CopyRotation::In)
+    .with_copy(&machine, &promoted, CopyRotation::Pending)
+    .with_deploy(&promoted, &DeploymentLogId::parse("superseded").unwrap())
+    .with_key(&promoted, "superseded:0123456789abcdef:0");
+    let plan = plan_web(&client, &["superseded"]);
+    bring_in_after_planned_removal(&client, &promoted);
 
     let (outcome, warnings) =
         super::flip::reported_warnings(&plan, &client, &CancellationToken::new()).await;
 
     assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
+        matches!(outcome, DeployOutcome::Failed { .. }),
         "{outcome:?}"
     );
     assert_eq!(
@@ -1062,7 +1083,60 @@ async fn a_left_copy_that_came_in_before_its_removal_keeps_serving_and_is_named(
     );
     client.assert_done();
     assert_eq!(client.rotation(&promoted), Some(CopyRotation::In));
-    assert_eq!(client.rotation(&serving), Some(CopyRotation::In));
+}
+
+async fn committed_warnings(
+    plan: &crate::deploy::DeployPlan,
+    client: &Scripted,
+) -> (DeployOutcome<ExecutionError>, Vec<DeployWarning>) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (acknowledge, commit) = tokio::sync::oneshot::channel();
+    let mut acknowledge = Some(acknowledge);
+    let cancellation = CancellationToken::new();
+    let id = run_id();
+    let work = super::super::execute_with_switch_commit(
+        plan,
+        &id,
+        client,
+        &cancellation,
+        Some(tx),
+        Some(commit),
+        super::super::test_start(),
+    );
+    tokio::pin!(work);
+    let mut warnings = Vec::new();
+    let outcome = loop {
+        tokio::select! {
+            biased;
+            event = rx.recv() => match event {
+                Some(DeployEvent::Progress { live_at: Some(_), .. }) => {
+                    if let Some(acknowledge) = acknowledge.take() {
+                        let _ = acknowledge.send(crate::deploy::SwitchDecision::Committed);
+                    }
+                }
+                Some(DeployEvent::Warning { warning }) => warnings.push(warning),
+                Some(_) => {}
+                None => break work.await,
+            },
+            outcome = &mut work => break outcome,
+        }
+    };
+    while let Ok(event) = rx.try_recv() {
+        if let DeployEvent::Warning { warning } = event {
+            warnings.push(warning);
+        }
+    }
+    (outcome, warnings)
+}
+
+fn bring_in_after_planned_removal(client: &Scripted, copy: &ContainerId) {
+    client
+        .copies
+        .lock()
+        .unwrap()
+        .get_mut(copy)
+        .unwrap()
+        .rotation = CopyRotation::In;
 }
 
 /// A Deploy cancelled while a Server sits on the removal of a copy an ended run
