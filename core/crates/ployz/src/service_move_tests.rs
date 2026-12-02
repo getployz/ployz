@@ -390,3 +390,20 @@ fn a_rerun_finishes_the_move_that_left_both_copies_in() {
         Some(new.container_id)
     );
 }
+
+#[test]
+fn a_rerun_removes_the_copy_an_earlier_move_took_out_before_moving_another() {
+    let spec = replicated(2);
+    let taken_out = rotated(copy('a', '1', 2, &spec), CopyRotation::Out);
+    let other = copy('b', '1', 1, &spec);
+    let new = made_by_move_of(copy('c', '2', 2, &spec), &taken_out);
+    let snapshot = cluster(vec![taken_out.clone(), other, new.clone()]);
+
+    let planned = moving(&snapshot, "s2", Some("s1")).unwrap();
+
+    assert_eq!(planned.copy.container_id, taken_out.container_id);
+    assert_eq!(
+        planned.already_in_on_to.map(|copy| copy.container_id),
+        Some(new.container_id)
+    );
+}

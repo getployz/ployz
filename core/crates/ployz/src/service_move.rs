@@ -249,15 +249,22 @@ pub(crate) fn plan(
         .map(|machine| machine.name.clone())
         .collect::<Vec<_>>();
     holders.sort();
-    let unfinished = copies
+    let unfinished = snapshot
+        .containers
         .iter()
+        .filter(|old| {
+            old.kind == ContainerKind::ServiceContainer
+                && old.identity() == service
+                && is_active_runtime(&old.runtime)
+                && matches!(old.rotation(), CopyRotation::In | CopyRotation::Out)
+        })
         .filter(|old| from.as_ref().is_none_or(|from| old.machine_id == from.id))
         .filter(|old| {
             placement::promoted(snapshot, &service, old)
                 .is_some_and(|new| new.machine_id == to.machine.id)
         })
         .max_by_key(|old| (old.copy_gen(), old.recency_key()))
-        .map(|old| (*old).clone());
+        .cloned();
     let from = match (from, holding.as_slice(), &unfinished) {
         (Some(from), _, _) => from,
         (None, _, Some(old)) => snapshot
