@@ -23,37 +23,22 @@ pub struct ServiceMoveReport {
     pub from: MachineRef,
     pub to: MachineRef,
     pub old: OldCopy,
-    /// The Service's `avoid` rule, when it names `to`: the move went ahead anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub avoids: Option<String>,
 }
 
-/// What became of the copy on `from`. When finishing an earlier move went unconfirmed, a
-/// fresh read of the old copy decides between `in`, `out`, `gone` and `unread`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OldCopy {
     Stopped,
-    Running {
-        unconfirmed: Unconfirmed,
-    },
-    In {
-        unconfirmed: Unconfirmed,
-    },
-    /// Out of routing (Out, Held, or never brought In) but not removed.
-    Out {
-        unconfirmed: Unconfirmed,
-    },
-    Gone {
-        unconfirmed: Unconfirmed,
-    },
-    Unread {
-        unconfirmed: Unconfirmed,
-    },
+    Running { unconfirmed: Unconfirmed },
+    In { unconfirmed: Unconfirmed },
+    NotRouted { unconfirmed: Unconfirmed },
+    Gone { unconfirmed: Unconfirmed },
+    Unread { unconfirmed: Unconfirmed },
 }
 
-/// Why a move left the old copy where it was.
 #[derive(Debug, thiserror::Error)]
 pub enum MoveRefusal {
     #[error(transparent)]
@@ -126,8 +111,6 @@ pub enum MoveRefusal {
         to: MachineName,
         reason: Box<StayReason>,
     },
-    /// The new copy never went In, so the old one still serves. `failure` says whether
-    /// the half-made copy was removed.
     #[error("{service} did not move: {failure}")]
     Failed {
         service: QualifiedService,
@@ -558,7 +541,7 @@ impl Client {
                 Ok(details) => match details.container.rotation() {
                     CopyRotation::In => OldCopy::In { unconfirmed },
                     CopyRotation::Out | CopyRotation::Held(_) | CopyRotation::Pending => {
-                        OldCopy::Out { unconfirmed }
+                        OldCopy::NotRouted { unconfirmed }
                     }
                 },
                 Err(error) if error.code == RpcErrorCode::NotFound => OldCopy::Gone { unconfirmed },

@@ -657,7 +657,7 @@ fn a_volume_refusal_names_a_volume_move_that_runs_as_printed() {
         argv.extend(&scope);
         let matches = crate::cli::command().try_get_matches_from(argv).unwrap();
 
-        let line = move_copy::volume_move(
+        let line = move_copy::volume_move_line(
             leaf_matches(&matches),
             &ployz_store::VolumeName::parse("data").unwrap(),
             &ployz_core::MachineName::parse("s2").unwrap(),

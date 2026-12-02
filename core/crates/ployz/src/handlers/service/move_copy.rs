@@ -57,8 +57,6 @@ pub(in crate::handlers) fn move_copy(
     }
 }
 
-/// The name `ployz volume move` takes for the Volume a spec mounts as `reference`, when the
-/// Config Store lists it in this command's Environment.
 fn volume_named(root: &ArgMatches, reference: &ServiceVolumeReference) -> Option<VolumeName> {
     let store = store::reachable(root).ok()??;
     let listed = store
@@ -78,8 +76,11 @@ fn volume_named(root: &ArgMatches, reference: &ServiceVolumeReference) -> Option
         .map(|volume| volume.name)
 }
 
-/// `ployz volume move` for `volume`, under this command line's own Project and Environment.
-pub(super) fn volume_move(matches: &ArgMatches, volume: &VolumeName, to: &MachineName) -> String {
+pub(super) fn volume_move_line(
+    matches: &ArgMatches,
+    volume: &VolumeName,
+    to: &MachineName,
+) -> String {
     let mut words = vec!["volume", "move", volume.as_str(), "--to", to.as_str()];
     for flag in ["project", "env"] {
         if matches.value_source(flag) == Some(ValueSource::CommandLine)
@@ -111,7 +112,7 @@ fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
                 RpcErrorCode::Conflict,
                 format!("{service} mounts volume {name}, so its copy stays with it; move the volume instead"),
             ))
-            .hint(Hint::Next(volume_move(matches, &name, &to))),
+            .hint(Hint::Next(volume_move_line(matches, &name, &to))),
             None => RpcError::from(MoveRefusal::Volume {
                 service,
                 volume,
@@ -159,7 +160,7 @@ fn render(report: &ServiceMoveReport, out: crate::ui::Answer) -> Result<crate::u
                 why,
                 format!("The old copy still serves on {from}; run the move again to finish it."),
             ),
-            OldCopy::Out { unconfirmed: why } => unconfirmed(
+            OldCopy::NotRouted { unconfirmed: why } => unconfirmed(
                 why,
                 format!(
                     "The old copy on {from} is out of routing but not removed; run the move again to finish it."
@@ -185,7 +186,7 @@ fn render(report: &ServiceMoveReport, out: crate::ui::Answer) -> Result<crate::u
             "the old copy of {service} is still on {from}."
         ))),
         OldCopy::In { .. }
-        | OldCopy::Out { .. }
+        | OldCopy::NotRouted { .. }
         | OldCopy::Gone { .. }
         | OldCopy::Unread { .. } => Err(Error::unavailable(format!(
             "the move of {service} to {to} isn't confirmed."
