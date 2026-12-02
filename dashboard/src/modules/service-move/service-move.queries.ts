@@ -1,6 +1,6 @@
 /** @data-source remote: a Service's latest move to another Server; the change stream refetches it as the move's row changes */
 import { useQuery } from "@tanstack/react-query";
-import { latestServiceMoveServerFn, moveDestinationsServerFn } from "./service-move.functions";
+import { latestServiceMoveServerFn, moveChoicesServerFn } from "./service-move.functions";
 import { defineChange } from "#/collections/change-log/declare";
 
 export const serviceMoveKeys = { all: ["service-move"] as const };
@@ -22,12 +22,11 @@ export function useLatestServiceMove(subject: Subject) {
   }).data;
 }
 
-export function useMoveDestinations(subject: Subject & { readonly from: string | null }, { enabled }: { readonly enabled: boolean }) {
-  const { from } = subject;
+export function useMoveChoices(subject: Subject, { enabled }: { readonly enabled: boolean }) {
   return useQuery({
-    queryKey: ["service-move-destinations", subject.organizationSlug, subject.environmentId, subject.service, from] as const,
-    queryFn: () => moveDestinationsServerFn({ data: { ...subject, from: from ?? "" } }),
-    enabled: enabled && from !== null,
+    queryKey: ["service-move-choices", subject.organizationSlug, subject.environmentId, subject.service] as const,
+    queryFn: () => moveChoicesServerFn({ data: subject }),
+    enabled,
     staleTime: 0,
     retry: false,
   });

@@ -1,11 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Effect, Schema } from "effect";
-import { rustMachineIdSchema } from "#/lib/schema";
 import { findService } from "#/modules/config-store/store-lookup.server";
 import { moveService } from "#/modules/operations/operations.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
-import { latestServiceMove, moveDestinations } from "#/modules/service-move/service-move.server";
+import { latestServiceMove, moveChoices } from "#/modules/service-move/service-move.server";
 import { Conflict, NotFound } from "#/server/public-error";
 import { authenticated, callerMiddleware, runActor, strictValidator } from "#/server/tanstack";
 
@@ -23,14 +22,14 @@ export const latestServiceMoveServerFn = createServerFn({ method: "GET" })
     return yield* latestServiceMove(organization.id, { environment: data.environmentId, service: data.service });
   })));
 
-export const moveDestinationsServerFn = createServerFn({ method: "GET" })
+export const moveChoicesServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ ...ServiceSubject.fields, from: rustMachineIdSchema })))
+  .validator(strictValidator(ServiceSubject))
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
     const { organization } = yield* requireAccess(context.actor, data.organizationSlug, "project:read");
     const found = yield* findService(organization.id, data.environmentId, data.service);
     if (found === null) return yield* new NotFound({ message: "The service was not found." });
-    return yield* moveDestinations(organization.id, `${found.namespace}/${found.runtime}`, data.from);
+    return yield* moveChoices(organization.id, `${found.namespace}/${found.runtime}`);
   })));
 
 export const moveServiceServerFn = createServerFn({ method: "POST" })

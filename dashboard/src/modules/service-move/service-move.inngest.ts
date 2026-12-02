@@ -11,8 +11,10 @@ import {
   executeServiceMoveOnce,
 } from "#/modules/service-move/service-move.server";
 
+const CALL_WAIT = "1m";
+
 export async function executeServiceMove(
-  { event, step, runId }: { event: { data: unknown }; step: StepTools<"run">; runId: string },
+  { event, step, runId }: { event: { data: unknown }; step: StepTools<"run" | "sleep">; runId: string },
   runEffect: EffectRunner,
 ) {
   const decoded = eventData(serviceMoveRequested)(event);
@@ -20,7 +22,14 @@ export async function executeServiceMove(
   const request = decoded.value;
   const bound = await step.run("bind-run", () => runEffect(bindServiceMoveRun(request, runId)));
   if (bound.kind === "settled") return { attemptId: request.attemptId, state: bound.state };
-  return step.run("execute-once", () => runEffect(executeServiceMoveOnce(request, runId)));
+  for (let tried = 0; ; tried += 1) {
+    if (tried > 0) await step.sleep(`wait-for-call-${tried}`, CALL_WAIT);
+    const reply = await step.run(
+      tried === 0 ? "execute-once" : `execute-once-${tried}`,
+      () => runEffect(executeServiceMoveOnce(request, runId)),
+    );
+    if (reply.state !== "running") return reply;
+  }
 }
 
 const lifecycle = attemptLifecycle({

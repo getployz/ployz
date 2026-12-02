@@ -9,7 +9,6 @@ import { Spinner } from "#/components/ui/spinner";
 import { plural } from "#/lib/plural";
 import type { ServiceAct } from "#/modules/service-act/service-act.hooks";
 import type { ServiceMove } from "#/modules/service-move/service-move.hooks";
-import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { MoveServiceDialog } from "./MoveServiceDialog";
 import type { StoreService } from "./StoreServiceDrawer";
 import { useServiceRuntime } from "./useServiceRuntime";
@@ -26,13 +25,10 @@ export function ServiceActions({ state, namespace, act, move, environmentId, ask
   const [confirming, setConfirming] = useState(false);
   const [moving, setMoving] = useState(false);
   const containers = useServiceRuntime(state, namespace)?.containers ?? [];
-  const { machines } = useRuntimeLens(state.organizationSlug);
   const { name } = state.service;
   if (containers.length === 0) return null;
   const stopped = !containers.some((container) => container.runtime?.state === "running");
-  const runningOnIds = [...new Set(containers.map((container) => container.machineId))];
-  const runningOn = runningOnIds.map((id) => ({ id, name: machines.find((machine) => machine.id === id)?.name ?? id }));
-  const servers = runningOnIds.length;
+  const servers = new Set(containers.map((container) => container.machineId)).size;
   const badge = act.badge ?? move.badge;
 
   return (
@@ -60,7 +56,7 @@ export function ServiceActions({ state, namespace, act, move, environmentId, ask
         </DropdownMenuContent>
       </DropdownMenu>
       {moving ? (
-        <MoveServiceDialog subject={{ organizationSlug: state.organizationSlug, environmentId, service: name }} runningOn={runningOn}
+        <MoveServiceDialog subject={{ organizationSlug: state.organizationSlug, environmentId, service: name }}
           open={moving} onOpenChange={setMoving} onMove={move.move} />
       ) : null}
       <ConfirmDialog

@@ -341,9 +341,5 @@ export const moveService = (
   holding(caller, OPERATIONS["service.move"].requires, input.environmentId, admitOperation(
     caller.organization.id,
     { tool: OPERATIONS["service.move"].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, from: input.from, to: input.to } },
-    Effect.gen(function* () {
-      const busy = yield* activeServiceAct(caller.organization.id, input);
-      if (busy !== null) return refused(busyRefusal(input.service, busy));
-      return (attemptId: string) => requestServiceMove(actor(caller), { attemptId, ...input });
-    }),
+    Effect.succeed((attemptId: string) => requestServiceMove(actor(caller), { attemptId, ...input })),
   ));

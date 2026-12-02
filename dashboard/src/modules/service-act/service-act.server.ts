@@ -11,6 +11,7 @@ import { type PloyzSdkError, rpcErrorCode } from "#/modules/runtime/ployz.server
 import {
   type ActiveServiceActState,
   alreadyThere,
+  busyRefusal,
   endOf,
   legOf,
   legsOf,
@@ -25,7 +26,7 @@ import {
   takes,
 } from "#/modules/service-act/service-act";
 import { serviceAct } from "#/modules/service-act/tables";
-import { activeServiceMove } from "#/modules/service-move/service-move.server";
+import { activeServiceMove, lockServiceAdmission } from "#/modules/service-move/service-move.server";
 import { Database } from "#/server/database.server";
 import { NotFound } from "#/server/public-error";
 import { checkedNow } from "#/db/tables";
@@ -65,6 +66,7 @@ export const requestServiceAct = Effect.fn("ServiceAct.request")(function* (
     readonly proposal?: { readonly id: string; readonly step: number };
   },
 ) {
+  yield* lockServiceAdmission(caller.organizationId, `${input.namespace}/${input.runtime}`);
   const moving = yield* activeServiceMove(caller.organizationId, `${input.namespace}/${input.runtime}`);
   if (moving !== null) return { ok: false, refusal: busyRefusal(input.service, moving) } satisfies Admission;
   const { drizzle } = yield* Database;
@@ -113,8 +115,7 @@ export const activeServiceAct = Effect.fn("ServiceAct.active")(function* (
   return active === undefined ? null : operationOf(active);
 });
 
-export const busyRefusal = (service: string, run: Operation) =>
-  ({ code: "conflict", message: `${service} is busy: ${run.run} is still running.`, details: { run } }) as const;
+export { busyRefusal };
 
 export const serviceActExists = Effect.fn("ServiceAct.exists")(function* (organizationId: string, actId: string) {
   const { drizzle } = yield* Database;

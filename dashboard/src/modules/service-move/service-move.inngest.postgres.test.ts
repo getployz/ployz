@@ -10,8 +10,8 @@ import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/innges
 import { moveService } from "#/modules/operations/operations.server";
 import { requestServiceAct } from "#/modules/service-act/service-act.server";
 import { createCancelServiceMove, createMoveService } from "#/modules/service-move/service-move.inngest";
-import { latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
-import type { Database } from "#/server/database.server";
+import { bindServiceMoveRun, executeServiceMoveOnce, latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
+import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
 const organizationId = "00000000-0000-4000-8000-000000000d01";
@@ -41,7 +41,7 @@ describe("move-service", () => {
       Effect.provideService(InngestClient, inngest),
       Effect.provideService(CloudStore, {
         open: Effect.succeed(asTestDouble<ConfigStore>()({
-          moveCopy: (_organization: string, service: string, to: string, from: string) => {
+          moveCopy: (_organization: string, { service, to, from }: { service: string; to: string; from: string }) => {
             calls.push([service, to, from]);
             return answer();
           },
@@ -89,7 +89,7 @@ describe("move-service", () => {
 
     expect((await move(admitted.id)).result).toEqual({ attemptId: admitted.id, state: "moved" });
     expect(calls).toEqual([["acme-prod/web", beta, alpha]]);
-    expect(await latest()).toMatchObject({ id: admitted.id, state: "moved", landedOn: "beta", leftOn: null });
+    expect(await latest()).toMatchObject({ id: admitted.id, state: "moved", landedOn: "beta", old: "stopped" });
 
     expect((await move(admitted.id, "run-duplicate")).result).toEqual({ attemptId: admitted.id, state: "moved" });
     expect(calls).toHaveLength(1);
@@ -100,7 +100,7 @@ describe("move-service", () => {
     const admitted = await request();
     if (!admitted.ok) throw new Error("refused");
     await move(admitted.id);
-    expect(await latest()).toMatchObject({ state: "moved", leftOn: "alpha" });
+    expect(await latest()).toMatchObject({ state: "moved", landedOn: "beta", from: "alpha", old: "in" });
   });
 
   it("ends failed with the Engine's words when it refuses", async () => {
@@ -145,6 +145,51 @@ describe("move-service", () => {
     expect(await restart()).toMatchObject({ ok: false, refusal: { code: "conflict", message: "web is busy: move web is still running." } });
     await move(admitted.id);
     expect((await restart()).ok).toBe(true);
+  });
+
+  it("keeps a move whose Engine call is still open active through a cancel and a retried step", async () => {
+    let settle: (moved: ServiceMoveReport) => void = () => undefined;
+    answer = () => new Promise((resolve) => { settle = resolve; });
+    const admitted = await request();
+    if (!admitted.ok) throw new Error("refused");
+    const request_ = { attemptId: admitted.id, organizationId };
+    await runEffect(bindServiceMoveRun(request_, "run-held"));
+    const first = runEffect(executeServiceMoveOnce(request_, "run-held"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+
+    await cancel("run-held", admitted.id);
+    expect(await latest()).toMatchObject({ state: "running" });
+    expect(await runEffect(executeServiceMoveOnce(request_, "run-held"))).toEqual({ attemptId: admitted.id, state: "running" });
+    expect(await request()).toMatchObject({ ok: false, refusal: { message: "web is already moving." } });
+    expect(calls).toHaveLength(1);
+
+    settle(report({ kind: "stopped" }));
+    expect(await first).toEqual({ attemptId: admitted.id, state: "moved" });
+    expect((await request()).ok).toBe(true);
+  });
+
+  it("admits only one of a move and a restart asked at the same instant", async () => {
+    const inTransaction = <A, E extends Error>(admit: Effect.Effect<A, E, Database | InngestClient>) =>
+      runEffect(Effect.gen(function* () { return yield* (yield* Database).transaction(admit); }));
+    let admitted = () => undefined as void;
+    const moveAdmitted = new Promise<void>((resolve) => { admitted = resolve; });
+    let release = () => undefined as void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const moving = inTransaction(requestServiceMove(caller, {
+      attemptId: crypto.randomUUID(), environmentId: "env-1", service: "web", qualified: "acme-prod/web", from: alpha as never, to: beta as never,
+    }).pipe(Effect.tap(() => Effect.promise(async () => { admitted(); await released; }))));
+    await moveAdmitted;
+    let restartSettled = false;
+    const restarting = inTransaction(requestServiceAct(caller, {
+      attemptId: crypto.randomUUID(), environmentId: "env-1", service: "web", namespace: "acme-prod", runtime: "web", verb: "restart", only: null, digest: "restart",
+    })).finally(() => { restartSettled = true; });
+    await vi.waitFor(async () => {
+      const { rows } = await harness.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_locks where locktype = 'advisory' and not granted");
+      expect(restartSettled || (rows[0]?.waiting ?? 0) > 0).toBe(true);
+    });
+    release();
+    const [moved, restarted] = await Promise.all([moving, restarting]);
+    expect([moved.ok, restarted.ok].filter(Boolean)).toHaveLength(1);
   });
 
   it("ends a move cancelled before its run bound it, and the run then asks nothing", async () => {

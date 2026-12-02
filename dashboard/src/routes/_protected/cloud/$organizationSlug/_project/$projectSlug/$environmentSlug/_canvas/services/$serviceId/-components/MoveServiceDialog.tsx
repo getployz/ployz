@@ -1,26 +1,27 @@
 import { useState } from "react";
+import type { MoveSource } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "#/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { toErrorMessage } from "#/lib/error-message";
 import { DESTINATION_REFUSED } from "#/modules/service-move/service-move";
-import { useMoveDestinations } from "#/modules/service-move/service-move.queries";
+import { useMoveChoices } from "#/modules/service-move/service-move.queries";
 
-type Server = { readonly id: string; readonly name: string };
-
-export function MoveServiceDialog({ subject, runningOn, open, onOpenChange, onMove }: {
+export function MoveServiceDialog({ subject, open, onOpenChange, onMove }: {
   subject: { readonly organizationSlug: string; readonly environmentId: string; readonly service: string };
-  runningOn: readonly Server[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMove: (from: string, to: string) => void;
 }) {
-  const [from, setFrom] = useState<string | null>(runningOn.length === 1 ? runningOn[0]?.id ?? null : null);
+  const [picked, setPicked] = useState<string | null>(null);
   const [to, setTo] = useState<string | null>(null);
-  const destinations = useMoveDestinations({ ...subject, from }, { enabled: open });
-  const choices = destinations.data ?? [];
-  const nameOf = (id: string | null, servers: readonly Server[]) => servers.find((server) => server.id === id)?.name;
+  const choices = useMoveChoices(subject, { enabled: open });
+  const sources: readonly MoveSource[] = choices.data ?? [];
+  const source = sources.length === 1 ? sources[0] : sources.find(({ server }) => server.id === picked);
+  const from = source?.server.id ?? null;
+  const destinations = source?.destinations ?? [];
+  const nameOf = (id: string | null, servers: readonly { readonly id: string; readonly name: string }[]) => servers.find((server) => server.id === id)?.name;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -28,28 +29,28 @@ export function MoveServiceDialog({ subject, runningOn, open, onOpenChange, onMo
         <DialogHeader>
           <DialogTitle>{`Move ${subject.service}`}</DialogTitle>
         </DialogHeader>
-        {runningOn.length > 1 ? (
+        {sources.length > 1 ? (
           <Field>
             <FieldLabel>From</FieldLabel>
-            <Select value={from} onValueChange={(next) => { setFrom(next); setTo(null); }}>
-              <SelectTrigger aria-label="From"><SelectValue placeholder="Pick a server">{nameOf(from, runningOn)}</SelectValue></SelectTrigger>
+            <Select value={from} onValueChange={(next) => { setPicked(next); setTo(null); }}>
+              <SelectTrigger aria-label="From"><SelectValue placeholder="Pick a server">{nameOf(from, sources.map(({ server }) => server))}</SelectValue></SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {runningOn.map((server) => <SelectItem key={server.id} value={server.id} label={server.name}>{server.name}</SelectItem>)}
+                  {sources.map(({ server }) => <SelectItem key={server.id} value={server.id} label={server.name}>{server.name}</SelectItem>)}
                 </SelectGroup>
               </SelectContent>
             </Select>
           </Field>
         ) : null}
-        <Field data-invalid={destinations.isError || undefined}>
+        <Field data-invalid={choices.isError || undefined}>
           <FieldLabel>To</FieldLabel>
-          <Select value={to} disabled={from === null || !destinations.isSuccess} onValueChange={setTo}>
+          <Select value={to} disabled={source === undefined} onValueChange={setTo}>
             <SelectTrigger aria-label="To">
-              <SelectValue placeholder={destinations.isFetching ? "Loading…" : "Pick a server"}>{nameOf(to, choices.map(({ server }) => server))}</SelectValue>
+              <SelectValue placeholder={choices.isFetching ? "Loading…" : "Pick a server"}>{nameOf(to, destinations.map(({ server }) => server))}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {choices.map(({ server, refused }) => (
+                {destinations.map(({ server, refused }) => (
                   <SelectItem key={server.id} value={server.id} label={server.name} disabled={refused !== undefined}>
                     {refused === undefined ? server.name : `${server.name}, ${DESTINATION_REFUSED[refused].toLowerCase()}`}
                   </SelectItem>
@@ -57,7 +58,8 @@ export function MoveServiceDialog({ subject, runningOn, open, onOpenChange, onMo
               </SelectGroup>
             </SelectContent>
           </Select>
-          {destinations.isError ? <FieldError>{toErrorMessage(destinations.error, "Couldn't read the servers.")}</FieldError> : null}
+          {choices.isError ? <FieldError>{toErrorMessage(choices.error, "Couldn't read the servers.")}</FieldError> : null}
+          {choices.isSuccess && sources.length === 0 ? <FieldError>No copy to move.</FieldError> : null}
         </Field>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
