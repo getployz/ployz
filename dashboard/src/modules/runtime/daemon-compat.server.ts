@@ -2,21 +2,23 @@ import "@tanstack/react-start/server-only";
 import type { Machine, RuntimeView } from "@ployz/sdk";
 import { Effect } from "effect";
 import { viewServers, requirements, serversLacking, type Requirement } from "#/modules/runtime/daemon-compat";
-import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntime, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
+import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** The Servers `include` picks from `view`, every one by default, whose records say they can't run EnsureContainer. */
 export const lackingEnsure = (view: RuntimeView | null, include?: (machine: Machine) => boolean) =>
   serversLacking(viewServers(view, include), requirements.ensureContainer);
 
-/** The Servers whose records say they lack `requirement`. No answer names none: the call is attempted. */
-export const serversLackingIn = (organizationId: string, requirement: Requirement) => firstRuntimeRows(organizationId).pipe(
-  Effect.map((view) => serversLacking(viewServers(view), requirement)),
-  Effect.orElseSucceed((): string[] => []),
-);
+export type ServersLacking = { readonly checked: true; readonly lacking: readonly string[] } | { readonly checked: false };
 
-/**
- * The Servers whose records say they can't run EnsureContainer. A Deploy's plan can create or remove a Container on any
- * Server, and Cloud only reads it as it runs, so a Deploy counts them all. A Server Cloud can't read is attempted, as
- * are all of them when there are no rows.
- */
+const unchecked: ServersLacking = { checked: false };
+const SERVERS_CHECK_CLUSTER_BUDGET_MS = 5_000;
+
+export const serversLackingIn = (organizationId: string, requirement: Requirement) => Effect.gen(function* () {
+  const read = yield* (yield* OrganizationRuntime).rows(organizationId);
+  if (read.kind === "unpaired") return { checked: true, lacking: [] } satisfies ServersLacking;
+  if (read.kind === "unreachable" || incompleteKeys(read.view, "machine").length > 0) return unchecked;
+  return { checked: true, lacking: serversLacking(viewServers(read.view), requirement) } satisfies ServersLacking;
+}).pipe(withClusterBudget(SERVERS_CHECK_CLUSTER_BUDGET_MS), Effect.orElseSucceed(() => unchecked));
+
 export const serversLackingEnsure = (organizationId: string) => serversLackingIn(organizationId, requirements.ensureContainer);

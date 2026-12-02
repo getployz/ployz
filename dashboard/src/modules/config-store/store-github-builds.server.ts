@@ -175,10 +175,6 @@ const serversBuild = (organizationId: string) => firstRuntimeRows(organizationId
   Effect.orElseSucceed(() => true),
 );
 
-/**
- * The Servers whose records say they can't read a Build Grant back. Any Server may mint the grant, so one such Server
- * is enough to send the build to its next Builder. No answer names none: the build is attempted.
- */
 const serversLackingGrants = (organizationId: string) => serversLackingIn(organizationId, requirements.buildGrantInspect);
 
 const pinAndPrefetch = Effect.fn("StoreGithub.pinAndPrefetch")(function* (store: ConfigStore, data: ConfigDeploymentAdmittedEventData, runner: string) {
@@ -393,8 +389,9 @@ const prepareStoreGithubBuild = Effect.fn("StoreGithub.prepare")(function* (
     if (workflow.readiness === "setup_needed" || !workflow.fullName || !workflow.defaultBranch) {
       return skip(`${repository} has no .github/workflows/ployz-build.yml on its default branch`);
     }
-    const lacking = yield* reads.lacking;
-    if (lacking.length > 0) return skip(`GitHub builds need a newer Ployz on ${lacking.join(", ")}`);
+    const servers = yield* reads.lacking;
+    if (!servers.checked) return skip("Cloud couldn't check whether your servers can take GitHub builds");
+    if (servers.lacking.length > 0) return skip(`GitHub builds need a newer Ployz on ${servers.lacking.join(", ")}`);
     const start = yield* withDeployDial(organizationId, ({ connections, expect }) => store.githubStart(target.build, connections, expect, reads.attempt));
     const ask = { build: target.build, installationId, repositoryId: target.repositoryId, repository: workflow.fullName };
     if (start.kind === "follow") {
