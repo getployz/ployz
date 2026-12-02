@@ -136,7 +136,7 @@ export const executeCleanupOnce = Effect.fn("NamespaceCleanup.execute")(function
   const state = yield* rows.executeOnce({
     id,
     runId,
-    lost: ended("lost"),
+    onRunning: { end: ended("lost") },
     endsFrom: ["running", "unknown"],
     prepare: Effect.gen(function* () {
       const [row] = yield* drizzle.select({ namespace: namespaceCleanup.namespace, confirmDataLoss: namespaceCleanup.confirmDataLoss })

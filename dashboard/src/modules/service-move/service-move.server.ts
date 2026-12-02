@@ -52,7 +52,6 @@ export type ServiceMoveInput = {
   readonly to: MachineId;
 };
 
-/** Holds the Service's admission until the transaction ends, so a move and a restart, start or stop can't both pass. */
 export const lockServiceAdmission = (organizationId: string, qualified: string) =>
   Effect.flatMap(Database, ({ drizzle }) =>
     drizzle.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`service-admission:${organizationId}/${qualified}`}, 0))`));
@@ -92,7 +91,6 @@ const activeAct = Effect.fn("ServiceMove.activeAct")(function* (organizationId: 
   return busyOperation({ id: row.id, run: `${row.verb} ${row.service}`, state: row.state === "accepted" ? "accepted" : "running", requestedAt: row.requestedAt });
 });
 
-/** Run in the admission's transaction: the lock it takes holds until that commits. */
 export const requestServiceMove = Effect.fn("ServiceMove.request")(function* (
   caller: { readonly organizationId: string; readonly userId: string },
   input: ServiceMoveInput,
@@ -124,18 +122,13 @@ export const requestServiceMove = Effect.fn("ServiceMove.request")(function* (
 export const bindServiceMoveRun = (request: MoveRequest, runId: string) =>
   rows.bind(request.attemptId, runId, [eq(serviceMove.organizationId, request.organizationId)]);
 
-/**
- * Ask the Engine once (see `attemptRows`' `executeOnce`), with the deadline inside the native call. A running row is
- * never ended here: a retried step waits on the call, and only the sweep ends a row whose call is surely gone. Only the Engine's own refusal ends it refused; `unavailable` may come after the new copy
- * started, so it ends lost.
- */
 export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function* (request: MoveRequest, runId: string) {
   const { drizzle } = yield* Database;
   const id = request.attemptId;
   const state = yield* rows.executeOnce({
     id,
     runId,
-    lost: null,
+    onRunning: "wait",
     endsFrom: ["running"],
     prepare: Effect.gen(function* () {
       const [row] = yield* drizzle.select().from(serviceMove).where(eq(serviceMove.id, id));
@@ -158,11 +151,7 @@ export const executeServiceMoveOnce = Effect.fn("ServiceMove.execute")(function*
 
 const RUN_ENDS = { failure: "not_started", cancellation: "cancelled" } as const satisfies Record<string, Exclude<ServiceMoveEndCode, "refused">>;
 
-/**
- * A run that failed for good or was cancelled ends only a pending row, which never asked the Engine. A running row's
- * call may still be alive, so it stays active until that call answers or the sweep ends it past the call's deadline.
- */
-export const closeServiceMoveRun = Effect.fn("ServiceMove.closeRun")(function* (runId: string, reason: keyof typeof RUN_ENDS, attemptId?: string) {
+export const closePendingServiceMove = Effect.fn("ServiceMove.closePending")(function* (runId: string, reason: keyof typeof RUN_ENDS, attemptId?: string) {
   const { drizzle } = yield* Database;
   const closed = yield* drizzle.update(serviceMove).set(ended(RUN_ENDS[reason])).where(and(
     eq(serviceMove.state, "pending"),

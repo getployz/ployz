@@ -179,7 +179,6 @@ const writeLegs = (request: ActRequest, runId: string, legs: ServiceActLeg[]) =>
     drizzle.update(serviceAct).set({ legs }).where(and(owned(request, runId), eq(serviceAct.state, "running"))).returning({ id: serviceAct.id }))
     .pipe(Effect.map((rows) => rows.length > 0));
 
-/** The Server confirmed it has no Container `container`, such as an old copy a move's retirement removed. */
 const absent = (error: PloyzSdkError, container: string) =>
   Schema.is(Schema.Struct({ code: Schema.Literal("not_found"), message: Schema.Literal(`container ${container} was not found`) }))(
     "cause" in error ? error.cause : undefined,

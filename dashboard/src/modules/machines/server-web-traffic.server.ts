@@ -186,7 +186,7 @@ export const executeWebTrafficOnce = Effect.fn("ServerWebTraffic.execute")(funct
   const state = yield* rows.executeOnce({
     id,
     runId,
-    lost: failed(RUN_ENDS.failure.running),
+    onRunning: { end: failed(RUN_ENDS.failure.running) },
     endsFrom: ["running"],
     prepare: Effect.gen(function* () {
       const [row] = yield* drizzle.select({ want: serverWebTrafficAttempt.want }).from(serverWebTrafficAttempt)

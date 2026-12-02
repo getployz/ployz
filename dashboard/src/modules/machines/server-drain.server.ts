@@ -351,7 +351,7 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
   const state = yield* rows.executeOnce({
     id,
     runId,
-    lost: ended("lost"),
+    onRunning: { end: ended("lost") },
     endsFrom: ["running", "unknown"],
     prepare: Effect.gen(function* () {
       const [row] = yield* drizzle.select({
