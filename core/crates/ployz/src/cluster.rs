@@ -893,9 +893,6 @@ impl Client {
         }
     }
 
-    /// [`Self::machines`] with only the unary retries to bound it. The reads that listed
-    /// Machines this way before the Machine list had a deadline keep it: a slow daemon still
-    /// answers them.
     pub(crate) async fn machines_uncapped(
         &mut self,
     ) -> Result<Vec<MachineObservation>, ConnectError> {
@@ -904,7 +901,6 @@ impl Client {
             .map(|list| list.machines)
     }
 
-    /// The entry Machine's listing for `request`, bounded like [`Self::machines_uncapped`].
     pub(crate) async fn machine_list_uncapped(
         &mut self,
         request: ListMachinesRequest,

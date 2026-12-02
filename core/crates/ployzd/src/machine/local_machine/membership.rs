@@ -103,7 +103,7 @@ impl LocalMachine {
                     network,
                     machines: Vec::new(),
                     target_versions: BTreeMap::new(),
-                    doors: declared_doors(replicated).await,
+                    doors: doors_if_readable(replicated).await,
                 }),
                 machines: telemetry.overlay(slim(), &entry_id),
             });
@@ -120,7 +120,7 @@ impl LocalMachine {
                         network,
                         machines: machines.clone(),
                         target_versions: replicated.version().await?,
-                        doors: declared_doors(replicated).await,
+                        doors: doors_if_readable(replicated).await,
                     }),
                     machines: telemetry.overlay(machines, &entry_id),
                 })
@@ -136,8 +136,7 @@ impl LocalMachine {
     }
 }
 
-/// A listing never fails for the declaration: without it, readers infer the Doors.
-async fn declared_doors(replicated: &ReplicatedStore) -> Option<IngressDoors> {
+async fn doors_if_readable(replicated: &ReplicatedStore) -> Option<IngressDoors> {
     match replicated.cluster_doors().await {
         Ok(declared) => declared.followed(),
         Err(error) => {

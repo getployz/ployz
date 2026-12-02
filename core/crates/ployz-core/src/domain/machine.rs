@@ -99,7 +99,6 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// A copy without the join approval, made without copying the approval.
     #[must_use]
     pub fn without_join_approval(&self) -> Self {
         let Self {

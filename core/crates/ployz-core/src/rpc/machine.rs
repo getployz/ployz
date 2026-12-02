@@ -285,7 +285,7 @@ impl ListedJoinRecords {
 pub enum ListedProjection {
     /// The Machines and the declared Doors.
     Doors,
-    /// The enrollment snapshot's network and Machines, with no Machines beside it.
+    /// The enrollment snapshot's network and Machines; the listing's own Machines are empty.
     Allocation,
     /// The enrollment snapshot's network and store versions only.
     Versions,

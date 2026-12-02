@@ -437,8 +437,6 @@ fn codec_errors_keep_their_sentences() {
     }
 }
 
-/// A daemon that doesn't know a projection a newer reader asks for answers the full listing
-/// instead of refusing the read.
 #[test]
 fn an_unknown_listing_projection_asks_for_the_full_listing() {
     let request: ListMachinesRequest =

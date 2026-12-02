@@ -1808,8 +1808,6 @@ async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// Each projection answers what its reader takes from the full listing, without the join
-/// approvals the full listing carries.
 #[tokio::test]
 async fn each_listing_projection_answers_its_part_of_the_full_listing_without_approvals() {
     use futures_util::{SinkExt, StreamExt};
