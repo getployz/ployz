@@ -296,23 +296,20 @@ fn bodies(site: &[Value]) -> [String; 2] {
         .find(|route| route["match"] == json!([{"method": ["GET"], "path": [TRACE_PATH]}]))
         .expect("the site answers the trace page");
     let body = page["handle"][0]["body"].as_str().unwrap();
-    let prepare = prepare_trace();
-    let handlers = prepare["handle"].as_array().unwrap();
-    let cloudflare = &handlers.last().unwrap()["routes"][0];
+    let prepare = prepare_trace(None);
+    let cloudflare = &prepare["handle"].as_array().unwrap().last().unwrap()["routes"][0];
     assert_eq!(
         cloudflare["match"][0]["remote_ip"]["ranges"][0],
         "173.245.48.0/20"
     );
-    let lines = |vars: &Value| vars[CLOUDFLARE_LINES_VAR].as_str().unwrap().to_owned();
-    let unset = handlers
-        .iter()
-        .find(|handler| handler["handler"] == "vars")
-        .expect("the page starts with no Cloudflare lines");
+    let lines = cloudflare["handle"][0][CLOUDFLARE_LINES_VAR]
+        .as_str()
+        .unwrap();
     let placeholder = format!("{{http.vars.{CLOUDFLARE_LINES_VAR}}}");
     assert!(body.ends_with(&placeholder), "{body}");
     [
-        body.replace(&placeholder, &lines(&cloudflare["handle"][0])),
-        body.replace(&placeholder, &lines(unset)),
+        body.replace(&placeholder, lines),
+        body.replace(&placeholder, ""),
     ]
 }
 
@@ -406,7 +403,12 @@ fn every_site_and_the_error_page_set_the_ployz_headers() {
             shared[0]["handle"].as_array().unwrap().contains(&headers),
             "{server}"
         );
-        assert!(shared.contains(&prepare_trace()), "{server}");
+        assert!(
+            shared
+                .iter()
+                .any(|route| route["handle"] == prepare_trace(None)["handle"]),
+            "{server}"
+        );
         for route in super::sites(&config, listen) {
             bodies(route["handle"][0]["routes"].as_array().unwrap());
             sites += 1;

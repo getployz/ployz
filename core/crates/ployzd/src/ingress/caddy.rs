@@ -557,6 +557,10 @@ fn answer(
     answer.with(handles)
 }
 
+fn plain_http_visitor() -> Value {
+    json!({"header": {"X-Forwarded-Proto": ["http"]}})
+}
+
 /// The routes of one listener, and the hostnames that log to the request file.
 struct Listener {
     door: Door,
@@ -575,7 +579,9 @@ impl Listener {
                 "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
             }));
         }
-        shared.push(prepare_trace());
+        shared.push(prepare_trace(
+            (door == Door::Tunnel).then(plain_http_visitor),
+        ));
         Self {
             door,
             shared,
@@ -603,7 +609,7 @@ impl Listener {
         }
         if self.door == Door::Tunnel {
             routes.push(json!({
-                "match": [{"header": {"X-Forwarded-Proto": ["http"]}}],
+                "match": [plain_http_visitor()],
                 "handle": [redirect("https://{http.request.host}{http.request.uri}")],
             }));
         }

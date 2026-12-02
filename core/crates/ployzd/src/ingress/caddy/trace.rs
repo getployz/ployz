@@ -146,20 +146,23 @@ impl<'a> Trace<'a> {
 pub(super) const CLOUDFLARE_LINES_VAR: &str = "ployz_trace_cloudflare";
 
 /// Request values reach the page matched whole, or left empty.
-pub(super) fn prepare_trace() -> Value {
+pub(super) fn prepare_trace(unless: Option<Value>) -> Value {
     let cloudflare_lines: String = CLOUDFLARE_FIELDS
         .iter()
         .map(|(key, value)| format!("{key}={value}\n"))
         .collect();
+    let mut request = json!({"method": ["GET"], "path": [TRACE_PATH]});
+    if let (Some(request), Some(unless)) = (request.as_object_mut(), unless) {
+        request.insert("not".to_owned(), json!([unless]));
+    }
     json!({
-        "match": [{"method": ["GET"], "path": [TRACE_PATH]}],
+        "match": [request],
         "handle": [
             map("http.request.tls.version", "ployz_trace_tls", "tls[0-9]+[.][0-9]+"),
             map("http.request.tls.server_name", "ployz_trace_sni", "[A-Za-z0-9._:-]+"),
             map("http.request.header.Cf-Ray", "ployz_trace_ray", "[0-9A-Fa-f]{16,32}-[A-Z]{3}"),
             headers_response(json!({"Content-Type": ["text/plain; charset=utf-8"]}), false),
             headers_response(json!({"Cache-Control": ["no-store"]}), false),
-            {"handler": "vars", CLOUDFLARE_LINES_VAR: ""},
             subroute(vec![json!({
                 "match": [{"remote_ip": {"ranges": CLOUDFLARE_RANGES}}],
                 "handle": [{"handler": "vars", CLOUDFLARE_LINES_VAR: cloudflare_lines}],
