@@ -27,10 +27,18 @@ pub(crate) struct FreshJoin {
 impl LocalMachine {
     /// The joins waiting for a person's approval: drafted and not yet approved, or answered
     /// under a key other than the one the joiner said it waits for, which that joiner refuses.
-    pub(crate) async fn pending_joins(&self) -> Result<PendingJoins, Error> {
+    pub(crate) async fn pending_joins(
+        &self,
+        only: Option<MachineId>,
+    ) -> Result<PendingJoins, Error> {
         let now = Timestamp::now();
         let mut pending = PendingJoins::default();
-        for draft in self.approvals.unapproved_joins(now)? {
+        for draft in self
+            .approvals
+            .unapproved_joins(now)?
+            .into_iter()
+            .filter(|draft| only.is_none_or(|machine| draft.body.machine.id == machine))
+        {
             if let Some(stored) = &draft.stored
                 && !self.answered_with_another_key(stored, draft.first_key)
             {

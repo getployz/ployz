@@ -85,28 +85,53 @@ pub(crate) async fn sign_waiting_join(
     let Some(signing) = DeviceSigning::load(&key::path(config))? else {
         return Ok(false);
     };
-    let pending = client
-        .call::<op::PendingJoins>(ployz_core::PendingJoinsRequest {}, Call::read())
+    let Some(approval) = signed_waiting_join(client, &signing, expected, &entry).await? else {
+        return Ok(false);
+    };
+    client
+        .call::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
         .await?;
-    let Some(mut body) = pending
+    Ok(true)
+}
+
+pub(crate) async fn signed_waiting_join(
+    client: &mut Client,
+    signing: &DeviceSigning,
+    expected: &ployz_core::RegisterRequest,
+    entry: &JoinEntry,
+) -> Result<Option<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>>, Error> {
+    let pending = client
+        .call::<op::PendingJoins>(
+            ployz_core::PendingJoinsRequest {
+                machine: Some(expected.machine_id),
+            },
+            Call::read(),
+        )
+        .await?;
+    let Some(body) = pending
         .joins
         .into_iter()
         .find(|body| body.machine.id == expected.machine_id)
     else {
-        return Ok(false);
+        return Ok(None);
     };
+    sign_offered_join(signing, expected, body, entry).map(Some)
+}
+
+fn sign_offered_join(
+    signing: &DeviceSigning,
+    expected: &ployz_core::RegisterRequest,
+    mut body: ployz_core::authority::JoinApproval,
+    entry: &JoinEntry,
+) -> Result<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>, Error> {
     if !body.machine.matches_request(expected) {
         return Err(Error::conflict(
             "The waiting join does not match the Server identity, keys, allocation, or policy requested. Nothing was approved.",
         ));
     }
-    check_waiting_join(&body, signing.device_key(), &entry)?;
+    check_waiting_join(&body, signing.device_key(), entry)?;
     show_join(&body);
-    let approval = sign_join(&signing, &mut body)?;
-    client
-        .call::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
-        .await?;
-    Ok(true)
+    sign_join(signing, &mut body)
 }
 
 /// Refuse to sign a join this computer can't vouch for: a body relayed through Cloud for a
@@ -176,12 +201,12 @@ pub(crate) fn refuse_unpinned(
     .hint(Hint::Next(crate::sealing_pin::PIN_COMMAND.to_owned())))
 }
 
-pub(crate) async fn within_approval_window(
+pub(crate) async fn within_approval_window<T>(
     started: tokio::time::Instant,
     name: &ployz_core::MachineName,
     code: &str,
-    approve: impl std::future::Future<Output = Result<bool, Error>>,
-) -> Result<bool, Error> {
+    approve: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
     let window = std::time::Duration::from_millis(ployz_core::ADDING_CLI_APPROVAL_MILLIS);
     tokio::time::timeout_at(started + window, approve)
         .await

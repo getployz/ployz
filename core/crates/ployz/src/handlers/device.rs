@@ -233,7 +233,7 @@ async fn approve_waiting_join(
         let target = MachineTarget::from(machine);
         let pending = client
             .call_shared::<op::PendingJoins>(
-                ployz_core::PendingJoinsRequest {},
+                ployz_core::PendingJoinsRequest::default(),
                 Call::once().to(&target),
             )
             .await

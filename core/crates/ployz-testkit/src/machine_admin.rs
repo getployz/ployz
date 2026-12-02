@@ -224,7 +224,9 @@ impl Cluster {
         let mut client = self.client(entry).await?;
         let pending = response(
             client
-                .pending_joins(op::PendingJoins::into_request(PendingJoinsRequest {}).encode()?)
+                .pending_joins(
+                    op::PendingJoins::into_request(PendingJoinsRequest::default()).encode()?,
+                )
                 .await?
                 .into_inner(),
         )?

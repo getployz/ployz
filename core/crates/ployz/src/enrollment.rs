@@ -118,9 +118,6 @@ fn registration(assignment: &EnrollmentAssignment) -> RegisterRequest {
     request
 }
 
-/// The Register request for an assignment, once the Cluster's snapshot still agrees with the
-/// identity it saved. The saved assignment never holds a claim or a First Key hint, so the
-/// check compares without them.
 fn checked_registration(
     assignment: &EnrollmentAssignment,
     snapshot: &ployz_core::EnrollmentSnapshot,
@@ -129,6 +126,7 @@ fn checked_registration(
     saved.request.capabilities = Vec::new();
     saved.request.first_key = None;
     saved.request.adding_cli_approves = false;
+    saved.request.join_approval = None;
     ployz_core::allocate_enrollment(&saved.request, snapshot, std::slice::from_ref(&saved))
         .map_err(|error| {
             let conflict = RpcError::conflict(error.to_string());

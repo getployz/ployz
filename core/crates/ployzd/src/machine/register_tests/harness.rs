@@ -211,7 +211,7 @@ pub(super) async fn register_approved(
         answered => return answered,
     }
     let mut body = entry
-        .pending_joins()
+        .pending_joins(None)
         .await?
         .joins
         .into_iter()

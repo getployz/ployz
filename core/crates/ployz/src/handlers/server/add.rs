@@ -118,50 +118,56 @@ pub(in crate::handlers) fn add(
         assignment.request.first_key = first_key;
         assignment.request.adding_cli_approves = own_device.is_some();
         let assigned = assignment.machine.clone();
-        let registration =
-            match crate::enrollment::publish_enrollment(&mut entry, &assignment).await {
-                Err(error)
-                    if error.enforcement().is_some_and(|gate| {
-                        gate.capability == ployz_core::JOIN_APPROVAL_CAPABILITY
+        let registration = match crate::enrollment::publish_enrollment(&mut entry, &assignment)
+            .await
+        {
+            Err(error)
+                if error.enforcement().is_some_and(|gate| {
+                    gate.capability == ployz_core::JOIN_APPROVAL_CAPABILITY
                         // A forgotten Server needs a new identity, not an approval.
                         && gate.reason != Some(ployz_core::GateReason::MemberRemoved)
-                    }) =>
-                {
-                    let refused_after_draft = tokio::time::Instant::now();
-                    let code = ployz_core::authority::join::code(assigned.id, assigned.public_key);
-                    let signed = crate::device::within_approval_window(
-                        refused_after_draft,
-                        &assigned.name,
-                        &code,
-                        async {
-                            crate::device::sign_waiting_join(
-                                &mut entry,
-                                config.path(),
-                                &ployz_core::RegisterRequest {
-                                    assigned_subnet: Some(assigned.subnet),
-                                    ..assignment.request.clone()
-                                },
-                                if entry_answers {
-                                    crate::device::JoinEntry::Chosen {
-                                        pins_its_devices: true,
-                                    }
-                                } else {
-                                    crate::device::JoinEntry::relayed(config.path()).await?
-                                },
-                            )
-                            .await
-                        },
-                    )
-                    .await?;
-                    if !signed {
-                        return Err(Error::from(error)
-                            .hint(Hint::Next(format!("ployz device approve --join {code}"))));
+                }) =>
+            {
+                let refused_after_draft = tokio::time::Instant::now();
+                let code = ployz_core::authority::join::code(assigned.id, assigned.public_key);
+                let expected = ployz_core::RegisterRequest {
+                    assigned_subnet: Some(assigned.subnet),
+                    ..assignment.request.clone()
+                };
+                let join_entry = if entry_answers {
+                    crate::device::JoinEntry::Chosen {
+                        pins_its_devices: true,
                     }
-                    assignment.request.adding_cli_approves = false;
-                    crate::enrollment::publish_enrollment(&mut entry, &assignment).await?
-                }
-                result => result?,
-            };
+                } else {
+                    crate::device::JoinEntry::relayed(config.path()).await?
+                };
+                let next = || Hint::Next(format!("ployz device approve --join {code}"));
+                let Some(signing) =
+                    crate::device::DeviceSigning::load(&crate::device::key::path(config.path()))?
+                else {
+                    return Err(Error::from(error).hint(next()));
+                };
+                let approval = crate::device::within_approval_window(
+                    refused_after_draft,
+                    &assigned.name,
+                    &code,
+                    crate::device::signed_waiting_join(
+                        &mut entry,
+                        &signing,
+                        &expected,
+                        &join_entry,
+                    ),
+                )
+                .await?;
+                let Some(approval) = approval else {
+                    return Err(Error::from(error).hint(next()));
+                };
+                let mut approved = assignment.clone();
+                approved.request.join_approval = Some(approval);
+                crate::enrollment::publish_enrollment(&mut entry, &approved).await?
+            }
+            result => result?,
+        };
         let approved = registration.assigned_machine.join_approval.is_some();
         let pin = join_pin(own_device, entry_answers.then_some(&registration.devices));
         let (_, join_confirmation) = machine::enroll_member(
