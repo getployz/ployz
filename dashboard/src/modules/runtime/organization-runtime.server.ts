@@ -329,6 +329,7 @@ export function makeOrganizationRuntimeLayer(
         leases: number;
         leader?: Fiber.Fiber<unknown, unknown>;
         readonly clusterClockStarts: Deferred.Deferred<void>;
+        readonly clusterClockStops: Deferred.Deferred<void>;
         readonly read: Deferred.Deferred<RuntimeRowsRead, Error | RuntimeConnectionFailure>;
       };
       const cohorts = new Map<string, Set<Cohort>>();
@@ -566,6 +567,7 @@ export function makeOrganizationRuntimeLayer(
           if (opened.status === "unreachable") return { kind: "unreachable" } as const;
           cohort.joinable = false;
           const view = yield* opened.session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
+          yield* Deferred.succeed(cohort.clusterClockStops, undefined);
           const pairing = yield* stillPaired(organizationId, cohort);
           return pairing === "paired" ? { kind: "rows", view } as const : { kind: pairing } as const;
         }).pipe(
@@ -573,6 +575,7 @@ export function makeOrganizationRuntimeLayer(
           Effect.onExit((exit) => Effect.sync(() => { cohort.joinable = false; }).pipe(
             Effect.andThen(Deferred.done(cohort.read, exit)),
             Effect.andThen(Deferred.succeed(cohort.clusterClockStarts, undefined)),
+            Effect.andThen(Deferred.succeed(cohort.clusterClockStops, undefined)),
           )),
           Effect.ensuring(Scope.close(scope, Exit.void)),
         );
@@ -588,7 +591,7 @@ export function makeOrganizationRuntimeLayer(
           }
           open.joinable = false;
         }
-        const cohort: Cohort = { witnessed, joinable: true, removed: false, leases: 1, clusterClockStarts: Deferred.makeUnsafe(), read: Deferred.makeUnsafe() };
+        const cohort: Cohort = { witnessed, joinable: true, removed: false, leases: 1, clusterClockStarts: Deferred.makeUnsafe(), clusterClockStops: Deferred.makeUnsafe(), read: Deferred.makeUnsafe() };
         live.add(cohort);
         cohort.leader = yield* Effect.forkIn(lead(organizationId, cohort), layerScope);
         return cohort;
@@ -608,7 +611,8 @@ export function makeOrganizationRuntimeLayer(
         if (witnessed === null) return { kind: "unpaired" } satisfies RuntimeRowsRead;
         const cohort = yield* Effect.acquireRelease(join(organizationId, witnessed), (cohort) => leave(organizationId, cohort));
         yield* Deferred.await(cohort.clusterClockStarts);
-        return yield* clusterRead(Deferred.await(cohort.read));
+        yield* clusterRead(Deferred.await(cohort.clusterClockStops));
+        return yield* Deferred.await(cohort.read);
       }, Effect.scoped);
       return {
         cancel,

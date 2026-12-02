@@ -1223,3 +1223,22 @@ it.effect("rows read under a pairing that changed before they came back are neve
     }).pipe(Effect.provide(cluster.layer));
   }),
 );
+
+it.effect("a pairing check that outlasts the budget after the rows came back still hands them over", () =>
+  Effect.gen(function* () {
+    const cluster = yield* fleetRuntime;
+    const checking = yield* Queue.unbounded<void>();
+    let witnessed = 0;
+    cluster.witness(() => Effect.suspend(() => (witnessed += 1) === 1
+      ? Effect.succeed({ ...cluster.pairing })
+      : Queue.offer(checking, undefined).pipe(Effect.andThen(Effect.sleep("10 seconds")), Effect.as({ ...cluster.pairing }))));
+    cluster.dial();
+    cluster.frame();
+    yield* Effect.gen(function* () {
+      const reading = yield* firstRuntimeRows("org-1").pipe(Effect.forkChild);
+      yield* Queue.take(checking);
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual((yield* Fiber.join(reading))?.machines.length, 250);
+    }).pipe(Effect.provide(cluster.layer));
+  }),
+);

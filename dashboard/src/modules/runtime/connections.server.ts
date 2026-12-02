@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import { sha256Hex } from "#/lib/hash.server";
 import type { EncryptedSecretValue } from "#/db/tables";
-import { organizationMachine } from "#/modules/machines/tables";
+import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { Database } from "#/server/database.server";
@@ -61,9 +61,19 @@ export const currentGeneration = Effect.fn("MachineConnections.generation")(func
 });
 
 export const witnessPairing = Effect.fn("MachineConnections.witness")(function* (organizationId: string) {
-  const generation = yield* currentGeneration(organizationId);
-  if (generation === null) return null;
-  return { generation, sealingPublicKey: (yield* readSealingPublicKey(organizationId, generation)) ?? null };
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({
+    encryptedPairingSecret: organizationPairing.encryptedPairingSecret,
+    removalStartedAt: organizationPairing.removalStartedAt,
+    clusterKey: clusterSealingKey.clusterKey,
+    publicKey: clusterSealingKey.publicKey,
+  }).from(organizationPairing)
+    .leftJoin(clusterSealingKey, eq(clusterSealingKey.organizationId, organizationPairing.organizationId))
+    .where(eq(organizationPairing.organizationId, organizationId));
+  const [pairing] = rows;
+  if (!pairing || pairing.removalStartedAt !== null) return null;
+  const generation = sha256Hex(yield* decryptPairingSecret(pairing.encryptedPairingSecret));
+  return { generation, sealingPublicKey: rows.find(({ clusterKey }) => clusterKey === generation)?.publicKey ?? null };
 });
 
 /** The current pairing and the Machine that founded it, once one has; null without a current pairing. */
