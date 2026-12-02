@@ -94,6 +94,7 @@ const CALLS: &[Call] = &[
         "key scope",
         &["key", "scope", "ABCD-EFGH", "--env", "production"],
     ),
+    call("mcp", &["mcp"]),
     call("metrics", &["metrics", "web"]),
     call("org build-order", &["org", "build-order"]),
     call("org leave", &["org", "leave", "--yes"]),

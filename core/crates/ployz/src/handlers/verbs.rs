@@ -749,7 +749,7 @@ pub(crate) const LOGS: Verb = Verb::cloud_as(
 )
 .keeps_running(KeepsRunning::With("--follow"))
 .docs("observe/logs.md");
-pub(crate) const MCP: Verb = Verb::local("mcp", Never, mcp::command, mcp::serve)
+pub(crate) const MCP: Verb = Verb::local_as("mcp", Never, mcp::command, Run::Raw(mcp::serve))
     .refuses_json()
     .docs("cli/overview.md");
 pub(crate) const EVENTS: Verb = Verb::cloud_as(
