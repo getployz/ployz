@@ -1181,6 +1181,8 @@ To add a forgotten server back, run `ployz server add --reset` for it with a new
 `ployz server add` is refused, and the token that add used can't add it again; see
 [A forgotten server is refused when you add it again](../troubleshooting/servers.md#a-forgotten-server-is-refused-when-you-add-it-again).
 `--reset` resets the server first and asks before it does; `--yes` skips the question.
+A reset empties `/var/lib/ployz`, apart from host preparation's `prepare/`. That folder belongs to
+Ployz, so keep nothing of your own in it.
 That reset can delete the server's mirrors, so don't use it while a mirror there may be the last copy
 of a volume.
 
