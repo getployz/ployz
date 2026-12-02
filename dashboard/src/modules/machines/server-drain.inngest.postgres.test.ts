@@ -739,7 +739,6 @@ describe("drain-server", () => {
     expect((await rows())[0]?.report).toEqual(keptReport);
   });
 
-  // Catches a cancel freeing the Server for a second Drain while the Engine still drains it.
   it("a cancel while the Engine works keeps the row running, so the Server isn't drained twice, until the report finishes it", async () => {
     await request();
     drainAnswer = async () => {

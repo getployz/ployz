@@ -164,7 +164,6 @@ export const serverDrainAttempt = pgTable(
     approved: boolean("approved").default(false).notNull(),
     /** A try found the servers silent, so the pending row waits for them rather than for another Drain. */
     serversSilent: boolean("servers_silent").default(false).notNull(),
-    /** Its run was cancelled while the Engine worked: the row stays running until the Engine answers. */
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
   },
   (table) => [

@@ -84,6 +84,7 @@ export function latestDrainOf(row: DrainAttemptRow): Effect.Effect<LatestDrain> 
 
 /** A row whose Engine call already answered ends finished, keeping that answer, whatever ends it. */
 const keepsReport = sql`${serverDrainAttempt.report} is not null`;
+const answeredLate = sql`(${serverDrainAttempt.state} = 'unknown' or ${serverDrainAttempt.cancelledAt} is not null)`;
 
 /** The columns that end a row under `code`; its state follows from the code. */
 const ended = (code: DrainEndCodeWithoutMessage) =>
@@ -408,14 +409,10 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
     }),
     call: ({ scope, store, connections, expect }) =>
       storeTry(() => store.drainMachine(request.organizationId, request.machineId, scope, connections, expect)).pipe(
-        // The answer is kept on the running row while the drain moves its Volumes. A row whose run was cancelled, or
-        // that ended unknown, ends finished with it instead, and moves nothing.
         Effect.map((report) => ({
           report: untried(report),
-          state: sql<DrainState>`case when ${serverDrainAttempt.state} = 'unknown' or ${serverDrainAttempt.cancelledAt} is not null
-            then 'finished' else ${serverDrainAttempt.state} end`,
-          endedAt: sql`case when ${serverDrainAttempt.state} = 'running' and ${serverDrainAttempt.cancelledAt} is not null
-            then ${checkedNow()} else ${serverDrainAttempt.endedAt} end`,
+          state: sql<DrainState>`case when ${answeredLate} then 'finished' else ${serverDrainAttempt.state} end`,
+          endedAt: sql`case when ${answeredLate} and ${serverDrainAttempt.endedAt} is null then ${checkedNow()} else ${serverDrainAttempt.endedAt} end`,
           endCode: null,
           refusalMessage: null,
         })),
@@ -429,49 +426,47 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
   return { attemptId: id, state } satisfies DrainRunReply;
 }, Effect.scoped);
 
-/** How a run that ended for good closes its pending row, which never asked the Engine. */
-const PENDING_ENDS = { failure: "not_started", cancellation: "cancelled" } as const satisfies Record<string, DrainEndCodeWithoutMessage>;
-
-/**
- * A run that failed for good or was cancelled must not leave its row active, nor free it while the Engine may still
- * drain. A pending row never asked the Engine (`not_started`, `cancelled`). A running row that kept the Engine's answer
- * ends finished with it: a Volume move it admitted runs on, and the read gives each Volume's line from that move. A
- * failed run's call has ended, so a running row without an answer ends `lost`. A cancelled run's call may still be
- * working, so its row stays running, marked cancelled, until the Engine's answer finishes it or the sweep ends it
- * `interrupted`. A run cancelled before it bound its row names the row by `attemptId` from its event. How many rows
- * this call ended or marked.
- */
-export const closeDrainRun = Effect.fn("ServerDrain.closeRun")(function* (runId: string, reason: keyof typeof PENDING_ENDS, attemptId?: string) {
+const endPendingRun = Effect.fn("ServerDrain.endPendingRun")(function* (runId: string, code: "not_started" | "cancelled", unboundAttemptId?: string) {
   const { drizzle } = yield* Database;
-  const table = serverDrainAttempt;
-  const pending = yield* drizzle.update(table).set(ended(PENDING_ENDS[reason])).where(and(
-    eq(table.state, "pending"),
+  const closed = yield* drizzle.update(serverDrainAttempt).set(ended(code)).where(and(
+    eq(serverDrainAttempt.state, "pending"),
     or(
-      eq(table.inngestRunId, runId),
-      attemptId === undefined ? undefined : and(eq(table.id, attemptId), isNull(table.inngestRunId)),
+      eq(serverDrainAttempt.inngestRunId, runId),
+      unboundAttemptId === undefined ? undefined : and(eq(serverDrainAttempt.id, unboundAttemptId), isNull(serverDrainAttempt.inngestRunId)),
     ),
-  )).returning({ id: table.id });
-  const running = yield* drizzle.update(table).set(reason === "failure"
-    ? {
-      state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'unknown' end`,
-      endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else 'lost' end`,
-      endedAt: sql`now()`,
-    }
-    : {
-      state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'running' end`,
-      endedAt: sql`case when ${keepsReport} then ${checkedNow()} end`,
-      cancelledAt: sql`case when ${keepsReport} then null else now() end`,
-    }).where(and(
-    eq(table.inngestRunId, runId),
-    eq(table.state, "running"),
-    reason === "failure" ? undefined : or(keepsReport, isNull(table.cancelledAt)),
-  )).returning({ id: table.id });
-  return pending.length + running.length;
+  )).returning({ id: serverDrainAttempt.id });
+  return closed.length;
+});
+
+export const failDrainRun = Effect.fn("ServerDrain.failRun")(function* (runId: string, unboundAttemptId?: string) {
+  const { drizzle } = yield* Database;
+  const pending = yield* endPendingRun(runId, "not_started", unboundAttemptId);
+  const running = yield* drizzle.update(serverDrainAttempt).set({
+    state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'unknown' end`,
+    endCode: sql<DrainEndCode | null>`case when ${keepsReport} then null else 'lost' end`,
+    endedAt: checkedNow(),
+  }).where(and(eq(serverDrainAttempt.inngestRunId, runId), eq(serverDrainAttempt.state, "running"))).returning({ id: serverDrainAttempt.id });
+  return pending + running.length;
+});
+
+export const cancelDrainRun = Effect.fn("ServerDrain.cancelRun")(function* (runId: string, unboundAttemptId?: string) {
+  const { drizzle } = yield* Database;
+  const pending = yield* endPendingRun(runId, "cancelled", unboundAttemptId);
+  const running = yield* drizzle.update(serverDrainAttempt).set({
+    state: sql<DrainState>`case when ${keepsReport} then 'finished' else 'running' end`,
+    endedAt: sql`case when ${keepsReport} then ${checkedNow()} end`,
+    cancelledAt: sql`case when ${keepsReport} then null else ${checkedNow()} end`,
+  }).where(and(
+    eq(serverDrainAttempt.inngestRunId, runId),
+    eq(serverDrainAttempt.state, "running"),
+    or(keepsReport, isNull(serverDrainAttempt.cancelledAt)),
+  )).returning({ id: serverDrainAttempt.id });
+  return pending + running.length;
 });
 
 /**
  * The hourly sweep: a request no run picked up in time never starts; a Drain running for a day lost its run, and ends
- * finished when it kept the Engine's answer, else `interrupted` when its run was cancelled and `lost` when not. A request waits its turn while a Drain runs in its Organization or an
+ * finished when it kept the Engine's answer. A request waits its turn while a Drain runs in its Organization or an
  * earlier request is ahead of it, and its time runs from when the Drain before it ended. A Drain gives its turn back
  * while it waits on a Volume move, so another may run then, and that one plans again before it asks the Engine.
  */
