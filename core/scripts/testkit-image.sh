@@ -7,10 +7,6 @@ set -euo pipefail
 # cache produced a different image. Host binaries need Ubuntu 24.04's glibc.
 #   PLOYZ_TESTKIT_IMAGE=$(scripts/testkit-image.sh ployz-testkit-checkout:dev)
 tag=${1:?usage: scripts/testkit-image.sh TAG}
-if [ ! -e /proc/sys/net/bridge/bridge-nf-call-iptables ]; then
-    echo "this host hasn't loaded the br_netfilter kernel module, so no testkit Machine's daemon would start; load it with: sudo modprobe br_netfilter" >&2
-    exit 1
-fi
 base=ployz-testkit-base:local
 # Another checkout can retag $base while this one compiles, so this run reads
 # and writes only image ids and tags carrying its own run id.

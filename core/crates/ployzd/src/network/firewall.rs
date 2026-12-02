@@ -622,11 +622,11 @@ fn filter_bridged() -> Result<(), NetworkError> {
         let cause = match Command::new("modprobe").arg("br_netfilter").output() {
             Ok(output) if output.status.success() => None,
             Ok(output) => Some(format!(
-                "`modprobe br_netfilter` failed: {}. This kernel may not have the module",
+                "`modprobe br_netfilter` failed: {}. This kernel may not have the module. Once it loads, `systemctl start docker` and `systemctl restart ployz`",
                 String::from_utf8_lossy(&output.stderr).trim()
             )),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Some(
-                "modprobe isn't installed to load it. Install the kmod package, then `systemctl restart ployz`"
+                "modprobe isn't installed to load it. Install the kmod package and run `modprobe br_netfilter`, then `systemctl start docker` and `systemctl restart ployz`"
                     .to_owned(),
             ),
             Err(error) => Some(format!("`modprobe br_netfilter` couldn't run: {error}")),
