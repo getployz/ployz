@@ -519,10 +519,17 @@ fn clap_usage(error: &clap::Error) -> Error {
 
 fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
     if matches.get_flag("version") {
-        return crate::ui::finish(
-            &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
-            || crate::ui::stream(format_args!("{}", env!("CARGO_PKG_VERSION"))),
-        );
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "--version answers before any command runs"
+        )]
+        let out = crate::ui::Answer::unlisted();
+        return out
+            .done(
+                &serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }),
+                env!("CARGO_PKG_VERSION"),
+            )
+            .map(drop);
     }
     if matches.subcommand().is_none() {
         if matches.get_flag("json") {
@@ -545,7 +552,12 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
             if matches.value_source("context") == Some(clap::parser::ValueSource::CommandLine) {
                 return Err(Error::usage(format!("ployz {path} doesn't use a context")));
             }
-            return crate::published::run(matches, published, &setup);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a published command is no Verb, and its answer is always a result"
+            )]
+            let out = crate::ui::Answer::unlisted();
+            return crate::published::run(matches, published, &setup, out).map(drop);
         }
         if matches.get_flag("json") {
             return Err(Error::usage(format!("ployz {path} requires a subcommand")));
@@ -756,8 +768,6 @@ where
         }
     })
 }
-
-pub(crate) type Handler = fn(&ArgMatches) -> Result<(), Error>;
 
 #[cfg(test)]
 mod tests {
@@ -1052,7 +1062,7 @@ mod tests {
         assert!(error.is_interrupted());
         let mode = crate::ui::test_mode(true);
         let (result, captured) = crate::ui::captured(|| {
-            crate::ui::emit_committed(
+            crate::ui::Answer::granted().committed(
                 serde_json::json!({"server": {"machine": {"id": original}}}),
                 Err(error),
             )

@@ -273,8 +273,13 @@ where
         )
     })?;
     let cloud_url = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the seam a test runs server add through, past dispatch"
+    )]
+    let out = crate::ui::Follow::past_dispatch();
     enroll_as_add(
-        crate::ui::Follow::granted(),
+        out,
         &EnrollPlan::from_matches(root),
         &token,
         cloud_url,
