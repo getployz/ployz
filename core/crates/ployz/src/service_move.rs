@@ -250,20 +250,15 @@ pub(crate) fn plan(
         })
         .map(|observed| &observed.machine)
         .collect::<Vec<_>>();
-    let mut holders =
-        holding
-            .iter()
-            .map(|machine| {
-                if snapshot.machines.iter().any(|other| {
-                    other.machine.id != machine.id && other.machine.name == machine.name
-                }) {
-                    MachineTarget::from(&machine.id)
-                } else {
-                    MachineTarget::parse(machine.name.as_str())
-                        .expect("a Machine Name is a Machine Target")
-                }
-            })
-            .collect::<Vec<_>>();
+    let mut holders = holding
+        .iter()
+        .map(|machine| match unique_name(snapshot, machine) {
+            Some(name) => {
+                MachineTarget::parse(name.as_str()).expect("a Machine Name is a Machine Target")
+            }
+            None => MachineTarget::from(&machine.id),
+        })
+        .collect::<Vec<_>>();
     holders.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     let unfinished = snapshot
         .containers
@@ -308,10 +303,7 @@ pub(crate) fn plan(
                 Some(volume) => MoveRefusal::Volume {
                     volume: volume.reference.clone(),
                     service,
-                    to: (!snapshot.machines.iter().any(|other| {
-                        other.machine.id != to.machine.id && other.machine.name == to.machine.name
-                    }))
-                    .then_some(to.machine.name),
+                    to: unique_name(snapshot, &to.machine),
                 },
                 None => MoveRefusal::Stays {
                     service,
@@ -435,6 +427,14 @@ pub(crate) fn plan(
         already_in_on_to,
         avoids,
     })
+}
+
+fn unique_name(snapshot: &DeploySnapshot, machine: &Machine) -> Option<MachineName> {
+    (!snapshot
+        .machines
+        .iter()
+        .any(|other| other.machine.id != machine.id && other.machine.name == machine.name))
+    .then(|| machine.name.clone())
 }
 
 impl Planned {
