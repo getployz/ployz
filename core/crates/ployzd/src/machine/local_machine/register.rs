@@ -18,14 +18,31 @@ impl LocalMachine {
     /// Rejects absent assignments, invalid assignments, unavailable storage, or
     /// a Cluster network not yet published.
     pub async fn register(&self, request: RegisterRequest) -> Result<Registered, Error> {
-        self.finish_members(move |local| async move {
-            local.record().require_participating()?;
-            if request.assigned_subnet.is_none() {
-                return Err(Error::MissingAssignment);
-            }
-            local.publish_assignment(request).await
-        })
-        .await
+        let published = self
+            .finish_members(move |local| async move {
+                local.record().require_participating()?;
+                if request.assigned_subnet.is_none() {
+                    return Err(Error::MissingAssignment);
+                }
+                local.publish_assignment(request).await
+            })
+            .await?;
+        let (mut registered, members) = match published {
+            Published::Admitted {
+                registered,
+                members,
+            } => (registered, members),
+            Published::Replayed(registered) => (
+                registered,
+                self.replicated()?.machines().await?.observations,
+            ),
+        };
+        let joiner = registered.assigned_machine.id;
+        registered.visible_peers = members
+            .into_iter()
+            .filter(|machine| machine.id != joiner)
+            .collect();
+        Ok(registered)
     }
 
     /// Admit a joiner, or publish the row of one already admitted. A Forget here never
@@ -33,7 +50,7 @@ impl LocalMachine {
     /// which runs one at a time. A delete gossiped from another Member can, so the
     /// write itself refuses a row this store deleted, and a write that left no row is
     /// refused as a removal.
-    async fn publish_assignment(&self, request: RegisterRequest) -> Result<Registered, Error> {
+    async fn publish_assignment(&self, request: RegisterRequest) -> Result<Published, Error> {
         let replicated = self.replicated()?;
         let declared = replicated
             .cluster_doors()
@@ -43,17 +60,14 @@ impl LocalMachine {
         let publication = replicated.machine_publication().await;
         self.refuse_removed(request.machine_id, Some(request.public_key))
             .await?;
-        let snapshot = ployz_core::EnrollmentSnapshot {
-            network: published_network(&self.record(), replicated).await?,
-            machines: replicated.machines().await?.observations,
-            target_versions: replicated.version().await?,
-            doors: declared.followed(),
-        };
+        let network = published_network(&self.record(), replicated).await?;
         let mut assignment = ployz_core::allocate_enrollment(
             &request,
             &ployz_core::EnrollmentSnapshot {
+                network,
                 machines: Vec::new(),
-                ..snapshot.clone()
+                target_versions: Default::default(),
+                doors: declared.followed(),
             },
             &[],
         )?;
@@ -78,31 +92,26 @@ impl LocalMachine {
                     self.redraft_refused_join(
                         &stored,
                         &assignment.machine,
-                        snapshot.network,
-                        &snapshot.machines,
+                        network,
+                        &replicated.machines().await?.observations,
                         request.first_key,
                     )?;
                 }
                 return self
-                    .replay_join(
-                        stored,
-                        &request,
-                        replicated,
-                        &publication,
-                        snapshot.machines,
-                    )
-                    .await;
+                    .replay_join(stored, &request, replicated, &publication)
+                    .await
+                    .map(Published::Replayed);
             }
         };
+        let members = replicated.machines().await?.observations;
         let subnet = ipnet::Ipv4Net::from(assignment.machine.subnet);
         let admitted = self
             .approvals
             .unexpired_admissions(ployz_core::authority::Timestamp::now())?;
         let unpublished = admitted
             .iter()
-            .filter(|joiner| snapshot.machines.iter().all(|peer| peer.id != joiner.id));
-        if snapshot
-            .machines
+            .filter(|joiner| members.iter().all(|peer| peer.id != joiner.id));
+        if members
             .iter()
             .map(|peer| peer.subnet)
             .chain(unpublished.map(|joiner| joiner.subnet))
@@ -117,13 +126,7 @@ impl LocalMachine {
                 },
             ));
         }
-        let approval = self.admit_join(
-            &fresh,
-            &assignment.machine,
-            snapshot.network,
-            &request,
-            &snapshot.machines,
-        )?;
+        let approval = self.admit_join(&fresh, &assignment.machine, network, &request, &members)?;
         assignment.machine.join_approval = Some(approval.clone());
         assignment.machine.runtime.management_identity = None;
         let seals_trust = claims(&request, ployz_core::JOIN_TRUST_CAPABILITY);
@@ -139,7 +142,7 @@ impl LocalMachine {
             };
         let registration = consumption::StoredRegistration {
             assigned_machine: assignment.machine,
-            target_versions: snapshot.target_versions,
+            target_versions: replicated.version().await?,
             sealing_key,
             devices: self.record().devices().collect(),
             grants: self
@@ -157,7 +160,10 @@ impl LocalMachine {
                 sealed_trust: seals_trust,
             },
         )?;
-        Ok(registration.with_peers_except_joiner(snapshot.machines))
+        Ok(Published::Admitted {
+            registered: registration.without_peers(),
+            members,
+        })
     }
 
     /// The capsule for a joiner: the Sealing Key and `approval`, then this Machine's floors
@@ -186,7 +192,6 @@ impl LocalMachine {
         request: &RegisterRequest,
         replicated: &ReplicatedStore,
         publication: &crate::corrosion::MachinePublicationGuard<'_>,
-        members: Vec<Machine>,
     ) -> Result<Registered, Error> {
         let consumption::JoinReply::Register(registration) = &stored.reply else {
             return Err(Error::JoinConsumed(request.machine_id));
@@ -194,11 +199,11 @@ impl LocalMachine {
         let mut registration = registration.as_ref().clone();
         let Some(confirmation) = &request.join_confirmation else {
             if stored.sealed_trust || !claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
-                return Ok(registration.with_peers_except_joiner(members));
+                return Ok(registration.without_peers());
             }
             let Some(key) = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?
             else {
-                return Ok(registration.with_peers_except_joiner(members));
+                return Ok(registration.without_peers());
             };
             registration.sealing_key = Some(self.seal_capsule(
                 &key,
@@ -212,9 +217,9 @@ impl LocalMachine {
                     reply: consumption::JoinReply::Register(Box::new(registration.clone())),
                     sealed_trust: true,
                 })?;
-            return Ok(registration.with_peers_except_joiner(members));
+            return Ok(registration.without_peers());
         };
-        let mut registration = registration.with_peers_except_joiner(members);
+        let mut registration = registration.without_peers();
         let key = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?;
         let confirmed = key
             .as_ref()
@@ -318,4 +323,12 @@ fn join_trust(record: &LocalMachineRecord) -> crate::sealing_key::JoinTrust {
         removed_grants: record.removed_grants().to_vec(),
         removed_members: record.removed_members().to_vec(),
     }
+}
+
+enum Published {
+    Admitted {
+        registered: Registered,
+        members: Vec<Machine>,
+    },
+    Replayed(Registered),
 }

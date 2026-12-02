@@ -204,16 +204,9 @@ pub(crate) struct StoredRegistration {
 }
 
 impl StoredRegistration {
-    pub(crate) fn with_peers_except_joiner(
-        self,
-        members: Vec<ployz_core::Machine>,
-    ) -> ployz_core::Registered {
-        let joiner = self.assigned_machine.id;
+    pub(crate) fn without_peers(self) -> ployz_core::Registered {
         ployz_core::Registered {
-            visible_peers: members
-                .into_iter()
-                .filter(|machine| machine.id != joiner)
-                .collect(),
+            visible_peers: Vec::new(),
             assigned_machine: self.assigned_machine,
             target_versions: self.target_versions,
             sealing_key: self.sealing_key,

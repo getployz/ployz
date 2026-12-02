@@ -637,13 +637,10 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
     .expect("the Machines view sees the served row")
     .unwrap();
     assert_eq!(target.record().phase(), LocalMachinePhase::Participating);
-    // The entry trusts the joined Machine once it reads its approved row, and that record
-    // change republishes the founder: settle it before the marker.
-    replicated.publish_cluster_network(marker).await.unwrap();
-    entry.replicated().unwrap().machines().await.unwrap();
-    eventually(|| async { replicated.cluster_network().await.unwrap() == Some(network) })
-        .await
-        .expect("the founder republishes once it trusts the joined Machine");
+    assert!(
+        entry.record().pins_machine(&published),
+        "the entry trusts the joined Machine from the confirmation it answered"
+    );
     replicated.publish_cluster_network(marker).await.unwrap();
 
     // `ployz server add` registers through the entry with an empty runtime,
