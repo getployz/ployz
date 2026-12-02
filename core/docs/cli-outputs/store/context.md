@@ -90,7 +90,7 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -202,7 +202,7 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 32
@@ -266,7 +266,7 @@ stderr:
 ```
 error: No Environment named nope in Project shop
 next: ployz env ls --project shop
-valid: fix-db, fix-web, production, qa, staging
+valid: fix-web, production, staging
 ```
 
 ### status with --env override
@@ -682,7 +682,7 @@ stdout:
   ],
   "deploying": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 32

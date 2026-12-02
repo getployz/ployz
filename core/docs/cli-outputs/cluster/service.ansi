@@ -1,45 +1,50 @@
 === service ls :: $ ployz service ls
-SERVICE   PRIVATE DNS   SOURCE   NEXT DEPLOY
+[1mSERVICE   PRIVATE DNS   SOURCE   NEXT DEPLOY[0m
 api       api           image    -
 web       web           image    -
 
 === service inspect :: $ ployz service inspect web
-service                web
-private dns            web
-source                 image
-cpuLimit               - (default)
-healthcheck            - (default)
-image                  "alpine:3.23.3" (default -)
-maxRetries             10 (default)
-memLimit               - (default)
-preDeployCommand       - (default)
-privateDns             "web" (default)
-registryCredential     - (default)
-replicas               2 (default 1)
-restartPolicy          "unless-stopped" (default)
-startCommand           "sh -c 'echo started; while true; do echo tick; sleep 2; done'" (default -)
-template               - (default)
-updateOrder            - (default)
-env.GREETING           "hello"
-env.GREETING.exported  false (default)
-domains                -
+[2mservice[0m                web
+[2mprivate dns[0m            web
+[2msource[0m                 image
+[2mcpuLimit[0m               No limit (default)
+[2mhealthcheck[0m            - (default)
+[2mimage[0m                  "alpine:3.23.3" (no default)
+[2mmaxRetries[0m             10 (default)
+[2mmemLimit[0m               No limit (default)
+[2mplacement[0m              - (default)
+[2mpreDeployCommand[0m       - (default)
+[2mprivateDns[0m             "web" (default)
+[2mregistryCredential[0m     - (default)
+[2mreplicas[0m               2 (default 1)
+[2mrestartPolicy[0m          "unless-stopped" (default)
+[2mstartCommand[0m           "sh -c 'echo started; while true; do echo tick; sleep 2; done'" (no default)
+[2mstopGracePeriod[0m        30 (default)
+[2mstopSignal[0m             Auto (default)
+[2mtemplate[0m               - (default)
+[2mupdateOrder[0m            Automatic (default)
+[2menv.GREETING[0m           "hello"
+[2menv.GREETING.exported[0m  false (default)
+[2mdomains[0m                -
 
 === service inspect --json :: $ ployz service inspect web --json
 {
+  "applied": true,
   "change": null,
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "96430fcc-088f-45be-9cbe-5e67e7e2f507",
+    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "608e4644-cd97-46d2-bb82-416f75554478",
-  "lineage": "608e4644-cd97-46d2-bb82-416f75554478",
+  "id": "08689560-8767-4dea-bb0c-fc80b63c084f",
+  "lineage": "08689560-8767-4dea-bb0c-fc80b63c084f",
   "name": "web",
   "private_dns": "web",
-  "row": "608e4644-cd97-46d2-bb82-416f75554478:node",
+  "rollout": null,
+  "row": "08689560-8767-4dea-bb0c-fc80b63c084f:node",
   "settings": [
     {
       "apply": "staged",
@@ -69,6 +74,12 @@ domains                -
       "apply": "staged",
       "default": null,
       "path": "web.memLimit",
+      "value": null
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.placement",
       "value": null
     },
     {
@@ -108,6 +119,18 @@ domains                -
       "value": "sh -c 'echo started; while true; do echo tick; sleep 2; done'"
     },
     {
+      "apply": "staged",
+      "default": 30,
+      "path": "web.stopGracePeriod",
+      "value": 30
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.stopSignal",
+      "value": null
+    },
+    {
       "apply": "immediate",
       "default": null,
       "path": "web.template",
@@ -123,7 +146,7 @@ domains                -
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "608e4644-cd97-46d2-bb82-416f75554478:variables.GREETING",
+      "row": "08689560-8767-4dea-bb0c-fc80b63c084f:variables.GREETING",
       "value": "hello"
     },
     {
@@ -144,7 +167,8 @@ domains                -
     "privateDns": "web",
     "replicas": 2,
     "restartPolicy": "unless-stopped",
-    "startCommand": "sh -c 'echo started; while true; do echo tick; sleep 2; done'"
+    "startCommand": "sh -c 'echo started; while true; do echo tick; sleep 2; done'",
+    "stopGracePeriod": 30
   }
 }
 

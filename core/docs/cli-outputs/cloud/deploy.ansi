@@ -6,28 +6,29 @@ DEPLOYMENT   STATUS   SAVED REVISION
 {
   "deployments": [
     {
-      "admitted_at": 1792494100,
+      "admitted_at": 1796198859,
       "admitted_by": "Ada Lovelace",
       "ci": null,
       "ended_at": null,
-      "environment_id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+      "environment_id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
       "held": false,
-      "id": "05fd264c-552d-4cbc-89fa-d8b0106636a2",
+      "id": "96e35f6f-19a1-4d55-ad4b-1b83f8b84c41",
       "in_flight": true,
       "message": "Ship everything",
       "number": 1,
       "outcome": null,
+      "prune": true,
       "push": null,
       "remove": false,
       "runner": null,
       "saved": 1,
       "services": [],
       "ships": [
-        "redis",
-        "postgres",
         "worker",
-        "api",
-        "web"
+        "web",
+        "postgres",
+        "redis",
+        "api"
       ],
       "started_at": null,
       "status": "queued",
@@ -35,35 +36,36 @@ DEPLOYMENT   STATUS   SAVED REVISION
     }
   ],
   "environment": {
-    "id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 21
+    "revision": 22
   },
   "in_flight": [
     {
-      "admitted_at": 1792494100,
+      "admitted_at": 1796198859,
       "admitted_by": "Ada Lovelace",
       "ci": null,
       "ended_at": null,
-      "environment_id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+      "environment_id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
       "held": false,
-      "id": "05fd264c-552d-4cbc-89fa-d8b0106636a2",
+      "id": "96e35f6f-19a1-4d55-ad4b-1b83f8b84c41",
       "in_flight": true,
       "message": "Ship everything",
       "number": 1,
       "outcome": null,
+      "prune": true,
       "push": null,
       "remove": false,
       "runner": null,
       "saved": 1,
       "services": [],
       "ships": [
-        "redis",
-        "postgres",
         "worker",
-        "api",
-        "web"
+        "web",
+        "postgres",
+        "redis",
+        "api"
       ],
       "started_at": null,
       "status": "queued",
@@ -71,28 +73,29 @@ DEPLOYMENT   STATUS   SAVED REVISION
     }
   ],
   "latest": {
-    "admitted_at": 1792494100,
+    "admitted_at": 1796198859,
     "admitted_by": "Ada Lovelace",
     "ci": null,
     "ended_at": null,
-    "environment_id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+    "environment_id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "held": false,
-    "id": "05fd264c-552d-4cbc-89fa-d8b0106636a2",
+    "id": "96e35f6f-19a1-4d55-ad4b-1b83f8b84c41",
     "in_flight": true,
     "message": "Ship everything",
     "number": 1,
     "outcome": null,
+    "prune": true,
     "push": null,
     "remove": false,
     "runner": null,
     "saved": 1,
     "services": [],
     "ships": [
-      "redis",
-      "postgres",
       "worker",
-      "api",
-      "web"
+      "web",
+      "postgres",
+      "redis",
+      "api"
     ],
     "started_at": null,
     "status": "queued",
@@ -103,78 +106,78 @@ DEPLOYMENT   STATUS   SAVED REVISION
 
 === deployment show 1 :: $ ployz deployment show 1
 Deployment #1 of shop/production: queued
-  redis: pending
-  postgres: pending
-  worker: pending
   api: pending
+  postgres: pending
+  redis: pending
   web: pending
+  worker: pending
   pg-data: pending
   sentry: pending
 
 === deployment show 1 --json :: $ ployz deployment show 1 --json
 {
-  "admitted_at": 1792494100,
+  "admitted_at": 1796198859,
   "admitted_by": "Ada Lovelace",
   "builds": [],
   "ci": null,
   "ended_at": null,
   "environment": {
-    "id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 21
+    "revision": 22
   },
-  "environment_id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+  "environment_id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
   "held": false,
-  "id": "05fd264c-552d-4cbc-89fa-d8b0106636a2",
+  "id": "96e35f6f-19a1-4d55-ad4b-1b83f8b84c41",
   "in_flight": true,
   "message": "Ship everything",
   "namespace": "shop-production",
   "nodes": [
     {
-      "id": "030ddc04-33d9-4149-a489-ee4788da4aa6",
-      "name": "redis",
-      "outcome": "pending",
-      "rows": [],
-      "type": "service"
-    },
-    {
-      "id": "54b62342-54f6-46c0-aa79-eaa89c03f4bd",
-      "name": "postgres",
-      "outcome": "pending",
-      "rows": [],
-      "type": "service"
-    },
-    {
-      "id": "99e8f125-0dd3-4a14-baa8-8244c36e8cd9",
-      "name": "worker",
-      "outcome": "pending",
-      "rows": [],
-      "type": "service"
-    },
-    {
-      "id": "d25db7f1-82e7-4e78-ad08-a12f91c227d2",
+      "id": "dc3decc8-9fe1-424d-a4c7-3a8091a2ddb0",
       "name": "api",
       "outcome": "pending",
       "rows": [],
       "type": "service"
     },
     {
-      "id": "f59287b3-06ba-4d82-aa22-f3ff607bc95f",
+      "id": "8a40025f-2456-4197-886a-11c369beb4eb",
+      "name": "postgres",
+      "outcome": "pending",
+      "rows": [],
+      "type": "service"
+    },
+    {
+      "id": "a8978e1c-f8c3-4db9-a9c7-ca10ad1af9d7",
+      "name": "redis",
+      "outcome": "pending",
+      "rows": [],
+      "type": "service"
+    },
+    {
+      "id": "3f9c0bf7-630a-41e9-8bb2-5f7fc6366b8d",
       "name": "web",
       "outcome": "pending",
       "rows": [],
       "type": "service"
     },
     {
-      "id": "313a7879-5239-4f45-8d0a-978eb58a8994",
+      "id": "213c2849-ebfb-474c-b84a-fc1fe099ae58",
+      "name": "worker",
+      "outcome": "pending",
+      "rows": [],
+      "type": "service"
+    },
+    {
+      "id": "33a86a50-e234-4c77-9721-7945ed8a1568",
       "name": "pg-data",
       "outcome": "pending",
       "rows": [],
       "type": "volume"
     },
     {
-      "id": "46b22ea1-47ad-4f35-baeb-4d044871c79c",
+      "id": "4c93179d-f785-44f9-8f70-dab8e9e2abcb",
       "name": "sentry",
       "outcome": "pending",
       "rows": [],
@@ -184,6 +187,7 @@ Deployment #1 of shop/production: queued
   "number": 1,
   "outcome": null,
   "preview": null,
+  "prune": true,
   "push": null,
   "remove": false,
   "rolls_back": [],
@@ -198,14 +202,16 @@ Deployment #1 of shop/production: queued
   "saved": 1,
   "services": [],
   "ships": [
-    "redis",
-    "postgres",
     "worker",
-    "api",
-    "web"
+    "web",
+    "postgres",
+    "redis",
+    "api"
   ],
   "started_at": null,
   "status": "queued",
+  "steps": [],
+  "trace_id": "96e35f6f19a14d55ad4b1b83f8b84c41",
   "upload": null
 }
 
@@ -214,7 +220,7 @@ error: shop/production has no Deployment #99
 next: ployz deployment ls --project shop --env production
 
 === deployment show unknown number --json :: $ ployz deployment show 99 --json
-{"error":{"cause":[],"code":"not_found","details":{"next":"ployz deployment ls --project shop --env production"},"message":"shop/production has no Deployment #99"}}
+{"error":{"cause":[],"code":"not_found","details":{"follow_up":{"kind":"deployment_list","place":{"environment":"production","project":"shop"}},"next":"ployz deployment ls --project shop --env production"},"message":"shop/production has no Deployment #99"}}
 
 === deployment show garbage id :: $ ployz deployment show not-an-id
 error: Expected a Deployment ID or number
@@ -224,15 +230,16 @@ error: shop/production has no Deployment #99
 next: ployz deployment ls --project shop --env production
 
 === deploy --plan :: $ ployz deploy --plan
-worker (update)
-  worker.domains: added myworker.ada.ployz.test
 api (update)
   api.image: "traefik/whoami:v1.10.3" → "traefik/whoami:v1.11.0"
   api.domains: added myapi.ada.ployz.test
   api.env.FEATURE_SEARCH: null → "on"
+worker (update)
+  worker.domains: added myworker.ada.ployz.test
+Also removes any other service running in this environment; --no-prune keeps them.
 Couldn't check ingress: Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections.
 Decided by the Servers when it runs: which containers start and stop.
-next: ployz deploy --expect-version 21:1:2.1 --project shop
+next: ployz deploy --project shop --expect-version 22:1:2.1
 
 === deploy --plan --json :: $ ployz deploy --plan --json
 {
@@ -240,39 +247,11 @@ next: ployz deploy --expect-version 21:1:2.1 --project shop
     {
       "comparison": "head",
       "data": null,
-      "id": "99e8f125-0dd3-4a14-baa8-8244c36e8cd9",
-      "lifecycle": "update",
-      "name": "worker",
-      "restarts": [],
-      "row": "99e8f125-0dd3-4a14-baa8-8244c36e8cd9:node",
-      "settings": [
-        {
-          "after": [
-            {
-              "prefix": "myworker",
-              "targetPort": null
-            }
-          ],
-          "before": [],
-          "canRestore": false,
-          "hostnames": {
-            "myworker": "myworker.ada.ployz.test"
-          },
-          "kind": "update",
-          "path": "worker.managedHostnames",
-          "row": "99e8f125-0dd3-4a14-baa8-8244c36e8cd9:managedHostnames"
-        }
-      ],
-      "type": "service"
-    },
-    {
-      "comparison": "head",
-      "data": null,
-      "id": "d25db7f1-82e7-4e78-ad08-a12f91c227d2",
+      "id": "dc3decc8-9fe1-424d-a4c7-3a8091a2ddb0",
       "lifecycle": "update",
       "name": "api",
       "restarts": [],
-      "row": "d25db7f1-82e7-4e78-ad08-a12f91c227d2:node",
+      "row": "dc3decc8-9fe1-424d-a4c7-3a8091a2ddb0:node",
       "settings": [
         {
           "after": {
@@ -288,7 +267,7 @@ next: ployz deploy --expect-version 21:1:2.1 --project shop
           "canRestore": true,
           "kind": "update",
           "path": "api.source",
-          "row": "d25db7f1-82e7-4e78-ad08-a12f91c227d2:source"
+          "row": "dc3decc8-9fe1-424d-a4c7-3a8091a2ddb0:source"
         },
         {
           "after": [
@@ -304,7 +283,7 @@ next: ployz deploy --expect-version 21:1:2.1 --project shop
           },
           "kind": "update",
           "path": "api.managedHostnames",
-          "row": "d25db7f1-82e7-4e78-ad08-a12f91c227d2:managedHostnames"
+          "row": "dc3decc8-9fe1-424d-a4c7-3a8091a2ddb0:managedHostnames"
         },
         {
           "after": "on",
@@ -312,7 +291,35 @@ next: ployz deploy --expect-version 21:1:2.1 --project shop
           "canRestore": true,
           "kind": "add",
           "path": "api.env.FEATURE_SEARCH",
-          "row": "d25db7f1-82e7-4e78-ad08-a12f91c227d2:variables.FEATURE_SEARCH"
+          "row": "dc3decc8-9fe1-424d-a4c7-3a8091a2ddb0:variables.FEATURE_SEARCH"
+        }
+      ],
+      "type": "service"
+    },
+    {
+      "comparison": "head",
+      "data": null,
+      "id": "213c2849-ebfb-474c-b84a-fc1fe099ae58",
+      "lifecycle": "update",
+      "name": "worker",
+      "restarts": [],
+      "row": "213c2849-ebfb-474c-b84a-fc1fe099ae58:node",
+      "settings": [
+        {
+          "after": [
+            {
+              "prefix": "myworker",
+              "targetPort": null
+            }
+          ],
+          "before": [],
+          "canRestore": false,
+          "hostnames": {
+            "myworker": "myworker.ada.ployz.test"
+          },
+          "kind": "update",
+          "path": "worker.managedHostnames",
+          "row": "213c2849-ebfb-474c-b84a-fc1fe099ae58:managedHostnames"
         }
       ],
       "type": "service"
@@ -320,46 +327,44 @@ next: ployz deploy --expect-version 21:1:2.1 --project shop
   ],
   "domain_changes": [
     {
-      "change": "added myworker.ada.ployz.test",
-      "path": "worker.domains"
-    },
-    {
       "change": "added myapi.ada.ployz.test",
       "path": "api.domains"
+    },
+    {
+      "change": "added myworker.ada.ployz.test",
+      "path": "worker.domains"
     }
   ],
   "environment": {
-    "id": "41cccaac-61fd-42f4-8429-3eba71af5b34",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 21
+    "revision": 22
   },
   "ingress_unchecked": [
     "Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections"
   ],
   "namespace": "shop-production",
-  "next": "ployz deploy --expect-version 21:1:2.1 --project shop",
+  "next": "ployz --json deploy --project shop --expect-version 22:1:2.1",
+  "prunes": true,
   "unresolved": [
     "operations"
   ],
-  "version": "21:1:2.1"
+  "version": "22:1:2.1"
 }
 
 === deploy unknown service :: $ ployz deploy nosuch --plan
 error: No Service named nosuch to deploy
 
 === deploy --expect-version malformed :: $ ployz deploy --expect-version 1 --detach
-error: invalid value '1' for '--expect-version <VERSION>': Use the version ployz diff --json or a refusal gave, such as 3:1:0.1
+error: invalid value '<VALUE>' for '--expect-version <VERSION>': Use the version ployz diff --json or a refusal gave, such as 3:1:0.1
 
 For more information, try '--help'.
 
 === deployment ls after deploys :: $ ployz deployment ls
-DEPLOYMENT   STATUS       SAVED REVISION
-#5           queued       2
-#4           superseded   2
-#3           superseded   2
-#2           superseded   1
-#1           cancelled    1
+DEPLOYMENT   STATUS      SAVED REVISION
+#2           queued      1
+#1           cancelled   1
 
 === ps :: $ ployz ps
 error: Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections
@@ -377,14 +382,15 @@ error: Server 0123456789abcdef0123456789abcdef couldn't give this command access
 That Deployment built nothing.
 
 === status after link :: $ ployz status
-cloud         http://localhost:44553
+! Could not check which copies serve or which Servers picked up the new copies: Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections
+cloud         http://localhost:37769
 organization  ada
 signed in as  ada@example.com
 environment   shop/production
 linked from   /tmp/pz-cloud-capture/app
-staged        0 changes
-deploying     #5 queued
-next: ployz deployment show 5
+staged        4 changes
+deploying     #2 queued
+next: ployz diff
 
 === cloud reset (no -y) :: $ ployz cloud reset
 error: cloud reset gives up the unfinished founding; stop or erase the founding Server, then confirm with --yes

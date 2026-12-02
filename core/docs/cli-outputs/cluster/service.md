@@ -24,19 +24,22 @@ stdout:
 service = web
 private dns = web
 source = image
-cpuLimit = - (default)
+cpuLimit = No limit (default)
 healthcheck = - (default)
-image = "alpine:3.23.3" (default -)
+image = "alpine:3.23.3" (no default)
 maxRetries = 10 (default)
-memLimit = - (default)
+memLimit = No limit (default)
+placement = - (default)
 preDeployCommand = - (default)
 privateDns = "web" (default)
 registryCredential = - (default)
 replicas = 2 (default 1)
 restartPolicy = "unless-stopped" (default)
-startCommand = "sh -c 'echo started; while true; do echo tick; sleep 2; done'" (default -)
+startCommand = "sh -c 'echo started; while true; do echo tick; sleep 2; done'" (no default)
+stopGracePeriod = 30 (default)
+stopSignal = Auto (default)
 template = - (default)
-updateOrder = - (default)
+updateOrder = Automatic (default)
 env.GREETING = "hello"
 env.GREETING.exported = false (default)
 domains = -
@@ -52,20 +55,22 @@ $ ployz service inspect web --json
 stdout:
 ```
 {
+  "applied": true,
   "change": null,
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "96430fcc-088f-45be-9cbe-5e67e7e2f507",
+    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "608e4644-cd97-46d2-bb82-416f75554478",
-  "lineage": "608e4644-cd97-46d2-bb82-416f75554478",
+  "id": "08689560-8767-4dea-bb0c-fc80b63c084f",
+  "lineage": "08689560-8767-4dea-bb0c-fc80b63c084f",
   "name": "web",
   "private_dns": "web",
-  "row": "608e4644-cd97-46d2-bb82-416f75554478:node",
+  "rollout": null,
+  "row": "08689560-8767-4dea-bb0c-fc80b63c084f:node",
   "settings": [
     {
       "apply": "staged",
@@ -95,6 +100,12 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.memLimit",
+      "value": null
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.placement",
       "value": null
     },
     {
@@ -134,6 +145,18 @@ stdout:
       "value": "sh -c 'echo started; while true; do echo tick; sleep 2; done'"
     },
     {
+      "apply": "staged",
+      "default": 30,
+      "path": "web.stopGracePeriod",
+      "value": 30
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.stopSignal",
+      "value": null
+    },
+    {
       "apply": "immediate",
       "default": null,
       "path": "web.template",
@@ -149,7 +172,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "608e4644-cd97-46d2-bb82-416f75554478:variables.GREETING",
+      "row": "08689560-8767-4dea-bb0c-fc80b63c084f:variables.GREETING",
       "value": "hello"
     },
     {
@@ -170,7 +193,8 @@ stdout:
     "privateDns": "web",
     "replicas": 2,
     "restartPolicy": "unless-stopped",
-    "startCommand": "sh -c 'echo started; while true; do echo tick; sleep 2; done'"
+    "startCommand": "sh -c 'echo started; while true; do echo tick; sleep 2; done'",
+    "stopGracePeriod": 30
   }
 }
 ```
@@ -208,8 +232,8 @@ $ ployz service restart web
 
 stdout:
 ```
-Restarted shop-production/web on alpha.
 Restarted shop-production/web on gamma.
+Restarted shop-production/web on alpha.
 ```
 
 ### service restart --json
@@ -226,19 +250,18 @@ stdout:
   "containers": [
     {
       "action": "restart",
-      "container_id": "b6ac931643a597b358fc657833d6e1d6f181f6d5daeee5e6da5ed777c1e2ed3c",
-      "machine_id": "7f00d39ce93641bd8c5fdd7d91395aa7",
+      "container_id": "c332a3bb4f60473964d014c6c7bc9463ee98d9ac51da9b2857347fc73957587c",
+      "machine_id": "948c356514904d9586900376f48a4bda",
       "service": "shop-production/api"
     }
   ],
   "failures": [],
-  "omitted": []
+  "notes": [
+    "Restarted shop-production/api on beta."
+  ],
+  "omitted": [],
+  "untouched": []
 }
-```
-
-stderr:
-```
-Restarted shop-production/api on beta.
 ```
 
 ### service stop unknown
@@ -262,7 +285,7 @@ $ ployz service port-forward web 0:80
 
 stdout:
 ```
-Forwarding 127.0.0.1:37333 to shop-production/web (ployz-create-14f3ee91f0cdcf386f41ca376f50035a34f5bd11090b6c5bebea4ed84260647d) port 80.
+Forwarding 127.0.0.1:43855 to shop-production/web (web-c23794f27a30) port 80.
 ```
 
 stderr:
@@ -275,7 +298,7 @@ Ctrl-C stops it.
 
 stdout:
 ```
-{"container":"0de25c6f017ea7ebd6e2e707692194812cd00af850617f2469de5fe502f0efcd","local":"127.0.0.1:38473","remote":"10.210.0.3:80","service":"shop-production/web"}
+{"container":"3b1eeb646e45b6068ed94416e90e11f77a0564939b2c7615f701205f47b49a2b","local":"127.0.0.1:46397","remote":"10.210.2.4:80","service":"shop-production/web"}
 ```
 
 stderr:

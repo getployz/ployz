@@ -13,7 +13,7 @@ $ ployz login
 
 stderr:
 ```
-Open http://localhost:35249/device?user_code=49WME95H and confirm the code 49WME95H.
+Open http://localhost:37769/device?user_code=HLAWHSUB&device=aa5tx5njl3 and confirm the code HLAWHSUB.
 Waiting for approval... 
 ```
 
@@ -24,10 +24,10 @@ $ ployz login --wait --json
 # exit 124
 ```
 
-stderr:
+stdout:
 ```
-Open http://localhost:35249/device?user_code=49WME95H and confirm the code 49WME95H.
-Waiting for approval... 
+{"at":"2026-12-02T08:07:59Z","event":"note","message":"Open http://localhost:37769/device?user_code=HLAWHSUB&device=aa5tx5njl3 and confirm the code HLAWHSUB."}
+{"at":"2026-12-02T08:07:59Z","event":"note","message":"Waiting for approval..."}
 ```
 
 ## login: pending, then approved
@@ -42,11 +42,11 @@ $ ployz login --json
 stdout:
 ```
 {
-  "code": "PAX8GKJ8",
+  "code": "SCMSCVFF",
   "expires_in": 1800,
   "next": "ployz login --wait",
   "status": "pending",
-  "url": "http://localhost:35249/device?user_code=PAX8GKJ8"
+  "url": "http://localhost:37769/device?user_code=SCMSCVFF&device=zfnrpjd7ch"
 }
 ```
 
@@ -60,11 +60,11 @@ $ ployz login --json
 stdout:
 ```
 {
-  "code": "PAX8GKJ8",
-  "expires_in": 1800,
+  "code": "SCMSCVFF",
+  "expires_in": 1799,
   "next": "ployz login --wait",
   "status": "pending",
-  "url": "http://localhost:35249/device?user_code=PAX8GKJ8"
+  "url": "http://localhost:37769/device?user_code=SCMSCVFF&device=zfnrpjd7ch"
 }
 ```
 
@@ -77,13 +77,13 @@ $ ployz login
 
 stdout:
 ```
-Signed in to http://localhost:35249 as ada@example.com in Organization ada.
+Signed in to http://localhost:37769 as ada@example.com in Organization ada.
 ```
 
 stderr:
 ```
-Open http://localhost:35249/device?user_code=PAX8GKJ8 and confirm the code PAX8GKJ8.
-Waiting for approval... 
+Open http://localhost:37769/device?user_code=SCMSCVFF&device=zfnrpjd7ch and confirm the code SCMSCVFF.
+Waiting for approval... Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections This computer isn't approved on your servers yet; run ployz login again once one is back.
 ```
 
 ### login when already signed in
@@ -95,7 +95,12 @@ $ ployz login
 
 stdout:
 ```
-Signed in to http://localhost:35249 as ada@example.com in Organization ada.
+Signed in to http://localhost:37769 as ada@example.com in Organization ada.
+```
+
+stderr:
+```
+Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections This computer isn't approved on your servers yet; run ployz login again once one is back.
 ```
 
 ### login when already signed in --json
@@ -107,19 +112,9 @@ $ ployz login --json
 
 stdout:
 ```
-{
-  "account": {
-    "email": "ada@example.com",
-    "id": "63a8db86-9c2e-4a79-9f74-3886d1245c48",
-    "name": "Ada Lovelace"
-  },
-  "cloud": "http://localhost:35249",
-  "organization": {
-    "id": "5e293990-09ad-45c1-b636-6444de4fb848",
-    "slug": "ada"
-  },
-  "status": "signed_in"
-}
+{"at":"2026-12-02T08:08:16Z","event":"note","message":"Signed in to http://localhost:37769 as ada@example.com in Organization ada."}
+{"at":"2026-12-02T08:08:16Z","event":"note","message":"Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections This computer isn't approved on your servers yet; run ployz login again once one is back."}
+{"account":{"email":"ada@example.com","id":"1129bda5-bec7-4f60-90ce-5dcd0d8c8f62","name":"Ada Lovelace"},"cloud":"http://localhost:37769","device":{"code":"zfnrpjd7chlkerbofc44","failures":[],"omitted":[],"status":"unreachable"},"organization":{"id":"5e77e9e8-f0c8-42ab-8dba-b022a1c1894c","slug":"ada"},"status":"signed_in"}
 ```
 
 ## status, signed in
@@ -133,7 +128,7 @@ $ ployz status
 
 stdout:
 ```
-cloud = http://localhost:35249
+cloud = http://localhost:37769
 organization = ada
 signed in as = ada@example.com
 needs attention = Name a Project: this Organization has more than one
@@ -166,13 +161,13 @@ stdout:
   "identity": {
     "account": {
       "email": "ada@example.com",
-      "id": "63a8db86-9c2e-4a79-9f74-3886d1245c48",
+      "id": "1129bda5-bec7-4f60-90ce-5dcd0d8c8f62",
       "name": "Ada Lovelace"
     },
-    "cloud": "http://localhost:35249",
+    "cloud": "http://localhost:37769",
     "credential": "device",
     "organization": {
-      "id": "5e293990-09ad-45c1-b636-6444de4fb848",
+      "id": "5e77e9e8-f0c8-42ab-8dba-b022a1c1894c",
       "slug": "ada"
     }
   },
@@ -197,7 +192,7 @@ $ ployz logout
 
 stdout:
 ```
-Signed out of http://localhost:35249.
+Signed out of http://localhost:37769.
 ```
 
 ### logout again
@@ -222,8 +217,8 @@ $ ployz logout --json
 stdout:
 ```
 {
-  "cloud": "http://localhost:35249",
-  "device": "38b91fb7-ae79-42b6-8c95-f3b89c8e292a",
+  "cloud": "http://localhost:37769",
+  "device": "2be56438-ecb7-4d8f-86c4-a8f1cf02a36f",
   "servers": {
     "confirmed": [],
     "unconfirmed": []

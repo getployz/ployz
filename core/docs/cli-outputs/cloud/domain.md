@@ -15,6 +15,7 @@ stdout:
 ```
 DOMAIN	SERVICE	PORT	STATUS	REASON
 acme.com	web	-	setting up	Ployz can't see the Servers right now
+web.ada.ployz.test	web	80	setting up	Setting up
 ```
 
 ### domain ls --json
@@ -36,13 +37,23 @@ stdout:
       "reason": "Ployz can't see the Servers right now",
       "service": "web",
       "status": "setting_up"
+    },
+    {
+      "action": null,
+      "hostname": "web.ada.ployz.test",
+      "kind": "generated",
+      "port": 80,
+      "prefix": "web",
+      "reason": "Setting up",
+      "service": "web",
+      "status": "setting_up"
     }
   ],
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 13
+    "revision": 14
   }
 }
 ```
@@ -83,10 +94,10 @@ stdout:
     "service": "worker"
   },
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 15
+    "revision": 16
   },
   "free_prefix": null,
   "next": "ployz deploy --project shop",
@@ -110,6 +121,7 @@ Staged domain shop.example.org on web in shop/production.
 
 stderr:
 ```
+Add DNS for shop.example.org: CNAME shop ada.ployz.test
 next: ployz deploy --project shop
 ```
 
@@ -131,10 +143,10 @@ stdout:
     "service": "web"
   },
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 17
+    "revision": 18
   },
   "free_prefix": null,
   "next": "ployz deploy --project shop",
@@ -142,6 +154,11 @@ stdout:
     "web"
   ]
 }
+```
+
+stderr:
+```
+Add DNS for docs.example.org: CNAME docs ada.ployz.test
 ```
 
 ### domain add, duplicate host
@@ -154,6 +171,11 @@ $ ployz domain add web shop.example.org
 stdout:
 ```
 Nothing changed in shop/production; shop.example.org is already on web.
+```
+
+stderr:
+```
+Add DNS for shop.example.org: CNAME shop ada.ployz.test
 ```
 
 ### domain add, unknown service
@@ -190,7 +212,7 @@ $ ployz domain add web not\ a\ host
 
 stderr:
 ```
-error: Expected a hostname like app.example.com
+error: A hostname cannot contain whitespace or control characters.
 ```
 
 ### domain set api myapi
@@ -228,10 +250,10 @@ stdout:
     "service": "worker"
   },
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 19
+    "revision": 20
   },
   "next": "ployz deploy --project shop",
   "staged": [
@@ -265,12 +287,15 @@ DOMAIN	SERVICE	PORT	STATUS	REASON
 acme.com	web	-	setting up	Ployz can't see the Servers right now
 shop.example.org	web	-	setting up	Live after your next deploy
 docs.example.org	web	8080	setting up	Live after your next deploy
+web.ada.ployz.test	web	80	setting up	Setting up
 myapi.ada.ployz.test	api	-	setting up	Live after your next deploy
 myworker.ada.ployz.test	worker	-	setting up	Live after your next deploy
 ```
 
 stderr:
 ```
+Add DNS for shop.example.org: CNAME shop ada.ployz.test
+Add DNS for docs.example.org: CNAME docs ada.ployz.test
 next: ployz deploy --project shop
 ```
 
@@ -310,10 +335,10 @@ stdout:
     "status": "setting_up"
   },
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 19
+    "revision": 20
   }
 }
 ```
@@ -328,7 +353,7 @@ $ ployz domain check nope.example.org
 stderr:
 ```
 error: No such domain in Environment production
-valid: acme.com, shop.example.org, docs.example.org, myapi.ada.ployz.test, myworker.ada.ployz.test
+valid: acme.com, shop.example.org, docs.example.org, web.ada.ployz.test, myapi.ada.ployz.test, myworker.ada.ployz.test
 ```
 
 ### domain rm shop.example.org
@@ -365,10 +390,10 @@ stdout:
     "service": "web"
   },
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 21
+    "revision": 22
   },
   "next": "ployz deploy --project shop",
   "staged": [
@@ -387,7 +412,7 @@ $ ployz domain rm nope.example.org
 stderr:
 ```
 error: No such domain in Environment production
-valid: acme.com, myapi.ada.ployz.test, myworker.ada.ployz.test
+valid: acme.com, web.ada.ployz.test, myapi.ada.ployz.test, myworker.ada.ployz.test
 ```
 
 ### domain rm unknown --json
@@ -399,7 +424,7 @@ $ ployz domain rm nope.example.org --json
 
 stdout:
 ```
-{"error":{"cause":[],"code":"not_found","details":{"valid_children":["acme.com","myapi.ada.ployz.test","myworker.ada.ployz.test"]},"message":"No such domain in Environment production"}}
+{"error":{"cause":[],"code":"not_found","details":{"valid_children":["acme.com","web.ada.ployz.test","myapi.ada.ployz.test","myworker.ada.ployz.test"]},"message":"No such domain in Environment production"}}
 ```
 
 ### domain ls --project nosuch

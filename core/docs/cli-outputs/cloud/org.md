@@ -31,13 +31,13 @@ stdout:
   "organizations": [
     {
       "current": true,
-      "id": "272b2d2d-c2f1-4da3-8c1b-bd2895683240",
+      "id": "5e77e9e8-f0c8-42ab-8dba-b022a1c1894c",
       "name": "Ada Lovelace's Projects",
       "slug": "ada"
     },
     {
       "current": false,
-      "id": "12a598c2-c836-47d2-9a0b-62471a62ae28",
+      "id": "b2899719-1de8-4dd6-9de6-f35246bdfd72",
       "name": "Babbage Labs",
       "slug": "babbage"
     }
@@ -65,16 +65,17 @@ Commands:
   new          Make an Organization you own; this device moves to it
   rm           Delete the Organization you act in, once it has no Project
   use          Act in another of your Organizations from this device
-  approval     Commands: ls, show, approve, deny
   member       Commands: ls, invite, role, rm
   invite       Commands: ls, revoke
   help         Print this message or the help of the given subcommand(s)
 
 Options:
-      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT=]
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
-      --json                   Print the result as one JSON object on stdout; streams print one per line
+      --json                   Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
+      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds [default: 20]
+  -c, --context <context>      Act through this local context instead of the current one
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
+      --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
 
 ```
@@ -102,7 +103,7 @@ stdout:
 ```
 {
   "organization": {
-    "id": "272b2d2d-c2f1-4da3-8c1b-bd2895683240",
+    "id": "5e77e9e8-f0c8-42ab-8dba-b022a1c1894c",
     "slug": "ada"
   }
 }
@@ -198,36 +199,10 @@ stdout:
 
 ## org rm
 
-### org rm ada without --confirm
+### org rm ada without --yes
 
 ```console
 $ ployz org rm ada
-# exit 2
-```
-
-stderr:
-```
-error: Removing Organization ada deletes it with its tokens, Servers' pairing and settings; this can't be undone. No changes made.
-retry: ployz org rm ada --confirm ada
-```
-
-### org rm ada --confirm wrong
-
-```console
-$ ployz org rm ada --confirm wrong
-# exit 2
-```
-
-stderr:
-```
-error: --confirm wrong does not match Organization ada. No changes made.
-retry: ployz org rm ada --confirm ada
-```
-
-### org rm ada --confirm ada (has Projects)
-
-```console
-$ ployz org rm ada --confirm ada
 # exit 1
 ```
 
@@ -236,22 +211,34 @@ stderr:
 error: This Organization still has Projects (blog, shop). Remove them first
 ```
 
-### org rm ada --confirm ada --json (has Projects)
+### org rm ada --yes (has Projects)
 
 ```console
-$ ployz org rm ada --confirm ada --json
+$ ployz org rm ada --yes
+# exit 1
+```
+
+stderr:
+```
+error: This Organization still has Projects (blog, shop). Remove them first
+```
+
+### org rm ada --yes --json (has Projects)
+
+```console
+$ ployz org rm ada --yes --json
 # exit 1
 ```
 
 stdout:
 ```
-{"error":{"cause":[],"code":"conflict","details":{"next":{"input":{"project":"blog"},"tool":"remove"},"projects":["blog","shop"]},"message":"This Organization still has Projects (blog, shop). Remove them first"}}
+{"error":{"cause":[],"code":"conflict","details":{"follow_up":{"environment":null,"kind":"remove","project":"blog"},"next":{"input":{"project":"blog"},"tool":"remove"},"projects":["blog","shop"]},"message":"This Organization still has Projects (blog, shop). Remove them first"}}
 ```
 
 ### org rm babbage while acting in ada
 
 ```console
-$ ployz org rm babbage --confirm babbage
+$ ployz org rm babbage --yes
 # exit 2
 ```
 
@@ -261,10 +248,10 @@ error: This credential acts in Organization ada, not babbage. No changes made.
 next: ployz org use babbage
 ```
 
-### org rm babbage --confirm babbage (empty, acting in it; Ada approves it)
+### org rm babbage --yes (empty, acting in it)
 
 ```console
-$ ployz org rm babbage --confirm babbage
+$ ployz org rm babbage --yes
 # exit 0
 ```
 
@@ -275,11 +262,6 @@ Removed Organization babbage.
 
 stderr:
 ```
-This removal in Organization babbage destroys 1 thing:
-  ✕ removes Organization babbage
-Approve 0f855ae3-e748-4961-9fec-eeb196f73242 under Waiting on you in the Ployz agent at http://localhost:33247/cloud/babbage?chat=72a6fc42-da55-425f-b098-7e8308156dd4
-next: ployz org approval approve 0f855ae3-e748-4961-9fec-eeb196f73242
-Waiting for approval in Ployz Cloud… approved.
 This device now acts in Organization ada.
 ```
 
@@ -305,7 +287,7 @@ $ ployz status
 
 stdout:
 ```
-cloud = http://localhost:33247
+cloud = http://localhost:37769
 organization = ada
 signed in as = ada@example.com
 needs attention = Name a Project: this Organization has more than one

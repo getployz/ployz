@@ -1,0 +1,28 @@
+=== key ls :: $ ployz key ls
+error: Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections
+
+=== key ls --json :: $ ployz key ls --json
+{"error":{"cause":[],"code":"unavailable","details":{"refused":[{"machine_id":"0123456789abcdef0123456789abcdef","message":"invalid management connections"}],"unreachable":[]},"message":"Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections"}}
+
+=== key add --ci without --env :: $ ployz key add --ci --name ci
+error: Name at least one environment the key may deploy to with --env. Nothing changed.
+
+=== key add --ci, more than one Project :: $ ployz key add --ci --env production --name ci
+error: Name a Project: this Organization has more than one
+next: ployz link --project PROJECT --env production
+
+=== key add --ci --project shop :: $ ployz key add --ci --env production --name ci --project shop
+error: Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections
+
+=== key add --ci --project shop --json :: $ ployz key add --ci --env production --name ci --project shop --json
+{"error":{"cause":[],"code":"unavailable","details":{"refused":[{"machine_id":"0123456789abcdef0123456789abcdef","message":"invalid management connections"}],"unreachable":[]},"message":"Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections"}}
+
+=== key rm, not a key code :: $ ployz key rm ci
+error: invalid Device code: 10 base32 characters
+
+=== key rm, unknown code :: $ ployz key rm aaaaaaaaaa
+error: Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections
+
+=== key rm, unknown code --json :: $ ployz key rm aaaaaaaaaa --json
+{"error":{"cause":[],"code":"unavailable","details":{"refused":[{"machine_id":"0123456789abcdef0123456789abcdef","message":"invalid management connections"}],"unreachable":[]},"message":"Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections"}}
+

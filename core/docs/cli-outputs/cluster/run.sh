@@ -97,7 +97,7 @@ need t "$S" "server add: join a second Server" -- $P server add --standalone --n
 need m "$S" "server add: join a third Server (--json)" -- $P server add --standalone --no-install "root@$IP2" --name gamma --json
 # Machine 3 founds a separate context under a TTY: the only place the rich
 # apply renderer (redraws + color) runs, for the Ingress Proxy.
-need t "$S" "server add: found a second, separate Cluster (rich ingress progress)" -- $P server add --standalone --no-install "root@$IP3" --name solo --ployz-config "$HOME/solo.yaml"
+need t "$S" "server add: found a second, separate Cluster (rich ingress progress)" -- $P server add --standalone --no-install "root@$IP3" --name solo --cluster-name solo --ployz-config "$HOME/solo.yaml"
 m "$S" "server add: unreachable destination" -- $P server add --standalone --no-install root@10.255.255.1 --ssh-timeout 3
 m "$S" "server add: without --standalone (needs Cloud login)" -- $P server add "root@$IP2"
 
@@ -127,14 +127,14 @@ need m "$D" "service add api" -- $P service add api --image alpine:3.23.3
 need m "$D" "set api.startCommand" -- $P set "api.startCommand=sh -c 'echo api up; sleep 100000'"
 c "$D" "deploy --plan" -- $P deploy --plan
 c "$D" "deploy --plan --json" -- $P deploy --plan --json
-need m "$D" "deploy (pipe, first deploy)" -- $P deploy --message "first deploy"
+need m "$D" "deploy (pipe, first deploy)" -- $P deploy --yes --message "first deploy"
 need m "$D" "set web.env (staged change)" -- $P set web.env.GREETING=hello
-need t "$D" "deploy (live progress)" -- $P deploy --message "greeting"
+need t "$D" "deploy (live progress)" -- $P deploy --yes --message "greeting"
 need m "$D" "set api.env (staged change)" -- $P set api.env.MODE=fast
-need m "$D" "deploy --json --events (result + NDJSON progress)" -- $P deploy --json --events "$HOME/events.ndjson"
+need m "$D" "deploy --json --events (result + NDJSON progress)" -- $P deploy --yes --json --events "$HOME/events.ndjson"
 { echo '### deploy --events NDJSON (first 15 lines)'; echo; echo '```'; head -15 "$HOME/events.ndjson"; echo '```'; echo; } >>"$D"
-c "$D" "deploy with nothing staged" -- $P deploy
-m "$D" "deploy --detach" -- $P deploy --detach
+c "$D" "deploy with nothing staged" -- $P deploy --yes
+m "$D" "deploy --detach" -- $P deploy --yes --detach
 c "$D" "deployment ls" -- $P deployment ls
 c "$D" "deployment ls --json" -- $P deployment ls --json
 DEP=$($P deployment ls --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["deployments"][-1]["id"])')
@@ -142,10 +142,10 @@ c "$D" "deployment show" -- $P deployment show "$DEP"
 c "$D" "deployment show --json" -- $P deployment show "$DEP" --json
 c "$D" "deployment show unknown" -- $P deployment show 01ZZZZZZZZZZZZZZZZZZZZZZZZ
 m "$D" "set bad image" -- $P set web.image=alpine:does-not-exist
-t "$D" "deploy that fails (bad image, live progress)" -- $P deploy
-m "$D" "deploy that fails (pipe)" -- $P deploy
+t "$D" "deploy that fails (bad image, live progress)" -- $P deploy --yes
+m "$D" "deploy that fails (pipe)" -- $P deploy --yes
 need m "$D" "restore image" -- $P set web.image=alpine:3.23.3
-need m "$D" "deploy restore" -- $P deploy
+need m "$D" "deploy restore" -- $P deploy --yes
 
 V=$CAPTURES/service.md
 c "$V" "service ls" -- $P service ls
@@ -179,7 +179,7 @@ O=$CAPTURES/volume.md
 m "$O" "volume add --docker on a 2-replica Service (refused)" -- $P volume add data --docker --mount web:/data
 m "$O" "volume add --docker" -- $P volume add data --docker --mount api:/data
 m "$O" "volume add managed (--json)" -- $P volume add cache --size 1 --mount api:/cache --json
-m "$O" "deploy with a Managed volume and no ZFS Server (fails)" -- $P deploy
+m "$O" "deploy with a Managed volume and no ZFS Server (fails)" -- $P deploy --yes
 c "$O" "volume ls" -- $P volume ls
 c "$O" "volume ls --json" -- $P volume ls --json
 c "$O" "volume inspect" -- $P volume inspect data
@@ -188,7 +188,7 @@ m "$O" "volume set --shared-writes" -- $P volume set data --shared-writes
 m "$O" "volume set --docker (managed -> docker)" -- $P volume set cache --docker
 m "$O" "volume rename" -- $P volume rename data store
 m "$O" "volume rm (never-deployed Managed volume)" -- $P volume rm cache
-m "$O" "deploy with volumes" -- $P deploy
+m "$O" "deploy with volumes" -- $P deploy --yes
 c "$O" "volume ls after deploy" -- $P volume ls
 m "$O" "volume rm" -- $P volume rm store
 m "$O" "deploy refused: volume loss" -- $P deploy
@@ -200,7 +200,7 @@ m "$O" "build without a Cloud Build Grant" -- $P build --grant x --deployment 1 
 E=$CAPTURES/errors.md
 c "$E" "server show unknown" -- $P server show nope
 c "$E" "service inspect unknown" -- $P service inspect nope
-m "$E" "server rm without --confirm" -- $P server rm gamma
+m "$E" "server rm without --yes" -- $P server rm gamma
 c "$E" "server drain unknown" -- $P server drain nope
 docker stop "$NET-2" >/dev/null
 c "$E" "server ls (gamma stopped)" -- $P server ls
@@ -218,8 +218,8 @@ sleep 5
 t "$S" "server drain (live)" -- $P server drain beta
 m "$S" "server drain --json (rerun)" -- $P server drain beta --json
 m "$S" "server set --accepts-services=true" -- $P server set beta --accepts-services=true
-m "$S" "server rm --confirm" -- $P server rm gamma --confirm gamma
-m "$S" "server rm --json (unknown now)" -- $P server rm gamma --confirm gamma --json
+m "$S" "server rm --yes" -- $P server rm gamma --yes
+m "$S" "server rm --json (unknown now)" -- $P server rm gamma --yes --json
 c "$S" "server ls after rm" -- $P server ls
 # Captures show the per-run HOME as /tmp/ployz-cap-home, so reruns diff cleanly.
 FROM=$HOME perl -pi -e 's/\Q$ENV{FROM}\E/\/tmp\/ployz-cap-home/g' "$CAPTURES"/*.md "$CAPTURES"/*.ansi

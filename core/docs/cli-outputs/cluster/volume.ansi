@@ -1,21 +1,22 @@
 === volume ls :: $ ployz volume ls
-VOLUME   STORAGE                         SHARED WRITES   MOUNTS       DEPLOYED   NEXT DEPLOY
-cache    Managed volume (1 GB limit)     off             api:/cache   no         create
-data     Docker volume (no size limit)   off             api:/data    no         create
+[1mVOLUME   STORAGE                         SHARED WRITES   MOUNTS       DEPLOYED   NEXT DEPLOY[0m
+cache    Managed volume (1 GB limit)     off             api:/cache   no         [33mcreate[0m
+data     Docker volume (no size limit)   off             api:/data    no         [33mcreate[0m
 
 === volume ls --json :: $ ployz volume ls --json
 {
   "environment": {
-    "id": "96430fcc-088f-45be-9cbe-5e67e7e2f507",
+    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
   "volumes": [
     {
+      "born": true,
       "change": "create",
       "deployed": false,
-      "id": "39f15369-bfc8-4367-a9da-ae9ec8ff496c",
+      "id": "f3340eab-40f9-4c84-b483-3c1dea79342e",
       "mounts": [
         {
           "path": "/cache",
@@ -28,12 +29,13 @@ data     Docker volume (no size limit)   off             api:/data    no        
         "kind": "provisioned",
         "maximumBytes": 1000000000
       },
-      "storage_locked": true
+      "storage_locked": false
     },
     {
+      "born": true,
       "change": "create",
       "deployed": false,
-      "id": "708d0431-a823-4abd-bace-7dd1461c5d21",
+      "id": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
       "mounts": [
         {
           "path": "/data",
@@ -45,32 +47,33 @@ data     Docker volume (no size limit)   off             api:/data    no        
       "storage": {
         "kind": "docker"
       },
-      "storage_locked": true
+      "storage_locked": false
     }
   ]
 }
 
 === volume inspect :: $ ployz volume inspect data
-volume            data
-storage           Docker volume (no size limit)
-storage settings  locked after deployment was requested
-shared writes     off
-deployed          no
-next deploy       create
-mounted by        api at /data
+[2mvolume[0m            data
+[2mstorage[0m           Docker volume (no size limit)
+[2mstorage settings[0m  editable before deployment
+[2mshared writes[0m     off
+[2mdeployed[0m          no
+[2mnext deploy[0m       create
+[2mmounted by[0m        api at /data
 
 === volume inspect --json :: $ ployz volume inspect data --json
 {
+  "born": true,
   "change": "create",
   "deployed": false,
   "environment": {
-    "id": "96430fcc-088f-45be-9cbe-5e67e7e2f507",
+    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
-  "id": "708d0431-a823-4abd-bace-7dd1461c5d21",
-  "lineage": "708d0431-a823-4abd-bace-7dd1461c5d21",
+  "id": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
+  "lineage": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
   "mounts": [
     {
       "path": "/data",
@@ -82,10 +85,10 @@ mounted by        api at /data
   "storage": {
     "kind": "docker"
   },
-  "storage_locked": true
+  "storage_locked": false
 }
 
 === volume ls after deploy :: $ ployz volume ls
-VOLUME   STORAGE                         SHARED WRITES   MOUNTS      DEPLOYED   NEXT DEPLOY
-store    Docker volume (no size limit)   on              api:/data   ✔ yes      -
+[1mVOLUME   STORAGE                         SHARED WRITES   MOUNTS      DEPLOYED   NEXT DEPLOY[0m
+store    Docker volume (no size limit)   on              api:/data   [32m✔ yes[0m      -
 

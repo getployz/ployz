@@ -45,10 +45,10 @@ stdout:
 }
 ```
 
-### not signed in: token ls
+### not signed in: key ls
 
 ```console
-$ ployz token ls
+$ ployz key ls
 # exit 1
 ```
 
@@ -58,10 +58,10 @@ error: Not signed in to Cloud.
 next: ployz login
 ```
 
-### not signed in: token ls --json
+### not signed in: key ls --json
 
 ```console
-$ ployz token ls --json
+$ ployz key ls --json
 # exit 1
 ```
 
@@ -326,29 +326,28 @@ stdout:
 {"error":{"cause":["error sending request","client error (Connect)","tcp connect error","Connection refused (os error 111)"],"code":"unavailable","details":null,"message":"Could not reach Cloud at http://127.0.0.1:9."}}
 ```
 
-### token ls, token against unreachable Cloud
+### key ls, key against unreachable Cloud
 
 ```console
-$ ployz token ls
+$ ployz key ls
 # exit 1
 ```
 
 stderr:
 ```
-error: Could not reach Cloud at http://127.0.0.1:9.
-  cause: Connection refused (os error 111)
+error: PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints.
 ```
 
-### token ls, token against unreachable Cloud --json
+### key ls, key against unreachable Cloud --json
 
 ```console
-$ ployz token ls --json
+$ ployz key ls --json
 # exit 1
 ```
 
 stdout:
 ```
-{"error":{"cause":["error sending request","client error (Connect)","tcp connect error","Connection refused (os error 111)"],"code":"unavailable","details":null,"message":"Could not reach Cloud at http://127.0.0.1:9."}}
+{"error":{"cause":[],"code":"unauthenticated","details":null,"message":"PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."}}
 ```
 
 ### login --json, URL that is not a Ployz Cloud
@@ -363,9 +362,9 @@ stdout:
 {"error":{"cause":[],"code":"invalid_argument","details":null,"message":"Cloud answered HTTP 405"}}
 ```
 
-## Bad PLOYZ_TOKEN
+## Bad PLOYZ_KEY
 
-### bogus PLOYZ_TOKEN: status
+### bogus PLOYZ_KEY: status
 
 ```console
 $ ployz status
@@ -374,11 +373,10 @@ $ ployz status
 
 stderr:
 ```
-error: Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted
-next: unset PLOYZ_TOKEN && ployz login
+error: PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints.
 ```
 
-### bogus PLOYZ_TOKEN: status --json
+### bogus PLOYZ_KEY: status --json
 
 ```console
 $ ployz status --json
@@ -387,35 +385,34 @@ $ ployz status --json
 
 stdout:
 ```
-{"error":{"cause":[],"code":"unauthenticated","details":{"next":"unset PLOYZ_TOKEN && ployz login"},"message":"Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted"}}
+{"error":{"cause":[],"code":"unauthenticated","details":null,"message":"PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."}}
 ```
 
-### bogus PLOYZ_TOKEN: token ls
+### bogus PLOYZ_KEY: key ls
 
 ```console
-$ ployz token ls
+$ ployz key ls
 # exit 1
 ```
 
 stderr:
 ```
-error: Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted
-next: unset PLOYZ_TOKEN && ployz login
+error: PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints.
 ```
 
-### bogus PLOYZ_TOKEN: token ls --json
+### bogus PLOYZ_KEY: key ls --json
 
 ```console
-$ ployz token ls --json
+$ ployz key ls --json
 # exit 1
 ```
 
 stdout:
 ```
-{"error":{"cause":[],"code":"unauthenticated","details":{"next":"unset PLOYZ_TOKEN && ployz login"},"message":"Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted"}}
+{"error":{"cause":[],"code":"unauthenticated","details":null,"message":"PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."}}
 ```
 
-### bogus PLOYZ_TOKEN: org ls
+### bogus PLOYZ_KEY: org ls
 
 ```console
 $ ployz org ls
@@ -424,11 +421,10 @@ $ ployz org ls
 
 stderr:
 ```
-error: Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted
-next: unset PLOYZ_TOKEN && ployz login
+error: PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints.
 ```
 
-### bogus PLOYZ_TOKEN: org ls --json
+### bogus PLOYZ_KEY: org ls --json
 
 ```console
 $ ployz org ls --json
@@ -437,10 +433,10 @@ $ ployz org ls --json
 
 stdout:
 ```
-{"error":{"cause":[],"code":"unauthenticated","details":{"next":"unset PLOYZ_TOKEN && ployz login"},"message":"Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted"}}
+{"error":{"cause":[],"code":"unauthenticated","details":null,"message":"PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."}}
 ```
 
-### bogus PLOYZ_TOKEN: deployment ls
+### bogus PLOYZ_KEY: deployment ls
 
 ```console
 $ ployz deployment ls
@@ -449,11 +445,10 @@ $ ployz deployment ls
 
 stderr:
 ```
-error: Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted
-next: unset PLOYZ_TOKEN && ployz login
+error: PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints.
 ```
 
-### bogus PLOYZ_TOKEN: deployment ls --json
+### bogus PLOYZ_KEY: deployment ls --json
 
 ```console
 $ ployz deployment ls --json
@@ -462,38 +457,38 @@ $ ployz deployment ls --json
 
 stdout:
 ```
-{"error":{"cause":[],"code":"unauthenticated","details":{"next":"unset PLOYZ_TOKEN && ployz login"},"message":"Cloud refused PLOYZ_TOKEN: it is unknown, revoked or expired, its maker left its Organization, or its Organization was deleted"}}
+{"error":{"cause":[],"code":"unauthenticated","details":null,"message":"PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."}}
 ```
 
 ## Usage errors (clap)
 
-### token new without a name
+### key add without --ci or a key
 
 ```console
-$ ployz token new
+$ ployz key add
 # exit 2
 ```
 
 stderr:
 ```
 error: the following required arguments were not provided:
-  <name>
+  <line|--ci>
 
-Usage: ployz token new <name>
+Usage: ployz key add <line|--ci>
 
 For more information, try '--help'.
 ```
 
-### token new without a name --json
+### key add without --ci or a key --json
 
 ```console
-$ ployz token new --json
+$ ployz key add --json
 # exit 2
 ```
 
 stdout:
 ```
-{"error":{"cause":[],"code":"invalid_argument","details":null,"message":"the following required arguments were not provided:\n  <name>\n\nUsage: ployz token new --json <name>\n\nFor more information, try '--help'."}}
+{"error":{"cause":[],"code":"invalid_argument","details":null,"message":"the following required arguments were not provided:\n  <line|--ci>\n\nUsage: ployz key add --json <line|--ci>\n\nFor more information, try '--help'."}}
 ```
 
 ### org use without a slug
@@ -522,7 +517,7 @@ $ ployz org frobnicate
 
 stderr:
 ```
-error: unrecognized subcommand 'frobnicate'
+error: unrecognized subcommand '<WORD>'
 
 Usage: ployz org [OPTIONS] [COMMAND]
 
@@ -538,7 +533,7 @@ $ ployz org build-order sideways
 
 stderr:
 ```
-error: invalid value 'sideways' for '[order]'
+error: invalid value '<VALUE>' for '[order]'
   [possible values: auto, servers-only, github-then-servers, servers-then-github, github-only]
 
 For more information, try '--help'.

@@ -18,7 +18,7 @@ web.env.PORT = "8080"
 {
   "domains": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -62,35 +62,35 @@ web.env.PORT = "8080"
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.A",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.A",
       "value": "1"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.B",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.B",
       "value": "two"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.DB_URL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.LOG_LEVEL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.LOG_LEVEL",
       "value": "info"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.PORT",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.PORT",
       "value": "8080"
     }
   ]
@@ -176,7 +176,7 @@ web.domains = -
 {
   "domains": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -285,7 +285,7 @@ web.domains = -
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.A",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.A",
       "value": "1"
     },
     {
@@ -298,7 +298,7 @@ web.domains = -
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.B",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.B",
       "value": "two"
     },
     {
@@ -311,7 +311,7 @@ web.domains = -
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.DB_URL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
@@ -324,7 +324,7 @@ web.domains = -
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.LOG_LEVEL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.LOG_LEVEL",
       "value": "info"
     },
     {
@@ -337,7 +337,7 @@ web.domains = -
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.PORT",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.PORT",
       "value": "8080"
     },
     {
@@ -374,7 +374,7 @@ web.replicas = 2 (default 1)
 === get --json one Setting :: $ ployz --json get web.replicas
 {
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -393,34 +393,34 @@ web.replicas = 2 (default 1)
 web.env.LOG_LEVEL = "info"
 
 === get a secret env var :: $ ployz get web.env.API_KEY
-[1m[31merror:[0m web has no variable API_KEY
-[1m[36mvalid:[0m LOG_LEVEL, PORT, DB_URL, A, B
+error: web has no variable API_KEY
+valid: LOG_LEVEL, PORT, DB_URL, A, B
 
 === get: unknown Service :: $ ployz get nope
-[1m[31merror:[0m No Service named nope in Environment production
-[1m[36mvalid:[0m web, db
+error: No Service named nope in Environment production
+valid: web, db
 
 === get --json: unknown Service :: $ ployz --json get nope
 {"error":{"cause":[],"code":"not_found","details":{"valid_children":["web","db"]},"message":"No Service named nope in Environment production"}}
 
 === get: unknown Setting :: $ ployz get web.replicaz
-[1m[31merror:[0m Unknown Service Setting
+error: Unknown Service Setting
 did you mean replicas?
-[1m[36mvalid:[0m cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 
 === get: unset env var :: $ ployz get web.env.MISSING
-[1m[31merror:[0m web has no variable MISSING
-[1m[36mvalid:[0m LOG_LEVEL, PORT, DB_URL, A, B
+error: web has no variable MISSING
+valid: LOG_LEVEL, PORT, DB_URL, A, B
 
 === explain :: $ ployz explain web.replicas
-[2msetting[0m      web.replicas
-[2mtitle[0m        Replicas
-[2mdescription[0m  How many copies run: a number, counts by region like {"fsn":2}, or rows.
-[2mtype[0m         integer or object or array
-[2mrange[0m        at least 1, at most 50
-[2mdefault[0m      1
-[2mapplies[0m      staged
-[2mexample[0m      ployz set 'web.replicas=3'
+setting      web.replicas
+title        Replicas
+description  How many copies run: a number, counts by region like {"fsn":2}, or rows.
+type         integer or object or array
+range        at least 1, at most 50
+default      1
+applies      staged
+example      ployz set 'web.replicas=3'
 
 === explain --json :: $ ployz --json explain web.replicas
 {
@@ -500,18 +500,18 @@ did you mean replicas?
 }
 
 === explain env :: $ ployz explain web.env
-[1m[31merror:[0m Name a variable: SERVICE.env.KEY
+error: Name a variable: SERVICE.env.KEY
 
 === explain: unknown Setting :: $ ployz explain web.replicaz
-[1m[31merror:[0m Unknown Service Setting
+error: Unknown Service Setting
 did you mean replicas?
-[1m[36mvalid:[0m cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 
 === explain --json: unknown Setting :: $ ployz --json explain web.replicaz
 {"error":{"cause":[],"code":"invalid_argument","details":{"did_you_mean":"replicas","example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"},{"items":{"additionalProperties":false,"properties":{"count":{"description":"Replicas.","maximum":50,"minimum":1,"type":"integer"},"labels":{"additionalProperties":{"type":"string"},"description":"Labels a Server must have.","type":"object"},"pool":{"description":"Server pool.","type":"string"},"region":{"description":"Default: the Environment's.","type":"string"},"without":{"description":"Labels a Server must not have.","items":{"type":"string"},"type":"array"}},"required":["count"],"type":"object"},"minItems":1,"type":"array"}]},"valid_children":["cpuLimit","healthcheck","image","maxRetries","memLimit","placement","preDeployCommand","privateDns","registryCredential","replicas","restartPolicy","startCommand","stopGracePeriod","stopSignal","template","updateOrder","repository","branch","rootDir","buildMethod","dockerfilePath","buildCommand","autoDeploy","waitForCi","watchPaths","preferredBuilder","env","mounts","domains"]},"message":"Unknown Service Setting"}}
 
 === explain: Service only :: $ ployz explain web
-[1m[31merror:[0m "web" is no Setting. Explain one as SERVICE.SETTING, such as web.memLimit; `ployz get SERVICE` lists a Service's Settings
+error: "web" is no Setting. Explain one as SERVICE.SETTING, such as web.memLimit; `ployz get SERVICE` lists a Service's Settings
 
 === schema one Setting :: $ ployz schema web.replicas
 {
@@ -664,7 +664,7 @@ did you mean replicas?
 }
 
 === schema: unknown path :: $ ployz schema web.replicaz
-[1m[31merror:[0m Unknown Service Setting. `ployz schema` takes SERVICE or SERVICE.SETTING; `ployz schema web` lists its Settings
+error: Unknown Service Setting. `ployz schema` takes SERVICE or SERVICE.SETTING; `ployz schema web` lists its Settings
 did you mean replicas?
-[1m[36mvalid:[0m cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 

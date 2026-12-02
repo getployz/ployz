@@ -1,6 +1,6 @@
 === project ls (empty Store) :: $ ployz project ls
 No Projects yet.
-[1m[36mnext:[0m ployz project new NAME
+next: ployz project new NAME
 
 === project ls --json (empty Store) :: $ ployz --json project ls
 {
@@ -8,7 +8,7 @@ No Projects yet.
 }
 
 === project ls :: $ ployz project ls
-[1mPROJECT   DEFAULT ENVIRONMENT   ENVIRONMENTS[0m
+PROJECT   DEFAULT ENVIRONMENT   ENVIRONMENTS
 blog      production            production
 shop      production            production
 
@@ -20,7 +20,7 @@ shop      production            production
       "environments": [
         "production"
       ],
-      "id": "41a98916-41ae-47b0-adea-3b5d89c1f29c",
+      "id": "9f20eb1d-745d-4778-93ad-dd1c99e7d364",
       "name": "blog"
     },
     {
@@ -28,7 +28,7 @@ shop      production            production
       "environments": [
         "production"
       ],
-      "id": "6f246556-5fa7-4b97-bfaa-7cb3321e0fe8",
+      "id": "65a3443d-b3e1-4fd9-9528-b110ca3d332e",
       "name": "shop"
     }
   ]

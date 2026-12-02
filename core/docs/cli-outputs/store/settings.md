@@ -42,7 +42,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 11
@@ -382,7 +382,7 @@ stdout:
 {
   "domains": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -426,35 +426,35 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.A",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.A",
       "value": "1"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.B",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.B",
       "value": "two"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.DB_URL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.LOG_LEVEL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.LOG_LEVEL",
       "value": "info"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.PORT",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.PORT",
       "value": "8080"
     }
   ]
@@ -567,7 +567,7 @@ stdout:
 {
   "domains": [],
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -676,7 +676,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.A",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.A",
       "value": "1"
     },
     {
@@ -689,7 +689,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.B",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.B",
       "value": "two"
     },
     {
@@ -702,7 +702,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.DB_URL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
@@ -715,7 +715,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.LOG_LEVEL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.LOG_LEVEL",
       "value": "info"
     },
     {
@@ -728,7 +728,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:variables.PORT",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.PORT",
       "value": "8080"
     },
     {
@@ -783,7 +783,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -904,7 +904,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 19

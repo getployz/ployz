@@ -24,7 +24,7 @@ $ ployz --json get
 
 stdout:
 ```
-{"error":{"cause":[],"code":"ambiguous","details":{"next":"ployz link --project PROJECT","projects":["blog","scratch1","scratch2","shop"]},"message":"Name a Project: this Organization has more than one"}}
+{"error":{"cause":[],"code":"ambiguous","details":{"next":"ployz link --project PROJECT","projects":["blog","shop"]},"message":"Name a Project: this Organization has more than one"}}
 ```
 
 ### service ls: unknown --project

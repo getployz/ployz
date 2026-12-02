@@ -1,6 +1,7 @@
 === domain ls :: $ ployz domain ls
-DOMAIN     SERVICE   PORT   STATUS       REASON
-acme.com   web       -      setting up   Ployz can't see the Servers right now
+DOMAIN               SERVICE   PORT   STATUS       REASON
+acme.com             web       -      setting up   Ployz can't see the Servers right now
+web.ada.ployz.test   web       80     setting up   Setting up
 
 === domain ls --json :: $ ployz domain ls --json
 {
@@ -13,18 +14,29 @@ acme.com   web       -      setting up   Ployz can't see the Servers right now
       "reason": "Ployz can't see the Servers right now",
       "service": "web",
       "status": "setting_up"
+    },
+    {
+      "action": null,
+      "hostname": "web.ada.ployz.test",
+      "kind": "generated",
+      "port": 80,
+      "prefix": "web",
+      "reason": "Setting up",
+      "service": "web",
+      "status": "setting_up"
     }
   ],
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 13
+    "revision": 14
   }
 }
 
 === domain add, duplicate host :: $ ployz domain add web shop.example.org
 Nothing changed in shop/production; shop.example.org is already on web.
+Add DNS for shop.example.org: CNAME shop ada.ployz.test
 
 === domain add, unknown service :: $ ployz domain add nosuch
 error: No Service named nosuch in Environment production
@@ -34,7 +46,7 @@ valid: web, api, postgres, worker, redis
 {"error":{"cause":[],"code":"not_found","details":{"valid_children":["web","api","postgres","worker","redis"]},"message":"No Service named nosuch in Environment production"}}
 
 === domain add, bad host :: $ ployz domain add web not\ a\ host
-error: Expected a hostname like app.example.com
+error: A hostname cannot contain whitespace or control characters.
 
 === domain set, prefix with a dot :: $ ployz domain set api my.api
 error: Expected one DNS label, like shop
@@ -44,8 +56,11 @@ DOMAIN                    SERVICE   PORT   STATUS       REASON
 acme.com                  web       -      setting up   Ployz can't see the Servers right now
 shop.example.org          web       -      setting up   Live after your next deploy
 docs.example.org          web       8080   setting up   Live after your next deploy
+web.ada.ployz.test        web       80     setting up   Setting up
 myapi.ada.ployz.test      api       -      setting up   Live after your next deploy
 myworker.ada.ployz.test   worker    -      setting up   Live after your next deploy
+Add DNS for shop.example.org: CNAME shop ada.ployz.test
+Add DNS for docs.example.org: CNAME docs ada.ployz.test
 next: ployz deploy --project shop
 
 === domain check acme.com :: $ ployz domain check acme.com
@@ -67,23 +82,23 @@ reason   Ployz can't see the Servers right now
     "status": "setting_up"
   },
   "environment": {
-    "id": "2aff4644-5322-460a-97ec-ec5a24b95fef",
+    "id": "7a204b70-4e05-48a0-b639-352f1753c2d9",
     "name": "production",
     "project": "shop",
-    "revision": 19
+    "revision": 20
   }
 }
 
 === domain check unknown :: $ ployz domain check nope.example.org
 error: No such domain in Environment production
-valid: acme.com, shop.example.org, docs.example.org, myapi.ada.ployz.test, myworker.ada.ployz.test
+valid: acme.com, shop.example.org, docs.example.org, web.ada.ployz.test, myapi.ada.ployz.test, myworker.ada.ployz.test
 
 === domain rm unknown :: $ ployz domain rm nope.example.org
 error: No such domain in Environment production
-valid: acme.com, myapi.ada.ployz.test, myworker.ada.ployz.test
+valid: acme.com, web.ada.ployz.test, myapi.ada.ployz.test, myworker.ada.ployz.test
 
 === domain rm unknown --json :: $ ployz domain rm nope.example.org --json
-{"error":{"cause":[],"code":"not_found","details":{"valid_children":["acme.com","myapi.ada.ployz.test","myworker.ada.ployz.test"]},"message":"No such domain in Environment production"}}
+{"error":{"cause":[],"code":"not_found","details":{"valid_children":["acme.com","web.ada.ployz.test","myapi.ada.ployz.test","myworker.ada.ployz.test"]},"message":"No such domain in Environment production"}}
 
 === domain ls --project nosuch :: $ ployz domain ls --project nosuch
 error: No Project named nosuch

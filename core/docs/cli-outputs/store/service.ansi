@@ -1,11 +1,11 @@
 === service ls (no Services) :: $ ployz service ls
 No Services in production yet.
-[1m[36mnext:[0m ployz service add NAME --image REF --project shop
+next: ployz service add NAME --image REF --project shop
 
 === service ls --json (no Services) :: $ ployz --json service ls
 {
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 1
@@ -14,15 +14,15 @@ No Services in production yet.
 }
 
 === service ls :: $ ployz service ls
-[1mSERVICE   PRIVATE DNS   SOURCE   NEXT DEPLOY[0m
-db        db            image    [33mcreate[0m
-web       web           image    [33mcreate[0m
-worker    worker        empty    [33mcreate[0m
+SERVICE   PRIVATE DNS   SOURCE   NEXT DEPLOY
+db        db            image    create
+web       web           image    create
+worker    worker        empty    create
 
 === service ls --json :: $ ployz --json service ls
 {
   "environment": {
-    "id": "e3846010-25ad-4e84-9414-5b780343c0ca",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 4
@@ -31,33 +31,33 @@ worker    worker        empty    [33mcreate[0m
     {
       "applied": false,
       "change": "create",
-      "id": "c727472c-1008-4f30-b1f5-e383bdda687e",
+      "id": "793a18ae-2483-41fb-b48e-246e58d3bfeb",
       "name": "db",
       "private_dns": "db",
       "rollout": null,
-      "row": "c727472c-1008-4f30-b1f5-e383bdda687e:node",
+      "row": "793a18ae-2483-41fb-b48e-246e58d3bfeb:node",
       "source": "image",
       "template": null
     },
     {
       "applied": false,
       "change": "create",
-      "id": "8a1a8488-4d3d-48e4-86ce-b26103dc6956",
+      "id": "fdca34c7-e838-4f28-9a45-ac09330ad6d6",
       "name": "web",
       "private_dns": "web",
       "rollout": null,
-      "row": "8a1a8488-4d3d-48e4-86ce-b26103dc6956:node",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:node",
       "source": "image",
       "template": null
     },
     {
       "applied": false,
       "change": "create",
-      "id": "3821f9f4-343b-4caa-872d-d24b876cb2cb",
+      "id": "06756271-9e5e-4c0a-9c3f-5cc248d9a96b",
       "name": "worker",
       "private_dns": "worker",
       "rollout": null,
-      "row": "3821f9f4-343b-4caa-872d-d24b876cb2cb:node",
+      "row": "06756271-9e5e-4c0a-9c3f-5cc248d9a96b:node",
       "source": "empty",
       "template": null
     }
@@ -65,7 +65,7 @@ worker    worker        empty    [33mcreate[0m
 }
 
 === service ls (after rm) :: $ ployz service ls
-[1mSERVICE   PRIVATE DNS   SOURCE   NEXT DEPLOY[0m
-db        db            image    [33mcreate[0m
-web       web           image    [33mcreate[0m
+SERVICE   PRIVATE DNS   SOURCE   NEXT DEPLOY
+db        db            image    create
+web       web           image    create
 

@@ -87,14 +87,13 @@ need m project "project rename --json" --json project rename journal blog
 m project "project rename: unknown Project" project rename nope other
 m project "project rename: name taken" project rename blog shop
 s project new scratch1
-m project "project rm without --confirm" project rm scratch1
-m project "project rm --json without --confirm" --json project rm scratch1
-m project "project rm: --confirm mismatch" project rm scratch1 --confirm scratch
-m project "project rm --confirm" project rm scratch1 --confirm scratch1
+m project "project rm without --yes" project rm scratch1
+m project "project rm --json without --yes" --json project rm scratch1
+m project "project rm --yes" project rm scratch1 --yes
 s project new scratch2
-m project "project rm --json --confirm" --json project rm scratch2 --confirm scratch2
-m project "project rm: unknown Project" project rm nope --confirm nope
-tty project "project rm in a terminal, no --confirm" "" project rm blog
+m project "project rm --json --yes" --json project rm scratch2 --yes
+m project "project rm: unknown Project" project rm nope --yes
+tty project "project rm in a terminal, no --yes" "" project rm blog
 
 # Two Projects now: commands that default to "the only Project" must refuse.
 c errors "get: two Projects, none chosen" get
@@ -261,15 +260,14 @@ m env "env pr --from: no repository" env pr acme/app --from production
 m env "env shutdown (never deployed)" env shutdown qa
 m env "env shutdown --json (never deployed)" --json env shutdown qa
 m env "env protect" env protect staging
-m env "env rm: Protected Environment" env rm staging --confirm shop/staging
+m env "env rm: Protected Environment" env rm staging --yes
 m env "env protect --json --off" --json env protect staging --off
-m env "env rm without --confirm" env rm qa
-m env "env rm --json without --confirm" --json env rm qa
-m env "env rm: --confirm mismatch" env rm qa --confirm qa
-m env "env rm --confirm" env rm qa --confirm shop/qa
-m env "env rm --json --confirm" --json env rm fix-db --confirm shop/fix-db
-m env "env rm: Default Environment" env rm production --confirm shop/production
-m env "env rm: unknown Environment" env rm nope --confirm shop/nope
+m env "env rm without --yes" env rm qa
+m env "env rm --json without --yes" --json env rm qa
+m env "env rm --yes" env rm qa --yes
+m env "env rm --json --yes" --json env rm fix-db --yes
+m env "env rm: Default Environment" env rm production --yes
+m env "env rm: unknown Environment" env rm nope --yes
 
 s set web.replicas=2 web.env.FEATURE=on
 unset PLOYZ_PROJECT

@@ -62,8 +62,6 @@ c() { "$cap" "$CAPTURES/$1.md" "$2" -- "${@:3}"; }          # read-only: pipe + 
 m() { CAP_TTY=0 "$cap" "$CAPTURES/$1.md" "$2" -- "${@:3}"; } # mutating: pipe only
 need() { CAP_MUST=1 "$@"; } # a capture later captures depend on; its failure stops the run
 note() { printf '%s\n\n' "$2" >>"$CAPTURES/$1.md"; }
-# shellcheck source=../approve.sh
-source "$DOCS/approve.sh"
 
 up() {
   cloud_started=1 # anything at dashboard/.verify/run from here on is ours
@@ -89,7 +87,7 @@ signin() {
   "$REAL" login --wait </dev/null >/dev/null
 }
 
-for f in auth token org github domain deploy errors; do
+for f in auth key org github domain deploy errors; do
   printf '# Ployz Cloud CLI outputs: %s\n\nCaptured by cloud/run.sh against a seeded local Ployz Cloud (dashboard verify), signed in as ada@example.com unless noted. Cloud URL varies per run.\n\n' "$f" >"$CAPTURES/$f.md"
 done
 
@@ -98,7 +96,7 @@ cd "$WORK/app" || exit 1
 
 export HOME=$WORK/home-anon; mkdir -p "$HOME"
 note errors "## Not signed in (fresh HOME, PLOYZ_CLOUD_URL set)"
-for cmd in "status" "token ls" "org ls" "github ls" "domain ls" "deployment ls" "deploy --plan" "logs" "ps" "cloud reset -y"; do
+for cmd in "status" "key ls" "org ls" "github ls" "domain ls" "deployment ls" "deploy --plan" "logs" "ps" "cloud reset -y"; do
   c errors "not signed in: $cmd" $P $cmd
   c errors "not signed in: $cmd --json" $P $cmd --json
 done
@@ -108,19 +106,19 @@ c errors "logout when not signed in --json" $P logout --json
 note errors "## Unreachable Cloud"
 PLOYZ_CLOUD_URL=http://127.0.0.1:9 c errors "login, Cloud unreachable" $P login
 PLOYZ_CLOUD_URL=http://127.0.0.1:9 c errors "login, Cloud unreachable --json" $P login --json
-PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_KEY=ployz_x c errors "token ls, token against unreachable Cloud" $P token ls
-PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_KEY=ployz_x c errors "token ls, token against unreachable Cloud --json" $P token ls --json
+PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_KEY=ployz_x c errors "key ls, key against unreachable Cloud" $P key ls
+PLOYZ_CLOUD_URL=http://127.0.0.1:9 PLOYZ_KEY=ployz_x c errors "key ls, key against unreachable Cloud --json" $P key ls --json
 PLOYZ_CLOUD_URL=https://example.com c errors "login --json, URL that is not a Ployz Cloud" $P login --json
 
 note errors "## Bad PLOYZ_KEY"
-for cmd in "status" "token ls" "org ls" "deployment ls"; do
+for cmd in "status" "key ls" "org ls" "deployment ls"; do
   PLOYZ_KEY=ployz_bogus c errors "bogus PLOYZ_KEY: $cmd" $P $cmd
   PLOYZ_KEY=ployz_bogus c errors "bogus PLOYZ_KEY: $cmd --json" $P $cmd --json
 done
 
 note errors "## Usage errors (clap)"
-c errors "token new without a name" $P token new
-c errors "token new without a name --json" $P token new --json
+c errors "key add without --ci or a key" $P key add
+c errors "key add without --ci or a key --json" $P key add --json
 c errors "org use without a slug" $P org use
 c errors "unknown subcommand" $P org frobnicate
 c errors "bad build-order value" $P org build-order sideways
@@ -146,37 +144,16 @@ note auth "## status, signed in"
 c auth "status" $P status
 c auth "status --json" $P status --json
 
-note token "## token new / ls / rm"
-need m token "token new ci" $P token new ci
-need m token "token new deploy --expires-in 7 --json" $P token new deploy --expires-in 7 --json
-c token "token new bad --expires-in" $P token new x --expires-in soon
-c token "token ls" $P token ls
-c token "token ls --json" $P token ls --json
-tid=$("$REAL" token ls --json | jq -r '[.tokens[]? // empty | select(.name=="ci")][0].id // empty' 2>/dev/null) || tid=
-[ -n "$tid" ] || tid=$("$REAL" token ls | awk '$3=="ci"{print $2; exit}')
-did=$("$REAL" token ls | awk '$3=="deploy"{print $2; exit}')
-if [ -z "$tid" ] || [ -z "$did" ]; then
-  echo "token ls lists no id for the ci or deploy token" >&2
-  exit 1
-fi
-m token "token rm ID" $P token rm "$tid"
-m token "token rm ID --json" $P token rm "$did" --json
-c token "token rm, already revoked ID" $P token rm "$tid"
-c token "token rm, unknown ID" $P token rm 00000000-0000-0000-0000-000000000000
-c token "token rm, unknown ID --json" $P token rm 00000000-0000-0000-0000-000000000000 --json
-c token "token rm, not a UUID" $P token rm ci
-note token "## acting with PLOYZ_KEY"
-secret=$("$REAL" token new env-test --json | jq -r .token.secret)
-revoked=$("$REAL" token new revoked --json | jq -r .token.secret)
-"$REAL" token rm "$("$REAL" token ls | awk '$3=="revoked"{print $2; exit}')" >/dev/null
-PLOYZ_KEY=$secret c token "status with PLOYZ_KEY" $P status
-PLOYZ_KEY=$secret c token "status with PLOYZ_KEY --json" $P status --json
-PLOYZ_KEY=$secret c token "token ls with PLOYZ_KEY" $P token ls
-PLOYZ_KEY=$secret c token "org ls with PLOYZ_KEY" $P org ls
-PLOYZ_KEY=$secret c token "org use with PLOYZ_KEY (refused)" $P org use babbage
-PLOYZ_KEY=$secret c token "token new with PLOYZ_KEY" $P token new nested
-PLOYZ_KEY=$revoked c token "status with a revoked PLOYZ_KEY" $P status
-PLOYZ_KEY=$revoked c token "token ls with a revoked PLOYZ_KEY --json" $P token ls --json
+note key "## key (keys live on Servers; the seed's one Server never answers)"
+c key "key ls" $P key ls
+c key "key ls --json" $P key ls --json
+c key "key add --ci without --env" $P key add --ci --name ci
+c key "key add --ci, more than one Project" $P key add --ci --env production --name ci
+c key "key add --ci --project shop" $P key add --ci --env production --name ci --project shop
+c key "key add --ci --project shop --json" $P key add --ci --env production --name ci --project shop --json
+c key "key rm, not a key code" $P key rm ci
+c key "key rm, unknown code" $P key rm aaaaaaaaaa
+c key "key rm, unknown code --json" $P key rm aaaaaaaaaa --json
 
 sql "WITH o AS (INSERT INTO organization (name, slug) VALUES ('Babbage Labs', 'babbage') RETURNING id)
   INSERT INTO member (user_id, organization_id, role) SELECT u.id, o.id, 'owner' FROM o, \"user\" u WHERE u.email = 'ada@example.com'" >/dev/null \
@@ -195,13 +172,12 @@ c org "org build-order --json" $P org build-order --json
 m org "org build-order servers-only" $P org build-order servers-only
 m org "org build-order auto --json" $P org build-order auto --json
 note org "## org rm"
-c org "org rm ada without --confirm" $P org rm ada
-c org "org rm ada --confirm wrong" $P org rm ada --confirm wrong
-c org "org rm ada --confirm ada (has Projects)" $P org rm ada --confirm ada
-c org "org rm ada --confirm ada --json (has Projects)" $P org rm ada --confirm ada --json
-c org "org rm babbage while acting in ada" $P org rm babbage --confirm babbage
+c org "org rm ada without --yes" $P org rm ada
+c org "org rm ada --yes (has Projects)" $P org rm ada --yes
+c org "org rm ada --yes --json (has Projects)" $P org rm ada --yes --json
+c org "org rm babbage while acting in ada" $P org rm babbage --yes
 "$REAL" org use babbage >/dev/null
-CAP_TIMEOUT=120 approved babbage "$CAPTURES/org.md" "org rm babbage --confirm babbage (empty, acting in it; Ada approves it)" -- $P org rm babbage --confirm babbage
+m org "org rm babbage --yes (empty, acting in it)" $P org rm babbage --yes
 c org "org ls after removal" $P org ls
 c org "status after removing the acting Organization" $P status
 "$REAL" org use ada >/dev/null 2>&1 || true
