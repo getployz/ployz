@@ -362,6 +362,32 @@ impl ConfigStore {
         to_json(ployz::sdk::drain_machine_kept(connections, expect, kept, (&machine, &scope)).await)
     }
 
+    /// Move the copy of `service` (`namespace/name`) on `from` to `to`, start-first, as
+    /// `ployz service move` does. The new copy carries the signed versions this Store keeps
+    /// for its spec, so `to` admits it even when it never ran it. Only Cloud's worker calls
+    /// this. With `expect`, it runs only through a Server whose Cluster holds that Sealing
+    /// public key.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for malformed input, the connection's error when no
+    /// Server can be reached, or the move's refusal.
+    #[napi(ts_return_type = "Promise<ServiceMoveReport>")]
+    pub async fn move_copy(
+        &self,
+        organization: String,
+        service: String,
+        to: String,
+        from: String,
+        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
+        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let who = actor(organization, None)?;
+        let connections = parse_connections(connections)?;
+        let expect = parse_expect(expect)?;
+        let kept = (Arc::clone(&self.store), who.organization);
+        to_json(ployz::sdk::move_copy_kept(connections, expect, kept, (&service, &to, &from)).await)
+    }
+
     /// What admits the start of a moved Volume's Service on its new Server
     /// (`VolumeStartQuery`): the signed versions this Store keeps for the spec it starts
     /// there, or the verified build of its image when the rule lists that Server. Only

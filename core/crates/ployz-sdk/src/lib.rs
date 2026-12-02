@@ -845,6 +845,27 @@ impl Client {
         to_json(&observed)
     }
 
+    /// Every Server and whether the copy of `service` (`namespace/name`) on `from` could
+    /// move there now, with a short reason when it can't. Nothing moves.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed, the
+    /// input is malformed, or the copy can't move anywhere, with the Engine's reason.
+    #[napi(ts_return_type = "Promise<MoveDestination[]>")]
+    pub async fn move_destinations(
+        &self,
+        service: String,
+        from: String,
+    ) -> Result<serde_json::Value> {
+        let destinations = self
+            .inner
+            .move_destinations(&service, &from)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&destinations)
+    }
+
     /// Container `container` on `machine` with its spec's real environment values.
     ///
     /// # Errors

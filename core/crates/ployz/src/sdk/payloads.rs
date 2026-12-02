@@ -76,6 +76,8 @@ fn typescript_declarations() -> String {
     declarations.add::<DeployPreview>();
     declarations.add::<crate::connect::diagnostics::DialRecord>();
     declarations.add::<crate::drain::DrainReport>();
+    declarations.add::<crate::service_move::ServiceMoveReport>();
+    declarations.add::<crate::service_move::MoveDestination>();
     declarations.add::<crate::sealing_backfill::BackfillSealingKeyRequest>();
     declarations.add::<crate::sealing_backfill::BackfillSealingKeyReport>();
     declarations.add::<crate::drain::DrainScope>();

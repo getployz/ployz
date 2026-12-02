@@ -39,6 +39,28 @@ pub enum OldCopy {
     Unread { unconfirmed: Unconfirmed },
 }
 
+/// A Server a copy could move to, and why it can't when it can't.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveDestination {
+    pub server: MachineRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<DestinationRefused>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationRefused {
+    Here,
+    RoleOff,
+    Down,
+    Unreached,
+    OutsideRows,
+    OutsideRegions,
+    NeedsUpgrade,
+    NoRoom,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MoveRefusal {
     #[error(transparent)]
@@ -483,6 +505,57 @@ impl Client {
             },
             Err(refusal) => refusal,
         }
+    }
+
+    /// Every Server and whether the copy of `service` on `from` could move there now,
+    /// as `check_move` plans it. A refusal that holds for every Server is the error.
+    pub(crate) async fn move_destinations(
+        &mut self,
+        service: &ServiceSelector,
+        from: &MachineTarget,
+    ) -> Result<Vec<MoveDestination>, MoveRefusal> {
+        let machines = self.machines().await?;
+        let snapshot = self.deploy_snapshot(machines).await?;
+        snapshot
+            .machines
+            .iter()
+            .map(|observed| {
+                let to = MachineTarget::from(&observed.machine.id);
+                let planned = plan(&snapshot, service, &to, Some(from))
+                    .and_then(|planned| planned.fits(&snapshot, false));
+                let refused = match planned {
+                    Ok(()) => None,
+                    Err(MoveRefusal::SameServer { .. }) => Some(DestinationRefused::Here),
+                    Err(MoveRefusal::TakesNoServices { why, .. }) => Some(match why {
+                        NoServices::RoleOff => DestinationRefused::RoleOff,
+                        NoServices::Down => DestinationRefused::Down,
+                        NoServices::Unreached => DestinationRefused::Unreached,
+                    }),
+                    Err(MoveRefusal::OutsideRows { .. }) => Some(DestinationRefused::OutsideRows),
+                    Err(MoveRefusal::OutsideRegions { .. }) => {
+                        Some(DestinationRefused::OutsideRegions)
+                    }
+                    Err(MoveRefusal::DoesNotFit { reason, .. }) => Some(match *reason {
+                        StayReason::NoDestination { upgrade, .. } if !upgrade.is_empty() => {
+                            DestinationRefused::NeedsUpgrade
+                        }
+                        StayReason::NoDestination { .. }
+                        | StayReason::Unobserved { .. }
+                        | StayReason::MidRollout
+                        | StayReason::Global
+                        | StayReason::BindMount { .. }
+                        | StayReason::Volume { .. }
+                        | StayReason::LastIn
+                        | StayReason::Unrecognized => DestinationRefused::NoRoom,
+                    }),
+                    Err(refusal) => return Err(refusal),
+                };
+                Ok(MoveDestination {
+                    server: MachineRef::from(&observed.machine),
+                    refused,
+                })
+            })
+            .collect()
     }
 
     pub(crate) async fn move_copy(

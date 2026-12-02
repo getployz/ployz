@@ -402,6 +402,38 @@ pub async fn drain_machine_kept(
     report
 }
 
+/// [`Session::move_copy`] over `connections`, with the signed versions `store` keeps for
+/// `organization`, so the destination admits the copy's spec even when it never ran it.
+///
+/// # Errors
+/// Returns `invalid_argument` for no `connections` or a malformed `service`, `to` or
+/// `from`, the connection's error when no Server can be reached, or the move's refusal.
+pub async fn move_copy_kept(
+    connections: Vec<Connection>,
+    expect: Option<crate::connect::ClusterExpectation>,
+    (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
+    (service, to, from): (&str, &str, &str),
+) -> Result<crate::service_move::ServiceMoveReport, RpcError> {
+    let session = connect_expecting(
+        connections,
+        Arc::new(crate::connect::SystemConnector::default()),
+        expect,
+    )
+    .await?;
+    let approvals =
+        crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
+    let report = match session.client() {
+        Ok(client) => {
+            session
+                .move_with((service, to, from), client, approvals)
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    session.close().await;
+    report
+}
+
 /// [`connect_connections`] to nonempty `connections`, keeping the connection error.
 async fn dial(
     connections: Vec<Connection>,
@@ -1133,6 +1165,56 @@ impl Session {
             crate::deploy::Approvals::default(),
         )
         .await
+    }
+
+    /// Every Server and whether the copy of `service` (`namespace/name`) on `from` could
+    /// move there now. Nothing moves.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `service` or `from`
+    /// is malformed, or the copy can't move to any Server: the Service isn't found, has
+    /// no copy on `from`, or stays where it is.
+    pub async fn move_destinations(
+        &self,
+        service: &str,
+        from: &str,
+    ) -> Result<Vec<crate::service_move::MoveDestination>, RpcError> {
+        let service = ployz_core::QualifiedService::parse(service)
+            .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+        let from = resolve_target(from)?;
+        let mut client = self.client()?;
+        self.until_closed(async {
+            client
+                .move_destinations(&(&service).into(), &from)
+                .await
+                .map_err(RpcError::from)
+        })
+        .await
+    }
+
+    /// Move the copy of `service` on `from` to `to`, start-first, as `ployz service move`
+    /// does. Closing the session cancels a move that hasn't started its new copy.
+    async fn move_with(
+        &self,
+        (service, to, from): (&str, &str, &str),
+        mut client: Client,
+        approvals: crate::deploy::Approvals,
+    ) -> Result<crate::service_move::ServiceMoveReport, RpcError> {
+        let service = ployz_core::QualifiedService::parse(service)
+            .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+        let to = resolve_target(to)?;
+        let from = resolve_target(from)?;
+        client
+            .move_copy(
+                &(&service).into(),
+                &to,
+                Some(&from),
+                approvals,
+                &self.inner.cancel,
+            )
+            .await
+            .map_err(RpcError::from)
     }
 
     async fn drain_with(
