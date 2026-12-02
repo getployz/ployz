@@ -129,6 +129,8 @@ export function attemptRows<T extends AttemptTable>(concrete: T, notFound: strin
       readonly onRunning: { readonly end: Values<T> } | "wait";
       readonly endsFrom: readonly StateOf<T>[];
       readonly prepare: Effect.Effect<Prepared<Ready, StateOf<T>>, PrepareError, PrepareContext>;
+      /** Claims the row instead of `claim`, for a table whose claim must also wait its turn; false leaves it pending. */
+      readonly claim?: Effect.Effect<boolean, never, Database>;
       readonly call: (ready: Ready) => Effect.Effect<Values<T>, CallError, CallContext>;
     },
   ) {
@@ -141,7 +143,7 @@ export function attemptRows<T extends AttemptTable>(concrete: T, notFound: strin
     if (current !== "pending") return current;
     const prepared = yield* input.prepare;
     if ("settled" in prepared) return prepared.settled;
-    if (!(yield* claim(id, runId))) return yield* stateOf(id);
+    if (!(yield* (input.claim ?? claim(id, runId)))) return yield* stateOf(id);
     const values = yield* input.call(prepared.ready);
     const written = yield* end(id, runId, values, input.endsFrom).pipe(
       Effect.retry({ times: 4, schedule: Schedule.exponential("500 millis") }),

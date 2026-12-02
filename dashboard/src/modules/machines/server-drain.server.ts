@@ -266,6 +266,37 @@ export const previewServerDrain = Effect.fn("ServerDrain.preview")(function* (
 });
 
 /** Whether a Cloud Drain is pending or running on the Server: turning services back on would undo it. */
+/** Another Drain in the Organization asked the Engine and has no answer yet: a cancelled one's call may still run. */
+const callOut = (organizationId: string, except?: string) => and(
+  eq(serverDrainAttempt.organizationId, organizationId),
+  eq(serverDrainAttempt.state, "running"),
+  isNull(serverDrainAttempt.report),
+  except === undefined ? undefined : ne(serverDrainAttempt.id, except),
+);
+
+const lockDrainTurn = (organizationId: string) =>
+  Effect.flatMap(Database, ({ drizzle }) =>
+    drizzle.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`server-drain-turn:${organizationId}`}, 0))`));
+
+/** Claims the row only while no other Drain's Engine call is out; it stays pending otherwise, to try again. */
+const claimAfterCallsOut = (organizationId: string, id: string, runId: string) =>
+  Effect.flatMap(Database, (database) => database.transaction(Effect.gen(function* () {
+    yield* lockDrainTurn(organizationId);
+    const { drizzle } = yield* Database;
+    const [claimed] = yield* drizzle.update(serverDrainAttempt).set({ state: "running", startedAt: sql`now()` }).where(and(
+      rows.owned(id, runId),
+      eq(serverDrainAttempt.state, "pending"),
+      sql`not exists (${drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(callOut(organizationId, id))})`,
+    )).returning({ id: serverDrainAttempt.id });
+    return claimed !== undefined;
+  }))).pipe(Effect.orDie);
+
+export const drainCallOut = Effect.fn("ServerDrain.callOut")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(callOut(organizationId)).limit(1);
+  return row !== undefined;
+});
+
 export const drainActiveOn = Effect.fn("ServerDrain.activeOn")(function* (organizationId: string, machineId: MachineId) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(and(
@@ -363,6 +394,7 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
         approved: serverDrainAttempt.approved,
         approvalId: serverDrainAttempt.approvalId,
         requestedAt: serverDrainAttempt.requestedAt,
+        serversSilent: serverDrainAttempt.serversSilent,
       }).from(serverDrainAttempt).where(eq(serverDrainAttempt.id, id));
       const deadline = row === undefined ? 0 : row.requestedAt.getTime() + DRAIN_PENDING_LIMIT_MS;
       const expired = Effect.map(Clock.currentTimeMillis, (now) => now > deadline);
@@ -370,15 +402,7 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
       const endPending = Effect.fn(function* (values: Parameters<typeof rows.end>[2]) {
         return settled((yield* rows.end(id, runId, values, ["pending"])) ?? (yield* rows.stateOf(id)));
       });
-      if (waited && (yield* expired)) return yield* endPending(ended("not_started"));
-      // A cancelled Drain's Engine call may still run after Inngest freed the Organization's slot.
-      const [ahead] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(and(
-        eq(serverDrainAttempt.organizationId, request.organizationId),
-        eq(serverDrainAttempt.state, "running"),
-        isNull(serverDrainAttempt.report),
-        ne(serverDrainAttempt.id, id),
-      )).limit(1);
-      if (ahead !== undefined) return (yield* expired) ? yield* endPending(ended("not_started")) : settled("pending" as const);
+      if (waited && row?.serversSilent === true && (yield* expired)) return yield* endPending(ended("not_started"));
       const reached = yield* reachCluster(request.organizationId, request.machineId).pipe(
         Effect.map(Option.some),
         Effect.catchIf((error) => error instanceof ServerDrainUnreachable, () => Effect.succeedNone),
@@ -416,6 +440,7 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
       const { connections, expect } = yield* deployDialOf(request.organizationId);
       return ready({ scope, store, connections, expect });
     }),
+    claim: claimAfterCallsOut(request.organizationId, id, runId),
     call: ({ scope, store, connections, expect }) =>
       storeTry(() => store.drainMachine(request.organizationId, request.machineId, scope, connections, expect)).pipe(
         Effect.map((report) => ({

@@ -982,4 +982,19 @@ describe("drain-server", () => {
     await runEffect(Effect.scoped(applyServerPolicyChangeActivity({ organizationId, machineId, change: { acceptsServices: true } })));
     expect(updates).toEqual([[machineId, { accepts_services: true }]]);
   });
+
+  it("Server Policy waits to turn services on for any Server while a cancelled Drain's Engine call is out", async () => {
+    await request();
+    await claim(requestId, "run-1");
+    await cancel("run-1");
+    const turnOn = () => runEffect(Effect.scoped(applyServerPolicyChangeActivity({ organizationId, machineId: otherMachineId, change: { acceptsServices: true } })));
+
+    await expect(turnOn()).rejects.toMatchObject({ cause: { _tag: "Conflict" } });
+    expect(updates).toEqual([]);
+
+    await harness.pool.query(`update server_drain_attempt set state = 'finished', report = $2, ended_at = now() where id = $1`,
+      [requestId, JSON.stringify(partialReport)]);
+    await turnOn();
+    expect(updates).toEqual([[otherMachineId, { accepts_services: true }]]);
+  });
 });
