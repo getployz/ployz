@@ -18,7 +18,6 @@ pub(crate) const TRACE_PATH: &str = "/.well-known/ployz/trace";
 struct TraceField {
     key: &'static str,
     value: Fact,
-    cloudflare_only: bool,
 }
 
 /// Where a line's value comes from: a fact the projection knows, or a Caddy placeholder.
@@ -31,22 +30,10 @@ enum Fact {
 }
 
 const fn field(key: &'static str, value: Fact) -> TraceField {
-    TraceField {
-        key,
-        value,
-        cloudflare_only: false,
-    }
+    TraceField { key, value }
 }
 
-const fn cloudflare(key: &'static str, value: Fact) -> TraceField {
-    TraceField {
-        key,
-        value,
-        cloudflare_only: true,
-    }
-}
-
-/// The page's schema. Both the direct and the Cloudflare body walk it.
+/// The page's schema. A Cloudflare peer's page adds [`CLOUDFLARE_FIELDS`].
 const TRACE_FIELDS: &[TraceField] = &[
     field("server", Fact::Server),
     field("deploy", Fact::Deploy),
@@ -58,9 +45,12 @@ const TRACE_FIELDS: &[TraceField] = &[
     field("sni", Fact::Placeholder("{ployz_trace_sni}")),
     field("request_id", Fact::Placeholder("{http.request.uuid}")),
     field("ts", Fact::Placeholder("{time.now.unix}")),
-    cloudflare("via", Fact::Placeholder("cloudflare")),
-    cloudflare("cf_ray", Fact::Placeholder("{ployz_trace_ray}")),
-    cloudflare("client_ip", Fact::Placeholder("{http.vars.client_ip}")),
+];
+
+const CLOUDFLARE_FIELDS: &[(&str, &str)] = &[
+    ("via", "cloudflare"),
+    ("cf_ray", "{ployz_trace_ray}"),
+    ("client_ip", "{http.vars.client_ip}"),
 ];
 
 /// What a routed hostname's trace page reports as `status`.
@@ -128,55 +118,16 @@ impl<'a> Trace<'a> {
         }
     }
 
-    /// The `handle` route that answers the page.
     pub(super) fn route(&self) -> Value {
-        // Values that reach the page from the request are matched whole, or left empty.
-        let prepare = [
-            map(
-                "http.request.tls.version",
-                "ployz_trace_tls",
-                "tls[0-9]+[.][0-9]+",
-            ),
-            map(
-                "http.request.tls.server_name",
-                "ployz_trace_sni",
-                "[A-Za-z0-9._:-]+",
-            ),
-            map(
-                "http.request.header.Cf-Ray",
-                "ployz_trace_ray",
-                "[0-9A-Fa-f]{16,32}-[A-Z]{3}",
-            ),
-            headers_response(
-                json!({"Content-Type": ["text/plain; charset=utf-8"]}),
-                false,
-            ),
-            headers_response(json!({"Cache-Control": ["no-store"]}), false),
-        ];
-        let body = |cloudflare| {
-            subroute(vec![
-                json!({"handle": [static_response(&self.body(cloudflare), json!(200))]}),
-            ])
-        };
         json!({
             "match": [{"method": ["GET"], "path": [TRACE_PATH]}],
-            "handle": [subroute(vec![
-                json!({"handle": prepare}),
-                json!({
-                    "group": "trace",
-                    "match": [{"remote_ip": {"ranges": CLOUDFLARE_RANGES}}],
-                    "handle": [body(true)],
-                }),
-                json!({"group": "trace", "handle": [body(false)]}),
-            ])],
+            "handle": [static_response(&self.body(), json!(200))],
         })
     }
 
-    /// One body: a line per field, each ending in a newline.
-    fn body(&self, cloudflare: bool) -> String {
-        TRACE_FIELDS
+    fn body(&self) -> String {
+        let body: String = TRACE_FIELDS
             .iter()
-            .filter(|field| cloudflare || !field.cloudflare_only)
             .map(|field| {
                 let value = match field.value {
                     Fact::Server => self.machine.as_str(),
@@ -187,8 +138,37 @@ impl<'a> Trace<'a> {
                 };
                 format!("{}={value}\n", field.key)
             })
-            .collect()
+            .collect();
+        body + "{http.vars." + CLOUDFLARE_LINES_VAR + "}"
     }
+}
+
+pub(super) const CLOUDFLARE_LINES_VAR: &str = "ployz_trace_cloudflare";
+
+/// Request values reach the page matched whole, or left empty.
+pub(super) fn prepare_trace(unless: Option<Value>) -> Value {
+    let cloudflare_lines: String = CLOUDFLARE_FIELDS
+        .iter()
+        .map(|(key, value)| format!("{key}={value}\n"))
+        .collect();
+    let mut request = json!({"method": ["GET"], "path": [TRACE_PATH]});
+    if let (Some(request), Some(unless)) = (request.as_object_mut(), unless) {
+        request.insert("not".to_owned(), json!([unless]));
+    }
+    json!({
+        "match": [request],
+        "handle": [
+            map("http.request.tls.version", "ployz_trace_tls", "tls[0-9]+[.][0-9]+"),
+            map("http.request.tls.server_name", "ployz_trace_sni", "[A-Za-z0-9._:-]+"),
+            map("http.request.header.Cf-Ray", "ployz_trace_ray", "[0-9A-Fa-f]{16,32}-[A-Z]{3}"),
+            headers_response(json!({"Content-Type": ["text/plain; charset=utf-8"]}), false),
+            headers_response(json!({"Cache-Control": ["no-store"]}), false),
+            subroute(vec![json!({
+                "match": [{"remote_ip": {"ranges": CLOUDFLARE_RANGES}}],
+                "handle": [{"handler": "vars", CLOUDFLARE_LINES_VAR: cloudflare_lines}],
+            })]),
+        ],
+    })
 }
 
 fn map(source: &str, destination: &str, pattern: &str) -> Value {
@@ -201,14 +181,8 @@ fn map(source: &str, destination: &str, pattern: &str) -> Value {
     })
 }
 
-/// The handlers of a site's first route: the `ployz-server` and `ployz-request-id`
-/// headers, deferred so they replace any same-named header an app sends, after the
-/// access log's `request_id`.
-pub(super) fn header_handlers(machine: &MachineId, appends: Vec<Value>) -> Vec<Value> {
-    let mut handlers = vec![super::log_append("request_id", "{http.request.uuid}")];
-    handlers.extend(appends);
-    handlers.push(ployz_headers(machine));
-    handlers
+pub(super) fn stamp_requests(machine: &MachineId) -> Value {
+    json!({"handle": [super::log_append("request_id", "{http.request.uuid}"), ployz_headers(machine)]})
 }
 
 pub(in crate::ingress) fn ployz_headers(machine: &MachineId) -> Value {

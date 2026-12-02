@@ -34,7 +34,7 @@ use crate::{
 mod trace;
 
 pub(super) use trace::ployz_headers;
-use trace::{Trace, client_ip_route, header_handlers};
+use trace::{Trace, client_ip_route, prepare_trace, stamp_requests};
 
 /// The JSON config a starting Caddy reads, beside the Caddyfile an older daemon wrote.
 pub const CONFIG_FILE: &str = "caddy.json";
@@ -249,9 +249,9 @@ fn config(projection: &IngressProjection) -> Value {
     let mut sites: Vec<&IngressSite> = projection.sites.iter().collect();
     sites.sort_by_key(|site| std::cmp::Reverse(site.hostname.as_str().len()));
 
-    let mut http = Listener::default();
-    let mut https = Listener::default();
-    let mut tunnel = Listener::default();
+    let mut http = Listener::new(machine, Door::Public);
+    let mut https = Listener::new(machine, Door::Public);
+    let mut tunnel = Listener::new(machine, Door::Tunnel);
     let mut load_files = Vec::new();
     let mut tls_policies = Vec::new();
     let hostname_verify = verify_handle(HOSTNAME_VERIFY_PATH, machine);
@@ -292,10 +292,7 @@ fn config(projection: &IngressProjection) -> Value {
         }
         if let Some(endpoints) = site.door() {
             let site_answer = SiteAnswer::proxied(projection, site, endpoints, Door::Tunnel);
-            tunnel.site(
-                Some(host),
-                site_answer.with(machine, vec![hostname_verify.clone()]),
-            );
+            tunnel.site(Some(host), site_answer.with(vec![hostname_verify.clone()]));
         }
     }
     let unpublished = Trace::unpublished(machine);
@@ -303,7 +300,7 @@ fn config(projection: &IngressProjection) -> Value {
     http.site(
         None,
         SiteRoutes {
-            first: header_handlers(machine, Vec::new()),
+            log_fields: Vec::new(),
             handles: vec![
                 verify_handle(INGRESS_VERIFY_PATH, machine),
                 hostname_verify.clone(),
@@ -311,7 +308,6 @@ fn config(projection: &IngressProjection) -> Value {
             ],
             answer: vec![not_deployed()],
             logger: Logger::Default,
-            door: Door::Public,
         },
     );
     // Unknown hostnames over HTTPS: a wildcard certificate another site pins may cover them,
@@ -319,11 +315,10 @@ fn config(projection: &IngressProjection) -> Value {
     https.site(
         None,
         SiteRoutes {
-            first: header_handlers(machine, Vec::new()),
+            log_fields: Vec::new(),
             handles: vec![unpublished.route()],
             answer: vec![not_deployed()],
             logger: Logger::Default,
-            door: Door::Public,
         },
     );
     // Unknown hostnames through the Tunnel door. The socket serves nothing else, so a Host
@@ -331,11 +326,10 @@ fn config(projection: &IngressProjection) -> Value {
     tunnel.site(
         None,
         SiteRoutes {
-            first: header_handlers(machine, Vec::new()),
+            log_fields: Vec::new(),
             handles: vec![hostname_verify, unpublished.route()],
             answer: vec![not_deployed()],
             logger: Logger::Default,
-            door: Door::Tunnel,
         },
     );
     // The catch-all policy makes :443 speak TLS even with no certificate pinned.
@@ -351,7 +345,7 @@ fn config(projection: &IngressProjection) -> Value {
         .any(|listener| !listener.requests.is_empty());
     let https_server = json!({
         "listen": [":443"],
-        "routes": https.routes,
+        "routes": https.routes(),
         "errors": errors,
         "automatic_https": {"disable": true},
         "trusted_proxies": cloudflare,
@@ -368,7 +362,7 @@ fn config(projection: &IngressProjection) -> Value {
         "srv0": https_server,
         "srv1": {
             "listen": [":80"],
-            "routes": http.routes,
+            "routes": http.routes(),
             "errors": errors,
             "automatic_https": {"disable": true},
             "trusted_proxies": cloudflare,
@@ -378,7 +372,7 @@ fn config(projection: &IngressProjection) -> Value {
         // The origin socket's only peer is the Tunnel door, which reports the visitor.
         "srv2": {
             "listen": [tunnel_origin_listener()],
-            "routes": tunnel.routes,
+            "routes": tunnel.routes(),
             "errors": errors,
             "automatic_https": tunnel_automatic,
             "trusted_proxies_unix": true,
@@ -461,25 +455,21 @@ enum Logger {
     Requests,
 }
 
-/// One site's routes, in the order Caddy runs them.
 struct SiteRoutes {
-    /// Handlers every request runs first.
-    first: Vec<Value>,
+    log_fields: Vec<Value>,
     /// Mutually exclusive `handle` routes, each matching one path.
     handles: Vec<Value>,
     answer: Vec<Value>,
     logger: Logger,
-    door: Door,
 }
 
 /// A site's answer and the facts its trace page reports, before its own `handle` routes.
 struct SiteAnswer {
-    first: Vec<Value>,
+    log_fields: Vec<Value>,
     trace: Value,
     redirect: Option<Value>,
     answer: Vec<Value>,
     logger: Logger,
-    door: Door,
 }
 
 impl SiteAnswer {
@@ -491,11 +481,11 @@ impl SiteAnswer {
         endpoints: &[IngressEndpoint],
         door: Door,
     ) -> Self {
-        let mut answer = Self::published(projection, site, endpoints, door);
+        let mut answer = Self::published(projection, site, endpoints);
         if endpoints.is_empty() {
             answer.answer = vec![ErrorPage::NotRunning.route()];
         } else {
-            answer.first.push(log_append(
+            answer.log_fields.push(log_append(
                 "upstream",
                 "{http.reverse_proxy.upstream.hostport}",
             ));
@@ -508,7 +498,6 @@ impl SiteAnswer {
         projection: &IngressProjection,
         site: &IngressSite,
         endpoints: &[IngressEndpoint],
-        door: Door,
     ) -> Self {
         let owner = &site
             .publication
@@ -516,7 +505,7 @@ impl SiteAnswer {
             .expect("a routed site has a publication")
             .owner;
         Self {
-            first: vec![
+            log_fields: vec![
                 log_append("namespace", owner.namespace.as_str()),
                 log_append("service", owner.name.as_str()),
             ],
@@ -525,19 +514,17 @@ impl SiteAnswer {
             redirect: None,
             answer: Vec::new(),
             logger: Logger::Requests,
-            door,
         }
     }
 
-    fn with(self, machine: &MachineId, mut handles: Vec<Value>) -> SiteRoutes {
+    fn with(self, mut handles: Vec<Value>) -> SiteRoutes {
         handles.push(self.trace);
         handles.extend(self.redirect);
         SiteRoutes {
-            first: header_handlers(machine, self.first),
+            log_fields: self.log_fields,
             handles,
             answer: self.answer,
             logger: self.logger,
-            door: self.door,
         }
     }
 }
@@ -555,52 +542,75 @@ fn answer(
     let answer = match serve {
         Serve::Proxy(endpoints) => SiteAnswer::proxied(projection, site, endpoints, door),
         Serve::RedirectToHttps(endpoints) => {
-            let mut answer = SiteAnswer::published(projection, site, endpoints, door);
+            let mut answer = SiteAnswer::published(projection, site, endpoints);
             answer.redirect = Some(redirect_to_https());
             answer
         }
         Serve::Unrouted(Unrouted::NotDeployed) => SiteAnswer {
-            first: Vec::new(),
+            log_fields: Vec::new(),
             trace: Trace::unpublished(&projection.machine.id).route(),
             redirect: None,
             answer: vec![ErrorPage::NotDeployed.route()],
             logger: Logger::Default,
-            door,
         },
     };
-    answer.with(&projection.machine.id, handles)
+    answer.with(handles)
+}
+
+fn plain_http_visitor() -> Value {
+    json!({"header": {"X-Forwarded-Proto": ["http"]}})
 }
 
 /// The routes of one listener, and the hostnames that log to the request file.
-#[derive(Default)]
 struct Listener {
-    routes: Vec<Value>,
+    door: Door,
+    shared: Vec<Value>,
+    sites: Vec<Value>,
     hosts: Vec<String>,
     requests: Vec<String>,
 }
 
 impl Listener {
+    fn new(machine: &MachineId, door: Door) -> Self {
+        let mut shared = vec![stamp_requests(machine), client_ip_route()];
+        if door == Door::Tunnel {
+            shared.push(json!({
+                "match": [{"header": {"X-Forwarded-Proto": null}}],
+                "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
+            }));
+        }
+        shared.push(prepare_trace(
+            (door == Door::Tunnel).then(plain_http_visitor),
+        ));
+        Self {
+            door,
+            shared,
+            sites: Vec::new(),
+            hosts: Vec::new(),
+            requests: Vec::new(),
+        }
+    }
+
+    fn routes(&self) -> Vec<Value> {
+        [&self.shared[..], &self.sites[..]].concat()
+    }
+
     /// Add a site for `host`, or the catch-all for `None`, which must come last.
     fn site(&mut self, host: Option<&str>, site: SiteRoutes) {
         let SiteRoutes {
-            first,
+            log_fields,
             mut handles,
             answer,
             logger,
-            door,
         } = site;
-        let mut routes = vec![json!({"handle": first})];
-        if door == Door::Tunnel {
-            routes.push(json!({
-                "match": [{"header": {"X-Forwarded-Proto": ["http"]}}],
-                "handle": [redirect("https://{http.request.host}{http.request.uri}")],
-            }));
+        let mut routes = Vec::new();
+        if !log_fields.is_empty() {
+            routes.push(json!({"handle": log_fields}));
         }
-        routes.push(client_ip_route());
-        if door == Door::Tunnel {
+        if self.door == Door::Tunnel {
             routes.push(json!({
-                "match": [{"header": {"X-Forwarded-Proto": null}}],
-                "handle": [{"handler": "headers", "request": {"set": {"X-Forwarded-Proto": ["https"]}}}],
+                "match": [plain_http_visitor()],
+                "handle": [redirect("https://{http.request.host}{http.request.uri}")],
             }));
         }
         // Caddy runs the first `handle` that matches, the longest path first.
@@ -622,7 +632,7 @@ impl Listener {
                 self.requests.push(host.to_owned());
             }
         }
-        self.routes.push(route.into());
+        self.sites.push(route.into());
     }
 
     fn logs(&self, default: &str) -> Value {
