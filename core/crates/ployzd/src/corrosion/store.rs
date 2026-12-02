@@ -678,13 +678,13 @@ impl ReplicatedStore {
 
     /// Keep `service` signed on every replica, for good. The row is only ever inserted,
     /// so replicas that wrote it apart agree, and nothing takes it back.
-    ///
-    /// # Errors
-    /// Returns an error when the Corrosion write fails.
     pub(crate) async fn keep_signed_service(
         &self,
         service: &QualifiedService,
     ) -> Result<(), Error> {
+        if self.signed_service_kept(service).await? {
+            return Ok(());
+        }
         self.api.execute([signed_service_insert(service)]).await
     }
 

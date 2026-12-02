@@ -1617,6 +1617,10 @@ impl ConnectError {
         self.facts().target_unanswered
     }
 
+    pub(crate) fn timed_out(&self) -> bool {
+        matches!(self, Self::Rpc(error) if error.budget_expired)
+    }
+
     /// A daemon sent this status itself, so the target was not silent. A call on
     /// a closed session never left this client, so nothing replied to it.
     pub(crate) fn target_replied(&self) -> bool {
@@ -1852,13 +1856,17 @@ impl TransportError {
 
     #[must_use]
     pub fn to_rpc_error(&self) -> RpcError {
-        RpcError::new(rpc_error_code(self.code), self.message.clone())
+        let error = RpcError::new(rpc_error_code(self.code), self.message.clone())
             .with_details(if self.origin == Origin::SessionClosed {
                 json!({ "reason": SESSION_CLOSED_REASON })
             } else {
                 self.details.clone()
             })
-            .with_causes(ployz_core::error_chain::causes(self))
+            .with_causes(ployz_core::error_chain::causes(self));
+        match self.budget_expired {
+            true => error.timed_out_call(),
+            false => error,
+        }
     }
 }
 

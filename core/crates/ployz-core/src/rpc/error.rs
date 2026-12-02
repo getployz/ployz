@@ -6,7 +6,7 @@ use std::fmt;
 use thiserror::Error;
 use ts_rs::TS;
 
-use super::evidence::{Departure, MissingImage, ReplyLost, Undialed, Unreached};
+use super::evidence::{Departure, MissingImage, ReplyLost, TimedOut, Undialed, Unreached};
 use crate::PullPolicy;
 
 #[derive(Debug, Error)]
@@ -228,6 +228,19 @@ impl RpcError {
     #[must_use]
     pub fn undialed_target(self) -> Self {
         self.mark(&Undialed)
+    }
+
+    /// `self` from a call whose caller's own deadline ran out while it waited on the
+    /// target's answer. Read back by [`Self::timed_out`].
+    #[must_use]
+    pub fn timed_out_call(self) -> Self {
+        self.mark(&TimedOut)
+    }
+
+    /// Whether the caller's deadline ran out while the target held the call.
+    #[must_use]
+    pub fn timed_out(&self) -> bool {
+        self.marked::<TimedOut>().is_some()
     }
 
     /// Whether the router couldn't dial the unanswered target.

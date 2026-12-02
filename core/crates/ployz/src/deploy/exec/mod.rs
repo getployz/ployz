@@ -1,10 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use futures_util::{
-    FutureExt, StreamExt,
-    future::{Either, join_all},
-    stream::FuturesUnordered,
-};
+use futures_util::{FutureExt, StreamExt, future::Either, stream::FuturesUnordered};
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
@@ -324,6 +320,8 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut blocked_before = Vec::new();
     let (progress, client, slots, shared) = (&progress, &client, &slots, &shared);
     let mut inflight = FuturesUnordered::new();
+    let mut restoring = FuturesUnordered::new();
+    let mut restored = BTreeSet::new();
     let auth = plan.registry_logins();
     let holders = &ImageHolders::default();
     let mut pulling_step =
@@ -416,7 +414,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             blocked_since = None;
             blocked_before.clone_from(&blocked);
         }
-        if blocked.is_empty() && inflight.is_empty() && pulling.is_empty() {
+        if blocked.is_empty() && inflight.is_empty() && pulling.is_empty() && restoring.is_empty() {
             break;
         }
         let done = tokio::select! {
@@ -425,6 +423,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 schedule.listed(service);
                 continue;
             },
+            Some(()) = restoring.next(), if !restoring.is_empty() => continue,
             done = inflight.next(), if !inflight.is_empty() => done,
             done = pulling.next(), if !pulling.is_empty() => done,
             () = ack_tick(cancellation, blocked_since), if !blocked.is_empty() => None,
@@ -654,33 +653,37 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         if stop.is_some() {
             switches.block();
         }
-        // Failed groups restore side by side, each on its own Servers.
-        let failed: Vec<_> = schedule
-            .failed_groups()
-            .into_iter()
-            .map(|group| {
-                let service = schedule
-                    .group(group)
-                    .service()
-                    .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
-                (group, service, records.remove(&group).unwrap_or_default())
-            })
-            .collect();
-        let schedule = &schedule;
-        join_all(
-            failed
-                .into_iter()
-                .map(|(group, service, record)| async move {
-                    shared
-                        .stop_first
-                        .restore_unclaimed(client, progress, shared, |task| {
-                            schedule.group_of(task) == group
-                        })
-                        .await;
-                    restore_group(client, progress, service.as_ref(), record, shared).await;
-                }),
-        )
-        .await;
+        for group in schedule.failed_groups() {
+            let record = records.remove(&group);
+            if !restored.insert(group) && record.is_none() {
+                continue;
+            }
+            let service = schedule
+                .group(group)
+                .service()
+                .map(|name| QualifiedService::new(plan.namespace.clone(), name.clone()));
+            let tasks: BTreeSet<usize> = schedule
+                .group(group)
+                .steps
+                .iter()
+                .flat_map(Stage::tasks)
+                .copied()
+                .collect();
+            restoring.push(async move {
+                shared
+                    .stop_first
+                    .restore_unclaimed(client, progress, shared, |task| tasks.contains(&task))
+                    .await;
+                restore_group(
+                    client,
+                    progress,
+                    service.as_ref(),
+                    record.unwrap_or_default(),
+                    shared,
+                )
+                .await;
+            });
+        }
     }
 
     progress.settle_unexecuted();
