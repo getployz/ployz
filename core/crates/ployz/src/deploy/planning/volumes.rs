@@ -64,9 +64,14 @@ pub(super) struct PlannedVolumes {
 pub(super) struct VolumePlacement<'placement> {
     requested: &'placement RequestedServiceSpec,
     machines: Vec<&'placement MachineObservation>,
+    makes_volume: bool,
 }
 
 impl<'placement> VolumePlacement<'placement> {
+    pub(super) fn makes_volume(&self) -> bool {
+        self.makes_volume
+    }
+
     /// Consume the assigned specification and its eligible locations together.
     pub(super) fn into_parts(
         self,
@@ -1066,11 +1071,36 @@ fn shared_component_anchor(
             .is_ok()
         })
         .collect::<Vec<_>>();
-    let eligible = if fitting.is_empty() {
+    let mut eligible = if fitting.is_empty() {
         eligible
     } else {
         fitting
     };
+    let hosts = super::placement::hosts(observed_services);
+    let steers = requested
+        .clone()
+        .map(|spec| {
+            super::placement::Steer::of(
+                spec,
+                eligible
+                    .iter()
+                    .filter_map(|id| snapshot.machine(*id))
+                    .map(|observed| &observed.machine),
+                &hosts,
+            )
+        })
+        .collect::<Vec<_>>();
+    eligible.sort_by_key(|id| {
+        let preferred = steers
+            .iter()
+            .filter(|steer| steer.preferred.contains(id))
+            .count();
+        let avoided = steers
+            .iter()
+            .filter(|steer| steer.avoided.contains(id))
+            .count();
+        (avoided, std::cmp::Reverse(preferred))
+    });
     for machine_id in eligible {
         match placement.reserve_on(machine_id, requested.clone(), observed_services, options) {
             Ok(()) => return Ok(machine_id),
@@ -1179,7 +1209,8 @@ impl<'snapshot> VolumePlan<'snapshot> {
         &mut self,
         spec: &'placement RequestedServiceSpec,
         mut machines: Vec<&'placement MachineObservation>,
-    ) -> Result<VolumePlacement<'placement>, PlanError> {
+        anchor: MachineId,
+    ) -> Result<Option<VolumePlacement<'placement>>, PlanError> {
         let snapshot = self.snapshot;
         // TODO: preserve the placement ceiling: do not filter by memory, image platform, or local image presence.
         let (mounted_volumes, missing_volumes) =
@@ -1195,21 +1226,22 @@ impl<'snapshot> VolumePlan<'snapshot> {
                     .is_ok()
             });
         }
-        if matches!(spec.mode, ServiceMode::Replicated { .. }) && !missing_volumes.is_empty() {
-            let machine_id = machines
-                .first()
-                .expect("volume_constraints returns a Machine when it succeeds")
-                .machine
-                .id;
-            machines.retain(|machine| machine.machine.id == machine_id);
+        let makes_volume =
+            matches!(spec.mode, ServiceMode::Replicated { .. }) && !missing_volumes.is_empty();
+        if makes_volume {
+            machines.retain(|machine| machine.machine.id == anchor);
+            if machines.is_empty() {
+                return Ok(None);
+            }
         }
         for machine in &machines {
             self.assign(machine.machine.id, spec);
         }
-        Ok(VolumePlacement {
+        Ok(Some(VolumePlacement {
             requested: spec,
             machines,
-        })
+            makes_volume,
+        }))
     }
 }
 

@@ -23,6 +23,10 @@ export const mcpEndpoints = (appUrl: URL) => ({
   jwks: new URL("/api/auth/jwks", appUrl).href,
 });
 
+/** better-auth's MCP plugin refuses a resource on plain HTTP unless its host is loopback, so such a Cloud serves no `/mcp`. */
+export const mcpServable = (appUrl: URL) =>
+  appUrl.protocol === "https:" || (appUrl.protocol === "http:" && (["localhost", "[::1]"].includes(appUrl.hostname) || /^127(\.\d+){3}$/.test(appUrl.hostname)));
+
 export type ConsentChoice = { readonly userId: string; readonly sessionId: string; readonly organizationId: string };
 const consentChoice = new AsyncLocalStorage<ConsentChoice>();
 export const withConsentChoice = <A>(choice: ConsentChoice, run: () => Promise<A>) => consentChoice.run(choice, run);
@@ -190,6 +194,33 @@ const bindCredentialsToGrant = (resource: string): BetterAuthPlugin => ({
   },
 });
 
+/**
+ * better-auth fetches a client's `backchannel_logout_uri` and `jwks_uri` with plain `fetch`, after a hostname check that
+ * resolves no DNS, so a client registered with either could reach a private service from Cloud. No MCP client needs them.
+ */
+const SERVER_FETCHED = ["backchannel_logout_uri", "jwks_uri"] as const;
+const ServerFetched = Schema.Struct({ backchannel_logout_uri: Schema.optional(Schema.Unknown), jwks_uri: Schema.optional(Schema.Unknown) });
+const ClientUpdate = Schema.Struct({ update: ServerFetched });
+const CLIENT_WRITES = new Set(["/oauth2/register", "/oauth2/create-client", "/oauth2/update-client"]);
+const refuseServerFetchedUrls: BetterAuthPlugin = {
+  id: "ployz-refuse-server-fetched-urls",
+  hooks: {
+    before: [
+      {
+        matcher: (ctx) => CLIENT_WRITES.has(ctx.path ?? ""),
+        handler: createAuthMiddleware(async (ctx) => {
+          const metadata = ctx.path === "/oauth2/update-client"
+            ? Option.map(Schema.decodeUnknownOption(ClientUpdate)(ctx.body), (body) => body.update)
+            : Schema.decodeUnknownOption(ServerFetched)(ctx.body);
+          const field = SERVER_FETCHED.find((name) => Option.exists(metadata, (fields) => fields[name] !== undefined));
+          if (field === undefined) return;
+          throw new APIError("BAD_REQUEST", { error: "invalid_client_metadata", error_description: `${field} isn't supported` });
+        }),
+      },
+    ],
+  },
+};
+
 /** Whether a browser that allowed consent `consentId` is still signed in. */
 type GrantSignedIn = (consentId: string) => Promise<boolean>;
 
@@ -215,7 +246,7 @@ const metadataDocuments = (fetch: typeof fetchClientMetadataResource): BetterAut
   };
 };
 
-export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
+export const mcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataFetch: typeof fetchClientMetadataResource) => {
   const { issuer, resource } = mcpEndpoints(appUrl);
   return [
     jwt({ jwt: { issuer }, disableSettingJwtHeader: true }),
@@ -236,6 +267,7 @@ export const hostedMcpPlugins = (appUrl: URL, signedIn: GrantSignedIn, metadataF
     }),
     metadataDocuments(metadataFetch),
     bindCredentialsToGrant(resource),
+    refuseServerFetchedUrls,
     askForRefresh,
   ];
 };

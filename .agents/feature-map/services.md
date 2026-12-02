@@ -579,3 +579,12 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Drive:** verify-server; verify-region-placement
 - **Compat:** CLI→Server: an older Server drops rows from stored specs, so each deploy rewrites placement on it
 - **Docs:** services/scaling.md#run-replicas-on-chosen-servers
+
+### SVC-65 Steer replicas with prefer and avoid
+- **Surface:** CLI
+- **Reach:** `ployz server set <m1> --label-add spot=true`; `ployz set web.replicas=2`, `ployz set web.placement='{"prefer":{"servers":["<m2>"]},"avoid":{"services":["db"],"labels":{"spot":"true"}}}'`, `ployz deploy --plan`, `ployz deploy`; then `ployz set web.placement='{"avoid":{"servers":["<m2>"]}}'` and deploy again; then `ployz server drain <m2>`
+- **Proof:** `--plan` prints `web: prefers <m2> · avoids db, spot=true`; `ployz ps --sort machine` shows web on <m2> and never on m1 or db's Server while another can take it, with a `copies share` line when two land on one; the second deploy moves no running web replica; the drain moves web's replica off <m2> to a Server it doesn't avoid; `'{"avoid":{"service":["db"]}}'` is refused with `placement.avoid: unknown field ...`
+- **Needs:** 3 Machines · Volumes: none · Cloud: no (Standalone)
+- **Drive:** verify-server
+- **Compat:** CLI→Server: Servers don't read it; an older Server drops it from stored specs, so each deploy rewrites placement on it
+- **Docs:** services/scaling.md#steer-where-replicas-go

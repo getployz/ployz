@@ -1042,6 +1042,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "web.image",
                 "web.maxRetries",
                 "web.memLimit",
+                "web.placement",
                 "web.preDeployCommand",
                 "web.privateDns",
                 "web.replicas",
@@ -1071,14 +1072,14 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         let got = ok(store, &["get", "web"]);
         assert_eq!(
             got.pointer("/settings").unwrap().as_array().unwrap().len(),
-            15
+            16
         );
         // Read beside a Service, its domains show even when it has none.
         assert_eq!(got.get("domains"), Some(&json!([])));
         // Service names are lowercase, so `WEB` reads Service `web` with its domains.
         assert_eq!(ok(store, &["get", "WEB"]).get("domains"), Some(&json!([])));
         assert_eq!(
-            got.pointer("/settings/8"),
+            got.pointer("/settings/9"),
             Some(&json!({ "path": "web.replicas", "value": 3, "default": 1, "apply": "staged" }))
         );
         assert_eq!(
@@ -1305,6 +1306,38 @@ fn replicas_take_rows_and_a_misspelled_row_field_names_its_row() {
                 .is_some_and(|message| message.contains("replicas[1]: unknown field `cuont`")),
             "{refused}"
         );
+    }
+}
+
+#[test]
+fn placement_takes_json_and_a_misspelled_field_names_it() {
+    for store in &targets() {
+        shop_with_web(store);
+        ok(
+            store,
+            &[
+                "set",
+                r#"web.placement={"avoid":{"services":["db"],"labels":{"spot":"TRUE"}}}"#,
+            ],
+        );
+        assert_eq!(
+            setting(store, "web.placement"),
+            json!({ "avoid": { "services": ["db"], "labels": { "spot": "true" } } })
+        );
+        let refused = failed(
+            store,
+            &["set", r#"web.placement={"avoid":{"service":["db"]}}"#],
+            2,
+        );
+        assert_eq!(refused["code"], "invalid_argument");
+        assert!(
+            refused["message"].as_str().is_some_and(
+                |message| message.starts_with("placement.avoid: unknown field `service`")
+            ),
+            "{refused}"
+        );
+        ok(store, &["unset", "web.placement"]);
+        assert_eq!(setting(store, "web.placement"), json!(null));
     }
 }
 
@@ -3654,11 +3687,11 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         assert_eq!(whole.get("values"), None);
         assert_eq!(
             whole["hidden_defaults"],
-            json!(10),
-            "the 15 Settings less the 5 shown"
+            json!(11),
+            "the 16 Settings less the 5 shown"
         );
         let all = ok(store, &["get", "--all"]);
-        assert_eq!(all["settings"].as_array().unwrap().len(), 15);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 16);
         assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);

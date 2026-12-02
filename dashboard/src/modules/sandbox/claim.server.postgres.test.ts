@@ -1,6 +1,6 @@
 import { it } from "@effect/vitest";
 import { eq, sql } from "drizzle-orm";
-import { Deferred, Effect, Exit, Redacted } from "effect";
+import { Context, Deferred, Effect, Exit, Layer, Redacted } from "effect";
 import { Client } from "pg";
 import { expect, vi } from "vitest";
 import { organizationBillingState } from "#/modules/billing/tables";
@@ -454,11 +454,16 @@ it.live("two people claiming at once: one keeps the sandbox, the other hears it 
     expect(yield* drizzle.select().from(user).where(eq(user.isAnonymous, true))).toEqual([]);
   })));
 
+class StatementCount extends Context.Service<StatementCount, {
+  /** Every statement `program` sends to PostgreSQL, from any pool, transaction control included: one round trip each. */
+  readonly of: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<ReadonlyArray<string>, E, R>;
+}>()("test/StatementCount") {}
+
 /**
- * Counts what the server runs in this test's database, so the native Store's own pool counts too. Call it before
- * anything connects: only sessions opened after it are tracked, and its own session is not.
+ * Counts what the server runs in this test's database, so the native Store's own pool counts too. It's built before
+ * Auth, so nothing has connected yet: only sessions opened after it are tracked, and its own session is not.
  */
-const countStatements = Effect.fn(function* () {
+const StatementCountLive = Layer.effect(StatementCount, Effect.gen(function* () {
   const { database } = yield* AppConfig;
   const counter = yield* Effect.acquireRelease(
     Effect.promise(async () => {
@@ -477,19 +482,24 @@ const countStatements = Effect.fn(function* () {
   const dbid = here?.dbid;
   yield* run("create extension if not exists pg_stat_statements");
   yield* run(`alter database ${counter.escapeIdentifier(counter.database ?? "")} set pg_stat_statements.track = 'top'`);
-  /** Every statement `program` sends to PostgreSQL, from any pool, transaction control included: one round trip each. */
-  return <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.gen(function* () {
-    yield* run("select pg_stat_statements_reset(0, $1, 0)", [dbid]);
-    yield* program;
-    const rows = yield* run<{ query: string; calls: number }>(
-      "select query, calls::int from pg_stat_statements where dbid = $1 order by query", [dbid]);
-    return rows.flatMap(({ query, calls }) => Array.from({ length: calls }, () => query));
-  });
+  return {
+    of: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+      yield* run("select pg_stat_statements_reset(0, $1, 0)", [dbid]);
+      yield* program;
+      const rows = yield* run<{ query: string; calls: number }>(
+        "select query, calls::int from pg_stat_statements where dbid = $1 order by query", [dbid]);
+      return rows.flatMap(({ query, calls }) => Array.from({ length: calls }, () => query));
+    }),
+  };
+}));
+
+const inCountedCloud = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.gen(function* () {
+  return yield* body.pipe(Effect.provide(yield* storeTestCloudWith(Layer.provideMerge(AuthLive, StatementCountLive))));
 });
 
 it.live("a claim back from the claim page's sign-in takes at most 21 round trips, however many tables name an Organization", () =>
-  inCloud(Effect.scoped(Effect.gen(function* () {
-    const statementsOf = yield* countStatements();
+  inCountedCloud(Effect.scoped(Effect.gen(function* () {
+    const statementsOf = (yield* StatementCount).of;
     const claimOnce = Effect.fn(function* (i: number) {
       const agent = yield* sandbox();
       const claimer = yield* claimSignUp(`Person ${i}`, `person-${i}@example.test`, agent.secret);
@@ -506,8 +516,8 @@ it.live("a claim back from the claim page's sign-in takes at most 21 round trips
   }))));
 
 it.live("the claim's round-trip budget counts the native Store's statements too", () =>
-  inCloud(Effect.scoped(Effect.gen(function* () {
-    const statementsOf = yield* countStatements();
+  inCountedCloud(Effect.scoped(Effect.gen(function* () {
+    const statementsOf = (yield* StatementCount).of;
     const claimOnce = Effect.fn(function* (i: number, readsStore: boolean) {
       const agent = yield* sandbox();
       const claimer = yield* claimSignUp(`Person ${i}`, `person-${i}@example.test`, agent.secret);

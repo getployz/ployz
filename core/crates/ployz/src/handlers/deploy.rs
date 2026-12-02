@@ -1518,16 +1518,27 @@ struct RowMatch<'p> {
     #[serde(flatten)]
     row: &'p ReplicaRowSpec,
     servers: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shared: Vec<&'p ployz_core::MachineName>,
 }
 
-fn matched<'p>(rows: &'p [ReplicaRowSpec], machines: &[ployz_core::Machine]) -> Vec<RowMatch<'p>> {
+fn matched<'p>(
+    rows: &'p [ReplicaRowSpec],
+    machines: &'p [ployz_core::Machine],
+) -> Vec<RowMatch<'p>> {
     rows.iter()
-        .map(|row| RowMatch {
-            row,
-            servers: machines
+        .map(|row| {
+            let on = machines
                 .iter()
                 .filter(|machine| row.admits(machine))
-                .count(),
+                .map(|machine| &machine.name)
+                .collect::<Vec<_>>();
+            let stacks = !on.is_empty() && on.len() < row.count.get() as usize;
+            RowMatch {
+                row,
+                servers: on.len(),
+                shared: if stacks { on } else { Vec::new() },
+            }
         })
         .collect()
 }
@@ -1647,6 +1658,9 @@ fn plan(
                 crate::ui::stream(format_args!("{}", waits(service, counts, empty)));
             }
         }
+        for (service, preferences) in &plan.preferences {
+            crate::ui::stream(format_args!("{service}: {preferences}"));
+        }
         for (service, rows) in &plan.rows {
             match shown.matches.get(service) {
                 Some(matched) => {
@@ -1724,16 +1738,30 @@ fn row_lines(service: &ServiceName, matched: &[RowMatch<'_>]) -> Vec<String> {
     let none = matched.iter().all(|row| row.servers == 0);
     matched
         .iter()
-        .map(|RowMatch { row, servers }| {
-            let what = match (servers, row.count.get()) {
-                (0, _) if none => "won't start (no matching Server)".to_owned(),
-                (0, 1) => "1 replica waits (no matching Server)".to_owned(),
-                (0, count) => format!("{count} replicas wait (no matching Server)"),
-                (1, _) => "on 1 Server".to_owned(),
-                (servers, _) => format!("on {servers} Servers"),
-            };
-            format!("{service} → {row} {}: {what}", row.count)
-        })
+        .map(
+            |RowMatch {
+                 row,
+                 servers,
+                 shared,
+             }| {
+                let what = match (servers, row.count.get()) {
+                    (0, _) if none => "won't start (no matching Server)".to_owned(),
+                    (0, 1) => "1 replica waits (no matching Server)".to_owned(),
+                    (0, count) => format!("{count} replicas wait (no matching Server)"),
+                    (_, count) if !shared.is_empty() => format!(
+                        "{count} copies share {}, no other matching Server",
+                        shared
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    (1, _) => "on 1 Server".to_owned(),
+                    (servers, _) => format!("on {servers} Servers"),
+                };
+                format!("{service} → {row} {}: {what}", row.count)
+            },
+        )
         .collect()
 }
 
@@ -2653,7 +2681,7 @@ mod tests {
             [
                 "web → eu · pool boat 3: on 3 Servers",
                 "web → eu · pool boat · without spot 1: on 2 Servers",
-                "web → us 2: on 1 Server",
+                "web → us 2: 2 copies share s4, no other matching Server",
                 "web → eu · pool bota 3: 3 replicas wait (no matching Server)",
             ]
         );

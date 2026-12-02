@@ -631,6 +631,9 @@ pub struct RequestedServiceSpec {
     /// The rows of a Service that sets its replicas by rows, in authored order. Each runs
     /// its count on its own Servers, and `regions` holds their sums. Empty otherwise.
     pub rows: Vec<crate::ReplicaRowSpec>,
+    /// Where new replicas go first and which Servers they skip. Only the planner reads
+    /// it; a Server neither checks nor signs it.
+    pub preferences: Option<Box<crate::PlacementPreferences>>,
     pub ports: Vec<PortPublication>,
     pub mount_graph: crate::ServiceMountGraph,
     pub pre_deploy: Option<PreDeployHook>,
@@ -651,6 +654,7 @@ pub struct ResolvedServiceSpec {
     pub regions: BTreeMap<crate::Region, std::num::NonZeroU32>,
     /// As [`RequestedServiceSpec::rows`], the same on every replica.
     pub rows: Vec<crate::ReplicaRowSpec>,
+    pub preferences: Option<Box<crate::PlacementPreferences>>,
     pub ports: Vec<PortPublication>,
     pub mount_graph: crate::ResolvedServiceMountGraph,
     pub pre_deploy: Option<PreDeployHook>,
@@ -767,6 +771,7 @@ impl RequestedServiceSpec {
             placement: self.placement.clone(),
             regions: self.regions.clone(),
             rows: self.rows.clone(),
+            preferences: self.preferences.clone(),
             ports: self.ports.clone(),
             mount_graph: self.mount_graph.clone().try_into()?,
             pre_deploy: self.pre_deploy.clone(),
@@ -847,6 +852,7 @@ impl ResolvedServiceSpec {
             placement: self.placement.clone(),
             regions: self.regions.clone(),
             rows: self.rows.clone(),
+            preferences: self.preferences.clone(),
             ports: self.ports.clone(),
             mount_graph: self.mount_graph.to_requested(),
             pre_deploy: self.pre_deploy.clone(),

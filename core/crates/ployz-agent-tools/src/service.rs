@@ -276,6 +276,16 @@ const NESTED: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "placement",
+        &[
+            ("prefer", "Servers new replicas start on before any other."),
+            ("avoid", "Servers skipped while another can take a replica."),
+            ("servers", "Server names."),
+            ("services", "Servers running these Services."),
+            ("labels", "Servers with any of these labels."),
+        ],
+    ),
+    (
         "template",
         &[
             ("id", "The Service Template's ID, e.g. `postgres`."),
