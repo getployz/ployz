@@ -507,8 +507,6 @@ impl Client {
         }
     }
 
-    /// Every Server and whether the copy of `service` on `from` could move there now,
-    /// as `check_move` plans it. A refusal that holds for every Server is the error.
     pub(crate) async fn move_destinations(
         &mut self,
         service: &ServiceSelector,
@@ -535,20 +533,44 @@ impl Client {
                     Err(MoveRefusal::OutsideRegions { .. }) => {
                         Some(DestinationRefused::OutsideRegions)
                     }
-                    Err(MoveRefusal::DoesNotFit { reason, .. }) => Some(match *reason {
+                    Err(MoveRefusal::DoesNotFit {
+                        reason,
+                        service,
+                        to,
+                    }) => match *reason {
                         StayReason::NoDestination { upgrade, .. } if !upgrade.is_empty() => {
-                            DestinationRefused::NeedsUpgrade
+                            Some(DestinationRefused::NeedsUpgrade)
                         }
-                        StayReason::NoDestination { .. }
-                        | StayReason::Unobserved { .. }
+                        StayReason::NoDestination { .. } => Some(DestinationRefused::NoRoom),
+                        reason @ (StayReason::Unobserved { .. }
                         | StayReason::MidRollout
                         | StayReason::Global
                         | StayReason::BindMount { .. }
                         | StayReason::Volume { .. }
                         | StayReason::LastIn
-                        | StayReason::Unrecognized => DestinationRefused::NoRoom,
-                    }),
-                    Err(refusal) => return Err(refusal),
+                        | StayReason::Unrecognized) => {
+                            return Err(MoveRefusal::DoesNotFit {
+                                service,
+                                to,
+                                reason: Box::new(reason),
+                            });
+                        }
+                    },
+                    Err(
+                        refusal @ (MoveRefusal::Service(_)
+                        | MoveRefusal::Server(_)
+                        | MoveRefusal::System { .. }
+                        | MoveRefusal::Global { .. }
+                        | MoveRefusal::Volume { .. }
+                        | MoveRefusal::BindMount { .. }
+                        | MoveRefusal::WhichCopy { .. }
+                        | MoveRefusal::NoCopy { .. }
+                        | MoveRefusal::Stays { .. }
+                        | MoveRefusal::Failed { .. }
+                        | MoveRefusal::SignedOut { .. }
+                        | MoveRefusal::Connect(_)
+                        | MoveRefusal::Cancelled),
+                    ) => return Err(refusal),
                 };
                 Ok(MoveDestination {
                     server: MachineRef::from(&observed.machine),

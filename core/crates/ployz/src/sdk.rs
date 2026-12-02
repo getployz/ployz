@@ -1193,8 +1193,6 @@ impl Session {
         .await
     }
 
-    /// Move the copy of `service` on `from` to `to`, start-first, as `ployz service move`
-    /// does. Closing the session cancels a move that hasn't started its new copy.
     async fn move_with(
         &self,
         (service, to, from): (&str, &str, &str),
