@@ -194,12 +194,8 @@ const signUp = (run: Effect.Success<ReturnType<typeof cloudOf>>["run"], email: s
     return response.headers.get("set-cookie")?.split(";", 1)[0] ?? expect.fail(`no session cookie for ${email}`);
   });
 
-/**
- * Hosted Cloud with Shop: `web` deployed and staged for removal, so the next Deploy destroys it. Bo signed up and joined
- * Shop as an owner; the app's own JWKS answers through its auth routes.
- */
-const hostedShop = Effect.fn(function* () {
-  const { run, provided } = yield* cloudOf(true);
+const shopCloud = Effect.fn(function* ({ selfHosted = false }: { readonly selfHosted?: boolean } = {}) {
+  const { run, provided } = yield* cloudOf(!selfHosted);
   const adaId = yield* provided(seedStoreOrganization(ORGANIZATION));
   yield* provided(enrollStoreServer(ORGANIZATION));
   const store = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
@@ -235,7 +231,7 @@ const hostedShop = Effect.fn(function* () {
   return { run, provided, store, cookie, boId, ada };
 });
 
-type Shop = Effect.Success<ReturnType<typeof hostedShop>>;
+type Shop = Effect.Success<ReturnType<typeof shopCloud>>;
 
 const authJson = (shop: Shop, path: string, init: RequestInit) =>
   Effect.promise(async () => {
@@ -379,7 +375,7 @@ const admitted = (writes: { mock: { calls: ReadonlyArray<ReadonlyArray<unknown>>
 
 it.live("a connected agent lists the tools, reads Shop, and a refused call leaves the next one working", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     expect(agent.client.getServerVersion()).toMatchObject({
       name: "ployz",
@@ -418,7 +414,7 @@ it.live("a connected agent lists the tools, reads Shop, and a refused call leave
 
 it.live("a call that does not say why it is made is refused, and feedback needs no reason", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     for (const said of [null, "   "]) {
       expect(yield* agent.call("environment_show", SHOP, said)).toMatchObject({
@@ -432,7 +428,7 @@ it.live("a call that does not say why it is made is refused, and feedback needs 
 
 it.live("a Cloud command refuses a remote agent as a Store tool does: the field, what fits it, that nothing was written and the call to repeat", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const input = { service: "web", from: "yesterday" };
     const refused = yield* agent.call("uptime_show", input);
@@ -447,7 +443,7 @@ it.live("a Cloud command refuses a remote agent as a Store tool does: the field,
 
 it.live("a gated removal the Store refuses reaches a remote agent in the tool's shape: nothing written, the call to repeat and the read to make", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const refused = yield* agent.call("project_remove", { project: "nope" });
     expect(refused).toMatchObject({
@@ -461,7 +457,7 @@ it.live("a gated removal the Store refuses reaches a remote agent in the tool's 
 
 it.live("a call missing an argument is refused in the tools' own shape, not the transport's", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     for (const name of ["project_create", "docs"]) {
       const refused = yield* Effect.promise(() => agent.client.callTool({ name, arguments: { intent: "Test the tool." } }));
@@ -471,7 +467,7 @@ it.live("a call missing an argument is refused in the tools' own shape, not the 
 
 it.live("an approval its schema doesn't take is refused before anything is written", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const writes = vi.spyOn(shop.store, "write");
     for (const tool of ["discard", "deploy"]) {
@@ -494,7 +490,7 @@ it.live("a call refused before it runs is recorded once as a failed call under t
       captureFeedback: (event: Named) => { recorded.push("feedback"); clients.push(event.properties?.["$mcp_client_name"]); },
     };
     const sink: McpAnalyticsService = { record: (send) => Effect.sync(() => send(asTestDouble<McpCapture>()(capture))) };
-    const real = yield* hostedShop();
+    const real = yield* shopCloud();
     const shop: Shop = { ...real, run: (effect) => real.run(effect.pipe(Effect.provideService(McpAnalytics, sink))) };
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const refused: ReadonlyArray<readonly [string, JsonObject]> = [
@@ -518,7 +514,7 @@ it.live("a call refused before it runs is recorded once as a failed call under t
 
 it.live("an anonymous Organization's agent hears the claim URL when it adds a custom domain", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     yield* shop.provided(Effect.gen(function* () {
       const { drizzle } = yield* Database;
@@ -531,7 +527,7 @@ it.live("an anonymous Organization's agent hears the claim URL when it adds a cu
 
 it.live("a destroying Deploy waits on one approval link, and the person's approval deploys it once", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const writes = vi.spyOn(shop.store, "write");
 
@@ -550,7 +546,7 @@ const SECRET_KEY = /"(bundle|grant|signature|browserKey|approvals)":/;
 
 it.live("a remote agent reaches a restart through a proposal's link, alone or staged, and no answer holds a bundle, grant, signature or key", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
     for (const name of ["service_restart", "service_stop", "service_start"]) {
@@ -628,7 +624,7 @@ const proposalCount = (shop: Shop) => shop.provided(Effect.gen(function* () {
 
 it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's approval page, and neither the ask nor a decline carries a yes", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const writes = vi.spyOn(shop.store, "write");
 
@@ -648,7 +644,7 @@ it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's ap
 
 it.live("accepting the ask runs nothing: the retry asks again until the person approves, then answers the approval and deploys once", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const writes = vi.spyOn(shop.store, "write");
 
@@ -673,7 +669,7 @@ it.live("accepting the ask runs nothing: the retry asks again until the person a
 
 it.live("a request state minted for another connection, or for other input, rides no Proposal: the call asks again for its own", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const agent = yield* modernAgentWith(shop, yield* connect(shop, clientId), true);
     const first = askedOf(yield* agent.call("deploy", SHOP));
@@ -691,7 +687,7 @@ it.live("a request state minted for another connection, or for other input, ride
 
 it.live("presenting a staged proposal asks to open its approval page, and the retry asks again without presenting it twice", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const created = yield* agent.call("proposal_create", SHOP);
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ structuredContent: Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }) }))(created).structuredContent.value.proposal_id;
@@ -711,7 +707,7 @@ it.live("presenting a staged proposal asks to open its approval page, and the re
 
 it.live("a client that doesn't open URLs hears the held deploy's link as today, on 2026-07-28 and 2025-11-25 alike", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const token = yield* connect(shop, yield* registerAgent(shop));
     const modern = yield* modernAgentWith(shop, token, false);
     const today = linkedOf(yield* modern.call("deploy", SHOP));
@@ -723,7 +719,7 @@ it.live("a client that doesn't open URLs hears the held deploy's link as today, 
 
 it.live("a keyed create replays under the same request key, which the result and the response header name", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const token = yield* connect(shop, yield* registerAgent(shop));
     const agent = yield* agentWith(shop, token, { [REQUEST_KEY_HEADER]: "add-cache-1" });
     const first = yield* agent.call("service_add", { ...SHOP, name: "cache", image: "redis:7" });
@@ -744,7 +740,7 @@ it.live("a keyed create replays under the same request key, which the result and
 
 it.live("revoking the grant turns its token away, and connecting again issues one that works while the old stays refused", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connect(shop, clientId);
     expect((yield* raw(shop, old)).status).toBe(200);
@@ -792,7 +788,7 @@ const sessionsOf = (shop: Shop) => shop.provided(Effect.gen(function* () {
 
 it.live("the connection outlives the browser session it was made in once that session lapses", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     yield* lapseSessions(shop);
@@ -804,7 +800,7 @@ it.live("the connection outlives the browser session it was made in once that se
 
 it.live("the connection outlives better-auth clearing the lapsed session when its browser comes back", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     yield* lapseSessions(shop);
@@ -820,7 +816,7 @@ it.live("the connection outlives better-auth clearing the lapsed session when it
 
 it.live("signing out of the browser the agent was connected from disconnects it, and only that browser's agents", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const hereClient = yield* registerAgent(shop);
     const here = yield* connectTokens(shop, hereClient);
     const elsewhere = { ...shop, cookie: yield* signIn(shop) };
@@ -838,7 +834,7 @@ it.live("signing out of the browser the agent was connected from disconnects it,
 
 it.live("signing out after the agent has refreshed still disconnects it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     const renewed = yield* refreshedAccess(shop, clientId, issued.refresh_token ?? expect.fail("connect issued no refresh token"));
@@ -852,7 +848,7 @@ it.live("signing out after the agent has refreshed still disconnects it", () =>
 
 it.live("signing out of a browser leaves an agent reconnected from another after a disconnect", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     expect((yield* disconnect(shop)).status).toBe(200);
@@ -872,7 +868,7 @@ const STOPPED = { status: 400, body: { error: "invalid_grant" } };
 
 it.live("signing out disconnects the agent even when it holds no refresh token", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const issued = yield* connectTokens(shop, yield* registerAgent(shop));
     yield* shop.provided(Effect.gen(function* () {
       const { drizzle } = yield* Database;
@@ -885,7 +881,7 @@ it.live("signing out disconnects the agent even when it holds no refresh token",
 
 it.live("signing out with a session that has lapsed still disconnects the agents allowed from it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const issued = yield* connectTokens(shop, yield* registerAgent(shop));
     yield* lapseSessions(shop);
 
@@ -896,7 +892,7 @@ it.live("signing out with a session that has lapsed still disconnects the agents
 
 it.live("signing out of another browser disconnects an agent whose own browser's sign-in ran out", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     yield* lapseSessions(shop);
@@ -911,7 +907,7 @@ it.live("signing out of another browser disconnects an agent whose own browser's
 
 it.live("a code the agent hasn't redeemed mints nothing once its browser signs out", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const pending = yield* issueCode(shop, yield* registerAgent(shop));
 
     expect((yield* signOut(shop)).status).toBe(200);
@@ -920,7 +916,7 @@ it.live("a code the agent hasn't redeemed mints nothing once its browser signs o
 
 it.live("an agent allowed again from a second browser stays connected when the first signs out", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     const elsewhere = { ...shop, cookie: yield* signIn(shop) };
@@ -933,7 +929,7 @@ it.live("an agent allowed again from a second browser stays connected when the f
 
 it.live("revoking a CLI-marked session that allowed an agent disconnects it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const cli = { ...shop, cookie: yield* signIn(shop, `${CLI_USER_AGENT_PREFIX}test`) };
     const issued = yield* connectTokens(cli, yield* registerAgent(cli));
     const [device] = yield* shop.provided(Effect.gen(function* () {
@@ -959,7 +955,7 @@ const asBeforeMigration = (shop: Shop, signedOut: boolean) => shop.provided(Effe
 
 it.live("the backfill keeps a grant whose browser is signed in, and leaves one main had already signed out stopped", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const kept = yield* connectTokens(shop, yield* registerAgent(shop));
     yield* asBeforeMigration(shop, false);
     expect((yield* raw(shop, kept.access_token)).status).toBe(200);
@@ -976,7 +972,7 @@ it.live("the backfill keeps a grant whose browser is signed in, and leaves one m
 
 it.live("connecting again leaves an agent main had signed out stopped, though the backfill recorded no browser for it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connectTokens(shop, clientId);
     yield* asBeforeMigration(shop, true);
@@ -994,7 +990,7 @@ it.live("connecting again leaves an agent main had signed out stopped, though th
 
 it.live("signing out one of two browsers that allowed the same client stops the agent it connected and leaves the other's", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const here = yield* connectTokens(shop, clientId);
     const elsewhere = { ...shop, cookie: yield* signIn(shop) };
@@ -1010,7 +1006,7 @@ it.live("signing out one of two browsers that allowed the same client stops the 
 
 it.live("the backfill leaves an agent main had signed out stopped, though another browser allowed the same client", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const here = yield* connectTokens(shop, clientId);
     const elsewhere = { ...shop, cookie: yield* signIn(shop, "other-browser") };
@@ -1030,7 +1026,7 @@ it.live("the backfill leaves an agent main had signed out stopped, though anothe
 
 it.live("two browsers that allowed one agent, signed out at once from the account page, both disconnect it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     const there = yield* connectTokens({ ...shop, cookie: yield* signIn(shop) }, clientId);
@@ -1044,7 +1040,7 @@ it.live("two browsers that allowed one agent, signed out at once from the accoun
 
 it.live("connecting again after signing out makes a new grant, and the old credentials stay stopped", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connectTokens(shop, clientId);
     expect((yield* signOut(shop)).status).toBe(200);
@@ -1059,7 +1055,7 @@ it.live("connecting again after signing out makes a new grant, and the old crede
 
 it.live("a grant with no browser recorded acts while its token's session does, as before the record", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const issued = yield* connectTokens(shop, yield* registerAgent(shop));
     yield* shop.provided(Effect.gen(function* () {
       const { drizzle } = yield* Database;
@@ -1073,7 +1069,7 @@ it.live("a grant with no browser recorded acts while its token's session does, a
 
 it.live("a second browser allowing the agent while the first signs out leaves it connected through the second", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     const elsewhere = { ...shop, cookie: yield* signIn(shop) };
@@ -1086,7 +1082,7 @@ it.live("a second browser allowing the agent while the first signs out leaves it
 
 it.live("signing a browser out from the account page disconnects the agents connected from it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     const [browser] = yield* sessionsOf(shop);
@@ -1100,7 +1096,7 @@ it.live("signing a browser out from the account page disconnects the agents conn
 
 it.live("disabling the agent's client turns its token away", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const token = yield* connect(shop, clientId);
     expect((yield* raw(shop, token)).status).toBe(200);
@@ -1114,7 +1110,7 @@ it.live("disabling the agent's client turns its token away", () =>
 
 it.live("a Ployz token on /mcp is turned away with what to use instead", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const refused = yield* raw(shop, `ployz_${"a".repeat(40)}`);
     expect(refused.status).toBe(401);
     expect(refused.headers.get("www-authenticate")).toMatch(/^Bearer /);
@@ -1124,7 +1120,7 @@ it.live("a Ployz token on /mcp is turned away with what to use instead", () =>
 
 it.live("leaving Shop ends the grant, and neither rejoining nor connecting again revives its credentials", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connectTokens(shop, clientId);
     const oldRefreshToken = old.refresh_token ?? expect.fail("no refresh token was issued");
@@ -1148,7 +1144,7 @@ it.live("leaving Shop ends the grant, and neither rejoining nor connecting again
 
 it.live("a membership that ends outside removeMembership leaves a consent that Allow replaces after rejoining", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connectTokens(shop, clientId);
     const oldRefreshToken = old.refresh_token ?? expect.fail("no refresh token was issued");
@@ -1172,7 +1168,7 @@ it.live("a membership that ends outside removeMembership leaves a consent that A
 
 it.live("/connect names the agent asking and the host its code returns to, and names none for a tampered link", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const { toConnect } = yield* authorize(shop, yield* registerAgent(shop));
     const choices = (pageQuery: string) => shop.provided(connectChoices(new Headers({ cookie: shop.cookie }), pageQuery));
     const signed = toConnect.search.slice(1);
@@ -1185,7 +1181,7 @@ it.live("/connect names the agent asking and the host its code returns to, and n
 
 it.live("/connect picks the Organization the session acts in, not the first one listed", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const { toConnect } = yield* authorize(shop, yield* registerAgent(shop));
     const choices = shop.provided(connectChoices(new Headers({ cookie: shop.cookie }), toConnect.search.slice(1)));
     yield* shop.provided(Effect.gen(function* () {
@@ -1201,14 +1197,14 @@ it.live("/connect picks the Organization the session acts in, not the first one 
 
 it.live("a parameter the browser adds to /connect leaves the consent standing", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const issued = yield* connectTokens(shop, yield* registerAgent(shop), (signed) => `${signed}&utm_source=newsletter`);
     expect((yield* raw(shop, issued.access_token)).status).toBe(200);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("disconnecting stops the grant's refresh token, even after the agent connects again", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connectTokens(shop, clientId);
     const refreshToken = old.refresh_token ?? expect.fail("connect issued no refresh token");
@@ -1223,7 +1219,7 @@ it.live("disconnecting stops the grant's refresh token, even after the agent con
 
 it.live("disconnecting stops a code the agent hasn't redeemed, even after the agent connects again", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     const pending = yield* issueCode(shop, clientId);
@@ -1237,7 +1233,7 @@ it.live("disconnecting stops a code the agent hasn't redeemed, even after the ag
 
 it.live("disconnecting stops every code the agent hasn't redeemed, however many it holds", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     const pending = yield* Effect.forEach(Array.from({ length: 101 }), () => issueCode(shop, clientId));
@@ -1252,7 +1248,7 @@ it.live("disconnecting stops every code the agent hasn't redeemed, however many 
 
 it.live("a refresh token made while disconnected mints nothing after the agent connects again", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
 
@@ -1268,7 +1264,7 @@ it.live("a refresh token made while disconnected mints nothing after the agent c
 
 it.live("someone else's refused disconnect doesn't keep Bo's old credentials alive", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const old = yield* connectTokens(shop, clientId);
     const refreshToken = old.refresh_token ?? expect.fail("connect issued no refresh token");
@@ -1287,7 +1283,7 @@ it.live("someone else's refused disconnect doesn't keep Bo's old credentials ali
 
 it.live("a code redeemed while disconnected yields no refresh token that works after the agent connects again", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     yield* connectTokens(shop, clientId);
     const pending = yield* issueCode(shop, clientId);
@@ -1328,21 +1324,21 @@ const resumedAfterReconnect = Effect.fn(function* (shop: Shop, clientId: string,
 
 it.live("a redemption held after its check, resumed after a disconnect and reconnect, mints nothing", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const answered = yield* resumedAfterReconnect(shop, yield* registerAgent(shop), "code");
     expect(answered).toEqual({ status: 400, body: { error: "invalid_grant", error_description: "the connection was revoked" } });
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a refresh held after its check, resumed after a disconnect and reconnect, mints nothing", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const answered = yield* resumedAfterReconnect(shop, yield* registerAgent(shop), "refresh");
     expect(answered).toEqual({ status: 400, body: { error: "invalid_grant", error_description: "the connection was revoked" } });
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a redemption without a resource, held and resumed after a disconnect and reconnect, leaves nothing that reaches /mcp", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const pending = yield* issueCode(shop, clientId, undefined, null);
     yield* aMinuteLater(shop);
@@ -1371,7 +1367,7 @@ it.live("a redemption without a resource, held and resumed after a disconnect an
 
 it.live("a token request without a resource is refused, for a code, a refresh token and a padded grant type", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     const refreshToken = issued.refresh_token ?? expect.fail("connect issued no refresh token");
@@ -1390,7 +1386,7 @@ it.live("a token request without a resource is refused, for a code, a refresh to
 
 it.live("disconnecting a consent id that isn't one answers 404", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     for (const id of ["", "not-a-consent"]) {
       expect((yield* consentCall(shop, "/api/auth/oauth2/delete-consent", { id })).status).toBe(404);
     }
@@ -1398,7 +1394,7 @@ it.live("disconnecting a consent id that isn't one answers 404", () =>
 
 it.live("taking the ployz scope off the consent turns the next call away", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const token = yield* connect(shop, yield* registerAgent(shop));
     expect((yield* raw(shop, token)).status).toBe(200);
 
@@ -1406,19 +1402,78 @@ it.live("taking the ployz scope off the consent turns the next call away", () =>
     expect((yield* raw(shop, token)).status).toBe(401);
   }).pipe(Effect.scoped), 30_000);
 
-it.live("a self-hosted Cloud answers 404 on every remote agent route and method", () =>
+const metadata = (shop: Shop, path: string) =>
+  Effect.promise(async () => {
+    const response = await shop.run(serveMcpMetadata(new Request(`${origin}${path}`)));
+    expect(response.status).toBe(200);
+    const body: unknown = await response.json();
+    return body;
+  });
+
+it.live("a self-hosted Cloud names its own address as the resource and issuer, and a connected agent lists and calls the tools", () =>
   Effect.gen(function* () {
-    const { run } = yield* cloudOf(false);
+    const shop = yield* shopCloud({ selfHosted: true });
+    const issuer = `${origin}/api/auth`;
+    for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
+      expect(yield* metadata(shop, path)).toMatchObject({ resource: MCP, authorization_servers: [issuer] });
+    }
+    for (const path of ["/.well-known/oauth-authorization-server/api/auth", "/.well-known/oauth-authorization-server"]) {
+      expect(yield* metadata(shop, path)).toMatchObject({
+        issuer,
+        authorization_endpoint: `${issuer}/oauth2/authorize`,
+        token_endpoint: `${issuer}/oauth2/token`,
+        registration_endpoint: `${issuer}/oauth2/register`,
+      });
+    }
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const { tools } = yield* Effect.promise(() => agent.client.listTools());
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["environment_show", "deploy", "send_feedback"]));
+    expect(yield* agent.call("environment_show", SHOP)).toMatchObject({ isError: false, body: { ok: true } });
+  }).pipe(Effect.scoped), 30_000);
+
+for (const [field, url] of [["backchannel_logout_uri", "https://agent.example.com/logout"], ["jwks_uri", "https://agent.example.com/jwks"]] as const) {
+  it.live(`registering a client with a ${field} Cloud would fetch is refused`, () =>
+    Effect.gen(function* () {
+      const shop = yield* shopCloud({ selfHosted: true });
+      const registered = yield* authJson(shop, "/api/auth/oauth2/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "test agent", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none",
+          grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], [field]: url,
+        }),
+      });
+      expect(registered).toMatchObject({ status: 400, body: { error: "invalid_client_metadata", error_description: `${field} isn't supported` } });
+      const clients = yield* shop.provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(oauthClient)));
+      expect(clients).toEqual([]);
+    }).pipe(Effect.scoped), 30_000);
+}
+
+it.live("a Cloud on a plain HTTP address still signs people in, and serves no remote agent routes", () =>
+  Effect.gen(function* () {
+    const internal = "http://cloud.internal";
+    const services = yield* storeTestCloudWith(AuthLive, { env: { APP_URL: internal } });
+    const run = Effect.runPromiseWith(services);
+    const signedUp = yield* Effect.promise(() => run(serveAuth(new Request(`${internal}/api/auth/sign-up/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "bo@example.test", name: "bo", password: "correct-horse-battery-staple" }),
+    }))));
+    expect(signedUp.status).toBe(200);
     const statuses = yield* Effect.promise(() => Promise.all([
-      ...["GET", "POST", "DELETE", "OPTIONS"].map((method) => run(serveRemoteMcp(new Request(`${origin}/mcp`, { method })))),
-      ...["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/api/auth"]
-        .flatMap((path) => ["GET", "OPTIONS"].map((method) => run(serveMcpMetadata(new Request(`${origin}${path}`, { method }))))),
-      ...["/api/auth/oauth2/token", "/api/auth/oauth2/register", "/api/auth/oauth2/authorize", "/api/auth/jwks"]
-        .map((path) => run(serveAuth(new Request(`${origin}${path}`, { method: path === "/api/auth/oauth2/authorize" || path === "/api/auth/jwks" ? "GET" : "POST" })))),
-      run(serveAuth(new Request(`${origin}/api/auth/oauth2/token`, { method: "OPTIONS" }))),
-      run(serveRegistryProof(new Request(`${origin}/.well-known/mcp-registry-auth`))),
+      run(serveRemoteMcp(new Request(`${internal}/mcp`, { method: "POST" }))),
+      run(serveMcpMetadata(new Request(`${internal}/.well-known/oauth-protected-resource/mcp`))),
+      run(serveMcpMetadata(new Request(`${internal}/.well-known/oauth-authorization-server`))),
+      run(serveAuth(new Request(`${internal}/api/auth/oauth2/register`, { method: "POST" }))),
     ].map((response) => response.then((answered) => answered.status))));
     expect(new Set(statuses)).toEqual(new Set([404]));
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a self-hosted Cloud doesn't serve ployz.dev's MCP Registry proof", () =>
+  Effect.gen(function* () {
+    const { run } = yield* cloudOf(false);
+    const response = yield* Effect.promise(() => run(serveRegistryProof(new Request(`${origin}/.well-known/mcp-registry-auth`))));
+    expect(response.status).toBe(404);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a hosted Cloud serves the MCP Registry its domain proof", () =>
@@ -1431,7 +1486,7 @@ it.live("a hosted Cloud serves the MCP Registry its domain proof", () =>
 
 it.live("an agent that asks only for the challenged ployz scope still gets a refresh token that works", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* redeem(shop, yield* issueCode(shop, clientId, undefined, MCP, "ployz"));
     const { refresh_token } = Schema.decodeUnknownSync(Issued)(issued.body);
@@ -1442,7 +1497,7 @@ it.live("an agent that asks only for the challenged ployz scope still gets a ref
 
 it.live("an agent that authorizes by POST with only ployz consents once and gets a refresh token", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const verifier = randomBytes(32).toString("base64url");
     const asked = yield* Effect.promise(() => shop.run(serveAuth(new Request(`${origin}/api/auth/oauth2/authorize`, {
@@ -1466,7 +1521,7 @@ it.live("an agent that authorizes by POST with only ployz consents once and gets
 
 it.live("the account page lists a connected agent, and disconnecting it there stops it at once", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const issued = yield* connectTokens(shop, clientId);
     const bo = { userId: shop.boId };
@@ -1483,7 +1538,7 @@ it.live("the account page lists a connected agent, and disconnecting it there st
 
 it.live("the account page lists an agent whose browser lapsed, and drops each agent a sign-out disconnects", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const lapsed = yield* registerAgent(shop);
     yield* connectTokens(shop, lapsed);
     yield* lapseSessions(shop);
@@ -1498,7 +1553,7 @@ it.live("the account page lists an agent whose browser lapsed, and drops each ag
 
 it.live("disconnecting another member's agent does nothing", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const issued = yield* connectTokens(shop, yield* registerAgent(shop));
     const [agent] = yield* shop.provided(listConnectedAgents({ userId: shop.boId }));
 
@@ -1508,7 +1563,7 @@ it.live("disconnecting another member's agent does nothing", () =>
 
 it.live("a sign-out of the browser that is allowing an agent waits for the Allow, then disconnects it", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const { toConnect, verifier } = yield* authorize(shop, clientId);
     const hold = yield* holdRead(oauthConsent);
@@ -1537,7 +1592,7 @@ it.live("a sign-out of the browser that is allowing an agent waits for the Allow
 for (const path of ["/revoke-session", "/revoke-other-sessions"] as const) {
   it.live(`${path} disconnects an agent whose own browser's sign-in ran out`, () =>
     Effect.gen(function* () {
-      const shop = yield* hostedShop();
+      const shop = yield* shopCloud();
       const clientId = yield* registerAgent(shop);
       const issued = yield* connectTokens(shop, clientId);
       yield* lapseSessions(shop);
@@ -1600,7 +1655,7 @@ const issuerOf = Effect.fn(function* (shop: Shop) {
 
 it.live("an agent named by its metadata document's URL connects without registering, /connect shows that host, and its token works", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const metadata = yield* issuerOf(shop);
     expect(metadata.token_endpoint_auth_methods_supported).toContain("none");
     documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT) });
@@ -1622,7 +1677,7 @@ it.live("an agent named by its metadata document's URL connects without register
 
 it.live("every authorization response names the issuer: an allow, a deny and a refused scope", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const { issuer } = yield* issuerOf(shop);
     const clientId = yield* registerAgent(shop);
     const answer = (accept: boolean) => Effect.flatMap(authorize(shop, clientId), ({ toConnect }) =>
@@ -1639,7 +1694,7 @@ it.live("every authorization response names the issuer: an allow, a deny and a r
 
 it.live("a metadata document that names another client, or a redirect it doesn't list, is refused", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const impostor = "https://agent.example/oauth/impostor.json";
     documents.set(impostor, { document: clientDocument(CIMD_CLIENT) });
     expect(yield* authorizeAnswer(shop, impostor)).toMatchObject({ status: 400, location: null, body: { error: "invalid_client" } });
@@ -1653,7 +1708,7 @@ it.live("a metadata document that names another client, or a redirect it doesn't
 
 it.live("an agent whose document is served no-store connects on the last metadata fetch its origin has left this minute", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     for (const n of Array.from({ length: 29 }, (_, i) => i)) {
       const other = `https://agent.example/oauth/other-${n}.json`;
       documents.set(other, { document: clientDocument(other) });
@@ -1665,7 +1720,7 @@ it.live("an agent whose document is served no-store connects on the last metadat
 
 it.live("a metadata document past the size limit is refused at once, not when the fetch times out", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), endless: true });
     const started = Date.now();
     expect(yield* authorizeAnswer(shop, CIMD_CLIENT, REDIRECT, "ployz")).toMatchObject({ status: 400, body: { error: "invalid_client" } });
@@ -1675,7 +1730,7 @@ it.live("a metadata document past the size limit is refused at once, not when th
 for (const cacheControl of [undefined, "no-store"]) {
   it.live(`an agent named by its metadata document (${cacheControl ?? "cacheable"}) that asks only for ployz gets a refresh token on its first connect`, () =>
     Effect.gen(function* () {
-      const shop = yield* hostedShop();
+      const shop = yield* shopCloud();
       documents.set(CIMD_CLIENT, { document: clientDocument(CIMD_CLIENT), cacheControl });
       const { toConnect, verifier } = yield* authorize(shop, CIMD_CLIENT, MCP, "ployz");
       expect(fetchedDocuments).toEqual([CIMD_CLIENT]);
@@ -1691,7 +1746,7 @@ for (const cacheControl of [undefined, "no-store"]) {
 
 it.live("a metadata document on a private, link-local or loopback address is never fetched", () =>
   Effect.gen(function* () {
-    const shop = yield* hostedShop();
+    const shop = yield* shopCloud();
     const lookup = vi.spyOn(dns.promises, "lookup").mockResolvedValue([{ address: "10.0.0.7", family: 4 }] as never);
     syncBuiltinESMExports();
     yield* Effect.addFinalizer(() => Effect.sync(() => { lookup.mockRestore(); syncBuiltinESMExports(); }));

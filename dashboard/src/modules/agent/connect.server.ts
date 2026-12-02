@@ -20,11 +20,10 @@ const memberships = Effect.fn("Connect.memberships")(function* (userId: string) 
 
 const hostedMcp = Effect.gen(function* () {
   const auth = yield* Auth;
-  if (auth.mcp === null) return yield* new NotFound({ message: "Remote agents connect only to Ployz Cloud." });
+  if (auth.mcp === null) return yield* new NotFound({ message: "Remote agents connect only to a Ployz Cloud on an HTTPS address." });
   return { auth, mcp: auth.mcp };
 });
 
-/** Whether this Cloud takes remote agents. A Self-hosted Cloud answers every request to /connect with a 404. */
 export const remoteAgentsEnabled = Effect.gen(function* () {
   const auth = yield* Auth;
   return auth.mcp !== null;

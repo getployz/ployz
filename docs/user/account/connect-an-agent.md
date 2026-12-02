@@ -7,10 +7,12 @@ An agent app that speaks MCP can use the Ployz tools straight from Ployz Cloud. 
 sign in once in your browser, and pick the organization the agent works in. Nothing to install on
 your computer, and no token to copy.
 
-This works on [ployz.dev](https://ployz.dev). A [Self-hosted Cloud](../self-hosting.md) doesn't
-serve it; use [`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) there. `ployz mcp`
-acts as this computer's agent login. Run `ployz login --agent --env ENV` once to add one; it can't
-approve anything.
+On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
+`https://ployz.dev`, such as `https://cloud.example.com/mcp`.
+
+To give an agent the tools without a browser sign-in, use
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as this computer's agent
+login. Run `ployz login --agent --env ENV` once to add one; it can't approve anything.
 
 ## Connect
 
@@ -63,7 +65,7 @@ The [Ployz agent](agent-sidebar.md) in the dashboard works the same way.
 The agent also has a `send_feedback` tool. It takes a `type`, one of `missing_capability` (something
 the work needed that Ployz can't do), `issue`, `praise` or `other`, a `message`, and optionally a
 `sentiment`. It needs no `intent`, answers "Thanks. The Ployz team reads this." and changes nothing
-in your organization.
+in your organization. A Self-hosted Cloud sends neither the feedback nor the calls' reasons anywhere.
 
 ## Approve a deploy
 

@@ -37,7 +37,7 @@ export const McpAnalyticsLive = Layer.effect(
   }),
 );
 
-/** Where an agent's call came from: hosted /mcp, the sidebar, `ployz mcp` on a person's machine, or the `ployz` CLI. */
+/** Where an agent's call came from: Cloud /mcp, the sidebar, `ployz mcp` on a person's machine, or the `ployz` CLI. */
 export const AGENT_SURFACES = ["cloud", "sidebar", "local", "cli"] as const;
 export type AgentSurface = (typeof AGENT_SURFACES)[number];
 
@@ -241,11 +241,6 @@ const send = (client: McpCapture, report: AgentCallReport) => {
   }
 };
 
-/**
- * The one place an agent's call becomes PostHog events. Every surface hands its report here: `runAgentCall` for hosted
- * /mcp and the sidebar, the report route for `ployz mcp` and the CLI. It never fails and never changes an answer: MCP
- * Analytics only queues, and whatever it throws is logged by the wrapper.
- */
 export const recordAgentCall = (report: AgentCallReport): Effect.Effect<void> =>
   Effect.flatMap(McpAnalytics, (analytics) => analytics.record((client) => send(client, report))).pipe(
     Effect.catchCause((cause) => Effect.logWarning("An agent call was not recorded.", cause)),

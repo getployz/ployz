@@ -289,11 +289,6 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
 /** Every tool `/mcp` lists. */
 const LISTED_TOOLS = [...AGENT_TOOLS.map((tool) => tool.name), FEEDBACK_TOOL];
 
-/**
- * `/mcp`, the remote agent endpoint on a hosted Cloud: a stateless streamable HTTP MCP server behind the OAuth grant a
- * member made on /connect. Each request verifies its token, acts as the grant's member in the grant's Organization,
- * and answers from a fresh server, so any instance serves any request.
- */
 export const serveRemoteMcp = Effect.fn("RemoteMcp.serve")(function* (request: Request) {
   const auth = yield* Auth;
   if (auth.mcp === null) return notFound();
@@ -345,9 +340,10 @@ export const serveMcpMetadata = Effect.fn("RemoteMcp.metadata")(function* (reque
   if (auth.mcp === null) return notFound();
   if (request.method === "OPTIONS") return preflight();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { ...CORS, Allow: "GET, HEAD, OPTIONS" } });
-  const url = new URL(request.url);
-  if (url.pathname === AUTHORIZATION_SERVER) url.pathname = `${AUTHORIZATION_SERVER}/api/auth`;
-  return withHeaders(yield* auth.handler(new Request(url, request)), CORS);
+  const { app } = yield* AppConfig;
+  const { pathname } = new URL(request.url);
+  const url = new URL(pathname === AUTHORIZATION_SERVER ? `${AUTHORIZATION_SERVER}/api/auth` : pathname, app.url);
+  return withHeaders(yield* auth.handler(new Request(url, { method: request.method })), CORS);
 });
 
 /** ployz.dev's public key in the MCP Registry, proving Ployz owns the `dev.ployz/*` names it lists `/mcp` under. */
@@ -355,7 +351,7 @@ const REGISTRY_PROOF = "v=MCPv1; k=ed25519; p=Nrlq1rzb7NtaJi4Kc+sxSE4ual9vUlqy79
 
 export const serveRegistryProof = Effect.fn("RemoteMcp.registryProof")(function* (request: Request) {
   const auth = yield* Auth;
-  if (auth.mcp === null) return notFound();
+  if (auth.mcp === null || (yield* AppConfig).polar.mode === "self_hosted") return notFound();
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
   return new Response(REGISTRY_PROOF, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 });
@@ -393,7 +389,6 @@ const withApplicationType = async (request: Request) => {
   });
 };
 
-/** `/api/auth/*`; on a hosted Cloud, the token, registration and key endpoints also answer browser-based agents. */
 export const serveAuth = Effect.fn("RemoteMcp.auth")(function* (request: Request) {
   const auth = yield* Auth;
   const pathname = new URL(request.url).pathname;
