@@ -7,10 +7,10 @@ $ ployz ps
 
 stdout:
 ```
-SERVICE	KIND	SERVER	STATE
-api	service	beta	running
-web	service	alpha	running
-web	service	gamma	running
+SERVICE	SERVER	STATE	RESTARTS	UP
+api	beta	running	0	10s
+web	gamma	running	0	1m
+web	alpha	running	0	48s
 ```
 
 ### ps --json
@@ -25,26 +25,29 @@ stdout:
 {
   "containers": [
     {
-      "address": "10.210.1.3",
-      "container_id": "b6ac931643a597b358fc657833d6e1d6f181f6d5daeee5e6da5ed777c1e2ed3c",
-      "created_at_unix_nanos": 1792513034798033458,
-      "display_name": "ployz-create-19d899b766d4cd259fb990cff41a01b087a903f0c77b5e8aab3f8167b421e19a",
+      "address": "10.210.1.4",
+      "admission": "signed",
+      "container_id": "c332a3bb4f60473964d014c6c7bc9463ee98d9ac51da9b2857347fc73957587c",
+      "created_at_unix_nanos": 1796197263741598296,
+      "display_name": "api-b23fa3d08077",
       "effective_healthcheck": {
         "state": "disabled"
       },
-      "gen": 2,
+      "gen": 1839305997667721,
       "kind": "service_container",
       "labels": {
-        "cloud.ployz.service.id": "e0eccf29-1258-4c57-829f-2250eec054c4",
-        "ployz.creation.key": "4083f374-2bae-415f-a3ab-40eb9bc5f01e:db38871efdee299c:0",
-        "ployz.deployment.id": "4083f374-2bae-415f-a3ab-40eb9bc5f01e",
-        "ployz.gen": "2",
+        "cloud.ployz.service.id": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f",
+        "ployz.creation.key": "7520a177-d05d-4497-8c6b-1e162b9125bf:b8996d79b74be751:0",
+        "ployz.deployment.id": "7520a177-d05d-4497-8c6b-1e162b9125bf",
+        "ployz.gen": "1839305997667721",
         "ployz.managed": "",
         "ployz.namespace": "shop-production",
-        "ployz.service.id": "ae4d79d2ba6b4c53b2297d5a40ef5c92",
+        "ployz.network.ipv6": "true",
+        "ployz.service.id": "01c3e7c0ba2445b3a36fee6eb49e2358",
         "ployz.service.name": "api"
       },
-      "machine_id": "7f00d39ce93641bd8c5fdd7d91395aa7",
+      "log_driver": "json-file",
+      "machine_id": "948c356514904d9586900376f48a4bda",
       "namespace": "shop-production",
       "resolved_spec": {
         "configs": [],
@@ -67,10 +70,10 @@ stdout:
             "state": "disabled"
           },
           "hostname": null,
-          "image": "alpine:3.23.3",
+          "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
           "init": null,
           "labels": {
-            "cloud.ployz.service.id": "e0eccf29-1258-4c57-829f-2250eec054c4"
+            "cloud.ployz.service.id": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f"
           },
           "open_stdin": false,
           "pid_mode": null,
@@ -88,7 +91,8 @@ stdout:
           "restart": {
             "name": "unless-stopped"
           },
-          "stop_timeout_secs": null,
+          "stop_signal": "SIGTERM",
+          "stop_timeout_secs": 30,
           "sysctls": {},
           "tty": false,
           "user": null,
@@ -101,11 +105,13 @@ stdout:
         "mounts": [],
         "name": "api",
         "placement": {
-          "constraints": []
+          "constraints": [
+            "node.labels.region==default"
+          ]
         },
         "ports": [],
         "pre_deploy": null,
-        "service_id": "ae4d79d2ba6b4c53b2297d5a40ef5c92",
+        "service_id": "01c3e7c0ba2445b3a36fee6eb49e2358",
         "update": {
           "monitor_millis": null,
           "order": "start_first"
@@ -113,32 +119,39 @@ stdout:
         "volumes": []
       },
       "rotation": "in",
+      "run": {
+        "restart_count": 0,
+        "started_at_unix_nanos": 1796197449592932481
+      },
       "runtime": {
         "health": "not_configured",
         "state": "running"
       }
     },
     {
-      "address": "10.210.0.3",
-      "container_id": "0de25c6f017ea7ebd6e2e707692194812cd00af850617f2469de5fe502f0efcd",
-      "created_at_unix_nanos": 1792513005737876210,
-      "display_name": "ployz-create-1bcb95f2e806fab29774a6ab28fd2e896db443343f662b80ba0b32ffc86963a7",
+      "address": "10.210.2.4",
+      "admission": "signed",
+      "container_id": "3b1eeb646e45b6068ed94416e90e11f77a0564939b2c7615f701205f47b49a2b",
+      "created_at_unix_nanos": 1796197225379170608,
+      "display_name": "web-c23794f27a30",
       "effective_healthcheck": {
         "state": "disabled"
       },
-      "gen": 2,
+      "gen": 1839305958335676,
       "kind": "service_container",
       "labels": {
-        "cloud.ployz.service.id": "608e4644-cd97-46d2-bb82-416f75554478",
-        "ployz.creation.key": "3baf7c10-b3b4-4723-8bf0-d3cdf0012195:c95b16253744fc38:1",
-        "ployz.deployment.id": "3baf7c10-b3b4-4723-8bf0-d3cdf0012195",
-        "ployz.gen": "2",
+        "cloud.ployz.service.id": "08689560-8767-4dea-bb0c-fc80b63c084f",
+        "ployz.creation.key": "017cd2a1-8084-441b-970c-71b1b5bd4f2c:1224e3142ccf3037:0",
+        "ployz.deployment.id": "017cd2a1-8084-441b-970c-71b1b5bd4f2c",
+        "ployz.gen": "1839305958335676",
         "ployz.managed": "",
         "ployz.namespace": "shop-production",
-        "ployz.service.id": "8df4db26a03241d2a935b04ab159deef",
+        "ployz.network.ipv6": "true",
+        "ployz.service.id": "3f59052643214399beebc83da489626e",
         "ployz.service.name": "web"
       },
-      "machine_id": "91e8bbd81cd34c59a186d49d3375bbe8",
+      "log_driver": "json-file",
+      "machine_id": "742f8b958f2a481284f94f290a1a4101",
       "namespace": "shop-production",
       "resolved_spec": {
         "configs": [],
@@ -161,10 +174,10 @@ stdout:
             "state": "disabled"
           },
           "hostname": null,
-          "image": "alpine:3.23.3",
+          "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
           "init": null,
           "labels": {
-            "cloud.ployz.service.id": "608e4644-cd97-46d2-bb82-416f75554478"
+            "cloud.ployz.service.id": "08689560-8767-4dea-bb0c-fc80b63c084f"
           },
           "open_stdin": false,
           "pid_mode": null,
@@ -182,7 +195,8 @@ stdout:
           "restart": {
             "name": "unless-stopped"
           },
-          "stop_timeout_secs": null,
+          "stop_signal": "SIGTERM",
+          "stop_timeout_secs": 30,
           "sysctls": {},
           "tty": false,
           "user": null,
@@ -195,11 +209,13 @@ stdout:
         "mounts": [],
         "name": "web",
         "placement": {
-          "constraints": []
+          "constraints": [
+            "node.labels.region==default"
+          ]
         },
         "ports": [],
         "pre_deploy": null,
-        "service_id": "8df4db26a03241d2a935b04ab159deef",
+        "service_id": "3f59052643214399beebc83da489626e",
         "update": {
           "monitor_millis": null,
           "order": "start_first"
@@ -207,32 +223,39 @@ stdout:
         "volumes": []
       },
       "rotation": "in",
+      "run": {
+        "restart_count": 0,
+        "started_at_unix_nanos": 1796197374289812696
+      },
       "runtime": {
         "health": "not_configured",
         "state": "running"
       }
     },
     {
-      "address": "10.210.2.3",
-      "container_id": "b966ab89d05cf424b852bde33f328cd7712ea3a0e49c693ac09afaca8ab1cbf2",
-      "created_at_unix_nanos": 1792513005743021202,
-      "display_name": "ployz-create-14f3ee91f0cdcf386f41ca376f50035a34f5bd11090b6c5bebea4ed84260647d",
+      "address": "10.210.0.4",
+      "admission": "signed",
+      "container_id": "d5646cb7d174192667d137f97f3f2cb7674b32083c4830d844b54a751376bd3f",
+      "created_at_unix_nanos": 1796197225353255668,
+      "display_name": "web-9f819cae795c",
       "effective_healthcheck": {
         "state": "disabled"
       },
-      "gen": 2,
+      "gen": 1839305958335676,
       "kind": "service_container",
       "labels": {
-        "cloud.ployz.service.id": "608e4644-cd97-46d2-bb82-416f75554478",
-        "ployz.creation.key": "3baf7c10-b3b4-4723-8bf0-d3cdf0012195:c95b16253744fc38:0",
-        "ployz.deployment.id": "3baf7c10-b3b4-4723-8bf0-d3cdf0012195",
-        "ployz.gen": "2",
+        "cloud.ployz.service.id": "08689560-8767-4dea-bb0c-fc80b63c084f",
+        "ployz.creation.key": "017cd2a1-8084-441b-970c-71b1b5bd4f2c:1224e3142ccf3037:1",
+        "ployz.deployment.id": "017cd2a1-8084-441b-970c-71b1b5bd4f2c",
+        "ployz.gen": "1839305958335676",
         "ployz.managed": "",
         "ployz.namespace": "shop-production",
-        "ployz.service.id": "8df4db26a03241d2a935b04ab159deef",
+        "ployz.network.ipv6": "true",
+        "ployz.service.id": "3f59052643214399beebc83da489626e",
         "ployz.service.name": "web"
       },
-      "machine_id": "7f571356a2ff4c36abb2cd9a719ec8ec",
+      "log_driver": "json-file",
+      "machine_id": "1703d190e9484706859888437e9e39f0",
       "namespace": "shop-production",
       "resolved_spec": {
         "configs": [],
@@ -255,10 +278,10 @@ stdout:
             "state": "disabled"
           },
           "hostname": null,
-          "image": "alpine:3.23.3",
+          "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
           "init": null,
           "labels": {
-            "cloud.ployz.service.id": "608e4644-cd97-46d2-bb82-416f75554478"
+            "cloud.ployz.service.id": "08689560-8767-4dea-bb0c-fc80b63c084f"
           },
           "open_stdin": false,
           "pid_mode": null,
@@ -276,7 +299,8 @@ stdout:
           "restart": {
             "name": "unless-stopped"
           },
-          "stop_timeout_secs": null,
+          "stop_signal": "SIGTERM",
+          "stop_timeout_secs": 30,
           "sysctls": {},
           "tty": false,
           "user": null,
@@ -289,11 +313,13 @@ stdout:
         "mounts": [],
         "name": "web",
         "placement": {
-          "constraints": []
+          "constraints": [
+            "node.labels.region==default"
+          ]
         },
         "ports": [],
         "pre_deploy": null,
-        "service_id": "8df4db26a03241d2a935b04ab159deef",
+        "service_id": "3f59052643214399beebc83da489626e",
         "update": {
           "monitor_millis": null,
           "order": "start_first"
@@ -301,6 +327,10 @@ stdout:
         "volumes": []
       },
       "rotation": "in",
+      "run": {
+        "restart_count": 0,
+        "started_at_unix_nanos": 1796197411484411100
+      },
       "runtime": {
         "health": "not_configured",
         "state": "running"
@@ -321,9 +351,9 @@ $ ployz logs web -n 3
 
 stdout:
 ```
-2026-10-20T16:19:53.335329562+00:00 gamma web/b966ab89d05c | tick
-2026-10-20T16:19:55.098423568+00:00 alpha web/0de25c6f017e | tick
-2026-10-20T16:19:55.333234249+00:00 gamma web/b966ab89d05c | tick
+2026-12-02T07:44:18.509814572+00:00 gamma web/3b1eeb646e45 | tick
+2026-12-02T07:44:19.704811656+00:00 alpha web/d5646cb7d174 | tick
+2026-12-02T07:44:20.510993805+00:00 gamma web/3b1eeb646e45 | tick
 ```
 
 ### logs (all Services) -n 2
@@ -335,8 +365,8 @@ $ ployz logs -n 2
 
 stdout:
 ```
-2026-10-20T16:19:55.098423568+00:00 alpha web/0de25c6f017e | tick
-2026-10-20T16:19:55.333234249+00:00 gamma web/b966ab89d05c | tick
+2026-12-02T07:44:19.704811656+00:00 alpha web/d5646cb7d174 | tick
+2026-12-02T07:44:20.510993805+00:00 gamma web/3b1eeb646e45 | tick
 ```
 
 ### logs --json
@@ -347,21 +377,20 @@ $ ployz logs web -n 2 --json | head -4
 
 stdout (first lines):
 ```
-{"container":"0de25c6f017ea7ebd6e2e707692194812cd00af850617f2469de5fe502f0efcd","container_id":"0de25c6f017ea7ebd6e2e707692194812cd00af850617f2469de5fe502f0efcd","deployment":"3baf7c10-b3b4-4723-8bf0-d3cdf0012195","hook":null,"level":"info","line":"tick","machine":"alpha","message":"tick\n","namespace":"shop-production","replica":"ployz-create-1bcb95f2e806fab29774a6ab28fd2e896db443343f662b80ba0b32ffc86963a7","service":"web","stream":"stdout","timestamp":"2026-10-20T16:19:57.100923364+00:00","ts":"2026-10-20T16:19:57.100923364Z"}
-{"container":"b966ab89d05cf424b852bde33f328cd7712ea3a0e49c693ac09afaca8ab1cbf2","container_id":"b966ab89d05cf424b852bde33f328cd7712ea3a0e49c693ac09afaca8ab1cbf2","deployment":"3baf7c10-b3b4-4723-8bf0-d3cdf0012195","hook":null,"level":"info","line":"tick","machine":"gamma","message":"tick\n","namespace":"shop-production","replica":"ployz-create-14f3ee91f0cdcf386f41ca376f50035a34f5bd11090b6c5bebea4ed84260647d","service":"web","stream":"stdout","timestamp":"2026-10-20T16:19:57.335177674+00:00","ts":"2026-10-20T16:19:57.335177674Z"}
+{"container":"d5646cb7d174192667d137f97f3f2cb7674b32083c4830d844b54a751376bd3f","container_id":"d5646cb7d174192667d137f97f3f2cb7674b32083c4830d844b54a751376bd3f","deployment":"017cd2a1-8084-441b-970c-71b1b5bd4f2c","hook":null,"level":"info","line":"tick","machine":"alpha","message":"tick\n","service":"web","service_id":"3f59052643214399beebc83da489626e","stream":"stdout","timestamp":"2026-12-02T07:44:19.704811656+00:00","ts":"2026-12-02T07:44:19.704811656Z"}
+{"container":"3b1eeb646e45b6068ed94416e90e11f77a0564939b2c7615f701205f47b49a2b","container_id":"3b1eeb646e45b6068ed94416e90e11f77a0564939b2c7615f701205f47b49a2b","deployment":"017cd2a1-8084-441b-970c-71b1b5bd4f2c","hook":null,"level":"info","line":"tick","machine":"gamma","message":"tick\n","service":"web","service_id":"3f59052643214399beebc83da489626e","stream":"stdout","timestamp":"2026-12-02T07:44:20.510993805+00:00","ts":"2026-12-02T07:44:20.510993805Z"}
 ```
 
 ### logs --deployment
 
 ```console
-$ ployz logs --deployment 8040ba9e-75a4-4531-b2c2-1d0739001422 -n 2
-# exit 0
+$ ployz logs --deployment 91b625f5-57f5-45bf-8613-5f1b35dcc68b -n 2
+# exit 1
 ```
 
 stderr:
 ```
-2026-10-20T16:17:11.459856830+00:00 alpha web/8a807ffcadac | exited with 137
-2026-10-20T16:17:44.036980026+00:00 beta api/daee0729557f | exited with 137
+error: no running container came from this Deployment
 ```
 
 ### logs unknown service
@@ -373,7 +402,7 @@ $ ployz logs nope
 
 stderr:
 ```
-error: No Service named nope in Environment production
+error: nope is not in Environment production, and its logs are not kept. Ployz Cloud keeps the logs of removed Services; sign in to read them.
 valid: api, web
 ```
 

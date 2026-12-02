@@ -4,6 +4,7 @@ Run Services on your Servers: deploy, inspect and manage them
 Usage: ployz [OPTIONS] [COMMAND]
 
 Commands:
+  approval        Follow a deploy waiting for a person's approval
   cloud           Manage Cloud
   cluster         Name the Cluster
   config          Manage Configs: folders of text files Services mount
@@ -19,7 +20,6 @@ Commands:
   region          List and rename regions
   server          Manage Servers
   service         Manage services
-  token           Manage Organization Tokens and signed-in devices
   volume          Manage Volumes
   build           Build one Git Service and push it to a Server that granted the build
   completion      Generate shell completion
@@ -28,17 +28,19 @@ Commands:
   diff            Show staged Service, Volume and Config changes
   discard         Undo staged Service, Volume, Config or Setting changes
   docs            Search the Ployz docs, or print a page
+  events          Show recent deploys, crashes, healthchecks and Servers joining or leaving
   exec            Run a command in a Service's container
   explain         Describe one Setting with an example
   get             Show Settings: every Service, one Service, or one Setting
   history         Show saved versions to undo or roll back to
   ingress         Show which Doors each Server opens for web traffic
   link            Link this directory to a Project and Environment
-  login           Sign this device in to Ployz Cloud
+  login           Sign this device in to Ployz Cloud and approve it on your servers
   logout          End this device's Ployz Cloud sign-in
   logs            Show Service logs; every Service of the Environment when none is named
   mcp             Serve the agent tools to a coding agent as MCP tools over stdio
   metrics         Show CPU, memory, network and disk for Services or a Server
+  permissions     Show what you may do, what asks someone first and what's refused, and the rule behind each
   private-access  Show which Servers run the Private Access router
   ps              List the Environment's containers across Servers
   recover         Open the Sealing Key with a recovery code
@@ -51,7 +53,7 @@ Commands:
 
 Options:
       --json
-          Print the result as one JSON object on stdout; streams print one per line
+          Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
 
       --connect <connect>
           Reach the Servers through this connection instead of Cloud or a context
@@ -59,7 +61,7 @@ Options:
           [env: PLOYZ_CONNECT]
 
       --ssh-timeout <SECONDS>
-          SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
+          SSH setup timeout in seconds. Management commands use noninteractive authentication. server add at a terminal times only the network connection, so you can answer ssh and sudo. Without a terminal, or with --yes, it never asks and must log in within three times this. The installer has no deadline.
           
           [default: 20]
 
@@ -89,6 +91,7 @@ Run Services on your Servers: deploy, inspect and manage them
 Usage: ployz [OPTIONS] [COMMAND]
 
 Commands:
+  approval        Follow a deploy waiting for a person's approval
   cloud           Manage Cloud
   cluster         Name the Cluster
   config          Manage Configs: folders of text files Services mount
@@ -104,7 +107,6 @@ Commands:
   region          List and rename regions
   server          Manage Servers
   service         Manage services
-  token           Manage Organization Tokens and signed-in devices
   volume          Manage Volumes
   build           Build one Git Service and push it to a Server that granted the build
   completion      Generate shell completion
@@ -113,17 +115,19 @@ Commands:
   diff            Show staged Service, Volume and Config changes
   discard         Undo staged Service, Volume, Config or Setting changes
   docs            Search the Ployz docs, or print a page
+  events          Show recent deploys, crashes, healthchecks and Servers joining or leaving
   exec            Run a command in a Service's container
   explain         Describe one Setting with an example
   get             Show Settings: every Service, one Service, or one Setting
   history         Show saved versions to undo or roll back to
   ingress         Show which Doors each Server opens for web traffic
   link            Link this directory to a Project and Environment
-  login           Sign this device in to Ployz Cloud
+  login           Sign this device in to Ployz Cloud and approve it on your servers
   logout          End this device's Ployz Cloud sign-in
   logs            Show Service logs; every Service of the Environment when none is named
   mcp             Serve the agent tools to a coding agent as MCP tools over stdio
   metrics         Show CPU, memory, network and disk for Services or a Server
+  permissions     Show what you may do, what asks someone first and what's refused, and the rule behind each
   private-access  Show which Servers run the Private Access router
   ps              List the Environment's containers across Servers
   recover         Open the Sealing Key with a recovery code
@@ -135,9 +139,9 @@ Commands:
   help            Print this message or the help of the given subcommand(s)
 
 Options:
-      --json                   Print the result as one JSON object on stdout; streams print one per line
+      --json                   Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds [default: 20]
   -c, --context <context>      Act through this local context instead of the current one
   -V, --version                Print version
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
@@ -152,6 +156,7 @@ Run Services on your Servers: deploy, inspect and manage them
 Usage: ployz [OPTIONS] [COMMAND]
 
 Commands:
+  approval        Follow a deploy waiting for a person's approval
   cloud           Manage Cloud
   cluster         Name the Cluster
   config          Manage Configs: folders of text files Services mount
@@ -167,7 +172,6 @@ Commands:
   region          List and rename regions
   server          Manage Servers
   service         Manage services
-  token           Manage Organization Tokens and signed-in devices
   volume          Manage Volumes
   build           Build one Git Service and push it to a Server that granted the build
   completion      Generate shell completion
@@ -176,17 +180,19 @@ Commands:
   diff            Show staged Service, Volume and Config changes
   discard         Undo staged Service, Volume, Config or Setting changes
   docs            Search the Ployz docs, or print a page
+  events          Show recent deploys, crashes, healthchecks and Servers joining or leaving
   exec            Run a command in a Service's container
   explain         Describe one Setting with an example
   get             Show Settings: every Service, one Service, or one Setting
   history         Show saved versions to undo or roll back to
   ingress         Show which Doors each Server opens for web traffic
   link            Link this directory to a Project and Environment
-  login           Sign this device in to Ployz Cloud
+  login           Sign this device in to Ployz Cloud and approve it on your servers
   logout          End this device's Ployz Cloud sign-in
   logs            Show Service logs; every Service of the Environment when none is named
   mcp             Serve the agent tools to a coding agent as MCP tools over stdio
   metrics         Show CPU, memory, network and disk for Services or a Server
+  permissions     Show what you may do, what asks someone first and what's refused, and the rule behind each
   private-access  Show which Servers run the Private Access router
   ps              List the Environment's containers across Servers
   recover         Open the Sealing Key with a recovery code
@@ -198,9 +204,9 @@ Commands:
   help            Print this message or the help of the given subcommand(s)
 
 Options:
-      --json                   Print the result as one JSON object on stdout; streams print one per line
+      --json                   Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds [default: 20]
   -c, --context <context>      Act through this local context instead of the current one
   -V, --version                Print version
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
@@ -211,7 +217,7 @@ Settings catalog: `ployz schema --json` lists every command and Setting; `ployz 
 
 
 === ployz --version :: $ ployz --version
-0.4.0-beta.3
+0.4.0-beta.5
 
 === set --help :: $ ployz set --help
 Stage Setting values
@@ -224,7 +230,7 @@ Arguments:
 
 Options:
       --json
-          Print the result as one JSON object on stdout; streams print one per line
+          Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
 
       --project <project>
           Project [default: the only Project]
@@ -245,7 +251,7 @@ Options:
           Set a Service's Settings from an object shaped like `get SERVICE --json` values; omitted Settings stay; - reads stdin
 
       --ssh-timeout <SECONDS>
-          SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
+          SSH setup timeout in seconds. Management commands use noninteractive authentication. server add at a terminal times only the network connection, so you can answer ssh and sudo. Without a terminal, or with --yes, it never asks and must log in within three times this. The installer has no deadline.
           
           [default: 20]
 
@@ -306,7 +312,7 @@ Commands:
 
 Options:
       --json
-          Print the result as one JSON object on stdout; streams print one per line
+          Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
 
       --connect <connect>
           Reach the Servers through this connection instead of Cloud or a context
@@ -314,7 +320,7 @@ Options:
           [env: PLOYZ_CONNECT]
 
       --ssh-timeout <SECONDS>
-          SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
+          SSH setup timeout in seconds. Management commands use noninteractive authentication. server add at a terminal times only the network connection, so you can answer ssh and sudo. Without a terminal, or with --yes, it never asks and must log in within three times this. The installer has no deadline.
           
           [default: 20]
 
@@ -339,12 +345,12 @@ Bring another Environment's changes into this one
 Usage: ployz env sync [OPTIONS] --from <ENV>
 
 Options:
-      --json                   Print the result as one JSON object on stdout; streams print one per line
+      --json                   Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
       --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
       --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
       --from <ENV>             The Environment whose changes come in
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds [default: 20]
       --only <ROW>             Sync only this change (web.image), or every change under a prefix (web, web.env); repeatable
   -c, --context <context>      Act through this local context instead of the current one
       --skip <ROW>             Leave out this change, or every change under a prefix; repeatable
@@ -352,14 +358,13 @@ Options:
       --plan                   List the changes; sync nothing
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
   -y, --yes                    Sync without asking
-      --approval <DIGEST>      Go ahead with what you said yes to; the refusal that asks names it
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
 
 Docs: ployz docs environments/environments.md
 
 === project rm --help :: $ ployz project rm --help
-Remove a Project. Each Environment that ran is taken off the Servers by a removal Deployment, Branches before their Parents and the Default Environment last, deleting deployed Volumes once each is accepted by name; then the Project, its configuration and history go. Type its name with --confirm, or in a terminal when it asks; elsewhere it fails with confirmation_required, naming what goes and the exact retry. If a removal doesn't apply, the same command finishes it.
+Remove a Project. Each Environment that ran is taken off the Servers by a removal Deployment, Branches before their Parents and the Default Environment last, deleting their deployed Volumes; then the Project, its configuration and history go. It lists what goes and asks first; without a terminal, pass --yes. If a removal doesn't apply, the same command finishes it.
 
 Usage: ployz project rm [OPTIONS] <name>
 
@@ -369,7 +374,7 @@ Arguments:
 
 Options:
       --json
-          Print the result as one JSON object on stdout; streams print one per line
+          Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
 
       --connect <connect>
           Reach the Servers through this connection instead of Cloud or a context
@@ -377,7 +382,7 @@ Options:
           [env: PLOYZ_CONNECT]
 
       --ssh-timeout <SECONDS>
-          SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
+          SSH setup timeout in seconds. Management commands use noninteractive authentication. server add at a terminal times only the network connection, so you can answer ssh and sudo. Without a terminal, or with --yes, it never asks and must log in within three times this. The installer has no deadline.
           
           [default: 20]
 
@@ -386,11 +391,11 @@ Options:
           
           [env: PLOYZ_CONTEXT]
 
-      --confirm <PROJECT>
-          The Project's name, typed to confirm its removal
+  -y, --yes
+          Remove without asking
 
-      --accept-volume-loss <name>
-          Accept permanent deletion: repeat once per exact volume name in the full deletion list
+      --expect-version <VERSION>
+          Refuse unless this is still the reviewed version; a data-loss refusal names it
 
       --color <WHEN>
           When to color output; overrides NO_COLOR and CLICOLOR
@@ -398,20 +403,14 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
-      --expect-version <VERSION>
-          Refuse unless this is still the reviewed version; a data-loss refusal names it
-
-      --approval <DIGEST>
-          Go ahead with what you said yes to; the refusal that asks names it
-
-      --why <REASON>
-          Why you are running this: the goal the command serves. Required when a coding agent runs ployz
-
       --events <FILE>
           Also write progress to FILE as NDJSON
 
       --detach
           Return the queued Deployment at once instead of following it
+
+      --why <REASON>
+          Why you are running this: the goal the command serves. Required when a coding agent runs ployz
 
   -h, --help
           Print help (see a summary with '-h')
@@ -428,12 +427,12 @@ Arguments:
   [path]  SERVICE, SERVICE.SETTING or SERVICE.env.KEY
 
 Options:
-      --json                   Print the result as one JSON object on stdout; streams print one per line
+      --json                   Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
       --project <project>      Project [default: the only Project] [env: PLOYZ_PROJECT]
       --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
       --env <env>              Environment [default: the Project's Default Environment] [env: PLOYZ_ENV]
       --all                    Include Settings at their default across the Environment
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds [default: 20]
   -c, --context <context>      Act through this local context instead of the current one
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
       --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
@@ -452,7 +451,7 @@ Arguments:
 
 Options:
       --json
-          Print the result as one JSON object on stdout; streams print one per line
+          Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
 
       --project <project>
           Project [default: the only Project]
@@ -473,7 +472,7 @@ Options:
           Container image to run [default: none, an empty Service]
 
       --ssh-timeout <SECONDS>
-          SSH setup timeout in seconds. Management commands use noninteractive authentication. During provisioning, only the network connection is timed; SSH/sudo authentication and installer execution have no deadline.
+          SSH setup timeout in seconds. Management commands use noninteractive authentication. server add at a terminal times only the network connection, so you can answer ssh and sudo. Without a terminal, or with --yes, it never asks and must log in within three times this. The installer has no deadline.
           
           [default: 20]
 

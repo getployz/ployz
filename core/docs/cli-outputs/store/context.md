@@ -90,7 +90,7 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -202,7 +202,7 @@ stdout:
   "attention": [],
   "deploying": [],
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 32
@@ -519,12 +519,12 @@ error: context nope not found in Ployz config /tmp/ployz-cli-outputs-store/home/
 
 ```console
 $ ployz ctx use
-# exit 2
+# exit 4
 ```
 
 stderr:
 ```
-error: Choosing a context needs a terminal; name one instead.
+error: Ployz can't ask which context, as there's no terminal to ask in. Name one instead.
 retry: ployz ctx use '<CONTEXT>'
 valid: dev, prod
 ```
@@ -533,18 +533,26 @@ valid: dev, prod
 
 ```console
 $ ployz ctx use
-error: Choosing a context needs a terminal; name one instead.
-retry: ployz ctx use '<CONTEXT>'
-valid: dev, prod
+[?25lSelect a context:
+  dev
+> prod (current)
+[2A[2K[1B[2K[1B[2A> dev
+  prod (current)
+[3A[2K[1B[2K[1B[2K[1B[3ASelect a context: dev
+[?25hCurrent context is now dev.
 ```
 
 ### ctx use picker ignores a digit (TTY, typed: 9)
 
 ```console
 $ ployz ctx use
-error: Choosing a context needs a terminal; name one instead.
-retry: ployz ctx use '<CONTEXT>'
-valid: dev, prod
+[?25lSelect a context:
+> dev (current)
+  prod
+[2A[2K[1B[2K[1B[2A> dev (current)
+  prod
+[3A[2K[1B[2K[1B[2K[1B[3ASelect a context: dev (current)
+[?25hCurrent context is now dev.
 ```
 
 ### ctx rm
@@ -559,6 +567,11 @@ stdout:
 Removed context dev.
 ```
 
+stderr:
+```
+Current context is now unset.
+```
+
 ### ctx rm --json
 
 ```console
@@ -570,7 +583,7 @@ stdout:
 ```
 {
   "removed": "prod",
-  "was_current": true
+  "was_current": false
 }
 ```
 
@@ -669,7 +682,7 @@ stdout:
   ],
   "deploying": [],
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 32

@@ -42,7 +42,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 11
@@ -268,7 +268,7 @@ stderr:
 ```
 error: Unknown Service Setting
 did you mean replicas?
-valid: cpuLimit, healthcheck, image, maxRetries, memLimit, preDeployCommand, privateDns, registryCredential, and 20 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 ```
 
 ### set --json: unknown Setting
@@ -280,7 +280,7 @@ $ ployz --json set web.replicaz=2
 
 stdout:
 ```
-{"error":{"cause":[],"code":"invalid_argument","details":{"did_you_mean":"replicas","example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"}]},"valid_children":["cpuLimit","healthcheck","image","maxRetries","memLimit","preDeployCommand","privateDns","registryCredential","replicas","restartPolicy","startCommand","stopGracePeriod","stopSignal","template","updateOrder","repository","branch","rootDir","buildMethod","dockerfilePath","buildCommand","autoDeploy","waitForCi","watchPaths","preferredBuilder","env","mounts","domains"]},"message":"Unknown Service Setting"}}
+{"error":{"cause":[],"code":"invalid_argument","details":{"did_you_mean":"replicas","example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"},{"items":{"additionalProperties":false,"properties":{"count":{"description":"Replicas.","maximum":50,"minimum":1,"type":"integer"},"labels":{"additionalProperties":{"type":"string"},"description":"Labels a Server must have.","type":"object"},"pool":{"description":"Server pool.","type":"string"},"region":{"description":"Default: the Environment's.","type":"string"},"without":{"description":"Labels a Server must not have.","items":{"type":"string"},"type":"array"}},"required":["count"],"type":"object"},"minItems":1,"type":"array"}]},"valid_children":["cpuLimit","healthcheck","image","maxRetries","memLimit","placement","preDeployCommand","privateDns","registryCredential","replicas","restartPolicy","startCommand","stopGracePeriod","stopSignal","template","updateOrder","repository","branch","rootDir","buildMethod","dockerfilePath","buildCommand","autoDeploy","waitForCi","watchPaths","preferredBuilder","env","mounts","domains"]},"message":"Unknown Service Setting"}}
 ```
 
 ### set: bad value type
@@ -304,7 +304,7 @@ $ ployz --json set web.replicas=lots
 
 stdout:
 ```
-{"error":{"cause":[],"code":"invalid_argument","details":{"example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"}]},"setting":"replicas"},"message":"replicas: Expected a whole number of replicas from 1–50, or a count for each region like {\"fsn\":2,\"syd\":1}"}}
+{"error":{"cause":[],"code":"invalid_argument","details":{"example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"},{"items":{"additionalProperties":false,"properties":{"count":{"description":"Replicas.","maximum":50,"minimum":1,"type":"integer"},"labels":{"additionalProperties":{"type":"string"},"description":"Labels a Server must have.","type":"object"},"pool":{"description":"Server pool.","type":"string"},"region":{"description":"Default: the Environment's.","type":"string"},"without":{"description":"Labels a Server must not have.","items":{"type":"string"},"type":"array"}},"required":["count"],"type":"object"},"minItems":1,"type":"array"}]},"setting":"replicas"},"message":"replicas: Expected a whole number of replicas from 1–50, or a count for each region like {\"fsn\":2,\"syd\":1}"}}
 ```
 
 ### set: missing =
@@ -367,7 +367,7 @@ web.env.PORT = "8080"
 
 stderr:
 ```
-31 Settings at their default not shown; `ployz get --all` shows them.
+33 Settings at their default not shown; `ployz get --all` shows them.
 ```
 
 ### get --json (all Services)
@@ -382,12 +382,12 @@ stdout:
 {
   "domains": [],
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
   },
-  "hidden_defaults": 31,
+  "hidden_defaults": 33,
   "settings": [
     {
       "apply": "staged",
@@ -426,35 +426,35 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.A",
       "value": "1"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.B",
       "value": "two"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.LOG_LEVEL",
       "value": "info"
     },
     {
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.PORT",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.PORT",
       "value": "8080"
     }
   ]
@@ -475,6 +475,7 @@ db.healthcheck = - (default)
 db.image = "postgres:16" (no default)
 db.maxRetries = 10 (default)
 db.memLimit = No limit (default)
+db.placement = - (default)
 db.preDeployCommand = - (default)
 db.privateDns = "db" (default)
 db.registryCredential = - (default)
@@ -492,6 +493,7 @@ web.healthcheck = {"path":"/healthz","timeoutSeconds":300} (no default)
 web.image = "nginx:1.27" (no default)
 web.maxRetries = 10 (default)
 web.memLimit = No limit (default)
+web.placement = - (default)
 web.preDeployCommand = - (default)
 web.privateDns = "web" (default)
 web.registryCredential = - (default)
@@ -529,6 +531,7 @@ web.healthcheck = {"path":"/healthz","timeoutSeconds":300} (no default)
 web.image = "nginx:1.27" (no default)
 web.maxRetries = 10 (default)
 web.memLimit = No limit (default)
+web.placement = - (default)
 web.preDeployCommand = - (default)
 web.privateDns = "web" (default)
 web.registryCredential = - (default)
@@ -564,7 +567,7 @@ stdout:
 {
   "domains": [],
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -601,6 +604,12 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.memLimit",
+      "value": null
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.placement",
       "value": null
     },
     {
@@ -667,7 +676,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.A",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.A",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.A",
       "value": "1"
     },
     {
@@ -680,7 +689,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.B",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.B",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.B",
       "value": "two"
     },
     {
@@ -693,7 +702,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.DB_URL",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.DB_URL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.DB_URL",
       "value": "postgres://${{ db.PLOYZ_PRIVATE_DOMAIN }}/app"
     },
     {
@@ -706,7 +715,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.LOG_LEVEL",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.LOG_LEVEL",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.LOG_LEVEL",
       "value": "info"
     },
     {
@@ -719,7 +728,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.PORT",
-      "row": "0b6c16bf-44aa-41f4-8cb1-96d7041a9c7b:variables.PORT",
+      "row": "fdca34c7-e838-4f28-9a45-ac09330ad6d6:variables.PORT",
       "value": "8080"
     },
     {
@@ -774,7 +783,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 17
@@ -851,7 +860,7 @@ stderr:
 ```
 error: Unknown Service Setting
 did you mean replicas?
-valid: cpuLimit, healthcheck, image, maxRetries, memLimit, preDeployCommand, privateDns, registryCredential, and 20 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 ```
 
 ### get: unset env var
@@ -895,7 +904,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "ec1efc93-8781-4cf5-a260-4dec293a431f",
+    "id": "f96a6d27-5f4c-418b-aa4f-2cca1b96079e",
     "name": "production",
     "project": "shop",
     "revision": 19
@@ -920,7 +929,7 @@ stderr:
 ```
 error: Unknown Service Setting
 did you mean replicas?
-valid: cpuLimit, healthcheck, image, maxRetries, memLimit, preDeployCommand, privateDns, registryCredential, and 20 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 ```
 
 ### unset: variable not set
@@ -946,8 +955,8 @@ stdout:
 ```
 setting = web.replicas
 title = Replicas
-description = How many copies of the Service run. A number, or a count for each region like {"fsn":2,"syd":1}.
-type = integer or object
+description = How many copies run: a number, counts by region like {"fsn":2}, or rows.
+type = integer or object or array
 range = at least 1, at most 50
 default = 1
 applies = staged
@@ -980,10 +989,51 @@ stdout:
           "type": "integer"
         },
         "type": "object"
+      },
+      {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "description": "Replicas.",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "labels": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Labels a Server must have.",
+              "type": "object"
+            },
+            "pool": {
+              "description": "Server pool.",
+              "type": "string"
+            },
+            "region": {
+              "description": "Default: the Environment's.",
+              "type": "string"
+            },
+            "without": {
+              "description": "Labels a Server must not have.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "count"
+          ],
+          "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
       }
     ],
     "default": 1,
-    "description": "How many copies of the Service run. A number, or a count for each region like {\"fsn\":2,\"syd\":1}.",
+    "description": "How many copies run: a number, counts by region like {\"fsn\":2}, or rows.",
     "examples": [
       3,
       {
@@ -1022,7 +1072,7 @@ stderr:
 ```
 error: Unknown Service Setting
 did you mean replicas?
-valid: cpuLimit, healthcheck, image, maxRetries, memLimit, preDeployCommand, privateDns, registryCredential, and 20 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 ```
 
 ### explain --json: unknown Setting
@@ -1034,7 +1084,7 @@ $ ployz --json explain web.replicaz
 
 stdout:
 ```
-{"error":{"cause":[],"code":"invalid_argument","details":{"did_you_mean":"replicas","example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"}]},"valid_children":["cpuLimit","healthcheck","image","maxRetries","memLimit","preDeployCommand","privateDns","registryCredential","replicas","restartPolicy","startCommand","stopGracePeriod","stopSignal","template","updateOrder","repository","branch","rootDir","buildMethod","dockerfilePath","buildCommand","autoDeploy","waitForCi","watchPaths","preferredBuilder","env","mounts","domains"]},"message":"Unknown Service Setting"}}
+{"error":{"cause":[],"code":"invalid_argument","details":{"did_you_mean":"replicas","example":3,"expected":{"anyOf":[{"maximum":50,"minimum":1,"type":"integer"},{"additionalProperties":{"maximum":50,"minimum":1,"type":"integer"},"type":"object"},{"items":{"additionalProperties":false,"properties":{"count":{"description":"Replicas.","maximum":50,"minimum":1,"type":"integer"},"labels":{"additionalProperties":{"type":"string"},"description":"Labels a Server must have.","type":"object"},"pool":{"description":"Server pool.","type":"string"},"region":{"description":"Default: the Environment's.","type":"string"},"without":{"description":"Labels a Server must not have.","items":{"type":"string"},"type":"array"}},"required":["count"],"type":"object"},"minItems":1,"type":"array"}]},"valid_children":["cpuLimit","healthcheck","image","maxRetries","memLimit","placement","preDeployCommand","privateDns","registryCredential","replicas","restartPolicy","startCommand","stopGracePeriod","stopSignal","template","updateOrder","repository","branch","rootDir","buildMethod","dockerfilePath","buildCommand","autoDeploy","waitForCi","watchPaths","preferredBuilder","env","mounts","domains"]},"message":"Unknown Service Setting"}}
 ```
 
 ### explain: Service only
@@ -1056,7 +1106,7 @@ $ ployz schema
 # exit 0
 ```
 
-stdout (7364 lines, first 40 shown):
+stdout (7920 lines, first 40 shown):
 ```
 {
   "$defs": {
@@ -1108,7 +1158,7 @@ $ ployz --json schema
 # exit 0
 ```
 
-stdout (7364 lines, first 40 shown):
+stdout (7920 lines, first 40 shown):
 ```
 {
   "$defs": {
@@ -1160,7 +1210,7 @@ $ ployz schema web
 # exit 0
 ```
 
-stdout (652 lines, first 40 shown):
+stdout (761 lines, first 40 shown):
 ```
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1229,10 +1279,51 @@ stdout:
         "type": "integer"
       },
       "type": "object"
+    },
+    {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Replicas.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Labels a Server must have.",
+            "type": "object"
+          },
+          "pool": {
+            "description": "Server pool.",
+            "type": "string"
+          },
+          "region": {
+            "description": "Default: the Environment's.",
+            "type": "string"
+          },
+          "without": {
+            "description": "Labels a Server must not have.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
     }
   ],
   "default": 1,
-  "description": "How many copies of the Service run. A number, or a count for each region like {\"fsn\":2,\"syd\":1}.",
+  "description": "How many copies run: a number, counts by region like {\"fsn\":2}, or rows.",
   "examples": [
     3,
     {
@@ -1272,10 +1363,51 @@ stdout:
         "type": "integer"
       },
       "type": "object"
+    },
+    {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Replicas.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Labels a Server must have.",
+            "type": "object"
+          },
+          "pool": {
+            "description": "Server pool.",
+            "type": "string"
+          },
+          "region": {
+            "description": "Default: the Environment's.",
+            "type": "string"
+          },
+          "without": {
+            "description": "Labels a Server must not have.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
     }
   ],
   "default": 1,
-  "description": "How many copies of the Service run. A number, or a count for each region like {\"fsn\":2,\"syd\":1}.",
+  "description": "How many copies run: a number, counts by region like {\"fsn\":2}, or rows.",
   "examples": [
     3,
     {
@@ -1302,6 +1434,6 @@ stderr:
 ```
 error: Unknown Service Setting. `ployz schema` takes SERVICE or SERVICE.SETTING; `ployz schema web` lists its Settings
 did you mean replicas?
-valid: cpuLimit, healthcheck, image, maxRetries, memLimit, preDeployCommand, privateDns, registryCredential, and 20 more
+valid: cpuLimit, healthcheck, image, maxRetries, memLimit, placement, preDeployCommand, privateDns, and 21 more
 ```
 

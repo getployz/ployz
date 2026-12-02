@@ -57,13 +57,13 @@ stdout:
 ```
 {
   "environment": {
-    "id": "a402a0ec-03af-4a43-af6d-72354a5d8561",
+    "id": "7ced77f5-d904-4901-8bc5-974c3d973cb4",
     "name": "production",
     "project": "blog",
     "revision": 1
   },
   "project": {
-    "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
+    "id": "9f20eb1d-745d-4778-93ad-dd1c99e7d364",
     "name": "blog"
   }
 }
@@ -147,7 +147,7 @@ stdout:
       "environments": [
         "production"
       ],
-      "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
+      "id": "9f20eb1d-745d-4778-93ad-dd1c99e7d364",
       "name": "blog"
     },
     {
@@ -155,7 +155,7 @@ stdout:
       "environments": [
         "production"
       ],
-      "id": "91013f77-8aea-406a-bd4d-a82d55630975",
+      "id": "65a3443d-b3e1-4fd9-9528-b110ca3d332e",
       "name": "shop"
     }
   ]
@@ -185,16 +185,14 @@ stdout:
 ```
 {
   "links": 0,
+  "notes": [
+    "Renamed Project journal to blog."
+  ],
   "project": {
-    "id": "acb70267-9949-4d2f-9257-9bf2a8434ae9",
+    "id": "9f20eb1d-745d-4778-93ad-dd1c99e7d364",
     "name": "blog"
   }
 }
-```
-
-stderr:
-```
-Renamed Project journal to blog.
 ```
 
 ### project rename: unknown Project
@@ -221,48 +219,37 @@ stderr:
 error: A Project named shop already exists
 ```
 
-### project rm without --confirm
+### project rm without --yes
 
 ```console
 $ ployz project rm scratch1
-# exit 2
+# exit 4
 ```
 
 stderr:
 ```
-error: Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made.
-retry: ployz project rm scratch1 --confirm scratch1
+Removing Project scratch1 deletes, for good:
+└─ production
+error: Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes, for good. It needs your yes, and there's no terminal to ask in. Nothing was removed.
+retry: ployz project rm scratch1 --yes
 ```
 
-### project rm --json without --confirm
+### project rm --json without --yes
 
 ```console
 $ ployz --json project rm scratch1
-# exit 2
+# exit 4
 ```
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"environments":[{"environment":{"id":"16b7528e-1d55-4ae3-adad-93ec33f9d823","name":"production","project":"scratch1","revision":1},"services":[],"volumes":[]}],"project":"scratch1","retry":"ployz --json project rm scratch1 --confirm scratch1"},"message":"Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"environments":[{"environment":{"id":"8efa8d83-c0a1-416a-9868-c4f54bc89f62","name":"production","project":"scratch1","revision":1},"services":[],"volumes":[]}],"project":"scratch1","retry":"ployz --json project rm scratch1 --yes"},"message":"Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes, for good. It needs your yes, and nothing prompts under --json. Nothing was removed."}}
 ```
 
-### project rm: --confirm mismatch
+### project rm --yes
 
 ```console
-$ ployz project rm scratch1 --confirm scratch
-# exit 2
-```
-
-stderr:
-```
-error: --confirm scratch does not match Project scratch1. No changes made.
-retry: ployz project rm scratch1 --confirm scratch1
-```
-
-### project rm --confirm
-
-```console
-$ ployz project rm scratch1 --confirm scratch1
+$ ployz project rm scratch1 --yes
 # exit 0
 ```
 
@@ -271,10 +258,10 @@ stdout:
 Removed Project scratch1 and its Environments (production).
 ```
 
-### project rm --json --confirm
+### project rm --json --yes
 
 ```console
-$ ployz --json project rm scratch2 --confirm scratch2
+$ ployz --json project rm scratch2 --yes
 # exit 0
 ```
 
@@ -296,7 +283,7 @@ stdout:
 ### project rm: unknown Project
 
 ```console
-$ ployz project rm nope --confirm nope
+$ ployz project rm nope --yes
 # exit 1
 ```
 
@@ -305,11 +292,13 @@ stderr:
 error: No Project named nope
 ```
 
-### project rm in a terminal, no --confirm (TTY, typed: <Enter>)
+### project rm in a terminal, no --yes (TTY, typed: <Enter>)
 
 ```console
 $ ployz project rm blog
-error: Removing Project blog deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made.
-retry: ployz project rm blog --confirm blog
+Removing Project blog deletes, for good:
+└─ production
+Remove Project blog? [y/N] [?25l[2KRemove Project blog? no
+[?25hCancelled. Nothing was removed.
 ```
 

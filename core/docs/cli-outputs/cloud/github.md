@@ -18,6 +18,7 @@ Connect GitHub so Services can build your repositories
 Usage: ployz github [OPTIONS] [COMMAND]
 
 Commands:
+  rule        Deploy every push of a branch on servers that enforce device approval
   cat         Print one file of a repository
   connect     Print the link that connects a GitHub account and wait until it is connected
   disconnect  Disconnect a GitHub account from this Organization; uninstall the App on GitHub
@@ -26,10 +27,12 @@ Commands:
   help        Print this message or the help of the given subcommand(s)
 
 Options:
-      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT=]
-      --ssh-timeout <SECONDS>  SSH setup timeout in seconds (provisioning: network connection only) [default: 20]
-      --json                   Print the result as one JSON object on stdout; streams print one per line
+      --json                   Print the result as one JSON object on stdout; streams print one per line. A coding agent gets JSON without asking
+      --connect <connect>      Reach the Servers through this connection instead of Cloud or a context [env: PLOYZ_CONNECT]
+      --ssh-timeout <SECONDS>  SSH setup timeout in seconds [default: 20]
+  -c, --context <context>      Act through this local context instead of the current one
       --color <WHEN>           When to color output; overrides NO_COLOR and CLICOLOR [default: auto] [possible values: auto, always, never]
+      --why <REASON>           Why you are running this: the goal the command serves. Required when a coding agent runs ployz
   -h, --help                   Print help (see more with '--help')
 
 ```
@@ -62,7 +65,7 @@ $ ployz github ls --json
 stdout:
 ```
 {
-  "connect_url": "http://localhost:35249/api/github/connect?organization=ada",
+  "connect_url": "http://localhost:37769/api/github/connect?organization=ada",
   "installations": [],
   "next": "ployz github connect",
   "ready": false,
@@ -81,14 +84,14 @@ stdout:
 ```
 {
   "connection": {
-    "connect_url": "http://localhost:35249/api/github/connect?organization=ada",
+    "connect_url": "http://localhost:37769/api/github/connect?organization=ada",
     "installations": [],
     "ready": false,
     "repositories": []
   },
   "next": "ployz github connect --wait",
   "status": "pending",
-  "url": "http://localhost:35249/api/github/connect?organization=ada"
+  "url": "http://localhost:37769/api/github/connect?organization=ada"
 }
 ```
 
@@ -101,7 +104,7 @@ $ ployz github connect
 
 stderr:
 ```
-Connect GitHub: http://localhost:35249/api/github/connect?organization=ada
+Connect GitHub: http://localhost:37769/api/github/connect?organization=ada
 Waiting for GitHub... 
 ```
 

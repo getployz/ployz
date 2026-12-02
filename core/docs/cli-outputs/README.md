@@ -21,13 +21,13 @@ A driver that stops early, on a failed setup step or Ctrl-C, exits non-zero with
 These scripts are dev tooling that an operator runs on their own checkout. They protect against accidents: failed steps, partial runs, interrupts, full disks and wrong run directories. They don't protect against an attacker who plants files in `/tmp` or the repo.
 
 - [store/run.sh](store/run.sh): needs only the debug binary `core/target/debug/ployz`; it runs against the hidden SQLite Store (`PLOYZ_STORE=sqlite:…`) under an isolated HOME.
-- [cloud/run.sh](cloud/run.sh): starts its own seeded local Cloud with `dashboard/scripts/verify/up.sh` and stops only that one at the end (`KEEP=1` leaves it running). It refuses to run while this checkout already has a verify Cloud (`dashboard/.verify/run`), because `up.sh` would wipe it, including the one `verify-cluster up --cloud` uses. Its org rm of babbage is approved the same way, as Ada ([approve.sh](approve.sh)).
-- [cluster/run.sh](cluster/run.sh): needs privileged Docker. It runs [scripts/testkit-image.sh](../../scripts/testkit-image.sh) to build the testkit base from `crates/ployz-testkit/Dockerfile` (cached as `ployz-testkit-base:local`, so only the first run is slow) and put this checkout's debug binaries and testkit entrypoint over it, then builds alpha, beta, gamma plus a lone `solo`, then tears them down. Its Cluster, image and HOME carry a random per-run id, so runs from two checkouts never collide. It stops when a setup capture that later captures depend on fails, such as `server add`.
+- [cloud/run.sh](cloud/run.sh): starts its own seeded local Cloud with `dashboard/scripts/verify/up.sh` and stops only that one at the end (`KEEP=1` leaves it running). It refuses to run while this checkout already has a verify Cloud (`dashboard/.verify/run`), because `up.sh` would wipe it, including the one `verify-cluster up --cloud` uses.
+- [cluster/run.sh](cluster/run.sh): needs privileged Docker. It runs [scripts/testkit-image.sh](../../scripts/testkit-image.sh) to build the testkit base from `crates/ployz-testkit/Dockerfile` (cached as `ployz-testkit-base:local`, so only the first run is slow) and put this checkout's debug binaries and testkit entrypoint over it, then builds alpha, beta, gamma plus a lone `solo`, then tears them down. Its Cluster, image and HOME carry a random per-run id, so runs from two checkouts never collide. It stops when a setup capture that later captures depend on fails, such as `server add`. The host must have the `br_netfilter` kernel module loaded (`sudo modprobe br_netfilter`), because a testkit Machine can't load it. [cluster/volume-trash.md](cluster/volume-trash.md) was captured by hand against a real Server and is not regenerated.
 - [cloud-cluster/run.sh](cloud-cluster/run.sh): needs a paired run from `scripts/verify-cluster up --machines 1 --daemon checkout --cloud`, linked to `shop` and deployed as its header says; call it as `MANIFEST=…/cluster.json SECTIONS="deploy runtime domain env errors up" run.sh [PARENT]`. Without `MANIFEST` it takes the newest run, and without `SECTIONS` it runs all six. `up` appends to `deploy.md`, so it needs `deploy` earlier in the same run. Cloud asks a person to approve a removal from `ployz`, so for env rm, project rm and the deploys that remove a domain (including the old host when the generated domain changes) the driver approves, as the seed's owner Ada, the approval id the command itself prints, with `ployz org approval approve` on a terminal because it asks for the Organization's name ([approve.sh](approve.sh)). It refuses a run whose manifest lacks a `.cloud` block or whose `state` is not `ready` (a torn-down run keeps its manifest as `removed`), and one that does not answer.
 
 - [record.py](record.py): runs one command in a PTY and writes an asciicast, a GIF (`agg`) and a last-frame PNG (`ffmpeg`), as in `record.py --gif out.gif --png out.png -- 'ployz deploy'`. It writes nothing unless the command exits with `--expect-exit` (default 0), and replaces each output through a temp file and a rename. [prototype-media/make.sh](prototype-media/make.sh) uses it to re-record the prototype GIFs.
 - [cap.sh](cap.sh): appends one command's capture to a `.md` and its terminal rendering to the matching `.ansi`. Every driver captures through it. `CAP_STDERR=FILE` writes the piped run's stderr to FILE as it happens, so a caller can read a line the command prints before it exits.
-- [approve.sh](approve.sh): the cloud and cloud-cluster drivers source it to capture a command Cloud asks a person to approve. It approves only the id that command prints in its own `next: ployz org approval approve <id>` line. If no single id appears within 120s, the approver doesn't finish within `APPROVE_TIMEOUT` (60s), or the command then fails, the run stops without `.ok`. `bash approve.test.sh` checks that against a stub `ployz` with two pending ids, a failing command and a stalled approver.
+- [approve.sh](approve.sh): the cloud-cluster driver sources it to capture a command Cloud asks a person to approve. It approves only the id that command prints in its own `next: ployz org approval approve <id>` line. If no single id appears within 120s, the approver doesn't finish within `APPROVE_TIMEOUT` (60s), or the command then fails, the run stops without `.ok`. `bash approve.test.sh` checks that against a stub `ployz` with two pending ids, a failing command and a stalled approver.
 - [capture-dir.sh](capture-dir.sh): creates a driver's fresh output directory under PARENT, so two drivers never share one, and refuses a PARENT inside a git checkout.
 - [publish.sh](publish.sh): copies a finished driver run over the tracked captures, as drawn above.
 - [cloud/server-aside.sh](cloud/server-aside.sh): `cloud/run.sh` sources it to set the seed's Server row aside for the one Server-less `deployment start`, and its exit trap puts the row back. The SQL runs in its own session, so an interrupt waits for it, and once the exit trap begins, further INT and TERM are ignored. A restore that doesn't bring the row back fails the run and leaves the verify Cloud up, whatever `KEEP` says, with the commands to inspect it and tear it down. `bash cloud/server-aside.test.sh` checks that against a disposable Postgres: SIGINT or SIGTERM while the set-aside waits on a lock, a second signal during the restore, and a restore that fails.
@@ -35,7 +35,7 @@ These scripts are dev tooling that an operator runs on their own checkout. They 
 
 Each `.md` holds one block per command with its exit code, stdout and stderr. Each `.ansi` holds the same commands run under a terminal. Exit 124 means the capture's own timeout killed the command.
 
-Totals: 693 command blocks (store 244, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x403, 1 x171, 2 x93, 3 x10, 124 x7, 127 x1, 7 x1, none x7 (piped, typed TTY or killed runs).
+Totals: 666 command blocks (store 228, cloud 144, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x380, 1 x169, 2 x81, 4 x12, 3 x10, 124 x6, 127 x1, 7 x1, none x7 (piped, typed TTY or killed runs); one [store/settings.md](store/settings.md) block holds two commands, each with its own exit.
 
 ## The contract as the code states it
 
@@ -59,7 +59,9 @@ prompts           only on a TTY (stdin+out)    never
 - Fan-outs print `{…, failures, omitted}`, warn `! <Server> did not answer; its rows are missing.` for each gap, and exit 3 if either list is non-empty.
 - After a result is printed, any later error goes to stderr and the exit becomes 3, unless the printed result is itself the failure: a failed deploy exits 1.
 - Human errors print `error: <message>`, then `  cause: <deepest cause>`, then hint lines: `next:`, `inspect:`, `retry:`, `undo:` and `valid:`.
-- Exit codes: 0 success; 1 any command failure; 2 when the error code is `invalid_argument`, `confirmation_required` or `ambiguous` (`exit_code`); 3 partial (`PARTIAL_EXIT`, "some Servers failed or did not answer"); 130 interrupted. `ployz exec` passes through the remote exit code.
+- Exit codes: 0 success; 1 any other command failure; 2 when the error code is `invalid_argument` or `ambiguous` (`exit_code`); 4 when the command waits on an answer (`confirmation_required`, `approval_required`, `choice_required`, `secret_required`); 5 when access refused it; 3 partial (`PARTIAL_EXIT`, "some Servers failed or did not answer"); 130 interrupted. `ployz exec` passes through the remote exit code.
+
+The counts, quoted lines and `file:line` links in the sections below were tallied on earlier captures. The store, cloud and cluster groups were regenerated on 2 December 2026, and the cloud-cluster group was not, so check a figure against the capture before relying on it.
 
 ## 1. Lists and tables
 
@@ -81,14 +83,13 @@ Empty lists keep the header on stdout and say so on stderr, usually with a `next
 
 ## 2. Success and confirmation lines
 
-Dominant: one past-tense sentence naming the object and its scope, ending with a period. Of the 95 human success sentences that open with a past-tense verb or `Nothing`, 94 end with a period. The exception is token new's line, which ends with a colon before the secret.
+Dominant: one past-tense sentence naming the object and its scope, ending with a period. Of the 95 human success sentences that open with a past-tense verb or `Nothing`, 94 end with a period.
 
 - Staged. `Staged web.replicas in shop/production.` 36 lines take this shape ([store/settings.md](store/settings.md)). Multi-object forms print `Staged: worker, configs.sentry` on a second line ([cloud-cluster/env.md](cloud-cluster/env.md)).
-- Made or removed. `Created Project shop with Environment production.` and `Removed Project scratch1 and its Environments (production).` ([store/project.md](store/project.md)), `Revoked token eaf5a551-4ef7-4b40-a6c4-b906216ee3da.` ([cloud/token.md](cloud/token.md)).
+- Made or removed. `Created Project shop with Environment production.` and `Removed Project scratch1 and its Environments (production).` ([store/project.md](store/project.md)).
 - Nothing to do. `Nothing changed in shop/production; web.env.MISSING is already unset.` ([store/settings.md](store/settings.md)), `Nothing changed on the Servers; Deployment #2 shipped version #1.` ([cloud-cluster/deploy.md](cloud-cluster/deploy.md)).
 - One line per container. `Restarted shop-production/web on alpha.` then `Restarted shop-production/web on gamma.` ([cluster/service.md](cluster/service.md)).
 - A removal through Cloud. env rm prints `Removed Environment shop/hotfix.` and project rm `Removed Project workspace and its Environments (production).`, the same sentences as the local Store, after the removal Deployment's progress on stderr ([cloud-cluster/env.md](cloud-cluster/env.md), [cloud-cluster/deploy.md](cloud-cluster/deploy.md)).
-- A secret. token new prints the secret alone on stdout, and `Made token ci (Full as you) in Organization ada, expiring 2027-01-18T09:50:28.004Z. Its secret is shown only now; set it as PLOYZ_TOKEN:` on stderr ([cloud/token.md](cloud/token.md)).
 - Status block. `organization = local` / `signed in as = local` / `environment = shop/production` / `staged = 13 changes`, then `next: ployz diff --project shop` ([store/context.md](store/context.md)).
 - Port forward. `Forwarding 127.0.0.1:37333 to shop-production/web (ployz-create-…) port 80.` on stdout, then `Ctrl-C stops it.` on stderr ([cluster/service.md](cluster/service.md)).
 
@@ -123,20 +124,20 @@ Other waits print one line and block, and their ellipses differ. login prints `O
 
 ## 4. Prompts and confirmations
 
-Dominant: no prompt off a terminal. A destructive command without `--confirm` refuses (exit 2, `confirmation_required`), names the loss and prints the retry:
+Dominant: no prompt off a terminal. A destructive command without `--yes` refuses (exit 4, `confirmation_required`), names the loss and prints the retry:
 
 ```
-error: Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made.
-retry: ployz project rm scratch1 --confirm scratch1
+Removing Project scratch1 deletes, for good:
+└─ production
+error: Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes, for good. It needs your yes, and there's no terminal to ask in. Nothing was removed.
+retry: ployz project rm scratch1 --yes
 ```
 
-([store/project.md](store/project.md)). On a TTY, project rm asks instead, `Type blog to continue:`, and Enter alone ends with `Cancelled. Nothing was removed.`
+([store/project.md](store/project.md)). On a TTY, project rm asks instead, `Remove Project blog? [y/N]`, and Enter alone ends with `Cancelled. Nothing was removed.` env rm and org rm take `--yes` the same way ([store/env.md](store/env.md), [cloud/org.md](cloud/org.md)).
 
-- Wrong value. `--confirm scratch does not match Project scratch1. No changes made.` also exits 2 ([store/project.md](store/project.md)). Same for org rm and env rm.
-- What you type differs: `--confirm scratch1` for a Project, `--confirm shop/qa` for an Environment ([store/env.md](store/env.md)).
-- Volume loss. `This deletes the data of store. Accept each by name` (no period), then `retry: ployz deploy --accept-volume-loss store --expect-version 16:7:0.10:3db84a7b2f1973e4` ([cluster/volume.md](cluster/volume.md)).
+- A deploy. Off a terminal, `deploy` without `--yes` refuses before it signs: `Signing this deploy needs your yes, and there's no terminal to ask in. Nothing deployed.` with `retry: ployz deploy --yes` and `retry: ployz deploy --approve link`. A deploy that deletes a Volume gets the same refusal, and `--yes` then also deletes that Volume's data ([cluster/volume.md](cluster/volume.md)).
 - `--yes`. cloud reset refuses with `…then confirm with --yes` and `retry: ployz cloud reset --yes` ([cloud/deploy.md](cloud/deploy.md)).
-- Picker on a TTY. ctx use draws `Select a context:` over `  dev` and `> prod (current)`, moved with the arrow keys, On `<Down> <Enter>` it ends `Current context is now dev.` A typed `9` is ignored, and the picker keeps the current context, dev ([store/context.md](store/context.md)). Without a TTY: `Choosing a context needs a terminal; name one instead.` with `retry: ployz ctx use CONTEXT` and `valid: dev, prod`.
+- Picker on a TTY. ctx use draws `Select a context:` over `  dev` and `> prod (current)`, moved with the arrow keys, On `<Down> <Enter>` it ends `Current context is now dev.` A typed `9` is ignored, and the picker keeps the current context, dev ([store/context.md](store/context.md)). Without a TTY it exits 4: `Ployz can't ask which context, as there's no terminal to ask in. Name one instead.` with `retry: ployz ctx use '<CONTEXT>'` and `valid: dev, prod`.
 - Cloud approval. A removal from `ployz` waits for a person: `This removal destroys 2 things:`, a `  ✕ removes Service api` line each, `Approve <id> in Ployz Cloud at http://localhost:…`, `next: ployz org approval approve <id>` and `Waiting for approval in Ployz Cloud… `. A project rm or org rm points at the Ployz agent instead, `Approve <id> under Waiting on you in the Ployz agent at …`. Once Ada approves, the line ends `approved.` and the removal runs ([cloud-cluster/env.md](cloud-cluster/env.md), [cloud-cluster/deploy.md](cloud-cluster/deploy.md), [cloud/org.md](cloud/org.md)).
 
 ## 5. Warnings
@@ -196,7 +197,7 @@ Dominant: a trailing `next: <command>` line. Every hint is a line of its own, la
 | `next:` | 144 in 22 files | `next: ployz login` | [cloud/errors.md](cloud/errors.md) |
 | `valid:` | 35 in 11 files | `valid: api, postgres, redis, web, worker` | [cloud-cluster/errors.md](cloud-cluster/errors.md) |
 | `inspect:` | 15 in 8 files | `inspect: ployz server ls` | [cluster/errors.md](cluster/errors.md) |
-| `retry:` | 13 in 9 files | `retry: ployz project rm scratch1 --confirm scratch1` | [store/project.md](store/project.md) |
+| `retry:` | 13 in 9 files | `retry: ployz project rm scratch1 --yes` | [store/project.md](store/project.md) |
 | `undo:` | 9 in 4 files | `undo: ployz history undo 7 --project shop --env production` | [cloud-cluster/deploy.md](cloud-cluster/deploy.md) |
 
 - `next:` targets vary in scope: `ployz diff --project shop`, `ployz diff`, `ployz deploy --project shop`.
@@ -207,7 +208,6 @@ Dominant: a trailing `next: <command>` line. Every hint is a line of its own, la
 
 Dominant: names (Project, Environment, Service, Server, Volume, Organization). Machine-shaped ids still show up in places:
 
-- UUIDs. token rm takes only the token's UUID: `token rm ci` fails with `no token or signed-in device ci in this Organization` ([cloud/token.md](cloud/token.md)).
 - Deployments have a number and a UUID, and `#N` also numbers saved versions: `Nothing changed on the Servers; Deployment #2 shipped version #1.` ([cloud-cluster/deploy.md](cloud-cluster/deploy.md)), `Saved version #1 of shop/production. Not deployed.` ([store/staging.md](store/staging.md)). A bad id exits 2 with `Expected a Deployment ID or number` ([cluster/deploy.md](cluster/deploy.md)).
 - 32-hex Machine ids. server show prints `id = 91e8bbd81cd34c59a186d49d3375bbe8` ([cluster/server.md](cluster/server.md)). A Server Cloud holds no name for goes by its id: `Server 0123456789abcdef0123456789abcdef couldn't give this command access: invalid management connections` ([cloud/deploy.md](cloud/deploy.md)).
 - Container ids. 12 hex in log lines (`web/b966ab89d05c`), 64 hex in JSON `container_id` ([cluster/ps-logs-exec.md](cluster/ps-logs-exec.md)). Human text names a container `ployz-create-<64 hex>` in port-forward and in exec on a stopped Service, whose cause then names a second 64-hex id ([cloud-cluster/errors.md](cloud-cluster/errors.md)). These captures predate #2560: main names a new keyed container after its Service, `<service>-<12 hex>`.
@@ -250,14 +250,15 @@ Dominant: one pretty-printed object on stdout (127 of 131 success outputs). The 
 
 | Exit | Count | Meaning seen |
 |---|---|---|
-| 0 | 397 | success |
-| 1 | 173 | any failure: not found, conflict, unauthenticated, unavailable |
-| 2 | 91 | clap errors, a missing or wrong `--confirm`, volume loss, `Expected a Deployment ID or number`, local `deploy --detach`, two Projects and none chosen |
-| 3 | 10 | partial fan-out with gamma down (7), `server upgrade` with and without `--json` failing on its one Server (2), and `ployz exec` passing a remote 3 through |
-| 124 | 7 | the capture's own timeout: `logs --follow` (3); in cloud/, a login (2), `github connect`, and a `deploy` follow that never ends |
+| 0 | 380 | success |
+| 1 | 169 | any failure: not found, conflict, unauthenticated, unavailable |
+| 2 | 81 | clap errors, `Expected a Deployment ID or number`, local `deploy --detach`, two Projects and none chosen |
+| 3 | 10 | partial fan-out with gamma down, `status` when a Server doesn't answer, and `ployz exec` passing a remote 3 through |
+| 4 | 12 | a command that waits on an answer: a removal or a deploy without `--yes`, `ctx use` with no name off a terminal |
+| 124 | 6 | the capture's own timeout: `logs --follow` (3); in cloud/, a login (2) and `github connect` |
 | 7, 127 | 2 | `ployz exec` passing through the remote code ([cloud-cluster/runtime.md](cloud-cluster/runtime.md), [cloud-cluster/errors.md](cloud-cluster/errors.md)) |
 
-7 blocks record no exit of their own: three typed TTY runs, two piped through `head`, and two port-forwards whose `# exit 124` lands in their stderr. Exit 2 now follows the error code, so a missing `--confirm` and a wrong one both exit 2. `ployz exec` can return 1, 2 or 3 from the remote command, which overlap ployz's own codes ([cluster/ps-logs-exec.md](cluster/ps-logs-exec.md)).
+7 blocks record no exit of their own: three typed TTY runs, two piped through `head`, and two port-forwards whose `# exit 124` lands in their stderr. The exit follows the error code, so a missing `--yes` exits 4. `ployz exec` can return 1, 2 or 3 from the remote command, which overlap ployz's own codes ([cluster/ps-logs-exec.md](cluster/ps-logs-exec.md)).
 
 ## 13. Help text
 
