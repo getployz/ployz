@@ -76,7 +76,7 @@ pub(super) fn check_command(command: Command) -> Command {
         .arg(positional("domain", true).help("Hostname, or a generated domain's prefix"))
 }
 
-pub(super) fn add(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let hostname = matches
         .get_one::<String>("host")
@@ -122,8 +122,9 @@ pub(super) fn add(root: &ArgMatches) -> Result<(), Error> {
         ))));
     }
     let added = store.write(&add)?;
-    let followed = staged(
+    let (followed, done) = staged(
         matches,
+        out,
         &added,
         &added.written,
         "Staged domain",
@@ -152,7 +153,7 @@ pub(super) fn add(root: &ArgMatches) -> Result<(), Error> {
             &["domain", "add", service, "--prefix", free.as_str()],
         )));
     }
-    Ok(())
+    Ok(done)
 }
 
 /// A generated domain's prefix as typed; a rejected one is never echoed.
@@ -161,7 +162,7 @@ fn prefix_arg(prefix: &str) -> Result<DomainPrefix, Error> {
         .map_err(|_| Error::usage("Expected one DNS label, like shop"))
 }
 
-pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn set(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let set = SetGeneratedDomain {
         environment: store::environment(matches)?,
@@ -171,36 +172,38 @@ pub(super) fn set(root: &ArgMatches) -> Result<(), Error> {
         port: matches.get_one::<u16>("port").copied().map(Some),
     };
     let changed = store::store(root)?.write(&set)?;
-    staged(
+    let (followed, done) = staged(
         matches,
+        out,
         &changed,
         &changed,
         "Staged generated domain",
         "already reaches",
-    )?
-    .say();
-    Ok(())
+    )?;
+    followed.say();
+    Ok(done)
 }
 
-pub(super) fn remove(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let remove = RemoveDomain {
         environment: store::environment(matches)?,
         domain: required(matches, "domain")?,
     };
     let removed = store::store(root)?.write(&remove)?;
-    staged(
+    let (followed, done) = staged(
         matches,
+        out,
         &removed,
         &removed,
         "Staged removal of domain",
         "is already off",
-    )?
-    .say();
-    Ok(())
+    )?;
+    followed.say();
+    Ok(done)
 }
 
-pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let service = matches
         .get_one::<String>("service")
@@ -226,7 +229,7 @@ pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
         table.row(cells(row));
     }
     let next = Next::new(&view, next);
-    ui::list(&next, &table)?;
+    let done = out.list(&next, &table)?;
     for row in &view.domains {
         say_dns(row);
     }
@@ -237,10 +240,10 @@ pub(super) fn list(root: &ArgMatches) -> Result<(), Error> {
         )));
     }
     next.say();
-    Ok(())
+    Ok(done)
 }
 
-pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn check(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let query = DomainQuery {
         environment: store::environment(matches)?,
@@ -257,10 +260,10 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
         .field("status", status)
         .field("reason", reason);
     let next = Next::new(&view, next);
-    ui::fields(&next, &record)?;
+    let done = out.fields(&next, &record)?;
     say_dns(row);
     next.say();
-    Ok(())
+    Ok(done)
 }
 
 /// A staged domain change, answering `ployz deploy` to ship it when it changed
@@ -269,11 +272,12 @@ pub(super) fn check(root: &ArgMatches) -> Result<(), Error> {
 /// `--json` prints.
 fn staged<'a, T: serde::Serialize>(
     matches: &'a ArgMatches,
+    out: ui::Answer,
     written: &'a T,
     result: &'a DomainStaged,
     what: &str,
     already: &str,
-) -> Result<Next<'a, T>, Error> {
+) -> Result<(Next<'a, T>, ui::Done), Error> {
     let (shown, service) = (result.domain.shown(), &result.domain.service);
     StagedReport::of(
         matches,
@@ -283,7 +287,7 @@ fn staged<'a, T: serde::Serialize>(
         Then::Deploy,
     )
     .shown(written)
-    .print(|| {})
+    .reply(out, || {})
 }
 
 /// The command a domain's action names, when it names one.

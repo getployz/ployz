@@ -685,37 +685,17 @@ pub(super) fn unset(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
 }
 
 fn edit(root: &ArgMatches, changes: Vec<Change>, out: ui::Answer) -> Result<ui::Done, Error> {
-    edit_with(
-        root,
-        changes,
-        |_, _| Ok(false),
-        |report, details| {
-            let (followed, done) = report.reply(out, details)?;
-            followed.say();
-            Ok(done)
-        },
-    )
+    edit_or_discard(root, out, changes, |_, _| Ok(false))
 }
 
 /// `edit`, which says `Discarded` when `discarded` finds the edit put its paths back
 /// to what is deployed, so nothing waits for a Deploy.
 pub(super) fn edit_or_discard(
     root: &ArgMatches,
+    out: ui::Answer,
     changes: Vec<Change>,
     discarded: impl FnOnce(&Store<'_>, &Edited) -> Result<bool, Error>,
-) -> Result<(), Error> {
-    edit_with(root, changes, discarded, |report, details| {
-        report.print(details)?.say();
-        Ok(())
-    })
-}
-
-fn edit_with<T>(
-    root: &ArgMatches,
-    changes: Vec<Change>,
-    discarded: impl FnOnce(&Store<'_>, &Edited) -> Result<bool, Error>,
-    print: impl FnOnce(StagedReport<'_, typed_address::Reported<'_>>, &dyn Fn()) -> Result<T, Error>,
-) -> Result<T, Error> {
+) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let unchanged = unchanged(&changes);
     let removes = changes
@@ -748,7 +728,7 @@ fn edit_with<T>(
         then,
     )
     .shown(&shown);
-    print(report, &|| {
+    let (followed, done) = report.reply(out, || {
         if !edited.immediate.is_empty() {
             crate::ui::stream(format_args!(
                 "Applied {} in {}.",
@@ -762,7 +742,9 @@ fn edit_with<T>(
         for note in noted(edited.notes.iter().map(|noted| &noted.note)) {
             ui::note(note);
         }
-    })
+    })?;
+    followed.say();
+    Ok(done)
 }
 
 /// Why an edit that changed nothing had nothing to change.

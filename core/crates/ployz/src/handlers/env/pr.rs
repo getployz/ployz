@@ -31,7 +31,7 @@ pub(crate) fn shutdown(
         })
 }
 
-pub(crate) fn pr(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn pr(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let start_from = matches
         .get_one::<String>("from")
@@ -100,5 +100,5 @@ pub(crate) fn pr(root: &ArgMatches) -> Result<(), Error> {
             ),
         ]);
     }
-    crate::ui::list(&json, &table)
+    out.list(&json, &table)
 }

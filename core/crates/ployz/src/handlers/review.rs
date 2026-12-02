@@ -96,7 +96,7 @@ fn version() -> clap::Arg {
     value("version", None).help("Refuse unless this is still the latest `ployz diff` version")
 }
 
-pub(super) fn diff(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn diff(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let query = DiffQuery {
         environment: environment(matches)?,
@@ -116,7 +116,7 @@ pub(super) fn diff(root: &ArgMatches) -> Result<(), Error> {
         view: &view,
     };
     let followed = Next::new(&shown, hint);
-    crate::ui::finish(&followed, || {
+    out.reply(&followed, || {
         let where_ = view.environment.to_string();
         if changes.is_empty() && view.region.is_none() {
             crate::ui::note(format_args!("No staged changes in {where_}."));
@@ -179,7 +179,7 @@ pub(super) fn restarts(change: &ployz_store::NodeChange) {
     }
 }
 
-pub(super) fn discard(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn discard(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let path = matches
         .get_one::<String>("path")
@@ -242,7 +242,7 @@ pub(super) fn discard(root: &ArgMatches) -> Result<(), Error> {
             })
             .concat()
         });
-        return crate::ui::finish(&Next::new(&result, None), || {
+        return out.reply(&Next::new(&result, None), || {
             if let (Some(path), Some(service)) = (&path, &runs) {
                 crate::ui::stream(format_args!(
                     "{path} is what the new service {service} runs; it has no Discard of its own. Discard the service: {}",
@@ -262,7 +262,7 @@ pub(super) fn discard(root: &ArgMatches) -> Result<(), Error> {
         });
     }
     let hint = next(matches, &["diff"]);
-    crate::ui::finish(&Next::new(&result, Some(hint.clone())), || {
+    out.reply(&Next::new(&result, Some(hint.clone())), || {
         match (&path, discarded.dropped.as_slice()) {
             (Some(path), _) => crate::ui::stream(format_args!(
                 "Discarded {} in {where_}.",
@@ -441,7 +441,7 @@ fn summary(revision: &ployz_store::SavedRevision) -> String {
     }
 }
 
-pub(super) fn history(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let environment = environment(matches)?;
@@ -486,7 +486,7 @@ pub(super) fn history(root: &ArgMatches) -> Result<(), Error> {
                     .map_or_else(|| "-".to_owned(), crate::ui::escaped),
             ]);
         }
-        return crate::ui::finish(&view, || {
+        return out.reply(&view, || {
             crate::ui::rows(&table);
             if view.more {
                 crate::ui::note("Older versions not shown.");
@@ -505,7 +505,7 @@ pub(super) fn history(root: &ArgMatches) -> Result<(), Error> {
         change: None,
     })?;
     if matches.get_flag("preview") {
-        return crate::ui::finish(&preview, || {
+        return out.reply(&preview, || {
             let labels = ployz_store::NodeChange::labels(&preview.changes);
             for change in &preview.changes {
                 crate::ui::stream(format_args!(
@@ -553,7 +553,7 @@ pub(super) fn history(root: &ArgMatches) -> Result<(), Error> {
             store.fail(with_refresh_hint(error, matches, "history"))
         })?;
     if !staged.changed {
-        return crate::ui::done(
+        return out.done(
             &staged,
             format_args!(
                 "{} Nothing staged.",
@@ -565,7 +565,7 @@ pub(super) fn history(root: &ArgMatches) -> Result<(), Error> {
             ),
         );
     }
-    crate::ui::finish(&staged, || {
+    out.reply(&staged, || {
         crate::ui::stream(format_args!(
             "Staged {} #{revision}. Deploy to apply.",
             if action == ployz_store::HistoryAction::Restore {

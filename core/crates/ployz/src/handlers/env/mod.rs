@@ -184,7 +184,7 @@ pub(super) fn pr_command(command: Command) -> Command {
         )
 }
 
-pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let name = EnvironmentName::parse(required(matches, "name")?)?;
     let from = matches
@@ -205,7 +205,7 @@ pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
     let created = store.write(&create)?;
     let environment = &created.environment;
     let Some(from) = &created.copied_from else {
-        return crate::ui::finish(&created, || {
+        return out.reply(&created, || {
             crate::ui::stream(format_args!(
                 "Created Environment {} in Project {}.",
                 environment.name, environment.project
@@ -217,7 +217,7 @@ pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
         store::next(matches, &[ship, "--env", environment.name.as_str()])
     });
     let followed = crate::ui::Next::new(&created, next);
-    crate::ui::finish(&followed, || {
+    out.reply(&followed, || {
         crate::ui::stream(format_args!(
             "Created Environment {} in Project {}, a copy of {from}.",
             environment.name, environment.project
@@ -239,23 +239,23 @@ pub(super) fn new(root: &ArgMatches) -> Result<(), Error> {
     })
 }
 
-pub(super) fn ls(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let listed = store(root)?.read(&EnvironmentsQuery {
         project: project(matches)?,
     })?;
-    crate::ui::list(&listed, &environments(&listed))
+    out.list(&listed, &environments(&listed))
 }
 
-pub(super) fn default(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn default(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let (_, environment) = named_environment(matches, "name")?;
     let set = SetDefaultEnvironment { environment };
     let listed = store(root)?.write(&set)?;
-    crate::ui::list(&listed, &environments(&listed))
+    out.list(&listed, &environments(&listed))
 }
 
-pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn protect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let (name, environment) = named_environment(matches, "name")?;
     let protected = !matches.get_flag("off");
@@ -284,11 +284,10 @@ pub(super) fn protect(root: &ArgMatches) -> Result<(), Error> {
     } else {
         format!("{name} is no longer Protected")
     };
-    crate::ui::done(&listed, sentence)?;
-    Ok(())
+    out.done(&listed, sentence)
 }
 
-pub(super) fn region(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn region(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let path = SettingPath::REGION;
     let region = matches
@@ -304,7 +303,7 @@ pub(super) fn region(root: &ArgMatches) -> Result<(), Error> {
         path,
         value: json!(region),
     };
-    super::config::edit_or_discard(root, vec![change], |store, edited| {
+    super::config::edit_or_discard(root, out, vec![change], |store, edited| {
         if edited.staged.is_empty() {
             return Ok(false);
         }
