@@ -149,13 +149,22 @@ pub(crate) fn routed(
     rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
     service: &QualifiedService,
 ) -> BTreeMap<MachineId, BTreeSet<ContainerId>> {
-    rows.into_iter()
-        .filter(|((_, routed), _)| routed == service)
-        .filter_map(|((machine, _), row)| match row {
-            IngressRouteRow::Acked(ack) => Some((machine, ack.containers)),
-            IngressRouteRow::UnknownContainers => None,
-        })
-        .collect()
+    routed_by_service(rows).remove(service).unwrap_or_default()
+}
+
+pub(crate) fn routed_by_service(
+    rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
+) -> BTreeMap<QualifiedService, BTreeMap<MachineId, BTreeSet<ContainerId>>> {
+    let mut routed = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for ((machine, service), row) in rows {
+        if let IngressRouteRow::Acked(ack) = row {
+            routed
+                .entry(service)
+                .or_default()
+                .insert(machine, ack.containers);
+        }
+    }
+    routed
 }
 
 #[cfg(test)]

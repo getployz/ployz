@@ -1418,6 +1418,21 @@ impl ReplicatedStore {
         .await
     }
 
+    pub(crate) async fn services_ingress_routes(
+        &self,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<BTreeMap<(MachineId, QualifiedService), IngressRouteRow>, Error> {
+        if services.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
+        self.ingress_route_rows(Statement::new(
+            SERVICES_INGRESS_ROUTES,
+            [json!(serde_json::to_string(&services)?)],
+        ))
+        .await
+    }
+
     async fn ingress_route_rows(
         &self,
         statement: Statement,
@@ -1649,6 +1664,7 @@ const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
 const SERVICE_INGRESS_ROUTES: &str =
     "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id = ?";
+pub(super) const SERVICES_INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id IN (SELECT value FROM json_each(?))";
 const INGRESS_ROUTE_UPSERT: &str = "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, ?, ?) ON CONFLICT (machine_id, service_id) DO UPDATE SET containers = excluded.containers";
 const INGRESS_ROUTE_DELETE: &str =
     "DELETE FROM ingress_routes WHERE machine_id = ? AND service_id = ?";
