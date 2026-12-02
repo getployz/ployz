@@ -541,6 +541,39 @@ async fn get_answers_absent_without_a_pool_and_hangs_up_while_one_is_not_importe
 }
 
 #[tokio::test]
+async fn copy_routes_refuse_while_a_held_pool_is_not_imported() {
+    let test = test_dir();
+    let (zpool, zfs) = fake_zfs(&test.0, "");
+    let socket = test.0.join("plugin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
+    let routes = [
+        "/Volume.Copy.Inspect",
+        "/Volume.Copy.Forget",
+        "/Volume.Copy.Destroy",
+    ];
+
+    for route in routes {
+        assert_eq!(
+            post(&socket, route, json!({"name": "data"})).await,
+            json!({"Ok": null}),
+            "{route}"
+        );
+    }
+    fs::write(test.0.join("machine-pool"), "").unwrap();
+    for route in routes {
+        let response = post(&socket, route, json!({"name": "data"})).await;
+        assert!(
+            response
+                .get("Err")
+                .is_some_and(|error| error.to_string().contains("not imported")),
+            "{route}: {response}"
+        );
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn remove_refuses_while_a_held_pool_is_not_imported() {
     let test = test_dir();
     let (zpool, zfs) = fake_zfs(&test.0, "");

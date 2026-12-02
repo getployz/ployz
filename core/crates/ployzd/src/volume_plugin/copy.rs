@@ -172,6 +172,7 @@ impl VolumeStorage {
         let admitted = self.admit(wire).await?;
         match self.pool.one_usable().await? {
             Some(pool) => self.enter(admitted, pool).await.map(Some),
+            None if self.pool.has_held_a_pool()? => Err(PluginError::HeldPoolNotImported.into()),
             None => Ok(None),
         }
     }
