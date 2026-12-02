@@ -46,7 +46,7 @@ From `core/crates/ployz/src/ui/result.rs` and `ui/exit.rs`:
 result            stdout (human text)          stdout: one JSON object
 progress          stderr                       stdout: events, with each progress line as a "note" event
 notes             stderr                       "notes" of the result or the error; "note" events in a stream
-! warnings        stderr                       "warnings" of the result or the error
+! warnings        stderr                       "warnings" of the result or the error; "warning" events in lines
 error             stderr: error:, cause:,      stdout: {"error":{cause,code,details,message}}
                     then hint lines
 hints             stderr: next:, retry:, …     keys of the result or of the error's details
@@ -55,7 +55,7 @@ prompts           only on a TTY (stdin+out)    never
 ```
 
 - `finish` prints the JSON value or runs the human closure. `list` prints a header TSV table; an empty one keeps its header on stdout and says so on stderr. `fields` prints `key = value` lines, `done` one sentence, and `show` pretty JSON in both modes.
-- `warn` prints `! …` on stderr, or under `--json` adds the text to the next JSON result's `warnings` and prints nothing. `note` does the same with `notes`. In a command that prints events or lines, each is its own `note` or `warning` event.
+- `warn` prints `! …` on stderr, or under `--json` adds the text to the next JSON result's `warnings` and prints nothing. `note` does the same with `notes`. A command that prints events sends each note as a `note` event; one that prints lines has no result, so its warnings are `warning` events too.
 - Fan-outs print `{…, failures, omitted}`, warn `! <Server> did not answer; its rows are missing.` for each gap, and exit 3 if either list is non-empty.
 - After a result is printed, any later error goes to stderr and the exit becomes 3, unless the printed result is itself the failure: a failed deploy exits 1.
 - Human errors print `error: <message>`, then `  cause: <deepest cause>`, then hint lines: `next:`, `inspect:`, `retry:`, `undo:` and `valid:`.

@@ -456,9 +456,10 @@ context's name as a positional argument.
 A command prints its result on stdout and everything else on stderr: progress, warnings, the
 `next:` line, prompts and errors. `ployz service ls > services.txt` saves only the table.
 With `--json` everything is in the JSON instead and stderr stays quiet: what a person would read
-beside the result is the result's `notes` and `warnings`, an error carries the ones said before
-it, and a command that prints events or lines sends each as a `note` or `warning` event with its
-`message`. Only a failure after the result has printed still goes to stderr.
+beside the result is the result's `notes` and `warnings`, and an error carries the ones said
+before it. A command that prints events sends each note as it happens, as a `note` event with
+its `message`. A command that prints lines, such as `ployz logs`, has no result, so its warnings
+come as `warning` events too. Only a failure after the result has printed still goes to stderr.
 
 A `retry:` line is the command you ran, with every flag you typed, such as `--ployz-config`,
 `--json` and `--why`, plus what the retry adds, such as `--yes`. Flags that
