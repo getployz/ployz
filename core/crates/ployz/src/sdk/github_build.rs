@@ -16,9 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ployz_core::{
-    BUILD_GRANT_HOLDER_CAPABILITY, BuildGrantId, BuildGrantRepository, InspectBuildGrantRequest,
-    MintBuildGrantRequest, MintedKey, RETAINED_DIGEST_TAG_PREFIX, RpcError, RpcErrorCode,
-    SealedRecord, ServiceName,
+    BUILD_GRANT_HOLDER_CAPABILITY, BUILD_GRANT_RULE_CAPABILITY, BuildGrantId, BuildGrantRepository,
+    DeployIntent, InspectBuildGrantRequest, LocalMachinePhase, MachineDetails, MachineId,
+    MintBuildGrantRequest, MintedKey, PREVIEW_HOME_CAPABILITY, QualifiedService,
+    RETAINED_DIGEST_TAG_PREFIX, RpcError, RpcErrorCode, SealedRecord, ServiceName,
 };
 use ployz_store::{
     BuildStatus, ConfigStore, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff,
@@ -26,13 +27,14 @@ use ployz_store::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::build::OutsideBuild;
 use super::preparation::{BuildReceipt, OutsideBuildInput};
 use super::run_support::{log_line, only};
 use super::store_call;
 use super::{Dialed, Session};
-use crate::connect::{ClusterExpectation, ConnectError, SystemConnector};
+use crate::connect::{ClusterExpectation, ConnectError, Connector, SystemConnector};
 use crate::context::Connection;
 
 /// What starting a GitHub build found.
@@ -352,7 +354,10 @@ pub async fn github_check_in(
     )?
     .remove(&id.service)
     .ok_or_else(|| RpcError::internal("The build has no fingerprint"))?;
-    let sealed = sealed_record(&deployment, &id.service)?;
+    let sealed = sealed_record(
+        &super::preparation::frozen_intent(deployment.clone())?,
+        &id.service,
+    )?;
     let session = session(connections, expect).await?;
     let foreign = session.foreign();
     let minted = mint(&session, &id, holder, sealed).await;
@@ -534,43 +539,34 @@ pub async fn github_rule_grant(
     )?
     .remove(&id.service)
     .ok_or_else(|| ployz_core::RpcError::internal("The build has no fingerprint"))?;
-    let sealed = sealed_record(&deployment, &id.service)?;
-    let session = session(connections, expect).await?;
+    let intent = super::preparation::frozen_intent(deployment)?;
+    let sealed = sealed_record(&intent, &id.service)?;
+    let service = QualifiedService::new(intent.namespace, id.service.clone());
+    let repository = repository(&id)?;
+    let terms = rule
+        .open()
+        .map_err(|error| RpcError::internal(error.to_string()))?;
+    let (session, machine) = rule_grant_session(&terms, &service, connections, expect).await?;
     let foreign = session.foreign();
-    let minted = async {
-        let details = session.inspect().await?;
-        if !details.machine.as_ref().is_some_and(|machine| {
-            machine
-                .runtime
-                .capabilities
-                .contains(ployz_core::BUILD_GRANT_RULE_CAPABILITY)
-        }) {
-            return Err(ployz_core::RpcError::conflict(
-                "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
-            ));
-        }
-        let rule = ployz_core::RuleGrant {
-            rule,
-            proof: ask.proof,
-            service: ask.service,
-            commit: ask.commit,
-            authority: ask.authority,
-            recipient: ask.recipient,
-            reader,
-        };
-        let minted = session
-            .mint_build_grant(MintBuildGrantRequest {
-                repository: repository(&id)?,
-                holder: Some(ask.holder),
-                sealed,
-                rule: Some(rule),
-            })
-            .await?;
-        Ok::<_, RpcError>((details.id, minted))
-    }
-    .await;
+    let rule = ployz_core::RuleGrant {
+        rule,
+        proof: ask.proof,
+        service: ask.service,
+        commit: ask.commit,
+        authority: ask.authority,
+        recipient: ask.recipient,
+        reader,
+    };
+    let minted = session
+        .mint_build_grant(MintBuildGrantRequest {
+            repository,
+            holder: Some(ask.holder),
+            sealed,
+            rule: Some(rule),
+        })
+        .await;
     session.close().await;
-    let (machine, minted) = minted?;
+    let minted = minted?;
     let MintedKey::Holder { machine: identity } = minted.key else {
         return Err(ployz_core::RpcError::internal(
             "The Machine returned a grant secret for a held grant",
@@ -646,10 +642,9 @@ fn claims_run(claims: &GithubClaims) -> Result<u64, RpcError> {
 
 /// The Sealed values the built Service reads, still sealed, for its Machine to open.
 fn sealed_record(
-    deployment: &Value,
+    intent: &DeployIntent,
     service: &ServiceName,
 ) -> Result<Option<SealedRecord>, RpcError> {
-    let intent = super::preparation::frozen_intent(deployment.clone())?;
     intent
         .target
         .iter()
@@ -658,6 +653,140 @@ fn sealed_record(
         .transpose()
         .map(Option::flatten)
         .map_err(|error| RpcError::internal(error.to_string()))
+}
+
+/// A session to the Server that mints a rule build's grant, with its Machine ID. It dials
+/// only the Servers the rule names that Cloud holds a connection to, in the rule's Cluster.
+/// The one [`preferred`] picks for `service` gets one entry stagger to confirm and say it
+/// takes builds and can take the grant. Otherwise those connections are walked in Cloud's
+/// order, as before, and the Server reached must still be able to take it. Nothing is
+/// minted here, so a Server tried and passed over never saw the proof.
+///
+/// # Errors
+/// Returns `conflict` when Cloud expects another Cluster than the rule's, when no
+/// connection names a Server of the rule, or when the Server reached can't take the
+/// grant, and the dial's error when no Server answers.
+async fn rule_grant_session(
+    rule: &AutoDeployRule,
+    service: &QualifiedService,
+    connections: Vec<Connection>,
+    expect: Option<ClusterExpectation>,
+) -> Result<(Session, MachineId), RpcError> {
+    if expect.is_some_and(|expect| expect.sealing_public_key != rule.cluster) {
+        return Err(RpcError::conflict(
+            "The automatic deploy rule is for another Cluster than your servers",
+        ));
+    }
+    let expect = ClusterExpectation {
+        sealing_public_key: rule.cluster,
+        allow_unverified: false,
+    };
+    let named: Vec<Connection> = connections
+        .into_iter()
+        .filter(|connection| {
+            connection
+                .machine_id()
+                .is_some_and(|id| rule.machines.binary_search(id).is_ok())
+        })
+        .collect();
+    let Some(first) = preferred(service, &named).cloned() else {
+        return Err(RpcError::conflict(
+            "None of the servers the automatic deploy rule names is enrolled in this Organization",
+        ));
+    };
+    let connector: Arc<dyn Connector> = Arc::new(SystemConnector::default());
+    if named.first().and_then(Connection::machine_id) != first.machine_id() {
+        let stagger = crate::connect::entry_stagger(first.transport());
+        let dialled = super::dial(vec![first], Arc::clone(&connector), Some(expect));
+        let tried = tokio::time::timeout(stagger, async {
+            let session = dialled.await.ok()?;
+            match session.inspect().await {
+                Ok(details)
+                    if details
+                        .machine
+                        .as_ref()
+                        .is_some_and(|machine| machine.accepts_builds)
+                        && takes_rule_grant(&session, &details, rule).is_ok() =>
+                {
+                    Some((session, details.id))
+                }
+                _ => {
+                    session.close().await;
+                    None
+                }
+            }
+        })
+        .await;
+        if let Ok(Some(chosen)) = tried {
+            return Ok(chosen);
+        }
+    }
+    let session = super::dial(named, connector, Some(expect)).await?;
+    let taken = session
+        .inspect()
+        .await
+        .and_then(|details| takes_rule_grant(&session, &details, rule).map(|()| details.id));
+    match taken {
+        Ok(machine) => Ok((session, machine)),
+        Err(error) => {
+            session.close().await;
+            Err(error)
+        }
+    }
+}
+
+/// Which of `connections` a rule build's grant for `service` tries first: the one whose
+/// Machine ID ranks highest hashed with the Service. A Service keeps its Server while that
+/// Server stays, Services spread over Servers, and a Server that joins or leaves moves only
+/// the Services it wins or held. `None` when no connection names its Machine.
+fn preferred<'a>(
+    service: &QualifiedService,
+    connections: &'a [Connection],
+) -> Option<&'a Connection> {
+    let keyed = Sha256::new().chain_update(format!("ployz-github-grant\0{service}\0"));
+    connections
+        .iter()
+        .filter_map(|connection| {
+            let id = connection.machine_id()?;
+            let rank: [u8; 32] = keyed.clone().chain_update(id.as_str()).finalize().into();
+            Some(((rank, *id), connection))
+        })
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, connection)| connection)
+}
+
+/// Whether the Server `session` entered can take a rule build's grant, by its own Inspect
+/// `details`: it is the Machine the dial confirmed, takes part in its Cluster, and runs a
+/// Ployz that mints a rule's grant for a holder, and a preview rule's when the rule is one.
+/// Its mint still checks the rule itself.
+fn takes_rule_grant(
+    session: &Session,
+    details: &MachineDetails,
+    rule: &AutoDeployRule,
+) -> Result<(), RpcError> {
+    let entry = session.client()?.entry_machine();
+    let Some(machine) = details.machine.as_ref().filter(|machine| {
+        entry == Some(details.id)
+            && machine.id == details.id
+            && details.phase == LocalMachinePhase::Participating
+            && machine.takes_part()
+    }) else {
+        return Err(RpcError::unavailable(
+            "The server Cloud reached isn't taking part in its Cluster, so it can't take the build",
+        ));
+    };
+    let preview = rule.preview.is_some().then_some(PREVIEW_HOME_CAPABILITY);
+    if [BUILD_GRANT_RULE_CAPABILITY, BUILD_GRANT_HOLDER_CAPABILITY]
+        .into_iter()
+        .chain(preview)
+        .all(|capability| machine.runtime.capabilities.contains(capability))
+    {
+        Ok(())
+    } else {
+        Err(RpcError::conflict(
+            "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
+        ))
+    }
 }
 
 /// Mint on the session's Machine, or `None` when GitHub can't take this build.
@@ -1015,6 +1144,337 @@ async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sdk::test_support::{self as support, DeployService};
+    use ployz_core::authority::rule::{Builder, GithubSource, PreviewTerms, RuleSource, Runner};
+    use ployz_core::authority::{CommitSha, RuleId, SignerKey, Timestamp};
+    use ployz_core::{DeviceKey, Machine, Namespace, SealingPublicKey};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn cluster() -> SealingPublicKey {
+        SealingPublicKey::from_bytes([7; 32])
+    }
+
+    /// A rule of [`cluster`] naming `machines`, a preview rule when `preview`.
+    fn rule_naming(machines: &[MachineId], preview: bool) -> AutoDeployRule {
+        let mut machines = machines.to_vec();
+        machines.sort();
+        AutoDeployRule {
+            proposal: None,
+            preview: preview.then(|| PreviewTerms {
+                parent: uuid::Uuid::nil(),
+                pushers: Vec::new(),
+                pinned: Vec::new(),
+            }),
+            cluster: cluster(),
+            rule: RuleId::from_bytes([1; 16]),
+            generation: 1,
+            namespace: Namespace::parse("shop").unwrap(),
+            machines,
+            source: RuleSource::Github(GithubSource {
+                repository_id: 1,
+                owner_id: 1,
+                repository: "acme/web".into(),
+                branch: "main".into(),
+                workflow: ".github/workflows/ployz-build.yml".into(),
+                events: Vec::new(),
+                builder: Builder {
+                    r#ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+                    sha: CommitSha::parse(&"a".repeat(40)).unwrap(),
+                },
+                runner: Runner::GithubHosted,
+            }),
+            services: Vec::new(),
+            issued_at: Timestamp::from_millis(0).unwrap(),
+            ended: false,
+            signer: SignerKey::Device(DeviceKey::from_bytes([1; 32])),
+        }
+    }
+
+    fn unreachable(id: MachineId) -> Connection {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        Connection::tcp(closed.local_addr().unwrap()).with_machine_id(id)
+    }
+
+    type Serving = tokio::task::JoinHandle<Result<(), tonic::transport::Error>>;
+
+    /// Server `hex` of the Cluster of `sealing`, able to take a rule's grant until `shape`
+    /// changes its record, with the mutations it takes.
+    async fn grant_server(
+        hex: char,
+        sealing: SealingPublicKey,
+        shape: fn(&mut Machine),
+    ) -> (Connection, Arc<AtomicUsize>, Serving) {
+        let mut observed = support::machine(hex, &format!("s{hex}"));
+        observed.machine.runtime.daemon_version = "test".into();
+        observed.machine.runtime.capabilities = [
+            BUILD_GRANT_RULE_CAPABILITY,
+            BUILD_GRANT_HOLDER_CAPABILITY,
+            PREVIEW_HOME_CAPABILITY,
+        ]
+        .map(str::to_owned)
+        .into();
+        shape(&mut observed.machine);
+        let id = observed.machine.id;
+        let service = DeployService::new(observed)
+            .sealed_with(sealing)
+            .minting_grants();
+        let mutations = service.mutating_rpcs();
+        let (address, server) = support::listening(service).await;
+        (
+            Connection::tcp(address).with_machine_id(id),
+            mutations,
+            server,
+        )
+    }
+
+    const HEXES: [char; 3] = ['a', 'b', 'c'];
+
+    fn ids() -> [MachineId; 3] {
+        HEXES.map(|hex| support::machine(hex, "x").machine.id)
+    }
+
+    /// A Service whose grant tries another of [`ids`] than the first, and that one.
+    fn off_the_entry() -> (QualifiedService, MachineId) {
+        let connections: Vec<Connection> = ids().into_iter().map(unreachable).collect();
+        (0..1000)
+            .map(|project| QualifiedService::parse(format!("p{project}/web")).unwrap())
+            .find_map(|service| {
+                let first = *preferred(&service, &connections)?.machine_id()?;
+                (first != ids()[0]).then_some((service, first))
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn grants_spread_services_over_servers_and_keep_each_on_its_server() {
+        let connections: Vec<Connection> = (0..250)
+            .map(|index| unreachable(MachineId::parse(format!("{index:032x}")).unwrap()))
+            .collect();
+        let owner = |connections: &[Connection], service: &QualifiedService| {
+            *preferred(service, connections)
+                .unwrap()
+                .machine_id()
+                .unwrap()
+        };
+        let services: Vec<QualifiedService> = (0..200)
+            .map(|project| QualifiedService::parse(format!("project-{project}-prod/web")).unwrap())
+            .collect();
+        let owners: Vec<MachineId> = services
+            .iter()
+            .map(|service| owner(&connections, service))
+            .collect();
+        let mut load = BTreeMap::<MachineId, usize>::new();
+        for machine in &owners {
+            *load.entry(*machine).or_default() += 1;
+        }
+        assert!(
+            load.len() > 100 && load.values().all(|builds| *builds <= 6),
+            "{load:?}"
+        );
+        let reversed: Vec<Connection> = connections.iter().rev().cloned().collect();
+        let left = *owners.first().unwrap();
+        let without: Vec<Connection> = connections
+            .iter()
+            .filter(|connection| connection.machine_id() != Some(&left))
+            .cloned()
+            .collect();
+        for (service, machine) in services.iter().zip(&owners) {
+            assert_eq!(owner(&reversed, service), *machine, "Cloud's order");
+            if *machine != left {
+                assert_eq!(owner(&without, service), *machine, "{left} left");
+            }
+        }
+    }
+
+    /// What a case calls its Server, whether the rule is a preview rule, how its record
+    /// differs, and whether the grant still goes to it.
+    type Case = (&'static str, bool, fn(&mut Machine), bool);
+
+    #[tokio::test]
+    async fn a_rule_grant_goes_to_its_services_server_while_it_can_take_it_else_to_the_entry() {
+        let (service, first) = off_the_entry();
+        let cases: [Case; 5] = [
+            ("takes builds", false, |_| {}, true),
+            (
+                "turned builds off",
+                false,
+                |machine| machine.accepts_builds = false,
+                false,
+            ),
+            (
+                "is leaving",
+                false,
+                |machine| machine.runtime.leaving = true,
+                false,
+            ),
+            (
+                "runs an older Ployz",
+                false,
+                |machine| machine.runtime.capabilities.clear(),
+                false,
+            ),
+            (
+                "can't hold a preview",
+                true,
+                |machine| {
+                    machine.runtime.capabilities.remove(PREVIEW_HOME_CAPABILITY);
+                },
+                false,
+            ),
+        ];
+        for (case, preview, shape, takes) in cases {
+            let mut servers = Vec::new();
+            for (hex, id) in HEXES.into_iter().zip(ids()) {
+                let shape = if id == first {
+                    shape
+                } else {
+                    |_: &mut Machine| {}
+                };
+                servers.push(grant_server(hex, cluster(), shape).await);
+            }
+            let connections = servers.iter().map(|(connection, ..)| connection.clone());
+            let (session, machine) = rule_grant_session(
+                &rule_naming(&ids(), preview),
+                &service,
+                connections.collect(),
+                None,
+            )
+            .await
+            .unwrap();
+            session.close().await;
+            let expected = if takes { first } else { ids()[0] };
+            assert_eq!(machine, expected, "its Server {case}");
+            for (_, mutations, server) in servers {
+                assert_eq!(
+                    mutations.load(Ordering::SeqCst),
+                    0,
+                    "choosing mints nothing"
+                );
+                server.abort();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_grant_walks_from_the_entry_when_its_services_server_does_not_answer() {
+        let (service, first) = off_the_entry();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let silent = Connection::tcp(listener.local_addr().unwrap()).with_machine_id(first);
+        for (case, away) in [
+            ("refuses connections", unreachable(first)),
+            ("never answers", silent.clone()),
+        ] {
+            let mut connections = Vec::new();
+            let mut servers = Vec::new();
+            for (hex, id) in HEXES.into_iter().zip(ids()) {
+                if id == first {
+                    connections.push(away.clone());
+                    continue;
+                }
+                let (connection, _, server) = grant_server(hex, cluster(), |machine| {
+                    machine.accepts_builds = false;
+                })
+                .await;
+                connections.push(connection);
+                servers.push(server);
+            }
+            let (session, machine) =
+                rule_grant_session(&rule_naming(&ids(), false), &service, connections, None)
+                    .await
+                    .unwrap();
+            session.close().await;
+            assert_eq!(
+                machine,
+                ids()[0],
+                "its Server {case}: the entry takes it, builds off as before"
+            );
+            servers.into_iter().for_each(|server| server.abort());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_grant_mints_only_on_a_server_of_the_rules_cluster_that_it_names() {
+        let mut servers = Vec::new();
+        for hex in HEXES {
+            servers.push(grant_server(hex, cluster(), |_| {}).await);
+        }
+        let connections: Vec<Connection> = servers
+            .iter()
+            .map(|(connection, ..)| connection.clone())
+            .collect();
+        let service = QualifiedService::parse("shop/web").unwrap();
+        let ask = |rule: AutoDeployRule, expect| {
+            let (service, connections) = (service.clone(), connections.clone());
+            async move { rule_grant_session(&rule, &service, connections, expect).await }
+        };
+
+        let [entry, rest @ ..] = ids();
+        let (session, machine) = ask(rule_naming(&rest, false), None).await.unwrap();
+        session.close().await;
+        assert_ne!(machine, entry, "the entry isn't one of the rule's");
+        let Err(error) = ask(rule_naming(&[MachineId::random()], false), None).await else {
+            panic!("no connection names a Server of the rule");
+        };
+        assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+        let elsewhere = ClusterExpectation {
+            sealing_public_key: SealingPublicKey::from_bytes([9; 32]),
+            allow_unverified: false,
+        };
+        let Err(error) = ask(rule_naming(&ids(), false), Some(elsewhere)).await else {
+            panic!("Cloud expects another Cluster than the rule's");
+        };
+        assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+
+        let (foreign, _, foreign_server) =
+            grant_server('d', SealingPublicKey::from_bytes([9; 32]), |_| {}).await;
+        let foreign_id = *foreign.machine_id().unwrap();
+        let Err(error) = rule_grant_session(
+            &rule_naming(&[foreign_id], false),
+            &service,
+            vec![foreign],
+            None,
+        )
+        .await
+        else {
+            panic!("a Server of another Cluster than the rule's, though Cloud expects none");
+        };
+        assert!(
+            error.message.contains("belongs to another Cluster"),
+            "{error:?}"
+        );
+        foreign_server.abort();
+
+        let mut old = Vec::new();
+        for hex in HEXES {
+            old.push(
+                grant_server(hex, cluster(), |machine| {
+                    machine.runtime.capabilities.clear()
+                })
+                .await,
+            );
+        }
+        let Err(error) = rule_grant_session(
+            &rule_naming(&ids(), false),
+            &service,
+            old.iter()
+                .map(|(connection, ..)| connection.clone())
+                .collect(),
+            None,
+        )
+        .await
+        else {
+            panic!("no Server can take the grant");
+        };
+        assert!(error.message.contains("need a newer Ployz"), "{error:?}");
+        for (_, mutations, server) in servers.into_iter().chain(old) {
+            assert_eq!(
+                mutations.load(Ordering::SeqCst),
+                0,
+                "choosing mints nothing"
+            );
+            server.abort();
+        }
+    }
 
     #[test]
     fn a_rule_build_dispatches_only_for_the_platforms_the_rule_signed() {
