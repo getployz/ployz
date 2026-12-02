@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use ployz_agent_tools::followed::{self, Followed};
 use ployz_agent_tools::{HeldOn, Standing, ToolResult, Write};
 use ployz_core::RpcErrorCode;
@@ -173,58 +173,67 @@ impl Times {
 }
 
 impl Tasks {
-    pub(super) fn started_task(
+    pub(super) async fn started_task(
         &self,
         context: &RequestContext<RoleServer>,
+        backend: &Backend<'_>,
         tool: &str,
         wrote: Option<&Write>,
         result: &ToolResult,
     ) -> Option<CreateTaskResult> {
         let capabilities = declared(context).filter(ClientCapabilities::supports_tasks)?;
-        let mut created = Utc::now();
-        let (task, message) = match (result, wrote) {
+        let deployment = match (result, wrote) {
             (ToolResult::Held(held), _) => {
-                let HeldOn::Proposal { proposal_id, .. } = &held.on else {
+                let HeldOn::Proposal { proposal_id, url } = &held.on else {
                     return None;
                 };
                 if !opens_pages(Some(capabilities)) {
                     return None;
                 }
                 let id = Uuid::parse_str(proposal_id).ok()?;
-                created = self
+                let created = self
                     .held_tasks()
                     .entry(id)
                     .or_insert_with(|| Held {
                         tool: tool.to_owned(),
-                        created,
+                        created: Utc::now(),
                         answer: None,
                     })
                     .created;
-                let process = self.process;
-                (TaskId::Proposal { id, process }, "Waiting for approval")
+                let task = TaskId::Proposal {
+                    id,
+                    process: self.process,
+                };
+                let times = Times {
+                    created,
+                    updated: created,
+                };
+                let message = Some(waiting_at(url));
+                return Some(CreateTaskResult::new(seed(
+                    &task.to_string(),
+                    &times,
+                    TaskStatus::Working,
+                    message,
+                )));
             }
             (ToolResult::Ok(_), Some(Write::Store(Command::Admit(Admit::Deploy(deploy))))) => {
-                (TaskId::Deployment(deploy.id.clone()), "Started")
+                &deploy.id
             }
             (ToolResult::Ok(_), Some(Write::Store(Command::Admit(Admit::Retry(retry))))) => {
-                (TaskId::Deployment(retry.id.clone()), "Started")
+                &retry.id
             }
-            (ToolResult::Ok(_), Some(Write::Store(Command::Start(start)))) => {
-                (TaskId::Deployment(start.deployment.clone()), "Started")
-            }
+            (ToolResult::Ok(_), Some(Write::Store(Command::Start(start)))) => &start.deployment,
             (ToolResult::Ok(_) | ToolResult::Refused(_), _) => return None,
         };
-        let created = created.to_rfc3339();
-        Some(CreateTaskResult::new(
-            Task::new(
-                task.to_string(),
-                TaskStatus::Working,
-                created.clone(),
-                created,
-            )
-            .with_status_message(message)
-            .with_poll_interval_ms(POLL_INTERVAL_MS),
-        ))
+        let task = TaskId::Deployment(deployment.clone()).to_string();
+        let (times, payload, message) =
+            deployment_task(backend, deployment, &task).await.ok()??;
+        Some(CreateTaskResult::new(seed(
+            &task,
+            &times,
+            payload.status(),
+            message,
+        )))
     }
 
     fn held_tasks(&self) -> MutexGuard<'_, BTreeMap<Uuid, Held>> {
@@ -259,15 +268,8 @@ impl Tasks {
                 followed_held(backend, task, id, &held, &proposal, asks).await?
             }
         };
-        let mut seed = Task::new(
-            task,
-            TaskStatus::Working,
-            times.created.to_rfc3339(),
-            times.updated.to_rfc3339(),
-        )
-        .with_poll_interval_ms(POLL_INTERVAL_MS);
-        seed.status_message = message;
-        Ok(GetTaskResult::new(DetailedTask::new(seed, payload)))
+        let task = seed(task, &times, payload.status(), message);
+        Ok(GetTaskResult::new(DetailedTask::new(task, payload)))
     }
 
     pub(super) async fn update(
@@ -361,7 +363,7 @@ async fn followed_held(
         (
             Times::since(held.created),
             TaskPayload::Working,
-            Some(format!("Waiting for approval at {}", proposal.url)),
+            Some(waiting_at(&proposal.url)),
         )
     };
     Ok(match (&standing, held.answer, opens_page) {
@@ -440,6 +442,18 @@ async fn proposal(cloud: &Cloud, id: Uuid, task: &str) -> Result<Proposal, McpEr
         .await
         .map(|asked| asked.proposal)
         .map_err(|error| refused(task, error))
+}
+
+fn seed(task: &str, times: &Times, status: TaskStatus, message: Option<String>) -> Task {
+    let at = |time: &DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Secs, true);
+    let mut seed = Task::new(task, status, at(&times.created), at(&times.updated))
+        .with_poll_interval_ms(POLL_INTERVAL_MS);
+    seed.status_message = message;
+    seed
+}
+
+fn waiting_at(url: &str) -> String {
+    format!("Waiting for approval at {url}")
 }
 
 fn completed(result: CallToolResult) -> TaskPayload {

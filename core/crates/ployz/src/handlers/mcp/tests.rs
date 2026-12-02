@@ -2596,6 +2596,13 @@ mod tasks {
         let queued = task(&mut client, 3, "tasks/get", id).await;
         assert_eq!(queued["result"]["status"], "working", "{queued}");
         assert_eq!(queued["result"]["statusMessage"], "Queued", "{queued}");
+        let shown = |reply: &Value| {
+            (
+                reply["result"]["statusMessage"].clone(),
+                reply["result"]["createdAt"].clone(),
+            )
+        };
+        assert_eq!(shown(&created), shown(&queued), "{created}");
 
         let runner = RunnerId::parse("runner").unwrap();
         let claimed = store.claim(&deployment, &runner).unwrap();

@@ -849,7 +849,8 @@ impl Server {
         }
         if let Some(task) = self
             .tasks
-            .started_task(context, tool, wrote.as_ref(), &result)
+            .started_task(context, &backend, tool, wrote.as_ref(), &result)
+            .await
         {
             return Ok(task.into());
         }
