@@ -1109,9 +1109,8 @@ async fn observing_a_server_that_cannot_be_reached_names_it_and_why() {
     use ployz_core::{DockerVolumeName, MachineId};
     use ployz_store::ObservationStage;
 
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = closed.local_addr().unwrap();
-    drop(closed);
+    let refused_port = refused();
+    let address = refused_port.address;
     let server = MachineId::parse("a".repeat(32)).unwrap();
     let sought = vec![DockerVolumeName::parse("shop-production_data").unwrap()];
 
@@ -1167,9 +1166,8 @@ async fn observing_through_a_daemon_that_refuses_does_not_name_a_server_it_did_n
     use ployz_core::{DockerVolumeName, MachineId};
     use ployz_store::ObservationStage;
 
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let down = closed.local_addr().unwrap();
-    drop(closed);
+    let refused_port = refused();
+    let down = refused_port.address;
     let one = MachineId::parse("a".repeat(32)).unwrap();
     let service = DeployService::new(machine('b', "two"));
     *service.describe_refusal.lock().unwrap() = Some("denied by two".into());
@@ -2161,11 +2159,8 @@ async fn a_runner_that_cannot_reach_its_server_names_it() {
             },
         )
         .unwrap();
-    let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let refused_port = refused();
+    let closed = refused_port.address;
     let outcome = |deployment: &str, connection: serde_json::Value| {
         let (store, who) = (Arc::clone(&store), who.clone());
         let id = DeploymentId::parse(deployment).unwrap();
@@ -2257,4 +2252,31 @@ async fn a_runner_that_cannot_reach_its_server_names_it() {
         cause.iter().all(|line| !line.contains("reach your Server")),
         "{cause:?}"
     );
+}
+
+struct RefusedPort {
+    address: std::net::SocketAddr,
+    _held: [std::net::TcpStream; 2],
+}
+
+fn refused() -> RefusedPort {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    client
+        .bind(
+            &"127.0.0.1:0"
+                .parse::<std::net::SocketAddr>()
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    client
+        .connect(&listener.local_addr().unwrap().into())
+        .unwrap();
+    let client = std::net::TcpStream::from(client);
+    let (server, _) = listener.accept().unwrap();
+    RefusedPort {
+        address: client.local_addr().unwrap(),
+        _held: [client, server],
+    }
 }
