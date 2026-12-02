@@ -178,3 +178,29 @@ fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
         "{older:?}"
     );
 }
+
+#[test]
+fn a_held_log_leaves_the_runtime_free_for_other_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::new(dir.path());
+    let machine = ployz_core::MachineId::parse("1".repeat(32)).unwrap();
+    log.require_unused_join(machine).unwrap();
+    let held = log.connection.lock().unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let waiting = std::sync::Arc::clone(&log);
+    let (started, start) = std::sync::mpsc::channel();
+    let join = runtime.spawn(async move {
+        started.send(()).unwrap();
+        waiting.require_unused_join(machine)
+    });
+    start.recv().unwrap();
+    let (answered, answer) = std::sync::mpsc::channel();
+    runtime.spawn(async move { answered.send(()) });
+    let other = answer.recv_timeout(std::time::Duration::from_secs(2));
+    drop(held);
+    other.expect("the runtime answers while the log is held");
+    runtime.block_on(join).unwrap().unwrap();
+}

@@ -489,6 +489,21 @@ impl ConsumptionLog {
         map_io: fn(io::Error) -> E,
         edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Decision<R, E>>,
     ) -> Result<R, E> {
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime)
+                if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread =>
+            {
+                tokio::task::block_in_place(|| self.transact_here(map_io, edit))
+            }
+            _ => self.transact_here(map_io, edit),
+        }
+    }
+
+    fn transact_here<R, E>(
+        &self,
+        map_io: fn(io::Error) -> E,
+        edit: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Decision<R, E>>,
+    ) -> Result<R, E> {
         let mut guard = self
             .connection
             .lock()
