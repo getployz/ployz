@@ -84,9 +84,10 @@ impl LocalMachine {
                         &stored,
                         &assignment.machine,
                         network,
-                        &replicated.machines().await?.observations,
+                        replicated,
                         request.first_key,
-                    )?;
+                    )
+                    .await?;
                 }
                 return self
                     .replay_join(stored, &request, replicated, &publication)
@@ -248,6 +249,7 @@ impl LocalMachine {
             }
         }
         if let Some(key) = key {
+            replicated.refresh_removed_members().await?;
             let record = self.record();
             let set = ployz_core::JoinRestrictionSet {
                 removed_keys: record.removed_keys().to_vec(),

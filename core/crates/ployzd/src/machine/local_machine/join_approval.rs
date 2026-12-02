@@ -387,12 +387,12 @@ impl LocalMachine {
     /// approval that would replace the answer no longer verifies. The fresh draft gets a new
     /// window and the key the joiner named; the old answer stands until an approval under
     /// that key replaces it.
-    pub(crate) fn redraft_refused_join(
+    pub(crate) async fn redraft_refused_join(
         &self,
         stored: &super::consumption::JoinResult,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        peers: &[Machine],
+        replicated: &crate::corrosion::ReplicatedStore,
         first_key: Option<FirstKeyHint>,
     ) -> Result<(), Error> {
         if !self.answered_with_another_key(stored, first_key) {
@@ -406,7 +406,8 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        self.draft_join(machine, network, peers, first_key, None)
+        let peers = replicated.machines().await?.observations;
+        self.draft_join(machine, network, &peers, first_key, None)
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
