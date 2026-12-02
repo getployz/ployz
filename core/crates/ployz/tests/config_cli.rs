@@ -7134,6 +7134,28 @@ fn at_a_terminal_a_no_to_deleting_data_deploys_nothing() {
     );
 }
 
+/// Catches a question waiting forever at a terminal whose input has already ended.
+#[cfg(target_os = "linux")]
+#[test]
+fn at_a_terminal_whose_input_has_ended_a_question_refuses_at_once() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal(&target, "deploy --detach", "");
+    assert_eq!(code, Some(4), "{screen}");
+    assert!(
+        screen.contains("the terminal's input has ended"),
+        "{screen}"
+    );
+    assert_eq!(
+        seen.writes(before).len(),
+        1,
+        "only the refused Deploy: {screen}"
+    );
+}
+
 /// Catches a yes at a terminal deploying without accepting the loss it was shown, at
 /// the version it was shown at, or deploying twice.
 #[cfg(target_os = "linux")]
