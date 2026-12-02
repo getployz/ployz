@@ -459,7 +459,9 @@ async fn a_change_is_read_after_the_quiet_window_and_steady_changes_by_the_limit
         .publish_container(&sent_out(replica_observations(3).pop().unwrap()))
         .await
         .unwrap();
-    reading.wait().await;
+    tokio::time::timeout(SETTLE, reading.wait())
+        .await
+        .expect("a lone change is read");
     let quiet = started.elapsed();
     reading.wait().await;
     assert!(
@@ -479,7 +481,9 @@ async fn a_change_is_read_after_the_quiet_window_and_steady_changes_by_the_limit
             store.publish_container(&withdrawn).await.unwrap();
         }
     });
-    reading.wait().await;
+    tokio::time::timeout(SETTLE, reading.wait())
+        .await
+        .expect("steady changes cannot put off the read");
     let steady = started.elapsed();
     assert!(!churn.is_finished());
     reading.wait().await;
