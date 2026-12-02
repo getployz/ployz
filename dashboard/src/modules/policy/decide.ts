@@ -99,7 +99,7 @@ export type Answerer = "person" | "protector" | "you";
 /** The operations a person's own `ployz` never asks them about, even when they interrupt something. */
 const NEVER_ASKS_YOU: ReadonlyArray<Action> = [
   "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror", "volume.sync", "volume.seed",
-  "service.start", "service.stop", "service.restart",
+  "service.start", "service.stop", "service.restart", "service.move",
 ];
 
 /** The operations that ask a person's own `ployz` first when they destroy something: every other one. */
