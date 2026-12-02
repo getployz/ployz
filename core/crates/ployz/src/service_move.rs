@@ -55,7 +55,7 @@ pub enum MoveRefusal {
     Volume {
         service: QualifiedService,
         volume: ServiceVolumeReference,
-        to: MachineName,
+        to: Option<MachineName>,
     },
     #[error(
         "{service} bind-mounts a path on {from}, so its copies stay there; deploy it without the bind mount to move it"
@@ -308,7 +308,10 @@ pub(crate) fn plan(
                 Some(volume) => MoveRefusal::Volume {
                     volume: volume.reference.clone(),
                     service,
-                    to: to.machine.name,
+                    to: (!snapshot.machines.iter().any(|other| {
+                        other.machine.id != to.machine.id && other.machine.name == to.machine.name
+                    }))
+                    .then_some(to.machine.name),
                 },
                 None => MoveRefusal::Stays {
                     service,

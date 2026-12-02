@@ -4,7 +4,7 @@ use ployz_core::{
     DockerVolumeName, Hint, MachineName, MachineTarget, RpcError, RpcErrorCode, ServiceSelector,
     ServiceVolumeReference,
 };
-use ployz_store::{VolumeName, VolumesQuery};
+use ployz_store::{VolumeId, VolumeName, VolumeQuery, VolumeSummary, VolumesQuery};
 
 use crate::cli::{base, positional, value};
 use crate::deploy::Approvals;
@@ -59,21 +59,39 @@ pub(in crate::handlers) fn move_copy(
 
 fn volume_named(root: &ArgMatches, reference: &ServiceVolumeReference) -> Option<VolumeName> {
     let store = store::reachable(root).ok()??;
+    let environment = store::environment(leaf_matches(root)).ok()?;
     let listed = store
         .read(&VolumesQuery {
-            environment: store::environment(leaf_matches(root)).ok()?,
+            environment: environment.clone(),
         })
         .ok()?;
-    listed
-        .volumes
-        .into_iter()
-        .map(|listing| listing.volume)
-        .find(|volume| {
-            volume.name.as_str() == reference.as_str()
-                || DockerVolumeName::for_resource(volume.id.as_str())
-                    .is_ok_and(|resource| resource.as_str() == reference.as_str())
-        })
-        .map(|volume| volume.name)
+    movable_name(
+        listed.volumes.iter().map(|listing| &listing.volume),
+        reference,
+        |name| {
+            store
+                .read(&VolumeQuery {
+                    environment,
+                    volume: name.clone(),
+                })
+                .ok()
+                .map(|view| view.volume.volume.id)
+        },
+    )
+}
+
+/// The name of the Volume mounted as `reference`, found by its ID, when `ployz volume move`
+/// given that name (`resolves`) picks that same Volume.
+pub(super) fn movable_name<'a>(
+    volumes: impl IntoIterator<Item = &'a VolumeSummary>,
+    reference: &ServiceVolumeReference,
+    resolves: impl FnOnce(&VolumeName) -> Option<VolumeId>,
+) -> Option<VolumeName> {
+    let mounted = volumes.into_iter().find(|volume| {
+        DockerVolumeName::for_resource(volume.id.as_str())
+            .is_ok_and(|resource| resource.as_str() == reference.as_str())
+    })?;
+    (resolves(&mounted.name)? == mounted.id).then(|| mounted.name.clone())
 }
 
 pub(super) fn volume_move_line(
@@ -108,11 +126,18 @@ fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
             volume,
             to,
         } => match volume_named(root, &volume) {
-            Some(name) => Error::from(RpcError::new(
-                RpcErrorCode::Conflict,
-                format!("{service} mounts volume {name}, so its copy stays with it; move the volume instead"),
-            ))
-            .hint(Hint::Next(volume_move_line(matches, &name, &to))),
+            Some(name) => {
+                let refused = Error::from(RpcError::new(
+                    RpcErrorCode::Conflict,
+                    format!(
+                        "{service} mounts volume {name}, so its copy stays with it; move the volume instead"
+                    ),
+                ));
+                match &to {
+                    Some(to) => refused.hint(Hint::Next(volume_move_line(matches, &name, to))),
+                    None => refused,
+                }
+            }
             None => RpcError::from(MoveRefusal::Volume {
                 service,
                 volume,

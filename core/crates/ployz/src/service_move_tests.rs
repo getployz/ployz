@@ -297,6 +297,24 @@ fn what_a_move_would_lose_refuses_it() {
         "app/web mounts a volume, so its copy stays with it; move the volume instead with ployz volume move"
     );
 
+    let mut shared = cluster(vec![copy('a', '1', 1, &volume)]);
+    for (named, to) in [("s9", Some("s2")), ("s2", None)] {
+        on(&mut shared, '3').machine.name = MachineName::parse(named).unwrap();
+        let Err(MoveRefusal::Volume { to: hinted, .. }) = plan(
+            &shared,
+            &ServiceSelector::parse("web").unwrap(),
+            &target(&id('2').to_string()),
+            None,
+        ) else {
+            panic!("a volume holds the copy");
+        };
+        assert_eq!(
+            hinted,
+            to.map(|to| MachineName::parse(to).unwrap()),
+            "s3 named {named}"
+        );
+    }
+
     let global = web(json!({ "mode": "global" }));
     assert_eq!(
         refusal(&cluster(vec![copy('a', '1', 1, &global)]), "s2", None),
