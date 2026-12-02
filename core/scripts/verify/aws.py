@@ -12,6 +12,8 @@ import shlex
 import shutil
 import socket
 import stat
+import tempfile
+import threading
 import subprocess
 import sys
 import time
@@ -20,6 +22,7 @@ import uuid
 REGION = os.environ.get("PLOYZ_VERIFY_AWS_REGION", "eu-north-1")
 PROFILE = os.environ.get("PLOYZ_VERIFY_AWS_PROFILE", "ployz-verify")
 INSTANCE_TYPE = os.environ.get("PLOYZ_VERIFY_AWS_TYPE", "t3.micro")
+FOUNDER_TYPE = os.environ.get("PLOYZ_VERIFY_AWS_FOUNDER_TYPE", INSTANCE_TYPE)
 # EC2's default root. A checkout daemon keeps a tenth of it, at least 1 GiB, free beside the Machine Pool, which leaves
 # room for a 1 GB Volume; a release or main build before that keeps 10 GiB and refuses ZFS on it, so those get RELEASE_DISK_GIB.
 SMALL_DISK_GIB = 8
@@ -40,6 +43,7 @@ LIVE = ["pending", "running", "stopping", "stopped"]
 CIDR = "10.77.0.0/16"
 STATE = Path.home() / ".cache" / "ployz" / "verify" / "aws"
 KEPT_IMAGES = 4
+UPLOADING, UPLOADED = threading.Lock(), set()
 # Spot and on-demand answers that mean "not here, not now", so the next subnet or on-demand may still launch.
 NO_CAPACITY = ("InsufficientInstanceCapacity", "SpotMaxPriceTooLow", "Unsupported", "InsufficientFreeAddressesInSubnet",
                "capacity-not-available")
@@ -117,8 +121,13 @@ def bootstrap():
 
 def network(region=REGION):
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cached = STATE / f"network-{region}.json"
     with (STATE / f"network-{region}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if cached.exists():
+            net = json.loads(cached.read_text())
+            if isinstance(ec2("describe-subnets", "--subnet-ids", *net["subnets"], *net["v6"], check=False, region=region), dict):
+                return net
         named = f"Name=tag:Name,Values={NAME}"
         vpcs = ec2("describe-vpcs", "--filters", named, region=region)["Vpcs"]
         if vpcs:
@@ -184,7 +193,9 @@ def network(region=REGION):
                       dict(IpProtocol="icmpv6", FromPort=-1, ToPort=-1, Ipv6Ranges=[dict(CidrIpv6="::/0")]),
                       dict(IpProtocol="-1", IpRanges=[dict(CidrIp=CIDR)], Ipv6Ranges=[dict(CidrIpv6=v6)])]
             ec2("authorize-security-group-ingress", "--group-id", group, "--ip-permissions", json.dumps(rules), region=region)
-        return dict(subnets=found[NAME], v6=found[NAME + "-v6"], group=group)
+        net = dict(subnets=found[NAME], v6=found[NAME + "-v6"], group=group)
+        cached.write_text(json.dumps(net))
+        return net
 
 
 class Provider:
@@ -213,14 +224,20 @@ class Provider:
     def create(self):
         bootstrap()
         self.state_["network"] = network(self.region)
-        self.launch(self.run["machines"])
+        founder, *rest = self.run["machines"]
+        if FOUNDER_TYPE == INSTANCE_TYPE:
+            self.launch(self.run["machines"])
+            return
+        self.launch([founder], instance_type=FOUNDER_TYPE)
+        if rest:
+            self.launch(rest)
 
     def start(self, node):
         if not node.get("instance"):
             self.launch([node])
         self.wait_agent(node)
 
-    def launch(self, nodes, image=None, ipv4=None):
+    def launch(self, nodes, image=None, ipv4=None, instance_type=INSTANCE_TYPE):
         net = self.state_.get("network") or network(self.region)
         ipv4 = self.state_.get("ipv4", True) if ipv4 is None else ipv4
         # A unit, not a one-off runcmd, so the deadline comes back after power_off's reboot; powering off terminates.
@@ -228,13 +245,16 @@ class Provider:
                "[Install]\nWantedBy=multi-user.target\n")
         user_data = "#cloud-config\n" + json.dumps(dict(
             disable_root=False, ssh_authorized_keys=[bootstrap()],
-            write_files=[dict(path="/etc/systemd/system/ployz-verify-ttl.service", content=ttl)],
+            # Docker Hub allows an IPv6 /64 a few anonymous pulls an hour, and a run's Machines share one /64. cloud-init
+            # writes this before Docker first starts.
+            write_files=[dict(path="/etc/systemd/system/ployz-verify-ttl.service", content=ttl),
+                         dict(path="/etc/docker/daemon.json", content=json.dumps({"registry-mirrors": ["https://mirror.gcr.io"]}))],
             runcmd=[["systemctl", "daemon-reload"], ["systemctl", "enable", "ployz-verify-ttl.service"],
                     ["systemctl", "restart", "ployz-verify-ttl.service"]]))
         labels = {RUN_TAG: self.run["id"], HOST_TAG: HOST, "Name": f"{NAME}-{self.run['id']}",
                   **{OWNER_TAG + key: value for key, value in self.run.get("owner", {}).items()}}
         specification = json.dumps([dict(ResourceType=kind, Tags=tags(labels)) for kind in ["instance", "volume"]])
-        common = ["run-instances", "--image-id", image or self.run["image"], "--instance-type", INSTANCE_TYPE,
+        common = ["run-instances", "--image-id", image or self.run["image"], "--instance-type", instance_type,
                   "--security-group-ids", net["group"], "--user-data", user_data, "--tag-specifications", specification,
                   "--instance-initiated-shutdown-behavior", "terminate",
                   "--block-device-mappings", json.dumps([dict(DeviceName="/dev/sda1", Ebs=dict(
@@ -264,11 +284,11 @@ class Provider:
                     quota_may_fit = not over or count > 1
                     count = count // 2 if over else 0
         if waiting:
-            raise RuntimeError(f"{', '.join(node['name'] for node in waiting)}: no subnet had {INSTANCE_TYPE} capacity "
+            raise RuntimeError(f"{', '.join(node['name'] for node in waiting)}: no subnet had {instance_type} capacity "
                                "or quota, spot or on-demand:\n" + "\n".join(refusals))
         names = {node["instance"]: node for node in launched}
         self.ec2("wait", "instance-running", "--instance-ids", *names, timeout=600)
-        with ThreadPoolExecutor(max_workers=16) as workers:
+        with ThreadPoolExecutor(max_workers=len(launched)) as workers:
             list(workers.map(lambda node: self.ec2("create-tags", "--resources", node["instance"], "--tags", json.dumps(tags(
                 {MACHINE_TAG: node["name"], "Name": f"{NAME}-{self.run['id']}-{node['name']}"}))), launched))
         found = self.ec2("describe-instances", "--instance-ids", *names)
@@ -388,8 +408,40 @@ systemctl start docker ployz.service $observe
                 self.exec(node, ["sh", "-ec", 'install -d "$1"; cat > "$2.push"; chmod 0755 "$2.push"; mv "$2.push" "$2"',
                                  "push", directory, destination], stdin=content, timeout=600)
             return
-        self.exec(node, ["sh", "-ec", 'install -d "$1"; zstd -dqc > "$2.push"; chmod 0755 "$2.push"; mv "$2.push" "$2"',
-                         "push", directory, destination], input=boat.compressed(source), timeout=600)
+        self.exec(node, ["sh", "-ec", 'install -d "$1"; curl -fsS --retry 3 -K - | zstd -dqc > "$2.push"; chmod 0755 "$2.push"; mv "$2.push" "$2"',
+                         "push", directory, destination], input=f'url = "{self.presigned_link(source)}"\n'.encode(), timeout=600)
+
+    def bucket(self):
+        account = json.loads(self.commands([*cli(self.region), "sts", "get-caller-identity"]).stdout)["Account"]
+        bucket = f"{NAME}-{account}-{self.region}"
+        s3 = [*cli(self.region), "s3api"]
+        if self.commands([*s3, "head-bucket", "--bucket", bucket, "--expected-bucket-owner", account], check=False).returncode:
+            self.commands([*s3, "create-bucket", "--bucket", bucket, "--create-bucket-configuration",
+                           f"LocationConstraint={self.region}"])
+        self.commands([*s3, "put-bucket-lifecycle-configuration", "--bucket", bucket, "--expected-bucket-owner", account,
+                       "--lifecycle-configuration",
+                       json.dumps(dict(Rules=[dict(ID="expire", Status="Enabled", Filter=dict(Prefix=""), Expiration=dict(Days=1))]))])
+        self.state_["bucket"], self.state_["account"] = bucket, account
+        return bucket
+
+    def presigned_link(self, source):
+        content = boat.compressed(source)
+        key = f"binaries/{hashlib.sha256(content).hexdigest()}.zst"
+        with UPLOADING:
+            bucket = self.state_.get("bucket") or self.bucket()
+            if key not in UPLOADED:
+                s3 = [*cli(self.region), "s3api"]
+                owner = ["--expected-bucket-owner", self.state_["account"]]
+                if self.commands([*s3, "head-object", "--bucket", bucket, "--key", key, *owner], check=False).returncode:
+                    with tempfile.NamedTemporaryFile() as staged:
+                        staged.write(content)
+                        staged.flush()
+                        self.commands([*s3, "put-object", "--bucket", bucket, "--key", key, "--body", staged.name, *owner], timeout=600)
+                UPLOADED.add(key)
+        # The dual-stack endpoint answers IPv6-only Machines; the link signs its host, so it's named here.
+        return subprocess.run([*cli(self.region), "s3", "presign", f"s3://{bucket}/{key}", "--expires-in", "3600",
+                               "--endpoint-url", f"https://s3.dualstack.{self.region}.amazonaws.com"],
+                              capture_output=True, check=True).stdout.decode().strip()
 
     def address(self, node):
         return node["ipv6"]

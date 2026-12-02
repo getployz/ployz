@@ -124,7 +124,7 @@ def provider(run, commands):
 
 
 def parallel(function, items):
-    with ThreadPoolExecutor(max_workers=len(items)) as workers:
+    with ThreadPoolExecutor(max_workers=max(len(items), 1)) as workers:
         return list(workers.map(function, items))
 
 
@@ -525,8 +525,7 @@ def install_host(run, backend, node, daemon):
 def require_running(run, backend, nodes):
     """Raise when a Machine in `nodes` is not running: Infrastructure unless `power off` stopped it."""
     lines, deliberate = [], True
-    for node in nodes:
-        state = backend.state(node)
+    for node, state in zip(nodes, parallel(backend.state, nodes)):
         if state == "RUNNING":
             continue
         if node["name"] in run.get("powered_off", []):
@@ -837,8 +836,12 @@ def up(args):
     private = directory / "private"
     (private / "bin").mkdir(parents=True, mode=0o700)
     (directory / "workspace").mkdir()
-    if args.bare and args.provider != "boat":
-        raise RuntimeError("--bare needs --provider boat")
+    if args.bare and args.provider == "incus":
+        raise RuntimeError("--bare needs --provider boat or aws")
+    if args.bare and args.provider == "aws" and (args.cloud or args.cloud_attach):
+        raise RuntimeError("--bare with --cloud or --cloud-attach needs --provider boat")
+    if args.distro != boat.DISTROS[0] and args.provider != "boat":
+        raise RuntimeError("--distro needs --provider boat")
     if args.distro != boat.DISTROS[0] and not args.bare:
         raise RuntimeError("--distro needs --bare; enrolled Machines boot the baked Ubuntu image")
     run = dict(manifest=str(directory / "cluster.json"), root=str(CORE),
@@ -926,13 +929,16 @@ def launch(args, run, private, total_started):
             return
         started = time.monotonic()
         require_reachable(run, backend, run["machines"])
-        for node in run["machines"]:
-            enroll(run, commands, node, private)
+        founder, *joiners = run["machines"]
+        enroll(run, commands, founder, private)
+        save(run)
+        needs_device_approval = "cloud" in run and "device" not in run
+        if needs_device_approval and joiners:
+            approve_device(run, commands)
+        try:
+            parallel(lambda node: enroll(run, commands, node, private), joiners)
+        finally:
             save(run)
-            if "cloud" in run and "device" not in run and len(run["machines"]) > 1:
-                # Every join needs a Device's approval and a pinned Cluster, so the founder approves the device and
-                # the device pins it before the rest join.
-                approve_device(run, commands)
         bridged = [node for node in run["machines"] if node["name"] in run["bridged"]]
         if bridged:
             print("Enrolled on the checkout daemon; installing " +
@@ -971,7 +977,10 @@ def provision(run, backend, node, daemon, wait_for_binaries):
     listener = shlex.quote(r"^sshd: [^ ]*sshd -D \[listener\]")
     backend.exec(node, ["bash", "-ec", "chmod 700 /root/.ssh; chmod 600 /root/.ssh/authorized_keys; systemctl stop ssh.service ssh.socket;"
                         f" pkill -f {listener} || true; for i in $(seq 50); do pgrep -f {listener} >/dev/null || break; sleep 0.1; done;"
-                        " rm -f /etc/ssh/ssh_host_*; ssh-keygen -A; systemctl start ssh.socket ssh.service"])
+                        " rm -f /etc/ssh/ssh_host_*; ssh-keygen -A;"
+                        # Every joiner's `server add` opens SSH to the founder at once; sshd's default drops past 10.
+                        " mkdir -p /etc/ssh/sshd_config.d; printf 'MaxStartups 200\\n' > /etc/ssh/sshd_config.d/ployz-verify.conf;"
+                        " systemctl start ssh.socket ssh.service"])
     if getattr(backend, "installs_per_run", False):
         wait_for_binaries()
         install_host(run, backend, node, daemon)
