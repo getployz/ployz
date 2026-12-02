@@ -4132,8 +4132,6 @@ fn fleet(memory_gib: impl Fn(u8) -> Option<u64>) -> Vec<MachineObservation> {
         .collect()
 }
 
-/// Each Server's copies once 200 Namespaces each plan `services` on the same empty
-/// `machines`, as a class deploying one template at once does.
 fn template_burst(
     machines: Vec<MachineObservation>,
     services: &[RequestedServiceSpec],
@@ -4170,8 +4168,7 @@ fn same_named_services_of_many_namespaces_spread_over_the_cluster() {
 }
 
 #[test]
-fn servers_take_copies_in_proportion_to_their_memory() {
-    let sizes = [2, 4, 16];
+fn servers_with_more_memory_take_more_copies() {
     let gib = |index: u8| match index % 3 {
         0 => 2,
         1 => 4,
@@ -4181,35 +4178,24 @@ fn servers_take_copies_in_proportion_to_their_memory() {
         fleet(|index| Some(gib(index))),
         &[replicated("db", 1), replicated("web", 3)],
     );
+    let copies = |index: u8| {
+        per_server
+            .get(&MachineId::parse(format!("{index:032x}")).unwrap())
+            .copied()
+            .unwrap_or(0)
+    };
+    let of_size = |size| (0..250_u8).filter(move |index| gib(*index) == size);
+    let mean = |size| of_size(size).map(copies).sum::<usize>() * 100 / of_size(size).count();
 
-    let per_gib = sizes.map(|size| {
-        let servers = (0..250_u8).filter(|index| gib(*index) == size);
-        let copies = servers
-            .clone()
-            .map(|index| {
-                per_server
-                    .get(&MachineId::parse(format!("{index:032x}")).unwrap())
-                    .copied()
-                    .unwrap_or(0)
-            })
-            .sum::<usize>();
-        copies as f64 / (servers.count() as u64 * size) as f64
-    });
-    let smallest_busiest = (0..250_u8)
-        .filter(|index| gib(*index) == 2)
-        .filter_map(|index| per_server.get(&MachineId::parse(format!("{index:032x}")).unwrap()))
-        .max()
-        .copied()
-        .unwrap_or(0);
-    let (least, most) = per_gib
-        .iter()
-        .fold((f64::MAX, 0.0_f64), |(least, most), x| {
-            (least.min(*x), most.max(*x))
-        });
-    assert!(most / least < 1.5, "copies per GiB by size {per_gib:?}");
+    let (small, medium, large) = (mean(2), mean(4), mean(16));
+    let busiest_small = of_size(2).map(copies).max().unwrap_or(0);
     assert!(
-        smallest_busiest <= 6,
-        "{smallest_busiest} copies on one 2 GiB Server"
+        small < medium && medium < large && small * 4 < large,
+        "copies per 100 Servers by size: {small}, {medium}, {large}"
+    );
+    assert!(
+        busiest_small <= 4,
+        "{busiest_small} copies on one 2 GiB Server"
     );
 }
 

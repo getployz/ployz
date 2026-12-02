@@ -2037,8 +2037,8 @@ fn plan_one_service<'snapshot>(
     budget.volumes.refuse_volume_conflicts(requested)?;
     let mut spread = Spread::of(requested, snapshot, options);
     let order = match requested.mode {
-        ServiceMode::Replicated { .. } => Order::Qualified,
-        ServiceMode::Global => Order::Bare,
+        ServiceMode::Replicated { .. } => Order::Weighted,
+        ServiceMode::Global => Order::Legacy,
     };
     let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
@@ -2105,7 +2105,7 @@ fn plan_one_service<'snapshot>(
                     };
                 let mut trial = budget.clone();
                 let planned = place(&mut trial, machines);
-                if order == Order::Bare
+                if order == Order::Legacy
                     || planned
                         .as_ref()
                         .is_ok_and(|(operations, _)| !transfers(operations, current))
@@ -2114,22 +2114,10 @@ fn plan_one_service<'snapshot>(
                     planned?
                 } else {
                     let (legacy_machines, _) =
-                        spread_machines(&spread, namespace, snapshot, options, Order::Bare)?;
+                        spread_machines(&spread, namespace, snapshot, options, Order::Legacy)?;
                     let mut legacy = budget.clone();
                     let kept = place(&mut legacy, legacy_machines);
-                    let keeps = match (&planned, &kept) {
-                        (Ok(planned), Ok(kept)) => {
-                            !transfers(&kept.0, current)
-                                && kept.1.iter().all(|(key, wait)| {
-                                    planned.1.get(key).map_or(wait.waiting == 0, |planned| {
-                                        wait.waiting <= planned.waiting
-                                    })
-                                })
-                        }
-                        (Ok(_), Err(_)) => false,
-                        (Err(_), _) => true,
-                    };
-                    if keeps {
+                    if legacy_keeps(&planned, &kept, current) {
                         *budget = legacy;
                         kept?
                     } else {
@@ -2349,14 +2337,16 @@ fn spread_machines<'snapshot>(
     order: Order,
 ) -> Result<(Vec<&'snapshot MachineObservation>, Vec<RegionAway>), PlanError> {
     if spread.regions().is_empty() {
-        let machines = eligible_machines(spread.requested(), namespace, snapshot, options, order)?;
+        let mut machines = eligible_machines(spread.requested(), namespace, snapshot, options)?;
+        order.apply(&mut machines, namespace, spread.requested(), options);
         return Ok((machines, Vec::new()));
     }
     let mut machines = Vec::new();
     let mut unmatched = Vec::new();
     for share in spread.regions() {
-        match eligible_machines(&share.spec, namespace, snapshot, options, order) {
-            Ok(eligible) => {
+        match eligible_machines(&share.spec, namespace, snapshot, options) {
+            Ok(mut eligible) => {
+                order.apply(&mut eligible, namespace, &share.spec, options);
                 for machine in eligible {
                     if !machines
                         .iter()
@@ -2382,7 +2372,6 @@ fn eligible_machines<'snapshot>(
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
-    order: Order,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
     let candidates = placement_candidates(requested, namespace, snapshot, options)?;
     let mut unknown = Vec::new();
@@ -2413,37 +2402,61 @@ fn eligible_machines<'snapshot>(
         }
         return Err(PlanError::ProvisionedVolumeStorageUnavailable);
     }
-    let name = requested.name.as_str().bytes();
-    match order {
-        Order::Qualified => {
-            let state = placement_state(
-                options.placement_seed,
-                namespace.as_str().bytes().chain(*b"/").chain(name),
-            );
-            machines.sort_by_cached_key(|machine| {
-                (std::cmp::Reverse(draw(state, machine)), machine.machine.id)
-            });
-        }
-        Order::Bare => shuffle(&mut machines, placement_state(options.placement_seed, name)),
-    }
     Ok(machines)
 }
 
-/// A Server's draw for the Service `state` names: the highest of one hash per GiB of its
-/// memory, up to 16, so a Server with twice the memory heads twice as many Services'
-/// orders. One whose memory is unknown draws once. Each draw rests on the Server alone,
-/// so a Server joining or leaving reorders no other two.
-fn draw(state: u64, machine: &MachineObservation) -> u64 {
-    const GIB: u64 = 1 << 30;
-    let tickets = machine
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Order {
+    Weighted,
+    Legacy,
+}
+
+impl Order {
+    pub(super) fn apply(
+        self,
+        machines: &mut [&MachineObservation],
+        namespace: &Namespace,
+        requested: &RequestedServiceSpec,
+        options: &PlanOptions,
+    ) {
+        let name = requested.name.as_str().bytes();
+        match self {
+            Self::Weighted => {
+                let state = placement_state(
+                    options.placement_seed,
+                    namespace.as_str().bytes().chain(*b"/").chain(name),
+                );
+                machines.sort_by_cached_key(|machine| {
+                    (
+                        std::cmp::Reverse(memory_weighted_draw(state, machine)),
+                        machine.machine.id,
+                    )
+                });
+            }
+            Self::Legacy => shuffle(machines, placement_state(options.placement_seed, name)),
+        }
+    }
+}
+
+const MEMORY_TICKET_BYTES: u64 = 256 << 20;
+const MAX_MEMORY_TICKETS: u64 = 64;
+const PLOYZ_RESERVED_MEMORY_BYTES: u64 = 512 << 20;
+
+fn memory_tickets(machine: &MachineObservation) -> u64 {
+    (machine
         .machine
         .runtime
         .memory_total_bytes
         .unwrap_or(0)
-        .saturating_add(GIB / 2)
-        / GIB;
+        .saturating_sub(PLOYZ_RESERVED_MEMORY_BYTES)
+        .saturating_add(MEMORY_TICKET_BYTES / 2)
+        / MEMORY_TICKET_BYTES)
+        .clamp(1, MAX_MEMORY_TICKETS)
+}
+
+fn memory_weighted_draw(state: u64, machine: &MachineObservation) -> u64 {
     let mut state = placement_state(state, machine.machine.id.as_str().bytes());
-    (0..tickets.clamp(1, 16))
+    (0..memory_tickets(machine))
         .map(|_| {
             state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
             scramble(state)
@@ -2452,19 +2465,25 @@ fn draw(state: u64, machine: &MachineObservation) -> u64 {
         .unwrap_or(state)
 }
 
-/// How a Service's equally ranked Servers are ordered. Qualified ranks them by Namespace,
-/// name and memory, so same-named Services of different Namespaces spread over the
-/// Cluster and larger Servers take more of them. Bare shuffles by name alone, as every
-/// Service was placed before, so a replicated Service whose copies that order would leave
-/// where they run keeps them there.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Order {
-    Qualified,
-    Bare,
+fn legacy_keeps(
+    planned: &Result<(Vec<DeployOperation>, Shortfall), PlanError>,
+    kept: &Result<(Vec<DeployOperation>, Shortfall), PlanError>,
+    current: &[ServiceContainer],
+) -> bool {
+    match (planned, kept) {
+        (Ok((_, planned_short)), Ok((kept_operations, kept_short))) => {
+            !transfers(kept_operations, current)
+                && kept_short.iter().all(|(key, wait)| {
+                    planned_short
+                        .get(key)
+                        .map_or(wait.waiting == 0, |planned| wait.waiting <= planned.waiting)
+                })
+        }
+        (Ok(_), Err(_)) => false,
+        (Err(_), _) => true,
+    }
 }
 
-/// Whether `operations` start a copy of the Service on one Server while retiring a
-/// running one on another.
 fn transfers(operations: &[DeployOperation], current: &[ServiceContainer]) -> bool {
     let mut change = BTreeMap::<MachineId, isize>::new();
     for operation in operations {
@@ -2587,7 +2606,8 @@ pub(crate) fn destinations<'snapshot>(
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let machines = eligible_machines(requested, namespace, snapshot, options, Order::Qualified)?;
+    let mut machines = eligible_machines(requested, namespace, snapshot, options)?;
+    Order::Weighted.apply(&mut machines, namespace, requested, options);
     let free = |id: &MachineId| {
         snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
             capacity
@@ -2631,13 +2651,7 @@ pub(crate) fn share_waits(
     snapshot: &DeploySnapshot,
 ) -> bool {
     matches!(
-        eligible_machines(
-            held,
-            namespace,
-            snapshot,
-            &PlanOptions::default(),
-            Order::Bare
-        ),
+        eligible_machines(held, namespace, snapshot, &PlanOptions::default()),
         Err(PlanError::RegionUnmatched { .. })
     )
 }
