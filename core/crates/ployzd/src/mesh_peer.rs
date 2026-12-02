@@ -13,12 +13,10 @@ use std::{
 use ployz_core::{
     CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation,
     InspectContainerRequest, ListMachinesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
-    Machine, MachineId, MachineRpcClient, RequestedServiceSpec, ResolvedServiceSpec, SpecChange,
-    compare_specs, op,
+    MachineName, MachineRpcClient, ManagementAddress, RequestedServiceSpec, ResolvedServiceSpec,
+    SpecChange, compare_specs, op,
 };
 use tonic::transport::Endpoint;
-
-use crate::corrosion::ReplicatedObservations;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PeerError {
@@ -54,30 +52,25 @@ async fn versions_on(address: SocketAddr) -> Result<BTreeMap<String, i64>, PeerE
         .ok_or(PeerError::NoEnrollment)
 }
 
-/// `container` as `machine` observes it, found in `machines` and asked over the
-/// mesh within `bound`. The answer keeps the environment and Config content a
-/// store row drops. `None` when `machines` does not hold the Machine or it
-/// didn't answer.
+/// `container` as the Machine `peer` at `address` observes it, asked over the mesh
+/// within `bound`. The answer keeps the environment and Config content a store row
+/// drops. `None` when it didn't answer.
 pub(crate) async fn inspect_peer(
-    machines: &ReplicatedObservations<Machine, MachineId>,
-    machine: MachineId,
+    peer: &MachineName,
+    address: ManagementAddress,
     container: ContainerId,
     bound: Duration,
 ) -> Option<ContainerDetails> {
-    let peer = machines
-        .observations
-        .iter()
-        .find(|peer| peer.id == machine)?;
-    let address = SocketAddr::new(IpAddr::V6(peer.management_address().0), MACHINE_API_PORT);
+    let address = SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT);
     match crate::progress::remote(tokio::time::timeout(bound, inspect_on(address, container))).await
     {
         Ok(Ok(copy)) => Some(copy),
         Ok(Err(error)) => {
-            tracing::debug!(error = %ployz_core::error_chain::inline(&error), "could not inspect {container} on {}", peer.name);
+            tracing::debug!(error = %ployz_core::error_chain::inline(&error), "could not inspect {container} on {peer}");
             None
         }
         Err(_) => {
-            tracing::debug!("timed out inspecting {container} on {}", peer.name);
+            tracing::debug!("timed out inspecting {container} on {peer}");
             None
         }
     }

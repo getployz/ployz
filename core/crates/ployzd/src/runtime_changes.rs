@@ -656,10 +656,12 @@ pub(crate) async fn open_fixed(
     entry: MachineId,
     machines: Vec<Machine>,
 ) -> Result<(RuntimeChangesStream, watch::Sender<MachinesSnapshot>), Error> {
-    let (view, machines) = watch::channel(Some(Arc::new(ReplicatedObservations {
-        observations: machines,
-        incomplete_ids: Vec::new(),
-    })));
+    let (view, machines) = watch::channel(Some(Arc::new(crate::corrosion::ViewedMachines::new(
+        ReplicatedObservations {
+            observations: machines,
+            incomplete_ids: Vec::new(),
+        },
+    ))));
     let producer = Producer::start(
         Sources {
             entry,

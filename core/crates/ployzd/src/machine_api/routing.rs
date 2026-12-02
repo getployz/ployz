@@ -161,10 +161,16 @@ impl MachineProxy {
         let visible = match &self.replicated {
             None => Vec::new(),
             Some(store) => {
-                if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current)
-                    && let Ok(route) = resolve_route(routing, &viewed.observations)
-                {
-                    return Ok(route);
+                if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current) {
+                    if let RoutingRequest::One(target) = routing
+                        && let Ok(id) = MachineId::parse(target.as_str())
+                        && let Some(machine) = viewed.get(&id)
+                    {
+                        return Ok(ProxyRoute::One(machine.into()));
+                    }
+                    if let Ok(route) = resolve_route(routing, &viewed.observations) {
+                        return Ok(route);
+                    }
                 }
                 store
                     .machines()

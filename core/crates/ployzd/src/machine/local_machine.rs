@@ -580,9 +580,14 @@ impl LocalMachine {
             return peers(machine, container).await;
         }
         let inspected = async {
-            let machines = self.replicated().ok()?.machines().await.ok()?;
-            crate::mesh_peer::inspect_peer(&machines, machine, container, PEER_INSPECT_TIMEOUT)
-                .await
+            let peer = self.replicated().ok()?.peer(&machine).await.ok()??;
+            crate::mesh_peer::inspect_peer(
+                &peer.name,
+                peer.management_address(),
+                container,
+                PEER_INSPECT_TIMEOUT,
+            )
+            .await
         };
         tokio::time::timeout(PEER_INSPECT_TIMEOUT, inspected)
             .await

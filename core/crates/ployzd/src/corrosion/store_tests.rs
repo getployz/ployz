@@ -1813,6 +1813,112 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
 
 /// A newer Machine may add optional fields to any replicated body; this reader
 /// must still recover every value it knows.
+/// A Qualified Service's read lists each of its rows whatever the Service ID, and no row
+/// of the same name in another Namespace, of no Service or that won't decode elsewhere.
+#[tokio::test]
+async fn a_service_read_lists_only_the_rows_of_that_qualified_service() {
+    let machine = MachineId::parse("a".repeat(32)).unwrap();
+    let row = |id: char, namespace: &str, service_id: char| {
+        let mut row = identity_container(machine).into_parts();
+        row.container_id = ContainerId::parse(id.to_string().repeat(64)).unwrap();
+        row.namespace = ployz_core::Namespace::parse(namespace).unwrap();
+        row.resolved_spec.service_id =
+            ployz_core::ServiceId::parse(service_id.to_string().repeat(32)).unwrap();
+        serde_json::to_value(row).unwrap()
+    };
+    let insert = |db: &rusqlite::Connection, id: char, owner: &str, document: String| {
+        db.execute(
+            "INSERT INTO containers (id, machine_id, container) VALUES (?, ?, ?)",
+            rusqlite::params![id.to_string().repeat(64), owner, document],
+        )
+        .unwrap();
+    };
+    let service = QualifiedService::parse("app/service").unwrap();
+    let db = corrosion_db();
+    insert(&db, '1', machine.as_str(), row('1', "app", 'd').to_string());
+    insert(&db, '2', machine.as_str(), row('2', "app", 'e').to_string());
+    insert(
+        &db,
+        '3',
+        machine.as_str(),
+        row('3', "other", 'd').to_string(),
+    );
+    insert(&db, '4', "", row('4', "app", 'd').to_string());
+    insert(&db, '5', machine.as_str(), "{}".to_owned());
+    insert(
+        &db,
+        '6',
+        machine.as_str(),
+        row('7', "other", 'd').to_string(),
+    );
+    let (store, task) = identity_store(db).await;
+    let read = store.service_containers(&service).await.unwrap();
+    let id = |id: char| ContainerId::parse(id.to_string().repeat(64)).unwrap();
+    assert_eq!(
+        read.observations
+            .iter()
+            .map(|observed| observed.container_id)
+            .collect::<Vec<_>>(),
+        vec![id('1'), id('2')]
+    );
+    assert_eq!(read.incomplete_ids, vec![id('4')]);
+    assert!(store.containers().await.is_err());
+    task.abort();
+
+    let db = corrosion_db();
+    insert(&db, '1', &"b".repeat(32), row('1', "app", 'd').to_string());
+    let (store, task) = identity_store(db).await;
+    assert!(store.service_containers(&service).await.is_err());
+    task.abort();
+}
+
+/// A read of some Volume names lists their rows on every Machine and no other name.
+#[tokio::test]
+async fn a_named_volume_read_lists_only_those_names() {
+    let volume = |machine: char, name: &str| DockerVolume {
+        id: DockerVolumeId {
+            machine_id: MachineId::parse(machine.to_string().repeat(32)).unwrap(),
+            name: DockerVolumeName::parse(name).unwrap(),
+        },
+        options: BTreeMap::new(),
+        labels: BTreeMap::new(),
+        storage: ployz_core::DockerVolumeStorageObservation::Plain {
+            driver: "local".into(),
+        },
+    };
+    let (store, task) = identity_store(corrosion_db()).await;
+    for published in [
+        volume('a', "data"),
+        volume('b', "data"),
+        volume('a', "logs"),
+        volume('b', "cache"),
+    ] {
+        store.publish_volume(&published).await.unwrap();
+    }
+    let names = ["data", "cache", "absent"].map(|name| DockerVolumeName::parse(name).unwrap());
+    let read = store
+        .named_volumes(&names.iter().collect::<Vec<_>>())
+        .await
+        .unwrap();
+    assert_eq!(
+        read.observations,
+        vec![
+            volume('a', "data"),
+            volume('b', "cache"),
+            volume('b', "data")
+        ]
+    );
+    assert!(
+        store
+            .named_volumes(&[])
+            .await
+            .unwrap()
+            .observations
+            .is_empty()
+    );
+    task.abort();
+}
+
 #[tokio::test]
 async fn replicated_bodies_ignore_fields_from_newer_machines() {
     fn with_future_field(mut body: serde_json::Value) -> String {

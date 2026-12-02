@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{Error, LocalMachine};
 use crate::{
-    corrosion::{AdminClient, fake_cluster},
+    corrosion::{AdminClient, MachineView, MachinesSnapshot, ViewedMachines, fake_cluster},
     docker::test_support::{FakeDocker, fake_runtime_with, provisioned_source, spec_with_sources},
     machine::{LocalMachineStore, RecordOwner},
     storage::test_support::FakePlugin,
@@ -17,6 +17,7 @@ use crate::{
 
 struct Harness {
     local: LocalMachine,
+    machines: tokio::sync::watch::Sender<MachinesSnapshot>,
     plugin: FakePlugin,
     docker: FakeDocker,
     data_dir: std::path::PathBuf,
@@ -67,14 +68,17 @@ async fn harness_over(initialized: bool, replicated: crate::corrosion::Replicate
     let (client, _server) = plugin.serve(&data_dir);
     let (runtime, docker) = fake_runtime_with(FakeDocker::default()).await;
     let owner = RecordOwner::spawn(store).unwrap();
+    let (machines, view) = MachineView::fed();
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
         .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
+        .with_machine_view(Some(view))
         .with_plugin(client)
         // `true` lists no pools, which reads as ZFS ready whatever the host has.
         .with_zpool("true");
     Harness {
         local,
+        machines,
         plugin,
         docker,
         data_dir,
@@ -252,7 +256,8 @@ fn held(machine_id: MachineId, role: &str) -> DockerVolume {
     .unwrap()
 }
 
-/// A participating Machine whose Cluster knows `other` as a peer named `fsn-2`.
+/// A participating Machine whose Cluster, and its Machines view, knows `other` as a peer
+/// named `fsn-2`.
 async fn participating() -> (Harness, MachineId) {
     let test = harness(true).await;
     let replicated = test.local.replicated().unwrap().clone();
@@ -271,6 +276,10 @@ async fn participating() -> (Harness, MachineId) {
         .mutate(move |store| store.trust_members(vec![member]).unwrap())
         .await
         .unwrap();
+    test.machines
+        .send_replace(Some(std::sync::Arc::new(ViewedMachines::new(
+            replicated.machines().await.unwrap(),
+        ))));
     test.plugin
         .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
     (test, other)
@@ -365,6 +374,93 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
                 assert!(!prepared, "{case}: a refused mount is never prepared");
             }
         }
+    }
+}
+
+/// `role`'s copy of Volume `app_logs` on `machine`.
+fn held_logs(machine_id: MachineId, role: &str) -> DockerVolume {
+    let mut volume = held(machine_id, role);
+    volume.id.name = ployz_core::DockerVolumeName::parse("app_logs").unwrap();
+    volume
+}
+
+/// The copies elsewhere are read once, after every mount here is inspected: a copy of the
+/// last mount published while it is inspected refuses it, and no mount is prepared. An
+/// earlier mount's refusal answers before a later mount that couldn't be inspected.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_mount_is_inspected_before_the_copies_elsewhere_are_read() {
+    let spec = spec_with_sources(vec![
+        provisioned_source("data", 1_073_741_824),
+        provisioned_source("logs", 1_073_741_824),
+    ]);
+    let nothing = json!({"Ok": {"copy": null}});
+    let inspect_failed =
+        json!({"Err": {"code": "internal", "message": "zpool unreadable", "details": null}});
+    for (case, data_elsewhere, second_inspect, refusal) in [
+        (
+            "late copy of the last mount",
+            None,
+            None,
+            "Volume logs has no writer; fsn-2 holds its only copy",
+        ),
+        (
+            "earlier refusal before a later inspect error",
+            Some("writer"),
+            Some(inspect_failed.clone()),
+            "Volume data's writer is on fsn-2, so this Server cannot mount it",
+        ),
+        (
+            "later inspect error",
+            None,
+            Some(inspect_failed.clone()),
+            "zpool unreadable",
+        ),
+    ] {
+        let (test, other) = participating().await;
+        test.plugin.reply("Volume.Inspect", nothing.clone());
+        let replicated = test.local.replicated().unwrap().clone();
+        if let Some(role) = data_elsewhere {
+            replicated.publish_volume(&held(other, role)).await.unwrap();
+        }
+        let inspected = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        test.plugin.on("Volume.Inspect", {
+            let (inspected, plugin) = (std::sync::Arc::clone(&inspected), test.plugin.clone());
+            move || {
+                if inspected.fetch_add(1, std::sync::atomic::Ordering::SeqCst) != 1 {
+                    return;
+                }
+                match &second_inspect {
+                    Some(reply) => plugin.reply("Volume.Inspect", reply.clone()),
+                    None => tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current()
+                            .block_on(replicated.publish_volume(&held_logs(other, "slot")))
+                    })
+                    .unwrap(),
+                }
+            }
+        });
+        let result = test
+            .local
+            .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
+            .await;
+        let message = match result {
+            Err(Error::StoragePreparation(error)) => error.message,
+            Err(error) => ployz_core::error_chain::inline(&error).to_string(),
+            Ok(prepared) => panic!("{case}: {prepared:?}"),
+        };
+        assert!(message.contains(refusal), "{case}: {message}");
+        assert_eq!(
+            inspected.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "{case}"
+        );
+        assert!(
+            !test
+                .plugin
+                .routes_called()
+                .contains(&"Storage.Prepare".to_owned()),
+            "{case}: a refused preparation prepares nothing"
+        );
     }
 }
 

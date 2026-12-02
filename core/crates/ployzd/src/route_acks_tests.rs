@@ -4,7 +4,9 @@ use ployz_core::MachineId;
 use tokio::net::UnixListener;
 
 use super::load_down;
-use crate::corrosion::{AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations};
+use crate::corrosion::{
+    AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations, ViewedMachines,
+};
 
 #[tokio::test(start_paused = true)]
 async fn membership_sample_times_out() {
@@ -16,10 +18,12 @@ async fn membership_sample_times_out() {
         let (_stream, _) = listener.accept().await.unwrap();
         std::future::pending::<()>().await;
     });
-    let machines = MachineView::fixed(Some(Arc::new(ReplicatedObservations {
-        observations: Vec::new(),
-        incomplete_ids: Vec::new(),
-    })));
+    let machines = MachineView::fixed(Some(Arc::new(ViewedMachines::new(
+        ReplicatedObservations {
+            observations: Vec::new(),
+            incomplete_ids: Vec::new(),
+        },
+    ))));
 
     let started = tokio::time::Instant::now();
     let error = load_down(&machines, &AdminClient::new(path), &MachineId::random())

@@ -22,7 +22,9 @@ use tonic::Status;
 
 use super::{Producer, RuntimeChangesStream, Sources, serve};
 use crate::{
-    corrosion::{MachinesSnapshot, ReplicatedObservations, fake_cluster::FakeCluster},
+    corrosion::{
+        MachinesSnapshot, ReplicatedObservations, ViewedMachines, fake_cluster::FakeCluster,
+    },
     machine::RuntimeTelemetry,
 };
 
@@ -140,10 +142,12 @@ impl Lab {
         probe_interval: Duration,
         reopen_patience: Duration,
     ) -> Self {
-        let (machines_tx, machines_rx) = watch::channel(Some(Arc::new(ReplicatedObservations {
-            observations: machines,
-            incomplete_ids: Vec::new(),
-        })));
+        let (machines_tx, machines_rx) = watch::channel(Some(Arc::new(ViewedMachines::new(
+            ReplicatedObservations {
+                observations: machines,
+                incomplete_ids: Vec::new(),
+            },
+        ))));
         let sample = Arc::new(Mutex::new(None));
         let (ticks, ticks_rx) = mpsc::unbounded_channel();
         let sampled = sample.clone();
@@ -414,11 +418,12 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
         "an unchanged sample sends nothing and a changed one sends only its Machine"
     );
 
-    lab.machines
-        .send_replace(Some(Arc::new(ReplicatedObservations {
+    lab.machines.send_replace(Some(Arc::new(ViewedMachines::new(
+        ReplicatedObservations {
             observations: vec![machine("edge", ENTRY_ID, 1), peer.clone()],
             incomplete_ids: vec![other.id],
-        })));
+        },
+    ))));
     reader
         .until(|rows| rows.view().incomplete(RowKind::Machine).count() == 1)
         .await;

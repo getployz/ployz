@@ -828,6 +828,41 @@ impl ReplicatedStore {
         Ok(snapshot)
     }
 
+    /// The Machine `id` as [`Self::machines`] accepts it, reading every row only when this
+    /// Machine's record doesn't already trust it as a Member.
+    pub(crate) async fn peer(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
+        if let Some(member) = self.trusted_member(id).await? {
+            return Ok(Some(member));
+        }
+        Ok(self
+            .machines()
+            .await?
+            .observations
+            .into_iter()
+            .find(|machine| machine.id == *id))
+    }
+
+    /// `id`'s row when this Machine's record trusts it as a Member, after recording every
+    /// removal this store shows: a deleted Member's WireGuard key refuses a row that reuses
+    /// it under another ID. `None` when the record doesn't trust the row, so the caller
+    /// reads [`Self::machines`], which also accepts and pins approved rows.
+    pub(crate) async fn trusted_member(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
+        let Some(owner) = &self.authority else {
+            return Ok(None);
+        };
+        let Some(candidate) = self.machine(id.as_str()).await? else {
+            return Ok(None);
+        };
+        if !owner.record().trusts_member(&candidate) {
+            return Ok(None);
+        }
+        self.record_removed(owner, &[]).await?;
+        Ok(owner
+            .record()
+            .trusts_member(&candidate)
+            .then_some(candidate))
+    }
+
     pub async fn refresh_removed_members(&self) -> Result<(), Error> {
         if let Some(owner) = &self.authority {
             self.record_removed(owner, &[]).await?;
@@ -934,13 +969,31 @@ impl ReplicatedStore {
     pub async fn containers(
         &self,
     ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                format!("{CONTAINERS_QUERY} ORDER BY id"),
-                [],
-            ))
-            .await?;
+        self.container_rows(Statement::new(
+            format!("{CONTAINERS_QUERY} ORDER BY id"),
+            [],
+        ))
+        .await
+    }
+
+    /// The Container rows whose document names `service`. A row without one, such as an
+    /// incomplete row, isn't listed at all.
+    pub(crate) async fn service_containers(
+        &self,
+        service: &QualifiedService,
+    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
+        self.container_rows(Statement::new(
+            format!("{CONTAINERS_QUERY} WHERE namespace = ? AND service_name = ? ORDER BY id"),
+            [json!(service.namespace), json!(service.name)],
+        ))
+        .await
+    }
+
+    async fn container_rows(
+        &self,
+        statement: Statement,
+    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
+        let query = self.api.query(statement).await?;
         let mut observations = Vec::new();
         let mut incomplete_ids = Vec::new();
         for [id, machine_id, encoded] in query.rows(["id", "machine_id", "container"])? {
@@ -1038,13 +1091,37 @@ impl ReplicatedStore {
     pub async fn volumes(
         &self,
     ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
-                [],
-            ))
-            .await?;
+        self.volume_rows(Statement::new(
+            format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
+            [],
+        ))
+        .await
+    }
+
+    /// [`Self::volumes`] of only the rows named in `names`, on any Machine.
+    ///
+    /// # Errors
+    ///
+    /// Returns if rows cannot be read or decoded.
+    pub(crate) async fn named_volumes(
+        &self,
+        names: &[&DockerVolumeName],
+    ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
+        self.volume_rows(Statement::new(
+            format!(
+                "{VOLUMES_QUERY} WHERE name IN (SELECT value FROM json_each(?)) \
+                 ORDER BY machine_id, name"
+            ),
+            [json!(serde_json::to_string(names)?)],
+        ))
+        .await
+    }
+
+    async fn volume_rows(
+        &self,
+        statement: Statement,
+    ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
+        let query = self.api.query(statement).await?;
         let mut rows = Vec::new();
         for [machine_id, name, encoded] in query.rows(["machine_id", "name", "volume"])? {
             rows.push((
