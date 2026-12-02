@@ -53,7 +53,8 @@ fn kind() -> super::Output {
 enum Aside {
     Stderr,
     Kept,
-    Event,
+    Events,
+    Lines,
 }
 
 fn aside() -> Aside {
@@ -61,7 +62,8 @@ fn aside() -> Aside {
         return Aside::Stderr;
     }
     match kind() {
-        super::Output::Events | super::Output::Lines => Aside::Event,
+        super::Output::Events => Aside::Events,
+        super::Output::Lines => Aside::Lines,
         super::Output::Result | super::Output::Raw => Aside::Kept,
     }
 }
@@ -101,7 +103,6 @@ fn aligned() -> bool {
     super::stdout_is_terminal()
 }
 
-/// One line of the result on stdout; under `--json`, a note.
 pub(crate) fn stream(line: impl Display) {
     if json() {
         note(line);
@@ -110,25 +111,23 @@ pub(crate) fn stream(line: impl Display) {
     }
 }
 
-/// One line beside the result: progress, a heads-up, a prompt's context. On stderr for a
-/// person; under `--json`, in the JSON.
 pub(crate) fn note(line: impl Display) {
     match aside() {
         Aside::Stderr => {
             let _ = writeln!(super::stderr(), "{line}");
         }
         Aside::Kept => NOTES.with_borrow_mut(|notes| notes.push(unstyled(line))),
-        Aside::Event => event("note", serde_json::json!({ "message": unstyled(line) })),
+        Aside::Events | Aside::Lines => {
+            event("note", serde_json::json!({ "message": unstyled(line) }))
+        }
     }
 }
 
-// The stderr writer drops color where the terminal takes none; JSON never takes any.
 fn unstyled(line: impl Display) -> String {
     console::strip_ansi_codes(&line.to_string()).into_owned()
 }
 
 /// Text on stderr with no newline, flushed: a prompt, or a line that finishes later.
-/// Under `--json`, a note.
 pub(crate) fn note_inline(text: impl Display) {
     if json() {
         return note(text.to_string().trim_end());
@@ -168,42 +167,29 @@ impl<'a, T> Next<'a, T> {
     }
 }
 
-/// Warn: one stderr line for a person, and the command's JSON result lists it under
-/// `warnings`. A command that prints lines has no result, so under `--json` it is a
-/// `warning` event.
 pub(crate) fn warn(warning: impl Into<String>) {
     let warning = warning.into();
-    let streamed = matches!(aside(), Aside::Event) && kind() == super::Output::Lines;
-    flag(&warning);
-    if !streamed {
-        record_warning(warning);
+    match aside() {
+        Aside::Stderr => {
+            let _ = writeln!(
+                super::stderr(),
+                "{} {}",
+                Tone::Change.paint("!"),
+                escaped_lines(&warning)
+            );
+            record_warning(warning);
+        }
+        Aside::Kept | Aside::Events => record_warning(unstyled(warning)),
+        Aside::Lines => event(
+            "warning",
+            serde_json::json!({ "message": unstyled(warning) }),
+        ),
     }
 }
 
 /// Retain a warning in the next JSON result when a progress worker owns its display.
 pub(crate) fn record_warning(warning: String) {
     WARNINGS.with_borrow_mut(|warnings| warnings.push(warning));
-}
-
-/// A warning the JSON result carries elsewhere: on stderr for a person, and a `warning`
-/// event in a `--json` command that prints lines.
-fn flag(warning: &str) {
-    match aside() {
-        Aside::Stderr => {}
-        Aside::Event if kind() == super::Output::Lines => {
-            return event(
-                "warning",
-                serde_json::json!({ "message": unstyled(warning) }),
-            );
-        }
-        Aside::Event | Aside::Kept => return,
-    }
-    let _ = writeln!(
-        super::stderr(),
-        "{} {}",
-        Tone::Change.paint("!"),
-        escaped_lines(warning)
-    );
 }
 
 /// Run a command as one step of another: the JSON result it would print is
@@ -486,7 +472,7 @@ impl Gaps {
             return;
         }
         self.omitted.push(machine_id);
-        flag(&self.stopped_answering(&machine_id));
+        warn(self.stopped_answering(&machine_id));
     }
 
     pub(crate) fn stopped_answering(&self, machine_id: &MachineId) -> String {
@@ -518,13 +504,13 @@ impl Gaps {
     pub(crate) fn warn_that(&self, missing: &str) {
         for failure in &self.failures {
             let (warning, under) = self.warning(failure, missing);
-            flag(&warning);
+            warn(warning);
             if let Some(under) = under {
                 under.print();
             }
         }
         for machine_id in &self.omitted {
-            flag(&self.silence(machine_id, missing));
+            warn(self.silence(machine_id, missing));
             if let Some(under) = self.dead_link(machine_id) {
                 under.print();
             }
@@ -667,7 +653,7 @@ fn unanswered_that(server: &str, missing: &str) -> String {
 }
 
 fn did_not_answer(server: &str) {
-    flag(&unanswered_that(server, ROWS_MISSING));
+    warn(unanswered_that(server, ROWS_MISSING));
 }
 
 /// The end of a read Cloud fanned out for us: one warning per Server it names
