@@ -390,8 +390,8 @@ impl MachineRpc for MachineService {
 
     async fn pending_joins(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
-        expect::<op::PendingJoins>(request)?;
-        finish(local.pending_joins().await)
+        let request = expect::<op::PendingJoins>(request)?;
+        finish(local.pending_joins(request.machine).await)
     }
 
     async fn confirm_join(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1269,25 +1269,6 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &error,
             &Gate::new(ployz_core::JOIN_TRUST_CAPABILITY),
         )),
-        LocalMachineError::JoinAwaitsCli(ref draft) => {
-            let mut details = Gate::new(ployz_core::JOIN_APPROVAL_CAPABILITY)
-                .next("ployz device approve --join CODE from an approved device")
-                .to_details();
-            if let serde_json::Value::Object(fields) = &mut details {
-                fields.extend(
-                    ployz_core::JoinDraft(draft.as_ref().clone())
-                        .to_details()
-                        .as_object()
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-            }
-            Err(ployz_core::rpc::hinted_status(
-                tonic::Code::PermissionDenied,
-                &error,
-                details,
-            ))
-        }
         LocalMachineError::JoinRefused(_)
         | LocalMachineError::Store(StoreError::JoinRefused(_) | StoreError::NotFirstKey { .. }) => Err(gated(
             tonic::Code::PermissionDenied,

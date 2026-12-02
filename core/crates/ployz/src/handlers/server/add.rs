@@ -163,45 +163,27 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                     } else {
                         crate::device::JoinEntry::relayed(config.path()).await?
                     };
-                    let signing = crate::device::DeviceSigning::load(&crate::device::key::path(
-                        config.path(),
-                    ))?;
-                    if let (Some(ployz_core::JoinDraft(body)), Some(signing)) =
-                        (error.evidence::<ployz_core::JoinDraft>(), &signing)
-                    {
-                        let mut approved = assignment.clone();
-                        approved.request.join_approval = Some(crate::device::sign_offered_join(
-                            signing,
+                    let approval = crate::device::within_approval_window(
+                        refused_after_draft,
+                        &assigned.name,
+                        &code,
+                        crate::device::signed_waiting_join(
+                            &mut entry,
+                            config.path(),
                             &expected,
-                            body,
                             &join_entry,
                             admitter,
-                        )?);
-                        approved.request.adding_cli_approves = false;
-                        crate::enrollment::publish_enrollment(&mut entry, &approved, admitter)
-                            .await?
-                    } else {
-                        let signed = crate::device::within_approval_window(
-                            refused_after_draft,
-                            &assigned.name,
-                            &code,
-                            crate::device::sign_waiting_join(
-                                &mut entry,
-                                config.path(),
-                                &expected,
-                                join_entry,
-                                admitter,
-                            ),
-                        )
-                        .await?;
-                        if !signed {
-                            return Err(Error::from(error)
-                                .hint(Hint::Next(format!("ployz device approve --join {code}"))));
-                        }
-                        assignment.request.adding_cli_approves = false;
-                        crate::enrollment::publish_enrollment(&mut entry, &assignment, admitter)
-                            .await?
-                    }
+                        ),
+                    )
+                    .await?;
+                    let Some(approval) = approval else {
+                        return Err(Error::from(error)
+                            .hint(Hint::Next(format!("ployz device approve --join {code}"))));
+                    };
+                    let mut approved = assignment.clone();
+                    approved.request.join_approval = Some(approval);
+                    approved.request.adding_cli_approves = false;
+                    crate::enrollment::publish_enrollment(&mut entry, &approved, admitter).await?
                 }
                 result => result?,
             };

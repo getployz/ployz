@@ -649,7 +649,7 @@ impl Session {
     /// # Errors
     /// Returns cancellation or transport errors.
     pub async fn pending_joins(&self) -> Result<ployz_core::PendingJoins, RpcError> {
-        self.unary::<op::PendingJoins>(ployz_core::PendingJoinsRequest {}, Call::read())
+        self.unary::<op::PendingJoins>(ployz_core::PendingJoinsRequest::default(), Call::read())
             .await
     }
 

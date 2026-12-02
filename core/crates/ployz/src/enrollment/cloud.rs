@@ -249,11 +249,9 @@ where
                                 } else {
                                     JoinEntry::relayed(&config).await?
                                 };
-                                if device::sign_waiting_join(
-                                    &mut entry, &config, &expected, from, None,
-                                )
-                                .instrument(crate::trace::phase("approve"))
-                                .await?
+                                if device::sign_waiting_join(&mut entry, &config, &expected, from)
+                                    .instrument(crate::trace::phase("approve"))
+                                    .await?
                                 {
                                     return Ok(true);
                                 }

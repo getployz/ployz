@@ -81,15 +81,34 @@ pub(crate) async fn sign_waiting_join(
     config: &Path,
     expected: &ployz_core::RegisterRequest,
     entry: JoinEntry,
-    admitter: Option<ployz_core::MachineId>,
 ) -> Result<bool, Error> {
-    let Some(signing) = DeviceSigning::load(&key::path(config))? else {
+    let Some(approval) = signed_waiting_join(client, config, expected, &entry, None).await? else {
         return Ok(false);
+    };
+    client
+        .call::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
+        .await?;
+    Ok(true)
+}
+
+/// The join waiting at `admitter`, or the entry, for `expected`, signed with this computer's
+/// Device. None when this computer holds no Device key or no such join waits.
+pub(crate) async fn signed_waiting_join(
+    client: &mut Client,
+    config: &Path,
+    expected: &ployz_core::RegisterRequest,
+    entry: &JoinEntry,
+    admitter: Option<ployz_core::MachineId>,
+) -> Result<Option<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>>, Error> {
+    let Some(signing) = DeviceSigning::load(&key::path(config))? else {
+        return Ok(None);
     };
     let target = admitter.as_ref().map(ployz_core::MachineTarget::from);
     let pending = client
         .call::<op::PendingJoins>(
-            ployz_core::PendingJoinsRequest {},
+            ployz_core::PendingJoinsRequest {
+                machine: Some(expected.machine_id),
+            },
             Call::read().toward(target.as_ref()),
         )
         .await?;
@@ -98,19 +117,12 @@ pub(crate) async fn sign_waiting_join(
         .into_iter()
         .find(|body| body.machine.id == expected.machine_id)
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let approval = sign_offered_join(&signing, expected, body, &entry, admitter)?;
-    client
-        .call::<op::ApproveJoin>(
-            ployz_core::ApproveJoinRequest { approval },
-            Call::keyed().toward(target.as_ref()),
-        )
-        .await?;
-    Ok(true)
+    sign_offered_join(&signing, expected, body, entry, admitter).map(Some)
 }
 
-pub(crate) fn sign_offered_join(
+fn sign_offered_join(
     signing: &DeviceSigning,
     expected: &ployz_core::RegisterRequest,
     mut body: ployz_core::authority::JoinApproval,
@@ -199,12 +211,12 @@ pub(crate) fn refuse_unpinned(
     .hint(Hint::Next(crate::sealing_pin::PIN_COMMAND.to_owned())))
 }
 
-pub(crate) async fn within_approval_window(
+pub(crate) async fn within_approval_window<T>(
     started: tokio::time::Instant,
     name: &ployz_core::MachineName,
     code: &str,
-    approve: impl std::future::Future<Output = Result<bool, Error>>,
-) -> Result<bool, Error> {
+    approve: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
     let window = std::time::Duration::from_millis(ployz_core::ADDING_CLI_APPROVAL_MILLIS);
     tokio::time::timeout_at(started + window, approve)
         .await

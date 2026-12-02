@@ -233,16 +233,6 @@ pub enum GateReason {
     NoFirstKey,
 }
 
-/// The join a Machine drafted for the CLI that said it approves, beside the refusal's
-/// [`Gate`], so that CLI signs it without asking for the pending joins.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct JoinDraft(pub crate::authority::JoinApproval);
-
-impl Evidence for JoinDraft {
-    const KEY: Option<&'static str> = Some("join_draft");
-}
-
 /// What a Machine's refusal of a gated call names: the capability that gates it and the
 /// hints a person can act on. Every field but `capability` reads as absent when it has a
 /// shape this reader does not know. Written as the whole of the refusal's `details`.
