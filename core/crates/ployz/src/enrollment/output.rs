@@ -25,9 +25,7 @@ pub(crate) fn whole_machine_json(machine: &Machine) -> Value {
     value
 }
 
-/// A Machine as every other `server` command prints it: [`whole_machine_json`] without
-/// the capabilities its daemon lists, which run to dozens of lines per Server.
-pub(crate) fn machine_json(machine: &Machine) -> Value {
+pub(crate) fn machine_json_without_capabilities(machine: &Machine) -> Value {
     let mut value = whole_machine_json(machine);
     if let Some(Value::Object(runtime)) = value.get_mut("runtime") {
         runtime.remove("capabilities");
@@ -35,10 +33,10 @@ pub(crate) fn machine_json(machine: &Machine) -> Value {
     value
 }
 
-/// A Server as `server add`, `init`, `set` and `rm` print it: the `server ls` and
-/// `server show` shape, its Machine under `machine`.
+/// A Server as `server add`, `init`, `set` and `rm` print it: the `server ls` shape, its
+/// Machine under `machine`.
 pub(crate) fn server_json(machine: &Machine) -> Value {
-    json!({ "machine": machine_json(machine) })
+    json!({ "machine": machine_json_without_capabilities(machine) })
 }
 
 /// The headline for a committed step whose Ingress Proxy deploy failed. A failed deploy's

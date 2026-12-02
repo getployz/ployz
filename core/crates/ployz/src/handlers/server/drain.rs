@@ -127,7 +127,7 @@ fn render(report: &DrainReport, out: crate::ui::Answer) -> Result<crate::ui::Don
     if let Value::Object(fields) = &mut json {
         fields.insert(
             "server".into(),
-            crate::enrollment::output::machine_json(&report.server),
+            crate::enrollment::output::machine_json_without_capabilities(&report.server),
         );
         fields.insert("note".into(), NOTHING_MOVES_BACK.into());
     }

@@ -1412,7 +1412,10 @@ mod tests {
                 .is_some()
         );
         let server = server_json(&machine).get("machine").cloned().unwrap();
-        for json in [crate::enrollment::output::machine_json(&machine), server] {
+        for json in [
+            crate::enrollment::output::machine_json_without_capabilities(&machine),
+            server,
+        ] {
             let runtime = runtime(&json);
             assert!(runtime.get("sealing").is_none(), "{json}");
             assert_eq!(
