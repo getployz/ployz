@@ -401,7 +401,6 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
         management_identity: None,
         leaving: false,
         storage: None,
-        disk_sync: None,
         memory_available_bytes: None,
         docker_disk: None,
     })

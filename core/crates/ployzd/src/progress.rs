@@ -346,6 +346,14 @@ impl Liveness {
     }
 }
 
+const SLOW_WRITE_FLOOR_MICROS: u32 = 10_000;
+const SLOW_NEXT_TO_PING_FACTOR: u32 = 10;
+
+const fn slow_disk(write_micros: u32, ping_micros: u32) -> bool {
+    write_micros > SLOW_WRITE_FLOOR_MICROS
+        && write_micros > ping_micros.saturating_mul(SLOW_NEXT_TO_PING_FACTOR)
+}
+
 pub(crate) async fn answers(
     ping: impl Future<Output = bool>,
     sync: impl Future<Output = Option<Duration>>,
@@ -355,7 +363,7 @@ pub(crate) async fn answers(
     let pinged = async { ping.await.then(|| started.elapsed()) };
     match tokio::join!(pinged, sync) {
         (Some(ping), Some(write)) => Probed::Answered {
-            slow_disk: ployz_core::DiskSyncReading::slow(micros(write), micros(ping)),
+            slow_disk: slow_disk(micros(write), micros(ping)),
         },
         _ => Probed::Silent,
     }

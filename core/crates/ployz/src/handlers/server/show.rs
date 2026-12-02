@@ -52,22 +52,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
         }
-        let slow = ployz_core::slow_disks(&machines);
-        let listed = machines
-            .iter()
-            .map(|observed| {
-                let mut value = observation_json(observed);
-                if observed.machine.runtime.disk_sync.is_some()
-                    && let Value::Object(fields) = &mut value
-                {
-                    fields.insert(
-                        "slow_disk".into(),
-                        json!(slow.contains(&observed.machine.id)),
-                    );
-                }
-                value
-            })
-            .collect::<Vec<_>>();
+        let listed = machines.iter().map(observation_json).collect::<Vec<_>>();
         let gaps = Gaps::default()
             .observed(&machines)
             .explained(crate::deploy::dead_links(&machines, entry));
@@ -78,7 +63,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                 "POOL",
                 "MEMBERSHIP",
                 "STORAGE",
-                "DISK",
                 "PUBLIC IP",
                 "SUBNET",
                 "DAEMON",
@@ -107,7 +91,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                     membership_tone(&observed.membership),
                 ),
                 Cell::from(storage_as_of(observed, now)),
-                disk_sync_as_of(observed, &slow, now),
                 Cell::from(
                     machine
                         .public_ip
@@ -249,34 +232,6 @@ fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Ut
         return shown;
     };
     format!("{shown}, as of {}", ui::ago(at, now))
-}
-
-/// The disk column: how long the Server's synced write took, whether that is slow next to
-/// the rest, and how long ago the Server published it. A dash when it published none.
-fn disk_sync_as_of(
-    observed: &MachineObservation,
-    slow: &std::collections::BTreeSet<ployz_core::MachineId>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Cell {
-    let Some(reading) = observed.machine.runtime.disk_sync else {
-        return Cell::from("-");
-    };
-    let is_slow = slow.contains(&observed.machine.id);
-    let mut shown = ployz_core::sync_millis(reading.write_micros);
-    if is_slow {
-        shown.push_str(" slow");
-    }
-    if let Some(at) = i64::try_from(reading.observed_at_unix_seconds)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-    {
-        shown = format!("{shown}, as of {}", ui::ago(at, now));
-    }
-    if is_slow {
-        Cell::status(shown, Tone::Bad)
-    } else {
-        Cell::from(shown)
-    }
 }
 
 #[must_use]

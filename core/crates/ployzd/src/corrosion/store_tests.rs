@@ -206,7 +206,6 @@ fn a_machine_publishes_only_while_its_record_participates() {
                 running_builds: 2,
                 pool_committable_bytes: Some(7 << 30),
                 storage: None,
-                disk_sync: None,
                 memory_available_bytes: None,
                 docker_disk: None,
                 sealing: None,
@@ -311,7 +310,6 @@ async fn publisher_republishes_when_pool_committable_bytes_change() {
         crate::corrosion::LiveRuntime::new(
             tokio::sync::watch::channel(0).1,
             observed,
-            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,

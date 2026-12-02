@@ -65,10 +65,10 @@ $ ployz server ls
 
 stdout:
 ```
-SERVER	REGION	POOL	MEMBERSHIP	STORAGE	DISK	PUBLIC IP	SUBNET	DAEMON	OS
-alpha	default	-	up	Docker only, as of 6m ago	1.0 ms, as of 6m ago	203.0.113.10	10.210.0.0/24	0.4.0-beta.5	Ubuntu 24.04.5 LTS x86_64
-beta	default	-	up	Docker only, as of 5m ago	2.7 ms, as of 5m ago	203.0.113.10	10.210.1.0/24	0.4.0-beta.5	Ubuntu 24.04.5 LTS x86_64
-gamma	default	-	up	Docker only, as of 5m ago	0.8 ms, as of 5m ago	203.0.113.10	10.210.2.0/24	0.4.0-beta.5	Ubuntu 24.04.5 LTS x86_64
+SERVER	REGION	POOL	MEMBERSHIP	STORAGE	PUBLIC IP	SUBNET	DAEMON	OS
+alpha	default	-	up	Docker only, as of 6m ago	203.0.113.10	10.210.0.0/24	0.4.0-beta.5	Ubuntu 24.04.5 LTS x86_64
+beta	default	-	up	Docker only, as of 5m ago	203.0.113.10	10.210.1.0/24	0.4.0-beta.5	Ubuntu 24.04.5 LTS x86_64
+gamma	default	-	up	Docker only, as of 5m ago	203.0.113.10	10.210.2.0/24	0.4.0-beta.5	Ubuntu 24.04.5 LTS x86_64
 ```
 
 ### server ls --json (gamma stopped)
@@ -106,10 +106,6 @@ stdout:
           "architecture": "x86_64",
           "daemon_version": "0.4.0-beta.5",
           "device_enforcement": true,
-          "disk_sync": {
-            "observed_at_unix_seconds": 1796197125,
-            "write_micros": 1010
-          },
           "docker_version": "29.1.3",
           "hostname": "9d5927147c30",
           "kernel_version": "6.8.0-151-generic",
@@ -134,7 +130,6 @@ stdout:
       "membership": "up",
       "rtt": null,
       "selected_endpoint": null,
-      "slow_disk": false,
       "storage": {
         "state": "stateless"
       }
@@ -170,10 +165,6 @@ stdout:
           "architecture": "x86_64",
           "daemon_version": "0.4.0-beta.5",
           "device_enforcement": true,
-          "disk_sync": {
-            "observed_at_unix_seconds": 1796197526,
-            "write_micros": 833
-          },
           "docker_version": "29.1.3",
           "hostname": "07fa87c44dbf",
           "kernel_version": "6.8.0-151-generic",
@@ -208,7 +199,6 @@ stdout:
         "population_stddev_ns": 79327
       },
       "selected_endpoint": null,
-      "slow_disk": false,
       "storage": {
         "state": "stateless"
       },
@@ -247,10 +237,6 @@ stdout:
           "architecture": "x86_64",
           "daemon_version": "0.4.0-beta.5",
           "device_enforcement": true,
-          "disk_sync": {
-            "observed_at_unix_seconds": 1796197176,
-            "write_micros": 787
-          },
           "docker_version": "29.1.3",
           "hostname": "9dd9a3bbe264",
           "kernel_version": "6.8.0-151-generic",
@@ -285,7 +271,6 @@ stdout:
         "population_stddev_ns": 40478
       },
       "selected_endpoint": null,
-      "slow_disk": false,
       "storage": {
         "state": "stateless"
       },

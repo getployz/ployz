@@ -27,18 +27,6 @@ server for each service. A replica that crashes gets no traffic until it recover
 gets none until it passes its [healthcheck](settings.md#healthcheck); once it has, it keeps getting
 traffic if the check fails later, and the dashboard warns.
 
-### Servers with a slow disk
-
-Each server times one small synced write to its data directory every minute, and `ployz server ls`
-shows the median of its last five in the **DISK** column, such as `0.4 ms, as of 3m ago`. The
-reading is published again when it moves by at least half or double and at least 1 ms, or when it
-has moved at all and the published one is ten minutes old, so **as of** is when it last moved, not
-when it was last taken. A server shows `slow` there when its
-reading is above 10 ms and more than ten times the median of every server's reading.
-
-A deploy places replicas on a slow server like any other, so a deploy that starts replicas there
-takes longer.
-
 To run a set number of replicas in each of your [regions](regions.md#run-a-service-in-more-than-one-region),
 click **Add region** under **Replicas**, or use the CLI: `ployz set web.replicas='{"fsn":2,"syd":1}'`.
 
