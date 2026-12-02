@@ -22,8 +22,8 @@ fn new_replicated_service_runs_the_requested_count_across_available_machines() {
         [
             DeployOperation::RunContainer { machine_id: first, spec: first_spec, .. },
             DeployOperation::RunContainer { machine_id: second, spec: second_spec, .. },
-        ] if first == &machine_id('1')
-            && second == &machine_id('2')
+        ] if first == &machine_id('2')
+            && second == &machine_id('1')
             && first_spec.service_id == second_spec.service_id
     ));
 }
@@ -620,7 +620,7 @@ fn missing_mounted_volume_is_previewed_for_replicas_on_one_machine() {
         [
             DeployOperation::RunContainer { machine_id: first, .. },
             DeployOperation::RunContainer { machine_id: second, .. },
-        ] if first == &machine_id('1')
+        ] if first == &machine_id('2')
             && second == first
             && volume.name.as_str() == "app_data"
             && volume.maximum_bytes.is_none()
@@ -1704,7 +1704,7 @@ fn counts_by_region_keep_the_replicas_already_in_those_regions() {
 
     assert_eq!(
         placements_recorded(&plan, &api),
-        [container_id('b'), container_id('c')]
+        [container_id('c'), container_id('b')]
     );
 }
 
@@ -1730,7 +1730,7 @@ fn counts_set_back_to_a_plain_count_keep_every_replica() {
 
     assert_eq!(
         placements_recorded(&plan, &api),
-        [container_id('b'), container_id('c')]
+        [container_id('c'), container_id('b')]
     );
 }
 
@@ -3177,7 +3177,7 @@ fn replicated_socket_repair_preserves_each_desired_replica_claim() {
         DeployOperation::RemoveContainer { container_id: remove_first, .. },
         DeployOperation::RemoveContainer { container_id: remove_second, .. },
     ] if first != second && *first == replace_first.machine_id && *second == replace_second.machine_id
-        && stop_first == remove_first && stop_second == remove_second));
+        && stop_first == remove_second && stop_second == remove_first));
     snapshot.machines.truncate(1);
     assert!(plan_deploy([&service], &snapshot, PlanOptions::default()).is_err());
 }
@@ -4116,6 +4116,132 @@ fn a_replacement_on_an_unchanged_cluster_stays_on_its_seeded_server() {
             operations(&again)
         );
         assert!(again.moves.is_empty(), "{:?}", again.moves);
+    }
+}
+
+fn fleet(memory_gib: impl Fn(u8) -> Option<u64>) -> Vec<MachineObservation> {
+    (0..250_u8)
+        .map(|index| {
+            let mut server = machine('1', &format!("s{index}"));
+            server.machine.id = MachineId::parse(format!("{index:032x}")).unwrap();
+            server.machine.subnet = format!("10.210.{index}.0/24").parse().unwrap();
+            server.machine.public_key = WireGuardPublicKey([index; 32]);
+            server.machine.runtime.memory_total_bytes = memory_gib(index).map(|gib| gib << 30);
+            server
+        })
+        .collect()
+}
+
+/// Each Server's copies once 200 Namespaces each plan `services` on the same empty
+/// `machines`, as a class deploying one template at once does.
+fn template_burst(
+    machines: Vec<MachineObservation>,
+    services: &[RequestedServiceSpec],
+) -> BTreeMap<MachineId, usize> {
+    let snapshot = DeploySnapshot {
+        machines,
+        ..Default::default()
+    };
+    let mut per_server = BTreeMap::<MachineId, usize>::new();
+    for project in 0..200 {
+        let plan = preview_deploy(
+            &DeployIntent::apply_all(
+                Namespace::parse(format!("class-{project}")).unwrap(),
+                services,
+                PlanOptions::default(),
+            ),
+            &snapshot,
+        )
+        .unwrap();
+        for machine in run_machine_ids(&plan) {
+            *per_server.entry(machine).or_default() += 1;
+        }
+    }
+    per_server
+}
+
+#[test]
+fn same_named_services_of_many_namespaces_spread_over_the_cluster() {
+    let per_server = template_burst(fleet(|_| None), &[replicated("web", 3)]);
+
+    let busiest = per_server.values().max().copied().unwrap_or(0);
+    assert!(per_server.len() > 150, "{} Servers", per_server.len());
+    assert!(busiest <= 16, "{busiest} copies on one Server");
+}
+
+#[test]
+fn servers_take_copies_in_proportion_to_their_memory() {
+    let sizes = [2, 4, 16];
+    let gib = |index: u8| match index % 3 {
+        0 => 2,
+        1 => 4,
+        _ => 16,
+    };
+    let per_server = template_burst(
+        fleet(|index| Some(gib(index))),
+        &[replicated("db", 1), replicated("web", 3)],
+    );
+
+    let per_gib = sizes.map(|size| {
+        let servers = (0..250_u8).filter(|index| gib(*index) == size);
+        let copies = servers
+            .clone()
+            .map(|index| {
+                per_server
+                    .get(&MachineId::parse(format!("{index:032x}")).unwrap())
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .sum::<usize>();
+        copies as f64 / (servers.count() as u64 * size) as f64
+    });
+    let smallest_busiest = (0..250_u8)
+        .filter(|index| gib(*index) == 2)
+        .filter_map(|index| per_server.get(&MachineId::parse(format!("{index:032x}")).unwrap()))
+        .max()
+        .copied()
+        .unwrap_or(0);
+    let (least, most) = per_gib
+        .iter()
+        .fold((f64::MAX, 0.0_f64), |(least, most), x| {
+            (least.min(*x), most.max(*x))
+        });
+    assert!(most / least < 1.5, "copies per GiB by size {per_gib:?}");
+    assert!(
+        smallest_busiest <= 6,
+        "{smallest_busiest} copies on one 2 GiB Server"
+    );
+}
+
+#[test]
+fn a_replacement_stays_where_the_name_alone_placed_it() {
+    let web = replicated("web", 1);
+    let servers = ['1', '2', '3', '4'];
+    let running_on = |hex| DeploySnapshot {
+        machines: cluster(servers),
+        containers: vec![container('c', hex, &web, &service_id('a'))],
+        ..Default::default()
+    };
+    let stays = servers
+        .into_iter()
+        .filter(|hex| {
+            let plan = plan_deploy([&web], &running_on(*hex), recreating()).unwrap();
+            plan.moves.is_empty()
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(stays.len(), 2, "{stays:?}");
+    for hex in stays {
+        let plan = plan_deploy([&web], &running_on(hex), recreating()).unwrap();
+        assert!(
+            matches!(
+                operations(&plan).as_slice(),
+                [DeployOperation::ReplaceContainer(replacement), ..]
+                    if replacement.machine_id == machine_id(hex)
+            ),
+            "{:?}",
+            operations(&plan)
+        );
     }
 }
 

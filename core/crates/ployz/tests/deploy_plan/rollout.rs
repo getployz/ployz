@@ -837,9 +837,9 @@ fn stop_first_takes_every_replica_in_one_step_and_rolling_one_machine_per_step()
         replicas: NonZeroU32::new(2).unwrap(),
     });
     for (order, steps) in [
-        (UpdateOrder::StartFirst, vec![vec![one, two]]),
-        (UpdateOrder::StopFirst, vec![vec![one, two]]),
-        (UpdateOrder::Rolling, vec![vec![one], vec![two]]),
+        (UpdateOrder::StartFirst, vec![vec![two, one]]),
+        (UpdateOrder::StopFirst, vec![vec![two, one]]),
+        (UpdateOrder::Rolling, vec![vec![two], vec![one]]),
     ] {
         let (operations, groups) = replace_on_two_machines(replicated.clone(), order);
         assert_eq!(

@@ -1192,7 +1192,8 @@ fn volume_eligible_machine_ids(
     options: &PlanOptions,
 ) -> Result<Vec<MachineId>, PlanError> {
     plan.refuse_volume_conflicts(spec)?;
-    let mut machines = super::eligible_machines(spec, &plan.namespace, snapshot, options)?;
+    let mut machines =
+        super::eligible_machines(spec, &plan.namespace, snapshot, options, super::Order::Bare)?;
     planned_volume_constraints(spec, snapshot, plan, &mut machines)?;
     Ok(machines
         .into_iter()

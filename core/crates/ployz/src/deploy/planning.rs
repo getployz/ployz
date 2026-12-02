@@ -2036,7 +2036,11 @@ fn plan_one_service<'snapshot>(
     refuse_volume_in_several_regions(requested)?;
     budget.volumes.refuse_volume_conflicts(requested)?;
     let mut spread = Spread::of(requested, snapshot, options);
-    let (mut machines, away) = spread_machines(&spread, namespace, snapshot, options)?;
+    let order = match requested.mode {
+        ServiceMode::Replicated { .. } => Order::Qualified,
+        ServiceMode::Global => Order::Bare,
+    };
+    let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
     let identity = QualifiedService::new(namespace.clone(), requested.name.clone());
     let existing = services.iter().find(|service| service.identity == identity);
@@ -2060,36 +2064,80 @@ fn plan_one_service<'snapshot>(
     };
     let starts = !machines.is_empty();
     let (operations, regions) = if starts {
-        let reservation = budget.placement.take_reservation(&requested.name);
-        if matches!(requested.mode, ServiceMode::Replicated { .. }) && reservation.is_none() {
-            budget
-                .volumes
-                .constrain_candidates(requested, &mut machines)?;
-        }
-        let target = ServiceTarget {
+        let target = |machines| ServiceTarget {
             spread: &spread,
             service_id,
             current,
             hooks,
             machines,
         };
-        match reservation {
+        match budget.placement.take_reservation(&requested.name) {
             // The reservation fixed each copy's action when it was made.
             Some(reservation) => place_service(
-                &target,
+                &target(machines),
                 Some(reservation),
                 budget,
                 options,
                 Landing::Replace,
             )?,
-            None => Landing::decide(
-                budget
-                    .placement
-                    .can_update_in_place(service_id, current, requested, options),
-                budget,
-                |budget, landing| place_service(&target, None, budget, options, landing),
-                |(operations, _)| Landing::stands(operations.iter().filter_map(TrialStep::of)),
-            )?,
+            None => {
+                let place =
+                    |budget: &mut ServiceBudget<'snapshot>,
+                     mut machines: Vec<&'snapshot MachineObservation>| {
+                        if matches!(requested.mode, ServiceMode::Replicated { .. }) {
+                            budget
+                                .volumes
+                                .constrain_candidates(requested, &mut machines)?;
+                        }
+                        let target = target(machines);
+                        Landing::decide(
+                            budget
+                                .placement
+                                .can_update_in_place(service_id, current, requested, options),
+                            budget,
+                            |budget, landing| {
+                                place_service(&target, None, budget, options, landing)
+                            },
+                            |(operations, _)| {
+                                Landing::stands(operations.iter().filter_map(TrialStep::of))
+                            },
+                        )
+                    };
+                let mut trial = budget.clone();
+                let planned = place(&mut trial, machines);
+                if order == Order::Bare
+                    || planned
+                        .as_ref()
+                        .is_ok_and(|(operations, _)| !transfers(operations, current))
+                {
+                    *budget = trial;
+                    planned?
+                } else {
+                    let (legacy_machines, _) =
+                        spread_machines(&spread, namespace, snapshot, options, Order::Bare)?;
+                    let mut legacy = budget.clone();
+                    let kept = place(&mut legacy, legacy_machines);
+                    let keeps = match (&planned, &kept) {
+                        (Ok(planned), Ok(kept)) => {
+                            !transfers(&kept.0, current)
+                                && kept.1.iter().all(|(key, wait)| {
+                                    planned.1.get(key).map_or(wait.waiting == 0, |planned| {
+                                        wait.waiting <= planned.waiting
+                                    })
+                                })
+                        }
+                        (Ok(_), Err(_)) => false,
+                        (Err(_), _) => true,
+                    };
+                    if keeps {
+                        *budget = legacy;
+                        kept?
+                    } else {
+                        *budget = trial;
+                        planned?
+                    }
+                }
+            }
         }
     } else {
         // Every region the counts name is away, so nothing starts. A replica past a
@@ -2298,15 +2346,16 @@ fn spread_machines<'snapshot>(
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
+    order: Order,
 ) -> Result<(Vec<&'snapshot MachineObservation>, Vec<RegionAway>), PlanError> {
     if spread.regions().is_empty() {
-        let machines = eligible_machines(spread.requested(), namespace, snapshot, options)?;
+        let machines = eligible_machines(spread.requested(), namespace, snapshot, options, order)?;
         return Ok((machines, Vec::new()));
     }
     let mut machines = Vec::new();
     let mut unmatched = Vec::new();
     for share in spread.regions() {
-        match eligible_machines(&share.spec, namespace, snapshot, options) {
+        match eligible_machines(&share.spec, namespace, snapshot, options, order) {
             Ok(eligible) => {
                 for machine in eligible {
                     if !machines
@@ -2333,6 +2382,7 @@ fn eligible_machines<'snapshot>(
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
+    order: Order,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
     let candidates = placement_candidates(requested, namespace, snapshot, options)?;
     let mut unknown = Vec::new();
@@ -2363,11 +2413,89 @@ fn eligible_machines<'snapshot>(
         }
         return Err(PlanError::ProvisionedVolumeStorageUnavailable);
     }
-    shuffle(
-        &mut machines,
-        placement_state(options.placement_seed, &requested.name),
-    );
+    let name = requested.name.as_str().bytes();
+    match order {
+        Order::Qualified => {
+            let state = placement_state(
+                options.placement_seed,
+                namespace.as_str().bytes().chain(*b"/").chain(name),
+            );
+            machines.sort_by_cached_key(|machine| {
+                (std::cmp::Reverse(draw(state, machine)), machine.machine.id)
+            });
+        }
+        Order::Bare => shuffle(&mut machines, placement_state(options.placement_seed, name)),
+    }
     Ok(machines)
+}
+
+/// A Server's draw for the Service `state` names: the highest of one hash per GiB of its
+/// memory, up to 16, so a Server with twice the memory heads twice as many Services'
+/// orders. One whose memory is unknown draws once. Each draw rests on the Server alone,
+/// so a Server joining or leaving reorders no other two.
+fn draw(state: u64, machine: &MachineObservation) -> u64 {
+    const GIB: u64 = 1 << 30;
+    let tickets = machine
+        .machine
+        .runtime
+        .memory_total_bytes
+        .unwrap_or(0)
+        .saturating_add(GIB / 2)
+        / GIB;
+    let mut state = placement_state(state, machine.machine.id.as_str().bytes());
+    (0..tickets.clamp(1, 16))
+        .map(|_| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            scramble(state)
+        })
+        .max()
+        .unwrap_or(state)
+}
+
+/// How a Service's equally ranked Servers are ordered. Qualified ranks them by Namespace,
+/// name and memory, so same-named Services of different Namespaces spread over the
+/// Cluster and larger Servers take more of them. Bare shuffles by name alone, as every
+/// Service was placed before, so a replicated Service whose copies that order would leave
+/// where they run keeps them there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Order {
+    Qualified,
+    Bare,
+}
+
+/// Whether `operations` start a copy of the Service on one Server while retiring a
+/// running one on another.
+fn transfers(operations: &[DeployOperation], current: &[ServiceContainer]) -> bool {
+    let mut change = BTreeMap::<MachineId, isize>::new();
+    for operation in operations {
+        match operation {
+            DeployOperation::RunContainer { machine_id, .. } => {
+                *change.entry(*machine_id).or_default() += 1;
+            }
+            DeployOperation::RemoveContainer {
+                machine_id,
+                container_id,
+                purpose: ployz_core::RemoveContainerPurpose::Rollout,
+                ..
+            } if current.iter().any(|container| {
+                let copy = container.as_observation();
+                copy.container_id == *container_id && super::is_active_runtime(&copy.runtime)
+            }) =>
+            {
+                *change.entry(*machine_id).or_default() -= 1;
+            }
+            DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::ReplaceContainer(_)
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => {}
+        }
+    }
+    change.values().any(|count| *count < 0) && change.values().any(|count| *count > 0)
 }
 
 /// The part of the Machine Subnet each of `services` takes its new addresses in, as its
@@ -2459,7 +2587,7 @@ pub(crate) fn destinations<'snapshot>(
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let machines = eligible_machines(requested, namespace, snapshot, options)?;
+    let machines = eligible_machines(requested, namespace, snapshot, options, Order::Qualified)?;
     let free = |id: &MachineId| {
         snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
             capacity
@@ -2503,7 +2631,13 @@ pub(crate) fn share_waits(
     snapshot: &DeploySnapshot,
 ) -> bool {
     matches!(
-        eligible_machines(held, namespace, snapshot, &PlanOptions::default()),
+        eligible_machines(
+            held,
+            namespace,
+            snapshot,
+            &PlanOptions::default(),
+            Order::Bare
+        ),
         Err(PlanError::RegionUnmatched { .. })
     )
 }
@@ -2655,8 +2789,8 @@ fn placement_error(spec: &RequestedServiceSpec, candidates: &Candidates<'_>) -> 
     PlanError::no_eligible_machines(constraints)
 }
 
-fn placement_state(seed: u64, name: &ServiceName) -> u64 {
-    name.as_str().bytes().fold(seed, |state, byte| {
+fn placement_state(seed: u64, bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(seed, |state, byte| {
         scramble(
             state
                 .wrapping_add(u64::from(byte))
