@@ -51,6 +51,10 @@ if [ "${PLOYZ_TESTKIT_PRIME:-}" = 1 ]; then
   tar -C /var/lib/docker -cf /opt/ployz/docker-graph.tar .
   exit 0
 fi
+if [ ! -e /proc/sys/net/bridge/bridge-nf-call-iptables ]; then
+  echo "the host running Docker hasn't loaded the br_netfilter kernel module, and a testkit Machine can't load it, so its daemon would stop once it joins a Cluster; on that host, run: sudo modprobe br_netfilter" >&2
+  exit 1
+fi
 (
   while :; do
     ployzd "$@" volume-plugin || true

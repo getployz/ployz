@@ -989,7 +989,14 @@ touch /tmp/probe.done",
 
     fn readiness_timeout(&self, index: usize) -> TestkitError {
         match self.container_name(index) {
-            Ok(name) => TestkitError::ReadinessTimeout(name),
+            Ok(name) => {
+                let logs = self.logs(index).unwrap_or_default();
+                let tail = logs.lines().rev().take(5).collect::<Vec<_>>();
+                TestkitError::ReadinessTimeout {
+                    name,
+                    last_lines: tail.into_iter().rev().collect::<Vec<_>>().join("\n"),
+                }
+            }
             Err(error) => error,
         }
     }
@@ -1093,8 +1100,8 @@ pub enum TestkitError {
     DockerIo(io::Error),
     #[error("Docker command failed: {0}")]
     DockerCommand(String),
-    #[error("Machine {0} did not become ready")]
-    ReadinessTimeout(String),
+    #[error("Machine {name} did not become ready; its container's last lines:\n{last_lines}")]
+    ReadinessTimeout { name: String, last_lines: String },
     #[error("expected {expected} Machines, found {actual}")]
     MachineCount { expected: usize, actual: usize },
     #[error("Machine index {0} is out of range")]
