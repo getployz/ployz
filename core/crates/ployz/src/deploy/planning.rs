@@ -609,6 +609,14 @@ pub struct SlotRepair {
     pub action: SlotAction,
 }
 
+/// Each ingress Server's repair, with the system Containers they were planned from: the
+/// entry's stored rows, and the live listing of each Server asked.
+#[derive(Clone, Debug)]
+pub struct IngressRepairs {
+    pub repairs: Vec<SlotRepair>,
+    pub system: Vec<ContainerObservation>,
+}
+
 /// Plan each ingress Server of `snapshot` on its own: start the newest Ingress Proxy at
 /// rest there, create one where none Docker can start is observed, and list the Servers
 /// that went unobserved. Each Server's daemon chooses what it creates.

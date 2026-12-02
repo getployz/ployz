@@ -33,8 +33,8 @@ mod schedule;
 
 pub use pipeline::DeployError;
 pub use planning::{
-    DeployPlan, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan, plan_deploy,
-    plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
+    DeployPlan, IngressRepairs, SlotAction, SlotRepair, VolumeFate, data_loss_from_plan,
+    plan_deploy, plan_ingress_repairs, plan_namespace_removal, preview_deploy, without_departed,
 };
 pub(crate) use planning::{destinations, match_copies_to_rows, place_one, share_waits};
 pub use ployz_core::{

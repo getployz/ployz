@@ -12,7 +12,8 @@ use ployz_core::{
     MachineId, MachineName, MachineObservation, MachineTarget, PartialResult, PlatformPurpose,
     QualifiedService, RpcError, RpcErrorCode, SET_CLUSTER_DOORS_CAPABILITY,
     SET_INGRESS_DOORS_CAPABILITY, SET_INGRESS_TUNNEL_CAPABILITY, SealingPublicKey, ServiceId,
-    ServiceObservation, SetClusterDoorsRequest, cluster_sealing_key, op, seal_platform,
+    ServiceObservation, SetClusterDoorsRequest, cluster_sealing_key, derive_services, op,
+    seal_platform,
 };
 use ployz_store::{IngressAction, IngressFailure, IngressRepair};
 use serde::{Deserialize, Serialize};
@@ -811,23 +812,25 @@ pub(crate) async fn fill_slots(
     asked: &[MachineId],
     cancel: &CancellationToken,
 ) -> Result<IngressCheck, Failure> {
-    let Planned { check, missing } = plan_slots(client, asked).await?;
+    let Planned {
+        check,
+        missing,
+        system,
+    } = plan_slots(client, asked).await?;
     if cancel.is_cancelled() {
         return Ok(IngressCheck::default());
     }
     if missing.is_empty() {
         return Ok(check);
     }
-    let doors = observe_doors(client).await?;
-    let answers = set_doors(
-        &*client,
-        &missing,
-        doors.proxy,
-        &doors.cluster,
-        REPAIRS_AT_ONCE,
-        cancel,
-    )
-    .await;
+    let (proxy, cluster) = match stored_doors(client, system).await? {
+        Some(stored) => stored,
+        None => {
+            let doors = observe_doors(client).await?;
+            (doors.proxy, doors.cluster)
+        }
+    };
+    let answers = set_doors(&*client, &missing, proxy, &cluster, REPAIRS_AT_ONCE, cancel).await;
     let mut answered = missing
         .iter()
         .zip(answers)
@@ -846,6 +849,38 @@ pub(crate) async fn fill_slots(
         }
     }
     Ok(filled)
+}
+
+/// The Ingress Proxy and Doors a repaired Server follows, from the Containers the repair
+/// was planned from, when they show the Proxy the Cluster runs, the Cluster declares its
+/// Doors, and they carry the tunnel's token when those include the Tunnel Door. `None`
+/// sends the caller to observe every Server, so nothing missing from the store picks a
+/// fresh Proxy or opens a Door.
+async fn stored_doors(
+    client: &mut Client,
+    system: Vec<ContainerObservation>,
+) -> Result<Option<(ServiceId, ClusterDoors)>, Failure> {
+    let services = derive_services(system);
+    if !services
+        .iter()
+        .any(|service| service.identity == QualifiedService::system_ingress())
+    {
+        return Ok(None);
+    }
+    let Some(declared) = client
+        .machine_list(ListedProjection::Doors)
+        .await?
+        .enrollment
+        .and_then(|snapshot| snapshot.doors)
+        .filter(IngressDoors::is_known)
+    else {
+        return Ok(None);
+    };
+    let cluster = cluster_doors(Some(declared), &services);
+    if cluster.doors.has(IngressDoor::Tunnel) && cluster.sealed_token.is_none() {
+        return Ok(None);
+    }
+    Ok(Some((proxy_service(&services), cluster)))
 }
 
 /// One Server's repair from its answer: `None` when its Ingress Proxy already ran as
@@ -981,6 +1016,7 @@ struct Planned {
     check: IngressCheck,
     /// The Servers with none Docker can start, or one at rest, to set the doors on.
     missing: Vec<DoorMachine>,
+    system: Vec<ContainerObservation>,
 }
 
 async fn plan_slots(client: &mut Client, asked: &[MachineId]) -> Result<Planned, Failure> {
@@ -988,7 +1024,8 @@ async fn plan_slots(client: &mut Client, asked: &[MachineId]) -> Result<Planned,
     let doors = door_machines(&machines);
     let mut check = IngressCheck::default();
     let mut missing = Vec::new();
-    for repair in client.plan_ingress_repairs(asked).await? {
+    let planned = client.plan_ingress_repairs(asked).await?;
+    for repair in planned.repairs {
         let Some(machine) = doors.iter().find(|machine| machine.id == repair.machine_id) else {
             continue;
         };
@@ -1029,7 +1066,11 @@ async fn plan_slots(client: &mut Client, asked: &[MachineId]) -> Result<Planned,
             ),
         });
     }
-    Ok(Planned { check, missing })
+    Ok(Planned {
+        check,
+        missing,
+        system: planned.system,
+    })
 }
 
 /// Why the ingress check through `server` failed, on one line. A connection failure

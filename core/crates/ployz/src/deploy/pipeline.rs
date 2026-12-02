@@ -58,8 +58,8 @@ impl Client {
         preview_gathered(self, snapshot, &intent).await
     }
 
-    /// Plan bringing back the Ingress Proxy, one confirmable plan per Server. See
-    /// [`planning::plan_ingress_repairs`].
+    /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
+    /// system Containers it was planned from. See [`planning::plan_ingress_repairs`].
     ///
     /// # Errors
     ///
@@ -67,18 +67,23 @@ impl Client {
     pub async fn plan_ingress_repairs(
         &mut self,
         asked: &[MachineId],
-    ) -> Result<Vec<super::SlotRepair>, DeployError> {
+    ) -> Result<super::IngressRepairs, DeployError> {
         let machines = self.machines().await?;
         let read_through = self.entry_machine();
         let snapshot = self
             .stored_ingress_with_live_suspects(machines, asked)
             .await?;
         let repairs = planning::plan_ingress_repairs(&snapshot);
+        let system = snapshot
+            .containers
+            .into_iter()
+            .filter(|container| container.namespace == Namespace::system())
+            .collect();
         if !repairs
             .iter()
             .any(|repair| matches!(repair.action, super::SlotAction::Unchecked(_)))
         {
-            return Ok(repairs);
+            return Ok(super::IngressRepairs { repairs, system });
         }
         // A Server left unchecked may have begun leaving after the read above. Read
         // again, once, through the same entry Machine: another one's view may not hold
@@ -86,10 +91,10 @@ impl Client {
         // keeps the repairs as planned.
         let reread = self.machines().await.ok();
         let same_entry = read_through.is_some() && self.entry_machine() == read_through;
-        Ok(planning::without_departed(
-            repairs,
-            reread.as_deref().filter(|_| same_entry),
-        ))
+        Ok(super::IngressRepairs {
+            repairs: planning::without_departed(repairs, reread.as_deref().filter(|_| same_entry)),
+            system,
+        })
     }
 
     async fn stored_ingress_with_live_suspects(
