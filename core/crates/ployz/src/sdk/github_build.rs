@@ -655,17 +655,6 @@ fn sealed_record(
         .map_err(|error| RpcError::internal(error.to_string()))
 }
 
-/// A session to the Server that mints a rule build's grant, with its Machine ID. It dials
-/// only the Servers the rule names that Cloud holds a connection to, in the rule's Cluster.
-/// The one [`preferred`] picks for `service` gets one entry stagger to confirm and say it
-/// takes builds and can take the grant. Otherwise those connections are walked in Cloud's
-/// order, as before, and the Server reached must still be able to take it. Nothing is
-/// minted here, so a Server tried and passed over never saw the proof.
-///
-/// # Errors
-/// Returns `conflict` when Cloud expects another Cluster than the rule's, when no
-/// connection names a Server of the rule, or when the Server reached can't take the
-/// grant, and the dial's error when no Server answers.
 async fn rule_grant_session(
     rule: &AutoDeployRule,
     service: &QualifiedService,
@@ -689,37 +678,17 @@ async fn rule_grant_session(
                 .is_some_and(|id| rule.machines.binary_search(id).is_ok())
         })
         .collect();
-    let Some(first) = preferred(service, &named).cloned() else {
+    let Some(first) = rendezvous_pick(service, &named).cloned() else {
         return Err(RpcError::conflict(
             "None of the servers the automatic deploy rule names is enrolled in this Organization",
         ));
     };
     let connector: Arc<dyn Connector> = Arc::new(SystemConnector::default());
-    if named.first().and_then(Connection::machine_id) != first.machine_id() {
-        let stagger = crate::connect::entry_stagger(first.transport());
-        let dialled = super::dial(vec![first], Arc::clone(&connector), Some(expect));
-        let tried = tokio::time::timeout(stagger, async {
-            let session = dialled.await.ok()?;
-            match session.inspect().await {
-                Ok(details)
-                    if details
-                        .machine
-                        .as_ref()
-                        .is_some_and(|machine| machine.accepts_builds)
-                        && takes_rule_grant(&session, &details, rule).is_ok() =>
-                {
-                    Some((session, details.id))
-                }
-                _ => {
-                    session.close().await;
-                    None
-                }
-            }
-        })
-        .await;
-        if let Ok(Some(chosen)) = tried {
-            return Ok(chosen);
-        }
+    let pick_leads_walk = named.first().and_then(Connection::machine_id) == first.machine_id();
+    if !pick_leads_walk
+        && let Some(chosen) = pick_within_stagger(first, Arc::clone(&connector), expect, rule).await
+    {
+        return Ok(chosen);
     }
     let session = super::dial(named, connector, Some(expect)).await?;
     let taken = session
@@ -735,11 +704,39 @@ async fn rule_grant_session(
     }
 }
 
-/// Which of `connections` a rule build's grant for `service` tries first: the one whose
-/// Machine ID ranks highest hashed with the Service. A Service keeps its Server while that
-/// Server stays, Services spread over Servers, and a Server that joins or leaves moves only
-/// the Services it wins or held. `None` when no connection names its Machine.
-fn preferred<'a>(
+async fn pick_within_stagger(
+    pick: Connection,
+    connector: Arc<dyn Connector>,
+    expect: ClusterExpectation,
+    rule: &AutoDeployRule,
+) -> Option<(Session, MachineId)> {
+    let stagger = crate::connect::entry_stagger(pick.transport());
+    tokio::time::timeout(stagger, async {
+        let session = super::dial(vec![pick], connector, Some(expect))
+            .await
+            .ok()?;
+        match session.inspect().await {
+            Ok(details)
+                if details
+                    .machine
+                    .as_ref()
+                    .is_some_and(|machine| machine.accepts_builds)
+                    && takes_rule_grant(&session, &details, rule).is_ok() =>
+            {
+                Some((session, details.id))
+            }
+            _ => {
+                session.close().await;
+                None
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn rendezvous_pick<'a>(
     service: &QualifiedService,
     connections: &'a [Connection],
 ) -> Option<&'a Connection> {
@@ -755,10 +752,6 @@ fn preferred<'a>(
         .map(|(_, connection)| connection)
 }
 
-/// Whether the Server `session` entered can take a rule build's grant, by its own Inspect
-/// `details`: it is the Machine the dial confirmed, takes part in its Cluster, and runs a
-/// Ployz that mints a rule's grant for a holder, and a preview rule's when the rule is one.
-/// Its mint still checks the rule itself.
 fn takes_rule_grant(
     session: &Session,
     details: &MachineDetails,
@@ -1154,7 +1147,6 @@ mod tests {
         SealingPublicKey::from_bytes([7; 32])
     }
 
-    /// A rule of [`cluster`] naming `machines`, a preview rule when `preview`.
     fn rule_naming(machines: &[MachineId], preview: bool) -> AutoDeployRule {
         let mut machines = machines.to_vec();
         machines.sort();
@@ -1197,8 +1189,6 @@ mod tests {
 
     type Serving = tokio::task::JoinHandle<Result<(), tonic::transport::Error>>;
 
-    /// Server `hex` of the Cluster of `sealing`, able to take a rule's grant until `shape`
-    /// changes its record, with the mutations it takes.
     async fn grant_server(
         hex: char,
         sealing: SealingPublicKey,
@@ -1233,13 +1223,12 @@ mod tests {
         HEXES.map(|hex| support::machine(hex, "x").machine.id)
     }
 
-    /// A Service whose grant tries another of [`ids`] than the first, and that one.
-    fn off_the_entry() -> (QualifiedService, MachineId) {
+    fn service_preferring_a_non_entry_server() -> (QualifiedService, MachineId) {
         let connections: Vec<Connection> = ids().into_iter().map(unreachable).collect();
         (0..1000)
             .map(|project| QualifiedService::parse(format!("p{project}/web")).unwrap())
             .find_map(|service| {
-                let first = *preferred(&service, &connections)?.machine_id()?;
+                let first = *rendezvous_pick(&service, &connections)?.machine_id()?;
                 (first != ids()[0]).then_some((service, first))
             })
             .unwrap()
@@ -1251,7 +1240,7 @@ mod tests {
             .map(|index| unreachable(MachineId::parse(format!("{index:032x}")).unwrap()))
             .collect();
         let owner = |connections: &[Connection], service: &QualifiedService| {
-            *preferred(service, connections)
+            *rendezvous_pick(service, connections)
                 .unwrap()
                 .machine_id()
                 .unwrap()
@@ -1286,43 +1275,57 @@ mod tests {
         }
     }
 
-    /// What a case calls its Server, whether the rule is a preview rule, how its record
-    /// differs, and whether the grant still goes to it.
-    type Case = (&'static str, bool, fn(&mut Machine), bool);
+    struct Case {
+        name: &'static str,
+        preview: bool,
+        shape: fn(&mut Machine),
+        takes: bool,
+    }
 
     #[tokio::test]
     async fn a_rule_grant_goes_to_its_services_server_while_it_can_take_it_else_to_the_entry() {
-        let (service, first) = off_the_entry();
-        let cases: [Case; 5] = [
-            ("takes builds", false, |_| {}, true),
-            (
-                "turned builds off",
-                false,
-                |machine| machine.accepts_builds = false,
-                false,
-            ),
-            (
-                "is leaving",
-                false,
-                |machine| machine.runtime.leaving = true,
-                false,
-            ),
-            (
-                "runs an older Ployz",
-                false,
-                |machine| machine.runtime.capabilities.clear(),
-                false,
-            ),
-            (
-                "can't hold a preview",
-                true,
-                |machine| {
+        let (service, first) = service_preferring_a_non_entry_server();
+        let cases = [
+            Case {
+                name: "takes builds",
+                preview: false,
+                shape: |_| {},
+                takes: true,
+            },
+            Case {
+                name: "turned builds off",
+                preview: false,
+                shape: |machine| machine.accepts_builds = false,
+                takes: false,
+            },
+            Case {
+                name: "is leaving",
+                preview: false,
+                shape: |machine| machine.runtime.leaving = true,
+                takes: false,
+            },
+            Case {
+                name: "runs an older Ployz",
+                preview: false,
+                shape: |machine| machine.runtime.capabilities.clear(),
+                takes: false,
+            },
+            Case {
+                name: "can't hold a preview",
+                preview: true,
+                shape: |machine| {
                     machine.runtime.capabilities.remove(PREVIEW_HOME_CAPABILITY);
                 },
-                false,
-            ),
+                takes: false,
+            },
         ];
-        for (case, preview, shape, takes) in cases {
+        for Case {
+            name,
+            preview,
+            shape,
+            takes,
+        } in cases
+        {
             let mut servers = Vec::new();
             for (hex, id) in HEXES.into_iter().zip(ids()) {
                 let shape = if id == first {
@@ -1343,7 +1346,7 @@ mod tests {
             .unwrap();
             session.close().await;
             let expected = if takes { first } else { ids()[0] };
-            assert_eq!(machine, expected, "its Server {case}");
+            assert_eq!(machine, expected, "its Server {name}");
             for (_, mutations, server) in servers {
                 assert_eq!(
                     mutations.load(Ordering::SeqCst),
@@ -1357,7 +1360,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_rule_grant_walks_from_the_entry_when_its_services_server_does_not_answer() {
-        let (service, first) = off_the_entry();
+        let (service, first) = service_preferring_a_non_entry_server();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let silent = Connection::tcp(listener.local_addr().unwrap()).with_machine_id(first);
         for (case, away) in [
