@@ -610,8 +610,8 @@ and fix what keeps failing first, such as a script that still sends a revoked to
 
 Add `--json` to any command to get one JSON object instead of text. A coding agent gets JSON
 without asking: when Ployz recognizes one, every command that takes `--json` answers as if it
-were given, and so does an error. Commands that pass bytes through, such as `ployz exec`, and
-`--help` stay as they are. A stream, such as `ployz logs`,
+were given, and so does its error. Commands that pass bytes through, such as `ployz exec`,
+`--help`, `--version` and a command line Ployz can't parse stay as they are. A stream, such as `ployz logs`,
 prints JSON Lines instead: one object per line. `ployz deploy`, `ployz up`, `ployz deployment redeploy` and
 `ployz server add` print events as they happen, one per line, and end with the same result
 object as the last line:

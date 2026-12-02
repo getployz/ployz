@@ -154,13 +154,17 @@ fn a_refusal_repeats_no_value_that_did_not_parse_as_its_kind() {
     ] {
         let refused = ployz(home.path(), "some-agent", command);
         let stderr = text(&refused.stderr);
-        // `exec` passes bytes through, so its refusal stays text; the rest answer in JSON.
-        let error = serde_json::from_slice::<serde_json::Value>(&refused.stdout).ok();
-        let line = match &error {
-            Some(error) => error["error"]["details"]["next"].as_str(),
-            None => stderr
+        let error: serde_json::Value = if command.first() == Some(&"exec") {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&refused.stdout).unwrap()
+        };
+        let line = if error.is_null() {
+            stderr
                 .lines()
-                .find_map(|line| line.trim().strip_prefix("next: ")),
+                .find_map(|line| line.trim().strip_prefix("next: "))
+        } else {
+            error["error"]["details"]["next"].as_str()
         }
         .unwrap_or_else(|| panic!("{command:?}: no next line in {stderr}"));
         assert_eq!(

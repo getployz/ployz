@@ -133,13 +133,14 @@ pub fn run() -> Result<(), Error> {
     result
 }
 
-/// `--json`, or a coding agent running a command that can answer in JSON: an agent reads
-/// the result either way, and rarely asks for the form it parses best.
 fn answers_in_json(matches: &ArgMatches) -> bool {
     if matches.get_flag("json") {
         return true;
     }
-    if crate::agent_call::agent_name().is_none() || matches.subcommand().is_none() {
+    if crate::agent_call::agent_name().is_none()
+        || matches.get_flag("version")
+        || matches.subcommand().is_none()
+    {
         return false;
     }
     let path = command_path(matches);
@@ -323,11 +324,9 @@ fn reached(tree: &Command, args: &[std::ffi::OsString]) -> String {
 }
 
 fn wants_json(args: &[std::ffi::OsString]) -> bool {
-    crate::agent_call::agent_name().is_some()
-        || args
-            .iter()
-            .take_while(|arg| *arg != "--")
-            .any(|arg| arg == "--json")
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json")
 }
 
 /// A flag written before the command that takes it, `ployz --project web status`:
