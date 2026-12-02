@@ -9,6 +9,7 @@ mod deployment;
 pub mod docs;
 mod domain;
 mod environment;
+pub mod followed;
 mod github;
 mod history;
 mod input;
