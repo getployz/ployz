@@ -360,8 +360,9 @@ A deploy that needs a person's yes asks at the terminal. With no terminal to ask
 and names `--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set
 once for a script or agent, it doesn't ask, even at a terminal: it prints a link, waits up to 10
 minutes for a person to approve it with their passkey, then follows the deploy, even with
-`--json`. `--forget-older` still asks, since only this computer's yes can forget. This also works with a device key or
-`PLOYZ_KEY`, for a deploy the key can't sign alone.
+`--json`. `--forget-older` still needs this computer's yes, which a link can't give: answer at
+the terminal, or pass `--yes`. This also works with a device key or `PLOYZ_KEY`, for a deploy
+the key can't sign alone.
 
 ```sh
 PLOYZ_APPROVE=link ployz deploy --json
