@@ -8,9 +8,9 @@ use ployz_store::{VolumeName, VolumesQuery};
 
 use crate::cli::{base, positional, value};
 use crate::deploy::Approvals;
-use crate::drain::{OldCopyEnd, Unconfirmed};
+use crate::drain::Unconfirmed;
 use crate::handlers::{Error, leaf_matches, route, runtime, store};
-use crate::service_move::{MoveRefusal, OldCopySeen, ServiceMoveReport};
+use crate::service_move::{MoveRefusal, OldCopy, ServiceMoveReport};
 
 pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
     let leaf = leaf_matches(root);
@@ -139,42 +139,52 @@ fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
 fn render(report: &ServiceMoveReport) -> Result<(), Error> {
     let service = &report.service;
     let (from, to) = (&report.from.name, &report.to.name);
+    let unconfirmed = |unconfirmed: &Unconfirmed, old: String| {
+        format!(
+            "{service}  handoff to {to} not confirmed ({}). {old}",
+            not_confirmed(unconfirmed)
+        )
+    };
     crate::ui::finish(report, || {
         crate::ui::stream(match &report.old {
-            OldCopyEnd::Stopped => format!("{service}  moved to {to}, old copy stopped  done"),
-            OldCopyEnd::Running { unconfirmed } => format!(
+            OldCopy::Stopped => format!("{service}  moved to {to}, old copy stopped  done"),
+            OldCopy::Running { unconfirmed } => format!(
                 "{service}  moved to {to}, old copy left running on {from} ({}). The next deploy cleans it up.",
                 not_confirmed(unconfirmed)
             ),
-            OldCopyEnd::In { unconfirmed } => format!(
-                "{service}  handoff to {to} not confirmed ({}). {}",
-                not_confirmed(unconfirmed),
-                match report.seen {
-                    None | Some(OldCopySeen::In) => format!(
-                        "The old copy still serves on {from}; run the move again to finish it."
-                    ),
-                    Some(OldCopySeen::Out) => format!(
-                        "The old copy on {from} is out of routing but not removed; run the move again to finish it."
-                    ),
-                    Some(OldCopySeen::Gone) => format!("The old copy on {from} is gone."),
-                    Some(OldCopySeen::Unread) => {
-                        format!("The old copy on {from} couldn't be read; run the move again.")
-                    }
-                }
+            OldCopy::In { unconfirmed: why } => unconfirmed(
+                why,
+                format!("The old copy still serves on {from}; run the move again to finish it."),
+            ),
+            OldCopy::Out { unconfirmed: why } => unconfirmed(
+                why,
+                format!(
+                    "The old copy on {from} is out of routing but not removed; run the move again to finish it."
+                ),
+            ),
+            OldCopy::Gone { unconfirmed: why } => {
+                unconfirmed(why, format!("The old copy on {from} is gone."))
+            }
+            OldCopy::Unread { unconfirmed: why } => unconfirmed(
+                why,
+                format!("The old copy on {from} couldn't be read; run the move again."),
             ),
         });
-        if let (Some(avoids), None) = (&report.avoids, report.seen) {
+        if let Some(avoids) = &report.avoids {
             crate::ui::note(format!(
                 "{service} avoids {avoids}; its copy went to {to} anyway"
             ));
         }
     })?;
     match report.old {
-        OldCopyEnd::Stopped => Ok(()),
-        OldCopyEnd::Running { .. } => Err(Error::unavailable(format!(
+        OldCopy::Stopped => Ok(()),
+        OldCopy::Running { .. } => Err(Error::unavailable(format!(
             "the old copy of {service} is still on {from}."
         ))),
-        OldCopyEnd::In { .. } => Err(Error::unavailable(format!(
+        OldCopy::In { .. }
+        | OldCopy::Out { .. }
+        | OldCopy::Gone { .. }
+        | OldCopy::Unread { .. } => Err(Error::unavailable(format!(
             "the move of {service} to {to} isn't confirmed."
         ))),
     }

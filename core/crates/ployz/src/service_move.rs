@@ -14,7 +14,7 @@ use crate::cluster::visible_machine;
 use crate::connect::{Client, ConnectError};
 use crate::deploy::{Approvals, Approved, CopyLifecycle, DeploySnapshot, is_active_runtime};
 use crate::drain::placement::{
-    self, ConvergenceClient, MachineRef, MoveFailure, Moving, OldCopyEnd, StayReason,
+    self, ConvergenceClient, MachineRef, MoveFailure, Moving, OldCopyEnd, StayReason, Unconfirmed,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -22,27 +22,35 @@ pub struct ServiceMoveReport {
     pub service: QualifiedService,
     pub from: MachineRef,
     pub to: MachineRef,
-    /// What became of the copy on `from`.
-    pub old: OldCopyEnd,
+    pub old: OldCopy,
     /// The Service's `avoid` rule, when it names `to`: the move went ahead anyway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub avoids: Option<String>,
-    /// What a fresh read showed of the old copy, when finishing an earlier move of it went
-    /// unconfirmed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub seen: Option<OldCopySeen>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum OldCopySeen {
-    In,
-    /// Out of routing: Out, Held, or never brought In.
-    Out,
-    Gone,
-    Unread,
+/// What became of the copy on `from`. When finishing an earlier move went unconfirmed, a
+/// fresh read of the old copy decides between `in`, `out`, `gone` and `unread`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OldCopy {
+    Stopped,
+    Running {
+        unconfirmed: Unconfirmed,
+    },
+    In {
+        unconfirmed: Unconfirmed,
+    },
+    /// Out of routing (Out, Held, or never brought In) but not removed.
+    Out {
+        unconfirmed: Unconfirmed,
+    },
+    Gone {
+        unconfirmed: Unconfirmed,
+    },
+    Unread {
+        unconfirmed: Unconfirmed,
+    },
 }
 
 /// Why a move left the old copy where it was.
@@ -538,31 +546,32 @@ impl Client {
                 detail: format!("{} still counted it as the last copy serving", from.name),
             },
         });
-        let seen = match (&old, &planned.already_in_on_to) {
-            (OldCopyEnd::In { .. }, Some(_)) => Some(
-                match approved
-                    .inspect_container(&planned.copy.machine_id, &planned.copy.container_id)
-                    .await
-                {
-                    Ok(details) => match details.container.rotation() {
-                        CopyRotation::In => OldCopySeen::In,
-                        CopyRotation::Out | CopyRotation::Held(_) | CopyRotation::Pending => {
-                            OldCopySeen::Out
-                        }
-                    },
-                    Err(error) if error.code == RpcErrorCode::NotFound => OldCopySeen::Gone,
-                    Err(_) => OldCopySeen::Unread,
+        let finishing = planned.already_in_on_to.is_some();
+        let old = match old {
+            OldCopyEnd::Stopped => OldCopy::Stopped,
+            OldCopyEnd::Running { unconfirmed } => OldCopy::Running { unconfirmed },
+            OldCopyEnd::In { unconfirmed } if !finishing => OldCopy::In { unconfirmed },
+            OldCopyEnd::In { unconfirmed } => match approved
+                .inspect_container(&planned.copy.machine_id, &planned.copy.container_id)
+                .await
+            {
+                Ok(details) => match details.container.rotation() {
+                    CopyRotation::In => OldCopy::In { unconfirmed },
+                    CopyRotation::Out | CopyRotation::Held(_) | CopyRotation::Pending => {
+                        OldCopy::Out { unconfirmed }
+                    }
                 },
-            ),
-            _ => None,
+                Err(error) if error.code == RpcErrorCode::NotFound => OldCopy::Gone { unconfirmed },
+                Err(_) => OldCopy::Unread { unconfirmed },
+            },
         };
+        let confirmed = matches!(old, OldCopy::Stopped | OldCopy::Running { .. });
         Ok(ServiceMoveReport {
             service,
             from,
             to,
             old,
-            avoids: planned.avoids,
-            seen,
+            avoids: planned.avoids.filter(|_| confirmed || !finishing),
         })
     }
 
