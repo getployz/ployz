@@ -4,7 +4,10 @@
 //! lines, or under `--json` exactly one JSON object (one per line for a
 //! streaming command, and after the events of a command that follows work, such as a
 //! deploy, as the last line). stderr carries everything else: progress, notes,
-//! warnings, hints and prompts. `--json` never prompts.
+//! warnings, hints and prompts. `--json` never prompts, and keeps stderr quiet: a note
+//! or a warning is part of the JSON, as the result's `notes` and `warnings`, an error's,
+//! or a stream's `note` and `warning` events. Only what is said after the result
+//! printed still goes to stderr.
 
 use std::{
     cell::{Cell, RefCell},
@@ -30,14 +33,61 @@ thread_local! {
     static CAPTURED: RefCell<Option<Option<serde_json::Value>>> = const { RefCell::new(None) };
     /// Warnings said so far; the next JSON result carries them as `warnings`.
     static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Notes said so far under `--json`; the next JSON result carries them as `notes`.
+    static NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The running command's kind of output, which decides where `--json` puts a note.
+/// Process-wide, like [`STREAMED`]; a handler run outside dispatch answers as a result.
+static KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(super) fn set_kind(output: super::Output) {
+    KIND.store(output as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Where a note or a warning goes.
+enum Aside {
+    /// stderr: for a person, or under `--json` once the result has printed.
+    Stderr,
+    /// Kept for the result or the error that ends the command.
+    Kept,
+    /// Its own line of the stream.
+    Event,
+}
+
+fn aside() -> Aside {
+    if !json() {
+        return Aside::Stderr;
+    }
+    let kind = KIND.load(std::sync::atomic::Ordering::Relaxed);
+    if kind == super::Output::Lines as u8 {
+        Aside::Event
+    } else if EMITTED.get() || RESULTED.load(std::sync::atomic::Ordering::Relaxed) {
+        Aside::Stderr
+    } else if kind == super::Output::Events as u8 {
+        Aside::Event
+    } else {
+        Aside::Kept
+    }
+}
+
+/// The notes and warnings kept for an error that ends the command before any result.
+pub(super) fn kept() -> (Vec<String>, Vec<String>) {
+    (NOTES.take(), WARNINGS.take())
 }
 
 /// Whether this process streamed an [`event`]. Process-wide, since a progress worker streams
 /// from its own thread; [`super::init`] clears it.
 static STREAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the JSON result printed. Process-wide, since a progress worker notes from its
+/// own thread.
+static RESULTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(super) fn reset_stream() {
     STREAMED.store(false, std::sync::atomic::Ordering::Relaxed);
+    RESULTED.store(false, std::sync::atomic::Ordering::Relaxed);
+    KIND.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[must_use]
@@ -56,22 +106,33 @@ fn aligned() -> bool {
     super::stdout_is_terminal()
 }
 
-/// One line of the result on stdout; under `--json`, on stderr beside the object.
+/// One line of the result on stdout; under `--json`, a note.
 pub(crate) fn stream(line: impl Display) {
     if json() {
-        let _ = writeln!(super::stderr(), "{line}");
+        note(line);
     } else {
         let _ = writeln!(super::stdout(), "{line}");
     }
 }
 
-/// One line beside the result, on stderr: progress, a heads-up, a prompt's context.
+/// One line beside the result: progress, a heads-up, a prompt's context. On stderr for a
+/// person; under `--json`, in the JSON.
 pub(crate) fn note(line: impl Display) {
-    let _ = writeln!(super::stderr(), "{line}");
+    match aside() {
+        Aside::Stderr => {
+            let _ = writeln!(super::stderr(), "{line}");
+        }
+        Aside::Kept => NOTES.with_borrow_mut(|notes| notes.push(line.to_string())),
+        Aside::Event => event("note", serde_json::json!({ "message": line.to_string() })),
+    }
 }
 
 /// Text on stderr with no newline, flushed: a prompt, or a line that finishes later.
+/// Under `--json`, a note.
 pub(crate) fn note_inline(text: impl Display) {
+    if json() {
+        return note(text.to_string().trim_end());
+    }
     let mut stderr = super::stderr();
     let _ = write!(stderr, "{text}");
     let _ = stderr.flush();
@@ -110,6 +171,9 @@ impl<'a, T> Next<'a, T> {
 /// Warn on one stderr line; the command's JSON result lists it under `warnings`.
 pub(crate) fn warn(warning: impl Into<String>) {
     let warning = warning.into();
+    if KIND.load(std::sync::atomic::Ordering::Relaxed) == super::Output::Lines as u8 && json() {
+        return event("warning", serde_json::json!({ "message": warning }));
+    }
     flag(&warning);
     record_warning(warning);
 }
@@ -121,6 +185,9 @@ pub(crate) fn record_warning(warning: String) {
 
 /// A warning on stderr that the JSON result already carries elsewhere.
 fn flag(warning: &str) {
+    if !matches!(aside(), Aside::Stderr) {
+        return;
+    }
     let _ = writeln!(
         super::stderr(),
         "{} {}",
@@ -190,6 +257,10 @@ pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     if let (false, Some(fields)) = (warnings.is_empty(), value.as_object_mut()) {
         fields.insert("warnings".into(), serde_json::json!(warnings));
     }
+    let notes = NOTES.take();
+    if let (false, Some(fields)) = (notes.is_empty(), value.as_object_mut()) {
+        fields.insert("notes".into(), serde_json::json!(notes));
+    }
     if CAPTURED.with_borrow(Option::is_some) {
         CAPTURED.set(Some(Some(value)));
         return Ok(());
@@ -197,6 +268,7 @@ pub(super) fn show<T: Serialize + ?Sized>(value: &T) -> Result<(), Failure> {
     // After events, the result is the stream's last line.
     let pretty = !STREAMED.load(std::sync::atomic::Ordering::Relaxed);
     super::Json::stdout().write(&value, pretty)?;
+    RESULTED.store(true, std::sync::atomic::Ordering::Relaxed);
     EMITTED.set(true);
     Ok(())
 }

@@ -50,6 +50,7 @@ impl Run {
     }
 
     pub(crate) fn call(&self, matches: &ArgMatches) -> Result<(), Failure> {
+        super::result::set_kind(self.output());
         match self {
             Self::Result(run) => run(matches, Answer(())).map(drop),
             Self::Events(run) => run(matches, Follow(())).map(drop),

@@ -363,14 +363,18 @@ impl Progress {
     /// Start the sole presentation worker with the caller's resolved output mode.
     pub(crate) fn start(initial: Frame) -> Self {
         let mode = super::mode();
-        let color = super::stream::stderr_colors();
+        let color = mode != Mode::Json && super::stream::stderr_colors();
         let (sender, receiver) = mpsc::channel();
         let previous = initial.clone();
         let worker = thread::Builder::new()
             .name("ployz-progress".into())
             .spawn(move || {
                 let backend = Backend::new(mode, terminal::draw_target(), terminal_size);
-                let mut writer = super::stream::stderr_painted(color);
+                let mut writer: Box<dyn Write> = if mode == Mode::Json {
+                    Box::new(Noted(Vec::new()))
+                } else {
+                    Box::new(super::stream::stderr_painted(color))
+                };
                 drive(
                     Channel {
                         receiver,
@@ -470,6 +474,27 @@ struct Live {
 enum Backend {
     Interactive(Live),
     Plain,
+}
+
+/// Under `--json`, each line the worker would print for a person, as a note.
+struct Noted(Vec<u8>);
+
+impl Write for Noted {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(text);
+        while let Some(end) = self.0.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.0.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line);
+            if line.chars().any(char::is_alphanumeric) {
+                super::note(line.trim_end());
+            }
+        }
+        Ok(text.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 impl Backend {
     fn new(mode: Mode, target: ProgressDrawTarget, size: fn() -> (usize, usize)) -> Self {

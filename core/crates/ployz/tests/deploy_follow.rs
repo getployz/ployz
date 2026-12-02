@@ -477,7 +477,15 @@ fn deploy_reports_a_server_gap_once_and_keeps_json_warnings() {
     let mut reply = observed(7, DeploymentStatus::Applied);
     reply.body = serde_json::to_value(View::Deployment(Box::new(applied))).unwrap();
     let (output, _) = run(vec![admitted(), reply]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Under `--json` what a person would read arrives as `note` events.
+    let stderr = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line.get("event") == Some(&json!("note")))
+        .filter_map(|note| Some(note.get("message")?.as_str()?.to_owned()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(
         stderr
@@ -531,7 +539,7 @@ fn cloud_interrupt_during_follow_wait_exits_without_another_read_or_remote_cance
         assert_eq!(result.get("status"), Some(&json!("running")));
         assert_eq!(events, vec![event(7, "running")]);
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("The Cloud Deployment continues.")
+            String::from_utf8_lossy(&output.stdout).contains("The Cloud Deployment continues.")
         );
     }
 }
@@ -565,10 +573,11 @@ fn cloud_interrupt_preserves_last_known_result_over_a_late_read_error() {
             result.get("status"),
             Some(&json!(if replacing { "superseded" } else { "running" }))
         );
+        let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!stderr.contains("late read error"));
+        assert!(!stdout.contains("late read error") && !stderr.contains("late read error"));
         if !replacing {
-            assert!(stderr.contains("The Cloud Deployment continues."));
+            assert!(stdout.contains("The Cloud Deployment continues."));
         }
     }
 }
@@ -852,12 +861,9 @@ fn losing_cloud_after_an_observation_failure_prints_the_notice() {
         },
         failed,
     ]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        stderr.contains("! volume observation failed on"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("volume observation failed on"), "{stderr}");
     assert_eq!(
         stderr.matches("volume query timed out").count(),
         1,

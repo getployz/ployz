@@ -455,6 +455,10 @@ context's name as a positional argument.
 
 A command prints its result on stdout and everything else on stderr: progress, warnings, the
 `next:` line, prompts and errors. `ployz service ls > services.txt` saves only the table.
+With `--json` everything is in the JSON instead and stderr stays quiet: what a person would read
+beside the result is the result's `notes` and `warnings`, an error carries the ones said before
+it, and a command that prints events or lines sends each as a `note` or `warning` event with its
+`message`. Only a failure after the result has printed still goes to stderr.
 
 A `retry:` line is the command you ran, with every flag you typed, such as `--ployz-config`,
 `--json` and `--why`, plus what the retry adds, such as `--yes`. Flags that
@@ -628,7 +632,7 @@ object as the last line:
 
 `plan` comes once for each deployment it follows, and lists what that deployment ships. `approval` comes only while a deploy waits on a link,
 and ends `approved`, `denied` (with the `reason` given), `timed_out` or `stopped`. `service` and
-`node` events use the words the progress lines on stderr use. `server add` sends `phase` events
+`node` events use the words the progress lines use, and those lines come too, as `note` events. `server add` sends `phase` events
 instead: `installing`, `enrolling`, `storage`, `joining` and `publishing`. Read the last line for
 the result. Without `--json`, when stderr isn't a terminal, the same progress prints one line at a
 time and nothing is redrawn. If the command fails before it prints anything,

@@ -1798,7 +1798,9 @@ async fn context_config_standalone_refills_the_selected_empty_context_signed_out
             .await
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let result: serde_json::Value =
+            serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap();
         assert_eq!(
             result.pointer("/cluster/name"),
             Some(&serde_json::json!("acme"))
