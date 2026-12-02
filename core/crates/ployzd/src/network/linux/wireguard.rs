@@ -567,16 +567,16 @@ impl NetworkPlane {
         let (planned, roamed_while_away) =
             rebuild_selections(planned, previous, &host.peers, selected, now);
         let applied = self.apply_peers(&planned, &set, &record)?;
-        let settled = applied.settled
-            && applied
-                .routed
-                .inspect_err(|error| {
-                    eprintln!(
-                        "failed to route the mesh, trying again: {error}",
-                        error = ployz_core::error_chain::inline(error),
-                    );
-                })
-                .is_ok();
+        let routed = applied
+            .routed
+            .inspect_err(|error| {
+                eprintln!(
+                    "failed to route the mesh, trying again: {error}",
+                    error = ployz_core::error_chain::inline(error),
+                );
+            })
+            .is_ok();
+        let settled = applied.settled && routed;
         self.endpoint_peers = planned;
         for (peer, endpoint) in roamed_while_away {
             memory.remember(peer, endpoint);
