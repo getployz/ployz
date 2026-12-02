@@ -402,8 +402,10 @@ pub async fn drain_machine_kept(
     report
 }
 
-/// [`Session::move_copy`] over `connections`, with the signed versions `store` keeps for
-/// `organization`, so the destination admits the copy's spec even when it never ran it.
+/// Move the copy of `service` (`namespace/name`) on `from` to `to` over `connections`,
+/// start-first, with the signed versions `store` keeps for `organization`, so the
+/// destination admits the copy's spec even when it never ran it. Past `deadline` the move
+/// is cancelled: it ends at its next safe point and still answers.
 ///
 /// # Errors
 /// Returns `invalid_argument` for no `connections` or a malformed `service`, `to` or
@@ -413,6 +415,7 @@ pub async fn move_copy_kept(
     expect: Option<crate::connect::ClusterExpectation>,
     (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
     (service, to, from): (&str, &str, &str),
+    deadline: std::time::Duration,
 ) -> Result<crate::service_move::ServiceMoveReport, RpcError> {
     let session = connect_expecting(
         connections,
@@ -422,6 +425,11 @@ pub async fn move_copy_kept(
     .await?;
     let approvals =
         crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
+    let cancel = session.inner.cancel.clone();
+    let timer = tokio::spawn(async move {
+        tokio::time::sleep(deadline).await;
+        cancel.cancel();
+    });
     let report = match session.client() {
         Ok(client) => {
             session
@@ -430,8 +438,50 @@ pub async fn move_copy_kept(
         }
         Err(error) => Err(error),
     };
+    timer.abort();
     session.close().await;
     report
+}
+
+/// Every Server holding a copy of `service` (`namespace/name`) the Engine would move, and
+/// where each copy could go now, read over `connections` with the signed versions `store`
+/// keeps for `organization`, as a move checks them. Nothing moves.
+///
+/// # Errors
+/// Returns `invalid_argument` for no `connections` or a malformed `service`, the
+/// connection's error when no Server can be reached, or the refusal that holds for every
+/// Server: the Service isn't found or stays where it is.
+pub async fn move_choices_kept(
+    connections: Vec<Connection>,
+    expect: Option<crate::connect::ClusterExpectation>,
+    (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
+    service: &str,
+) -> Result<Vec<crate::service_move::MoveSource>, RpcError> {
+    let service = ployz_core::QualifiedService::parse(service)
+        .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+    let session = connect_expecting(
+        connections,
+        Arc::new(crate::connect::SystemConnector::default()),
+        expect,
+    )
+    .await?;
+    let approvals =
+        crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
+    let choices = match session.client() {
+        Ok(mut client) => {
+            session
+                .until_closed(async {
+                    client
+                        .move_choices(&(&service).into(), approvals)
+                        .await
+                        .map_err(RpcError::from)
+                })
+                .await
+        }
+        Err(error) => Err(error),
+    };
+    session.close().await;
+    choices
 }
 
 /// [`connect_connections`] to nonempty `connections`, keeping the connection error.
@@ -1164,32 +1214,6 @@ impl Session {
             self.client()?,
             crate::deploy::Approvals::default(),
         )
-        .await
-    }
-
-    /// Every Server and whether the copy of `service` (`namespace/name`) on `from` could
-    /// move there now. Nothing moves.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, `service` or `from`
-    /// is malformed, or the copy can't move to any Server: the Service isn't found, has
-    /// no copy on `from`, or stays where it is.
-    pub async fn move_destinations(
-        &self,
-        service: &str,
-        from: &str,
-    ) -> Result<Vec<crate::service_move::MoveDestination>, RpcError> {
-        let service = ployz_core::QualifiedService::parse(service)
-            .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
-        let from = resolve_target(from)?;
-        let mut client = self.client()?;
-        self.until_closed(async {
-            client
-                .move_destinations(&(&service).into(), &from)
-                .await
-                .map_err(RpcError::from)
-        })
         .await
     }
 

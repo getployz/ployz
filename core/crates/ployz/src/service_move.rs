@@ -48,10 +48,20 @@ pub struct MoveDestination {
     pub refused: Option<DestinationRefused>,
 }
 
+/// A Server holding a copy the Engine would move, and where that copy could go.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveSource {
+    pub server: MachineRef,
+    pub destinations: Vec<MoveDestination>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum DestinationRefused {
     Here,
+    Unanswered,
+    Unfinished,
+    SourceNeedsUpgrade,
     RoleOff,
     Down,
     Unreached,
@@ -507,77 +517,117 @@ impl Client {
         }
     }
 
-    pub(crate) async fn move_destinations(
+    /// Every Server holding a copy of `service` the Engine would move, and for each, every
+    /// Server and why its copy can't go there. A Server whose Containers went unread is
+    /// Down or Unreached, and while one is, no destination is offered.
+    pub(crate) async fn move_choices(
         &mut self,
         service: &ServiceSelector,
-        from: &MachineTarget,
-    ) -> Result<Vec<MoveDestination>, MoveRefusal> {
+        approvals: Approvals,
+    ) -> Result<Vec<MoveSource>, MoveRefusal> {
         let machines = self.machines().await?;
         let snapshot = self.deploy_snapshot(machines).await?;
-        snapshot
-            .machines
+        let missing = snapshot
+            .container_failures
             .iter()
-            .map(|observed| {
-                let to = MachineTarget::from(&observed.machine.id);
-                let planned = plan(&snapshot, service, &to, Some(from))
-                    .and_then(|planned| planned.fits(&snapshot, false));
-                let refused = match planned {
-                    Ok(()) => None,
-                    Err(MoveRefusal::SameServer { .. }) => Some(DestinationRefused::Here),
-                    Err(MoveRefusal::TakesNoServices { why, .. }) => Some(match why {
-                        NoServices::RoleOff => DestinationRefused::RoleOff,
-                        NoServices::Down => DestinationRefused::Down,
-                        NoServices::Unreached => DestinationRefused::Unreached,
-                    }),
-                    Err(MoveRefusal::OutsideRows { .. }) => Some(DestinationRefused::OutsideRows),
-                    Err(MoveRefusal::OutsideRegions { .. }) => {
-                        Some(DestinationRefused::OutsideRegions)
-                    }
-                    Err(MoveRefusal::DoesNotFit {
-                        reason,
-                        service,
-                        to,
-                    }) => match *reason {
-                        StayReason::NoDestination { upgrade, .. } if !upgrade.is_empty() => {
+            .map(|failure| failure.machine_id)
+            .chain(snapshot.container_omissions.iter().copied())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut seen = snapshot.clone();
+        seen.container_failures.clear();
+        seen.container_omissions.clear();
+        let approved = Approved::new(self.clone(), approvals);
+        let mut sources = Vec::new();
+        for source in &seen.machines {
+            if missing.contains(&source.machine.id) {
+                continue;
+            }
+            let from = MachineTarget::from(&source.machine.id);
+            let source_lacks = !self
+                .readers_lacking(&seen, &[source.machine.id])
+                .await
+                .is_empty();
+            let mut destinations = Vec::new();
+            let mut moves_something = false;
+            for target in &seen.machines {
+                let refused = if missing.contains(&target.machine.id) {
+                    Some(if target.membership == MembershipObservation::Down {
+                        DestinationRefused::Down
+                    } else {
+                        DestinationRefused::Unreached
+                    })
+                } else {
+                    let to = MachineTarget::from(&target.machine.id);
+                    let fits = match plan(&seen, service, &to, Some(&from)) {
+                        Ok(planned) => self.fits_carried(&seen, &planned, &approved).await,
+                        Err(refusal) => Err(refusal),
+                    };
+                    let refused = match destination_refused(fits)? {
+                        None if !self
+                            .readers_lacking(&seen, &[target.machine.id])
+                            .await
+                            .is_empty() =>
+                        {
                             Some(DestinationRefused::NeedsUpgrade)
                         }
-                        StayReason::NoDestination { .. } => Some(DestinationRefused::NoRoom),
-                        reason @ (StayReason::Unobserved { .. }
-                        | StayReason::MidRollout
-                        | StayReason::Global
-                        | StayReason::BindMount { .. }
-                        | StayReason::Volume { .. }
-                        | StayReason::LastIn
-                        | StayReason::Unrecognized) => {
-                            return Err(MoveRefusal::DoesNotFit {
-                                service,
-                                to,
-                                reason: Box::new(reason),
-                            });
-                        }
-                    },
-                    Err(
-                        refusal @ (MoveRefusal::Service(_)
-                        | MoveRefusal::Server(_)
-                        | MoveRefusal::System { .. }
-                        | MoveRefusal::Global { .. }
-                        | MoveRefusal::Volume { .. }
-                        | MoveRefusal::BindMount { .. }
-                        | MoveRefusal::WhichCopy { .. }
-                        | MoveRefusal::NoCopy { .. }
-                        | MoveRefusal::Stays { .. }
-                        | MoveRefusal::Failed { .. }
-                        | MoveRefusal::SignedOut { .. }
-                        | MoveRefusal::Connect(_)
-                        | MoveRefusal::Cancelled),
-                    ) => return Err(refusal),
+                        refused => refused,
+                    };
+                    if !matches!(
+                        refused,
+                        Some(DestinationRefused::Here | DestinationRefused::Unfinished)
+                    ) {
+                        moves_something = true;
+                    }
+                    match refused {
+                        None if source_lacks => Some(DestinationRefused::SourceNeedsUpgrade),
+                        None if !missing.is_empty() => Some(DestinationRefused::Unanswered),
+                        refused => refused,
+                    }
                 };
-                Ok(MoveDestination {
-                    server: MachineRef::from(&observed.machine),
+                destinations.push(MoveDestination {
+                    server: MachineRef::from(&target.machine),
                     refused,
-                })
-            })
-            .collect()
+                });
+            }
+            if moves_something {
+                sources.push(MoveSource {
+                    server: MachineRef::from(&source.machine),
+                    destinations,
+                });
+            }
+        }
+        if sources.is_empty()
+            && let Some(first) = seen.machines.first()
+        {
+            plan(
+                &seen,
+                service,
+                &MachineTarget::from(&first.machine.id),
+                None,
+            )?;
+        }
+        Ok(sources)
+    }
+
+    /// What execution checks once the move is planned, before anything starts: the copy
+    /// fits on its destination with the receipt it carries, and every Server reading its
+    /// routes reads them batched.
+    async fn preflight(
+        &mut self,
+        snapshot: &DeploySnapshot,
+        planned: &Planned,
+        approved: &Approved,
+    ) -> Result<(), MoveRefusal> {
+        self.fits_carried(snapshot, planned, approved).await?;
+        let names = self
+            .readers_lacking(snapshot, &[planned.copy.machine_id, planned.to.id])
+            .await;
+        if names.is_empty() {
+            return Ok(());
+        }
+        Err(MoveRefusal::Server(
+            crate::deploy::PlanError::RouteReadsUnbatched { names }.into_rpc_error(),
+        ))
     }
 
     pub(crate) async fn move_copy(
@@ -592,11 +642,7 @@ impl Client {
         let snapshot = self.deploy_snapshot(machines).await?;
         let planned = plan(&snapshot, service, to, from)?;
         let mut approved = Approved::new(self.clone(), approvals);
-        let free = approved
-            .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
-            .await;
-        planned.fits(&snapshot, free)?;
-        self.readers_batch_routes(&snapshot, &planned).await?;
+        self.preflight(&snapshot, &planned, &approved).await?;
         if cancellation.is_cancelled() {
             return Err(MoveRefusal::Cancelled);
         }
@@ -656,34 +702,93 @@ impl Client {
         })
     }
 
-    async fn readers_batch_routes(
-        &mut self,
+    async fn fits_carried(
+        &self,
         snapshot: &DeploySnapshot,
         planned: &Planned,
+        approved: &Approved,
     ) -> Result<(), MoveRefusal> {
+        let free = approved
+            .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
+            .await;
+        planned.fits(snapshot, free)
+    }
+
+    /// The names of the Servers among `ids`, and this entry, that can't read routes
+    /// batched.
+    async fn readers_lacking(
+        &mut self,
+        snapshot: &DeploySnapshot,
+        ids: &[ployz_core::MachineId],
+    ) -> Vec<MachineName> {
         let entry = self.entry_machine();
         let readers = snapshot
             .machines
             .iter()
             .filter(|observed| {
-                observed.machine.id == planned.copy.machine_id
-                    || observed.machine.id == planned.to.id
-                    || Some(observed.machine.id) == entry
+                ids.contains(&observed.machine.id) || Some(observed.machine.id) == entry
             })
             .map(|observed| &observed.machine);
-        let names = crate::deploy::pipeline::lacking(
-            self,
-            ployz_core::READ_ROUTES_BATCH_CAPABILITY,
-            readers,
-        )
-        .await;
-        if names.is_empty() {
-            return Ok(());
-        }
-        Err(MoveRefusal::Server(
-            crate::deploy::PlanError::RouteReadsUnbatched { names }.into_rpc_error(),
-        ))
+        crate::deploy::pipeline::lacking(self, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
+            .await
     }
+}
+
+/// Why a destination is refused, when the refusal is that Server's own; a refusal that
+/// holds for every Server is the error.
+fn destination_refused(
+    preflight: Result<(), MoveRefusal>,
+) -> Result<Option<DestinationRefused>, MoveRefusal> {
+    let refused = match preflight {
+        Ok(()) => return Ok(None),
+        Err(MoveRefusal::SameServer { .. }) => DestinationRefused::Here,
+        Err(MoveRefusal::NoCopy { .. }) => DestinationRefused::Unfinished,
+        Err(MoveRefusal::TakesNoServices { why, .. }) => match why {
+            NoServices::RoleOff => DestinationRefused::RoleOff,
+            NoServices::Down => DestinationRefused::Down,
+            NoServices::Unreached => DestinationRefused::Unreached,
+        },
+        Err(MoveRefusal::OutsideRows { .. }) => DestinationRefused::OutsideRows,
+        Err(MoveRefusal::OutsideRegions { .. }) => DestinationRefused::OutsideRegions,
+        Err(MoveRefusal::DoesNotFit {
+            reason,
+            service,
+            to,
+        }) => match *reason {
+            StayReason::NoDestination { upgrade, .. } if !upgrade.is_empty() => {
+                DestinationRefused::NeedsUpgrade
+            }
+            StayReason::NoDestination { .. } => DestinationRefused::NoRoom,
+            reason @ (StayReason::Unobserved { .. }
+            | StayReason::MidRollout
+            | StayReason::Global
+            | StayReason::BindMount { .. }
+            | StayReason::Volume { .. }
+            | StayReason::LastIn
+            | StayReason::Unrecognized) => {
+                return Err(MoveRefusal::DoesNotFit {
+                    service,
+                    to,
+                    reason: Box::new(reason),
+                });
+            }
+        },
+        Err(
+            refusal @ (MoveRefusal::Service(_)
+            | MoveRefusal::Server(_)
+            | MoveRefusal::System { .. }
+            | MoveRefusal::Global { .. }
+            | MoveRefusal::Volume { .. }
+            | MoveRefusal::BindMount { .. }
+            | MoveRefusal::WhichCopy { .. }
+            | MoveRefusal::Stays { .. }
+            | MoveRefusal::Failed { .. }
+            | MoveRefusal::SignedOut { .. }
+            | MoveRefusal::Connect(_)
+            | MoveRefusal::Cancelled),
+        ) => return Err(refusal),
+    };
+    Ok(Some(refused))
 }
 
 #[cfg(test)]
