@@ -249,6 +249,7 @@ fn status_names_a_server_whose_docker_disk_is_nearly_full() {
         machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
             free_bytes,
             observed_at_unix_seconds: 1_700_000_000,
+            build_cache_floor_bytes: None,
         });
     }
     let attention = disk_attention(&listed(&[&one, &two], &[]));

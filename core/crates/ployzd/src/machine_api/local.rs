@@ -385,6 +385,16 @@ impl MachineRpc for MachineService {
             .inspect(expect::<op::Inspect>(request)?)
             .await;
         finish(details.map(|mut details| {
+            if let Some(ployz_core::TelemetryObservation::Full { host, .. }) =
+                &mut details.telemetry
+                && details
+                    .machine
+                    .as_ref()
+                    .is_some_and(|machine| machine.accepts_builds)
+            {
+                host.build_cache_floor_bytes =
+                    self.builds.cache_floor_bytes(host.docker_root().total());
+            }
             for rtt in &mut details.rtts {
                 let Some(machine) = &rtt.machine else {
                     continue;

@@ -11,7 +11,7 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 use super::super::route::connect_or_none;
-use crate::handlers::shared::disk::{full_disks, size};
+use crate::handlers::shared::disk::{disk_warning, disk_warnings, size};
 use crate::{
     connect::{ConnectError, TARGET_RPC_TIMEOUT},
     handlers::{Error, leaf_matches, runtime},
@@ -37,8 +37,8 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         if let Some(warning) = power_cut_warning(&machines) {
             ui::warn(warning);
         }
-        for full in full_disks(&machines, now) {
-            ui::warn(full.to_string());
+        for warning in disk_warnings(&machines, now) {
+            ui::warn(warning.to_string());
         }
         for observed in machines
             .iter()
@@ -374,6 +374,17 @@ async fn inspect(
                 crate::enrollment::output::machine_json(machine),
             );
         }
+    }
+    if let (Some(machine), Some(TelemetryObservation::Full { host, .. })) =
+        (&details.machine, &details.telemetry)
+        && let Some(warning) = disk_warning(
+            &machine.name,
+            host.docker_root().available(),
+            host.build_cache_floor_bytes,
+            None,
+        )
+    {
+        ui::warn(warning.reason());
     }
     let mut record = record(&details);
     if let Some(kept) = &kept {

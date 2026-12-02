@@ -751,14 +751,20 @@ fn execute_produce(
         if let Some(first) = cache.first {
             first(admission.resources.cache_floor());
         }
-        let collected = admission
+        let freed = admission
             .resources
             .collect_cache(&docker.releasing(), builder.name())
             .map_err(|error| error.at(Stage::Cleanup));
         if let Some(pruned) = cache.pruned {
-            pruned(collected.is_ok());
+            pruned(freed.is_ok());
         }
-        collected
+        let freed = freed?;
+        if let Some(freed) = freed {
+            progress(Progress::Output(
+                format!("Freed {freed} of build cache.\n").into_bytes(),
+            ));
+        }
+        Ok::<(), BuildError>(())
     };
     let result = match result {
         Ok(images) if deferred => Ok(images),

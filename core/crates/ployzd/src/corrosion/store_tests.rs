@@ -240,6 +240,42 @@ fn a_machine_publishes_only_while_its_record_participates() {
     assert_eq!(publishable_machine(&local, RuntimeOverlay::default()), None);
 }
 
+#[test]
+fn a_machine_that_stops_taking_builds_publishes_its_free_space_without_a_floor() {
+    let (mut machine, local) = participating_record();
+    machine.accepts_builds = false;
+    let local = LocalMachineRecord::parse(
+        LocalMachineBody::Participating {
+            machine: machine.clone(),
+            origin: ParticipationOrigin::Join {
+                bootstrap: vec![machine],
+            },
+        },
+        local.private_key().clone(),
+    )
+    .unwrap();
+    let reading = ployz_core::DockerDiskReading {
+        free_bytes: 4_100_000_000,
+        observed_at_unix_seconds: 1_700_000_000,
+        build_cache_floor_bytes: Some(8_100_000_000),
+    };
+    let published = publishable_machine(
+        &local,
+        RuntimeOverlay {
+            docker_disk: Some(reading),
+            ..RuntimeOverlay::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        published.runtime.docker_disk,
+        Some(ployz_core::DockerDiskReading {
+            build_cache_floor_bytes: None,
+            ..reading
+        })
+    );
+}
+
 #[tokio::test]
 async fn publisher_republishes_when_pool_committable_bytes_change() {
     use std::time::Duration;

@@ -264,7 +264,15 @@ pub(crate) fn publishable_machine(
             machine.runtime.storage = overlay.storage;
             machine.runtime.disk_sync = overlay.disk_sync;
             machine.runtime.memory_available_bytes = overlay.memory_available_bytes;
-            machine.runtime.docker_disk = overlay.docker_disk;
+            machine.runtime.docker_disk =
+                overlay
+                    .docker_disk
+                    .map(|disk| ployz_core::DockerDiskReading {
+                        build_cache_floor_bytes: disk
+                            .build_cache_floor_bytes
+                            .filter(|_| machine.accepts_builds),
+                        ..disk
+                    });
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
