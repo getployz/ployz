@@ -563,10 +563,9 @@ async fn copy_routes_refuse_while_a_held_pool_is_not_imported() {
     fs::write(test.0.join("machine-pool"), "").unwrap();
     for route in routes {
         let response = post(&socket, route, json!({"name": "data"})).await;
-        assert!(
-            response
-                .get("Err")
-                .is_some_and(|error| error.to_string().contains("not imported")),
+        assert_eq!(
+            response.pointer("/Err/code"),
+            Some(&json!("unavailable")),
             "{route}: {response}"
         );
     }
