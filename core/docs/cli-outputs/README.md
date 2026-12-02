@@ -35,7 +35,7 @@ These scripts are dev tooling that an operator runs on their own checkout. They 
 
 Each `.md` holds one block per command with its exit code, stdout and stderr. Each `.ansi` holds the same commands run under a terminal. Exit 124 means the capture's own timeout killed the command.
 
-Totals: 679 command blocks (store 230, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x386, 1 x163, 2 x94, 3 x13, 4 x7, 124 x9, 127 x1, 7 x1, none x5 (piped, typed TTY or killed runs).
+Totals: 679 command blocks (store 230, cloud 155, cluster 114, cloud-cluster 180); the `deploy --events` file excerpt in [cluster/deploy.md](cluster/deploy.md) is not one. Exits: 0 x386, 1 x163, 2 x95, 3 x13, 4 x7, 124 x7, 127 x1, 7 x1, none x7 (piped, typed TTY or killed runs); one [store/settings.md](store/settings.md) block holds two commands, each with its own exit.
 
 ## The contract as the code states it
 
@@ -123,7 +123,7 @@ Other waits print one line and block, and their ellipses differ. login prints `O
 
 ## 4. Prompts and confirmations
 
-Dominant: no prompt off a terminal. A destructive command without `--confirm` refuses (exit 2, `confirmation_required`), names the loss and prints the retry:
+Dominant: no prompt off a terminal. A destructive command without `--confirm` refuses (exit 4, `confirmation_required`), names the loss and prints the retry:
 
 ```
 error: Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes; this can't be undone. No changes made.
@@ -132,7 +132,7 @@ retry: ployz project rm scratch1 --confirm scratch1
 
 ([store/project.md](store/project.md)). On a TTY, project rm asks instead, `Type blog to continue:`, and Enter alone ends with `Cancelled. Nothing was removed.`
 
-- Wrong value. `--confirm scratch does not match Project scratch1. No changes made.` also exits 2 ([store/project.md](store/project.md)). Same for org rm and env rm.
+- Wrong value. `--confirm scratch does not match Project scratch1. No changes made.` exits 2 ([store/project.md](store/project.md)). Same for org rm and env rm.
 - What you type differs: `--confirm scratch1` for a Project, `--confirm shop/qa` for an Environment ([store/env.md](store/env.md)).
 - Volume loss. `This deletes the data of store. Accept each by name` (no period), then `retry: ployz deploy --accept-volume-loss store --expect-version 16:7:0.10:3db84a7b2f1973e4` ([cluster/volume.md](cluster/volume.md)).
 - `--yes`. cloud reset refuses with `…then confirm with --yes` and `retry: ployz cloud reset --yes` ([cloud/deploy.md](cloud/deploy.md)).
@@ -257,7 +257,7 @@ Dominant: one pretty-printed object on stdout (127 of 131 success outputs). The 
 | 124 | 7 | the capture's own timeout: `logs --follow` (3); in cloud/, a login (2), `github connect`, and a `deploy` follow that never ends |
 | 7, 127 | 2 | `ployz exec` passing through the remote code ([cloud-cluster/runtime.md](cloud-cluster/runtime.md), [cloud-cluster/errors.md](cloud-cluster/errors.md)) |
 
-7 blocks record no exit of their own: three typed TTY runs, two piped through `head`, and two port-forwards whose `# exit 124` lands in their stderr. Exit 2 now follows the error code, so a missing `--confirm` and a wrong one both exit 2. `ployz exec` can return 1, 2 or 3 from the remote command, which overlap ployz's own codes ([cluster/ps-logs-exec.md](cluster/ps-logs-exec.md)).
+7 blocks record no exit of their own: three typed TTY runs, two piped through `head`, and two port-forwards whose `# exit 124` lands in their stderr. The exit follows the error code, so a missing `--confirm` exits 4 and a wrong one exits 2. `ployz exec` can return 1, 2 or 3 from the remote command, which overlap ployz's own codes ([cluster/ps-logs-exec.md](cluster/ps-logs-exec.md)).
 
 ## 13. Help text
 
