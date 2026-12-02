@@ -421,8 +421,10 @@ fn deploy(
         ));
     }
     let prunes = admit.services.is_empty() && !admit.no_prune;
+    let mut services = admit.services.clone();
+    deployment::ship_shared_images(&environment.working, &mut services)?;
     let shipping = review::Shipping::Deploy {
-        services: &admit.services,
+        services: &services,
         upload: admit.upload.as_ref().map(|upload| &upload.digest),
     };
     let review = review::publish::review_for_save(
@@ -452,7 +454,7 @@ fn deploy(
             &who.organization,
             &saved_intent,
             &landing,
-            deployment::Scope::of(&admit.services, &[]),
+            deployment::Scope::of(&services, &[]),
             namespace.clone(),
             cluster_domain,
             opening.as_ref(),
@@ -523,7 +525,7 @@ fn deploy(
                 id: &admit.id,
                 push: None,
             },
-            &admit.services,
+            &services,
             upload,
             admit.message.clone(),
         ),
@@ -597,6 +599,18 @@ fn reapply(
     }
     if running.is_empty() {
         return Err(error::invalid("Name a service to redeploy.", json!({})));
+    }
+    let mut at = 0;
+    while let Some(shipped) = running.get(at).copied() {
+        at += 1;
+        for other in head.applied.services.iter().filter(|other| {
+            shipped.config.source.image_from() == Some(other.lineage_id.as_str())
+                || other.config.source.image_from() == Some(shipped.lineage_id.as_str())
+        }) {
+            if !running.contains(&other) {
+                running.push(other);
+            }
+        }
     }
     let services = running
         .iter()

@@ -477,3 +477,70 @@ fn a_members_preview_builds_on_its_pull_requests_push_run() {
         Some(ployz_store::GithubRule::Push(_))
     ));
 }
+
+#[test]
+fn a_preview_runs_a_service_that_runs_the_image_of_one_it_builds() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(40)).unwrap(),
+                environment: at("staging"),
+                name: ServiceName::parse("worker").unwrap(),
+                image: None,
+                template: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &Edit {
+                environment: at("staging"),
+                expect: None,
+                changes: vec![ployz_store::Change::Set {
+                    path: SettingPath::parse("worker.imageFrom").unwrap(),
+                    value: serde_json::json!("web"),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::Command::Publish(ployz_store::Publish {
+                id: None,
+                environment: at("staging"),
+                version: None,
+                message: None,
+                accept_volume_loss: Vec::new(),
+                rule: None,
+            }),
+        )
+        .unwrap();
+    let rule = sign_previews(&store, &who);
+    let worker = ServiceName::parse("worker").unwrap();
+    assert_eq!(
+        rule.service(&worker)
+            .and_then(|service| service.image_from.as_ref())
+            .map(ServiceName::as_str),
+        Some("web")
+    );
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let automated = store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    let admitted = automated.admitted.first().expect("the preview deploys");
+    let claimed = store
+        .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    assert!(
+        claimed.intent.target.iter().any(|spec| spec.name == worker),
+        "worker runs in the preview"
+    );
+}

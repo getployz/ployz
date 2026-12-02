@@ -460,29 +460,64 @@ pub(crate) async fn push_namespace_images(
             });
         }
     }
-    let mut pushing: futures_util::stream::FuturesUnordered<_> = deliveries
+    struct Push<'a> {
+        first: &'a BuiltService,
+        targets: BTreeSet<&'a String>,
+        members: Vec<&'a (&'a BuiltService, Vec<String>)>,
+    }
+    let mut pushes: Vec<Push> = Vec::new();
+    for delivery in &deliveries {
+        let (service, targets) = delivery;
+        let same = pushes.iter_mut().find(|push| {
+            push.first.machine_id == service.machine_id
+                && push.first.image == service.image
+                && push.first.built.reference == service.built.reference
+        });
+        match same {
+            Some(push) => {
+                push.targets.extend(targets);
+                push.members.push(delivery);
+            }
+            None => pushes.push(Push {
+                first: service,
+                targets: targets.iter().collect(),
+                members: vec![delivery],
+            }),
+        }
+    }
+    let mut pushing: futures_util::stream::FuturesUnordered<_> = pushes
         .iter()
         .enumerate()
-        .map(|(index, (service, targets))| {
+        .map(|(index, push)| {
+            let Push {
+                first: service,
+                targets,
+                members,
+            } = push;
             let mut client = client.clone();
-            let delivered = move |machine_id| {
-                progress(ImageDelivery::Delivered {
-                    image: service.image.clone(),
-                    service: service.name.clone(),
-                    machine_id,
-                });
+            let targets: Vec<String> = targets.iter().map(|target| (*target).clone()).collect();
+            let delivered = move |machine_id: MachineId| {
+                for (member, its) in members {
+                    if its.contains(&machine_id.to_string()) {
+                        progress(ImageDelivery::Delivered {
+                            image: member.image.clone(),
+                            service: member.name.clone(),
+                            machine_id,
+                        });
+                    }
+                }
             };
             async move {
                 let pushed = push_image(
                     &mut client,
                     service,
                     machines,
-                    targets,
+                    &targets,
                     cancellation,
                     &delivered,
                 )
                 .await;
-                (index, service, pushed)
+                (index, *service, pushed)
             }
         })
         .collect();

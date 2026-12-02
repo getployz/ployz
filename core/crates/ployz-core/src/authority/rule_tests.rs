@@ -65,6 +65,7 @@ fn rule() -> AutoDeployRule {
             policy: Some(policy()),
             secrets: None,
             seeded: None,
+            image_from: None,
         }],
         issued_at: Timestamp::from_millis(1_000).unwrap(),
         ended: false,
@@ -1558,4 +1559,42 @@ fn a_registry_rule_builds_nothing() {
     let mut github = approved_rule();
     github.services[0].policy = None;
     assert!(github.well_formed().is_err());
+}
+
+#[test]
+fn a_service_runs_the_build_of_the_one_the_rule_says_it_runs_the_image_of() {
+    let mut worker = requested_json();
+    worker["name"] = json!("worker");
+    let mut shared = RuleService {
+        name: crate::ServiceName::parse("worker").unwrap(),
+        template: template(
+            &requested(worker.clone()),
+            &Namespace::parse("app").unwrap(),
+        )
+        .unwrap(),
+        policy: None,
+        secrets: None,
+        seeded: None,
+        image_from: Some(web()),
+    };
+    let mut rule = approved_rule();
+    rule.services.push(shared.clone());
+    assert_eq!(rule.well_formed(), Ok(()), "every Server opens the rule");
+    assert_eq!(
+        create(
+            &rule,
+            &built(),
+            worker.clone(),
+            ContainerKind::ServiceContainer
+        ),
+        Ok(BuiltImageDigest::from_bytes([0x44; 32]))
+    );
+    shared.image_from = None;
+    rule.services[1] = shared;
+    assert_eq!(
+        create(&rule, &built(), worker, ContainerKind::ServiceContainer),
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Service
+        })
+    );
 }

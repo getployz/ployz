@@ -1,6 +1,6 @@
 //! What proves a rule build's image to a Server: its run's image token, then what a Server issued once it checked the image online.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{
     AutoDeployRule, BuildClaim, BuildStage, BuiltImageDigest, CommitAuthority, RuleEvidence,
@@ -129,7 +129,8 @@ pub(crate) fn keep_verified(
             json!({ "deployment": id }),
         ));
     }
-    for (service, verified) in kept {
+    for verified in kept.values() {
+        let service = &verified.claim.service;
         let verified = json_text(verified);
         tx.execute(
             "UPDATE config_build SET verified = ?3 WHERE deployment_id = ?1 AND service = ?2",
@@ -160,20 +161,36 @@ pub(crate) fn verified_proof(
     // The claim names its image in hex, so this narrows the rows; the decode below
     // confirms each.
     let named = format!("%{}%", hex_of(&image));
-    let rows = tx.query(
-        "SELECT r.rule, b.verified FROM config_build b \
-         JOIN config_deployment d ON d.id = b.deployment_id \
-         JOIN config_auto_deploy_rule r ON r.environment_id = d.environment_id \
-         WHERE b.organization_id = ?1 AND d.namespace = ?2 AND b.service = ?3 \
-           AND b.verified LIKE ?4 \
-         ORDER BY d.admitted DESC, d.id",
-        &[
-            organization.into(),
-            namespace.as_str().into(),
-            service.as_str().into(),
-            named.as_str().into(),
-        ],
+    let kept_rules = tx.query(
+        "SELECT DISTINCT r.rule FROM config_auto_deploy_rule r \
+         JOIN config_deployment d ON d.environment_id = r.environment_id \
+         WHERE d.organization_id = ?1 AND d.namespace = ?2",
+        &[organization.into(), namespace.as_str().into()],
     )?;
+    let mut builders = BTreeSet::new();
+    for row in &kept_rules {
+        let rule: Signed<AutoDeployRule> = row.json(0, "Automatic deploy rule")?;
+        if let Ok(rule) = rule.open() {
+            builders.insert(rule.built_by(service).clone());
+        }
+    }
+    let mut rows = Vec::new();
+    for builder in &builders {
+        rows.extend(tx.query(
+            "SELECT r.rule, b.verified FROM config_build b \
+             JOIN config_deployment d ON d.id = b.deployment_id \
+             JOIN config_auto_deploy_rule r ON r.environment_id = d.environment_id \
+             WHERE b.organization_id = ?1 AND d.namespace = ?2 AND b.service = ?3 \
+               AND b.verified LIKE ?4 \
+             ORDER BY d.admitted DESC, d.id",
+            &[
+                organization.into(),
+                namespace.as_str().into(),
+                builder.as_str().into(),
+                named.as_str().into(),
+            ],
+        )?);
+    }
     for row in &rows {
         let rule: Signed<AutoDeployRule> = row.json(0, "Automatic deploy rule")?;
         let kept: VerifiedClaim = row.json(1, "verified build")?;
@@ -181,7 +198,7 @@ pub(crate) fn verified_proof(
             continue;
         };
         if kept.image() == Some(image)
-            && kept.claim.service == *service
+            && kept.claim.service == *current.built_by(service)
             && (kept.claim.rule, kept.claim.generation) == (current.rule, current.generation)
         {
             return Ok(Some(RuleProof {

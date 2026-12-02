@@ -384,12 +384,14 @@ pub(crate) fn plan(
     }
     let landing = deployment::Landing::of(&review.head);
     let opening = deployment::Opening::of(tx, &environment.summary.id, &namespace)?;
+    let mut services = query.services.clone();
+    deployment::ship_shared_images(&target, &mut services)?;
     let frozen = deployment::freeze(
         &environment.summary.id,
         &who.organization,
         &target,
         &landing,
-        deployment::Scope::of(&query.services, &removed),
+        deployment::Scope::of(&services, &removed),
         namespace.clone(),
         None,
         opening.as_ref(),
@@ -399,7 +401,7 @@ pub(crate) fn plan(
             // The specs of the Services it ships, for a Device to approve before it
             // admits the Deploy.
             trusted.writes(&environment.summary.id)?;
-            let lowered = saved_target(tx, who, trusted, (&environment, &target), &query.services)?;
+            let lowered = saved_target(tx, who, trusted, (&environment, &target), &services)?;
             let unsigned = deployment::versions::unsigned(
                 tx,
                 (
