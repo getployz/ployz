@@ -217,7 +217,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         ))?;
 
         let catch_up = runtime.block_on(async {
-            let mut entry = super::super::reconnect_client(matches, options.context()).await?;
+            let mut entry = super::super::reconnect_client(matches, Some(&context_name)).await?;
             Ok::<_, Error>(crate::enrollment::catch_up::follow_globals(&mut entry, &assigned).await)
         })?;
         catch_up.map_err(|error| {
