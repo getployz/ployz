@@ -340,7 +340,14 @@ impl Drop for RecordOwner {
         }
         let (closed, _) = oneshot::channel();
         let _ = self.mailbox.send(Message::Close(closed));
-        let _ = thread.join();
+        match tokio::runtime::Handle::try_current().map(|runtime| runtime.runtime_flavor()) {
+            Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
+                let _ = tokio::task::block_in_place(|| thread.join());
+            }
+            _ => {
+                let _ = thread.join();
+            }
+        }
     }
 }
 
@@ -455,6 +462,33 @@ mod tests {
             drop(clone);
             LocalMachineStore::open(dir.path()).expect("released by the last drop");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn dropping_the_last_handle_on_a_worker_leaves_the_worker_to_other_tasks() {
+        let (dir, owner) = owner();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (entered, inside) = tokio::sync::oneshot::channel();
+        owner
+            .enqueue(move |_| {
+                let _ = entered.send(());
+                let _ = released.recv();
+            })
+            .unwrap();
+        let (dropping, dropped) = tokio::sync::oneshot::channel();
+        let releasing = tokio::spawn(async move {
+            inside.await.unwrap();
+            dropped.await.unwrap();
+            release.send(()).unwrap();
+        });
+
+        let drop_last = tokio::spawn(async move {
+            dropping.send(()).unwrap();
+            drop(owner);
+        });
+        drop_last.await.unwrap();
+        releasing.await.unwrap();
+        LocalMachineStore::open(dir.path()).expect("released by the last drop");
     }
 
     #[test]
