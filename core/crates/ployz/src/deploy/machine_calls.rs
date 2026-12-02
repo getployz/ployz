@@ -631,6 +631,7 @@ pub(crate) struct StartedReplica {
     pub(crate) machine: MachineId,
     pub(crate) service: ployz_core::ServiceName,
     pub(crate) container: ContainerId,
+    pub(crate) replaces: Option<ContainerId>,
 }
 
 #[derive(Clone, Default)]
@@ -669,17 +670,6 @@ impl Approved {
         self.started.clone()
     }
 
-    fn note_ensured(
-        &self,
-        machine_id: &MachineId,
-        replica: Option<NewReplica>,
-        ensured: &EnsuredContainer,
-    ) {
-        if let EnsuredContainer::Ensured { now, health, .. } = ensured {
-            self.note_started(machine_id, replica, now, health.as_ref());
-        }
-    }
-
     fn note_started(
         &self,
         machine_id: &MachineId,
@@ -697,6 +687,7 @@ impl Approved {
                 machine: *machine_id,
                 service: replica.service,
                 container: observed.container_id,
+                replaces: replica.replaces,
             });
         }
     }
@@ -725,12 +716,14 @@ fn new_replica_service(want: &ContainerWant) -> Option<NewReplica> {
     Some(NewReplica {
         service: new.slot.service.clone(),
         deploy: new.deployment_id.clone()?,
+        replaces: new.replaces,
     })
 }
 
 struct NewReplica {
     service: ployz_core::ServiceName,
     deploy: ployz_core::DeploymentLogId,
+    replaces: Option<ContainerId>,
 }
 
 impl Session for Approved {
@@ -800,13 +793,9 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
-        let replica = new_replica_service(&want);
-        let ensured = self
-            .client
+        self.client
             .ensure_created(machine_id, want, Some(&self.approvals))
-            .await?;
-        self.note_ensured(machine_id, replica, &ensured);
-        Ok(ensured)
+            .await
     }
 
     async fn inspect_container(

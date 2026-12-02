@@ -1670,11 +1670,15 @@ impl Run {
                 failed = completed
                     .iter()
                     .position(|operation| {
-                        matches!(
-                            operation,
-                            DeployOperation::RunContainer { .. }
-                                | DeployOperation::ReplaceContainer(_)
-                        ) && operation.machine_id() == replica.machine
+                        let made_it = match (operation, replica.replaces) {
+                            (DeployOperation::RunContainer { .. }, None) => true,
+                            (DeployOperation::ReplaceContainer(replacement), Some(old)) => {
+                                replacement.old_container_id == old
+                            }
+                            _ => false,
+                        };
+                        made_it
+                            && operation.machine_id() == replica.machine
                             && operation.service_name() == Some(&replica.service)
                     })
                     .map(|index| (index, error));
