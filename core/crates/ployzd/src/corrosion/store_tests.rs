@@ -1811,10 +1811,6 @@ async fn store_preserves_published_identities_and_keyed_incomplete_rows() {
     task.abort();
 }
 
-/// A newer Machine may add optional fields to any replicated body; this reader
-/// must still recover every value it knows.
-/// A Qualified Service's read lists each of its rows whatever the Service ID, and no row
-/// of the same name in another Namespace, of no Service or that won't decode elsewhere.
 #[tokio::test]
 async fn a_service_read_lists_only_the_rows_of_that_qualified_service() {
     let machine = MachineId::parse("a".repeat(32)).unwrap();
@@ -1865,14 +1861,20 @@ async fn a_service_read_lists_only_the_rows_of_that_qualified_service() {
     assert!(store.containers().await.is_err());
     task.abort();
 
-    let db = corrosion_db();
-    insert(&db, '1', &"b".repeat(32), row('1', "app", 'd').to_string());
-    let (store, task) = identity_store(db).await;
-    assert!(store.service_containers(&service).await.is_err());
-    task.abort();
+    let mut undecodable = row('8', "app", 'd');
+    undecodable.as_object_mut().unwrap().remove("kind");
+    for (id, owner, document) in [
+        ('1', "b".repeat(32), row('1', "app", 'd')),
+        ('8', machine.to_string(), undecodable),
+    ] {
+        let db = corrosion_db();
+        insert(&db, id, &owner, document.to_string());
+        let (store, task) = identity_store(db).await;
+        assert!(store.service_containers(&service).await.is_err(), "{id}");
+        task.abort();
+    }
 }
 
-/// A read of some Volume names lists their rows on every Machine and no other name.
 #[tokio::test]
 async fn a_named_volume_read_lists_only_those_names() {
     let volume = |machine: char, name: &str| DockerVolume {
@@ -1919,6 +1921,8 @@ async fn a_named_volume_read_lists_only_those_names() {
     task.abort();
 }
 
+/// A newer Machine may add optional fields to any replicated body; this reader
+/// must still recover every value it knows.
 #[tokio::test]
 async fn replicated_bodies_ignore_fields_from_newer_machines() {
     fn with_future_field(mut body: serde_json::Value) -> String {

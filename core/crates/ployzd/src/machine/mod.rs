@@ -500,9 +500,8 @@ impl LocalMachineRecord {
     }
 
     /// The one Machine this record pins, itself included, whose management address is
-    /// `address`. `None` when none or several do. Only a hint: the address the record
-    /// derives says nothing of the row the store holds now.
-    pub(crate) fn pinned_at(&self, address: &ployz_core::ManagementAddress) -> Option<MachineId> {
+    /// `address`. `None` when none or several do.
+    pub(crate) fn pin_hint_at(&self, address: &ployz_core::ManagementAddress) -> Option<MachineId> {
         let mut pinned = self
             .machine()
             .map(ployz_core::authority::Member::from)

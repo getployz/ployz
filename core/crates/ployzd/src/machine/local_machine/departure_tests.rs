@@ -256,8 +256,7 @@ fn held(machine_id: MachineId, role: &str) -> DockerVolume {
     .unwrap()
 }
 
-/// A participating Machine whose Cluster, and its Machines view, knows `other` as a peer
-/// named `fsn-2`.
+/// A participating Machine whose Cluster knows `other` as a peer named `fsn-2`.
 async fn participating() -> (Harness, MachineId) {
     let test = harness(true).await;
     let replicated = test.local.replicated().unwrap().clone();
@@ -377,16 +376,12 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
     }
 }
 
-/// `role`'s copy of Volume `app_logs` on `machine`.
 fn held_logs(machine_id: MachineId, role: &str) -> DockerVolume {
     let mut volume = held(machine_id, role);
     volume.id.name = ployz_core::DockerVolumeName::parse("app_logs").unwrap();
     volume
 }
 
-/// The copies elsewhere are read once, after every mount here is inspected: a copy of the
-/// last mount published while it is inspected refuses it, and no mount is prepared. An
-/// earlier mount's refusal answers before a later mount that couldn't be inspected.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_mount_is_inspected_before_the_copies_elsewhere_are_read() {
     let spec = spec_with_sources(vec![

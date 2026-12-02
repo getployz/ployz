@@ -99,7 +99,6 @@ impl MachineView {
         Self { latest }
     }
 
-    /// A view that holds what the returned sender last sent, `None` until then.
     #[cfg(test)]
     pub(crate) fn fed() -> (watch::Sender<MachinesSnapshot>, Self) {
         let (feed, latest) = watch::channel(None);

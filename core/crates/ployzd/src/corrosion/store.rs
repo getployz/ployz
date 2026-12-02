@@ -831,8 +831,11 @@ impl ReplicatedStore {
     /// The Machine `id` as [`Self::machines`] accepts it, reading every row only when this
     /// Machine's record doesn't already trust it as a Member.
     pub(crate) async fn peer(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
-        if let Some(member) = self.trusted_member(id).await? {
-            return Ok(Some(member));
+        if let Some(member) = self.pinned_row(id).await? {
+            self.refresh_removed_members().await?;
+            if self.trusts_member(&member) {
+                return Ok(Some(member));
+            }
         }
         Ok(self
             .machines()
@@ -842,25 +845,19 @@ impl ReplicatedStore {
             .find(|machine| machine.id == *id))
     }
 
-    /// `id`'s row when this Machine's record trusts it as a Member, after recording every
-    /// removal this store shows: a deleted Member's WireGuard key refuses a row that reuses
-    /// it under another ID. `None` when the record doesn't trust the row, so the caller
-    /// reads [`Self::machines`], which also accepts and pins approved rows.
-    pub(crate) async fn trusted_member(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
-        let Some(owner) = &self.authority else {
-            return Ok(None);
-        };
-        let Some(candidate) = self.machine(id.as_str()).await? else {
-            return Ok(None);
-        };
-        if !owner.record().trusts_member(&candidate) {
-            return Ok(None);
-        }
-        self.record_removed(owner, &[]).await?;
-        Ok(owner
-            .record()
-            .trusts_member(&candidate)
-            .then_some(candidate))
+    /// `id`'s row when this Machine's record trusts it as a Member. Trust read before
+    /// [`Self::refresh_removed_members`] misses a deleted Member that shared its key.
+    pub(crate) async fn pinned_row(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
+        Ok(self
+            .machine(id.as_str())
+            .await?
+            .filter(|machine| self.trusts_member(machine)))
+    }
+
+    pub(crate) fn trusts_member(&self, machine: &Machine) -> bool {
+        self.authority
+            .as_ref()
+            .is_some_and(|owner| owner.record().trusts_member(machine))
     }
 
     pub async fn refresh_removed_members(&self) -> Result<(), Error> {
@@ -976,8 +973,7 @@ impl ReplicatedStore {
         .await
     }
 
-    /// The Container rows whose document names `service`. A row without one, such as an
-    /// incomplete row, isn't listed at all.
+    /// [`Self::containers`] of the rows whose document names `service`.
     pub(crate) async fn service_containers(
         &self,
         service: &QualifiedService,
@@ -1098,11 +1094,6 @@ impl ReplicatedStore {
         .await
     }
 
-    /// [`Self::volumes`] of only the rows named in `names`, on any Machine.
-    ///
-    /// # Errors
-    ///
-    /// Returns if rows cannot be read or decoded.
     pub(crate) async fn named_volumes(
         &self,
         names: &[&DockerVolumeName],

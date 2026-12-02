@@ -329,8 +329,6 @@ async fn a_member_is_removed_by_its_deleted_row_and_never_by_its_absence() {
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
-/// A trusted Member read by its ID alone is refused once another trusted Member with its
-/// WireGuard key shows deleted, even when the deletion lands while its row is in flight.
 #[tokio::test]
 async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
     use crate::corrosion::fake_cluster::{corrosion_db, held_identity_store};
@@ -386,7 +384,7 @@ async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
     let read = tokio::spawn({
         let replicated = replicated.clone();
         let id = alias.id;
-        async move { replicated.trusted_member(&id).await }
+        async move { replicated.peer(&id).await }
     });
     gate.wait().await;
     store.forget_machine(&rekeyed.id).await.unwrap();
