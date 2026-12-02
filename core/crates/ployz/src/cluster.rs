@@ -1289,6 +1289,7 @@ pub(crate) fn snapshot_from_partial(
         container_failures,
         container_omissions,
         capacity: Some(capacity),
+        stored_holders: None,
     })
 }
 

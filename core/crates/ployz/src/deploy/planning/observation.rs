@@ -1,11 +1,13 @@
 //! Qualify existing snapshot warnings against bound work, never the whole desired target.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::DeploySnapshot;
 use crate::deploy::ListingGapKind;
 use ployz_core::{
-    DeployWarning, MachineId, MembershipEvidence, Namespace, ObservationGap, ObservationGapReason,
-    ObservationKind, QualifiedService, RequestedServiceSpec, ServicePlacementEligibility,
-    ServiceRemovals,
+    DeployWarning, DockerVolumeName, MachineId, MembershipEvidence, Namespace, ObservationGap,
+    ObservationGapReason, ObservationKind, QualifiedService, RequestedServiceSpec, ServiceMode,
+    ServicePlacementEligibility, ServiceRemovals,
 };
 
 /// `removals` names the Services this Deploy must take out wherever they run, and
@@ -201,6 +203,141 @@ pub(super) fn warnings(
         .collect();
     warnings.extend(away);
     warnings
+}
+
+/// Clear the gap of each Server this Deploy picked nothing on, that went unanswered or
+/// down, and that the entry's store shows holding nothing of `namespace`: its warning
+/// still names it, and the Deploy is whole without it. A Deploy that removes anything,
+/// a Global Service it could run, a first copy pinned to it, or a store that couldn't
+/// be read keeps the gap.
+pub(super) fn release_unpicked(
+    warnings: &mut Vec<DeployWarning>,
+    namespace: &Namespace,
+    requested: &[RequestedServiceSpec],
+    removing: bool,
+    snapshot: &DeploySnapshot,
+    picked: &BTreeSet<MachineId>,
+    first_copies: &BTreeMap<DockerVolumeName, MachineId>,
+) {
+    let Some(holders) = &snapshot.stored_holders else {
+        return;
+    };
+    if removing {
+        return;
+    }
+    let mut released = BTreeSet::new();
+    for warning in warnings.iter_mut() {
+        let (kind, machine_id, gap) = match warning {
+            DeployWarning::ObservationFailed {
+                kind,
+                machine_id,
+                gap: gap @ Some(_),
+                ..
+            }
+            | DeployWarning::ObservationOmitted {
+                kind,
+                machine_id,
+                gap: gap @ Some(_),
+            } => (*kind, *machine_id, gap),
+            DeployWarning::ObservationFailed { gap: None, .. }
+            | DeployWarning::ObservationOmitted { gap: None, .. }
+            | DeployWarning::StorageHeadroom { .. }
+            | DeployWarning::RetiredDiskDisclaimer
+            | DeployWarning::StorageObservationUnknown { .. }
+            | DeployWarning::IngressHostname { .. }
+            | DeployWarning::ObserverRelativeHostnameConflict
+            | DeployWarning::SkippedDependencyHealth { .. }
+            | DeployWarning::ImagePortMismatch { .. }
+            | DeployWarning::LeftRunning { .. }
+            | DeployWarning::CleanupUnconfirmed { .. }
+            | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::MovedOff { .. }
+            | DeployWarning::CopiesShare { .. }
+            | DeployWarning::NotInStore { .. }
+            | DeployWarning::Unrecognized => continue,
+        };
+        let Some(machine) = snapshot.machine(machine_id) else {
+            continue;
+        };
+        let unanswered = match kind {
+            ObservationKind::Container => snapshot.silent(machine),
+            ObservationKind::Volume => {
+                snapshot
+                    .volume_snapshot
+                    .machine_failures
+                    .iter()
+                    .any(|failure| {
+                        failure.machine_id == machine_id && failure.error.target_unanswered()
+                    })
+            }
+            ObservationKind::Unrecognized => false,
+        };
+        let down = gap
+            .as_ref()
+            .is_some_and(|gap| gap.reason == ObservationGapReason::Down);
+        let global = requested.iter().any(|spec| {
+            matches!(spec.mode, ServiceMode::Global)
+                && !matches!(
+                    spec.placement_eligibility_in_namespace(
+                        namespace,
+                        &machine.machine,
+                        machine.storage.as_ref()
+                    ),
+                    ServicePlacementEligibility::Ineligible(_)
+                )
+        });
+        if (unanswered || down)
+            && !global
+            && !picked.contains(&machine_id)
+            && !holders.contains(&machine_id)
+            && !first_copies.values().any(|home| *home == machine_id)
+            && !affected_existing(kind, machine_id, namespace, requested, &[], snapshot)
+        {
+            *gap = None;
+            released.insert(machine.machine.name.clone());
+        }
+    }
+    released.retain(|name| {
+        snapshot
+            .machines
+            .iter()
+            .filter(|machine| machine.machine.name == *name)
+            .count()
+            == 1
+    });
+    warnings.retain(|warning| match warning {
+        DeployWarning::MixedAfterReturn { machine } => {
+            !released.iter().any(|name| name.as_str() == machine)
+        }
+        DeployWarning::MovedOff { machine, .. } => !released.contains(machine),
+        DeployWarning::StorageHeadroom { .. }
+        | DeployWarning::RetiredDiskDisclaimer
+        | DeployWarning::ObservationFailed { .. }
+        | DeployWarning::ObservationOmitted { .. }
+        | DeployWarning::StorageObservationUnknown { .. }
+        | DeployWarning::IngressHostname { .. }
+        | DeployWarning::ObserverRelativeHostnameConflict
+        | DeployWarning::SkippedDependencyHealth { .. }
+        | DeployWarning::ImagePortMismatch { .. }
+        | DeployWarning::LeftRunning { .. }
+        | DeployWarning::CleanupUnconfirmed { .. }
+        | DeployWarning::CopiesShare { .. }
+        | DeployWarning::NotInStore { .. }
+        | DeployWarning::Unrecognized => true,
+    });
+    for warning in warnings.iter_mut() {
+        if let DeployWarning::ObservationFailed {
+            machine_id,
+            machine_name: machine_name @ None,
+            gap: None,
+            ..
+        } = warning
+            && let Some(machine) = snapshot.machine(*machine_id)
+            && released.contains(&machine.machine.name)
+        {
+            *machine_name = Some(machine.machine.name.clone());
+        }
+    }
 }
 
 fn relevant_kind(kind: ObservationKind, spec: &RequestedServiceSpec) -> bool {
@@ -575,5 +712,70 @@ mod tests {
                 (named('5'), "no answer".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn an_unanswered_server_the_deploy_neither_picked_nor_holds_is_only_named() {
+        use ployz_core::ServiceMode;
+        let a = crate::global_fixtures::machine('a', "web-1");
+        let b = crate::global_fixtures::machine('b', "web-2");
+        let replicated = crate::global_fixtures::requested(ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::MIN,
+        });
+        let global = crate::global_fixtures::requested(ServiceMode::Global);
+        let gap_on_b = |spec: &RequestedServiceSpec,
+                        holders: Option<BTreeSet<MachineId>>,
+                        removing: bool,
+                        picked: &[MachineId]| {
+            let snapshot = DeploySnapshot {
+                machines: [&a, &b]
+                    .map(|machine| {
+                        MachineObservation::new(machine.clone(), MembershipObservation::Up)
+                    })
+                    .to_vec(),
+                container_failures: vec![MachineFailure {
+                    machine_id: b.id,
+                    error: RpcError::unanswered_target(
+                        RpcErrorCode::Unavailable,
+                        "target Machine RPC timed out".into(),
+                    ),
+                }],
+                stored_holders: holders,
+                ..Default::default()
+            };
+            let namespace = Namespace::parse("shop").unwrap();
+            let requested = std::slice::from_ref(spec);
+            let mut warnings = warnings(
+                &namespace,
+                requested,
+                &[],
+                &ServiceRemovals::default(),
+                &snapshot,
+            );
+            release_unpicked(
+                &mut warnings,
+                &namespace,
+                requested,
+                removing,
+                &snapshot,
+                &picked.iter().copied().collect(),
+                &BTreeMap::new(),
+            );
+            warnings
+                .iter()
+                .any(|warning| warning.observation_gap().is_some())
+        };
+        let none = Some(BTreeSet::new());
+        assert!(!gap_on_b(&replicated, none.clone(), false, &[a.id]));
+        assert!(gap_on_b(&replicated, None, false, &[a.id]));
+        assert!(gap_on_b(
+            &replicated,
+            Some(BTreeSet::from([b.id])),
+            false,
+            &[a.id]
+        ));
+        assert!(gap_on_b(&replicated, none.clone(), true, &[a.id]));
+        assert!(gap_on_b(&replicated, none.clone(), false, &[b.id]));
+        assert!(gap_on_b(&global, none, false, &[a.id]));
     }
 }
