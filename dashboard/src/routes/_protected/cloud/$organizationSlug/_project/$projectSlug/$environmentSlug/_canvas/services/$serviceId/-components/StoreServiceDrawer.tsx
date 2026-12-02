@@ -57,7 +57,8 @@ import { StoreNetworkingSection } from "./StoreNetworkingSection";
 import { CappedHint, StoreReplicasRows } from "./StoreReplicasRows";
 import { deployedServiceIdentity, useServiceRuntime } from "./useServiceRuntime";
 import { useServiceAct } from "#/modules/service-act/service-act.hooks";
-import { ServiceActAlert, ServiceActions } from "./ServiceActions";
+import { ServiceActAlert, ServiceActions, ServiceMoveAlert } from "./ServiceActions";
+import { useServiceMove } from "#/modules/service-move/service-move.hooks";
 import { ContainerLogs } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/logs/container-logs";
 import { Skeleton } from "#/components/ui/skeleton";
 import { ItemGroup } from "#/components/ui/item";
@@ -140,6 +141,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const asks = useProtectedAsk(organizationSlug, store);
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
   const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "", asks });
+  const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === params.serviceId);
   // A stale link, or removed while open (from the CLI; the drawer's own Delete closes it).
@@ -218,7 +220,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
-        actions={<ServiceActions state={state} namespace={namespace} act={act} asks={asks} />}>
+        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} asks={asks} />}>
         <div className="min-w-0"><CanvasInspectorNameEditor
           value={shownName}
           schema={nameSchema(service, services)}
@@ -231,6 +233,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
       </CanvasInspectorHeader>
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
         <ServiceActAlert act={act} />
+        <ServiceMoveAlert move={move} />
         <Tabs value={tab ?? "settings"}
           onValueChange={(value) => {
             if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });

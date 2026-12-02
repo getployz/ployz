@@ -39,6 +39,36 @@ pub enum OldCopy {
     Unread { unconfirmed: Unconfirmed },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveDestination {
+    pub server: MachineRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<DestinationRefused>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct MoveSource {
+    pub server: MachineRef,
+    pub destinations: Vec<MoveDestination>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationRefused {
+    Here,
+    Unanswered,
+    Unfinished,
+    SourceNeedsUpgrade,
+    RoleOff,
+    Down,
+    Unreached,
+    OutsideRows,
+    OutsideRegions,
+    NeedsUpgrade,
+    NoRoom,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MoveRefusal {
     #[error(transparent)]
@@ -485,6 +515,88 @@ impl Client {
         }
     }
 
+    pub(crate) async fn move_choices(
+        &mut self,
+        service: &ServiceSelector,
+        approvals: Approvals,
+    ) -> Result<Vec<MoveSource>, MoveRefusal> {
+        let machines = self.machines().await?;
+        let (seen, unread) = self.deploy_snapshot(machines).await?.without_unread();
+        let unanswered = !unread.is_empty();
+        let entry = self.entry_machine();
+        let approved = Approved::new(self.clone(), approvals);
+        let mut sources = Vec::new();
+        for source in move_sources(&seen, &unread, service)? {
+            let source = seen.machine(source).expect("a source is in the snapshot");
+            let from = MachineTarget::from(&source.machine.id);
+            let source_lacks = !self
+                .lacking_batched_route_reads(&seen, [source.machine.id].into_iter().chain(entry))
+                .await
+                .is_empty();
+            let mut destinations = Vec::new();
+            for target in &seen.machines {
+                let refused = if unread.contains(&target.machine.id) {
+                    Some(unread_refused(target))
+                } else {
+                    let to = MachineTarget::from(&target.machine.id);
+                    let fits = match plan(&seen, service, &to, Some(&from)) {
+                        Ok(planned) => self.fits_carried(&seen, &planned, &approved).await,
+                        Err(refusal) => Err(refusal),
+                    };
+                    match destination_refused(fits)? {
+                        Some(refused) => Some(refused),
+                        None if unanswered => Some(DestinationRefused::Unanswered),
+                        None if !self
+                            .lacking_batched_route_reads(
+                                &seen,
+                                [target.machine.id].into_iter().chain(entry),
+                            )
+                            .await
+                            .is_empty() =>
+                        {
+                            Some(DestinationRefused::NeedsUpgrade)
+                        }
+                        None if source_lacks => Some(DestinationRefused::SourceNeedsUpgrade),
+                        None => None,
+                    }
+                };
+                destinations.push(MoveDestination {
+                    server: MachineRef::from(&target.machine),
+                    refused,
+                });
+            }
+            sources.push(MoveSource {
+                server: MachineRef::from(&source.machine),
+                destinations,
+            });
+        }
+        Ok(sources)
+    }
+
+    async fn preflight(
+        &mut self,
+        snapshot: &DeploySnapshot,
+        planned: &Planned,
+        approved: &Approved,
+    ) -> Result<(), MoveRefusal> {
+        self.fits_carried(snapshot, planned, approved).await?;
+        let entry = self.entry_machine();
+        let names = self
+            .lacking_batched_route_reads(
+                snapshot,
+                [planned.copy.machine_id, planned.to.id]
+                    .into_iter()
+                    .chain(entry),
+            )
+            .await;
+        if names.is_empty() {
+            return Ok(());
+        }
+        Err(MoveRefusal::Server(
+            crate::deploy::PlanError::RouteReadsUnbatched { names }.into_rpc_error(),
+        ))
+    }
+
     pub(crate) async fn move_copy(
         &mut self,
         service: &ServiceSelector,
@@ -497,11 +609,7 @@ impl Client {
         let snapshot = self.deploy_snapshot(machines).await?;
         let planned = plan(&snapshot, service, to, from)?;
         let mut approved = Approved::new(self.clone(), approvals);
-        let free = approved
-            .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
-            .await;
-        planned.fits(&snapshot, free)?;
-        self.readers_batch_routes(&snapshot, &planned).await?;
+        self.preflight(&snapshot, &planned, &approved).await?;
         if cancellation.is_cancelled() {
             return Err(MoveRefusal::Cancelled);
         }
@@ -561,34 +669,127 @@ impl Client {
         })
     }
 
-    async fn readers_batch_routes(
-        &mut self,
+    async fn fits_carried(
+        &self,
         snapshot: &DeploySnapshot,
         planned: &Planned,
+        approved: &Approved,
     ) -> Result<(), MoveRefusal> {
-        let entry = self.entry_machine();
+        let free = approved
+            .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
+            .await;
+        planned.fits(snapshot, free)
+    }
+
+    async fn lacking_batched_route_reads(
+        &mut self,
+        snapshot: &DeploySnapshot,
+        ids: impl IntoIterator<Item = ployz_core::MachineId>,
+    ) -> Vec<MachineName> {
+        let ids: Vec<_> = ids.into_iter().collect();
         let readers = snapshot
             .machines
             .iter()
-            .filter(|observed| {
-                observed.machine.id == planned.copy.machine_id
-                    || observed.machine.id == planned.to.id
-                    || Some(observed.machine.id) == entry
-            })
+            .filter(|observed| ids.contains(&observed.machine.id))
             .map(|observed| &observed.machine);
-        let names = crate::deploy::pipeline::lacking(
-            self,
-            ployz_core::READ_ROUTES_BATCH_CAPABILITY,
-            readers,
-        )
-        .await;
-        if names.is_empty() {
-            return Ok(());
-        }
-        Err(MoveRefusal::Server(
-            crate::deploy::PlanError::RouteReadsUnbatched { names }.into_rpc_error(),
-        ))
+        crate::deploy::pipeline::lacking(self, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
+            .await
     }
+}
+
+fn unread_refused(observed: &ployz_core::MachineObservation) -> DestinationRefused {
+    if observed.membership == MembershipObservation::Down {
+        DestinationRefused::Down
+    } else {
+        DestinationRefused::Unreached
+    }
+}
+
+fn move_sources(
+    snapshot: &DeploySnapshot,
+    unread: &std::collections::BTreeSet<ployz_core::MachineId>,
+    service: &ServiceSelector,
+) -> Result<Vec<ployz_core::MachineId>, MoveRefusal> {
+    let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
+    let identity = select_service(&services, service)?.identity.clone();
+    let serves_in_rotation = |id: &ployz_core::MachineId| {
+        placement::in_rotation(snapshot, &identity)
+            .any(|copy| copy.machine_id == *id && *copy.rotation() == CopyRotation::In)
+    };
+    let replaced_old_copy = |id: &ployz_core::MachineId| {
+        snapshot.containers.iter().any(|old| {
+            old.machine_id == *id
+                && old.kind == ContainerKind::ServiceContainer
+                && old.identity() == identity
+                && match old.rotation() {
+                    CopyRotation::In => is_active_runtime(&old.runtime),
+                    CopyRotation::Out => true,
+                    CopyRotation::Pending | CopyRotation::Held(_) => false,
+                }
+                && placement::promoted(snapshot, &identity, old).is_some()
+        })
+    };
+    Ok(snapshot
+        .machines
+        .iter()
+        .map(|observed| observed.machine.id)
+        .filter(|id| !unread.contains(id) && (serves_in_rotation(id) || replaced_old_copy(id)))
+        .collect())
+}
+
+fn destination_refused(
+    preflight: Result<(), MoveRefusal>,
+) -> Result<Option<DestinationRefused>, MoveRefusal> {
+    let refused = match preflight {
+        Ok(()) => return Ok(None),
+        Err(MoveRefusal::SameServer { .. }) => DestinationRefused::Here,
+        Err(MoveRefusal::NoCopy { .. }) => DestinationRefused::Unfinished,
+        Err(MoveRefusal::TakesNoServices { why, .. }) => match why {
+            NoServices::RoleOff => DestinationRefused::RoleOff,
+            NoServices::Down => DestinationRefused::Down,
+            NoServices::Unreached => DestinationRefused::Unreached,
+        },
+        Err(MoveRefusal::OutsideRows { .. }) => DestinationRefused::OutsideRows,
+        Err(MoveRefusal::OutsideRegions { .. }) => DestinationRefused::OutsideRegions,
+        Err(MoveRefusal::DoesNotFit {
+            reason,
+            service,
+            to,
+        }) => match *reason {
+            StayReason::NoDestination { upgrade, .. } if !upgrade.is_empty() => {
+                DestinationRefused::NeedsUpgrade
+            }
+            StayReason::NoDestination { .. } => DestinationRefused::NoRoom,
+            reason @ (StayReason::Unobserved { .. }
+            | StayReason::MidRollout
+            | StayReason::Global
+            | StayReason::BindMount { .. }
+            | StayReason::Volume { .. }
+            | StayReason::LastIn
+            | StayReason::Unrecognized) => {
+                return Err(MoveRefusal::DoesNotFit {
+                    service,
+                    to,
+                    reason: Box::new(reason),
+                });
+            }
+        },
+        Err(
+            refusal @ (MoveRefusal::Service(_)
+            | MoveRefusal::Server(_)
+            | MoveRefusal::System { .. }
+            | MoveRefusal::Global { .. }
+            | MoveRefusal::Volume { .. }
+            | MoveRefusal::BindMount { .. }
+            | MoveRefusal::WhichCopy { .. }
+            | MoveRefusal::Stays { .. }
+            | MoveRefusal::Failed { .. }
+            | MoveRefusal::SignedOut { .. }
+            | MoveRefusal::Connect(_)
+            | MoveRefusal::Cancelled),
+        ) => return Err(refusal),
+    };
+    Ok(Some(refused))
 }
 
 #[cfg(test)]

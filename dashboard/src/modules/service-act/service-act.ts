@@ -1,4 +1,4 @@
-import type { ContainerState, Leg, Receipt, RunState, ServerRef, ServiceVerb } from "@ployz/sdk";
+import type { ContainerState, Leg, Operation, Receipt, RunState, ServerRef, ServiceVerb } from "@ployz/sdk";
 
 export const SERVICE_ACT_STATES = ["accepted", "running", "done", "failed", "unknown"] as const satisfies readonly RunState[];
 export type ServiceActState = (typeof SERVICE_ACT_STATES)[number];
@@ -116,3 +116,6 @@ const NEEDS_NEWER = "needs a newer Ployz to";
 export const needsNewerPloyz = (server: string, side: ServiceVerb) => `${server} ${NEEDS_NEWER} ${side} it.`;
 
 export const needsUpgrade = (reason: string | null) => reason?.includes(` ${NEEDS_NEWER} `) === true;
+
+export const busyRefusal = (service: string, run: Operation) =>
+  ({ code: "conflict", message: `${service} is busy: ${run.run} is still running.`, details: { run } }) as const;

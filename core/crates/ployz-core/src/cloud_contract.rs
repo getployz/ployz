@@ -42,6 +42,10 @@ pub const MANIFEST_FORMAT: u32 = 1;
 /// full when created (#2995). A Volume already recorded smaller still reads and resizes up.
 pub const MIN_MANAGED_VOLUME_BYTES: u64 = 100_000_000;
 
+/// How long retiring an old copy waits for every proxy to stop routing to it, which Cloud
+/// adds to how long a move call may still be running.
+pub const ACK_WAIT_MILLIS: u64 = crate::ACK_WAIT.as_secs() * 1000;
+
 #[cfg(test)]
 #[path = "cloud_contract_tests.rs"]
 mod tests;

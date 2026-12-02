@@ -475,3 +475,45 @@ fn a_rerun_removes_an_old_copy_stopped_but_not_removed_beside_another_copy() {
         );
     }
 }
+
+#[test]
+fn a_down_server_leaves_the_copy_beside_it_a_source_and_reads_down_itself() {
+    let spec = replicated(1);
+    let mut snapshot = DeploySnapshot {
+        machines: vec![server('1'), server('2')],
+        containers: vec![copy('a', '1', 3, &spec)],
+        container_omissions: vec![id('2')],
+        ..DeploySnapshot::default()
+    };
+    on(&mut snapshot, '2').membership = MembershipObservation::Down;
+    let (mut snapshot, missing) = snapshot.without_unread();
+
+    let sources =
+        move_sources(&snapshot, &missing, &ServiceSelector::parse("web").unwrap()).unwrap();
+
+    assert_eq!(sources, vec![id('1')]);
+    assert_eq!(
+        unread_refused(on(&mut snapshot, '2')),
+        DestinationRefused::Down
+    );
+}
+
+#[test]
+fn a_stopped_copy_is_no_source() {
+    let spec = replicated(2);
+    let stopped = ContainerObservation::try_from(ContainerObservationParts {
+        runtime: ContainerRuntimeObservation::Exited { code: 0 },
+        ..ContainerObservationParts::from(copy('b', '2', 3, &spec))
+    })
+    .unwrap();
+    let snapshot = cluster(vec![copy('a', '1', 3, &spec), stopped]);
+
+    let sources = move_sources(
+        &snapshot,
+        &Default::default(),
+        &ServiceSelector::parse("web").unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(sources, vec![id('1')]);
+}

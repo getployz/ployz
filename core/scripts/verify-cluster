@@ -312,7 +312,7 @@ def approve_device(run, commands):
     join need. A Server that already trusts it, as the founder does when it took the device as its first key,
     answers "already approved"."""
     # `--json login` files this computer's Device with Cloud, where `device approve` reads its key.
-    code = json.loads(cli(run, commands, ["--json", "login"], timeout=120).stdout)["device"]["code"]
+    code = json.loads(cli(run, commands, ["--json", "login"], timeout=120).stdout.splitlines()[-1])["device"]["code"]
     members = [machine for machine in run["machines"] if "machine_id" in machine]
     for machine in members:
         cli(run, commands, ["device", "approve", code, "--yes", "--connect", "ssh://" + machine["ssh"]], timeout=120)

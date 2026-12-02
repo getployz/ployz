@@ -1178,6 +1178,7 @@ pub(crate) async fn move_onto(
         &spec.container.image,
         &image_id,
         client.client.image_naming(&dest.id),
+        cancellation,
     )
     .await
     .map_err(|error| MoveFailure::CopyImage {

@@ -359,6 +359,7 @@ pub(crate) async fn copy_running_image(
     image: &str,
     image_id: &str,
     naming: Naming,
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<(), PushError> {
     let mut client = client.clone();
     let listings = client
@@ -435,10 +436,13 @@ pub(crate) async fn copy_running_image(
         .await
         .map_err(|error| ingest_error(rpc_error(error)))?;
     for pull in pulls {
-        source
-            .pull_into(&mut client, &dest.id, pull, platform)
-            .await
-            .map_err(|error| PushError::PeerPull(rpc_error(error)))?;
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(PushError::Cancelled),
+            pulled = source.pull_into(&mut client, &dest.id, pull, platform) => {
+                pulled.map_err(|error| PushError::PeerPull(rpc_error(error)))?;
+            }
+        }
     }
     Ok(())
 }

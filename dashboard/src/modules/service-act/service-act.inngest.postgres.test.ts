@@ -279,6 +279,25 @@ describe("act-service", () => {
     expect((await operation(admitted.id))?.servers.map(({ stopped }) => stopped)).toEqual(["yes", "yes"]);
   });
 
+  it("counts a Container its Server no longer has as stopped, and fails any other not found", async () => {
+    answer = (call) => Effect.fail(new PloyzProviderError({
+      operation: "stop container",
+      cause: call === "stop web-a"
+        ? { code: "not_found", message: "container web-a was not found" }
+        : { code: "not_found", message: "resolved spec not found in machine.db for web-b", details: { reason: "no_resolved_spec" } },
+    }));
+    const admitted = await request("stop");
+    if (!admitted.ok) throw new Error("refused");
+
+    await act(admitted.id);
+    expect(await operation(admitted.id)).toMatchObject({
+      servers: [
+        { server: "alpha", stopped: "yes" },
+        { server: "beta", stopped: "no", reason: "beta couldn't stop it." },
+      ],
+    });
+  });
+
   it("fails a Server whose Ployz can't ensure Containers without asking it", async () => {
     capabilities["m-beta"] = ["ployz.logs.tail.v1"];
     const admitted = await request("stop");

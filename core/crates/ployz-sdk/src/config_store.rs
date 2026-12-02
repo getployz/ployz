@@ -362,6 +362,67 @@ impl ConfigStore {
         to_json(ployz::sdk::drain_machine_kept(connections, expect, kept, (&machine, &scope)).await)
     }
 
+    /// Move `copy`, the copy of `service` (`namespace/name`) on `from`, to `to`, start-first, as
+    /// `ployz service move` does. The new copy carries the signed versions this Store keeps
+    /// for its spec, so `to` admits it even when it never ran it. Only Cloud's worker calls
+    /// this. With `expect`, it runs only through a Server whose Cluster holds that Sealing
+    /// public key. Past `deadline_ms` the move is cancelled at its next safe point and
+    /// still answers.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for malformed input, the connection's error when no
+    /// Server can be reached, or the move's refusal.
+    #[napi(ts_return_type = "Promise<ServiceMoveReport>")]
+    pub async fn move_copy(
+        &self,
+        organization: String,
+        #[napi(ts_arg_type = "{ service: string; to: string; from: string }")]
+        copy: serde_json::Value,
+        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
+        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
+        deadline_ms: u32,
+    ) -> Result<serde_json::Value> {
+        #[derive(serde::Deserialize)]
+        struct Copy {
+            service: String,
+            to: String,
+            from: String,
+        }
+        let Copy { service, to, from } = from_js(copy).map_err(invalid_argument)?;
+        let who = actor(organization, None)?;
+        let connections = parse_connections(connections)?;
+        let expect = parse_expect(expect)?;
+        let kept = (Arc::clone(&self.store), who.organization);
+        let deadline = std::time::Duration::from_millis(u64::from(deadline_ms));
+        to_json(
+            ployz::sdk::move_copy_kept(connections, expect, kept, (&service, &to, &from), deadline)
+                .await,
+        )
+    }
+
+    /// Every Server holding a copy of `service` (`namespace/name`) the Engine would move,
+    /// and for each, every Server with a short reason when the copy can't go there now, as
+    /// a move checks it with the signed versions this Store keeps. Nothing moves. Only
+    /// Cloud's worker calls this.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for malformed input, the connection's error when no
+    /// Server can be reached, or the refusal that holds for every Server.
+    #[napi(ts_return_type = "Promise<MoveSource[]>")]
+    pub async fn move_choices(
+        &self,
+        organization: String,
+        service: String,
+        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
+        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let who = actor(organization, None)?;
+        let connections = parse_connections(connections)?;
+        let expect = parse_expect(expect)?;
+        let kept = (Arc::clone(&self.store), who.organization);
+        to_json(ployz::sdk::move_choices_kept(connections, expect, kept, &service).await)
+    }
+
     /// What admits the start of a moved Volume's Service on its new Server
     /// (`VolumeStartQuery`): the signed versions this Store keeps for the spec it starts
     /// there, or the verified build of its image when the rule lists that Server. Only

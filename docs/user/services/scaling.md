@@ -122,6 +122,10 @@ none of the service's rows, or when it has no room or a host port the service pu
 there. A service with a volume moves with its volume: `ployz volume move data --to s2`. An avoided
 server is no reason to refuse: the move goes ahead and says `web avoids spot=true; its copy went to s2 anyway`.
 
+In the dashboard, open the service and pick **Move to server…** from its **⋮** menu. Pick the server
+to move to, and the server to move from when it runs on more than one, then **Move**. Servers it
+can't move to are greyed out with the reason. The header shows **Moving…** until it lands.
+
 Nothing is pinned. The next deploy places replicas by its usual spread, so it may move this one
 again, even when the service has no rows or `placement`.
 

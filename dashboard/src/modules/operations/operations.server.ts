@@ -18,6 +18,7 @@ import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, type Lands, landsIn } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
+import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
 import { environmentIdOf, environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { protectorOnly } from "#/modules/config-store/protected.server";
 import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
@@ -330,4 +331,15 @@ export const actService = (
       if (!gated.ok) return refused(gated.refusal);
       return run;
     }),
+  ));
+
+export const moveService = (
+  caller: Caller,
+  input: Omit<ServiceMoveInput, "attemptId"> & { readonly runtime: string },
+  call: OperationCall,
+) =>
+  holding(caller, OPERATIONS["service.move"].requires, input.environmentId, admitOperation(
+    caller.organization.id,
+    { tool: OPERATIONS["service.move"].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, from: input.from, to: input.to } },
+    Effect.succeed((attemptId: string) => requestServiceMove(actor(caller), { attemptId, ...input })),
   ));

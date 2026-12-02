@@ -41,6 +41,7 @@ import { createVolumeRunFunctions } from "#/modules/volume-run/volume-run.innges
 import { createSweepOperationOutbox } from "#/modules/inngest/outbox.server";
 import { createSweepProposals } from "#/modules/proposals/proposals.inngest";
 import { createServiceActFunctions } from "#/modules/service-act/service-act.inngest";
+import { createServiceMoveFunctions } from "#/modules/service-move/service-move.inngest";
 import { createSendMail } from "#/modules/mail/mail.inngest";
 import { createCrashMailFunctions } from "#/modules/observe-ingest/crash-mail.inngest";
 import { createWebAnalyticsFunctions } from "#/modules/web-analytics/web-analytics.inngest";
@@ -84,6 +85,7 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createStoreSweepRequested(inngest),
     ...createVolumeRunFunctions(inngest),
     ...createServiceActFunctions(inngest),
+    ...createServiceMoveFunctions(inngest),
     createSweepProposals(inngest),
     createSweepOperationOutbox(inngest),
     createRefreshVolumeMirrors(inngest),

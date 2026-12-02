@@ -19,6 +19,7 @@ export const OPERATION_TOOLS = [
   "service_restart",
   "service_start",
   "service_stop",
+  "service_move",
 ] as const;
 export type OperationTool = (typeof OPERATION_TOOLS)[number];
 
@@ -46,6 +47,7 @@ export const OPERATIONS = {
   "service.restart": operation("services:control", "service_restart"),
   "service.start": operation("services:control", "service_start"),
   "service.stop": operation("services:control", "service_stop"),
+  "service.move": operation("services:control", "service_move"),
   "cluster.rename": operation("servers:operate", { none: "Saving a name again sets the same name." }),
   "ingress.use": operation("servers:operate", { none: "A switch to where the Cluster already is is refused and changes nothing." }),
   "private_access.use": operation("servers:operate", { none: "Turning it on or off again leaves every Server's router as it is." }),

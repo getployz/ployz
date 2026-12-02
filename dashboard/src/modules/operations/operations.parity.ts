@@ -13,6 +13,7 @@ import { RequestServerUpgradeInput } from "#/modules/server-upgrade/server-upgra
 import { DeleteCopyInput, StageRestoreInput } from "#/modules/volume-placement/volume-placement";
 import { ResizeVolumeInput } from "#/modules/volume-run/resize";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
+import { MoveServiceInput } from "#/modules/service-move/service-move";
 
 /** How one surface carries an option: the field (or fields, together) that holds it, or why it has none. */
 type Carried = { readonly via: string | readonly [string, ...string[]] } | { readonly omitted: string };
@@ -363,6 +364,19 @@ export const OPERATION_PARITY = {
   "service.restart": serviceAct("service_restart"),
   "service.start": serviceAct("service_start"),
   "service.stop": serviceAct("service_stop"),
+  "service.move": operation({
+    options: Schema.Struct({ service: Name, environment: Name, from: Name, to: Name }),
+    surfaces: {
+      cli: { absent: "`ployz service move` reaches the Servers through Server Access, not a Cloud run." },
+      agent: { absent: "No agent tool moves a Service's copy." },
+      ui: {
+        fn: "moveServiceServerFn",
+        input: MoveServiceInput,
+        ungated: "A move starts the new copy before it stops the old one, so it interrupts nothing, like a start.",
+        options: { service: { via: "service" }, environment: { via: "environmentId" }, from: { via: "from" }, to: { via: "to" } },
+      },
+    },
+  }),
   "cluster.rename": operation({
     options: Schema.Struct({ name: ClusterName }),
     surfaces: {

@@ -76,6 +76,8 @@ fn typescript_declarations() -> String {
     declarations.add::<DeployPreview>();
     declarations.add::<crate::connect::diagnostics::DialRecord>();
     declarations.add::<crate::drain::DrainReport>();
+    declarations.add::<crate::service_move::ServiceMoveReport>();
+    declarations.add::<crate::service_move::MoveSource>();
     declarations.add::<crate::sealing_backfill::BackfillSealingKeyRequest>();
     declarations.add::<crate::sealing_backfill::BackfillSealingKeyReport>();
     declarations.add::<crate::drain::DrainScope>();
@@ -294,6 +296,7 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
             "CLOCK_SKEW_MILLIS",
             Number(contract::CLOCK_SKEW_MILLIS.into()),
         ),
+        ("ACK_WAIT_MILLIS", Number(contract::ACK_WAIT_MILLIS.into())),
     ]
 }
 

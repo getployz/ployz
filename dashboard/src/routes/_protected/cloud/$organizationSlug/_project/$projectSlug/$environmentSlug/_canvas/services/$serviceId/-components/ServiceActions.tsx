@@ -8,27 +8,38 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Spinner } from "#/components/ui/spinner";
 import { plural } from "#/lib/plural";
 import type { ServiceAct } from "#/modules/service-act/service-act.hooks";
+import type { ServiceMove } from "#/modules/service-move/service-move.hooks";
+import { MoveServiceDialog } from "./MoveServiceDialog";
 import type { StoreService } from "./StoreServiceDrawer";
 import { useServiceRuntime } from "./useServiceRuntime";
 
 /** `asks`: the Environment is Protected and you can't protect it, so a restart or stop asks an owner or admin first. */
-export function ServiceActions({ state, namespace, act, asks }: { state: StoreService; namespace: string | null; act: ServiceAct; asks: boolean }) {
+export function ServiceActions({ state, namespace, act, move, environmentId, asks }: {
+  state: StoreService;
+  namespace: string | null;
+  act: ServiceAct;
+  move: ServiceMove;
+  environmentId: string;
+  asks: boolean;
+}) {
   const [confirming, setConfirming] = useState(false);
+  const [moving, setMoving] = useState(false);
   const containers = useServiceRuntime(state, namespace)?.containers ?? [];
   const { name } = state.service;
   if (containers.length === 0) return null;
   const stopped = !containers.some((container) => container.runtime?.state === "running");
   const servers = new Set(containers.map((container) => container.machineId)).size;
+  const badge = act.badge ?? move.badge;
 
   return (
     <>
-      {act.badge !== null ? (
-        <Badge variant="outline"><Spinner data-icon="inline-start" />{act.badge}</Badge>
+      {badge !== null ? (
+        <Badge variant="outline"><Spinner data-icon="inline-start" />{badge}</Badge>
       ) : stopped ? (
         <Button size="sm" onClick={() => act.act("start")}>Start</Button>
       ) : null}
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`${name} actions`} title="Actions" disabled={act.badge !== null} />}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`${name} actions`} title="Actions" disabled={badge !== null} />}>
           <EllipsisVerticalIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -36,6 +47,7 @@ export function ServiceActions({ state, namespace, act, asks }: { state: StoreSe
             {stopped
               ? <DropdownMenuItem onClick={() => act.act("start")}>Start</DropdownMenuItem>
               : <DropdownMenuItem onClick={() => act.act("restart")}>{asks ? "Request restart" : "Restart"}</DropdownMenuItem>}
+            <DropdownMenuItem disabled={stopped} onClick={() => setMoving(true)}>Move to server…</DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
@@ -43,6 +55,10 @@ export function ServiceActions({ state, namespace, act, asks }: { state: StoreSe
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      {moving ? (
+        <MoveServiceDialog subject={{ organizationSlug: state.organizationSlug, environmentId, service: name }}
+          open={moving} onOpenChange={setMoving} onMove={move.move} />
+      ) : null}
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -56,6 +72,16 @@ export function ServiceActions({ state, namespace, act, asks }: { state: StoreSe
         }}
       />
     </>
+  );
+}
+
+export function ServiceMoveAlert({ move }: { move: ServiceMove }) {
+  if (move.alert === null) return null;
+  return (
+    <Alert variant="destructive" className="mt-3">
+      <AlertTitle>{move.alert.title}</AlertTitle>
+      <AlertDescription>{move.alert.description}</AlertDescription>
+    </Alert>
   );
 }
 

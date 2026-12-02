@@ -1523,9 +1523,17 @@ async fn a_copy_names_the_user_tag_only_on_an_entry_that_lacks_it() {
         client.enter_at(entry.id);
 
         let naming = client.image_naming(&dest.id);
-        crate::image::copy_running_image(&client, source, dest, "app:v1", &image_id, naming)
-            .await
-            .unwrap();
+        crate::image::copy_running_image(
+            &client,
+            source,
+            dest,
+            "app:v1",
+            &image_id,
+            naming,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
 
         let published = pulls
             .lock()
