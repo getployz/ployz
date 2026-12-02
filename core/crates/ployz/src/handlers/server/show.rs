@@ -379,7 +379,7 @@ async fn inspect(
         if let Some(machine) = &details.machine {
             fields.insert(
                 "machine".into(),
-                crate::enrollment::output::whole_machine_json(machine),
+                crate::enrollment::output::machine_json(machine),
             );
         }
     }

@@ -12,9 +12,7 @@ pub(crate) fn forget_unarrived(id: MachineId) -> String {
     shell_words::join(["ployz", "server", "forget", id.as_str()])
 }
 
-/// A Machine as `server show` prints it: its WireGuard public key in base64, as `wg`
-/// prints it, and without its Sealing state.
-pub(crate) fn whole_machine_json(machine: &Machine) -> Value {
+pub(crate) fn machine_json(machine: &Machine) -> Value {
     let mut value = serde_json::to_value(machine).expect("a Machine serializes");
     if let Value::Object(fields) = &mut value {
         fields.insert("public_key".into(), json!(machine.public_key.to_string()));
@@ -26,15 +24,13 @@ pub(crate) fn whole_machine_json(machine: &Machine) -> Value {
 }
 
 pub(crate) fn machine_json_without_capabilities(machine: &Machine) -> Value {
-    let mut value = whole_machine_json(machine);
+    let mut value = machine_json(machine);
     if let Some(Value::Object(runtime)) = value.get_mut("runtime") {
         runtime.remove("capabilities");
     }
     value
 }
 
-/// A Server as `server add`, `init`, `set` and `rm` print it: the `server ls` shape, its
-/// Machine under `machine`.
 pub(crate) fn server_json(machine: &Machine) -> Value {
     json!({ "machine": machine_json_without_capabilities(machine) })
 }
