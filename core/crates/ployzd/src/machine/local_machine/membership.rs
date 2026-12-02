@@ -2,13 +2,15 @@
 //! round trips its admin socket and mesh report.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
 };
 
 use ployz_core::{
-    ListedJoinRecords, Machine, MachineId, MachineIdentity, MachineList, MachineObservation,
-    RttObservation, RttStatistics, SelectedEndpoint, synthesize_membership,
+    EnrollmentSnapshot, IngressDoors, ListMachinesRequest, ListedJoinRecords, ListedProjection,
+    Machine, MachineId, MachineIdentity, MachineList, MachineObservation, RttObservation,
+    RttStatistics, SelectedEndpoint, synthesize_membership,
 };
 
 use crate::corrosion::{
@@ -46,16 +48,41 @@ impl LocalMachine {
     pub async fn list_machines(
         &self,
         viewed: MachinesSnapshot,
-        enrollment: ListedJoinRecords,
+        request: ListMachinesRequest,
     ) -> Result<MachineList, Error> {
         let local = self.record();
         local.require_participating()?;
         let replicated = self.replicated()?;
         let network = published_network(&local, replicated).await?;
-        let machines = match viewed {
-            Some(viewed) => viewed.observations.clone(),
-            None => replicated.machines().await?.observations,
+        if request.projection == Some(ListedProjection::Versions) {
+            return Ok(MachineList {
+                enrollment: Some(EnrollmentSnapshot {
+                    network,
+                    machines: Vec::new(),
+                    target_versions: replicated.version().await?,
+                    doors: None,
+                }),
+                machines: Vec::new(),
+            });
+        }
+        let observed: Cow<'_, [Machine]> = match &viewed {
+            Some(viewed) => Cow::Borrowed(&viewed.observations),
+            None => Cow::Owned(replicated.machines().await?.observations),
         };
+        if request.projection == Some(ListedProjection::Allocation) {
+            return Ok(MachineList {
+                enrollment: Some(EnrollmentSnapshot {
+                    network,
+                    machines: observed
+                        .iter()
+                        .map(Machine::without_join_approval)
+                        .collect(),
+                    target_versions: BTreeMap::new(),
+                    doors: None,
+                }),
+                machines: Vec::new(),
+            });
+        }
         let states = self.membership_states().await?;
         let entry_id = local.id();
         let telemetry = RuntimeTelemetry {
@@ -64,35 +91,41 @@ impl LocalMachine {
             rtts: Vec::new(),
             mesh_rtts: BTreeMap::new(),
         };
-        if enrollment == ListedJoinRecords::Omitted {
-            let mut listed = telemetry.overlay(machines, &entry_id);
-            for observed in &mut listed {
-                observed.machine.join_approval = None;
-            }
+        let slim = || {
+            observed
+                .iter()
+                .map(Machine::without_join_approval)
+                .collect()
+        };
+        if request.projection == Some(ListedProjection::Doors) {
             return Ok(MachineList {
-                enrollment: None,
-                machines: listed,
+                enrollment: Some(EnrollmentSnapshot {
+                    network,
+                    machines: Vec::new(),
+                    target_versions: BTreeMap::new(),
+                    doors: doors_if_readable(replicated).await,
+                }),
+                machines: telemetry.overlay(slim(), &entry_id),
             });
         }
-        let doors = match replicated.cluster_doors().await {
-            Ok(declared) => declared.followed(),
-            Err(error) => {
-                tracing::warn!(
-                    error = %ployz_core::error_chain::inline(&error),
-                    "could not read the Cluster's declared Doors; listing without them"
-                );
-                None
-            }
-        };
-        Ok(MachineList {
-            enrollment: Some(ployz_core::EnrollmentSnapshot {
-                network,
-                machines: machines.clone(),
-                target_versions: replicated.version().await?,
-                doors,
+        match request.enrollment {
+            ListedJoinRecords::Omitted => Ok(MachineList {
+                enrollment: None,
+                machines: telemetry.overlay(slim(), &entry_id),
             }),
-            machines: telemetry.overlay(machines, &entry_id),
-        })
+            ListedJoinRecords::Included => {
+                let machines = observed.into_owned();
+                Ok(MachineList {
+                    enrollment: Some(EnrollmentSnapshot {
+                        network,
+                        machines: machines.clone(),
+                        target_versions: replicated.version().await?,
+                        doors: doors_if_readable(replicated).await,
+                    }),
+                    machines: telemetry.overlay(machines, &entry_id),
+                })
+            }
+        }
     }
 
     async fn membership_states(&self) -> Result<MembershipStates, Error> {
@@ -100,6 +133,19 @@ impl LocalMachine {
             Some(cluster) => cluster.admin.membership(IO_TIMEOUT).await?,
             None => MembershipStates::new(),
         })
+    }
+}
+
+async fn doors_if_readable(replicated: &ReplicatedStore) -> Option<IngressDoors> {
+    match replicated.cluster_doors().await {
+        Ok(declared) => declared.followed(),
+        Err(error) => {
+            tracing::warn!(
+                error = %ployz_core::error_chain::inline(&error),
+                "could not read the Cluster's declared Doors; listing without them"
+            );
+            None
+        }
     }
 }
 

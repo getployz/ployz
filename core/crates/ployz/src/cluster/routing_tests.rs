@@ -503,7 +503,12 @@ async fn the_reads_that_list_machines_without_a_deadline_wait_for_a_slow_daemon(
 async fn machines_and_machine_list_give_up_after_the_machine_list_deadline() {
     let (mut slow, slow_server) = slow_lister(Duration::from_secs(11)).await;
     timed_out(&slow.machines().await.unwrap_err());
-    timed_out(&slow.machine_list().await.unwrap_err());
+    timed_out(
+        &slow
+            .machine_list(ployz_core::ListedProjection::Doors)
+            .await
+            .unwrap_err(),
+    );
     slow_server.abort();
 
     let (mut silent, silent_server) = slow_lister(Duration::from_secs(86_400)).await;
