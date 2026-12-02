@@ -560,7 +560,7 @@ fn refusal(
 /// one serves in its place: made under that move's key, `move:{old}` from a release before
 /// minted keys or `move:{old}:{nonce}`, of `old`'s Serving Shape, running and healthy. A
 /// rerun then creates nothing for `old`, so it never starts a second copy beside that one.
-fn promoted<'a>(
+pub(crate) fn promoted<'a>(
     snapshot: &'a DeploySnapshot,
     service: &'a QualifiedService,
     old: &ContainerObservation,
@@ -595,7 +595,7 @@ fn serves_healthy(runtime: &ContainerRuntimeObservation) -> bool {
 /// to a Server that copies its image by ID, so a Server whose row lacks the pinned route
 /// is left out; when only such Servers fit, they need upgrading. A copy that carries a
 /// Free receipt (`free`) moves only to a Server that takes one, by the same rule.
-fn destination(
+pub(crate) fn destination(
     spec: &ResolvedServiceSpec,
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -767,7 +767,7 @@ fn destination_in(
     Err(refused)
 }
 
-fn in_rotation<'a>(
+pub(crate) fn in_rotation<'a>(
     snapshot: &'a DeploySnapshot,
     service: &'a QualifiedService,
 ) -> impl Iterator<Item = &'a ContainerObservation> {
@@ -777,7 +777,7 @@ fn in_rotation<'a>(
 }
 
 /// The spec the Service's last Deploy gave it, read off its newest copy.
-fn newest<'a>(
+pub(crate) fn newest<'a>(
     snapshot: &'a DeploySnapshot,
     service: &'a QualifiedService,
 ) -> Option<&'a ResolvedServiceSpec> {
@@ -789,7 +789,7 @@ fn newest<'a>(
 /// Whether the last Deploy left `copy` as it was: it runs an older Serving Shape in a region
 /// of the Service's counts where no Server can run the Service now. No Deploy replaces it
 /// and no move has a destination until one can, so it holds nothing else.
-fn left_behind(
+pub(crate) fn left_behind(
     snapshot: &DeploySnapshot,
     service: &QualifiedService,
     newest: &ResolvedServiceSpec,
@@ -805,7 +805,7 @@ fn left_behind(
 }
 
 /// The first Server whose Containers the snapshot could not list, if any.
-fn unobserved(snapshot: &DeploySnapshot) -> Option<StayReason> {
+pub(crate) fn unobserved(snapshot: &DeploySnapshot) -> Option<StayReason> {
     snapshot
         .container_failures
         .iter()
@@ -825,7 +825,7 @@ fn is_service_container(container: &ContainerObservation, service: &QualifiedSer
 }
 
 /// Why this Service's Containers can't move off `machine`, if they can't.
-fn stays(spec: &ResolvedServiceSpec, machine: &MachineRef) -> Option<StayReason> {
+pub(crate) fn stays(spec: &ResolvedServiceSpec, machine: &MachineRef) -> Option<StayReason> {
     pin(spec).map(|pin| match pin {
         Pin::Global => StayReason::Global,
         Pin::BindMount => StayReason::BindMount {
@@ -921,7 +921,7 @@ fn machine<'a>(snapshot: &'a DeploySnapshot, id: &MachineId) -> &'a Machine {
         .machine
 }
 
-fn machine_ref(snapshot: &DeploySnapshot, id: &MachineId) -> MachineRef {
+pub(crate) fn machine_ref(snapshot: &DeploySnapshot, id: &MachineId) -> MachineRef {
     MachineRef::from(machine(snapshot, id))
 }
 
@@ -1123,7 +1123,21 @@ async fn move_one(
             reason,
         },
     })?;
-    let dest = machine(snapshot, &dest);
+    move_onto(client, snapshot, container, &dest, cancellation).await
+}
+
+/// Move `container` to `dest`, start-first, keeping the image ID it runs.
+pub(crate) async fn move_onto(
+    client: &Approved,
+    snapshot: &DeploySnapshot,
+    container: &ContainerObservation,
+    dest: &MachineId,
+    cancellation: &CancellationToken,
+) -> Result<Moving, MoveFailure> {
+    let source = machine(snapshot, &container.machine_id);
+    let from = MachineRef::from(source);
+    let spec = &container.resolved_spec;
+    let dest = machine(snapshot, dest);
     let to = MachineRef::from(dest);
     let image_id = image_id(&client.client, &container.container_id, &from, &to).await?;
     let image = ImageDigest::parse(&image_id).map_err(|error| MoveFailure::ReadImage {

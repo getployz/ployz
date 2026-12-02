@@ -1,0 +1,536 @@
+//! `ployz service move`: start one copy of a replicated Service on a named Server, switch
+//! traffic to it, then stop the old copy, on a Drain's move path. It records nothing, so
+//! the next Deploy plans as it would have.
+
+use std::fmt;
+
+use ployz_core::{
+    ContainerKind, ContainerObservation, CopyRotation, Machine, MachineName, MachineTarget,
+    MembershipObservation, QualifiedService, Region, ReplicaRowSpec, RequestedServiceSpec,
+    RpcError, RpcErrorCode, ServiceMode, ServiceSelector, ServiceSelectorError,
+    ServiceVolumeReference, select_service,
+};
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
+
+use crate::cluster::visible_machine;
+use crate::connect::{Client, ConnectError};
+use crate::deploy::{Approvals, Approved, DeploySnapshot, is_active_runtime};
+use crate::drain::placement::{
+    self, ConvergenceClient, MachineRef, MoveFailure, Moving, OldCopyEnd, StayReason,
+};
+
+/// What one move did.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServiceMoveReport {
+    pub service: QualifiedService,
+    pub from: MachineRef,
+    pub to: MachineRef,
+    /// What became of the copy on `from`.
+    pub old: OldCopyEnd,
+    /// The Service's `avoid` rule, when it names `to`: the move went ahead anyway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub avoids: Option<String>,
+}
+
+/// Why a move left the old copy where it was.
+#[derive(Debug, thiserror::Error)]
+pub enum MoveRefusal {
+    #[error(transparent)]
+    Service(#[from] ServiceSelectorError),
+    #[error(transparent)]
+    Server(RpcError),
+    #[error("{service} is a system service; Ployz places it itself")]
+    System { service: QualifiedService },
+    #[error("{service} runs on every server; there is no copy to move")]
+    Global { service: QualifiedService },
+    #[error(
+        "{service} mounts volume {volume}, so its copy stays with it; move the volume instead: ployz volume move {volume} --to {to}"
+    )]
+    Volume {
+        service: QualifiedService,
+        volume: ServiceVolumeReference,
+        to: MachineName,
+    },
+    #[error(
+        "{service} bind-mounts a path on {from}, so its copies stay there; deploy it without the bind mount to move it"
+    )]
+    BindMount {
+        service: QualifiedService,
+        from: MachineName,
+    },
+    #[error("{service} runs on {}; add {}", names(.servers), from_flags(.servers))]
+    WhichCopy {
+        service: QualifiedService,
+        servers: Vec<MachineName>,
+    },
+    #[error("{service} has no copy on {from}; it runs on {}", names(.servers))]
+    NoCopy {
+        service: QualifiedService,
+        from: MachineName,
+        servers: Vec<MachineName>,
+    },
+    #[error("{service} already runs on {to}; name another server with --to")]
+    SameServer {
+        service: QualifiedService,
+        to: MachineName,
+    },
+    #[error("{to} doesn't take services: {why}")]
+    TakesNoServices { to: MachineName, why: NoServices },
+    #[error(
+        "{to} is in none of {service}'s replicas rows ({}); pick a server one of them admits",
+        listed(.rows, "; ")
+    )]
+    OutsideRows {
+        service: QualifiedService,
+        to: MachineName,
+        rows: Vec<ReplicaRowSpec>,
+    },
+    #[error(
+        "{to} is in none of {service}'s regions ({}); pick a server in one of them",
+        listed(.regions, ", ")
+    )]
+    OutsideRegions {
+        service: QualifiedService,
+        to: MachineName,
+        regions: Vec<Region>,
+    },
+    #[error("{service} can't move now: {reason}")]
+    Stays {
+        service: QualifiedService,
+        reason: Box<StayReason>,
+    },
+    #[error("{service} doesn't fit on {to}: {reason}")]
+    DoesNotFit {
+        service: QualifiedService,
+        to: MachineName,
+        reason: Box<StayReason>,
+    },
+    /// The new copy never went In, so the old one still serves. `failure` says whether
+    /// the half-made copy was removed.
+    #[error("{service} did not move: {failure}")]
+    Failed {
+        service: QualifiedService,
+        failure: Box<MoveFailure>,
+    },
+    #[error("Nothing moved: a signed-out ployz can't read the signatures {service} needs on {to}")]
+    SignedOut {
+        service: QualifiedService,
+        to: MachineName,
+    },
+    #[error(transparent)]
+    Connect(#[from] ConnectError),
+    #[error("Cancelled before anything moved.")]
+    Cancelled,
+}
+
+/// Why a Server takes no new copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoServices {
+    RoleOff,
+    Down,
+}
+
+impl fmt::Display for NoServices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::RoleOff => "its services role is off, or a drain turned it off",
+            Self::Down => "it is down",
+        })
+    }
+}
+
+fn names(servers: &[MachineName]) -> String {
+    listed(servers, ", ")
+}
+
+fn listed(items: &[impl fmt::Display], separator: &str) -> String {
+    items
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+fn from_flags(servers: &[MachineName]) -> String {
+    servers
+        .iter()
+        .map(|server| format!("--from {server}"))
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+impl From<MoveRefusal> for RpcError {
+    fn from(refusal: MoveRefusal) -> Self {
+        let code = match &refusal {
+            MoveRefusal::Server(error) => return error.clone(),
+            MoveRefusal::Service(ServiceSelectorError::NotFound { .. })
+            | MoveRefusal::NoCopy { .. } => RpcErrorCode::NotFound,
+            MoveRefusal::Service(ServiceSelectorError::NameAmbiguity { .. })
+            | MoveRefusal::WhichCopy { .. } => RpcErrorCode::Ambiguous,
+            MoveRefusal::Connect(_) | MoveRefusal::Cancelled | MoveRefusal::Failed { .. } => {
+                RpcErrorCode::Unavailable
+            }
+            MoveRefusal::SignedOut { .. } => RpcErrorCode::Unauthenticated,
+            MoveRefusal::System { .. }
+            | MoveRefusal::Global { .. }
+            | MoveRefusal::Volume { .. }
+            | MoveRefusal::BindMount { .. }
+            | MoveRefusal::SameServer { .. }
+            | MoveRefusal::TakesNoServices { .. }
+            | MoveRefusal::OutsideRows { .. }
+            | MoveRefusal::OutsideRegions { .. }
+            | MoveRefusal::Stays { .. }
+            | MoveRefusal::DoesNotFit { .. } => RpcErrorCode::Conflict,
+        };
+        if let MoveRefusal::Connect(error) = refusal {
+            return error.into();
+        }
+        RpcError::new(code, refusal.to_string())
+    }
+}
+
+/// The copy a move takes and where it goes, decided before anything changes.
+#[derive(Debug)]
+pub(crate) struct Planned {
+    pub(crate) copy: ContainerObservation,
+    pub(crate) to: Machine,
+    /// The Service held to the share of its replicas `to` would count for.
+    pub(crate) held: RequestedServiceSpec,
+    /// The copy an earlier move of `copy` already brought In on `to`.
+    pub(crate) promoted: Option<ContainerObservation>,
+    pub(crate) avoids: Option<String>,
+}
+
+/// One copy of `service` from `from`, or its only Server, to `to`: the newest copy In
+/// there.
+pub(crate) fn plan(
+    snapshot: &DeploySnapshot,
+    service: &ServiceSelector,
+    to: &MachineTarget,
+    from: Option<&MachineTarget>,
+) -> Result<Planned, MoveRefusal> {
+    let to = visible_machine(to, &snapshot.machines)
+        .map_err(MoveRefusal::Server)?
+        .clone();
+    let from = from
+        .map(|from| visible_machine(from, &snapshot.machines).map(|from| from.machine.clone()))
+        .transpose()
+        .map_err(MoveRefusal::Server)?;
+    let services = ployz_core::derive_services(snapshot.containers.iter().cloned());
+    let service = select_service(&services, service)?.identity.clone();
+    if service.namespace.is_system() {
+        return Err(MoveRefusal::System { service });
+    }
+    if let Some(reason) = placement::unobserved(snapshot) {
+        return Err(MoveRefusal::Stays {
+            service,
+            reason: Box::new(reason),
+        });
+    }
+    let Some(newest) = placement::newest(snapshot, &service).cloned() else {
+        return Err(ServiceSelectorError::NotFound {
+            selector: ServiceSelector::parse(service.to_string())
+                .expect("a Qualified Service is a selector"),
+        }
+        .into());
+    };
+    if newest.mode == ServiceMode::Global {
+        return Err(MoveRefusal::Global { service });
+    }
+    let copies = placement::in_rotation(snapshot, &service)
+        .filter(|copy| *copy.rotation() == CopyRotation::In)
+        .collect::<Vec<_>>();
+    let mut holders = copies
+        .iter()
+        .filter_map(|copy| snapshot.machine(copy.machine_id))
+        .map(|observed| observed.machine.name.clone())
+        .collect::<Vec<_>>();
+    holders.sort();
+    holders.dedup();
+    let from = match (from, holders.as_slice()) {
+        (Some(from), _) => from,
+        (None, [_]) => snapshot
+            .machines
+            .iter()
+            .find(|observed| {
+                copies
+                    .iter()
+                    .any(|copy| copy.machine_id == observed.machine.id)
+            })
+            .map(|observed| observed.machine.clone())
+            .expect("a copy's Server is in the snapshot"),
+        (None, _) => {
+            return Err(MoveRefusal::WhichCopy {
+                service,
+                servers: holders,
+            });
+        }
+    };
+    if let Some(reason) = placement::stays(&newest, &MachineRef::from(&from)) {
+        return Err(match reason {
+            StayReason::Volume { .. } => match newest
+                .volume_graph()
+                .mounted_volumes()
+                .find(|volume| volume.source.managed_docker_volume_name().is_some())
+            {
+                Some(volume) => MoveRefusal::Volume {
+                    volume: volume.reference.clone(),
+                    service,
+                    to: to.machine.name,
+                },
+                None => MoveRefusal::Stays {
+                    service,
+                    reason: Box::new(reason),
+                },
+            },
+            StayReason::BindMount { .. } => MoveRefusal::BindMount {
+                service,
+                from: from.name,
+            },
+            reason @ (StayReason::Unobserved { .. }
+            | StayReason::MidRollout
+            | StayReason::Global
+            | StayReason::NoDestination { .. }
+            | StayReason::LastIn
+            | StayReason::Unrecognized) => MoveRefusal::Stays {
+                service,
+                reason: Box::new(reason),
+            },
+        });
+    }
+    if from.id == to.machine.id {
+        return Err(MoveRefusal::SameServer {
+            service,
+            to: to.machine.name,
+        });
+    }
+    let shape = newest.serving_shape();
+    if copies.iter().any(|copy| {
+        copy.resolved_spec.serving_shape() != shape
+            && !placement::left_behind(snapshot, &service, &newest, copy)
+    }) {
+        return Err(MoveRefusal::Stays {
+            service,
+            reason: Box::new(StayReason::MidRollout),
+        });
+    }
+    let Some(copy) = copies
+        .iter()
+        .filter(|copy| copy.machine_id == from.id && copy.resolved_spec.serving_shape() == shape)
+        .max_by_key(|copy| copy.copy_gen())
+        .map(|copy| (*copy).clone())
+    else {
+        return Err(MoveRefusal::NoCopy {
+            service,
+            from: from.name,
+            servers: holders,
+        });
+    };
+    if !to.machine.accepts_services {
+        return Err(MoveRefusal::TakesNoServices {
+            to: to.machine.name,
+            why: NoServices::RoleOff,
+        });
+    }
+    if to.membership != MembershipObservation::Up {
+        return Err(MoveRefusal::TakesNoServices {
+            to: to.machine.name,
+            why: NoServices::Down,
+        });
+    }
+    let requested = newest.to_requested();
+    let held = if requested.rows.is_empty() {
+        match requested.held_on(&to.machine) {
+            Some(held) => held,
+            None if requested.regions.is_empty() => requested.clone(),
+            None => {
+                return Err(MoveRefusal::OutsideRegions {
+                    service,
+                    to: to.machine.name,
+                    regions: requested.regions.keys().cloned().collect(),
+                });
+            }
+        }
+    } else {
+        let own = requested
+            .rows
+            .iter()
+            .find(|row| row.admits(&from) && row.admits(&to.machine));
+        match own.or_else(|| requested.rows.iter().find(|row| row.admits(&to.machine))) {
+            Some(row) => requested.held_to_row(row),
+            None => {
+                return Err(MoveRefusal::OutsideRows {
+                    service,
+                    to: to.machine.name,
+                    rows: requested.rows.clone(),
+                });
+            }
+        }
+    };
+    let promoted = placement::promoted(snapshot, &service, &copy)
+        .filter(|new| new.machine_id == to.machine.id)
+        .cloned();
+    let avoids = requested
+        .preferences
+        .as_ref()
+        .and_then(|preferences| preferences.avoid.as_ref())
+        .filter(|avoid| {
+            avoid.names(&to.machine, |name| {
+                snapshot.containers.iter().any(|other| {
+                    other.kind == ContainerKind::ServiceContainer
+                        && other.namespace == service.namespace
+                        && other.resolved_spec.name == *name
+                        && other.machine_id == to.machine.id
+                        && is_active_runtime(&other.runtime)
+                })
+            })
+        })
+        .map(ToString::to_string);
+    Ok(Planned {
+        copy,
+        to: to.machine,
+        held,
+        promoted,
+        avoids,
+    })
+}
+
+impl Planned {
+    /// Refuse a move `to` can't admit: its host ports, its capacity, a Server that can't
+    /// run the copy's image by ID, or, when the copy carries a Free receipt (`free`), one
+    /// that takes none. A copy an earlier move already brought In needs no room.
+    pub(crate) fn fits(&self, snapshot: &DeploySnapshot, free: bool) -> Result<(), MoveRefusal> {
+        if self.promoted.is_some() {
+            return Ok(());
+        }
+        let mut onto = snapshot.clone();
+        onto.machines
+            .retain(|observed| observed.machine.id == self.to.id);
+        let service = self.copy.identity();
+        placement::destination(
+            &self.copy.resolved_spec,
+            &self.held,
+            &service.namespace,
+            &onto,
+            free,
+        )
+        .map(drop)
+        .map_err(|reason| MoveRefusal::DoesNotFit {
+            service,
+            to: self.to.name.clone(),
+            reason: Box::new(reason),
+        })
+    }
+}
+
+impl Client {
+    /// Move one copy of `service` to `to`, handing `to` the signed versions `approvals`
+    /// keeps for it. Without them, it refuses once the move is planned.
+    ///
+    /// Cancelling `cancellation` before the new copy is In removes it again and leaves the
+    /// old copy running.
+    ///
+    /// # Errors
+    ///
+    /// Before anything changed, with the fix in its message, or when the new copy never
+    /// went In.
+    pub(crate) async fn move_copy(
+        &mut self,
+        service: &ServiceSelector,
+        to: &MachineTarget,
+        from: Option<&MachineTarget>,
+        approvals: Option<Approvals>,
+        cancellation: &CancellationToken,
+    ) -> Result<ServiceMoveReport, MoveRefusal> {
+        let machines = self.machines().await?;
+        let snapshot = self.deploy_snapshot(machines).await?;
+        let planned = plan(&snapshot, service, to, from)?;
+        let Some(approvals) = approvals else {
+            planned.fits(&snapshot, false)?;
+            return Err(MoveRefusal::SignedOut {
+                service: planned.copy.identity(),
+                to: planned.to.name,
+            });
+        };
+        let mut approved = Approved::new(self.clone(), approvals);
+        let free = approved
+            .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
+            .await;
+        planned.fits(&snapshot, free)?;
+        self.readers_batch_routes(&snapshot, &planned).await?;
+        if cancellation.is_cancelled() {
+            return Err(MoveRefusal::Cancelled);
+        }
+        let service = planned.copy.identity();
+        let moved = match &planned.promoted {
+            Some(new) => {
+                approved
+                    .take_over(&snapshot, &planned.copy, new, cancellation)
+                    .await
+            }
+            None => {
+                placement::move_onto(
+                    &approved,
+                    &snapshot,
+                    &planned.copy,
+                    &planned.to.id,
+                    cancellation,
+                )
+                .await
+            }
+        };
+        let Moving { from, to, old } = moved.map_err(|failure| MoveRefusal::Failed {
+            service: service.clone(),
+            failure: Box::new(failure),
+        })?;
+        let old = old.await.unwrap_or_else(|_| OldCopyEnd::In {
+            unconfirmed: placement::Unconfirmed::Failed {
+                detail: format!("{} still counted it as the last copy serving", from.name),
+            },
+        });
+        Ok(ServiceMoveReport {
+            service,
+            from,
+            to,
+            old,
+            avoids: planned.avoids,
+        })
+    }
+
+    /// Refuse a move whose Servers can't read route acks in batches, as a Drain does.
+    async fn readers_batch_routes(
+        &mut self,
+        snapshot: &DeploySnapshot,
+        planned: &Planned,
+    ) -> Result<(), MoveRefusal> {
+        let entry = self.entry_machine();
+        let readers = snapshot
+            .machines
+            .iter()
+            .filter(|observed| {
+                observed.machine.id == planned.copy.machine_id
+                    || observed.machine.id == planned.to.id
+                    || Some(observed.machine.id) == entry
+            })
+            .map(|observed| &observed.machine);
+        let names = crate::deploy::pipeline::lacking(
+            self,
+            ployz_core::READ_ROUTES_BATCH_CAPABILITY,
+            readers,
+        )
+        .await;
+        if names.is_empty() {
+            return Ok(());
+        }
+        Err(MoveRefusal::Server(
+            crate::deploy::PlanError::RouteReadsUnbatched { names }.into_rpc_error(),
+        ))
+    }
+}
+
+#[cfg(test)]
+#[path = "service_move_tests.rs"]
+mod tests;

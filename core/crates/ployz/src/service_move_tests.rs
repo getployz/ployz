@@ -1,0 +1,291 @@
+//! Which copy a move takes, and the refusals that leave it where it runs.
+
+use std::collections::BTreeMap;
+
+use ployz_core::{
+    BridgeEndpointCapacity, ContainerId, ContainerObservationParts, ContainerRuntimeObservation,
+    FreeAddresses, Gen, HealthObservation, MachineId, MachineObservation, Namespace,
+    ResolvedServiceSpec, WireGuardPublicKey,
+};
+use serde_json::json;
+
+use super::*;
+
+fn server(hex: char) -> MachineObservation {
+    MachineObservation::new(
+        Machine {
+            labels: BTreeMap::from([("region".parse().unwrap(), "eu".parse().unwrap())]),
+            accepts_builds: true,
+            accepts_services: true,
+            accepts_ingress: false,
+            id: id(hex),
+            name: MachineName::parse(format!("s{hex}")).unwrap(),
+            subnet: format!("10.210.{}.0/24", hex.to_digit(16).unwrap())
+                .parse()
+                .unwrap(),
+            public_key: WireGuardPublicKey([hex as u8; 32]),
+            public_ip: None,
+            advertised_endpoints: Vec::new(),
+            runtime: Default::default(),
+            join_approval: None,
+            build_concurrency: None,
+        },
+        MembershipObservation::Up,
+    )
+}
+
+fn id(hex: char) -> MachineId {
+    MachineId::parse(hex.to_string().repeat(32)).unwrap()
+}
+
+fn labelled(mut observed: MachineObservation, key: &str, value: &str) -> MachineObservation {
+    observed
+        .machine
+        .labels
+        .insert(key.parse().unwrap(), value.parse().unwrap());
+    observed
+}
+
+fn web(mode: serde_json::Value) -> ResolvedServiceSpec {
+    serde_json::from_value(json!({
+        "service_id": "a".repeat(32),
+        "name": "web",
+        "mode": mode,
+        "container": { "image": format!("web@sha256:{}", "7".repeat(64)), "pull_policy": "missing" },
+    }))
+    .unwrap()
+}
+
+fn replicated(replicas: u32) -> ResolvedServiceSpec {
+    web(json!({ "mode": "replicated", "replicas": replicas }))
+}
+
+fn copy(hex: char, on: char, r#gen: u64, spec: &ResolvedServiceSpec) -> ContainerObservation {
+    ContainerObservation::try_from(ContainerObservationParts {
+        rotation: Some(CopyRotation::In),
+        r#gen: Some(Gen::new(r#gen)),
+        container_id: ContainerId::parse(hex.to_string().repeat(64)).unwrap(),
+        display_name: format!("web-{hex}"),
+        created_at_unix_nanos: 0,
+        machine_id: id(on),
+        namespace: Namespace::parse("app").unwrap(),
+        kind: ContainerKind::ServiceContainer,
+        runtime: ContainerRuntimeObservation::Running {
+            health: HealthObservation::Healthy,
+        },
+        effective_healthcheck: None,
+        resolved_spec: spec.clone(),
+        address: None,
+        labels: Default::default(),
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+    })
+    .unwrap()
+}
+
+fn cluster(copies: Vec<ContainerObservation>) -> DeploySnapshot {
+    DeploySnapshot {
+        machines: vec![server('1'), server('2'), server('3')],
+        containers: copies,
+        ..DeploySnapshot::default()
+    }
+}
+
+fn on(snapshot: &mut DeploySnapshot, hex: char) -> &mut MachineObservation {
+    snapshot
+        .machines
+        .iter_mut()
+        .find(|observed| observed.machine.id == id(hex))
+        .expect("the cluster has this server")
+}
+
+fn target(name: &str) -> MachineTarget {
+    MachineTarget::parse(name).unwrap()
+}
+
+fn moving(snapshot: &DeploySnapshot, to: &str, from: Option<&str>) -> Result<Planned, MoveRefusal> {
+    let planned = plan(
+        snapshot,
+        &ServiceSelector::parse("web").unwrap(),
+        &target(to),
+        from.map(target).as_ref(),
+    )?;
+    planned.fits(snapshot, false)?;
+    Ok(planned)
+}
+
+fn refusal(snapshot: &DeploySnapshot, to: &str, from: Option<&str>) -> String {
+    moving(snapshot, to, from).unwrap_err().to_string()
+}
+
+#[test]
+fn a_move_takes_the_newest_copy_on_its_only_server() {
+    let spec = replicated(2);
+    let snapshot = cluster(vec![copy('a', '1', 3, &spec), copy('b', '1', 5, &spec)]);
+
+    let planned = moving(&snapshot, "s2", None).unwrap();
+
+    assert_eq!(planned.copy.machine_id, id('1'));
+    assert_eq!(planned.copy.copy_gen(), Gen::new(5));
+    assert_eq!(planned.to.id, id('2'));
+    assert!(planned.avoids.is_none());
+}
+
+#[test]
+fn copies_on_several_servers_need_from() {
+    let spec = replicated(2);
+    let snapshot = cluster(vec![copy('a', '1', 1, &spec), copy('b', '2', 1, &spec)]);
+
+    assert_eq!(
+        refusal(&snapshot, "s3", None),
+        "app/web runs on s1, s2; add --from s1 or --from s2"
+    );
+    assert_eq!(
+        moving(&snapshot, "s3", Some("s2")).unwrap().copy.machine_id,
+        id('2')
+    );
+    assert_eq!(
+        refusal(&snapshot, "s1", Some("s3")),
+        "app/web has no copy on s3; it runs on s1, s2"
+    );
+    assert_eq!(
+        refusal(&snapshot, "s2", Some("s2")),
+        "app/web already runs on s2; name another server with --to"
+    );
+}
+
+#[test]
+fn a_server_that_takes_no_new_copies_refuses_the_move() {
+    let spec = replicated(1);
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &spec)]);
+    on(&mut snapshot, '2').machine.accepts_services = false;
+    on(&mut snapshot, '3').membership = MembershipObservation::Down;
+
+    assert_eq!(
+        refusal(&snapshot, "s2", None),
+        "s2 doesn't take services: its services role is off, or a drain turned it off"
+    );
+    assert_eq!(
+        refusal(&snapshot, "s3", None),
+        "s3 doesn't take services: it is down"
+    );
+}
+
+#[test]
+fn a_server_outside_every_row_refuses_the_move() {
+    let mut spec = replicated(1);
+    spec.rows = vec![
+        serde_json::from_value(json!({ "region": "eu", "labels": { "disk": "nvme" }, "count": 1 }))
+            .unwrap(),
+    ];
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &spec)]);
+    *on(&mut snapshot, '1') = labelled(server('1'), "disk", "nvme");
+    *on(&mut snapshot, '3') = labelled(server('3'), "disk", "nvme");
+
+    assert_eq!(
+        refusal(&snapshot, "s2", None),
+        "s2 is in none of app/web's replicas rows (eu · disk=nvme); pick a server one of them admits"
+    );
+    assert_eq!(moving(&snapshot, "s3", None).unwrap().to.id, id('3'));
+}
+
+#[test]
+fn what_a_move_would_lose_refuses_it() {
+    let volume: ResolvedServiceSpec = serde_json::from_value(json!({
+        "service_id": "a".repeat(32),
+        "name": "web",
+        "mode": { "mode": "replicated", "replicas": 1 },
+        "container": { "image": "web:1", "pull_policy": "missing" },
+        "volumes": [{ "reference": "data", "source": {
+            "kind": "provisioned",
+            "name": "app_data",
+            "maximum_bytes": 1_073_741_824,
+            "scope": { "namespace": "app", "logical_name": "data" }
+        } }],
+        "mounts": [{ "volume": "data", "target": "/data" }],
+    }))
+    .unwrap();
+    assert_eq!(
+        refusal(&cluster(vec![copy('a', '1', 1, &volume)]), "s2", None),
+        "app/web mounts volume data, so its copy stays with it; move the volume instead: ployz volume move data --to s2"
+    );
+
+    let global = web(json!({ "mode": "global" }));
+    assert_eq!(
+        refusal(&cluster(vec![copy('a', '1', 1, &global)]), "s2", None),
+        "app/web runs on every server; there is no copy to move"
+    );
+
+    let spec = replicated(2);
+    let mut newer = spec.clone();
+    newer.container.image = format!("web@sha256:{}", "8".repeat(64));
+    assert_eq!(
+        refusal(
+            &cluster(vec![copy('a', '1', 1, &spec), copy('b', '1', 2, &newer)]),
+            "s2",
+            None
+        ),
+        "app/web can't move now: mid-rollout: deploy it first"
+    );
+}
+
+#[test]
+fn unknown_names_refuse_the_move() {
+    let snapshot = cluster(vec![copy('a', '1', 1, &replicated(1))]);
+    assert_eq!(
+        plan(
+            &snapshot,
+            &ServiceSelector::parse("api").unwrap(),
+            &target("s2"),
+            None
+        )
+        .unwrap_err()
+        .to_string(),
+        "No running Service \"api\"; ployz ps lists what's running"
+    );
+    assert_eq!(refusal(&snapshot, "s9", None), "Server s9 was not found");
+}
+
+#[test]
+fn a_full_server_refuses_the_move() {
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &replicated(1))]);
+    snapshot.capacity = Some(
+        ['1', '2', '3']
+            .into_iter()
+            .map(|hex| {
+                let free = u64::from(hex != '2');
+                (
+                    id(hex),
+                    BridgeEndpointCapacity::new(free, 0, FreeAddresses::each(free)),
+                )
+            })
+            .collect(),
+    );
+
+    let refused = refusal(&snapshot, "s2", None);
+
+    assert!(
+        refused.starts_with("app/web doesn't fit on s2: "),
+        "{refused}"
+    );
+    assert_eq!(moving(&snapshot, "s3", None).unwrap().to.id, id('3'));
+}
+
+#[test]
+fn an_avoided_server_takes_the_move_and_says_so() {
+    let mut spec = replicated(1);
+    spec.preferences = Some(Box::new(
+        serde_json::from_value(json!({ "avoid": { "labels": { "spot": "true" } } })).unwrap(),
+    ));
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &spec)]);
+    *on(&mut snapshot, '2') = labelled(server('2'), "spot", "TRUE");
+
+    let planned = moving(&snapshot, "s2", None).unwrap();
+
+    assert_eq!(planned.to.id, id('2'));
+    assert_eq!(planned.avoids.as_deref(), Some("spot=true"));
+    assert!(moving(&snapshot, "s3", None).unwrap().avoids.is_none());
+}
