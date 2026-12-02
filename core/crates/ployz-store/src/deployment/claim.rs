@@ -281,7 +281,10 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         (&stored.nodes, &intent.target),
     )?;
     let closes = closes(tx, &stored)?;
-    let admitted_prune = match (stored.summary.prune, &stored.run.prune_grant) {
+    let admitted_prune = match (
+        stored.summary.prune && !stored.summary.remove,
+        &stored.run.prune_grant,
+    ) {
         (false, _) | (true, Some(PruneGrant::Unbound)) => ployz_core::AdmittedPrune::Unbound,
         (true, Some(PruneGrant::Names(names))) => ployz_core::AdmittedPrune::Names(names.clone()),
         (true, None) => ployz_core::AdmittedPrune::Unrecorded,
