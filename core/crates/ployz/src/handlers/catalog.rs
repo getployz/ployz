@@ -38,7 +38,7 @@ pub(super) fn explain_command(command: Command) -> Command {
         )
 }
 
-pub(super) fn schema(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn schema(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let path = leaf_matches(root).get_one::<String>("path");
     let mut schema = catalog::schema(path.map(String::as_str)).map_err(|mut error| {
         // The Service as typed, when it is one; output never repeats other typed text.
@@ -57,8 +57,7 @@ pub(super) fn schema(root: &ArgMatches) -> Result<(), Error> {
     if let (None, Some(object)) = (path, schema.as_object_mut()) {
         object.insert("x-ployz-commands".into(), serde_json::to_value(commands())?);
     }
-    crate::ui::show(&schema)?;
-    Ok(())
+    out.show(&schema)
 }
 
 /// Who owns a command: this binary, or the Ployz Cloud it is signed in to.
@@ -313,7 +312,7 @@ struct Explanation {
 /// The Service a Setting named alone is explained on; output says `SERVICE` instead.
 const ANY_SERVICE: &str = "service";
 
-pub(super) fn explain(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn explain(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let typed = leaf_matches(root)
         .get_one::<String>("path")
         .expect("path is required");
@@ -391,7 +390,7 @@ pub(super) fn explain(root: &ArgMatches) -> Result<(), Error> {
     }
     record.push("applies", text("x-ployz-apply"));
     record.push("example", &explanation.example);
-    ui::fields(&explanation, &record)
+    out.fields(&explanation, &record)
 }
 
 /// `path` with its Setting's name in the catalog's case, so `web.memlimit` and `MEMLIMIT`

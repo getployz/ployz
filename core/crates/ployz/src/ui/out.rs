@@ -74,6 +74,10 @@ impl Answer {
         super::emit(value).map(|()| Done(()))
     }
 
+    pub(crate) fn show<T: Serialize + ?Sized>(self, value: &T) -> Result<Done, Failure> {
+        super::show(value).map(|()| Done(()))
+    }
+
     pub(crate) fn committed(
         self,
         result: serde_json::Value,

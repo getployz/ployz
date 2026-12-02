@@ -1184,7 +1184,7 @@ pub fn machine_logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::u
 }
 
 /// Forward a loopback port to a container of the Service that may serve, until interrupted.
-pub fn port_forward(root: &ArgMatches) -> Result<(), Error> {
+pub fn port_forward(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
     let service = ServiceSelector::parse(
         leaf.get_one::<String>("service")
@@ -1197,7 +1197,7 @@ pub fn port_forward(root: &ArgMatches) -> Result<(), Error> {
             .ok_or_else(|| Error::usage("port is required"))?,
     )?;
     with_full_client(root, |client| {
-        Box::pin(async move { run_port_forward(client, &service, ports).await })
+        Box::pin(async move { run_port_forward(client, &service, ports, out).await })
     })
 }
 
@@ -1205,7 +1205,8 @@ async fn run_port_forward(
     client: &mut crate::connect::Client,
     service_selector: &ServiceSelector,
     ports: ProxyPorts,
-) -> Result<(), Error> {
+    out: crate::ui::Lines,
+) -> Result<crate::ui::Done, Error> {
     if matches!(client.connection().transport(), Transport::Tcp(_)) {
         return Err(Error::coded(
             ployz_core::RpcErrorCode::Unsupported,
@@ -1226,12 +1227,12 @@ async fn run_port_forward(
     let listener = listen(ports.local).await?;
     let local = listener.local_addr()?;
     if crate::ui::json() {
-        crate::ui::emit_line(&serde_json::json!({
+        out.put(&Forwarding(serde_json::json!({
             "local": local,
             "remote": remote,
             "service": service_selector.to_string(),
             "container": container.container_id,
-        }))?;
+        })))?;
     } else {
         crate::ui::stream(format_args!(
             "Forwarding {local} to {service_selector} ({}) port {}.",
@@ -1266,9 +1267,21 @@ async fn run_port_forward(
             result = tokio::signal::ctrl_c() => {
                 result?;
                 // Dropping the set aborts every open connection and its tunnel.
-                return Ok(());
+                return Ok(out.end());
             }
         }
+    }
+}
+
+struct Forwarding(serde_json::Value);
+
+impl crate::ui::Item for Forwarding {
+    fn value(&self) -> Option<serde_json::Value> {
+        Some(self.0.clone())
+    }
+
+    fn text(&self) -> Option<(Vec<u8>, crate::ui::Std)> {
+        None
     }
 }
 

@@ -350,9 +350,9 @@ fn offers_no_cli_access(error: &StoreCallError) -> bool {
 
 /// What Cloud did with a `metrics` read.
 pub(super) enum CloudMetrics {
-    Shown,
+    Shown(ui::Done),
     /// This Cloud keeps no metrics; its refusal, for when nothing else can answer.
-    NotEnabled(Error),
+    NotEnabled(Error, ui::Answer),
 }
 
 /// The newest OOM kills `metrics` lists under its table; --json has every one Cloud sent.
@@ -397,9 +397,12 @@ pub(super) fn metrics(
     credential: &Credential,
     asked: MetricsAsked,
     since_seconds: i64,
+    out: ui::Answer,
 ) -> Result<CloudMetrics, Error> {
     let named = match asked {
-        MetricsAsked::Services(asked) => return services_metrics(credential, asked, since_seconds),
+        MetricsAsked::Services(asked) => {
+            return services_metrics(credential, asked, since_seconds, out);
+        }
         MetricsAsked::Server(named) => named,
     };
     let only =
@@ -412,7 +415,7 @@ pub(super) fn metrics(
     )? {
         Ok(answer) => answer,
         Err(error) if offers_no_cli_access(&error) => {
-            return Ok(CloudMetrics::NotEnabled(error.into()));
+            return Ok(CloudMetrics::NotEnabled(error.into(), out));
         }
         Err(error) => return Err(error.into()),
     };
@@ -433,7 +436,7 @@ pub(super) fn metrics(
         metrics_query(subject, since_seconds),
     )?)? {
         Ok(answer) => answer,
-        Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal)),
+        Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal, out)),
     };
     let mut table = Table::new(
         ["METRIC", "NOW", "AVG", "PEAK"],
@@ -457,7 +460,7 @@ pub(super) fn metrics(
         );
         services.row([owner, used.service.to_string(), cpu, memory]);
     }
-    ui::finish(&json!({ "metrics": answer }), || {
+    let done = out.reply(&json!({ "metrics": answer }), || {
         ui::stream(&named);
         ui::rows(&table);
         if !services.is_empty() {
@@ -475,7 +478,7 @@ pub(super) fn metrics(
             ui::note(note);
         }
     })?;
-    ui::unanswered(&answer.seen.unanswered).map(|()| CloudMetrics::Shown)
+    ui::unanswered(&answer.seen.unanswered).map(|()| CloudMetrics::Shown(done))
 }
 
 /// One of several Services' history, as `--json` lists them.
@@ -492,6 +495,7 @@ fn services_metrics(
     credential: &Credential,
     asked: Vec<AskedService>,
     since_seconds: i64,
+    out: ui::Answer,
 ) -> Result<CloudMetrics, Error> {
     let queries: Vec<cloud::account::CloudCall> = asked
         .iter()
@@ -514,7 +518,7 @@ fn services_metrics(
     for (asked, answer) in asked.into_iter().zip(answers) {
         match metrics_answer(answer)? {
             Ok(answer) => read.push((asked, answer)),
-            Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal)),
+            Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal, out)),
         }
     }
     let mut refusals = Vec::new();
@@ -544,7 +548,7 @@ fn services_metrics(
         for row in &answer.metrics {
             table.row(metric_cells(row));
         }
-        ui::finish(&json!({ "metrics": answer }), || {
+        let done = out.reply(&json!({ "metrics": answer }), || {
             ui::stream(&asked.service.name);
             ui::rows(&table);
             ui::note(format_args!(
@@ -558,7 +562,7 @@ fn services_metrics(
                 ui::note(note);
             }
         })?;
-        return ui::unanswered(unanswered).map(|()| CloudMetrics::Shown);
+        return ui::unanswered(unanswered).map(|()| CloudMetrics::Shown(done));
     }
     let mut table = Table::new(["SERVICE", "METRIC", "NOW", "AVG", "PEAK"], "");
     for (asked, answer) in &read {
@@ -584,7 +588,7 @@ fn services_metrics(
             metrics: answer,
         })
         .collect();
-    ui::finish(&json!({ "metrics": shown }), || {
+    let done = out.reply(&json!({ "metrics": shown }), || {
         ui::rows(&table);
         let mut notes = Vec::new();
         for (asked, answer) in &read {
@@ -606,7 +610,7 @@ fn services_metrics(
         }
     })?;
     ui::unanswered(unanswered)?;
-    refusals.next().map_or(Ok(CloudMetrics::Shown), Err)
+    refusals.next().map_or(Ok(CloudMetrics::Shown(done)), Err)
 }
 
 /// The newest [`OOMS_SHOWN`] OOM kills, each with its Server and time, and how many older

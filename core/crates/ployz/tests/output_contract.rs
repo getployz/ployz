@@ -23,8 +23,10 @@ const CALLS: &[Call] = &[
         "approval wait",
         &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
     ),
+    call("build", &["build"]),
     call("cloud reset", &["cloud", "reset", "--yes"]),
     call("cluster name", &["cluster", "name"]),
+    call("completion", &["completion", "bash"]),
     call("config add", &["config", "add", "app"]),
     call("config inspect", &["config", "inspect", "app"]),
     call("config ls", &["config", "ls"]),
@@ -55,6 +57,7 @@ const CALLS: &[Call] = &[
     call("device rm", &["device", "rm", "ABCD-EFGH"]),
     call("diff", &["diff"]),
     call("discard", &["discard"]),
+    call("docs", &["docs", "cli/overview.md"]),
     call("domain add", &["domain", "add", "web", "example.com"]),
     call("domain check", &["domain", "check", "example.com"]),
     call("domain ls", &["domain", "ls"]),
@@ -69,6 +72,8 @@ const CALLS: &[Call] = &[
     call("env rm", &["env", "rm", "preview"]),
     call("env shutdown", &["env", "shutdown", "preview"]),
     call("env sync", &["env", "sync", "--from", "preview", "--plan"]),
+    call("events", &["events"]),
+    call("explain", &["explain", "replicas"]),
     call("get", &["get"]),
     call("github cat", &["github", "cat", "acme/web", "Dockerfile"]),
     call("github connect", &["github", "connect"]),
@@ -88,6 +93,7 @@ const CALLS: &[Call] = &[
         "key scope",
         &["key", "scope", "ABCD-EFGH", "--env", "production"],
     ),
+    call("metrics", &["metrics", "web"]),
     call("org build-order", &["org", "build-order"]),
     call("org leave", &["org", "leave", "--yes"]),
     call("org ls", &["org", "ls"]),
@@ -118,6 +124,7 @@ const CALLS: &[Call] = &[
     ),
     call("region ls", &["region", "ls"]),
     call("region rename", &["region", "rename", "default", "Home"]),
+    call("schema", &["schema"]),
     call("server add", &["server", "add"]),
     call(
         "server build-cache-clear",
@@ -145,12 +152,17 @@ const CALLS: &[Call] = &[
     ),
     call("service inspect", &["service", "inspect", "web"]),
     call("service ls", &["service", "ls"]),
+    call(
+        "service port-forward",
+        &["service", "port-forward", "web", "8080"],
+    ),
     call("service rename", &["service", "rename", "web", "api"]),
     call("service restart", &["service", "restart", "web"]),
     call("service rm", &["service", "rm", "web"]),
     call("service start", &["service", "start", "web"]),
     call("service stop", &["service", "stop", "web"]),
     call("set", &["set", "web.replicas=3"]),
+    call("status", &["status"]),
     call("unset", &["unset", "web.replicas"]),
     call("volume add", &["volume", "add", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),
@@ -200,6 +212,8 @@ const CALLS: &[Call] = &[
     call("exec", &["exec", "web", "--", "true"]),
     call("up", &["up"]),
 ];
+
+const SHOWS_JSON: &[&str] = &["schema"];
 
 fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ployz"));
@@ -336,7 +350,7 @@ fn each_command_prints_what_its_kind_allows() {
             "`{command}` colors what a pipe reads"
         );
         assert!(
-            !stdout.trim_start().starts_with('{'),
+            SHOWS_JSON.contains(&command.as_str()) || !stdout.trim_start().starts_with('{'),
             "`{command}` prints JSON to a person: {stdout}"
         );
         if piped.status.code() != Some(0) {

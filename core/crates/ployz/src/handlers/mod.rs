@@ -580,7 +580,7 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
 
 /// Print the shell hook that asks `ployz` itself for completions, so Setting paths
 /// and Service names complete from the catalog and the Store.
-pub(super) fn completion(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn completion(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let shell = leaf_matches(root)
         .get_one::<Shell>("shell")
         .copied()
@@ -594,9 +594,9 @@ pub(super) fn completion(root: &ArgMatches) -> Result<(), Error> {
         "ployz",
         "ployz",
         "ployz",
-        &mut crate::ui::stdout_bytes(),
+        &mut out.stdout(),
     )?;
-    Ok(())
+    Ok(out.end())
 }
 
 /// Items as one line of text: `a, b, c`.
