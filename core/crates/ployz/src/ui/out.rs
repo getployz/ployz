@@ -207,8 +207,7 @@ impl Lines {
         Ok(())
     }
 
-    /// One object for a read that holds everything at once, where nothing arrives line by line.
-    pub(crate) const fn whole(self) -> Answer {
+    pub(crate) const fn one_object(self) -> Answer {
         Answer(())
     }
 

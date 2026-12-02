@@ -560,7 +560,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
         .map(|store| super::deploy::deployment_id(leaf, store, "deployment"))
         .transpose()?;
     if let Some(id) = deployment.as_ref().filter(|_| leaf.get_flag("build")) {
-        return build_logs(root, id, &named, out.whole());
+        return build_logs(root, id, &named, out.one_object());
     }
     // A Deployment names its Environment, whatever the scope says.
     let namespace = match (&deployment, &store) {
@@ -677,7 +677,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
         credential => credential?,
     };
     if let Some(credential) = credential {
-        return super::cloud_read::logs(&credential, fallback, out.whole());
+        return super::cloud_read::logs(&credential, fallback, out.one_object());
     }
     if removed.is_empty() {
         return Ok(out.end());
