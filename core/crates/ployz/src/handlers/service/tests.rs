@@ -643,3 +643,62 @@ fn a_stop_signal_docker_would_refuse_is_refused_before_any_server() {
         }
     }
 }
+
+#[test]
+fn a_volume_refusal_names_a_volume_move_that_runs_as_printed() {
+    for (scope, printed) in [
+        (vec![], "ployz volume move data --to s2"),
+        (
+            vec!["--project", "shop", "--env", "production"],
+            "ployz volume move data --to s2 --project shop --env production",
+        ),
+    ] {
+        let mut argv = vec!["ployz", "service", "move", "db", "--to", "s2"];
+        argv.extend(&scope);
+        let matches = crate::cli::command().try_get_matches_from(argv).unwrap();
+
+        let line = move_copy::volume_move_line(
+            leaf_matches(&matches),
+            &ployz_store::VolumeName::parse("data").unwrap(),
+            &ployz_core::MachineName::parse("s2").unwrap(),
+        );
+
+        assert_eq!(line, printed);
+        crate::cli::command()
+            .try_get_matches_from(line.split(' '))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_volume_hint_names_the_mounted_volume_only_when_its_name_picks_it() {
+    let volume = |id: &str, name: &str| ployz_store::VolumeSummary {
+        id: ployz_store::VolumeId::parse(id).unwrap(),
+        name: ployz_store::VolumeName::parse(name).unwrap(),
+        storage: ployz_core::config::VolumeKind::Docker {},
+        shared_writes: false,
+    };
+    let mounted = volume("b847e3a9-0000-4000-8000-000000000001", "data");
+    let reference =
+        ployz_core::ServiceVolumeReference::parse("vol-b847e3a9-0000-4000-8000-000000000001")
+            .unwrap();
+    let volumes = [
+        volume(
+            "0c1d2e3f-0000-4000-8000-000000000002",
+            "vol-b847e3a9-0000-4000-8000-000000000001",
+        ),
+        mounted.clone(),
+    ];
+
+    assert_eq!(
+        move_copy::movable_name(&volumes, &reference, |_| Some(mounted.id.clone())),
+        Some(mounted.name)
+    );
+    assert_eq!(
+        move_copy::movable_name(&volumes, &reference, |_| {
+            Some(ployz_store::VolumeId::parse("5a6b7c8d-0000-4000-8000-000000000003").unwrap())
+        }),
+        None,
+        "a replacement under the same name"
+    );
+}

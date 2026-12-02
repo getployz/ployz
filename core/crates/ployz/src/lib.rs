@@ -45,6 +45,7 @@ mod scope;
 pub mod sdk;
 pub mod sealing_backfill;
 mod sealing_pin;
+pub mod service_move;
 mod setup_report;
 mod setup_retry;
 mod trace;

@@ -536,6 +536,59 @@ pub(crate) async fn send_out_listed<C: CopyLifecycle>(
     }
 }
 
+/// Why `copy`'s owner never read the new copies listed. Nothing was asked of `copy`.
+#[derive(Debug)]
+pub(crate) enum NotListed {
+    Failure(RotationFailure),
+    Error(RpcError),
+}
+
+pub(crate) async fn retire_listed<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    listed: &BTreeSet<ContainerId>,
+    anonymous_volumes: AnonymousVolumes,
+    cancellation: &CancellationToken,
+) -> Result<Result<Rotated, RpcError>, NotListed> {
+    let deadline = Instant::now() + ACK_WAIT;
+    let waited = wait_listed_until(
+        client,
+        Some(&copy.machine_id),
+        &copy.service,
+        listed,
+        &BTreeSet::new(),
+        cancellation,
+        |_| {},
+        deadline,
+    )
+    .await
+    .map_err(NotListed::Error)?;
+    waited.failure().map_err(NotListed::Failure)?;
+    if cancellation.is_cancelled() {
+        return Err(NotListed::Failure(RotationFailure::Cancelled));
+    }
+    Ok(
+        match send_out_listed(client, copy, cancellation, deadline).await {
+            Ok(None) => {
+                let out = Copy {
+                    rotation: CopyRotation::Out,
+                    ..copy.clone()
+                };
+                retire(
+                    client,
+                    &out,
+                    EmptyPolicy::RequireOtherIn,
+                    anonymous_volumes,
+                    cancellation,
+                )
+                .await
+            }
+            Ok(Some(refusal)) => Ok(Rotated::Refused(refusal)),
+            Err(error) => Err(error),
+        },
+    )
+}
+
 pub(crate) async fn retire<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,

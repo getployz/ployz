@@ -103,6 +103,28 @@ the same rules. Rows still decide which servers a replica may run on: `region` a
 row, not in `labels`. `ployz deploy --plan` shows each service's rules on one line, as in
 `web: prefers db-1 · avoids postsell-mysql, spot=true`. `ployz unset web.placement` drops them.
 
+### Move a replica
+
+To move one replica to a particular server, name the service and the server:
+
+```sh
+ployz service move web --to s2
+```
+
+The new replica starts on `s2` from the image the old one runs. Once it serves, traffic switches to
+it and the old one stops: `web  moved to s2, old copy stopped  done`. A service with replicas on
+more than one server needs `--from` to say which one moves. Run it again to move the next replica.
+Ctrl-C removes the new replica only until the move asks its server to put it in rotation. After
+that, both replicas can be left in rotation; run the same command again to finish the move.
+
+The move is refused, and nothing changes, when the server doesn't take services, can't be reached, or fits
+none of the service's rows, or when it has no room or a host port the service publishes is taken
+there. A service with a volume moves with its volume: `ployz volume move data --to s2`. An avoided
+server is no reason to refuse: the move goes ahead and says `web avoids spot=true; its copy went to s2 anyway`.
+
+Nothing is pinned. The next deploy places replicas by its usual spread, so it may move this one
+again, even when the service has no rows or `placement`.
+
 **CPU limit** and **Memory limit** in the same section cap what each replica can use. Ployz
 doesn't check that a server has room for them, so leave some headroom.
 

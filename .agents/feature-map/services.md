@@ -588,3 +588,12 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 - **Drive:** verify-server
 - **Compat:** CLI→Server: Servers don't read it; an older Server drops it from stored specs, so each deploy rewrites placement on it
 - **Docs:** services/scaling.md#steer-where-replicas-go
+
+### SVC-66 Move one replica to a named server
+- **Surface:** CLI
+- **Reach:** `ployz service move web --to <m2> [--from <m1>] [--json]`; with `web.placement='{"avoid":{"labels":{"spot":"true"}}}'` and `spot=true` on <m3>, `ployz service move web --to <m3>`; then `ployz deploy`
+- **Proof:** prints `app/web  moved to <m2>, old copy stopped  done`; `ployz ps --sort machine` shows the copy on <m2>, and an ack probe or curl loop sees the new copy serve before the old one stops; Ctrl-C before it serves leaves the old copy and no new one; refusals change nothing: two sources without `--from` say `app/web runs on <m1>, <m2>; add --from <m1> or --from <m2>`, a Server with services off says `<m2> doesn't take services: …`, a Service with a Volume says `… move the volume instead: ployz volume move data --to <m2>`, a Global says `… runs on every server; there is no copy to move`; onto an avoided Server it moves and notes `app/web avoids spot=true; moved anyway`; the next `ployz deploy` leaves the moved copy where it runs
+- **Needs:** 3 Machines · Volumes: one Service with a Volume for the refusal · Cloud: no (Standalone)
+- **Drive:** verify-server
+- **Compat:** CLI→Server: the move reads route acks in batches and starts the copy by image ID, so an older Server is refused as a drain refuses it
+- **Docs:** services/scaling.md#move-a-replica

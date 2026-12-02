@@ -805,6 +805,7 @@ const fn past(action: ContainerAction) -> &'static str {
 }
 
 pub(super) mod authored;
+pub(super) mod move_copy;
 #[cfg(test)]
 mod tests;
 

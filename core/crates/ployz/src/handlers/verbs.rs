@@ -940,6 +940,13 @@ pub(crate) const SERVICE_LS: Verb = Verb::cloud(
     Run::Result(service::authored::list),
 )
 .docs("cli/overview.md");
+pub(crate) const SERVICE_MOVE: Verb = Verb::cloud(
+    "service move",
+    Never,
+    service::move_copy::move_command,
+    Run::Result(service::move_copy::move_copy),
+)
+.docs("services/scaling.md");
 pub(crate) const SERVICE_PORT_FORWARD: Verb = Verb::cloud(
     "service port-forward",
     Never,
@@ -1259,6 +1266,7 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVICE_ADD,
     SERVICE_INSPECT,
     SERVICE_LS,
+    SERVICE_MOVE,
     SERVICE_PORT_FORWARD,
     SERVICE_RENAME,
     SERVICE_RESTART,

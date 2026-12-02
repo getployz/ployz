@@ -159,6 +159,7 @@ const CALLS: &[Call] = &[
         &["service", "port-forward", "web", "8080"],
     ),
     call("service rename", &["service", "rename", "web", "api"]),
+    call("service move", &["service", "move", "web", "--to", "web-2"]),
     call("service restart", &["service", "restart", "web"]),
     call("service rm", &["service", "rm", "web"]),
     call("service start", &["service", "start", "web"]),
