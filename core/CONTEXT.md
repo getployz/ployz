@@ -165,7 +165,7 @@ A bounded operation that makes an image held by one Machine, such as a Build res
 _Avoid_: Unregistry, image ingest as a product term
 
 **Image Cleanup**:
-Removing superseded images that a Deploy delivered to Machines, or that a Build Grant pushed into one. It runs after the Deploy Outcome, keeps recent unused images for rollback, never touches an image a Container uses, and never changes the Outcome.
+Removing superseded images that a Deploy delivered to Machines, or that a Build Grant pushed into one, and, a week after they go unused, the images of Services no Container runs anymore. It runs after the Deploy Outcome and every hour on each Machine, keeps recent unused images for rollback, never touches an image a Container uses, and never changes the Outcome.
 _Avoid_: Image prune, garbage collection
 
 **Build**:

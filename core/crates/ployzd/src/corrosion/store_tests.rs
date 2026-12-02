@@ -3209,3 +3209,40 @@ fn route_reads_by_service_search_the_service_index() {
         "{details:?}"
     );
 }
+
+#[tokio::test]
+async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
+    let db = corrosion_db();
+    for (id, container) in [
+        ("a", json!({"resolved_spec": {"name": "web"}})),
+        ("b", json!({"resolved_spec": {"name": "api"}})),
+        ("c", json!({"resolved_spec": {"name": "web"}})),
+    ] {
+        db.execute(
+            "INSERT INTO containers (id, machine_id, container) VALUES (?, '', ?)",
+            rusqlite::params![id, container.to_string()],
+        )
+        .unwrap();
+    }
+    let (store, task) = identity_store(db).await;
+    assert_eq!(
+        store.service_names().await.unwrap(),
+        ["api", "web"].map(str::to_owned).into()
+    );
+    store
+        .api()
+        .execute([Statement::new(
+            "INSERT INTO containers (id, container) VALUES ('d', '{}')",
+            [],
+        )])
+        .await
+        .unwrap();
+    assert!(store.service_names().await.is_err());
+    task.abort();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let unreachable = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
+    assert!(unreachable.service_names().await.is_err());
+}

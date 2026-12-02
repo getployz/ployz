@@ -404,6 +404,7 @@ impl Daemon {
         tokio::spawn(async move { rediscovery.rediscover_addresses(rediscovery_shutdown).await });
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
+        tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
         tokio::spawn(crate::storage::sweep_trash_hourly(
             plugin.clone(),
             shutdown.clone(),

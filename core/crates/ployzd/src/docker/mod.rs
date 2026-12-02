@@ -9,6 +9,7 @@ pub(crate) use doors::{DoorFacts, NetnsId};
 pub(crate) mod holder;
 mod http_health;
 mod images;
+pub(crate) use images::ClusterServices;
 pub use images::Images;
 mod exec_watch;
 mod inspect;

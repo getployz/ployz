@@ -113,9 +113,12 @@ that finds a slot being cleaned up also shows as queued, then starts once that s
 Ployz can't tell such a container from one you made the same way, so don't run those images
 under those names yourself.
 
-After each deploy, Ployz cleans up old images it built, but never images it pulled for
-[Docker image services](../deploy/docker-image.md). Remove those with `docker image prune`
-when you need the space.
+Ployz cleans up old images it built after each deploy, cancelled ones included, and every hour.
+For each service it keeps the three newest images no container uses, and anything newer than a
+week, or only the newest when less than a fifth of the Docker disk is free. A deleted service's
+images go once they've gone unused for a week. Ployz never removes an image a container uses,
+or an image it pulled for [Docker image services](../deploy/docker-image.md), including copies
+a drain moved between servers. Remove those with `docker image prune` when you need the space.
 
 An image a server built for a service that reaches no data has no name. After each such build,
 the server removes the ones nothing has used for a week, or for an hour when its Docker disk is

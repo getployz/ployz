@@ -960,6 +960,19 @@ impl ReplicatedStore {
         })
     }
 
+    pub(crate) async fn service_names(&self) -> Result<std::collections::BTreeSet<String>, Error> {
+        self.api
+            .query(Statement::new(
+                "SELECT DISTINCT service_name FROM containers",
+                [],
+            ))
+            .await?
+            .rows(["service_name"])?
+            .into_iter()
+            .map(|[name]| text(&name, "container Service name").map(str::to_owned))
+            .collect()
+    }
+
     /// Wake when any Machine row changes. The payload is discarded; callers re-read.
     ///
     /// # Errors
