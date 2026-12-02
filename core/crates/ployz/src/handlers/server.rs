@@ -1,6 +1,6 @@
 use crate::cluster::{Call, Deadline};
 use crate::enrollment::machine;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, net::IpAddr, path::PathBuf};
 
 use clap::{Arg, ArgAction, ArgMatches, Command, ValueHint};
 
@@ -354,6 +354,26 @@ fn unseeded(seeding: &endpoint::Seeding) -> Error {
     )
 }
 
+async fn unanswered(
+    client: &mut Client,
+    selector: &MachineTarget,
+) -> (Option<IpAddr>, Option<crate::deploy::DeadLink>) {
+    let Ok(Ok(machines)) =
+        tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, client.machines()).await
+    else {
+        return (None, None);
+    };
+    let ployz_core::NameMatches::One(target) =
+        selector.resolve(machines.iter().map(|observed| &observed.machine))
+    else {
+        return (None, None);
+    };
+    let link = crate::deploy::dead_links(&machines, client.entry_machine())
+        .into_iter()
+        .find(|link| link.machine == target.id);
+    (target.public_ip, link)
+}
+
 /// Update the target's record. With `seeding`, a target that cannot be reached still
 /// leaves the other Servers dialing it, and the command succeeds.
 pub(crate) async fn apply_update(
@@ -405,18 +425,25 @@ pub(crate) async fn apply_update(
             }));
         }
         (Err((true, error)), _) => {
-            let next = crate::deploy::dead_link_to(client, &selector)
-                .await
-                .map_or_else(
-                    || {
-                        "Check it with ployz server ls once it's back, or run this on the Server."
-                            .to_owned()
-                    },
-                    |link| link.explained(),
-                );
-            return Err(Error::from(error).context(format!(
-                "Server {selector} didn't answer, so the change may or may not have landed. {next}"
-            )));
+            let (ip, link) = unanswered(client, &selector).await;
+            let check = link.map_or_else(
+                || "Check it with ployz server ls once it's back.".to_owned(),
+                |link| link.explained(),
+            );
+            let server = ip.map_or_else(
+                || "the Server".to_owned(),
+                |ip| format!("the Server ({ip})"),
+            );
+            return Err(Error::from(error)
+                .context(format!(
+                    "Server {selector} didn't answer, so the change may or may not have landed. \
+                     {check} To make the change now, run it again over SSH to {server}."
+                ))
+                .hint(
+                    Rerun::again(&recovery)
+                        .without("context")
+                        .placeholder("connect", "CONNECT"),
+                ));
         }
         (Err((false, error)), _) if error.code == RpcErrorCode::Unavailable => {
             return Err(Error::from(error)
