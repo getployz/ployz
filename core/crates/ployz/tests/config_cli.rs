@@ -7160,23 +7160,43 @@ fn at_a_terminal_a_yes_to_deleting_data_deploys_once() {
     assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
-/// Catches `--json` or `TERM=dumb` stopping the question a person at a terminal can
-/// answer: it asks on the terminal and deploys on a yes.
+/// Catches `TERM=dumb` stopping the question a person at a terminal can answer: it asks
+/// on the terminal and deploys on a yes.
 #[cfg(target_os = "linux")]
 #[test]
-fn json_and_a_dumb_terminal_still_ask_at_a_terminal() {
+fn a_dumb_terminal_still_asks() {
     let (target, seen) = serving(Seen {
         deletes_volume: Some("data"),
         ..Seen::default()
     });
     let before = seen.writes(0).len();
-    let (code, screen) = at_a_terminal_with(&target, "--json deploy --detach", "y\n", "dumb");
+    let (code, screen) = at_a_terminal_with(&target, "deploy --detach", "y\n", "dumb");
     assert_eq!(code, Some(0), "{screen}");
     assert!(screen.contains("Delete the data of data?"), "{screen}");
     assert_eq!(
         seen.writes(before).len(),
         2,
         "the refusal, then the resend: {screen}"
+    );
+}
+
+/// Catches `--json` asking at a terminal: a script's parser would wait on a question it
+/// can't see.
+#[cfg(target_os = "linux")]
+#[test]
+fn json_at_a_terminal_refuses_instead_of_asking() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal(&target, "--json deploy --detach", "y\n");
+    assert_eq!(code, Some(4), "{screen}");
+    assert!(screen.contains("confirmation_required"), "{screen}");
+    assert_eq!(
+        seen.writes(before).len(),
+        1,
+        "only the refused Deploy: {screen}"
     );
 }
 

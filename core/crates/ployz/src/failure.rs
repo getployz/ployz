@@ -142,6 +142,16 @@ impl Failure {
         Self::coded(RpcErrorCode::Internal, "Cancelled.").interrupted()
     }
 
+    pub(crate) fn usage_recoded(mut self, code: &'static str) -> Self {
+        if let Inner::Command { error, .. } = &mut self.inner
+            && let Some(message) = error.downcast_mut::<Message>()
+            && message.code == RpcErrorCode::InvalidArgument
+        {
+            message.code = RpcErrorCode::from(code);
+        }
+        self
+    }
+
     pub(crate) fn interrupted(mut self) -> Self {
         self.interrupted = true;
         self

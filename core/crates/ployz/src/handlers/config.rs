@@ -852,7 +852,7 @@ mod tests {
         let message = refused.to_string();
         assert!(message.contains("web.env.TOKEN"), "{message}");
         assert!(message.contains("Pipe it in"), "{message}");
-        assert_eq!(refused.report().code, RpcErrorCode::InvalidArgument);
+        assert_eq!(refused.report().code, RpcErrorCode::from("secret_required"));
         assert!(!message.contains("SENTINEL"), "{message}");
 
         // Piped, the value is read to its end, without the newline `echo` adds.

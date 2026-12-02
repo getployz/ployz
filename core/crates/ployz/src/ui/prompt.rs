@@ -1,7 +1,7 @@
 //! Questions put to a person, on the terminal this run belongs to (`/dev/tty`), whatever
-//! stdin, stdout and stderr are and whatever the mode, so `--json` keeps stdout to its
-//! result and `TERM=dumb` still asks. A run nobody attends asks nothing: a prompt then
-//! returns its refusal, which names the flag that answers it and the [`Unasked`] reason.
+//! stdin, stdout and stderr are, so `TERM=dumb` still asks. A run nobody attends, or one
+//! under `--json`, asks nothing: a prompt then returns its refusal, which names the flag
+//! that answers it and the [`Unasked`] reason.
 //! A declined prompt says what did not happen and exits 130.
 
 use std::fmt;
@@ -27,15 +27,17 @@ pub(crate) enum Unasked {
     AgentLogin,
     /// A coding agent drives this run, by the name it was detected by.
     Agent(&'static str),
+    Json,
 }
 
 impl Unasked {
     /// Why a run asks nobody, or `None` when it can ask. `terminal` is read only when
-    /// nothing else stops the question. TERM and `--json` play no part.
+    /// nothing else stops the question. TERM plays no part.
     fn of(
         agent_login: bool,
         ci: bool,
         agent: Option<&'static str>,
+        json: bool,
         terminal: impl FnOnce() -> bool,
     ) -> Option<Self> {
         if agent_login {
@@ -44,6 +46,8 @@ impl Unasked {
             Some(Self::Ci)
         } else if let Some(agent) = agent {
             Some(Self::Agent(agent))
+        } else if json {
+            Some(Self::Json)
         } else if terminal() {
             None
         } else {
@@ -59,6 +63,7 @@ impl fmt::Display for Unasked {
             Self::Ci => f.write_str("nothing prompts while CI is set"),
             Self::AgentLogin => f.write_str("an agent login can't answer it"),
             Self::Agent(agent) => write!(f, "nothing prompts under a coding agent ({agent})"),
+            Self::Json => f.write_str("nothing prompts under --json"),
         }
     }
 }
@@ -72,6 +77,7 @@ pub(super) fn settle() {
         crate::agent_login::acting(),
         std::env::var_os("CI").is_some(),
         crate::agent_call::agent_name(),
+        super::json(),
         || tty().is_ok(),
     ));
 }
@@ -99,6 +105,11 @@ fn tty() -> io::Result<File> {
     }
     Ok(tty)
 }
+
+/// The error code of a choice or a typed value nobody could be asked for.
+pub(crate) const CHOICE_REQUIRED: &str = "choice_required";
+/// The error code of a secret nobody could be asked for.
+pub(crate) const SECRET_REQUIRED: &str = "secret_required";
 
 /// The terminal to ask on, or the refusal naming why this run can't ask.
 fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {
@@ -155,7 +166,7 @@ pub(crate) fn input<T, E: std::fmt::Display>(
     refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<T, Failure> {
-    let term = terminal(asking(refusal)?)?;
+    let term = terminal(asking(|why| refusal(why).usage_recoded(CHOICE_REQUIRED))?)?;
     let typed = ask(&term, |term| {
         Input::<String>::new()
             .with_prompt(mask(question))
@@ -181,7 +192,7 @@ pub(crate) fn select<T: ToString>(
     refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<usize, Failure> {
-    let term = terminal(asking(refusal)?)?;
+    let term = terminal(asking(|why| refusal(why).usage_recoded(CHOICE_REQUIRED))?)?;
     ask(&term, |term| {
         Select::new()
             .with_prompt(mask(title))
@@ -203,7 +214,7 @@ pub(crate) fn secret(
     refusal: impl FnOnce(Unasked) -> Failure,
     declined: &str,
 ) -> Result<String, Failure> {
-    let tty = asking(refusal)?;
+    let tty = asking(|why| refusal(why).usage_recoded(SECRET_REQUIRED))?;
     loop {
         match crate::cancellation::while_prompting(|| hidden_line(&tty, question))?? {
             Typed::Line(line) if line.is_empty() => {}
@@ -515,14 +526,24 @@ mod tests {
     #[test]
     fn every_prompt_refuses_without_an_interactive_terminal() {
         // Tests never settle, so nothing asks.
-        let refused = |result: Result<(), Failure>| {
+        let refused = |result: Result<(), Failure>, code: &str| {
             let error = result.unwrap_err();
-            assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
+            assert_eq!(error.report().code, RpcErrorCode::from(code));
             assert_eq!(crate::ui::exit_code(&error.report().code), 4);
         };
-        refused(confirm("Reset?", refusal, "Cancelled."));
-        refused(select("Pick", &["a", "b"], 0, refusal, "Cancelled.").map(drop));
-        refused(secret("Token", refusal, "Cancelled.").map(drop));
+        refused(
+            confirm("Reset?", refusal, "Cancelled."),
+            "confirmation_required",
+        );
+        let unchosen = |why: Unasked| Failure::usage(format!("Pass --pick, as {why}."));
+        refused(
+            select("Pick", &["a", "b"], 0, unchosen, "Cancelled.").map(drop),
+            "choice_required",
+        );
+        refused(
+            secret("Token", unchosen, "Cancelled.").map(drop),
+            "secret_required",
+        );
     }
 
     /// Catches an unattended run asking because a terminal opened, or a refusal naming
@@ -530,21 +551,26 @@ mod tests {
     #[test]
     fn a_question_stops_for_an_unattended_run_first_then_for_no_terminal() {
         let opens = || true;
-        assert_eq!(Unasked::of(false, false, None, opens), None);
+        assert_eq!(Unasked::of(false, false, None, false, opens), None);
         assert_eq!(
-            Unasked::of(false, false, None, || false),
+            Unasked::of(false, false, None, true, opens),
+            Some(Unasked::Json),
+            "--json asks nothing, even where a terminal opens"
+        );
+        assert_eq!(
+            Unasked::of(false, false, None, false, || false),
             Some(Unasked::NoTerminal)
         );
         assert_eq!(
-            Unasked::of(false, true, Some("claude-code"), opens),
+            Unasked::of(false, true, Some("claude-code"), true, opens),
             Some(Unasked::Ci)
         );
         assert_eq!(
-            Unasked::of(false, false, Some("codex"), || false),
+            Unasked::of(false, false, Some("codex"), false, || false),
             Some(Unasked::Agent("codex"))
         );
         assert_eq!(
-            Unasked::of(true, false, None, opens),
+            Unasked::of(true, false, None, false, opens),
             Some(Unasked::AgentLogin),
             "an agent login never answers, even where a terminal opens"
         );

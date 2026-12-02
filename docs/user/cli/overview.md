@@ -189,7 +189,7 @@ Some things are not tools. Run these yourself in a terminal:
   by `--patch -` from stdin is sealed here once its registry is known. In a terminal it asks `Value for web.env.KEY:` and takes one line without showing what
   you type; Ctrl-C, or Ctrl-D on an empty line, cancels. A paste of more than one line is
   refused and nothing is kept. Pipe in a value of several lines, such as a PEM key. A run that
-  can't prompt (no terminal, `CI`, or a coding agent) refuses with exit code 2, naming which,
+  can't prompt (no terminal, `CI`, or a coding agent) refuses with exit code 4 and `secret_required`, naming which,
   rather than show what you type, and prints the command that pipes the value in:
   `printf %s "$VALUE" | ployz set web.env.KEY --secret`. A new secret needs a Server first, so run `ployz server add` if you have none. An
   older `ployz` can't set a secret and tells you to update. A secret never goes on the command
@@ -644,7 +644,7 @@ Scripts can tell failures apart by exit code:
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old container running or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
-| 4 | It needs a yes nobody gave: a question with no terminal to ask in, such as a missing `--yes`, or an approval link nobody approved yet. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
+| 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required` or `secret_required`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
 | 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
@@ -679,9 +679,9 @@ can't be reached at all, the error says `Could not reach Cloud` and nothing chan
 
 A command that deletes something, such as `ployz project rm shop`, shows what goes and asks
 `Remove Project shop? [y/N]`. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
-terminal, in CI, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
+terminal, in CI, with `--json`, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
 prints the command to run again with `--yes`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
-a name or the storage choice in `ployz server add`, exit 2 and name the flag or argument that chooses. A `deploy`, with or without
+a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. A `deploy`, with or without
 `--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
 nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).
@@ -708,8 +708,9 @@ When one of them didn't apply, it also reports that deployment in full under `de
 in `server` and its ID in `server_id`.
 
 Ployz colors its output in a terminal. With `CI` set or `TERM=dumb`, it prints plain text even in
-one. A question goes to the terminal itself (`/dev/tty`), so it still asks with `TERM=dumb`, with
-stdin or stderr piped, and with `--json`, whose stdout keeps only the result.
+one. A question goes to the terminal itself (`/dev/tty`), so it still asks with `TERM=dumb` and with
+stdin or stderr piped. With `--json` nothing asks: the command exits 4 and its error names the
+flag that answers.
 
 ### When nobody is there to answer
 
