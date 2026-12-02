@@ -404,6 +404,26 @@ async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
         local.machine_at(&other.management_address()).await.unwrap(),
         Some(other.id)
     );
+
+    let gate = hold.hold(
+        "SELECT id FROM machines__crsql_pks WHERE id IN (?, ?) \
+         AND NOT EXISTS (SELECT 1 FROM machines WHERE machines.id = machines__crsql_pks.id)",
+        1,
+    );
+    let sending = tokio::spawn({
+        let local = local.clone();
+        let address = other.management_address();
+        async move { local.machine_at(&address).await }
+    });
+    gate.wait().await;
+    local
+        .forget(ployz_core::ForgetRequest {
+            machine_id: other.id,
+        })
+        .await
+        .unwrap();
+    gate.wait().await;
+    assert_eq!(sending.await.unwrap().unwrap(), None);
     server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);

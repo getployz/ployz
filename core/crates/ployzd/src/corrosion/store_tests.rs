@@ -1919,6 +1919,20 @@ async fn a_named_volume_read_lists_only_those_names() {
             .is_empty()
     );
     task.abort();
+
+    let db = corrosion_db();
+    db.execute(
+        "INSERT INTO volumes (machine_id, name, volume) VALUES (?, ?, ?)",
+        rusqlite::params![
+            "b".repeat(32),
+            "other",
+            serde_json::to_string(&volume('b', "data")).unwrap()
+        ],
+    )
+    .unwrap();
+    let (store, task) = identity_store(db).await;
+    assert!(store.named_volumes(&[&names[0]]).await.is_err());
+    task.abort();
 }
 
 /// A newer Machine may add optional fields to any replicated body; this reader

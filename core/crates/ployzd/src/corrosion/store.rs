@@ -1098,12 +1098,14 @@ impl ReplicatedStore {
         &self,
         names: &[&DockerVolumeName],
     ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
+        let names = json!(serde_json::to_string(names)?);
         self.volume_rows(Statement::new(
             format!(
                 "{VOLUMES_QUERY} WHERE name IN (SELECT value FROM json_each(?)) \
+                 OR json_extract(volume, '$.id.name') IN (SELECT value FROM json_each(?)) \
                  ORDER BY machine_id, name"
             ),
-            [json!(serde_json::to_string(names)?)],
+            [names.clone(), names],
         ))
         .await
     }

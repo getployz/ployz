@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{Error, LocalMachine};
 use crate::{
-    corrosion::{AdminClient, MachineView, MachinesSnapshot, ViewedMachines, fake_cluster},
+    corrosion::{AdminClient, MachineView, ViewedMachines, fake_cluster},
     docker::test_support::{FakeDocker, fake_runtime_with, provisioned_source, spec_with_sources},
     machine::{LocalMachineStore, RecordOwner},
     storage::test_support::FakePlugin,
@@ -17,7 +17,6 @@ use crate::{
 
 struct Harness {
     local: LocalMachine,
-    machines: tokio::sync::watch::Sender<MachinesSnapshot>,
     plugin: FakePlugin,
     docker: FakeDocker,
     data_dir: std::path::PathBuf,
@@ -68,17 +67,14 @@ async fn harness_over(initialized: bool, replicated: crate::corrosion::Replicate
     let (client, _server) = plugin.serve(&data_dir);
     let (runtime, docker) = fake_runtime_with(FakeDocker::default()).await;
     let owner = RecordOwner::spawn(store).unwrap();
-    let (machines, view) = MachineView::fed();
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
         .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
-        .with_machine_view(Some(view))
         .with_plugin(client)
         // `true` lists no pools, which reads as ZFS ready whatever the host has.
         .with_zpool("true");
     Harness {
         local,
-        machines,
         plugin,
         docker,
         data_dir,
@@ -258,7 +254,7 @@ fn held(machine_id: MachineId, role: &str) -> DockerVolume {
 
 /// A participating Machine whose Cluster knows `other` as a peer named `fsn-2`.
 async fn participating() -> (Harness, MachineId) {
-    let test = harness(true).await;
+    let mut test = harness(true).await;
     let replicated = test.local.replicated().unwrap().clone();
     let me = test.local.record().machine().unwrap().clone();
     replicated.publish_local_machine(&me).await.unwrap();
@@ -275,10 +271,12 @@ async fn participating() -> (Harness, MachineId) {
         .mutate(move |store| store.trust_members(vec![member]).unwrap())
         .await
         .unwrap();
-    test.machines
-        .send_replace(Some(std::sync::Arc::new(ViewedMachines::new(
-            replicated.machines().await.unwrap(),
-        ))));
+    test.local = test
+        .local
+        .clone()
+        .with_machine_view(Some(MachineView::fixed(Some(std::sync::Arc::new(
+            ViewedMachines::new(replicated.machines().await.unwrap()),
+        )))));
     test.plugin
         .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
     (test, other)

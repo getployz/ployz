@@ -98,12 +98,6 @@ impl MachineView {
         let (_, latest) = watch::channel(snapshot);
         Self { latest }
     }
-
-    #[cfg(test)]
-    pub(crate) fn fed() -> (watch::Sender<MachinesSnapshot>, Self) {
-        let (feed, latest) = watch::channel(None);
-        (feed, Self { latest })
-    }
 }
 
 async fn run(
