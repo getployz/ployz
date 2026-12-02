@@ -408,11 +408,6 @@ impl Client {
         .await
     }
 
-    /// [`Self::runtime_rows`] with the Machine rows `request` asks for.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::runtime_rows`].
     pub(crate) async fn runtime_view(
         &self,
         request: RuntimeChangesRequest,
