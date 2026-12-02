@@ -180,7 +180,14 @@ pub(super) fn remove(
                     .map(std::io::BufWriter::new);
                 let deploy::Shipped {
                     view, ran: outcome, ..
-                } = match deploy::execute(matches, store, &deployment, None, writer) {
+                } = match deploy::execute(
+                    matches,
+                    store,
+                    &deployment,
+                    None,
+                    writer,
+                    &crate::ui::Follow::unmigrated(),
+                ) {
                     Err(error) if swept(&error, || gone(store, project, environment)) => {
                         return removed(&mut ran);
                     }

@@ -574,7 +574,7 @@ fn dispatch(matches: &ArgMatches, command: &mut Command) -> Result<(), Error> {
             format!("ployz {path} doesn't use a context")
         }));
     }
-    (verb.run)(matches)
+    verb.call(matches)
         .map_err(|failure| context::with_context_next(failure, leaf_matches(matches)))
 }
 
@@ -685,11 +685,11 @@ async fn reconnect_client(
     .map_err(Into::into)
 }
 
-fn with_client<F>(root: &ArgMatches, work: F) -> Result<(), Error>
+fn with_client<F, T>(root: &ArgMatches, work: F) -> Result<T, Error>
 where
     F: for<'a> FnOnce(
         &'a mut crate::connect::Client,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
+    ) -> Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>,
 {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);
@@ -699,11 +699,11 @@ where
     })
 }
 
-fn with_full_client<F>(root: &ArgMatches, work: F) -> Result<(), Error>
+fn with_full_client<F, T>(root: &ArgMatches, work: F) -> Result<T, Error>
 where
     F: for<'a> FnOnce(
         &'a mut crate::connect::Client,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>,
+    ) -> Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>,
 {
     let leaf = leaf_matches(root);
     let context = leaf.get_one::<String>("context").map(String::as_str);

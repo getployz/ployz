@@ -106,7 +106,11 @@ fn line_cap(tail: i32) -> LineCap {
     LineCap::new(lines).unwrap_or_default()
 }
 
-pub(super) fn logs(credential: &Credential, asked: LogsAsked<'_>) -> Result<(), Error> {
+pub(super) fn logs(
+    credential: &Credential,
+    asked: LogsAsked<'_>,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
     if asked.unservable {
         return Err(Error::usage(
             "This token reads logs through Cloud, which serves the newest lines only; drop --follow, --until, --machine and container selectors",
@@ -186,7 +190,7 @@ pub(super) fn logs(credential: &Credential, asked: LogsAsked<'_>) -> Result<(), 
         .iter()
         .map(|(service, answer)| json!({ "service": service, "logs": answer }))
         .collect::<Vec<_>>();
-    ui::finish(&json!({ "logs": shown }), || {
+    let done = out.reply(&json!({ "logs": shown }), || {
         for (service, answer) in &read {
             for log in &answer.servers {
                 match &log.text {
@@ -221,7 +225,7 @@ pub(super) fn logs(credential: &Credential, asked: LogsAsked<'_>) -> Result<(), 
             .flat_map(|(_, answer)| &answer.seen.unanswered)
             .collect::<BTreeSet<_>>(),
     )?;
-    refusal.map_or(Ok(()), Err)
+    refusal.map_or(Ok(done), Err)
 }
 
 /// A read of the lines Cloud stored for an Environment.

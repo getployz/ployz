@@ -1,18 +1,19 @@
 //! Every compiled command: its place in the tree, its handler and what agents need
 //! to know before calling it. `VERBS` is the only list.
 
-use clap::Command;
+use clap::{ArgMatches, Command};
 use ployz_store::Permission;
 use serde::Serialize;
 
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Handler, account, build, catalog, cloud, cluster, completion, config, config_item, context,
-    deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
-    metrics, operator, permissions, private_access, project, recovery, region, review, server,
-    service, up, volume,
+    Error, Handler, account, build, catalog, cloud, cluster, completion, config, config_item,
+    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
+    login, mcp, metrics, operator, permissions, private_access, project, recovery, region, review,
+    server, service, up, volume,
 };
+use crate::ui;
 use Approval::{Always, Depends, Never};
 
 /// Whether a call can destroy something live, and so whether it needs approval.
@@ -61,10 +62,19 @@ pub(crate) enum KeepsRunning {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum Run {
+    Unmigrated(Handler),
+    Result(fn(&ArgMatches, ui::Answer) -> Result<ui::Done, Error>),
+    Events(fn(&ArgMatches, ui::Follow) -> Result<ui::Done, Error>),
+    Lines(fn(&ArgMatches, ui::Lines) -> Result<ui::Done, Error>),
+    Raw(fn(&ArgMatches, ui::Raw) -> Result<ui::Done, Error>),
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct Verb {
     pub(crate) path: &'static str,
     pub(crate) command: fn(Command) -> Command,
-    pub(crate) run: Handler,
+    run: Run,
     pub(crate) approval: Approval,
     pub(crate) surface: Surface,
     pub(crate) json: Json,
@@ -86,7 +96,7 @@ impl Verb {
         Self {
             path,
             command,
-            run,
+            run: Run::Unmigrated(run),
             approval,
             surface,
             json: Json::Result,
@@ -122,6 +132,38 @@ impl Verb {
         run: Handler,
     ) -> Self {
         Self::new(path, Surface::Internal, approval, command, run)
+    }
+
+    const fn cloud_as(
+        path: &'static str,
+        approval: Approval,
+        command: fn(Command) -> Command,
+        run: Run,
+    ) -> Self {
+        Self {
+            run,
+            ..Self::cloud(path, approval, command, |_| Ok(()))
+        }
+    }
+
+    pub(crate) const fn output(&self) -> Option<ui::Output> {
+        match self.run {
+            Run::Unmigrated(_) => None,
+            Run::Result(_) => Some(ui::Output::Result),
+            Run::Events(_) => Some(ui::Output::Events),
+            Run::Lines(_) => Some(ui::Output::Lines),
+            Run::Raw(_) => Some(ui::Output::Raw),
+        }
+    }
+
+    pub(crate) fn call(&self, matches: &ArgMatches) -> Result<(), Error> {
+        match self.run {
+            Run::Unmigrated(run) => run(matches),
+            Run::Result(run) => run(matches, ui::Answer::granted()).map(drop),
+            Run::Events(run) => run(matches, ui::Follow::granted()).map(drop),
+            Run::Lines(run) => run(matches, ui::Lines::granted()).map(drop),
+            Run::Raw(run) => run(matches, ui::Raw::granted()).map(drop),
+        }
     }
 
     const fn refuses_json(self) -> Self {
@@ -269,10 +311,14 @@ pub(crate) const DEBUG_VOLUME_RPC: Verb = Verb::internal(
     debug::volume_rpc_command,
     debug::volume_rpc,
 );
-pub(crate) const DEPLOY: Verb =
-    Verb::cloud("deploy", Depends, deploy::deploy_command, deploy::deploy)
-        .docs("deploy/deployments.md")
-        .needs(Permission::ChangesDeploy);
+pub(crate) const DEPLOY: Verb = Verb::cloud_as(
+    "deploy",
+    Depends,
+    deploy::deploy_command,
+    Run::Events(deploy::deploy),
+)
+.docs("deploy/deployments.md")
+.needs(Permission::ChangesDeploy);
 pub(crate) const DEPLOYMENT_CANCEL: Verb = Verb::cloud(
     "deployment cancel",
     Never,
@@ -376,9 +422,14 @@ pub(crate) const ENV_SYNC: Verb =
     Verb::cloud("env sync", Depends, env::sync_command, env::sync::sync)
         .stdin(&[("--value", Stdin::Only)])
         .docs("environments/environments.md");
-pub(crate) const EXEC: Verb = Verb::cloud("exec", Always, operator::exec_command, operator::exec)
-    .refuses_json()
-    .docs("services/databases.md");
+pub(crate) const EXEC: Verb = Verb::cloud_as(
+    "exec",
+    Always,
+    operator::exec_command,
+    Run::Raw(operator::exec),
+)
+.refuses_json()
+.docs("services/databases.md");
 pub(crate) const EXPLAIN: Verb =
     Verb::cloud("explain", Never, catalog::explain_command, catalog::explain)
         .docs("services/settings.md");
@@ -511,9 +562,14 @@ pub(crate) const LOGIN: Verb =
     Verb::local("login", Never, login::login_command, login::login).docs("account/account.md");
 pub(crate) const LOGOUT: Verb =
     Verb::local("logout", Never, login::logout_command, login::logout).docs("account/account.md");
-pub(crate) const LOGS: Verb = Verb::cloud("logs", Never, operator::logs_command, operator::logs)
-    .keeps_running(KeepsRunning::With("--follow"))
-    .docs("observe/logs.md");
+pub(crate) const LOGS: Verb = Verb::cloud_as(
+    "logs",
+    Never,
+    operator::logs_command,
+    Run::Lines(operator::logs),
+)
+.keeps_running(KeepsRunning::With("--follow"))
+.docs("observe/logs.md");
 pub(crate) const MCP: Verb = Verb::local("mcp", Never, mcp::command, mcp::serve)
     .refuses_json()
     .docs("cli/overview.md");
@@ -637,16 +693,20 @@ pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
     server::forget::forget,
 )
 .docs("servers/manage-servers.md");
-pub(crate) const SERVER_LOGS: Verb = Verb::cloud(
+pub(crate) const SERVER_LOGS: Verb = Verb::cloud_as(
     "server logs",
     Never,
     server::machine_logs_command,
-    operator::machine_logs,
+    Run::Lines(operator::machine_logs),
 )
 .keeps_running(KeepsRunning::With("--follow"));
-pub(crate) const SERVER_LS: Verb =
-    Verb::cloud("server ls", Never, server::list_command, server::list)
-        .docs("servers/manage-servers.md");
+pub(crate) const SERVER_LS: Verb = Verb::cloud_as(
+    "server ls",
+    Never,
+    server::list_command,
+    Run::Result(server::list),
+)
+.docs("servers/manage-servers.md");
 pub(crate) const SERVER_RM: Verb =
     Verb::cloud("server rm", Always, server::remove_command, server::remove)
         .docs("servers/manage-servers.md");

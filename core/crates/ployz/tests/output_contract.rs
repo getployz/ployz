@@ -1,0 +1,177 @@
+#![cfg(unix)]
+
+use std::process::{Command, Output, Stdio};
+
+use serde_json::Value;
+
+struct Call {
+    command: &'static str,
+    setup: &'static [&'static [&'static str]],
+    args: &'static [&'static str],
+}
+
+const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
+    Call {
+        command,
+        setup: &[],
+        args,
+    }
+}
+
+const CALLS: &[Call] = &[
+    call("server ls", &["server", "ls"]),
+    Call {
+        command: "deploy",
+        setup: &[
+            &["project", "new", "shop"],
+            &["service", "add", "web", "--image", "alpine:3.23.3"],
+        ],
+        args: &["deploy", "--plan"],
+    },
+    call("logs", &["logs", "web"]),
+    call("server logs", &["server", "logs"]),
+    call("exec", &["exec", "web", "--", "true"]),
+];
+
+fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ployz"));
+    if json {
+        command.arg("--json");
+    }
+    command
+        .args(["--ployz-config", home.join("config.yaml").to_str().unwrap()])
+        .args(args)
+        .current_dir(home)
+        .env("HOME", home)
+        .env("AI_AGENT", "off")
+        .env(
+            "PLOYZ_STORE",
+            format!("sqlite:{}", home.join("store.db").display()),
+        )
+        .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .stdin(Stdio::null());
+    for unset in [
+        "XDG_CONFIG_HOME",
+        "PLOYZ_CONTEXT",
+        "PLOYZ_CONNECT",
+        "PLOYZ_KEY",
+        "PLOYZ_LOGIN",
+        "PLOYZ_PROJECT",
+        "PLOYZ_ENV",
+        "CI",
+        "CLICOLOR_FORCE",
+    ] {
+        command.env_remove(unset);
+    }
+    command.output().unwrap()
+}
+
+fn kinds() -> Vec<(String, String)> {
+    let home = tempfile::tempdir().unwrap();
+    let schema = ployz(home.path(), &["schema"], true);
+    let schema: Value = serde_json::from_slice(&schema.stdout).unwrap();
+    schema
+        .get("x-ployz-commands")
+        .and_then(Value::as_array)
+        .expect("schema lists commands")
+        .iter()
+        .filter_map(|command| {
+            Some((
+                command.get("command")?.as_str()?.to_owned(),
+                command.get("output")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+fn is_error(value: &Value) -> bool {
+    ["/error/code", "/error/message"]
+        .iter()
+        .all(|field| value.pointer(field).is_some_and(Value::is_string))
+}
+
+fn objects(command: &str, stdout: &[u8]) -> Vec<Value> {
+    let stdout = std::str::from_utf8(stdout).unwrap();
+    if let Ok(one) = serde_json::from_str::<Value>(stdout) {
+        return vec![one];
+    }
+    stdout
+        .lines()
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|error| {
+                panic!("`{command}` printed a line that isn't JSON ({error}): {line:?}")
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn each_command_prints_what_its_kind_allows() {
+    let kinds = kinds();
+    for call in CALLS {
+        assert!(
+            kinds.iter().any(|(command, _)| command == call.command),
+            "`{}` no longer names its kind of output",
+            call.command
+        );
+    }
+    for (command, kind) in &kinds {
+        let Call { setup, args, .. } = CALLS
+            .iter()
+            .find(|call| call.command == command)
+            .unwrap_or_else(|| panic!("`{command}` names its kind; add a call for it to CALLS"));
+        let home = tempfile::tempdir().unwrap();
+        for step in *setup {
+            let ran = ployz(home.path(), step, true);
+            assert!(ran.status.success(), "{step:?}: {ran:?}");
+        }
+
+        let read = ployz(home.path(), args, true);
+        let code = read.status.code();
+        if kind == "raw" {
+            assert_eq!(
+                code,
+                Some(2),
+                "`{command}` passes bytes on, so it refuses --json"
+            );
+        } else {
+            let objects = objects(command, &read.stdout);
+            let (last, before) = objects
+                .split_last()
+                .unwrap_or_else(|| panic!("`{command}` printed nothing under --json"));
+            assert!(last.is_object(), "`{command}`: {last}");
+            assert_eq!(
+                is_error(last),
+                code != Some(0) && code != Some(3),
+                "`{command}` exited {code:?} with {last}"
+            );
+            for object in before {
+                match kind.as_str() {
+                    "events" => assert!(
+                        ["/event", "/at"]
+                            .iter()
+                            .all(|field| object.pointer(field).is_some_and(Value::is_string)),
+                        "`{command}` printed {object} before its result"
+                    ),
+                    "lines" => assert!(object.is_object(), "`{command}`: {object}"),
+                    _ => panic!("`{command}` is a {kind}, and printed {object} before its result"),
+                }
+            }
+        }
+
+        let piped = ployz(home.path(), args, false);
+        let stdout = String::from_utf8(piped.stdout).unwrap();
+        let stderr = String::from_utf8(piped.stderr).unwrap();
+        assert!(
+            !stdout.contains('\u{1b}') && !stderr.contains('\u{1b}'),
+            "`{command}` colors what a pipe reads"
+        );
+        assert!(
+            !stdout.trim_start().starts_with('{'),
+            "`{command}` prints JSON to a person: {stdout}"
+        );
+        if piped.status.code() != Some(0) {
+            assert!(stderr.contains("error:"), "`{command}`: {stderr}");
+        }
+    }
+}
