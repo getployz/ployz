@@ -161,7 +161,14 @@ fn ployz(config: &Path, args: &[&str]) -> Output {
 }
 
 fn json_of(output: &Output) -> Value {
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let result = stdout.lines().last().unwrap_or_default();
+    serde_json::from_str(if result.starts_with('{') {
+        result
+    } else {
+        &stdout
+    })
+    .unwrap_or_else(|error| {
         panic!(
             "{error}: {}\n{}",
             String::from_utf8_lossy(&output.stdout),
@@ -267,7 +274,12 @@ fn wait_and_human_login_block_until_the_browser_decides() {
 
         let output = ployz(&config, &[args, &["--cloud-url", &cloud]].concat());
         assert!(output.status.success(), "{args:?}");
-        let human = String::from_utf8_lossy(&output.stderr).into_owned();
+        let human = String::from_utf8_lossy(if args.contains(&"--json") {
+            &output.stdout
+        } else {
+            &output.stderr
+        })
+        .into_owned();
         assert!(
             human.contains("http://cloud/device?user_code=ABCD2345"),
             "{human}"

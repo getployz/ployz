@@ -322,6 +322,11 @@ fn each_command_prints_what_its_kind_allows() {
                 "`{command}` passes bytes on, so it refuses --json"
             );
         } else {
+            assert!(
+                code == Some(3) || read.stderr.is_empty(),
+                "`{command}` writes beside its JSON: {}",
+                String::from_utf8_lossy(&read.stderr)
+            );
             let objects = objects(command, &read.stdout);
             let (last, before) = objects
                 .split_last()

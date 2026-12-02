@@ -109,8 +109,8 @@ async fn signed_in_server_add_founds_the_cluster_over_ssh_with_a_minted_token() 
     };
     assert_eq!(
         (warned(&output.stdout), warned(&output.stderr)),
-        (1, 1),
-        "one warning, in the JSON result and on stderr"
+        (1, 0),
+        "one warning, in the JSON result"
     );
     assert_eq!(
         result.pointer("/server/machine/id"),

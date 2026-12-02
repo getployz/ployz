@@ -112,7 +112,14 @@ fn render<W: io::Write>(
     let report = failure.report();
     // Nothing is left to report a failed write to.
     if mode == Mode::Json && !emitted {
-        let _ = stdout.write(&json!({ "error": failure.json() }), false);
+        let mut error = serde_json::Map::from_iter([("error".to_owned(), failure.json())]);
+        let (notes, warnings) = super::result::kept();
+        for (key, said) in [("notes", notes), ("warnings", warnings)] {
+            if !said.is_empty() {
+                error.insert(key.to_owned(), json!(said));
+            }
+        }
+        let _ = stdout.write(&error, false);
     } else {
         let causes = failure.causes();
         let _ = error::write(

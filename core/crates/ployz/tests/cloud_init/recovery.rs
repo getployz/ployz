@@ -215,7 +215,8 @@ async fn founding_without_a_terminal_or_the_opt_in_leaves_the_backup_for_rotate(
         } else {
             assert!(code_lines(&stdout).is_empty(), "{stdout}");
         }
-        assert!(stderr.contains(ROTATE_HINT), "{stderr}");
+        let said = if json { &stdout } else { &stderr };
+        assert!(said.contains(ROTATE_HINT), "{said}");
         assert_eq!(daemon.wrap_calls(), 0);
         assert_eq!(enroll.callbacks(), [plain_callback()]);
     }
