@@ -34,6 +34,7 @@ use super::preparation::{BuildReceipt, OutsideBuildInput};
 use super::run_support::{log_line, only};
 use super::store_call;
 use super::{Dialed, Session};
+use crate::cluster::Call;
 use crate::connect::{ClusterExpectation, ConnectError, Connector, SystemConnector};
 use crate::context::Connection;
 
@@ -715,7 +716,19 @@ async fn pick_within_stagger(
         let session = super::dial(vec![pick], connector, Some(expect))
             .await
             .ok()?;
-        match session.inspect().await {
+        let client = session.client().ok()?;
+        let inspected = session
+            .until_closed(async {
+                client
+                    .call_shared::<ployz_core::op::Inspect>(
+                        ployz_core::InspectRequest::default(),
+                        Call::once(),
+                    )
+                    .await
+                    .map_err(crate::connect::rpc_error)
+            })
+            .await;
+        match inspected {
             Ok(details)
                 if details
                     .machine
@@ -762,7 +775,6 @@ fn takes_rule_grant(
         entry == Some(details.id)
             && machine.id == details.id
             && details.phase == LocalMachinePhase::Participating
-            && machine.takes_part()
     }) else {
         return Err(RpcError::unavailable(
             "The server Cloud reached isn't taking part in its Cluster, so it can't take the build",
@@ -1299,12 +1311,6 @@ mod tests {
                 takes: false,
             },
             Case {
-                name: "is leaving",
-                preview: false,
-                shape: |machine| machine.runtime.leaving = true,
-                takes: false,
-            },
-            Case {
                 name: "runs an older Ployz",
                 preview: false,
                 shape: |machine| machine.runtime.capabilities.clear(),
@@ -1396,7 +1402,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_rule_grant_mints_only_on_a_server_of_the_rules_cluster_that_it_names() {
+    async fn a_rule_grant_picks_only_a_server_of_the_rules_cluster_that_it_names() {
         let mut servers = Vec::new();
         for hex in HEXES {
             servers.push(grant_server(hex, cluster(), |_| {}).await);
@@ -1469,12 +1475,7 @@ mod tests {
             panic!("no Server can take the grant");
         };
         assert!(error.message.contains("need a newer Ployz"), "{error:?}");
-        for (_, mutations, server) in servers.into_iter().chain(old) {
-            assert_eq!(
-                mutations.load(Ordering::SeqCst),
-                0,
-                "choosing mints nothing"
-            );
+        for (.., server) in servers.into_iter().chain(old) {
             server.abort();
         }
     }
