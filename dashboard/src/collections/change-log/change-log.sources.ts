@@ -25,6 +25,7 @@ export const changeSources = {
   ingress_doors_attempt: { key: ["id"] },
   volume_run: { key: ["id"] },
   service_act: { key: ["id"] },
+  service_move: { key: ["id"] },
   volume_placement: { key: ["volume_id"] },
   namespace_cleanup: { key: ["id"] },
   organization_server_upgrades: { key: ["organization_id"] },
