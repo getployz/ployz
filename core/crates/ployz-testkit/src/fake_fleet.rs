@@ -1307,6 +1307,7 @@ impl Fleet {
                 membership,
                 membership_evidence: None,
                 heard: Some(heard),
+                joined_at: None,
             })));
             if machine.online {
                 rows.extend(

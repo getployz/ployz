@@ -251,7 +251,7 @@ async fn runtime_changes_without_a_cluster_store_is_unavailable() {
     let service = MachineService::with_cluster(store, None);
     let error = service
         .runtime_changes(Request::new(
-            op::RuntimeChanges::into_request(RuntimeChangesRequest {})
+            op::RuntimeChanges::into_request(RuntimeChangesRequest::default())
                 .encode()
                 .unwrap(),
         ))

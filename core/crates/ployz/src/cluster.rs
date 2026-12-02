@@ -382,8 +382,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns when the entry refuses the route or the stream cannot be opened.
-    pub(crate) async fn runtime_changes(&self) -> Result<Streaming<OpaquePayload>, RpcError> {
-        let payload = op::RuntimeChanges::into_request(RuntimeChangesRequest {})
+    pub(crate) async fn runtime_changes(
+        &self,
+        request: RuntimeChangesRequest,
+    ) -> Result<Streaming<OpaquePayload>, RpcError> {
+        let payload = op::RuntimeChanges::into_request(request)
             .encode()
             .map_err(|error| RpcError::from(ConnectError::from(error)))?;
         self.open_stream::<op::RuntimeChanges>(None, tokio_stream::once(payload))
@@ -399,7 +402,10 @@ impl Client {
     /// breaks its own order. An entry without `ployz.runtime.changes.v1` is `unsupported`,
     /// naming the capability and that the Server needs an upgrade.
     pub(crate) async fn runtime_rows(&self) -> Result<ployz_core::RuntimeView, RpcError> {
-        let mut stream = self.runtime_changes().await.map_err(|error| {
+        let request = RuntimeChangesRequest {
+            compact_machines: true,
+        };
+        let mut stream = self.runtime_changes(request).await.map_err(|error| {
             if error.code != RpcErrorCode::Unsupported {
                 return error;
             }
