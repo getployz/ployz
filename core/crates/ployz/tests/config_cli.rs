@@ -7081,9 +7081,23 @@ fn at_a_terminal_with(
     typed: &str,
     term: &str,
 ) -> (Option<i32>, String) {
+    at_a_terminal_running(
+        target,
+        &format!("{} --why=test {args}", env!("CARGO_BIN_EXE_ployz")),
+        typed,
+        term,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn at_a_terminal_running(
+    target: &Target,
+    line: &str,
+    typed: &str,
+    term: &str,
+) -> (Option<i32>, String) {
     let home = tempfile::tempdir().unwrap();
-    let ployz = format!("{} --why=test {args}", env!("CARGO_BIN_EXE_ployz"));
-    let mut script = Command::new("script");
+    let mut script = Command::new("timeout");
     for (key, value) in target.command(home.path()).get_envs() {
         match value {
             Some(value) => script.env(key, value),
@@ -7093,7 +7107,16 @@ fn at_a_terminal_with(
     as_a_person(&mut script);
     script.env("TERM", term);
     let mut child = script
-        .args(["--quiet", "--return", "--command", &ployz, "/dev/null"])
+        .env("SHELL", "/bin/bash")
+        .args([
+            "120",
+            "script",
+            "--quiet",
+            "--return",
+            "--command",
+            line,
+            "/dev/null",
+        ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -7127,6 +7150,35 @@ fn at_a_terminal_a_no_to_deleting_data_deploys_nothing() {
         "{screen}"
     );
     assert!(screen.contains("Nothing deleted."), "{screen}");
+    assert_eq!(
+        seen.writes(before).len(),
+        1,
+        "only the refused Deploy: {screen}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn at_a_terminal_whose_input_has_ended_a_question_refuses_at_once() {
+    let (target, seen) = serving(Seen {
+        deletes_volume: Some("data"),
+        ..Seen::default()
+    });
+    let before = seen.writes(0).len();
+    let (code, screen) = at_a_terminal_running(
+        &target,
+        &format!(
+            "until read -t 0; do :; done; {} --why=test deploy --detach",
+            env!("CARGO_BIN_EXE_ployz")
+        ),
+        "",
+        "xterm",
+    );
+    assert_eq!(code, Some(4), "{screen}");
+    assert!(
+        screen.contains("the terminal's input has ended"),
+        "{screen}"
+    );
     assert_eq!(
         seen.writes(before).len(),
         1,

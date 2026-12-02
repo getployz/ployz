@@ -22,6 +22,7 @@ pub(crate) enum Unasked {
     /// A coding agent drives this run, by the name it was detected by.
     Agent(&'static str),
     Json,
+    Ended,
 }
 
 impl Unasked {
@@ -56,6 +57,7 @@ impl fmt::Display for Unasked {
             Self::AgentLogin => f.write_str("an agent login can't answer it"),
             Self::Agent(agent) => write!(f, "nothing prompts under a coding agent ({agent})"),
             Self::Json => f.write_str("nothing prompts under --json"),
+            Self::Ended => f.write_str("the terminal's input has ended"),
         }
     }
 }
@@ -103,10 +105,30 @@ pub(crate) const SECRET_REQUIRED: &str = "secret_required";
 
 /// The terminal to ask on, or the refusal naming why this run can't ask.
 fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {
-    match unasked() {
-        Some(why) => Err(refusal(why)),
-        None => Ok(tty()?),
+    if let Some(why) = unasked() {
+        return Err(refusal(why));
     }
+    let tty = tty()?;
+    if ended(&tty) {
+        return Err(refusal(Unasked::Ended));
+    }
+    Ok(tty)
+}
+
+/// Whether `tty` holds an end of input and nothing before it: it is ready to read, with
+/// no bytes to give. A prompt reads keys raw, where that end is a key it ignores. Only
+/// Linux counts no bytes for a waiting end of input.
+fn ended(tty: &File) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mut ready = [rustix::event::PollFd::new(
+        tty,
+        rustix::event::PollFlags::IN,
+    )];
+    rustix::event::poll(&mut ready, Some(&rustix::event::Timespec::default())).is_ok()
+        && ready[0].revents() == rustix::event::PollFlags::IN
+        && rustix::io::ioctl_fionread(tty).is_ok_and(|waiting| waiting == 0)
 }
 
 /// `tty` as dialoguer's terminal. It reads keys from stdin when that is a terminal, and
