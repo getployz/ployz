@@ -19,6 +19,16 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 }
 
 const CALLS: &[Call] = &[
+    call(
+        "approval wait",
+        &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
+    ),
+    call("deployment redeploy", &["deployment", "redeploy", "1"]),
+    call("deployment start", &["deployment", "start", "1"]),
+    call("env rm", &["env", "rm", "preview"]),
+    call("env shutdown", &["env", "shutdown", "preview"]),
+    call("key rotate", &["key", "rotate", "ABCD-EFGH"]),
+    call("project rm", &["project", "rm", "shop"]),
     call("server add", &["server", "add"]),
     call("server ls", &["server", "ls"]),
     Call {
@@ -32,6 +42,7 @@ const CALLS: &[Call] = &[
     call("logs", &["logs", "web"]),
     call("server logs", &["server", "logs"]),
     call("exec", &["exec", "web", "--", "true"]),
+    call("up", &["up"]),
 ];
 
 fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {

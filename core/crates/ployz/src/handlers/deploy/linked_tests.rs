@@ -98,7 +98,14 @@ fn an_approved_link_hands_back_the_deployment_it_admitted() {
     });
     let matches = deploy_matches();
     let store = cloud_store(&cloud, &matches);
-    let deployment = admitted(&store, link_answer(&cloud), &id, Approval::Waits).unwrap();
+    let deployment = admitted(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &id,
+        Approval::Waits,
+    )
+    .unwrap();
     assert_eq!(deployment.id, id);
 }
 
@@ -121,9 +128,13 @@ fn a_denied_link_ends_with_the_denial_and_deploys_nothing() {
     let matches = deploy_matches();
     let store = cloud_store(&cloud, &matches);
     let id = DeploymentId::parse(mint()).unwrap();
-    let Err(StoreCallError::Stopped(failure)) =
-        admitted(&store, link_answer(&cloud), &id, Approval::Waits)
-    else {
+    let Err(StoreCallError::Stopped(failure)) = admitted(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &id,
+        Approval::Waits,
+    ) else {
         panic!("a denied proposal admitted a Deployment");
     };
     assert_eq!(
@@ -158,9 +169,13 @@ fn an_approval_denied_when_its_deploy_couldn_t_start_ends_with_the_denial() {
     let matches = deploy_matches();
     let store = cloud_store(&cloud, &matches);
     let id = DeploymentId::parse(mint()).unwrap();
-    let Err(StoreCallError::Stopped(failure)) =
-        admitted(&store, link_answer(&cloud), &id, Approval::Waits)
-    else {
+    let Err(StoreCallError::Stopped(failure)) = admitted(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &id,
+        Approval::Waits,
+    ) else {
         panic!("a denied proposal admitted a Deployment");
     };
     assert_eq!(
@@ -186,9 +201,13 @@ fn json_or_detach_without_approve_link_gets_cloud_s_answer_without_following_it(
         "--approve link waits whatever the output mode"
     );
     let approval = Approval::of(false, false, false);
-    let Err(StoreCallError::Stopped(failure)) =
-        admitted(&store, link_answer(&cloud), &id, approval)
-    else {
+    let Err(StoreCallError::Stopped(failure)) = admitted(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &id,
+        approval,
+    ) else {
         panic!("{approval:?} didn't return Cloud's answer");
     };
     let details = failure.json().get("details").cloned().unwrap_or_default();
@@ -218,9 +237,13 @@ fn no_wait_stops_at_the_link_and_approval_wait_follows_it_to_the_deployment() {
     let store = cloud_store(&cloud, &matches);
     let approval = Approval::of(true, true, true);
     assert_eq!(approval, Approval::AtOnce);
-    let Err(StoreCallError::Stopped(failure)) =
-        admitted(&store, link_answer(&cloud), &id, approval)
-    else {
+    let Err(StoreCallError::Stopped(failure)) = admitted(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &id,
+        approval,
+    ) else {
         panic!("--no-wait followed the link");
     };
     assert_eq!(crate::ui::exit_code(&failure.report().code), 4);
@@ -230,7 +253,12 @@ fn no_wait_stops_at_the_link_and_approval_wait_follows_it_to_the_deployment() {
         Some(format!("ployz approval wait {PROPOSAL}").as_str()),
         "{json}"
     );
-    assert_eq!(awaited(&store, PROPOSAL).unwrap().id, id);
+    assert_eq!(
+        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL)
+            .unwrap()
+            .id,
+        id
+    );
 }
 
 fn unavailable() -> StoreCallError {

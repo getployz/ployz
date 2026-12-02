@@ -65,7 +65,7 @@ struct Up<'a> {
     next: &'a str,
 }
 
-pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn up(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let config = config_path(matches)?;
     let directory = std::env::current_dir()?.canonicalize()?;
@@ -104,7 +104,7 @@ pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
             no_prune: matches.get_flag("no-prune"),
         },
         events,
-        &crate::ui::Follow::unmigrated(),
+        &out,
     )?;
     let view = &shipped.view;
     // ponytail: the Deployment already ran, so a failed read only leaves the URLs out.
@@ -142,7 +142,7 @@ pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
         dashboard,
         next: &shipped.hint,
     };
-    crate::ui::finish(&up, || {
+    let done = out.answer().reply(&up, || {
         if shipped.presented {
             say_unserved(view);
         } else {
@@ -155,7 +155,7 @@ pub(super) fn up(root: &ArgMatches) -> Result<(), Error> {
             crate::ui::stream(format_args!("Dashboard: {dashboard}"));
         }
     })?;
-    shipped.ran
+    shipped.ran.map(|()| done)
 }
 
 /// The URLs to say `Open` for: none when the Deployment failed, since it left the app as

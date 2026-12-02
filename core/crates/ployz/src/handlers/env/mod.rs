@@ -374,7 +374,7 @@ struct Removal<'a> {
 /// takes it off the Servers (under the destructive review), then the Store deletes
 /// it. A removal that didn't apply leaves the Environment, and running this again
 /// retries it.
-pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let (name, at) = named_environment(matches, "name")?;
     let store = store(root)?;
@@ -388,17 +388,15 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
         Ok(unconfirmed(inventory, store.again()))
     })?;
     let events = deploy::open_events(matches)?;
-    let Some(removed) = teardown::remove(matches, &store, target, shown.as_ref(), events)? else {
-        return Ok(());
-    };
-    crate::ui::finish(
+    let (removed, out) = teardown::remove(matches, &store, target, shown.as_ref(), events, out)?;
+    let done = out.reply(
         &Removal {
             environment: &environment,
             removed: &removed,
         },
         || removed.say(&format!("Environment {typed}")),
     )?;
-    removed.ended(matches)
+    removed.ended(matches).map(|()| done)
 }
 
 /// Refuse an unconfirmed `env rm`, naming what goes and the exact retry; and

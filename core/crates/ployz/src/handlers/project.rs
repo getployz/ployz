@@ -152,7 +152,7 @@ struct Removal<'a> {
 
 /// Remove a Project: each Environment of it that may still run comes off the
 /// Servers first (Branches before their Parents), then the Store deletes it all.
-pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
+pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let name = ProjectName::parse(required(matches, "name")?)?;
     let store = store(root)?;
@@ -171,22 +171,20 @@ pub(super) fn rm(root: &ArgMatches) -> Result<(), Error> {
         .map(|listing| listing.environments)
         .unwrap_or_default();
     let events = deploy::open_events(matches)?;
-    let Some(removed) = teardown::remove(matches, &store, (&name, None), shown.as_ref(), events)?
-    else {
-        return Ok(());
-    };
+    let (removed, out) =
+        teardown::remove(matches, &store, (&name, None), shown.as_ref(), events, out)?;
     let removal = Removal {
         project: json!({ "name": name }),
         environments: &environments,
         removed: &removed,
     };
-    crate::ui::finish(&removal, || {
+    let done = out.reply(&removal, || {
         removed.say(&format!(
             "Project {name} and its Environments ({})",
             super::joined(&environments)
         ));
     })?;
-    removed.ended(matches)
+    removed.ended(matches).map(|()| done)
 }
 
 /// Refuse an unconfirmed `project rm`, naming every Environment with what goes

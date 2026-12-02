@@ -38,10 +38,6 @@ impl Answer {
         Self(())
     }
 
-    pub(crate) const fn unmigrated() -> Self {
-        Self(())
-    }
-
     pub(crate) fn reply<T: Serialize + ?Sized>(
         self,
         value: &T,
@@ -70,6 +66,11 @@ impl Answer {
         super::emit_committed(result, follow_up).map(|()| Done(()))
     }
 
+    pub(crate) fn failed_after(self, committed: serde_json::Value, error: Failure) -> Failure {
+        super::emit_committed(committed, Err(error))
+            .expect_err("a failed follow-up comes back as the failure")
+    }
+
     pub(crate) fn fanout(
         self,
         key: &str,
@@ -89,10 +90,6 @@ impl Follow {
         Self(())
     }
 
-    pub(crate) const fn unmigrated() -> Self {
-        Self(())
-    }
-
     pub(crate) fn event(&self, name: &str, fields: serde_json::Value) {
         super::event(name, fields);
     }
@@ -101,14 +98,8 @@ impl Follow {
         Answer(())
     }
 
-    /// The answer of a run that then fails: the caller returns the failure, so nothing
-    /// answers after it.
-    pub(crate) fn answer_before_failing<T: Serialize + ?Sized>(
-        &self,
-        value: &T,
-        human: impl FnOnce(),
-    ) -> Result<(), Failure> {
-        super::finish(value, human)
+    pub(crate) const fn failing(&self) -> Answer {
+        Answer(())
     }
 }
 

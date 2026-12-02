@@ -52,7 +52,7 @@ pub(crate) fn rotate_command(command: Command) -> Command {
     .arg(code_arg())
 }
 
-pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
+pub(crate) fn rotate(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let code = typed_code(leaf)?;
     let signing = own_signing(leaf)?;
@@ -123,7 +123,7 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
         if !gaps.is_complete() {
             let moved = gaps.failures.iter().any(grant_moved);
             let servers = super::answered(&reached.reach, answers);
-            return ui::finish_fanout("servers", &servers, &gaps, || {
+            return out.answer().fanout("servers", &servers, &gaps, || {
                 ui::rows(&results(&servers));
                 match moved {
                     true => ui::note(format_args!(
@@ -164,7 +164,7 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
                         Some(source),
                     )
                 })?;
-            redeploy(leaf, &store, environment, &resigner, events)
+            redeploy(leaf, &store, environment, &resigner, events, &out)
         },
     )?;
     let deployments = carry.deployments;
@@ -185,7 +185,7 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
                 })
                 .collect(),
         };
-        ui::finish(&BTreeMap::from([("rotation", &unretired)]), || {
+        out.failing().reply(&BTreeMap::from([("rotation", &unretired)]), || {
             ui::warn(format!(
                 "A deploy signed with key {code} keeps landing, so the old key stays trusted."
             ));
@@ -234,7 +234,7 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
         forget_pending(&pending)?;
         revoked = runtime.block_on(super::revoke_ci_tokens(leaf, code));
     }
-    ui::finish_fanout("rotated", &rotated, &gaps, || {
+    let done = out.answer().fanout("rotated", &rotated, &gaps, || {
         ui::stream(format_args!("Rotated key {code} to {}.", rotated.new));
         if moved {
             ui::note(format_args!(
@@ -247,7 +247,7 @@ pub(crate) fn rotate(root: &ArgMatches) -> Result<(), Error> {
             ));
         }
     })?;
-    revoked.map(drop).ok_or_else(Error::partial)
+    revoked.map(|_| done).ok_or_else(Error::partial)
 }
 
 /// A rotation that left the old key trusted, since a deploy under it kept landing.
@@ -761,6 +761,7 @@ fn redeploy(
     carried: &Carried,
     resigner: &DeviceSigning,
     events: Option<BufWriter<std::fs::File>>,
+    out: &ui::Follow,
 ) -> Result<Option<u64>, Error> {
     let services: Vec<ServiceName> = carried
         .services
@@ -834,21 +835,12 @@ fn redeploy(
             rule: None,
         }))
         .map_err(|error| store.fail(error))?;
-    let shipped = deploy::execute(
-        leaf,
-        store,
-        &admitted,
-        None,
-        events,
-        &crate::ui::Follow::unmigrated(),
-    )?;
+    let shipped = deploy::execute(leaf, store, &admitted, None, events, out)?;
     if shipped.ran.is_ok() {
         return Ok(shipped.view.deployment.number);
     }
     ui::note(
         "The old key still works. Once a redeploy applies on every server, run ployz key rotate again.",
     );
-    shipped
-        .finish(ui::Answer::unmigrated())
-        .and(Err(Error::partial()))
+    shipped.finish(out.failing()).and(Err(Error::partial()))
 }
