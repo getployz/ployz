@@ -58,11 +58,7 @@ export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (a
   });
 }, Effect.scoped);
 
-/**
- * Until when a join can be waiting on the founded Cluster: the latest expiry among the enrollment tokens a Server claimed
- * and hasn't joined with, as an ISO timestamp. Null when none is live. A Server added over SSH claims no token.
- */
-export const joinsExpectedUntil = Effect.fn("PasskeyJoin.expectedUntil")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
+export const claimsLiveUntil = Effect.fn("PasskeyJoin.claimsLiveUntil")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ until: max(machineEnrollmentToken.expiresAt) }).from(machineEnrollmentToken)
@@ -75,7 +71,7 @@ export const joinsExpectedUntil = Effect.fn("PasskeyJoin.expectedUntil")(functio
       isNull(machineEnrollmentToken.joinedMachineId),
       gt(machineEnrollmentToken.expiresAt, checkedNow()),
     ));
-  return row?.until?.toISOString() ?? null;
+  return row?.until ?? null;
 });
 
 /**

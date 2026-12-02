@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { user } from "#/modules/identity/tables";
-import { joinsExpectedUntil } from "#/modules/machines/add-server/passkey-join.server";
+import { claimsLiveUntil } from "#/modules/machines/add-server/passkey-join.server";
 import { machineEnrollmentToken } from "#/modules/machines/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
@@ -19,9 +19,8 @@ let harness: PostgresTestHarness;
 let owner: string;
 let serial = 0;
 
-const until = () => harness.runEffect(joinsExpectedUntil({ userId: owner }, { organizationSlug: "acme" }));
+const until = () => harness.runEffect(claimsLiveUntil({ userId: owner }, { organizationSlug: "acme" }));
 
-/** A token for `organizationId` expiring `expiresInMs` from now, claimed and joined as asked. */
 const token = (organizationId: string, expiresInMs: number, state: "unclaimed" | "claimed" | "joined") => {
   serial += 1;
   const server = machineId(serial.toString(16).padStart(32, "0"));
@@ -36,7 +35,7 @@ const token = (organizationId: string, expiresInMs: number, state: "unclaimed" |
     claimedPublicKey: claimed ? `key-${serial}` : null,
     claimedAt: claimed ? new Date() : null,
     joinedMachineId: state === "joined" ? server : null,
-  }).then(() => expiresAt.toISOString());
+  }).then(() => expiresAt);
 };
 
 const founded = (founderMachineId: ReturnType<typeof machineId> | null) =>
@@ -68,7 +67,7 @@ afterAll(async () => {
   await harness?.stop();
 });
 
-describe("joins expected until", () => {
+describe("claims live until", () => {
   it("is null while no token is claimed", async () => {
     await token(ACME, HOUR, "unclaimed");
     expect(await until()).toBeNull();
@@ -76,7 +75,7 @@ describe("joins expected until", () => {
 
   it("is a claimed token's expiry until its Server joins", async () => {
     const expiry = await token(ACME, HOUR, "claimed");
-    expect(await until()).toBe(expiry);
+    expect(await until()).toEqual(expiry);
     await harness.db.update(machineEnrollmentToken).set({ joinedMachineId: machineId("e") });
     expect(await until()).toBeNull();
   });
@@ -90,7 +89,7 @@ describe("joins expected until", () => {
   it("is the later expiry of two claims", async () => {
     await token(ACME, HOUR, "claimed");
     const later = await token(ACME, 2 * HOUR, "claimed");
-    expect(await until()).toBe(later);
+    expect(await until()).toEqual(later);
   });
 
   it("never shows another Organization's claim", async () => {

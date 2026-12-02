@@ -2,7 +2,7 @@ import { canvasPositions } from "#/modules/canvas/canvas.collection";
 import { clusterDomain } from "#/modules/cluster-domain/cluster-domain.collection";
 import { clusterName } from "#/modules/cluster-name/cluster-name.collection";
 import { clusterIngressChange } from "#/modules/ingress/doors.queries";
-import { joinsExpectedChange } from "#/modules/machines/add-server/passkey-join.queries";
+import { claimsLiveChange } from "#/modules/machines/add-server/passkey-join.queries";
 import { organizationEnrollment } from "#/modules/machines/enrollment.collection";
 import { serverDrainChange } from "#/modules/machines/server-drain.queries";
 import { serverWebTrafficChange } from "#/modules/machines/server-web-traffic.queries";
@@ -26,7 +26,7 @@ export const orgCollections = [canvasPositions, organizationEnrollment, clusterD
 /** Every other change name a feature owns. The Config Store's families are `storeViewNames`. */
 export const orgChanges = [
   organizationChange, serverUpgradeChange, serverDrainChange, serverWebTrafficChange, clusterIngressChange,
-  volumeRunChange, serviceActChange, serviceMoveChange, volumePlacementChange, membersChange, joinsExpectedChange,
+  volumeRunChange, serviceActChange, serviceMoveChange, volumePlacementChange, membersChange, claimsLiveChange,
 ] as const;
 
 type NamesOf<T extends ReadonlyArray<{ readonly name: string }>> = { readonly [K in keyof T]: T[K]["name"] };

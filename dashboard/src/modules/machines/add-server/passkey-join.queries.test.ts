@@ -3,21 +3,20 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import type { PendingJoin } from "#/modules/machines/add-server/passkey-join.server";
-import { pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
+import { claimsLiveQueryOptions, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
 
 const shown = asTestDouble<PendingJoin>()({});
-const inMs = (ms: number) => new Date(Date.now() + ms).toISOString();
+const inMs = (ms: number) => new Date(Date.now() + ms);
 
-/** The Servers page's pending joins read, answering `joins`, and how many times it asked so far. */
-function watch(joinsExpectedUntil: string | null, joins: readonly PendingJoin[]) {
+function watch(claimsLiveUntil: Date | null, joins: readonly PendingJoin[]) {
   const client = new QueryClient();
   const read = vi.fn(async () => joins);
-  const options = (until: string | null) => ({ ...pendingJoinsQueryOptions("acme", until), queryFn: read });
-  const observer = new QueryObserver(client, options(joinsExpectedUntil));
+  const options = (until: Date | null) => ({ ...pendingJoinsQueryOptions("acme", until), queryFn: read });
+  const observer = new QueryObserver(client, options(claimsLiveUntil));
   const stop = observer.subscribe(() => undefined);
   return {
     reads: () => read.mock.calls.length,
-    expect: (until: string | null) => observer.setOptions(options(until)),
+    expect: (until: Date | null) => observer.setOptions(options(until)),
     stop: () => {
       stop();
       client.clear();
@@ -58,5 +57,24 @@ describe("pending joins polling", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(page.reads()).toBe(4);
     page.stop();
+  });
+
+  it("reads the claim deadline again when a claim lands while the first read is still out", async () => {
+    const client = new QueryClient();
+    const deadline = inMs(60_000);
+    let claimed = false;
+    const read = vi.fn(() => {
+      const answer = claimed ? deadline : null;
+      return new Promise<Date | null>((resolve) => setTimeout(() => resolve(answer), 100));
+    });
+    const observer = new QueryObserver(client, { ...claimsLiveQueryOptions("acme"), queryFn: read });
+    const stop = observer.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(10);
+    claimed = true;
+    void client.invalidateQueries({ queryKey: claimsLiveQueryOptions("acme").queryKey });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(observer.getCurrentResult().data).toEqual(deadline);
+    stop();
+    client.clear();
   });
 });
