@@ -104,6 +104,7 @@ async fn automatic_join_approval_refuses_clouds_substituted_recipient() {
         &config,
         &expected,
         JoinEntry::Relayed { pin: None },
+        None,
     )
     .await
     .unwrap_err();
@@ -217,8 +218,14 @@ async fn sign_relayed(
         })
         .await;
     let pin = crate::sealing_pin::Pins::beside(config).get("org").unwrap();
-    let signed =
-        sign_waiting_join(&mut client, config, &expected, JoinEntry::Relayed { pin }).await;
+    let signed = sign_waiting_join(
+        &mut client,
+        config,
+        &expected,
+        JoinEntry::Relayed { pin },
+        None,
+    )
+    .await;
     server.abort();
     let sent = sent.lock().unwrap().clone();
     (signed, sent)

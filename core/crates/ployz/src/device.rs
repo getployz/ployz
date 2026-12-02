@@ -81,12 +81,17 @@ pub(crate) async fn sign_waiting_join(
     config: &Path,
     expected: &ployz_core::RegisterRequest,
     entry: JoinEntry,
+    admitter: Option<ployz_core::MachineId>,
 ) -> Result<bool, Error> {
     let Some(signing) = DeviceSigning::load(&key::path(config))? else {
         return Ok(false);
     };
+    let target = admitter.as_ref().map(ployz_core::MachineTarget::from);
     let pending = client
-        .call::<op::PendingJoins>(ployz_core::PendingJoinsRequest {}, Call::read())
+        .call::<op::PendingJoins>(
+            ployz_core::PendingJoinsRequest {},
+            Call::read().toward(target.as_ref()),
+        )
         .await?;
     let Some(mut body) = pending
         .joins
@@ -100,11 +105,19 @@ pub(crate) async fn sign_waiting_join(
             "The waiting join does not match the Server identity, keys, allocation, or policy requested. Nothing was approved.",
         ));
     }
+    if admitter.is_some_and(|admitting| body.admitting_machines != [admitting]) {
+        return Err(Error::conflict(
+            "The waiting join names another admitting Server than the one asked. Nothing was approved.",
+        ));
+    }
     check_waiting_join(&body, signing.device_key(), &entry)?;
     show_join(&body);
     let approval = sign_join(&signing, &mut body)?;
     client
-        .call::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
+        .call::<op::ApproveJoin>(
+            ployz_core::ApproveJoinRequest { approval },
+            Call::keyed().toward(target.as_ref()),
+        )
         .await?;
     Ok(true)
 }

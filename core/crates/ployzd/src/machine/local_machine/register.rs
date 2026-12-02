@@ -95,10 +95,23 @@ impl LocalMachine {
             }
         };
         let subnet = ipnet::Ipv4Net::from(assignment.machine.subnet);
-        if snapshot.machines.iter().any(|peer| {
-            let other = ipnet::Ipv4Net::from(peer.subnet);
-            subnet.contains(&other.network()) || other.contains(&subnet.network())
-        }) {
+        let admitted = self
+            .approvals
+            .admitted_within_window(ployz_core::authority::Timestamp::now())?;
+        let unpublished = admitted.iter().filter(|joiner| {
+            joiner.id != request.machine_id
+                && snapshot.machines.iter().all(|peer| peer.id != joiner.id)
+        });
+        if snapshot
+            .machines
+            .iter()
+            .map(|peer| peer.subnet)
+            .chain(unpublished.map(|joiner| joiner.subnet))
+            .any(|claimed| {
+                let other = ipnet::Ipv4Net::from(claimed);
+                subnet.contains(&other.network()) || other.contains(&subnet.network())
+            })
+        {
             return Err(Error::JoinRefused(
                 ployz_core::authority::AuthorityRefusal::Mismatch {
                     field: MismatchField::UnusedSubnet,

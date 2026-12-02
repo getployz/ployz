@@ -17,19 +17,53 @@ pub(crate) use plan::EnrollPlan;
 use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, ConnectError};
 use ployz_core::{
-    EnrollmentAssignment, EnrollmentSnapshot, MachineId, RegisterRequest, Registered, RpcError, op,
+    EnrollmentAssignment, EnrollmentSnapshot, MachineId, MachineList, MachineTarget,
+    RegisterRequest, Registered, RpcError, op,
 };
+use sha2::{Digest, Sha256};
 
 /// Observe the Entry Machine's enrollment facts before taking an operator lock.
 ///
 /// # Errors
 /// Returns transport errors or missing enrollment facts.
-pub async fn observe_enrollment(entry: &mut Client) -> Result<EnrollmentSnapshot, RpcError> {
-    entry
-        .machine_list_uncapped()
-        .await?
-        .enrollment
+pub async fn observe_enrollment(
+    entry: &mut Client,
+    admitter: Option<&MachineTarget>,
+) -> Result<EnrollmentSnapshot, RpcError> {
+    enrollment_snapshot(
+        entry
+            .call::<op::ListMachines>(
+                ployz_core::ListMachinesRequest::default(),
+                Call::read().toward(admitter),
+            )
+            .await?,
+    )
+}
+
+pub(crate) fn enrollment_snapshot(list: MachineList) -> Result<EnrollmentSnapshot, RpcError> {
+    list.enrollment
         .ok_or_else(|| RpcError::unavailable("Entry Machine returned no enrollment snapshot"))
+}
+
+/// The Member that admits `joiner`, spread by rendezvous hash over the Members that hold the
+/// Sealing Key and answer, so each joiner keeps its pick while others come and go.
+#[must_use]
+pub(crate) fn admitter_for(list: &MachineList, joiner: MachineId) -> Option<MachineId> {
+    list.machines
+        .iter()
+        .filter(|observed| {
+            observed.machine.id != joiner
+                && observed.can_be_asked()
+                && observed.machine.standing() == ployz_core::RowStanding::Versioned
+                && observed.machine.held_sealing_key().is_some()
+        })
+        .max_by_key(|observed| {
+            Sha256::new()
+                .chain_update(joiner.as_str())
+                .chain_update(observed.machine.id.as_str())
+                .finalize()
+        })
+        .map(|observed| observed.machine.id)
 }
 
 /// What a CLI that runs a joiner's catch-up claims in its Register: it follows the
@@ -149,16 +183,20 @@ fn checked_registration(
 pub async fn publish_enrollment(
     entry: &mut Client,
     assignment: &EnrollmentAssignment,
+    admitter: Option<MachineId>,
 ) -> Result<Registered, RpcError> {
-    let snapshot = observe_enrollment(entry).await?;
+    let target = admitter.as_ref().map(MachineTarget::from);
+    let snapshot = observe_enrollment(entry, target.as_ref()).await?;
     let request = checked_registration(assignment, &snapshot)?;
-    let entry_machine = entry.entry_machine();
+    let entry_machine = admitter.or_else(|| entry.entry_machine());
     entry
         .call_shared::<op::Register>(
             request,
-            Call::once().within(Deadline::MutationReply(
-                crate::cluster::LIVE_MUTATION_REPLY_TIMEOUT,
-            )),
+            Call::once()
+                .toward(target.as_ref())
+                .within(Deadline::MutationReply(
+                    crate::cluster::LIVE_MUTATION_REPLY_TIMEOUT,
+                )),
         )
         .await
         .map_err(|error| {
@@ -185,6 +223,37 @@ pub(crate) fn lost_reply(entry: Option<MachineId>, error: ConnectError) -> RpcEr
         error.mark(&ployz_core::ReplyLost { machine_id: entry })
     } else {
         error
+    }
+}
+
+#[cfg(test)]
+mod admitter_tests {
+    use ployz_core::{
+        MachineList, MachineObservation, MembershipObservation, Sealing, SealingPublicKey,
+    };
+
+    fn member(seed: char, version: &str, sealing: bool) -> MachineObservation {
+        let mut machine = crate::global_fixtures::machine(seed, &format!("server-{seed}"));
+        machine.runtime.daemon_version = version.to_owned();
+        machine.runtime.sealing = sealing.then(|| Sealing::Held {
+            public_key: SealingPublicKey::from_bytes([9; 32]),
+        });
+        MachineObservation::new(machine, MembershipObservation::Up)
+    }
+
+    #[test]
+    fn only_a_member_that_can_admit_is_picked() {
+        let joiner = ployz_core::MachineId::parse("f".repeat(32)).unwrap();
+        let list = MachineList {
+            enrollment: None,
+            machines: vec![member('a', "", true), member('b', "0.4.0", false)],
+        };
+        assert_eq!(super::admitter_for(&list, joiner), None);
+        let admitting = member('c', "0.4.0", true);
+        let admitting_id = admitting.machine.id;
+        let mut ready = list;
+        ready.machines.push(admitting);
+        assert_eq!(super::admitter_for(&ready, joiner), Some(admitting_id));
     }
 }
 

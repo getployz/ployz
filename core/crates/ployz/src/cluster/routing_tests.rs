@@ -488,7 +488,7 @@ async fn the_reads_that_list_machines_without_a_deadline_wait_for_a_slow_daemon(
     );
     note(
         "observe_enrollment",
-        crate::enrollment::observe_enrollment(&mut client)
+        crate::enrollment::observe_enrollment(&mut client, None)
             .await
             .err()
             .map(|e| format!("{e:?}")),

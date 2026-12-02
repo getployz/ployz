@@ -58,19 +58,8 @@ pub fn save_assignment(
     request: &RegisterRequest,
     snapshot: &EnrollmentSnapshot,
 ) -> Result<EnrollmentAssignment, Error> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(directory)?;
     // ponytail: one operator-wide lock; use per-scope locks if local enrollment throughput matters.
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(directory.join("lock"))?;
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
+    let _lock = locked(directory)?;
     let path = directory.join("assignments.json");
     let mut scopes = load_scopes(&path)?;
     if snapshot.machines.is_empty() {
@@ -120,6 +109,56 @@ pub fn save_assignment(
     )
     .map_err(io::Error::from)?;
     Ok(assignment)
+}
+
+/// The Member that admits `joiner`: the one an earlier run picked while it still answers,
+/// else `pick`, saved before any call so a rerun resumes where the first one stopped.
+///
+/// # Errors
+/// Returns storage failures.
+pub fn admitter(
+    directory: &Path,
+    joiner: MachineId,
+    pick: MachineId,
+    answers: impl Fn(MachineId) -> bool,
+) -> Result<MachineId, Error> {
+    let _lock = locked(directory)?;
+    let path = directory.join("admitters.json");
+    let mut admitters: Vec<(MachineId, MachineId)> = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    if let Some((_, saved)) = admitters.iter().find(|(id, _)| *id == joiner)
+        && answers(*saved)
+    {
+        return Ok(*saved);
+    }
+    admitters.retain(|(id, _)| *id != joiner);
+    admitters.push((joiner, pick));
+    crate::atomic_file::replace(
+        &path,
+        &serde_json::to_vec(&admitters)?,
+        crate::atomic_file::OWNER_ONLY,
+    )
+    .map_err(io::Error::from)?;
+    Ok(pick)
+}
+
+fn locked(directory: &Path) -> Result<fs::File, Error> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(directory.join("lock"))?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
+    Ok(lock)
 }
 
 fn load_scopes(path: &Path) -> Result<Vec<Scope>, Error> {

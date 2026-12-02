@@ -525,7 +525,7 @@ impl Session {
     /// Returns cancellation, transport errors, or missing enrollment facts.
     pub async fn observe_enrollment(&self) -> Result<EnrollmentSnapshot, RpcError> {
         let mut client = self.client()?;
-        self.until_closed(crate::enrollment::observe_enrollment(&mut client))
+        self.until_closed(crate::enrollment::observe_enrollment(&mut client, None))
             .await
     }
 
@@ -541,7 +541,7 @@ impl Session {
         tokio::select! {
             biased;
             () = self.inner.cancel.cancelled() => Err(RpcError::unavailable("session closed; in-flight Register outcome may be uncertain")),
-            result = crate::enrollment::publish_enrollment(&mut client, assignment) => result,
+            result = crate::enrollment::publish_enrollment(&mut client, assignment, None) => result,
         }
     }
 

@@ -48,7 +48,8 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         if !no_install {
             super::provision::provision(root, &storage).await?;
         }
-        let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
+        let members = entry.machine_list_uncapped().await?;
+        let snapshot = crate::enrollment::enrollment_snapshot(members.clone())?;
         let mut target_client = if no_install {
             helpers::connect_direct(matches, &connection).await?
         } else {
@@ -60,7 +61,6 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         // Before the reset, so a taken name leaves the Server as it was.
         let name = machine::machine_name(requested_name, &token);
         require_free_name(&snapshot, token.id, &name, destination)?;
-        let history = config.path().with_extension("enrollment");
         // A Server still joining under this identity resumes: an approved join stays unlisted
         // until its confirmation is relayed below.
         let joining = (details.phase == LocalMachinePhase::Joining)
@@ -87,6 +87,32 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         })?;
         let claimed = crate::enrollment::claims(&token.runtime);
         let first_key = token.first_key;
+        let history = config.path().with_extension("enrollment");
+        let admitter = match (own_device, joining.and_then(admitted_by)) {
+            (Some(_), Some(admitting)) => Some(admitting),
+            (Some(_), None) => crate::enrollment::admitter_for(&members, token.id)
+                .map(|pick| {
+                    crate::enrollment::local::admitter(&history, token.id, pick, |saved| {
+                        members
+                            .machines
+                            .iter()
+                            .any(|observed| observed.machine.id == saved && observed.can_be_asked())
+                    })
+                })
+                .transpose()?,
+            (None, _) => None,
+        }
+        .filter(|admitting| *admitting != entry_id);
+        let snapshot = match admitter {
+            Some(admitting) => {
+                crate::enrollment::observe_enrollment(
+                    &mut entry,
+                    Some(&ployz_core::MachineTarget::from(&admitting)),
+                )
+                .await?
+            }
+            None => snapshot,
+        };
 
         let assignment = crate::enrollment::local::save_assignment(
             &history,
@@ -116,7 +142,7 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         assignment.request.adding_cli_approves = own_device.is_some();
         let assigned = assignment.machine.clone();
         let registration =
-            match crate::enrollment::publish_enrollment(&mut entry, &assignment).await {
+            match crate::enrollment::publish_enrollment(&mut entry, &assignment, admitter).await {
                 Err(error)
                     if error.enforcement().is_some_and(|gate| {
                         gate.capability == ployz_core::JOIN_APPROVAL_CAPABILITY
@@ -140,11 +166,12 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                                 },
                                 if entry_answers {
                                     crate::device::JoinEntry::Chosen {
-                                        pins_its_devices: true,
+                                        pins_its_devices: admitter.is_none(),
                                     }
                                 } else {
                                     crate::device::JoinEntry::relayed(config.path()).await?
                                 },
+                                admitter,
                             )
                             .await
                         },
@@ -155,12 +182,15 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                             .hint(Hint::Next(format!("ployz device approve --join {code}"))));
                     }
                     assignment.request.adding_cli_approves = false;
-                    crate::enrollment::publish_enrollment(&mut entry, &assignment).await?
+                    crate::enrollment::publish_enrollment(&mut entry, &assignment, admitter).await?
                 }
                 result => result?,
             };
         let approved = registration.assigned_machine.join_approval.is_some();
-        let pin = join_pin(own_device, entry_answers.then_some(&registration.devices));
+        let pin = join_pin(
+            own_device,
+            (entry_answers && admitter.is_none()).then_some(&registration.devices),
+        );
         let (_, join_confirmation) = machine::enroll_member(
             &mut target_client,
             EnrollRequest {
@@ -177,7 +207,8 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
             let mut confirmed = assignment.clone();
             confirmed.request.join_confirmation =
                 Some(join_confirmation.ok_or_else(machine::confirmation_missing)?);
-            let answered = crate::enrollment::publish_enrollment(&mut entry, &confirmed).await?;
+            let answered =
+                crate::enrollment::publish_enrollment(&mut entry, &confirmed, admitter).await?;
             // The daemon restarts after it enrolls, so this dials the same connection again.
             crate::enrollment::confirm_join(
                 async || helpers::connect_direct(matches, &connection).await,
@@ -222,6 +253,12 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
         json!({ "server": crate::enrollment::output::server_json(&assigned) }),
         follow_up,
     )
+}
+
+/// The Member a Server still joining was admitted by, from the approval it holds.
+fn admitted_by(joining: &Machine) -> Option<MachineId> {
+    let approval = joining.join_approval.as_ref()?.open().ok()?;
+    approval.admitting_machines.first().copied()
 }
 
 /// The Devices whose join approval the new Server accepts: this computer's own key, and the
