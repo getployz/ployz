@@ -4203,31 +4203,50 @@ fn servers_with_more_memory_take_more_copies() {
 fn a_replacement_stays_where_the_name_alone_placed_it() {
     let web = replicated("web", 1);
     let servers = ['1', '2', '3', '4'];
-    let running_on = |hex| DeploySnapshot {
-        machines: cluster(servers),
-        containers: vec![container('c', hex, &web, &service_id('a'))],
-        ..Default::default()
+    let first = plan_deploy(
+        [&web],
+        &DeploySnapshot {
+            machines: cluster(servers),
+            ..Default::default()
+        },
+        PlanOptions::default(),
+    )
+    .unwrap();
+    let [weighted] = run_machine_ids(&first)[..] else {
+        panic!("{:?}", operations(&first))
     };
-    let stays = servers
+    let legacy = '3';
+    assert_ne!(weighted, machine_id(legacy));
+    let weighted = servers
         .into_iter()
-        .filter(|hex| {
-            let plan = plan_deploy([&web], &running_on(*hex), recreating()).unwrap();
-            plan.moves.is_empty()
-        })
-        .collect::<Vec<_>>();
+        .find(|hex| machine_id(*hex) == weighted)
+        .unwrap();
+    let mut exited = container('e', weighted, &web, &service_id('a'));
+    exited
+        .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 0 })
+        .unwrap();
 
-    assert_eq!(stays.len(), 2, "{stays:?}");
-    for hex in stays {
-        let plan = plan_deploy([&web], &running_on(hex), recreating()).unwrap();
+    for containers in [
+        vec![container('c', legacy, &web, &service_id('a'))],
+        vec![container('c', legacy, &web, &service_id('a')), exited],
+    ] {
+        let snapshot = DeploySnapshot {
+            machines: cluster(servers),
+            containers,
+            ..Default::default()
+        };
+        let plan = plan_deploy([&web], &snapshot, recreating()).unwrap();
         assert!(
-            matches!(
-                operations(&plan).as_slice(),
-                [DeployOperation::ReplaceContainer(replacement), ..]
-                    if replacement.machine_id == machine_id(hex)
-            ),
+            operations(&plan).iter().any(|operation| matches!(
+                operation,
+                DeployOperation::ReplaceContainer(replacement)
+                    if replacement.machine_id == machine_id(legacy)
+                        && replacement.old_container_id == container_id('c')
+            )),
             "{:?}",
             operations(&plan)
         );
+        assert!(plan.moves.is_empty(), "{:?}", plan.moves);
     }
 }
 

@@ -2103,26 +2103,29 @@ fn plan_one_service<'snapshot>(
                             },
                         )
                     };
-                let mut trial = budget.clone();
-                let planned = place(&mut trial, machines);
-                if order == Order::Legacy
-                    || planned
+                if order == Order::Legacy {
+                    place(budget, machines)?
+                } else {
+                    let mut trial = budget.clone();
+                    let planned = place(&mut trial, machines);
+                    if planned
                         .as_ref()
                         .is_ok_and(|(operations, _)| !transfers(operations, current))
-                {
-                    *budget = trial;
-                    planned?
-                } else {
-                    let (legacy_machines, _) =
-                        spread_machines(&spread, namespace, snapshot, options, Order::Legacy)?;
-                    let mut legacy = budget.clone();
-                    let kept = place(&mut legacy, legacy_machines);
-                    if legacy_keeps(&planned, &kept, current) {
-                        *budget = legacy;
-                        kept?
-                    } else {
+                    {
                         *budget = trial;
                         planned?
+                    } else {
+                        let (legacy_machines, _) =
+                            spread_machines(&spread, namespace, snapshot, options, Order::Legacy)?;
+                        let mut legacy = budget.clone();
+                        let kept = place(&mut legacy, legacy_machines);
+                        if legacy_keeps(&planned, &kept, current) {
+                            *budget = legacy;
+                            kept?
+                        } else {
+                            *budget = trial;
+                            planned?
+                        }
                     }
                 }
             }
@@ -2346,7 +2349,9 @@ fn spread_machines<'snapshot>(
     for share in spread.regions() {
         match eligible_machines(&share.spec, namespace, snapshot, options) {
             Ok(mut eligible) => {
-                order.apply(&mut eligible, namespace, &share.spec, options);
+                if order == Order::Legacy {
+                    order.apply(&mut eligible, namespace, &share.spec, options);
+                }
                 for machine in eligible {
                     if !machines
                         .iter()
@@ -2359,6 +2364,9 @@ fn spread_machines<'snapshot>(
             Err(PlanError::RegionUnmatched { regions }) => unmatched.extend(regions),
             Err(error) => return Err(error),
         }
+    }
+    if order == Order::Weighted {
+        order.apply(&mut machines, namespace, spread.requested(), options);
     }
     if unmatched.is_empty() || options.mode().blocks_unmountable() {
         Ok((machines, unmatched))
@@ -2485,22 +2493,29 @@ fn legacy_keeps(
 }
 
 fn transfers(operations: &[DeployOperation], current: &[ServiceContainer]) -> bool {
+    let running = |container_id: &ContainerId| {
+        current.iter().any(|container| {
+            let copy = container.as_observation();
+            copy.container_id == *container_id && super::is_active_runtime(&copy.runtime)
+        })
+    };
     let mut change = BTreeMap::<MachineId, isize>::new();
     for operation in operations {
         match operation {
             DeployOperation::RunContainer { machine_id, .. } => {
                 *change.entry(*machine_id).or_default() += 1;
             }
+            DeployOperation::ReplaceContainer(replacement)
+                if !running(&replacement.old_container_id) =>
+            {
+                *change.entry(replacement.machine_id).or_default() += 1;
+            }
             DeployOperation::RemoveContainer {
                 machine_id,
                 container_id,
                 purpose: ployz_core::RemoveContainerPurpose::Rollout,
                 ..
-            } if current.iter().any(|container| {
-                let copy = container.as_observation();
-                copy.container_id == *container_id && super::is_active_runtime(&copy.runtime)
-            }) =>
-            {
+            } if running(container_id) => {
                 *change.entry(*machine_id).or_default() -= 1;
             }
             DeployOperation::PrepareVolumes { .. }
