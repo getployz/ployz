@@ -1103,6 +1103,21 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
 }
 
 #[test]
+fn set_counts_the_changes_already_staged_beside_it() {
+    let store = &Target::Local(tempfile::tempdir().unwrap());
+    let others = |args: &[&str]| ok(store, args).get("others_staged").cloned();
+    shop_with_web(store);
+    assert_eq!(others(&["set", "web.replicas=2"]), Some(json!(1)));
+    ok(store, &["config", "add", "app"]);
+    applied(store, "production");
+    assert_eq!(others(&["set", "web.replicas=3"]), Some(json!(0)));
+    assert_eq!(others(&["set", "web.image=nginx:2"]), Some(json!(1)));
+    assert_eq!(others(&["set", "web.configs.app=/etc/app"]), Some(json!(2)));
+    assert_eq!(others(&["set", "web.replicas=4"]), Some(json!(2)));
+    assert_eq!(others(&["unset", "web.configs.app"]), Some(json!(2)));
+}
+
+#[test]
 fn a_service_takes_an_update_order_and_unset_leaves_it_to_each_deploy() {
     let (code, schema) = ployz(None, &["schema", "web.updateOrder"]);
     assert_eq!(code, Some(0));
@@ -6428,7 +6443,7 @@ fn a_staged_change_reports_the_same_way_whichever_noun_changed() {
     said(
         &["set", "web.image=web:2"],
         "Staged web.image in shop/production.\n",
-        deploy,
+        "3 other changes are staged in shop/production.\ninspect: ployz diff\nnext: ployz deploy\n",
     );
     said(
         &["set", "web.image=web:2"],
