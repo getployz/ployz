@@ -275,7 +275,7 @@ fn what_a_move_would_lose_refuses_it() {
     .unwrap();
     assert_eq!(
         refusal(&cluster(vec![copy('a', '1', 1, &volume)]), "s2", None),
-        "app/web mounts volume data, so its copy stays with it; move the volume instead: ployz volume move data --to s2"
+        "app/web mounts a volume, so its copy stays with it; move the volume instead with ployz volume move"
     );
 
     let global = web(json!({ "mode": "global" }));

@@ -1,5 +1,10 @@
+use clap::parser::ValueSource;
 use clap::{ArgMatches, Command};
-use ployz_core::{Hint, MachineTarget, RpcError, ServiceSelector};
+use ployz_core::{
+    DockerVolumeName, Hint, MachineName, MachineTarget, RpcError, RpcErrorCode, ServiceSelector,
+    ServiceVolumeReference,
+};
+use ployz_store::{VolumeName, VolumesQuery};
 
 use crate::cli::{base, positional, value};
 use crate::deploy::Approvals;
@@ -27,14 +32,13 @@ pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
         .transpose()?;
     let signed_versions = store::reachable(root)?.map(|store| store.into_backend().kept_versions());
     let context = leaf.get_one::<String>("context").map(String::as_str);
-    runtime()?.block_on(async {
+    let moved = runtime()?.block_on(async {
         let mut client = route::connect(leaf, context).await?;
         let Some(signed_versions) = signed_versions else {
-            let refusal = client.check_move(&service, &to, from.as_ref()).await;
-            return Err(refused(leaf, refusal));
+            return Ok::<_, Error>(Err(client.check_move(&service, &to, from.as_ref()).await));
         };
         let cancellation = crate::cancellation::on_ctrl_c();
-        let report = client
+        Ok(client
             .move_copy(
                 &service,
                 &to,
@@ -42,22 +46,82 @@ pub(in crate::handlers) fn move_copy(root: &ArgMatches) -> Result<(), Error> {
                 Approvals::kept(signed_versions),
                 &cancellation,
             )
-            .await
-            .map_err(|refusal| refused(leaf, refusal))?;
-        render(&report)
-    })
+            .await)
+    })?;
+    match moved {
+        Ok(report) => render(&report),
+        Err(refusal) => Err(refused(root, refusal)),
+    }
 }
 
-fn refused(matches: &ArgMatches, refusal: MoveRefusal) -> Error {
+/// The name `ployz volume move` takes for the Volume a spec mounts as `reference`, when the
+/// Config Store lists it in this command's Environment.
+fn volume_named(root: &ArgMatches, reference: &ServiceVolumeReference) -> Option<VolumeName> {
+    let store = store::reachable(root).ok()??;
+    let listed = store
+        .read(&VolumesQuery {
+            environment: store::environment(leaf_matches(root)).ok()?,
+        })
+        .ok()?;
+    listed
+        .volumes
+        .into_iter()
+        .map(|listing| listing.volume)
+        .find(|volume| {
+            volume.name.as_str() == reference.as_str()
+                || DockerVolumeName::for_resource(volume.id.as_str())
+                    .is_ok_and(|resource| resource.as_str() == reference.as_str())
+        })
+        .map(|volume| volume.name)
+}
+
+/// `ployz volume move` for `volume`, under this command line's own Project and Environment.
+pub(super) fn volume_move(matches: &ArgMatches, volume: &VolumeName, to: &MachineName) -> String {
+    let mut words = vec!["volume", "move", volume.as_str(), "--to", to.as_str()];
+    for flag in ["project", "env"] {
+        if matches.value_source(flag) == Some(ValueSource::CommandLine)
+            && let Some(value) = matches.get_one::<String>(flag)
+        {
+            words.extend([
+                if flag == "project" {
+                    "--project"
+                } else {
+                    "--env"
+                },
+                value,
+            ]);
+        }
+    }
+    crate::cli::rerun(matches, &words)
+}
+
+fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
+    let matches = leaf_matches(root);
     match refusal {
         MoveRefusal::Connect(error) => error.into(),
+        MoveRefusal::Volume {
+            service,
+            volume,
+            to,
+        } => match volume_named(root, &volume) {
+            Some(name) => Error::from(RpcError::new(
+                RpcErrorCode::Conflict,
+                format!("{service} mounts volume {name}, so its copy stays with it; move the volume instead"),
+            ))
+            .hint(Hint::Next(volume_move(matches, &name, &to))),
+            None => RpcError::from(MoveRefusal::Volume {
+                service,
+                volume,
+                to,
+            })
+            .into(),
+        },
         refusal @ MoveRefusal::SignedOut { .. } => Error::from(RpcError::from(refusal))
             .hint(Hint::Next(crate::cli::rerun(matches, &["login"]))),
         refusal @ (MoveRefusal::Service(_)
         | MoveRefusal::Server(_)
         | MoveRefusal::System { .. }
         | MoveRefusal::Global { .. }
-        | MoveRefusal::Volume { .. }
         | MoveRefusal::BindMount { .. }
         | MoveRefusal::WhichCopy { .. }
         | MoveRefusal::NoCopy { .. }
