@@ -78,7 +78,6 @@ pub struct PlanOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub free: BTreeSet<ServiceName>,
-    /// What a runner's admission let a full Deploy prune. Never serialized.
     #[serde(skip)]
     #[ts(skip)]
     pub admitted_prune: AdmittedPrune,
@@ -196,7 +195,6 @@ pub struct RunnerOptions {
     pub recreate: BTreeSet<ServiceName>,
     /// The Services it hands a signature or a rule's proof for.
     pub signed: BTreeSet<ServiceName>,
-    /// What the claimed Deployment's admission let its prune remove.
     pub admitted_prune: AdmittedPrune,
 }
 

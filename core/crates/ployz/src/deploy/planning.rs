@@ -999,8 +999,6 @@ fn refuse_volume_in_several_regions(spec: &RequestedServiceSpec) -> Result<(), P
     Ok(())
 }
 
-/// Why this Deploy prunes nothing it lacks: the Intent's own refusal, or a prune that
-/// finds a Service its admission didn't let it remove.
 fn prune_refusal(
     intent: &DeployIntent,
     services: &[ServiceObservation],

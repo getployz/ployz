@@ -716,20 +716,21 @@ impl Pruning {
         }
     }
 
-    /// What it lets its Deployment's prune remove: each Service it names when Cloud
-    /// looked at the Servers, and whatever its runner observes when nobody did.
-    pub(crate) fn grant(&self, witnessed: bool) -> Option<crate::deployment::PruneGrant> {
+    pub(crate) fn grant(
+        &self,
+        running: Option<&RunningObservation>,
+    ) -> Option<crate::deployment::PruneGrant> {
         let Self::On { removes, .. } = self else {
             return None;
         };
-        Some(match witnessed {
-            true => crate::deployment::PruneGrant::Names(
+        Some(match running {
+            Some(_) => crate::deployment::PruneGrant::Names(
                 removes
                     .iter()
                     .filter_map(|effect| ServiceName::parse(&effect.name).ok())
                     .collect(),
             ),
-            false => crate::deployment::PruneGrant::Unwitnessed,
+            None => crate::deployment::PruneGrant::Unbound,
         })
     }
 

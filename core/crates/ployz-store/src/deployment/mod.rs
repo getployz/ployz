@@ -814,7 +814,6 @@ pub struct Claimed {
     /// unsigned, so a Server builds it with nothing secret and its image runs by the
     /// receipt that Server gives.
     pub free: BTreeSet<ServiceName>,
-    /// What admission let a full Deployment's prune remove.
     pub admitted_prune: ployz_core::AdmittedPrune,
 }
 
@@ -1204,24 +1203,17 @@ struct Run {
     /// from before it reads the row unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prune: bool,
-    /// What admission let that prune remove. None on a row from before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prune_grant: Option<PruneGrant>,
 }
 
-/// What a pruning Deployment's admission let it remove.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PruneGrant {
-    /// The Services Cloud saw running in the Namespace and the Environment lacks, by
-    /// runtime name.
     Names(BTreeSet<ServiceName>),
-    /// No observation came with admission, as with the local Store, whose caller runs
-    /// the Deployment and owns everything in it.
-    Unwitnessed,
+    Unbound,
 }
 
-/// Record what admission let Deployment `id`'s prune remove.
 pub(crate) fn grant_prune(
     tx: &mut dyn Tx,
     id: &DeploymentId,

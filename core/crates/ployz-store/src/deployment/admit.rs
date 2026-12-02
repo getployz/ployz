@@ -234,7 +234,7 @@ pub(crate) fn admit(
             let (retried, rollback) = deployment::retry(tx, who, retry, trusted)?;
             let pruning = retry_pruning(tx, &retried, trusted)?;
             pruning.admit(trusted, Some(rollback.number))?;
-            if let Some(grant) = pruning.grant(trusted.running.is_some()) {
+            if let Some(grant) = pruning.grant(trusted.running.as_ref()) {
                 deployment::grant_prune(tx, &retried.id, grant)?;
             }
             deployment::admitted_by_user(tx, &retried.id, trusted)?;
@@ -537,7 +537,7 @@ fn deploy(
         &frozen,
     )?;
     deployment::admitted_by_user(tx, &summary.id, trusted)?;
-    if let Some(grant) = pruning.grant(trusted.running.is_some()) {
+    if let Some(grant) = pruning.grant(trusted.running.as_ref()) {
         deployment::grant_prune(tx, &summary.id, grant)?;
     }
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
