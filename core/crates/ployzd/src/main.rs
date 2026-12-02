@@ -53,7 +53,7 @@ struct Args {
     containerd_socket: Option<PathBuf>,
     #[arg(long, hide = true)]
     volume_plugin_socket: Option<PathBuf>,
-    /// Tracing filter. Overrides `PLOYZ_LOG`. Default: info.
+    /// Tracing filter. Overrides `PLOYZ_LOG`. Default: info,hickory_server=warn.
     #[arg(long, value_name = "FILTER")]
     log_level: Option<String>,
 }
