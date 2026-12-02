@@ -546,7 +546,11 @@ impl Run {
         let recorded = self
             .record(RunEvidence::Prepared(prepared.preview().clone()))
             .await;
-        match standing(read_of(&recorded)) {
+        let standing = standing(read_of(&recorded));
+        if matches!(standing, Standing::Cancel | Standing::Over(_)) {
+            let _ = session.prune_images(prepared.prune_targets()).await;
+        }
+        match standing {
             Standing::Keep => {}
             Standing::Cancel => {
                 return self
