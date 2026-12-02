@@ -1135,7 +1135,7 @@ async fn a_subnet_stays_taken_while_its_lapsed_approval_can_still_be_confirmed()
     let mut first = request("joiner", joiner.record().private_key().public_key());
     first.machine_id = joiner.record().id();
     assert!(entry.register(first.clone()).await.is_err());
-    let mut body = entry.pending_joins().await.unwrap().joins.pop().unwrap();
+    let mut body = entry.pending_joins(None).await.unwrap().joins.pop().unwrap();
     body.signer = signer.public().into();
     body.expires_at = Timestamp::now().plus(500);
     first.join_approval = Some(Signed::sign(&body, &signer).unwrap());
