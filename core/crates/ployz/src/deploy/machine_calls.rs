@@ -623,6 +623,37 @@ pub(in crate::deploy) fn omission_requires_observation(
 pub(crate) struct Approved {
     pub(crate) client: Client,
     approvals: Arc<Approvals>,
+    started: StartedReplicas,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StartedReplica {
+    pub(crate) machine: MachineId,
+    pub(crate) service: ployz_core::ServiceName,
+    pub(crate) container: ContainerId,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct StartedReplicas(
+    Arc<std::sync::Mutex<std::collections::BTreeMap<ContainerId, StartedReplica>>>,
+);
+
+impl StartedReplicas {
+    pub(crate) fn all(&self) -> Vec<StartedReplica> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    fn note(&self, replica: StartedReplica) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(replica.container, replica);
+    }
 }
 
 impl Approved {
@@ -630,6 +661,41 @@ impl Approved {
         Self {
             client,
             approvals: Arc::new(approvals),
+            started: StartedReplicas::default(),
+        }
+    }
+
+    pub(crate) fn started_replicas(&self) -> StartedReplicas {
+        self.started.clone()
+    }
+
+    fn note_ensured(
+        &self,
+        machine_id: &MachineId,
+        service: Option<ployz_core::ServiceName>,
+        ensured: &EnsuredContainer,
+    ) {
+        if let EnsuredContainer::Ensured { now, health, .. } = ensured {
+            self.note_started(machine_id, service, now, health.as_ref());
+        }
+    }
+
+    fn note_started(
+        &self,
+        machine_id: &MachineId,
+        service: Option<ployz_core::ServiceName>,
+        now: &ContainerNow,
+        health: Option<&HealthVerdict>,
+    ) {
+        let (Some(service), Some(observed)) = (service, now.present()) else {
+            return;
+        };
+        if matches!(health, None | Some(HealthVerdict::Healthy)) {
+            self.started.note(StartedReplica {
+                machine: *machine_id,
+                service,
+                container: observed.container_id,
+            });
         }
     }
 
@@ -641,6 +707,17 @@ impl Approved {
     ) -> bool {
         self.approvals.carries_free(namespace, spec).await
     }
+}
+
+fn new_replica_service(want: &ContainerWant) -> Option<ployz_core::ServiceName> {
+    let ContainerWant::Running {
+        container: RunTarget::New(new),
+        ..
+    } = want
+    else {
+        return None;
+    };
+    (new.slot.kind == ContainerKind::ServiceContainer).then(|| new.slot.service.clone())
 }
 
 impl Session for Approved {
@@ -686,9 +763,13 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError> {
-        self.client
+        let service = new_replica_service(&want);
+        let ensured = self
+            .client
             .ensure_settled(machine_id, want, Some(&self.approvals))
-            .await
+            .await?;
+        self.note_started(machine_id, service, &ensured.0, ensured.1.as_ref());
+        Ok(ensured)
     }
 
     async fn ensure_unsettled(
@@ -696,9 +777,13 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
-        self.client
+        let service = new_replica_service(&want);
+        let ensured = self
+            .client
             .ensure_approved::<op::EnsureContainer>(machine_id, want, Some(&self.approvals))
-            .await
+            .await?;
+        self.note_ensured(machine_id, service, &ensured);
+        Ok(ensured)
     }
 
     async fn ensure_new(
@@ -706,9 +791,13 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
-        self.client
+        let service = new_replica_service(&want);
+        let ensured = self
+            .client
             .ensure_created(machine_id, want, Some(&self.approvals))
-            .await
+            .await?;
+        self.note_ensured(machine_id, service, &ensured);
+        Ok(ensured)
     }
 
     async fn inspect_container(

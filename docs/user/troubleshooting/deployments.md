@@ -257,11 +257,12 @@ service stays **Online**, with an amber **⚠** on its card.
 
 ## My app exits as soon as it starts
 
-**The Container exited with code 1**, **The Container exited with code 1 and is restarting**,
-**The Container is restarting** or **The Container stopped**
+**Replica 3f9c1e2a7b04 on Server web-2 exited with code 1**, **… exited with code 1 and is
+restarting**, **… is restarting** or **… stopped**
 
-The new replica stopped right after it started, and the old version kept running. Any exit code
-can show here. The cause is the last line your app printed, from the same logs the service's card
+The new replica stopped after it started. If it stopped before its old replicas did, the old
+version kept running. If it stopped after, the deploy still fails but keeps what it changed:
+the old replicas are gone and the stopped one stays for its logs. Any exit code can show here. The cause is the last line your app printed, from the same logs the service's card
 on the deployment's page shows; it's left out when the logs couldn't be read, or couldn't be checked for Sealed values.
 
 - Read the service's card on the deployment's page for the rest of what your app printed before

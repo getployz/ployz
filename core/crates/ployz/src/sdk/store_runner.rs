@@ -635,6 +635,15 @@ impl Run {
                     }
                     Standing::Cancel | Standing::Over(_) => {}
                 }
+                let (outcome, progress) = self
+                    .fail_on_stopped_replicas(
+                        session,
+                        &running,
+                        &scrub,
+                        &prepared.preview().operations,
+                        (outcome, progress),
+                    )
+                    .await;
                 self.executed(outcome, progress, removed).await
             }
         };
@@ -1558,6 +1567,132 @@ impl Run {
             }
             recorded => recorded,
         }
+    }
+
+    async fn fail_on_stopped_replicas(
+        &self,
+        session: &Session,
+        running: &super::RunningDeploy,
+        scrub: &Scrub,
+        operations: &[ployz_core::OperationRow],
+        (outcome, mut progress): (
+            DeployOutcome<ExecutionError>,
+            Vec<ployz_store::ServerProgress>,
+        ),
+    ) -> (
+        DeployOutcome<ExecutionError>,
+        Vec<ployz_store::ServerProgress>,
+    ) {
+        let Ok(client) = session.client() else {
+            return (outcome, progress);
+        };
+        let DeployOutcome::Success {
+            mut completed,
+            services,
+        } = outcome
+        else {
+            return (outcome, progress);
+        };
+        let replicas = running.started_replicas();
+        let observed =
+            futures_util::future::join_all(replicas.iter().map(|replica| {
+                super::inspect_container(&client, replica.machine, replica.container)
+            }))
+            .await;
+        let mut stopped = Vec::new();
+        for (replica, details) in replicas.into_iter().zip(observed) {
+            let Some(details) = details else {
+                tracing::warn!(
+                    service = %replica.service,
+                    machine = %replica.machine,
+                    container = %replica.container,
+                    "couldn't check a new replica as the deploy finished"
+                );
+                continue;
+            };
+            let runtime = details.container.runtime.clone();
+            if matches!(
+                runtime,
+                ContainerRuntimeObservation::Exited { .. }
+                    | ContainerRuntimeObservation::Restarting
+                    | ContainerRuntimeObservation::Dead
+            ) {
+                stopped.push((replica, runtime));
+            }
+        }
+        let tails = futures_util::future::join_all(stopped.iter().map(|(replica, _)| {
+            self.failed_log(&client, scrub, replica.machine, replica.container)
+        }))
+        .await;
+        let mut failed = None;
+        for ((replica, observation), (log, last_run)) in stopped.into_iter().zip(tails) {
+            let error = ExecutionError::Health {
+                container_id: replica.container,
+                failure: HealthFailure::Runtime {
+                    observation,
+                    last_check: None,
+                },
+                out_of_memory: None,
+                last_run: Some(last_run),
+                departing: None,
+            };
+            let Failure { reason, cause, .. } =
+                Failure::on(&error, operations, Some(replica.machine));
+            progress.push(ployz_store::ServerProgress {
+                service: replica.service.clone(),
+                machine: replica.machine,
+                server: operations
+                    .iter()
+                    .find(|row| row.machine_id == replica.machine)
+                    .and_then(|row| row.machine_name.as_ref())
+                    .map_or_else(|| replica.machine.to_string(), ToString::to_string),
+                state: RowState::Failed {
+                    reason,
+                    cause,
+                    step: Some(ployz_store::FailedAt::Health),
+                    log: Some(log),
+                    unanswered: false,
+                    out_of_memory: None,
+                    stopped_by: ployz_store::StoppedBy::Nothing,
+                },
+                stopped: false,
+                at: Some(now_ms() / 1000),
+                exec: None,
+                seq: None,
+            });
+            if failed.is_none() {
+                failed = completed
+                    .iter()
+                    .position(|operation| {
+                        matches!(
+                            operation,
+                            DeployOperation::RunContainer { .. }
+                                | DeployOperation::ReplaceContainer(_)
+                        ) && operation.machine_id() == replica.machine
+                            && operation.service_name() == Some(&replica.service)
+                    })
+                    .map(|index| (index, error));
+            }
+        }
+        let Some((index, error)) = failed else {
+            return (
+                DeployOutcome::Success {
+                    completed,
+                    services,
+                },
+                progress,
+            );
+        };
+        let operation = completed.remove(index);
+        (
+            DeployOutcome::Failed {
+                completed,
+                failed: FailedOperation::Operation { operation, error },
+                unexecuted: Vec::new(),
+                services,
+            },
+            progress,
+        )
     }
 
     async fn not_executed(&self, failure: Failure) -> Result<DeploymentSummary, RpcError> {

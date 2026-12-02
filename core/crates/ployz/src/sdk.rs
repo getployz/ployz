@@ -293,6 +293,7 @@ pub struct RunningDeploy {
     cancel: CancellationToken,
     events: Mutex<Option<mpsc::UnboundedReceiver<DeployEvent>>>,
     join: Mutex<Option<DeployTask>>,
+    started: crate::deploy::StartedReplicas,
 }
 
 /// A failure, and whether no Machine sent it: the dial failed, or the call went out and

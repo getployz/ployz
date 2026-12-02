@@ -137,6 +137,7 @@ pub(super) struct DeployService {
     /// Another operator's Ingress Proxy starts on the Server once a start there fails or a
     /// Container there is removed.
     rival_proxy: bool,
+    exits_after_start: bool,
     /// The Sealing the daemon reports, in its confirmation and Inspect; none by default.
     sealing: Option<ployz_core::Sealing>,
     /// It mints and reads Build Grants, as a Machine a GitHub build pushes to.
@@ -234,6 +235,7 @@ impl DeployService {
             removal_waits: Arc::new(tokio::sync::Notify::new()),
             lists_created: false,
             rival_proxy: false,
+            exits_after_start: false,
             sealing: None,
             grants: false,
             rule_checks: None,
@@ -479,6 +481,11 @@ impl DeployService {
 
     pub(super) fn crash_containers(mut self) -> Self {
         self.runtime = ContainerRuntimeObservation::Exited { code: 1 };
+        self
+    }
+
+    pub(super) fn exit_after_start(mut self) -> Self {
+        self.exits_after_start = true;
         self
     }
 
@@ -1232,7 +1239,18 @@ impl FakeMachine for DeployService {
                         .unwrap_or_else(MachineId::random),
                     namespace: service.namespace,
                     kind: ContainerKind::ServiceContainer,
-                    runtime: self.current_runtime(),
+                    runtime: if self.exits_after_start
+                        && self
+                            .slots
+                            .lock()
+                            .unwrap()
+                            .values()
+                            .any(|created| *created == inspect.container_id)
+                    {
+                        ContainerRuntimeObservation::Exited { code: 1 }
+                    } else {
+                        self.current_runtime()
+                    },
                     effective_healthcheck: self.effective_healthcheck.clone(),
                     resolved_spec: spec,
                     address: None,
