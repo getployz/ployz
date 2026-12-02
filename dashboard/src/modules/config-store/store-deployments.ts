@@ -6,7 +6,7 @@ import { Option, Schema } from "effect";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
 import { healthcheckOf } from "./healthcheck";
-import { replicaChange } from "./replica-rows";
+import { replicaChange, whereText } from "./replica-rows";
 import { branchText, sourceChange } from "./store-branches";
 import { volumeStorageText } from "./store-volumes";
 import { configSettingOf, envKeyOf, isConfigMountSetting, isConfigSetting, isEnvSetting, isMountSetting, mountVolumeOf, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
@@ -468,6 +468,8 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
       // A Server that didn't answer or is down is skipped, and the Service's copies start on the others.
       case "moved_off":
         return `${name ?? runtimeName(found.service)}: ${found.machine} was skipped, so its new copies started on ${found.started_on.join(", ")}. Any copy still on ${found.machine} keeps answering until a deploy reaches it`;
+      case "copies_share":
+        return `${name ?? found.service}${found.row ? ` → ${whereText(found.row)}` : ""}: ${found.copies} copies share ${found.machine}, ${found.why === "others_avoided" ? "it avoids the other matching Servers" : "no other matching Server can take one"}`;
       // Only a Deploy with no_prune keeps it, so this one did.
       case "not_in_store":
         return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;

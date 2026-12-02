@@ -34,6 +34,7 @@ import { useStorePendingName, useStorePendingNodes } from "#/modules/config-stor
 import { SettingsAddButton, SettingsDanger, SettingsFoot, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsDisclosure } from "./settings-disclosure";
+import { StorePlacement } from "./StorePlacement";
 import { SettingsField, SettingsGroup } from "#/components/settings/settings-group";
 import { RowWarning } from "#/components/settings/row-warning";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
@@ -191,6 +192,8 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
         sharing={sharedRegion(service.name, { home, volumes, copies: volumeCopies, servers: machines,
           services: services.map(({ name }) => ({ name, replicas: replicasValue(serviceSettingRows(settings, name).get("replicas")) })) })}
         capped={capped ? <CappedHint params={params} volume={capped} /> : undefined} />
+      <StorePlacement value={state.rows.get("placement")?.value} deployed={state.changes.get("placement")?.before ?? state.rows.get("placement")?.value}
+        onChange={(next) => state.set("placement", next)} />
       <StoreResourceLimits state={state} />
     </>,
     build: state.source === "git" ? <>

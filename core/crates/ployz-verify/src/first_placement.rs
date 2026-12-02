@@ -263,6 +263,7 @@ fn service() -> RequestedServiceSpec {
         placement: Placement::default(),
         regions: BTreeMap::default(),
         rows: Vec::new(),
+        preferences: None,
         ports: Vec::new(),
         mount_graph: ployz_core::ServiceMountGraph::default(),
         pre_deploy: None,

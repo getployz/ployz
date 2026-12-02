@@ -1244,6 +1244,19 @@ pub enum DeployWarning {
         machine: MachineName,
         started_on: Vec<MachineName>,
     },
+    /// The plan puts `copies` of `service`'s replicas of one row on `machine`, since no
+    /// other Server the row matches can take one now, or the others are ones the
+    /// Service avoids.
+    CopiesShare {
+        service: ServiceName,
+        /// The row, for a Service that sets its replicas by rows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        row: Option<Box<crate::ReplicaRowSpec>>,
+        machine: MachineName,
+        copies: u32,
+        why: SharedBecause,
+    },
     /// `service` runs in the Namespace, and neither the target nor the removals
     /// name it: another Config Store, or a direct Deploy, put it there. A Deploy
     /// admitted with `--no-prune` keeps it; any other full Deploy removes it.
@@ -1251,6 +1264,16 @@ pub enum DeployWarning {
     /// A warning introduced after this build.
     #[serde(other)]
     Unrecognized,
+}
+
+/// Why a row's copies share a Server.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedBecause {
+    /// No other Server the row matches can take a copy now.
+    NoOtherServer,
+    /// The others are Servers the Service avoids.
+    OthersAvoided,
 }
 
 impl DeployWarning {
@@ -1285,6 +1308,7 @@ impl DeployWarning {
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
+            | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
             | Self::Unrecognized => None,
         }
@@ -1311,6 +1335,7 @@ impl DeployWarning {
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
+            | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
             | Self::Unrecognized => None,
         }
@@ -1407,6 +1432,23 @@ impl Display for DeployWarning {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Self::CopiesShare {
+                service,
+                row,
+                machine,
+                copies,
+                why,
+            } => {
+                write!(f, "{service}")?;
+                if let Some(row) = row {
+                    write!(f, " → {row}")?;
+                }
+                let why = match why {
+                    SharedBecause::NoOtherServer => "no other matching Server can take one",
+                    SharedBecause::OthersAvoided => "it avoids the other matching Servers",
+                };
+                write!(f, ": {copies} copies share {machine}, {why}")
+            }
             Self::Unrecognized => f.write_str(
                 "This deploy has a warning this version of Ployz can't show. Upgrade Ployz to see it.",
             ),

@@ -49,6 +49,7 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
         placement,
         regions,
         rows,
+        preferences: _,
         ports,
         mount_graph,
         pre_deploy,
@@ -153,6 +154,7 @@ pub(super) fn run_fields_cleared(spec: &RequestedServiceSpec) -> RequestedServic
         } else {
             Vec::new()
         },
+        preferences: None,
         ports: ports.clone(),
         mount_graph: mount_graph.with_bounds_cleared(),
         pre_deploy: pre_deploy.clone(),

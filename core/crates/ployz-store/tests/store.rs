@@ -130,6 +130,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             "web.image",
             "web.maxRetries",
             "web.memLimit",
+            "web.placement",
             "web.preDeployCommand",
             "web.privateDns",
             "web.replicas",
@@ -150,6 +151,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.image", "value": "nginx:1", "default": null, "apply": "staged" },
             { "path": "web.maxRetries", "value": 10, "default": 10, "apply": "staged" },
             { "path": "web.memLimit", "value": null, "default": null, "apply": "staged" },
+            { "path": "web.placement", "value": null, "default": null, "apply": "staged" },
             { "path": "web.preDeployCommand", "value": null, "default": null, "apply": "staged" },
             { "path": "web.privateDns", "value": "web", "default": "web", "apply": "staged" },
             { "path": "web.registryCredential", "value": null, "default": null, "apply": "immediate" },
@@ -187,7 +189,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 15);
+    assert_eq!(all.settings.len(), 16);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 
@@ -675,6 +677,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "image",
             "maxRetries",
             "memLimit",
+            "placement",
             "preDeployCommand",
             "privateDns",
             "registryCredential",

@@ -32,7 +32,7 @@ const proposal: ProposalView = {
   withdrawn: false,
   mine: false,
   decides: true,
-  asker: "Ada",
+  asker: "Ada", connection: null,
   created_at: "2026-11-08T12:00:00.000Z",
   decided_at: null,
 };

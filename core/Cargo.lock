@@ -4064,6 +4064,7 @@ dependencies = [
  "dialoguer",
  "flate2",
  "futures-util",
+ "getrandom 0.4.3",
  "globset",
  "hex",
  "hmac 0.13.0",
@@ -4947,20 +4948,24 @@ version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab5023804cbe0304cbe06197ac16e645a0a0d0ffa2953bf735c15c2fa0213350"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "futures",
+ "hmac 0.13.0",
  "indexmap",
  "pastey 0.2.3",
  "pin-project-lite",
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
  "tracing",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

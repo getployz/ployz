@@ -32,6 +32,57 @@ impl ToolResult {
             None => Self::Refused(Box::new(refusal)),
         }
     }
+
+    /// A held call answered again without running: where its Proposal at `url` stands,
+    /// `None` when Cloud didn't say. Only a person at `url` decides it.
+    #[must_use]
+    pub fn held_at(proposal_id: &str, url: &str, standing: Option<&Standing>) -> Self {
+        let unapproved = RpcErrorCode::from(ployz_core::APPROVAL_REQUIRED_CODE);
+        let (code, message, status) = match standing {
+            Some(Standing::Presented) => (
+                unapproved,
+                format!("Waiting for approval at {url}. Nothing ran yet."),
+                Some("presented"),
+            ),
+            Some(Standing::Approved) => (
+                RpcErrorCode::Conflict,
+                format!("Approved at {url}. Ployz Cloud runs it; this call ran nothing."),
+                Some("approved"),
+            ),
+            Some(Standing::Denied { reason }) => {
+                let message = match reason.as_deref().map(str::trim) {
+                    Some(reason) if !reason.is_empty() => {
+                        let stop = if reason.ends_with('.') { "" } else { "." };
+                        format!("Denied at {url}: {reason}{stop} Nothing ran.")
+                    }
+                    _ => format!("Denied at {url}. Nothing ran."),
+                };
+                (unapproved, message, Some("denied"))
+            }
+            None => (
+                unapproved,
+                format!(
+                    "Couldn't read whether it was approved; see {url}. Nothing ran from this call."
+                ),
+                None,
+            ),
+        };
+        let refusal = Refusal::new(code, message)
+            .with_detail("proposal_id", proposal_id.into())
+            .with_detail("url", url.into());
+        Self::from_refusal(match status {
+            Some(status) => refusal.with_detail("status", status.into()),
+            None => refusal,
+        })
+    }
+}
+
+/// Where a held call's Proposal stands, as Cloud read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Presented,
+    Approved,
+    Denied { reason: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq)]

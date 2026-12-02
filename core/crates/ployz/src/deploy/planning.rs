@@ -33,7 +33,9 @@ use placement::{
     ReplicatedPlacement, ReplicatedReservation, Shortfall, Spread, TrialStep, plan_global,
     plan_replicated,
 };
-use volumes::{PlannedVolumes, VolumePlan, preserved_owned_volumes, scope_requested};
+use volumes::{
+    PlannedVolumes, VolumePlacement, VolumePlan, preserved_owned_volumes, scope_requested,
+};
 
 /// Whether Namespace removal keeps or destroys observer-visible managed volumes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1363,7 +1365,7 @@ fn assemble_plan(
         volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
     let mut budget = ServiceBudget {
         volumes: volume_plan,
-        placement: reservations.into_placement(snapshot),
+        placement: reservations.into_placement(snapshot, &intent.namespace),
     };
     let mut service_operations = Vec::new();
     let mut waiting = Vec::new();
@@ -1549,6 +1551,7 @@ fn assemble_plan(
     // Shared components were blocked before the loop; in `requested` order the first
     // entry is the earliest root cause, which is the one the Deployment reports.
     blocked.sort_by_key(|entry| requested.iter().position(|spec| spec.name == entry.service));
+    warnings.extend(budget.placement.shared().cloned());
     let before_volumes = service_operations.len();
     let volumes = budget.volumes.finish(&mut service_operations)?;
     let mut operations = service_operations;
@@ -2145,16 +2148,13 @@ fn place_service<'snapshot>(
 ) -> Result<(Vec<DeployOperation>, Shortfall), PlanError> {
     let ServiceTarget {
         spread,
-        service_id,
         current,
         hooks,
         machines,
+        ..
     } = target;
     let requested = spread.requested();
-    let ServiceBudget {
-        volumes: volume_plan,
-        placement,
-    } = budget;
+    let placement = &mut budget.placement;
     let mut machines = machines.clone();
     let mut capacity_error = None;
     if let Some(replicas) = spread.replicas()
@@ -2184,7 +2184,62 @@ fn place_service<'snapshot>(
             return Err(placement.capacity_error_for(&relevant, &requested.name));
         }
     }
-    let volumes = volume_plan.place(requested, machines)?;
+    let steer = placement.steer(requested, &machines);
+    let mut anchors = machines
+        .iter()
+        .map(|machine| machine.machine.id)
+        .collect::<Vec<_>>();
+    anchors.sort_by_key(|id| steer.rank(id));
+    let mut refused = None;
+    for &anchor in &anchors {
+        let mut trial = budget.clone();
+        let Some(volumes) = trial.volumes.place(requested, machines.clone(), anchor)? else {
+            continue;
+        };
+        let makes_volume = volumes.makes_volume();
+        match place_copies(
+            target,
+            volumes,
+            reservation.clone(),
+            capacity_error.clone(),
+            &mut trial.placement,
+            options,
+            landing,
+        ) {
+            Ok(placed) => {
+                *budget = trial;
+                return Ok(placed);
+            }
+            Err(error) if makes_volume => {
+                refused.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(refused.unwrap_or_else(|| {
+        budget
+            .placement
+            .capacity_error_for(&anchors, &requested.name)
+    }))
+}
+
+fn place_copies(
+    target: &ServiceTarget<'_, '_>,
+    volumes: VolumePlacement<'_>,
+    reservation: Option<ReplicatedReservation>,
+    capacity_error: Option<PlanError>,
+    placement: &mut PlacementState,
+    options: &PlanOptions,
+    landing: Landing,
+) -> Result<(Vec<DeployOperation>, Shortfall), PlanError> {
+    let ServiceTarget {
+        spread,
+        service_id,
+        current,
+        hooks,
+        ..
+    } = target;
+    let requested = spread.requested();
     let (service_operations, hook_machine, short) = match requested.mode {
         ServiceMode::Replicated { .. } => plan_replicated(
             service_id,
@@ -2352,8 +2407,6 @@ fn address_parts(
     )
 }
 
-/// The Machine for one more Container of a running replicated Service: one of
-/// [`destinations`], holding the fewest of this Service's Containers.
 pub(crate) fn place_one(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -2372,9 +2425,26 @@ pub(crate) fn place_one(
             })
             .count()
     };
-    let machine = destinations(requested, namespace, snapshot, options)?
+    let mut machines = destinations(requested, namespace, snapshot, options)?;
+    let steer = placement::Steer::of(
+        requested,
+        machines.iter().map(|machine| &machine.machine),
+        &placement::hosts(&snapshot.services_in(namespace)),
+    );
+    if machines
+        .iter()
+        .any(|machine| !steer.avoided.contains(&machine.machine.id))
+    {
+        machines.retain(|machine| !steer.avoided.contains(&machine.machine.id));
+    }
+    let machine = machines
         .into_iter()
-        .min_by_key(occupancy)
+        .min_by_key(|machine| {
+            (
+                std::cmp::Reverse(steer.preferred.contains(&machine.machine.id)),
+                occupancy(machine),
+            )
+        })
         .expect("destinations names at least one Machine");
     Ok(machine.machine.id)
 }

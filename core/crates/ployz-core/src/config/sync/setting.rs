@@ -33,6 +33,7 @@ pub enum Setting {
     BuildMethod,
     DockerfilePath,
     BuildCommand,
+    Placement,
 }
 
 type Write = fn(&mut AuthoredServiceConfig, &str, Value) -> Result<(), serde_json::Error>;
@@ -57,7 +58,7 @@ struct Def {
     write: Option<Write>,
 }
 
-const TABLE: &[Def; 19] = &[
+const TABLE: &[Def; 20] = &[
     Def {
         setting: Setting::Source,
         path: "source",
@@ -299,6 +300,18 @@ const TABLE: &[Def; 19] = &[
             Ok(())
         }),
     },
+    Def {
+        setting: Setting::Placement,
+        path: "placement",
+        carried: false,
+        owner: Some(Why::Sizing),
+        default: || Value::Null,
+        read: |config, _| json!(config.placement),
+        write: Some(|config, _, value| {
+            config.placement = serde_json::from_value(value)?;
+            Ok(())
+        }),
+    },
 ];
 
 impl Setting {
@@ -308,8 +321,8 @@ impl Setting {
         clippy::indexing_slicing,
         reason = "A const loop bounded by the table's length; the assertion is the check."
     )]
-    pub const ALL: [Self; 19] = {
-        let mut all = [Self::Source; 19];
+    pub const ALL: [Self; 20] = {
+        let mut all = [Self::Source; 20];
         let mut row = 0;
         while row < all.len() {
             assert!(
@@ -450,7 +463,7 @@ mod tests {
     use crate::config::{At, RowId, parse_service_config};
 
     /// The paths a row id and a Never sync mark have stored; they never change.
-    const PATHS: [&str; 19] = [
+    const PATHS: [&str; 20] = [
         "source",
         "source.branch",
         "privateDns",
@@ -470,6 +483,7 @@ mod tests {
         "build.buildMethod",
         "build.dockerfilePath",
         "build.command",
+        "placement",
     ];
 
     #[test]

@@ -112,6 +112,7 @@ pub(super) fn warnings(
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
+            | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
             | DeployWarning::Unrecognized => continue,
         };
