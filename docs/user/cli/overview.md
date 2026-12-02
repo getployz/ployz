@@ -459,7 +459,8 @@ With `--json` everything is in the JSON instead and stderr stays quiet: what a p
 beside the result is the result's `notes` and `warnings`, and an error carries the ones said
 before it. A command that prints events sends each note as it happens, as a `note` event with
 its `message`. A command that prints lines, such as `ployz logs`, has no result, so its warnings
-come as `warning` events too. Only a failure after the result has printed still goes to stderr.
+come as `warning` events too. Only a failure after the result has printed still goes to stderr, along with whatever a program
+Ployz runs for you writes there itself, such as `ssh` and the installer during `ployz server add`.
 
 A `retry:` line is the command you ran, with every flag you typed, such as `--ployz-config`,
 `--json` and `--why`, plus what the retry adds, such as `--yes`. Flags that

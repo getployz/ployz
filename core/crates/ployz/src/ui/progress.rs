@@ -476,7 +476,6 @@ enum Backend {
     Plain,
 }
 
-/// Under `--json`, each line the worker would print for a person, as a note.
 struct Noted(Vec<u8>);
 
 impl Write for Noted {

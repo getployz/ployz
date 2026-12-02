@@ -477,8 +477,7 @@ fn deploy_reports_a_server_gap_once_and_keeps_json_warnings() {
     let mut reply = observed(7, DeploymentStatus::Applied);
     reply.body = serde_json::to_value(View::Deployment(Box::new(applied))).unwrap();
     let (output, _) = run(vec![admitted(), reply]);
-    // Under `--json` what a person would read arrives as `note` events.
-    let stderr = String::from_utf8_lossy(&output.stdout)
+    let notes = String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|line| line.get("event") == Some(&json!("note")))
@@ -488,15 +487,15 @@ fn deploy_reports_a_server_gap_once_and_keeps_json_warnings() {
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     assert_eq!(
-        stderr
+        notes
             .matches("deployment observations are incomplete")
             .count(),
         1,
-        "{stderr}"
+        "{notes}"
     );
-    assert!(!stderr.contains("observation omitted"), "{stderr}");
-    assert!(!stderr.contains(machine_id.as_str()), "{stderr}");
-    assert!(stderr.contains("If machine-2 restarts"), "{stderr}");
+    assert!(!notes.contains("observation omitted"), "{notes}");
+    assert!(!notes.contains(machine_id.as_str()), "{notes}");
+    assert!(notes.contains("If machine-2 restarts"), "{notes}");
     let result: Value = result(&output);
     assert_eq!(
         result.pointer("/warnings"),
@@ -861,13 +860,13 @@ fn losing_cloud_after_an_observation_failure_prints_the_notice() {
         },
         failed,
     ]);
-    let stderr = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(stderr.contains("volume observation failed on"), "{stderr}");
+    assert!(stdout.contains("volume observation failed on"), "{stdout}");
     assert_eq!(
-        stderr.matches("volume query timed out").count(),
+        stdout.matches("volume query timed out").count(),
         1,
-        "{stderr}"
+        "{stdout}"
     );
 }
 
