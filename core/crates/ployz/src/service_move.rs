@@ -232,25 +232,24 @@ pub(crate) fn plan(
     let copies = placement::in_rotation(snapshot, &service)
         .filter(|copy| *copy.rotation() == CopyRotation::In)
         .collect::<Vec<_>>();
-    let mut holders = copies
+    let holding = snapshot
+        .machines
         .iter()
-        .filter_map(|copy| snapshot.machine(copy.machine_id))
-        .map(|observed| observed.machine.name.clone())
+        .filter(|observed| {
+            copies
+                .iter()
+                .any(|copy| copy.machine_id == observed.machine.id)
+        })
+        .map(|observed| &observed.machine)
+        .collect::<Vec<_>>();
+    let mut holders = holding
+        .iter()
+        .map(|machine| machine.name.clone())
         .collect::<Vec<_>>();
     holders.sort();
-    holders.dedup();
-    let from = match (from, holders.as_slice()) {
+    let from = match (from, holding.as_slice()) {
         (Some(from), _) => from,
-        (None, [_]) => snapshot
-            .machines
-            .iter()
-            .find(|observed| {
-                copies
-                    .iter()
-                    .any(|copy| copy.machine_id == observed.machine.id)
-            })
-            .map(|observed| observed.machine.clone())
-            .expect("a copy's Server is in the snapshot"),
+        (None, [only]) => (*only).clone(),
         (None, _) => {
             return Err(MoveRefusal::WhichCopy {
                 service,

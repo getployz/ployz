@@ -180,6 +180,18 @@ fn copies_on_several_servers_need_from() {
 }
 
 #[test]
+fn two_servers_under_one_name_are_two_holders() {
+    let spec = replicated(2);
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &spec), copy('b', '2', 1, &spec)]);
+    on(&mut snapshot, '2').machine.name = MachineName::parse("s1").unwrap();
+
+    assert!(matches!(
+        moving(&snapshot, "s3", None),
+        Err(MoveRefusal::WhichCopy { .. })
+    ));
+}
+
+#[test]
 fn a_server_that_takes_no_new_copies_refuses_the_move() {
     let spec = replicated(1);
     let mut snapshot = cluster(vec![copy('a', '1', 1, &spec)]);
