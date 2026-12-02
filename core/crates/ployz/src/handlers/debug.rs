@@ -43,9 +43,8 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
     with_client(root, |client| {
         Box::pin(async move {
             if !follow {
-                return out
-                    .breach("one object without --follow")
-                    .show(&rows_json(&client.runtime_rows().await?));
+                out.put(&Rows(rows_json(&client.runtime_rows().await?)))?;
+                return Ok(out.end());
             }
             let mut stream = client.runtime_changes().await?;
             let mut rows = RuntimeRows::new();
@@ -90,7 +89,9 @@ impl ui::Item for Rows {
     }
 
     fn text(&self) -> Option<(Vec<u8>, ui::Std)> {
-        None
+        let mut text = serde_json::to_vec_pretty(&self.0).ok()?;
+        text.push(b'\n');
+        Some((text, ui::Std::Out))
     }
 }
 

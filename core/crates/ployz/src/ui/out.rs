@@ -207,12 +207,13 @@ impl Lines {
         Ok(())
     }
 
-    pub(crate) const fn end(self) -> Done {
-        Done(())
+    /// One object for a read that holds everything at once, where nothing arrives line by line.
+    pub(crate) const fn whole(self) -> Answer {
+        Answer(())
     }
 
-    pub(crate) const fn breach(self, _why: &'static str) -> Answer {
-        Answer(())
+    pub(crate) const fn end(self) -> Done {
+        Done(())
     }
 }
 
@@ -238,9 +239,5 @@ impl Raw {
 
     pub(crate) const fn end(self) -> Done {
         Done(())
-    }
-
-    pub(crate) const fn breach(self, _why: &'static str) -> Answer {
-        Answer(())
     }
 }
