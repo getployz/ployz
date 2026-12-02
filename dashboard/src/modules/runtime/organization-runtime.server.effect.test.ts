@@ -12,6 +12,7 @@ import {
   makeRuntimeRecorder,
   ORGANIZATION_CONNECT_TIMEOUT,
   PAIRING_RECHECK_TIMEOUT,
+  SESSION_CLOSE_CLUSTER_MS,
   PAIRING_CHANGE_POLL,
   PAIRING_CHECK_FAILURE_LIMIT,
   RECORD_REASK_CEILING_MS,
@@ -1017,6 +1018,7 @@ const fleetRuntime = Effect.gen(function* () {
   const framed = new Promise<void>((resolve) => { frame = resolve; });
   const counts = { connects: 0, streams: 0 };
   let closes = 0;
+  let closing = () => Promise.resolve();
   const pairing = { generation: "current", sealingPublicKey: "key-1" as string | null };
   let witnessed: PairingWitness = () => Effect.sync(() => ({ ...pairing }));
   const layer = makeOrganizationRuntimeLayer(
@@ -1032,7 +1034,10 @@ const fleetRuntime = Effect.gen(function* () {
       Queue.offerUnsafe(dialing, undefined);
       await Promise.race([dialed, new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))]);
       return asTestDouble<Client>()({
-        close: async () => { closes += 1; },
+        close: () => {
+          closes += 1;
+          return closing();
+        },
         cluster: () => ({ verified: true, foreign: [] }),
         runtime: {
           changes: async function* (): AsyncGenerator<RuntimeChange> {
@@ -1049,6 +1054,7 @@ const fleetRuntime = Effect.gen(function* () {
   return {
     layer, dialing, streaming, aborts, counts, pairing, dial, frame,
     closes: () => closes,
+    closeWith: (next: () => Promise<void>) => { closing = next; },
     witness: (next: PairingWitness) => { witnessed = next; },
   };
 });
@@ -1283,6 +1289,25 @@ it.effect("the last read leaving while its pairing check hangs leaves at once", 
       yield* Queue.take(rechecking);
       yield* Fiber.interrupt(reading);
       assert.strictEqual(cluster.closes(), 1);
+    }).pipe(Effect.provide(cluster.layer));
+  }),
+);
+
+it.effect("a session slow to close spends none of the Cluster time of the reads that shared it", () =>
+  Effect.gen(function* () {
+    const cluster = yield* fleetRuntime;
+    const closing = yield* Queue.unbounded<void>();
+    cluster.closeWith(() => {
+      Queue.offerUnsafe(closing, undefined);
+      return new Promise(() => {});
+    });
+    cluster.dial();
+    cluster.frame();
+    yield* Effect.gen(function* () {
+      const reading = yield* sharedRuntimeRows("org-1").pipe(withClusterBudget(1_000), Effect.forkChild);
+      yield* Queue.take(closing);
+      yield* TestClock.adjust(SESSION_CLOSE_CLUSTER_MS);
+      assert.strictEqual((yield* Fiber.join(reading))?.machines.length, 250);
     }).pipe(Effect.provide(cluster.layer));
   }),
 );

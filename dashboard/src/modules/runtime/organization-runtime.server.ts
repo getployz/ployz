@@ -392,6 +392,7 @@ export function makeOrganizationRuntimeLayer(
       });
       const openSession = Effect.fn("OrganizationRuntime.open")(function* (
         organizationId: string, entry: RuntimeEntry | undefined, closed: Effect.Effect<void>, loading?: Effect.Effect<Loaded, Error>, closeWithin = clusterRead,
+        watched = true,
       ) {
           const parent = yield* Effect.scope;
           const scope = yield* Scope.fork(parent);
@@ -442,7 +443,7 @@ export function makeOrganizationRuntimeLayer(
               }),
               clusterRead,
               // Forked outside the session scope so the check can close that scope.
-              Effect.tap(() => Effect.forkIn(watchPairing(organizationId, session, cursor), parent)),
+              Effect.tap(() => watched ? Effect.forkIn(watchPairing(organizationId, session, cursor), parent) : Effect.void),
               Effect.tap((connected) => logForeignServers(organizationId, sealingPublicKey === null ? [] : connected.cluster()?.foreign ?? [])),
               Effect.map((connected): HubSession => session.closed ? noConnection : ({
                 status: "connected",
@@ -567,14 +568,14 @@ export function makeOrganizationRuntimeLayer(
           Effect.map(pinnedTo(cohort)),
           Effect.ensuring(Deferred.succeed(cohort.clusterClockStarts, undefined)),
         );
+        // Unwatched: `cancel` and the recheck below fence what a session this short hands over.
         const folded = yield* Effect.scoped(Effect.gen(function* () {
-          const opened = yield* openSession(organizationId, undefined, Effect.void, loading, closeWithinOwnBudget);
+          const opened = yield* openSession(organizationId, undefined, Effect.void, loading, closeWithinOwnBudget, false);
           if (opened.status === "no_connection") return { kind: "unpaired" } as const;
           if (opened.status === "unreachable") return { kind: "unreachable" } as const;
           cohort.joinable = false;
           return { kind: "rows", view: yield* opened.session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS) } as const;
-        }));
-        yield* Deferred.succeed(cohort.clusterClockStops, undefined);
+        }).pipe(Effect.ensuring(Deferred.succeed(cohort.clusterClockStops, undefined))));
         if (folded.kind !== "rows") return folded;
         const pairing = yield* stillPaired(organizationId, cohort);
         return pairing === "paired" ? folded : { kind: pairing } as const;
