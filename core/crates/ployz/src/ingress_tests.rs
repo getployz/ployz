@@ -537,6 +537,101 @@ async fn a_deploy_sets_the_doors_only_where_caddy_is_at_rest() {
     }
 }
 
+/// `servers` ingress Servers, each running its holder, and Caddy in the state `caddy`
+/// gives for its index.
+fn ingress_fleet(
+    servers: usize,
+    caddy: impl Fn(usize) -> ployz_testkit::fake_fleet::RunState,
+) -> ployz_testkit::fake_fleet::FleetFile {
+    let machines = (0..servers)
+        .map(|index| {
+            serde_json::json!({
+                "name": format!("m{index}"), "id": format!("{:032x}", index + 1),
+                "version": "0.4.0", "online": true,
+                "containers": [
+                    {"id": format!("m{index}-ingress-holder"), "namespace": "ployz-system",
+                     "service": "ingress-holder", "image": "pause", "state": "running"},
+                    {"id": format!("m{index}-ingress"), "namespace": "ployz-system",
+                     "service": "ingress", "image": "caddy", "state": caddy(index)},
+                ],
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::from_value(serde_json::json!({ "machines": machines })).unwrap()
+}
+
+/// A Deploy's ingress check on 250 Servers whose stored rows show every proxy running
+/// reads the entry alone, and asks one whose rows show its Caddy at rest before
+/// starting it there.
+#[tokio::test]
+async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running() {
+    use ployz_testkit::fake_fleet::{FakeFleet, RunState, Scenario};
+    for at_rest in [None, Some(137)] {
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(
+            ingress_fleet(250, |index| {
+                if Some(index) == at_rest {
+                    RunState::Exited
+                } else {
+                    RunState::Running
+                }
+            }),
+            Scenario::default(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
+        let mut client = crate::connect::connect_selected_with(
+            crate::context::SelectedConnections {
+                source: crate::context::ConnectionSource::Direct,
+                connections: vec![crate::context::Connection::unix(socket).unwrap()],
+            },
+            std::sync::Arc::new(crate::connect::SystemConnector::default()),
+        )
+        .await
+        .unwrap();
+        let before = fleet.ledger().unwrap().len();
+
+        let check = fill_slots(&mut client, &CancellationToken::new())
+            .await
+            .unwrap();
+
+        let calls = fleet.ledger().unwrap().split_off(before);
+        let asked = |command: &str| {
+            calls
+                .iter()
+                .filter(|entry| entry.command == command)
+                .map(|entry| entry.machine.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(check.unchecked.is_empty(), "{check:?}");
+        match at_rest {
+            None => {
+                assert!(check.repairs.is_empty(), "{check:?}");
+                assert!(
+                    calls.iter().all(|entry| entry.machine.to_string() == "m0"),
+                    "{:?}",
+                    calls
+                        .iter()
+                        .map(|entry| (&entry.machine, &entry.command))
+                        .collect::<Vec<_>>()
+                );
+                assert!(calls.len() <= 4, "{}", calls.len());
+            }
+            Some(index) => {
+                assert_eq!(asked("set_ingress_doors"), vec![format!("m{index}")]);
+                let actions = check
+                    .repairs
+                    .iter()
+                    .map(|repair| repair.action)
+                    .collect::<Vec<_>>();
+                assert_eq!(actions, vec![IngressAction::Start], "{check:?}");
+            }
+        }
+    }
+}
+
 async fn entry_of(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> crate::connect::Client {
     let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
     crate::connect::connect_selected_with(

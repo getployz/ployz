@@ -67,7 +67,7 @@ impl Client {
     pub async fn plan_ingress_repairs(&mut self) -> Result<Vec<super::SlotRepair>, DeployError> {
         let machines = self.machines().await?;
         let read_through = self.entry_machine();
-        let snapshot = self.deploy_snapshot(machines).await?;
+        let snapshot = self.ingress_snapshot(machines).await?;
         let repairs = planning::plan_ingress_repairs(&snapshot);
         if !repairs
             .iter()
@@ -85,6 +85,65 @@ impl Client {
             repairs,
             reread.as_deref().filter(|_| same_entry),
         ))
+    }
+
+    /// The Ingress Proxies as the entry's store shows them, with a live listing only from
+    /// the ingress Servers whose stored rows show none running: the store may lag, so a
+    /// repair stands only on its Server's own answer. A Server whose rows show its proxy
+    /// running isn't asked. An entry without runtime rows has every Server listed.
+    async fn ingress_snapshot(
+        &self,
+        machines: Vec<MachineObservation>,
+    ) -> Result<DeploySnapshot, DeployError> {
+        let stored = tokio::time::timeout(crate::connect::target_read_timeout(), async {
+            self.runtime_rows().await
+        })
+        .await
+        .map_err(|_| {
+            RpcError::unavailable("the entry's store didn't answer in time").timed_out_call()
+        });
+        let view = match stored {
+            Ok(Ok(view)) => view,
+            Ok(Err(error)) if error.code == ployz_core::RpcErrorCode::Unsupported => {
+                return Ok(self.deploy_snapshot(machines).await?);
+            }
+            Ok(Err(error)) | Err(error) => return Err(ConnectError::Remote(error).into()),
+        };
+        let mut snapshot = DeploySnapshot {
+            containers: view
+                .containers()
+                .filter(|container| container.namespace == Namespace::system())
+                .cloned()
+                .collect(),
+            machines,
+            ..DeploySnapshot::default()
+        };
+        let suspects: BTreeSet<MachineId> = planning::plan_ingress_repairs(&snapshot)
+            .into_iter()
+            .map(|repair| repair.machine_id)
+            .collect();
+        if suspects.is_empty() {
+            return Ok(snapshot);
+        }
+        let asked: Vec<_> = snapshot
+            .machines
+            .iter()
+            .filter(|machine| suspects.contains(&machine.machine.id))
+            .cloned()
+            .collect();
+        let live = self
+            .live_services_from(&asked, ployz_core::EnvironmentValues::Redacted)
+            .await?
+            .containers;
+        snapshot
+            .containers
+            .retain(|container| !suspects.contains(&container.machine_id));
+        snapshot
+            .containers
+            .extend(live.successes.into_iter().flat_map(|success| success.value));
+        snapshot.container_failures = live.failures;
+        snapshot.container_omissions = live.omissions;
+        Ok(snapshot)
     }
 
     /// Calculate a Namespace-removal preview. Confirming executes these operations.
