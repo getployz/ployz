@@ -213,6 +213,16 @@ impl Default for HostPolicy {
 }
 
 impl HostPolicy {
+    /// The free space a build keeps on a Docker root of `docker_root_total_bytes` before it
+    /// frees cache, from this host's settings file. `None` when builds keep none or the
+    /// file is unreadable.
+    #[must_use]
+    pub fn cache_floor_bytes(&self, docker_root_total_bytes: u64) -> Option<u64> {
+        crate::policy::Resources::load(&self.configuration_file)
+            .ok()?
+            .cache_floor()
+            .bytes(docker_root_total_bytes)
+    }
     /// Read Machine-local settings once at daemon startup.
     /// # Errors
     /// Rejects non-numeric, zero timeout, and excessive settings.
@@ -289,7 +299,18 @@ pub struct Admission {
     /// This attempt's own directory in its slot's upload staging, never another's.
     attempt: String,
     pub(crate) staging: crate::SealedStaging,
+    pub(crate) cache: CacheCollection,
 }
+
+#[derive(Default)]
+pub(crate) struct CacheCollection {
+    pub(crate) first: Option<Box<dyn FnOnce(crate::CacheFloor) + Send>>,
+    /// Asked once this Build succeeded: whether a later Build collects instead.
+    pub(crate) deferred: Option<Box<dyn FnOnce() -> bool + Send>>,
+    /// Told whether this Build's prune succeeded, once it ran.
+    pub(crate) pruned: Option<Box<dyn FnOnce(bool) + Send>>,
+}
+
 impl Admission {
     /// Recover abandoned build slots once after daemon restart. A slot whose
     /// last Build may still run stays quarantined; no Build is replayed.
@@ -470,7 +491,12 @@ impl Admission {
         Ok(Self::owning_slot(policy, lock, resources))
     }
 
-    fn owning_slot(policy: &HostPolicy, lock: Lock, resources: crate::policy::Resources) -> Self {
+    fn owning_slot(
+        policy: &HostPolicy,
+        lock: Lock,
+        mut resources: crate::policy::Resources,
+    ) -> Self {
+        resources.eviction = crate::policy::CacheEviction::OrderedPrune;
         Self::owning(
             lock,
             resources,
@@ -512,7 +538,29 @@ impl Admission {
             reuse,
             attempt,
             staging,
+            cache: CacheCollection::default(),
         }
+    }
+    #[must_use]
+    pub fn before_cache_collection(
+        mut self,
+        first: impl FnOnce(crate::CacheFloor) + Send + 'static,
+    ) -> Self {
+        self.cache.first = Some(Box::new(first));
+        self
+    }
+    /// Leave cache collection to a later Build when `later`, asked once this Build
+    /// succeeded, says one follows, and tell `pruned` whether this Build's prune
+    /// succeeded once it ran. A failed or cancelled Build collects either way.
+    #[must_use]
+    pub fn defer_cache_collection_when(
+        mut self,
+        later: impl FnOnce() -> bool + Send + 'static,
+        pruned: impl FnOnce(bool) + Send + 'static,
+    ) -> Self {
+        self.cache.deferred = Some(Box::new(later));
+        self.cache.pruned = Some(Box::new(pruned));
+        self
     }
     /// Run this attempt with `access`, before its upload is admitted.
     #[must_use]

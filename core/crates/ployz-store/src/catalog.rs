@@ -195,7 +195,7 @@ fn target(target: &Target, named: Option<&ServiceName>) -> Value {
         }),
         Target::Source => json!({
             "title": "Source",
-            "description": "Where the Service runs from, as one change: its image, or its repository and root directory. Discard takes it back whole; set image or repository to change it.",
+            "description": "Where the Service runs from, as one change: its image, its repository and root directory, or another Service's image. Discard takes it back whole; set image, repository or imageFrom to change it.",
         }),
         Target::Variable(_) => variables::schema(),
         Target::Description(_) => {

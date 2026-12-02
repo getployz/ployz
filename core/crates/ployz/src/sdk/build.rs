@@ -133,9 +133,11 @@ async fn reuse(
     machines: &[ployz_core::MachineObservation],
     token: &CancellationToken,
 ) -> Result<Option<OutsideBuild>, RpcError> {
-    let [spec] = intent.target.as_slice() else {
+    let runners = preparation::image_builders(&input.deployment)?;
+    let mut builders = (intent.target.iter()).filter(|spec| !runners.contains_key(&spec.name));
+    let (Some(spec), None) = (builders.next(), builders.next()) else {
         return Err(RpcError::invalid_argument(
-            "the deployment must hold exactly one Service",
+            "the deployment must build exactly one Service",
         ));
     };
     let fingerprints = preparation::expected_fingerprints(
@@ -148,6 +150,11 @@ async fn reuse(
         .get(&spec.name)
         .is_some_and(|fingerprint| receipt.serves(fingerprint, false))
     {
+        return Ok(None);
+    }
+    if !(intent.target.iter()).all(|spec| {
+        crate::build::runs_everywhere(&receipt.image, spec, &intent.namespace, machines)
+    }) {
         return Ok(None);
     }
     let placed = crate::build::place_listing(

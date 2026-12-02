@@ -31,7 +31,7 @@ use tracing::Instrument as _;
 
 use super::build::BuildOutcome;
 use super::preparation::{BuildReceipt, PreparationInput, UploadDigest, needs_upload};
-use super::run_support::{log_line, only};
+use super::run_support::{for_build, log_line};
 use super::sealed::{Names, values_under};
 use super::{ImageCleanup, PreparedDeploy, Running, RunningBuild, Session, Unprepared};
 use crate::connect::{Client, SystemConnector};
@@ -196,9 +196,13 @@ async fn run_deployment_in(
     let span = root.span.clone();
     async move {
         let claimed = run.claim(operator).await?;
+        let builder_of = match super::preparation::image_builders(&claimed.input) {
+            Ok(builder_of) => builder_of,
+            Err(error) => return run.unbuilt(Unbuilt::Failed(error.message)).await,
+        };
         let (targets, built) = match checkouts
             .map_err(Unbuilt::Failed)
-            .and_then(|sources| targets(&claimed, sources))
+            .and_then(|sources| targets(&claimed, sources, &builder_of))
         {
             Ok(targets) => targets,
             Err(unbuilt) => return run.unbuilt(unbuilt).await,
@@ -233,7 +237,9 @@ async fn run_deployment_in(
                     .await;
             }
         };
-        let recorded = run.execute(&session, claimed, targets, built).await;
+        let recorded = run
+            .execute(&session, claimed, targets, built, &builder_of)
+            .await;
         session.close().await;
         recorded
     }
@@ -485,6 +491,7 @@ impl Run {
         mut claimed: Claimed,
         targets: Vec<Target>,
         built: BTreeMap<ServiceName, BuildReceipt>,
+        builder_of: &BTreeMap<ServiceName, ServiceName>,
     ) -> Result<DeploymentSummary, RpcError> {
         let deletes = claimed.deletes.clone();
         let closes = claimed.closes.clone();
@@ -515,7 +522,7 @@ impl Run {
             })
             .await
         } else {
-            match self.build(session, &claimed, &targets).await? {
+            match self.build(session, &claimed, &targets, builder_of).await? {
                 Ok(mut receipts) => {
                     {
                         let mut steps = self.steps();
@@ -546,7 +553,11 @@ impl Run {
         let recorded = self
             .record(RunEvidence::Prepared(prepared.preview().clone()))
             .await;
-        match standing(read_of(&recorded)) {
+        let standing = standing(read_of(&recorded));
+        if matches!(standing, Standing::Cancel | Standing::Over(_)) {
+            let _ = session.prune_images(prepared.prune_targets()).await;
+        }
+        match standing {
             Standing::Keep => {}
             Standing::Cancel => {
                 return self
@@ -837,7 +848,7 @@ impl Run {
             Ok(mut client) => {
                 let message = ingress_failure_message(&client, machine_names);
                 let stop = CancellationToken::new();
-                self.renewing(crate::ingress::fill_slots(&mut client, &stop), || {
+                self.renewing(crate::ingress::fill_slots(&mut client, &[], &stop), || {
                     stop.cancel()
                 })
                 .await
@@ -877,13 +888,14 @@ impl Run {
         session: &Session,
         claimed: &Claimed,
         targets: &[Target],
+        builder_of: &BTreeMap<ServiceName, ServiceName>,
     ) -> Result<Result<BTreeMap<ServiceName, BuildReceipt>, Unbuilt>, RpcError> {
         let mut builds = Vec::new();
         let mut starts = Vec::new();
         for (index, target) in targets.iter().enumerate() {
             let service = &target.service;
             let mut input = PreparationInput {
-                deployment: only(&claimed.input, service)?,
+                deployment: for_build(&claimed.input, service)?,
                 build_receipts: one(service, Some(receipts(claimed, service))),
                 build_index: index,
                 preferred_machine: match &target.build {
@@ -933,7 +945,8 @@ impl Run {
                 Err(error) => match needs_upload(&error) {
                     Some(services) => uploads.extend(services),
                     None => {
-                        failed.push(format!("{}: {}", target.service, error_chain::row(&error)))
+                        failed.push(format!("{}: {}", target.service, error_chain::row(&error)));
+                        failed.extend(runners_failed(builder_of, &target.service));
                     }
                 },
             }
@@ -1905,6 +1918,7 @@ async fn stop_builds(builds: &[(&Target, RunningBuild)], mut error: RpcError) ->
 fn targets(
     claimed: &Claimed,
     sources: Sources,
+    builder_of: &BTreeMap<ServiceName, ServiceName>,
 ) -> Result<(Vec<Target>, BTreeMap<ServiceName, BuildReceipt>), Unbuilt> {
     let mut targets = Vec::new();
     let mut built = BTreeMap::new();
@@ -1921,6 +1935,7 @@ fn targets(
             (Some(BuildStatus::Failed), _) => {
                 let why = source.message.as_deref().unwrap_or("its build failed");
                 failed.push(format!("{}: {why}", source.service));
+                failed.extend(runners_failed(builder_of, &source.service));
                 continue;
             }
             _ => {}
@@ -1932,6 +1947,7 @@ fn targets(
                 source.service,
                 error_chain::then_sentence(why, "No other Builder in your Build Order can take it")
             ));
+            failed.extend(runners_failed(builder_of, &source.service));
             continue;
         }
         let (Some(commit), Some(checkout)) =
@@ -1991,13 +2007,37 @@ fn targets(
     Ok((targets, built))
 }
 
+fn runners_failed(
+    builder_of: &BTreeMap<ServiceName, ServiceName>,
+    service: &ServiceName,
+) -> Vec<String> {
+    builder_of
+        .iter()
+        .filter(|(_, from)| *from == service)
+        .map(|(name, _)| format!("{name}: runs {service}'s image, which didn't build"))
+        .collect()
+}
+
+async fn rule_proofs(
+    session: &Session,
+    claimed: &Claimed,
+    receipts: &BTreeMap<ServiceName, BuildReceipt>,
+    run: &Run,
+) -> crate::deploy::RuleProofs {
+    let mut proofs = built_proofs(session, claimed, receipts, run).await;
+    if let Some(rule) = claimed.rule.as_ref().and_then(|signed| signed.open().ok()) {
+        proofs.share(&rule);
+    }
+    proofs
+}
+
 /// The proof each Service built under `claimed`'s automatic deploy rule creates with:
 /// the rule, and the verified build a Server issued for the image it runs, with the claim
 /// that build covers; else the image token and the claim its audience names, rebuilt from
 /// the rule, the pinned commit, the image the Machine received, the Cluster's keys, and
 /// the generation and authority the token was built under. A Service without either
 /// gets none, and a Server refuses it.
-async fn rule_proofs(
+async fn built_proofs(
     session: &Session,
     claimed: &Claimed,
     receipts: &BTreeMap<ServiceName, BuildReceipt>,

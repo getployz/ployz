@@ -83,7 +83,13 @@ already have **takes effect at once**, and Discard can't bring the old one back.
 ### Add a source
 
 An **Empty service** has nothing to run, and deploying it fails until you choose **GitHub
-repository** or **Container image** here. See [Add a service](services.md#add-a-service).
+repository**, **Container image** or **Another service's image** here. See
+[Add a service](services.md#add-a-service).
+
+**Another service's image** runs what a GitHub service here builds, so one build serves both.
+See [Build once for several services](../builds/overview.md#build-once-for-several-services).
+From the CLI, `ployz set worker.imageFrom=web`. It takes an empty service: switch a service with
+a source of its own from the source's **⋯** menu.
 
 ### Switch between an image and a repository
 

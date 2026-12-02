@@ -461,6 +461,17 @@ fn normalize_source(source: &mut ServiceSource) -> Result<(), ConfigError> {
             }
             Ok(())
         }
+        ServiceSource::ImageFrom {
+            version,
+            lineage_id,
+        } => {
+            range(*version == 1, "source.version", "Expected version 1")?;
+            range(
+                uuid::Uuid::parse_str(lineage_id).is_ok(),
+                "source.lineageId",
+                "Expected a Service lineage ID",
+            )
+        }
     }
 }
 

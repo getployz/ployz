@@ -366,8 +366,9 @@ impl Ruled {
         let Some(github) = rule.source.github() else {
             return false;
         };
+        let builder = rule.built_by(name);
         let tracks = self.sources.iter().any(|source| {
-            source.service == *name
+            source.service == *builder
                 && source.repository_id == github.repository_id
                 && source.branch.as_deref() == Some(github.branch.as_str())
         });

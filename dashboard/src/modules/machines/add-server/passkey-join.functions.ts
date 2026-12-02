@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { approvePasskeyJoin, pendingPasskeyJoins } from "#/modules/machines/add-server/passkey-join.server";
+import { approvePasskeyJoin, claimsLiveUntil, pendingPasskeyJoins } from "#/modules/machines/add-server/passkey-join.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 const OrganizationSlug = Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty());
@@ -13,6 +13,11 @@ export const pendingPasskeyJoinsServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(PendingJoinsInput))
   .handler(({ context, data }) => runActor(context, pendingPasskeyJoins(context.actor, data)));
+
+export const claimsLiveUntilServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(PendingJoinsInput))
+  .handler(({ context, data }) => runActor(context, claimsLiveUntil(context.actor, data)));
 
 export const approvePasskeyJoinServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)

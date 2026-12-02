@@ -64,10 +64,15 @@ impl Client {
     /// # Errors
     ///
     /// Returns when snapshot gathering fails.
-    pub async fn plan_ingress_repairs(&mut self) -> Result<Vec<super::SlotRepair>, DeployError> {
+    pub async fn plan_ingress_repairs(
+        &mut self,
+        asked: &[MachineId],
+    ) -> Result<Vec<super::SlotRepair>, DeployError> {
         let machines = self.machines().await?;
         let read_through = self.entry_machine();
-        let snapshot = self.deploy_snapshot(machines).await?;
+        let snapshot = self
+            .stored_ingress_with_live_suspects(machines, asked)
+            .await?;
         let repairs = planning::plan_ingress_repairs(&snapshot);
         if !repairs
             .iter()
@@ -85,6 +90,63 @@ impl Client {
             repairs,
             reread.as_deref().filter(|_| same_entry),
         ))
+    }
+
+    async fn stored_ingress_with_live_suspects(
+        &self,
+        machines: Vec<MachineObservation>,
+        asked: &[MachineId],
+    ) -> Result<DeploySnapshot, DeployError> {
+        let stored = tokio::time::timeout(crate::connect::target_read_timeout(), async {
+            self.runtime_rows().await
+        })
+        .await
+        .map_err(|_| {
+            RpcError::unavailable("the entry's store didn't answer in time").timed_out_call()
+        });
+        let view = match stored {
+            Ok(Ok(view)) => view,
+            Ok(Err(error)) if error.code == ployz_core::RpcErrorCode::Unsupported => {
+                return Ok(self.deploy_snapshot(machines).await?);
+            }
+            Ok(Err(error)) | Err(error) => return Err(ConnectError::Remote(error).into()),
+        };
+        let mut snapshot = DeploySnapshot {
+            containers: view
+                .containers()
+                .filter(|container| container.namespace == Namespace::system())
+                .cloned()
+                .collect(),
+            machines,
+            ..DeploySnapshot::default()
+        };
+        let suspects: BTreeSet<MachineId> = planning::plan_ingress_repairs(&snapshot)
+            .into_iter()
+            .map(|repair| repair.machine_id)
+            .chain(asked.iter().copied())
+            .collect();
+        if suspects.is_empty() {
+            return Ok(snapshot);
+        }
+        let asked: Vec<_> = snapshot
+            .machines
+            .iter()
+            .filter(|machine| suspects.contains(&machine.machine.id))
+            .cloned()
+            .collect();
+        let live = self
+            .live_services_from(&asked, ployz_core::EnvironmentValues::Redacted)
+            .await?
+            .containers;
+        snapshot
+            .containers
+            .retain(|container| !suspects.contains(&container.machine_id));
+        snapshot
+            .containers
+            .extend(live.successes.into_iter().flat_map(|success| success.value));
+        snapshot.container_failures = live.failures;
+        snapshot.container_omissions = live.omissions;
+        Ok(snapshot)
     }
 
     /// Calculate a Namespace-removal preview. Confirming executes these operations.
@@ -460,29 +522,64 @@ pub(crate) async fn push_namespace_images(
             });
         }
     }
-    let mut pushing: futures_util::stream::FuturesUnordered<_> = deliveries
+    struct Push<'a> {
+        first: &'a BuiltService,
+        targets: BTreeSet<&'a String>,
+        members: Vec<&'a (&'a BuiltService, Vec<String>)>,
+    }
+    let mut pushes: Vec<Push> = Vec::new();
+    for delivery in &deliveries {
+        let (service, targets) = delivery;
+        let same = pushes.iter_mut().find(|push| {
+            push.first.machine_id == service.machine_id
+                && push.first.image == service.image
+                && push.first.built.reference == service.built.reference
+        });
+        match same {
+            Some(push) => {
+                push.targets.extend(targets);
+                push.members.push(delivery);
+            }
+            None => pushes.push(Push {
+                first: service,
+                targets: targets.iter().collect(),
+                members: vec![delivery],
+            }),
+        }
+    }
+    let mut pushing: futures_util::stream::FuturesUnordered<_> = pushes
         .iter()
         .enumerate()
-        .map(|(index, (service, targets))| {
+        .map(|(index, push)| {
+            let Push {
+                first: service,
+                targets,
+                members,
+            } = push;
             let mut client = client.clone();
-            let delivered = move |machine_id| {
-                progress(ImageDelivery::Delivered {
-                    image: service.image.clone(),
-                    service: service.name.clone(),
-                    machine_id,
-                });
+            let targets: Vec<String> = targets.iter().map(|target| (*target).clone()).collect();
+            let delivered = move |machine_id: MachineId| {
+                for (member, its) in members {
+                    if its.contains(&machine_id.to_string()) {
+                        progress(ImageDelivery::Delivered {
+                            image: member.image.clone(),
+                            service: member.name.clone(),
+                            machine_id,
+                        });
+                    }
+                }
             };
             async move {
                 let pushed = push_image(
                     &mut client,
                     service,
                     machines,
-                    targets,
+                    &targets,
                     cancellation,
                     &delivered,
                 )
                 .await;
-                (index, service, pushed)
+                (index, *service, pushed)
             }
         })
         .collect();

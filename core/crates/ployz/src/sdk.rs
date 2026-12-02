@@ -866,14 +866,9 @@ impl Session {
     ///
     /// Returns a generated [`RpcError`] when the session is closed or `ListMachines` fails.
     pub async fn list_machines(&self) -> Result<Vec<ployz_core::MachineObservation>, RpcError> {
-        self.unary::<op::ListMachines>(
-            ployz_core::ListMachinesRequest {
-                enrollment: ployz_core::ListedJoinRecords::Omitted,
-            },
-            Call::read(),
-        )
-        .await
-        .map(|list| list.machines)
+        self.unary::<op::ListMachines>(ployz_core::ListMachinesRequest::OMITTED, Call::read())
+            .await
+            .map(|list| list.machines)
     }
 
     /// Open the entry's runtime changes: one snapshot, then keyed row changes.
@@ -1300,7 +1295,7 @@ impl Session {
             )
             .await
             .map_err(RpcError::from)?;
-            crate::ingress::fill_slots(&mut client, cancel)
+            crate::ingress::fill_slots(&mut client, &[id], cancel)
                 .await
                 .map_err(|failure| failure.report())
         })

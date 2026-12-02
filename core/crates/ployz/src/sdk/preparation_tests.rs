@@ -258,6 +258,116 @@ async fn automatic_preparation_builds_every_service_on_one_build_machine() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn sharing_input(root: &Path) -> crate::sdk::PreparationInput {
+    const APP: &str = "00000000-0000-4000-8000-00000000000a";
+    let mut app = git("app", "dockerfile");
+    app.as_object_mut()
+        .unwrap()
+        .insert("serviceId".into(), json!("app-id"));
+    let mut worker = git("worker", "dockerfile");
+    worker
+        .as_object_mut()
+        .unwrap()
+        .insert("serviceId".into(), json!("worker-id"));
+    *worker.pointer_mut("/config/source").unwrap() =
+        json!({"type": "image-from", "version": 1, "lineageId": APP});
+    let app_name = ServiceName::parse("app").unwrap();
+    crate::sdk::PreparationInput {
+        deployment: json!({"namespace": "example", "snapshots": [app, worker],
+            "lineages": {APP: "app-id"}}),
+        sources: BTreeMap::from([(app_name.clone(), root.to_owned())]),
+        source_commits: BTreeMap::from([(app_name, "a".repeat(40))]),
+        ..crate::sdk::PreparationInput::default()
+    }
+}
+
+#[tokio::test]
+async fn a_service_that_runs_anothers_image_runs_that_build_and_builds_nothing() {
+    let (root, service, builds) = fixture();
+    let created = service.created_specs();
+    deploy(service, sharing_input(&root)).await.unwrap();
+    let definitions = builds.definitions.lock().unwrap();
+    assert_eq!(
+        definitions
+            .iter()
+            .flat_map(|definition| &definition.targets)
+            .map(|target| target.name.as_str())
+            .collect::<Vec<_>>(),
+        ["app"]
+    );
+    let created = created.lock().unwrap();
+    let images: BTreeMap<_, _> = created
+        .iter()
+        .map(|spec| (spec.name.as_str(), spec.container.image.as_str()))
+        .collect();
+    assert_eq!(images.len(), 2, "{images:?}");
+    assert_eq!(images.get("worker"), images.get("app"), "{images:?}");
+    let worker = images.get("worker").unwrap();
+    assert!(worker.contains("/app@sha256:"), "{worker}");
+    assert_eq!(builds.pulls.lock().unwrap().len(), 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn image_cleanup_reaches_a_server_running_only_the_service_that_runs_anothers_image() {
+    let (root, mut service, _) = fixture();
+    let label = |role: &str, mut observed: ployz_core::MachineObservation| {
+        observed.machine.labels.insert(
+            ployz_core::MachineLabelKey::parse("role").unwrap(),
+            ployz_core::MachineLabelValue::parse(role).unwrap(),
+        );
+        observed.machine.runtime.architecture = "x86_64".into();
+        observed.machine.accepts_builds = false;
+        observed
+    };
+    let web = label("web", machine('b', "application"));
+    let jobs = label("jobs", machine('c', "jobs"));
+    let mut builder = machine('a', "builder");
+    builder.machine.accepts_services = false;
+    builder.machine.runtime.architecture = "x86_64".into();
+    service = service.with_machines(vec![builder.clone(), web.clone(), jobs.clone()]);
+    let mut input = sharing_input(&root);
+    let snapshots = input.deployment.pointer_mut("/snapshots").unwrap();
+    for (snapshot, role) in snapshots
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(["web", "jobs"])
+    {
+        let config = snapshot.pointer_mut("/config").unwrap();
+        config.as_object_mut().unwrap().insert(
+            "replicas".into(),
+            json!([{"count": 1, "labels": {"role": role}}]),
+        );
+    }
+    let (session, server) = session(service).await;
+    let prepared = session.prepare(input).unwrap().finished().await.unwrap();
+    let mut targets = prepared.prune_targets().to_vec();
+    targets.sort();
+    let mut expected = [builder, web, jobs].map(|observed| ployz_core::PruneTarget {
+        machine_id: observed.machine.id,
+        repository: "ployz-build/app".into(),
+    });
+    expected.sort();
+    assert_eq!(targets, expected);
+    session.close().await;
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_service_whose_image_source_isnt_in_the_deploy_is_refused_naming_it() {
+    let root = std::env::temp_dir();
+    let mut input = sharing_input(&root);
+    let snapshots = input.deployment.pointer_mut("/snapshots").unwrap();
+    snapshots.as_array_mut().unwrap().remove(0);
+    input.sources.clear();
+    input.source_commits.clear();
+    let error = crate::sdk::preparation::capture(input).err().unwrap();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument);
+    assert!(error.message.contains("worker"), "{}", error.message);
+}
+
 #[tokio::test]
 async fn failed_unknown_and_cancelled_builds_leave_the_deploy_unattempted() {
     for (failure, kind) in [
@@ -2231,4 +2341,125 @@ async fn a_holder_serves_the_next_pull_once_a_slow_destination_reports_its_layer
         server.abort();
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn a_railpack_build_alone_covers_the_servers_of_the_services_that_run_its_image() {
+    let (root, _, _) = fixture();
+    let placed = |role: &str, architecture: &str, mut observed: ployz_core::MachineObservation| {
+        observed.machine.labels.insert(
+            ployz_core::MachineLabelKey::parse("role").unwrap(),
+            ployz_core::MachineLabelValue::parse(role).unwrap(),
+        );
+        observed.machine.runtime.architecture = architecture.into();
+        observed
+    };
+    let machines = [
+        placed("web", "x86_64", machine('b', "application")),
+        placed("jobs", "aarch64", machine('c', "jobs")),
+    ];
+    let mut input = sharing_input(&root);
+    let snapshots = input.deployment.pointer_mut("/snapshots").unwrap();
+    for (snapshot, role) in snapshots
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(["web", "jobs"])
+    {
+        let config = snapshot.pointer_mut("/config").unwrap();
+        config.as_object_mut().unwrap().insert(
+            "replicas".into(),
+            json!([{"count": 1, "labels": {"role": role}}]),
+        );
+        *config.pointer_mut("/build/buildMethod").unwrap() = json!("railpack");
+    }
+    let app = ServiceName::parse("app").unwrap();
+    input.deployment = crate::sdk::run_support::for_build(&input.deployment, &app).unwrap();
+    let mut captured = crate::sdk::preparation::capture(input).unwrap();
+    captured
+        .build
+        .cover_machines(&captured.intent, &machines)
+        .unwrap();
+    let platforms: Vec<_> = (captured.build.to_targets().into_iter())
+        .flat_map(|target| target.platforms)
+        .collect();
+    assert_eq!(platforms, ["linux/amd64", "linux/arm64"]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn an_outside_build_reuses_an_image_only_where_every_service_running_it_can_run_it() {
+    let (root, service, _) = fixture();
+    let role = |role: &str, architecture: &str, mut observed: ployz_core::MachineObservation| {
+        observed.machine.labels.insert(
+            ployz_core::MachineLabelKey::parse("role").unwrap(),
+            ployz_core::MachineLabelValue::parse(role).unwrap(),
+        );
+        observed.machine.runtime.architecture = architecture.into();
+        observed.machine.accepts_builds = false;
+        observed
+    };
+    let mut builder = machine('a', "builder");
+    builder.machine.accepts_services = false;
+    builder.machine.runtime.architecture = "x86_64".into();
+    let service = service.with_machines(vec![
+        builder,
+        role("web", "x86_64", machine('b', "application")),
+        role("jobs", "aarch64", machine('c', "jobs")),
+    ]);
+    let placed = |worker: &str| {
+        let mut input = sharing_input(&root);
+        let snapshots = input.deployment.pointer_mut("/snapshots").unwrap();
+        for (snapshot, role) in snapshots
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip(["web", worker])
+        {
+            snapshot
+                .pointer_mut("/config")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(
+                    "replicas".into(),
+                    json!([{"count": 1, "labels": {"role": role}}]),
+                );
+        }
+        input
+    };
+    let (session, server) = session(service).await;
+    let crate::sdk::BuildOutcome::Built { receipt, .. } = session
+        .build(placed("web"), None)
+        .unwrap()
+        .finished()
+        .await
+        .unwrap()
+    else {
+        panic!("an admitted build must finish with a receipt");
+    };
+    let app = ServiceName::parse("app").unwrap();
+    let outside = |worker: &str| {
+        let deployment =
+            crate::sdk::run_support::for_build(&placed(worker).deployment, &app).unwrap();
+        session.outside_build(crate::sdk::OutsideBuildInput {
+            deployment,
+            commit: "a".repeat(40),
+            receipt: Some(receipt.clone()),
+        })
+    };
+    assert!(
+        matches!(
+            outside("web").await.unwrap(),
+            crate::sdk::OutsideBuild::Reuse { .. }
+        ),
+        "app and worker both run where app's image runs"
+    );
+    let crate::sdk::OutsideBuild::Build { platforms } = outside("jobs").await.unwrap() else {
+        panic!("worker runs on arm64, which app's image doesn't cover");
+    };
+    assert_eq!(platforms, ["linux/amd64", "linux/arm64"]);
+    session.close().await;
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
 }

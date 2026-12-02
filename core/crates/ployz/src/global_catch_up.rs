@@ -79,7 +79,10 @@ pub(crate) trait CatchUpClient {
 
 impl CatchUpClient for Client {
     async fn live_services(&mut self) -> Result<Observed, Failure> {
-        let list = self.machine_list().await.map_err(Failure::from)?;
+        let list = self
+            .machine_list(ployz_core::ListedProjection::Doors)
+            .await
+            .map_err(Failure::from)?;
         let declared = list.enrollment.and_then(|snapshot| snapshot.doors);
         let machines = list.machines;
         let services = self

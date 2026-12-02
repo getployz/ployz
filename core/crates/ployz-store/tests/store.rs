@@ -675,6 +675,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "cpuLimit",
             "healthcheck",
             "image",
+            "imageFrom",
             "maxRetries",
             "memLimit",
             "placement",

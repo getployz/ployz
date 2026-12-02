@@ -178,3 +178,37 @@ fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() {
         "{older:?}"
     );
 }
+
+#[test]
+fn each_service_that_runs_one_build_takes_its_own_hook_place() {
+    use ployz_core::authority::{
+        AttestKey, BuildClaim, BuildStage, BuiltImageDigest, CommitAuthority, CommitSha,
+        PolicyDigest,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let log = ConsumptionLog::new(dir.path());
+    let rule = RuleId::from_bytes([7; 16]);
+    let claim = BuildClaim {
+        cluster: SealingPublicKey::from_bytes([5; 32]),
+        rule,
+        generation: 1,
+        service: ServiceName::parse("web").unwrap(),
+        policy: PolicyDigest::from_bytes([1; 32]),
+        commit: CommitSha::parse(&"a".repeat(40)).unwrap(),
+        authority: CommitAuthority::Head,
+        stage: BuildStage::Built {
+            image: BuiltImageDigest::from_bytes([2; 32]),
+            attest: AttestKey::from_bytes([3; 32]),
+        },
+    };
+    let container = ployz_core::ContainerId::parse("c".repeat(64)).unwrap();
+    for (service, nonce) in [("web", 1), ("worker", 2)] {
+        log.consume_rule_hook(
+            (rule, None),
+            (&ServiceName::parse(service).unwrap(), &claim),
+            &ployz_core::CreationKey::for_move(&container, uuid::Uuid::from_u128(nonce)),
+            Error::CopyRefused,
+        )
+        .unwrap();
+    }
+}

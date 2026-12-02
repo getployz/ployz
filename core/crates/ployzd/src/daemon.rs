@@ -302,11 +302,15 @@ impl Daemon {
             .unwrap_or_else(|| PathBuf::from(crate::VOLUME_PLUGIN_SOCKET));
         let plugin = crate::storage::Plugin::at(plugin_socket.clone());
         let containers = match (containers, link.as_ref()) {
-            (Some(runtime), Some(link)) => Some(runtime.replicating(
-                link.context.replicated.clone(),
-                local.clone(),
-                plugin.clone(),
-            )),
+            (Some(runtime), Some(link)) => Some(
+                runtime
+                    .replicating(
+                        link.context.replicated.clone(),
+                        local.clone(),
+                        plugin.clone(),
+                    )
+                    .with_build_policy(build_policy.clone()),
+            ),
             (runtime, _) => runtime,
         };
         let serving_local = planes::serving_local(
@@ -404,6 +408,7 @@ impl Daemon {
         tokio::spawn(async move { rediscovery.rediscover_addresses(rediscovery_shutdown).await });
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
+        tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
         tokio::spawn(crate::storage::sweep_trash_hourly(
             plugin.clone(),
             shutdown.clone(),

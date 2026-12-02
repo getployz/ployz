@@ -10,7 +10,9 @@ use ployz_core::authority::{
     rule::{preview_template, template},
     rule_draft::{RuleImageView, RuleSourceView},
 };
-use ployz_core::config::{SavedEnvironmentIntent, ServiceSource, canonicalize_environment_intent};
+use ployz_core::config::{
+    SavedEnvironmentIntent, SavedServiceIntent, ServiceSource, canonicalize_environment_intent,
+};
 use ployz_core::{Namespace, RequestedServiceSpec, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -394,10 +396,32 @@ fn following(
             ships.push(service.config.private_dns.clone());
         }
     }
-    Ok(ships)
+    Ok(with_image_runners(&sources(saved), ships))
+}
+
+pub(crate) fn with_image_runners(
+    sources: &[RuleSourceView],
+    mut ships: Vec<ServiceName>,
+) -> Vec<ServiceName> {
+    let shared: Vec<ServiceName> = (sources.iter())
+        .filter(|source| ships.contains(&source.service))
+        .flat_map(|source| source.shared_by.iter().cloned())
+        .collect();
+    for service in shared {
+        if !ships.contains(&service) {
+            ships.push(service);
+        }
+    }
+    ships
 }
 
 pub(crate) fn sources(saved: &SavedEnvironmentIntent) -> Vec<RuleSourceView> {
+    let shared_by = |built: &SavedServiceIntent| {
+        (saved.services.iter())
+            .filter(|other| other.config.source.image_from() == Some(built.lineage_id.as_str()))
+            .map(|other| other.config.private_dns.clone())
+            .collect()
+    };
     saved
         .services
         .iter()
@@ -416,8 +440,11 @@ pub(crate) fn sources(saved: &SavedEnvironmentIntent) -> Vec<RuleSourceView> {
                 root_dir: root_dir.clone(),
                 build: service.config.build.clone(),
                 on_push: true,
+                shared_by: shared_by(service),
             }),
-            ServiceSource::Image { .. } | ServiceSource::Empty { .. } => None,
+            ServiceSource::Image { .. }
+            | ServiceSource::Empty { .. }
+            | ServiceSource::ImageFrom { .. } => None,
         })
         .collect()
 }
@@ -433,7 +460,8 @@ pub(crate) fn images(saved: &SavedEnvironmentIntent) -> Vec<RuleImageView> {
             ),
             ServiceSource::Image { .. }
             | ServiceSource::Git { .. }
-            | ServiceSource::Empty { .. } => None,
+            | ServiceSource::Empty { .. }
+            | ServiceSource::ImageFrom { .. } => None,
         })
         .collect()
 }
@@ -476,12 +504,14 @@ pub(crate) fn approved(
     let Some((repository, branch)) = branch(rule) else {
         return Vec::new();
     };
-    let changed = changed(rule, namespace, target, &sources(saved), &[]);
-    saved
-        .services
-        .iter()
+    let sources = sources(saved);
+    let changed = changed(rule, namespace, target, &sources, &[]);
+    let tracking = (saved.services.iter())
         .filter(|service| crate::git::tracks(service, repository, &branch))
         .map(|service| service.config.private_dns.clone())
+        .collect();
+    with_image_runners(&sources, tracking)
+        .into_iter()
         .filter(|service| rule.service(service).is_some() && !changed.contains(service))
         .collect()
 }
@@ -523,6 +553,12 @@ fn previews_approve(
     let Some(approved) = rule.service(&spec.name) else {
         return false;
     };
+    if let Some(from) = &approved.image_from {
+        return preview_template(spec, namespace, false).ok() == Some(approved.template)
+            && sources
+                .iter()
+                .any(|source| source.service == *from && source.shared_by.contains(&spec.name));
+    }
     let (Some(policy), Some(source)) = (
         &approved.policy,
         sources.iter().find(|source| source.service == spec.name),
@@ -563,6 +599,12 @@ pub(crate) fn changed(
             return false;
         };
         let template = template(spec, namespace).ok().as_ref() == Some(&approved.template);
+        if let Some(from) = &approved.image_from {
+            return template
+                && sources.iter().any(|source| {
+                    source.service == *from && source.shared_by.contains(&approved.name)
+                });
+        }
         let Some(approved_policy) = &approved.policy else {
             return template && rule.source.registry().is_some();
         };

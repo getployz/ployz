@@ -242,3 +242,59 @@ async fn a_service_the_rule_doesnt_cover_carries_no_rule_proof() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn a_service_the_rule_runs_on_anothers_build_carries_that_builds_proof() {
+    use ployz_core::authority::rule::RuleService;
+    use ployz_core::authority::{
+        AutoDeployRule, RegistrySource, RuleEvidence, RuleId, RuleProof, RuleSource,
+    };
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let signer = Signer::from_seed(&[1; 32]);
+    let web = ployz_core::ServiceName::parse("web").unwrap();
+    let mut worker = requested(ServiceMode::Global);
+    worker.name = ployz_core::ServiceName::parse("worker").unwrap();
+    let rule = AutoDeployRule {
+        proposal: None,
+        cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+        rule: RuleId::from_bytes([9; 16]),
+        generation: 1,
+        namespace: namespace.clone(),
+        machines: Vec::new(),
+        source: RuleSource::Registry(RegistrySource {
+            host: "ghcr.io".to_owned(),
+            repository: "acme/web".to_owned(),
+        }),
+        services: vec![RuleService {
+            name: worker.name.clone(),
+            template: PayloadDigest::parse(&"ab".repeat(32)).unwrap(),
+            policy: None,
+            secrets: None,
+            seeded: None,
+            image_from: Some(web.clone()),
+        }],
+        issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
+        ended: false,
+        preview: None,
+        signer: SignerKey::Device(signer.public().into()),
+    };
+    let mut proofs = RuleProofs::default();
+    proofs.insert(
+        web,
+        ployz_core::authority::KeptRule::built(RuleProof {
+            rule: Signed::sign(&rule, &signer).unwrap(),
+            evidence: RuleEvidence::Registry,
+            claim: None,
+            reader: None,
+        }),
+    );
+    proofs.share(&rule);
+    let approvals = Approvals::signed(Vec::new(), proofs);
+    assert!(
+        approvals
+            .carried(&want_of(worker, &namespace))
+            .await
+            .rule
+            .is_some()
+    );
+}

@@ -136,6 +136,16 @@ describe("host points", () => {
     expect(point?.interfaces).toEqual({ eth0: { rx: 100, tx: 50 } });
     expect(point?.disk).toEqual({ total: 1000, free: 500, volumes: 300, mirrors: 50, logsAndMetrics: 50, other: 100 });
   });
+
+  it("reads Other as what a splitting Server leaves after images, build cache and system logs", () => {
+    const disk = (kinds: Record<string, number>): DiskRow[] => Object.entries(kinds).map(([kind, value]) => ({ machine: "m1", kind, bucket: 10, value }));
+    const base = { total: 1000, free: 500, volumes: 300, observe_store: 50, other: 150 };
+    const [split] = hostPoints([], disk({ ...base, images: 80, build_cache: 30, system_logs: 10, split_other: 30 }), window, STEP);
+    expect(split?.disk).toEqual({ total: 1000, free: 500, volumes: 300, logsAndMetrics: 50, images: 80, buildCache: 30, systemLogs: 10, other: 30 });
+
+    const [unmeasured] = hostPoints([], disk({ ...base, build_cache: 30, system_logs: 10 }), window, STEP);
+    expect(unmeasured?.disk?.other).toBeUndefined();
+  });
 });
 
 describe("buckets", () => {

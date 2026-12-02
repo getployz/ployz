@@ -40,6 +40,9 @@ field, so watch the next build after you change it.
   rest. Each keeps to half of `cache_bytes`.
 - **Without `cache_bytes` or `min_free_bytes`**, Ployz keeps a fifth of the server's Docker disk
   free.
+- **Old images go before cache.** Before a build frees cache, the server
+  [cleans up old images](#free-up-disk-space). Builds in one deploy share cache, and a server
+  with under 1 GB free frees cache after every build.
 
 ## Give builds more time
 
@@ -113,9 +116,13 @@ that finds a slot being cleaned up also shows as queued, then starts once that s
 Ployz can't tell such a container from one you made the same way, so don't run those images
 under those names yourself.
 
-After each deploy, Ployz cleans up old images it built, but never images it pulled for
-[Docker image services](../deploy/docker-image.md). Remove those with `docker image prune`
-when you need the space.
+Ployz cleans up old images it built after each deploy, cancelled ones included, and every hour.
+For each service it keeps the three newest images no container uses, and anything newer than a
+week. When less than a fifth of the Docker disk is free, or a build is about to free cache with
+less free than builds keep, it keeps only the newest. A deleted service's images go once they've
+gone unused for a week. Ployz never removes an image a container uses, or an image it pulled for
+[Docker image services](../deploy/docker-image.md), including copies a drain moved between
+servers. Remove those with `docker image prune` when you need the space.
 
 An image a server built for a service that reaches no data has no name. After each such build,
 the server removes the ones nothing has used for a week, or for an hour when its Docker disk is

@@ -63,8 +63,8 @@ export const signedApproval = Effect.fn(function* (decider: Decider, id: string)
   return { approve: { passkey: answer(passkey, challenge, relyingPartyOf((yield* AppConfig).app.url)) } };
 });
 
-/** The Servers answering that they trust `passkey`, and only it. */
 export const trusting = (passkey: Pick<TestPasskey, "code">) => ({
+  entry: () => Effect.succeed(null),
   trusted: () => Effect.succeed([{ id: "b".repeat(32), server: "machine-2", passkeys: [{ code: passkey.code, trusted: asTestDouble<TrustedPasskey>()({}) }], keys: null }]),
 });
 
