@@ -35,6 +35,7 @@ pub type MachinesSnapshot = Option<Arc<ReplicatedObservations<Machine, MachineId
 #[derive(Clone)]
 pub struct MachineView {
     latest: watch::Receiver<MachinesSnapshot>,
+    topology: watch::Receiver<()>,
 }
 
 impl MachineView {
@@ -42,8 +43,18 @@ impl MachineView {
     #[must_use]
     pub fn start(replicated: ReplicatedStore, shutdown: CancellationToken) -> Self {
         let (publish, latest) = watch::channel(None);
-        tokio::spawn(run(replicated, publish, shutdown));
-        Self { latest }
+        let (moved, topology) = watch::channel(());
+        tokio::spawn(run(replicated, publish, moved, shutdown));
+        Self { latest, topology }
+    }
+
+    /// Wakes once the first snapshot is published, and again each time a published
+    /// snapshot changes the mesh: the incomplete IDs, or the order, ID, name, WireGuard key,
+    /// subnet, advertised endpoints or leaving mark of its rows. A change to anything else,
+    /// such as runtime telemetry, wakes only [`Self::watch`].
+    #[must_use]
+    pub fn topology(&self) -> watch::Receiver<()> {
+        self.topology.clone()
     }
 
     /// The latest snapshot. `None` until Corrosion has answered once.
@@ -62,22 +73,44 @@ impl MachineView {
     #[cfg(test)]
     pub(crate) fn fixed(snapshot: MachinesSnapshot) -> Self {
         let (_, latest) = watch::channel(snapshot);
-        Self { latest }
+        let (_, topology) = watch::channel(());
+        Self { latest, topology }
     }
+}
+
+fn same_topology(
+    before: &ReplicatedObservations<Machine, MachineId>,
+    after: &ReplicatedObservations<Machine, MachineId>,
+) -> bool {
+    before.incomplete_ids == after.incomplete_ids
+        && before.observations.len() == after.observations.len()
+        && before
+            .observations
+            .iter()
+            .zip(&after.observations)
+            .all(|(before, after)| {
+                before.id == after.id
+                    && before.name == after.name
+                    && before.public_key == after.public_key
+                    && before.subnet == after.subnet
+                    && before.advertised_endpoints == after.advertised_endpoints
+                    && before.runtime.leaving == after.runtime.leaving
+            })
 }
 
 async fn run(
     replicated: ReplicatedStore,
     publish: watch::Sender<MachinesSnapshot>,
+    moved: watch::Sender<()>,
     shutdown: CancellationToken,
 ) {
-    let (replicated, publish) = (&replicated, &publish);
+    let (replicated, publish, moved) = (&replicated, &publish, &moved);
     let mut changes = ChangeWatch::new(
         "Machine view",
         // Read before subscribing: queries can work while subscriptions cannot, and
         // a fresh subscription may follow missed changes.
         move || async move {
-            refresh(replicated, publish).await;
+            refresh(replicated, publish, moved).await;
             Ok(vec![replicated.subscribe_machine_changes().await?])
         },
         WatchPolicy {
@@ -95,20 +128,31 @@ async fn run(
     // above and Corrosion registering the subscription, which is in the drained initial
     // snapshot and not a change.
     while let Wake::Changed | Wake::Tick = changes.next().await {
-        refresh(replicated, publish).await;
+        refresh(replicated, publish, moved).await;
     }
 }
 
-async fn refresh(replicated: &ReplicatedStore, publish: &watch::Sender<MachinesSnapshot>) {
+async fn refresh(
+    replicated: &ReplicatedStore,
+    publish: &watch::Sender<MachinesSnapshot>,
+    moved: &watch::Sender<()>,
+) {
     match replicated.machines().await {
         Ok(snapshot) => {
+            let mut topology_changed = false;
             publish.send_if_modified(|current| {
                 if current.as_deref() == Some(&snapshot) {
                     return false;
                 }
+                topology_changed = current
+                    .as_deref()
+                    .is_none_or(|current| !same_topology(current, &snapshot));
                 *current = Some(Arc::new(snapshot));
                 true
             });
+            if topology_changed {
+                moved.send_replace(());
+            }
         }
         Err(error) => eprintln!(
             "failed to read the Machines table for the Machine view: {error}",
@@ -192,6 +236,77 @@ mod tests {
         .await
         .expect("the view closes its watch on shutdown");
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn telemetry_updates_the_view_without_waking_the_mesh() {
+        let cluster = fake_cluster::FakeCluster::start();
+        let replicated = cluster.store();
+        let mut first = machine("first", 1);
+        replicated.publish_local_machine(&first).await.unwrap();
+        let shutdown = CancellationToken::new();
+        let view = MachineView::start(replicated.clone(), shutdown.clone());
+        let mut latest = view.watch();
+        let mut topology = view.topology();
+        woken(&mut topology).await;
+
+        first.runtime.memory_total_bytes = Some(8 << 30);
+        replicated.publish_local_machine(&first).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            latest
+                .wait_for(|snapshot| {
+                    snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.observations == [first.clone()])
+                })
+                .await
+                .unwrap();
+        })
+        .await
+        .expect("telemetry reaches the full view");
+        assert!(!topology.has_changed().unwrap());
+
+        let late = MachineId::random();
+        let mut moved = first.clone();
+        moved.advertised_endpoints =
+            vec![AdvertisedEndpoint("198.51.100.1:51820".parse().unwrap())];
+        let mut leaving = moved.clone();
+        leaving.runtime.leaving = true;
+        for change in [
+            Change::Publish(Box::new(moved)),
+            Change::Publish(Box::new(leaving)),
+            Change::Incomplete(late),
+            Change::Publish(Box::new(Machine {
+                id: late,
+                ..machine("late", 2)
+            })),
+            Change::Forget(late),
+        ] {
+            match change {
+                Change::Publish(machine) => {
+                    replicated.publish_local_machine(&machine).await.unwrap();
+                }
+                Change::Incomplete(id) => cluster.write_incomplete_machine(id.as_str()),
+                Change::Forget(id) => replicated.forget_machine(&id).await.unwrap(),
+            }
+            woken(&mut topology).await;
+        }
+
+        shutdown.cancel();
+    }
+
+    async fn woken(topology: &mut tokio::sync::watch::Receiver<()>) {
+        tokio::time::timeout(Duration::from_secs(2), topology.changed())
+            .await
+            .expect("a mesh change wakes the topology watch")
+            .unwrap();
+        topology.borrow_and_update();
+    }
+
+    enum Change {
+        Publish(Box<Machine>),
+        Incomplete(MachineId),
+        Forget(MachineId),
     }
 
     #[tokio::test]
