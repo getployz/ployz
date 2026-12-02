@@ -67,7 +67,7 @@ impl Client {
     pub async fn plan_ingress_repairs(&mut self) -> Result<Vec<super::SlotRepair>, DeployError> {
         let machines = self.machines().await?;
         let read_through = self.entry_machine();
-        let snapshot = self.ingress_snapshot(machines).await?;
+        let snapshot = self.stored_ingress_with_live_suspects(machines).await?;
         let repairs = planning::plan_ingress_repairs(&snapshot);
         if !repairs
             .iter()
@@ -87,11 +87,7 @@ impl Client {
         ))
     }
 
-    /// The Ingress Proxies as the entry's store shows them, with a live listing only from
-    /// the ingress Servers whose stored rows show none running: the store may lag, so a
-    /// repair stands only on its Server's own answer. A Server whose rows show its proxy
-    /// running isn't asked. An entry without runtime rows has every Server listed.
-    async fn ingress_snapshot(
+    async fn stored_ingress_with_live_suspects(
         &self,
         machines: Vec<MachineObservation>,
     ) -> Result<DeploySnapshot, DeployError> {

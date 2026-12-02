@@ -537,8 +537,6 @@ async fn a_deploy_sets_the_doors_only_where_caddy_is_at_rest() {
     }
 }
 
-/// `servers` ingress Servers, each running its holder, and Caddy in the state `caddy`
-/// gives for its index.
 fn ingress_fleet(
     servers: usize,
     caddy: impl Fn(usize) -> ployz_testkit::fake_fleet::RunState,
@@ -560,9 +558,6 @@ fn ingress_fleet(
     serde_json::from_value(serde_json::json!({ "machines": machines })).unwrap()
 }
 
-/// A Deploy's ingress check on 250 Servers whose stored rows show every proxy running
-/// reads the entry alone, and asks one whose rows show its Caddy at rest before
-/// starting it there.
 #[tokio::test]
 async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running() {
     use ployz_testkit::fake_fleet::{FakeFleet, RunState, Scenario};
