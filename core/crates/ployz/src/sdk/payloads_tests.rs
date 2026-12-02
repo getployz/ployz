@@ -66,6 +66,7 @@ const CLOUD_CONTRACT: &[(&str, &str, &str)] = &[
     ("MIN_MANAGED_VOLUME_BYTES", "100000000", "100000000"),
     ("MAX_LIFETIME_MILLIS", "900000", "900000"),
     ("CLOCK_SKEW_MILLIS", "120000", "120000"),
+    ("ACK_WAIT_MILLIS", "300000", "300000"),
 ];
 
 /// The generated text is what Cloud's TypeScript imports, so its bytes are the contract.

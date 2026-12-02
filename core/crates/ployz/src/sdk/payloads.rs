@@ -296,6 +296,7 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
             "CLOCK_SKEW_MILLIS",
             Number(contract::CLOCK_SKEW_MILLIS.into()),
         ),
+        ("ACK_WAIT_MILLIS", Number(contract::ACK_WAIT_MILLIS.into())),
     ]
 }
 

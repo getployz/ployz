@@ -1,4 +1,5 @@
 import type { DestinationRefused, OldCopy } from "@ployz/sdk";
+import { ACK_WAIT_MILLIS } from "@ployz/sdk/cloud-contract";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { serviceSetting } from "#/modules/config-store/catalog";
@@ -17,13 +18,9 @@ export type ServiceMoveEndCode = keyof typeof SERVICE_MOVE_END_CODES;
 
 export const SERVICE_MOVE_PENDING_LIMIT_MS = 15 * 60_000;
 export const SERVICE_MOVE_CALL_LIMIT_MS = 60 * 60_000;
-/** `ployz_core::ACK_WAIT`: how long retirement waits for the routes to drop an old copy. */
-const ACK_WAIT_MS = 5 * 60_000;
-/**
- * A move past its deadline can still be retiring its old copy, which may take the longest stop grace a Service can set
- * plus the ack wait. Only past all of that is its call surely gone.
- */
-export const SERVICE_MOVE_RUNNING_LIMIT_MS = SERVICE_MOVE_CALL_LIMIT_MS + serviceSetting("stopGracePeriod").maximum * 1000 + ACK_WAIT_MS + 15 * 60_000;
+const LONGEST_RETIREMENT_MS = serviceSetting("stopGracePeriod").maximum * 1000 + ACK_WAIT_MILLIS;
+const SWEEP_SLACK_MS = 15 * 60_000;
+export const SERVICE_MOVE_RUNNING_LIMIT_MS = SERVICE_MOVE_CALL_LIMIT_MS + LONGEST_RETIREMENT_MS + SWEEP_SLACK_MS;
 
 export type ServiceMoveProgress = {
   readonly id: string;
