@@ -410,3 +410,26 @@ fn a_rerun_removes_the_copy_an_earlier_move_took_out_before_moving_another() {
         Some(new.container_id)
     );
 }
+
+#[test]
+fn a_rerun_removes_an_old_copy_stopped_but_not_removed_beside_another_copy() {
+    let spec = replicated(2);
+    let stopped = ContainerObservation::try_from(ContainerObservationParts {
+        runtime: ContainerRuntimeObservation::Exited { code: 0 },
+        ..ContainerObservationParts::from(rotated(copy('a', '1', 2, &spec), CopyRotation::Out))
+    })
+    .unwrap();
+    let other = copy('b', '1', 1, &spec);
+    let new = made_by_move_of(copy('c', '2', 2, &spec), &stopped);
+    let snapshot = cluster(vec![stopped.clone(), other, new.clone()]);
+
+    for from in [None, Some("s1")] {
+        let planned = moving(&snapshot, "s2", from).unwrap();
+
+        assert_eq!(planned.copy.container_id, stopped.container_id);
+        assert_eq!(
+            planned.already_in_on_to.map(|copy| copy.container_id),
+            Some(new.container_id)
+        );
+    }
+}

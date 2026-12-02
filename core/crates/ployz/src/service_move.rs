@@ -255,8 +255,11 @@ pub(crate) fn plan(
         .filter(|old| {
             old.kind == ContainerKind::ServiceContainer
                 && old.identity() == service
-                && is_active_runtime(&old.runtime)
-                && matches!(old.rotation(), CopyRotation::In | CopyRotation::Out)
+                && match old.rotation() {
+                    CopyRotation::In => is_active_runtime(&old.runtime),
+                    CopyRotation::Out => true,
+                    CopyRotation::Pending | CopyRotation::Held(_) => false,
+                }
         })
         .filter(|old| from.as_ref().is_none_or(|from| old.machine_id == from.id))
         .filter(|old| {
