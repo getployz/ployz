@@ -125,6 +125,7 @@ pub enum MoveRefusal {
 pub enum NoServices {
     RoleOff,
     Down,
+    Unreached,
 }
 
 impl fmt::Display for NoServices {
@@ -132,6 +133,7 @@ impl fmt::Display for NoServices {
         f.write_str(match self {
             Self::RoleOff => "its services role is off, or a drain turned it off",
             Self::Down => "it is down",
+            Self::Unreached => "it isn't reachable right now",
         })
     }
 }
@@ -323,10 +325,14 @@ pub(crate) fn plan(
             why: NoServices::RoleOff,
         });
     }
-    if to.membership != MembershipObservation::Up {
+    if !to.invites_rpc() {
         return Err(MoveRefusal::TakesNoServices {
             to: to.machine.name,
-            why: NoServices::Down,
+            why: if to.membership == MembershipObservation::Down {
+                NoServices::Down
+            } else {
+                NoServices::Unreached
+            },
         });
     }
     let requested = copy.resolved_spec.to_requested();

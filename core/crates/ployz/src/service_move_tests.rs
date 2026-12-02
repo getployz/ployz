@@ -214,6 +214,14 @@ fn a_server_that_takes_no_new_copies_refuses_the_move() {
         refusal(&snapshot, "s3", None),
         "s3 doesn't take services: it is down"
     );
+
+    on(&mut snapshot, '3').membership = MembershipObservation::Suspect;
+    assert_eq!(moving(&snapshot, "s3", None).unwrap().to.id, id('3'));
+    on(&mut snapshot, '3').membership = MembershipObservation::Unknown;
+    assert_eq!(
+        refusal(&snapshot, "s3", None),
+        "s3 doesn't take services: it isn't reachable right now"
+    );
 }
 
 #[test]
