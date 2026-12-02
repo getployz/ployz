@@ -1883,7 +1883,11 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
     assert_eq!(doors.machines, unapproved(&full.machines));
     assert_eq!(doors.enrollment.unwrap().doors, snapshot.doors);
 
-    let allocation = list(ListMachinesRequest::projected(ListedProjection::Allocation))
+    let allocation = entry
+        .list_machines(
+            viewed.clone(),
+            ListMachinesRequest::projected(ListedProjection::Allocation),
+        )
         .await
         .unwrap();
     let allocated = allocation.enrollment.unwrap();
@@ -1898,7 +1902,11 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
             .collect::<Vec<_>>()
     );
 
-    let versions = list(ListMachinesRequest::projected(ListedProjection::Versions))
+    let versions = entry
+        .list_machines(
+            viewed.clone(),
+            ListMachinesRequest::projected(ListedProjection::Versions),
+        )
         .await
         .unwrap()
         .enrollment

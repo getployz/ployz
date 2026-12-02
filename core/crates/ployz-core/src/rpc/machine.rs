@@ -278,8 +278,8 @@ impl ListedJoinRecords {
 
 /// The part of a Machine listing one reader needs. Every projection leaves out the join
 /// approvals, and parts of the enrollment snapshot it doesn't name are empty. A daemon
-/// that predates a projection, or doesn't know the one asked for, answers with the full
-/// listing, which carries every projection.
+/// that predates a projection, or doesn't know the one asked for, answers by `enrollment`
+/// alone, which [`ListMachinesRequest::projected`] leaves at the full listing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ListedProjection {
