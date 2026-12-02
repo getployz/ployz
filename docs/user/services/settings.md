@@ -18,7 +18,10 @@ web.domains` prints only the domains; change them with the `ployz domain` comman
 saying how many it left out at their default; `ployz get --all` prints those too.
 `ployz explain web.memLimit` describes one setting with an example, and `ployz explain memLimit`
 describes it for any service. Setting names match whatever their case.
-`ployz diff` shows what you staged, and `ployz discard` undoes it.
+`ployz diff` shows what you staged, and `ployz discard` undoes it. When other changes are
+already staged in the environment, `ployz set` says how many, such as
+`2 other changes are staged in shop/production.`, and points at `ployz diff`. With `--json`,
+the count is in `others_staged`.
 
 ## Source
 

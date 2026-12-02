@@ -1103,6 +1103,19 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
 }
 
 #[test]
+fn set_counts_the_changes_already_staged_beside_it() {
+    for store in &targets() {
+        shop_with_web(store);
+        let set = ok(store, &["set", "web.replicas=2"]);
+        assert_eq!(set.get("others_staged"), Some(&json!(1)), "{set}");
+        ok(store, &["service", "add", "api", "--image", "nginx:1"]);
+        ok(store, &["set", "api.replicas=2"]);
+        let set = ok(store, &["set", "web.replicas=3"]);
+        assert_eq!(set.get("others_staged"), Some(&json!(2)), "{set}");
+    }
+}
+
+#[test]
 fn a_service_takes_an_update_order_and_unset_leaves_it_to_each_deploy() {
     let (code, schema) = ployz(None, &["schema", "web.updateOrder"]);
     assert_eq!(code, Some(0));
@@ -6428,7 +6441,7 @@ fn a_staged_change_reports_the_same_way_whichever_noun_changed() {
     said(
         &["set", "web.image=web:2"],
         "Staged web.image in shop/production.\n",
-        deploy,
+        "3 other changes are staged in shop/production.\ninspect: ployz diff\nnext: ployz deploy\n",
     );
     said(
         &["set", "web.image=web:2"],

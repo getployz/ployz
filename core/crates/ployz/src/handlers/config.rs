@@ -12,10 +12,12 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use std::collections::BTreeSet;
 use std::io::{IsTerminal as _, Read};
 
-use ployz_core::{MachineId, MachineObservation, MachineTarget, RpcError, RpcErrorCode};
+use ployz_core::config::ReviewLifecycleKind;
+use ployz_core::{Hint, MachineId, MachineObservation, MachineTarget, RpcError, RpcErrorCode};
 use ployz_store::{
-    Change, DomainRow, DomainsQuery, DomainsView, Edit, Edited, EnvironmentQuery, EnvironmentView,
-    NodeName, Revision, SecretCell, SecretInput, SettingPath, SettingRow,
+    Change, DiffQuery, DomainRow, DomainsQuery, DomainsView, Edit, Edited, EnvironmentQuery,
+    EnvironmentRef, EnvironmentView, NodeName, Revision, SecretCell, SecretInput, SettingPath,
+    SettingRow,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -712,14 +714,18 @@ pub(super) fn edit_or_discard(
     let registry = matches.try_get_one::<String>("registry").ok().flatten();
     let edit = store.seal_edit(edit, registry.map(String::as_str), fail)?;
     let edited = store.try_edit(&edit).map_err(fail)?;
-    let (verb, then) = if discarded(&store, &edited)? {
+    let put_back = discarded(&store, &edited)?;
+    let (verb, then) = if put_back {
         ("Discarded", Then::Diff)
     } else if removes {
         ("Staged removal of", Then::Deploy)
     } else {
         ("Staged", Then::Deploy)
     };
-    let shown = typed_address::Reported::of(&edited);
+    let others = (!put_back && !edited.staged.is_empty())
+        .then(|| others_staged(&store, &edited))
+        .flatten();
+    let shown = typed_address::Reported::of(&edited).others_staged(others);
     let report = StagedReport::of(
         matches,
         &edited,
@@ -742,9 +748,51 @@ pub(super) fn edit_or_discard(
         for note in noted(edited.notes.iter().map(|noted| &noted.note)) {
             ui::note(note);
         }
+        if let Some(others @ 1..) = others {
+            let changes = if others == 1 {
+                "change is"
+            } else {
+                "changes are"
+            };
+            ui::note(format_args!(
+                "{others} other {changes} staged in {}.",
+                edited.environment
+            ));
+            ui::hint(&Hint::Inspect(super::store::next(matches, &["diff"])));
+        }
     })?;
     followed.say();
     Ok(done)
+}
+
+fn others_staged(store: &Store<'_>, edited: &Edited) -> Option<usize> {
+    let view = store
+        .try_read(&DiffQuery {
+            environment: EnvironmentRef::of(&edited.environment),
+        })
+        .ok()?;
+    let mine: BTreeSet<String> = edited
+        .staged
+        .iter()
+        .chain(&edited.immediate)
+        .map(ToString::to_string)
+        .collect();
+    let nodes: usize = view
+        .changes
+        .iter()
+        .map(|change| match change.lifecycle {
+            ReviewLifecycleKind::Update if !change.settings.is_empty() => change
+                .settings
+                .iter()
+                .filter(|row| !mine.contains(&row.path))
+                .count(),
+            ReviewLifecycleKind::Create
+            | ReviewLifecycleKind::Update
+            | ReviewLifecycleKind::Delete => 1,
+        })
+        .sum();
+    let region = view.region.is_some() && !mine.contains(&SettingPath::REGION.to_string());
+    Some(nodes + usize::from(region))
 }
 
 /// Why an edit that changed nothing had nothing to change.
