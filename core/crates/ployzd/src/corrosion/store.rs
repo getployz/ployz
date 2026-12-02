@@ -826,6 +826,13 @@ impl ReplicatedStore {
         Ok(snapshot)
     }
 
+    pub async fn refresh_removed_members(&self) -> Result<(), Error> {
+        if let Some(owner) = &self.authority {
+            self.record_removed(owner, &[]).await?;
+        }
+        Ok(())
+    }
+
     /// Record as removed each trusted Member whose row this store shows deleted. A Member
     /// merely missing from `rows`, as on a joiner before catch-up, stays trusted.
     async fn record_removed(&self, owner: &RecordOwner, rows: &[Machine]) -> Result<(), Error> {
