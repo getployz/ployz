@@ -2703,13 +2703,32 @@ mod tasks {
             server,
             deploy: transcript,
             _home,
-        } = held(1, &["presented", "presented", "presented"]);
+        } = held(1, &["presented", "presented", "presented", "presented"]);
         let mut client = Client::connect(server);
         client.send(&deploy(2, &transcript.input)).await;
         let created = at_once(client.reply()).await;
         assert_eq!(created["result"]["resultType"], "task", "{created}");
         let id = &created["result"]["taskId"];
-        assert_eq!(*id, json!(format!("proposal:{PROPOSAL}")), "{created}");
+        let named = id.as_str().unwrap_or_default();
+        assert!(
+            named.starts_with(&format!("proposal:{PROPOSAL}:")),
+            "{created}"
+        );
+
+        client
+            .send(&tasked_with(
+                6,
+                "tasks/get",
+                json!({ "taskId": id }),
+                &json!({ "form": {} }),
+            ))
+            .await;
+        let unasked = at_once(client.reply()).await;
+        assert_eq!(unasked["result"]["status"], "working", "{unasked}");
+        assert!(
+            unasked["result"].get("inputRequests").is_none(),
+            "{unasked}"
+        );
 
         let asked = task(&mut client, 3, "tasks/get", id).await;
         assert_eq!(asked["result"]["status"], "input_required", "{asked}");
@@ -2735,7 +2754,7 @@ mod tasks {
         );
         let seen = fake.requests();
         wrote_once(&seen);
-        assert_eq!(standing_reads(&seen), 3, "{seen:?}");
+        assert_eq!(standing_reads(&seen), 4, "{seen:?}");
     }
 
     #[tokio::test]
@@ -2773,13 +2792,13 @@ mod tasks {
     }
 
     #[tokio::test]
-    async fn a_client_that_can_t_open_a_page_gets_no_input_request() {
+    async fn a_client_that_can_t_open_a_page_gets_the_held_answer() {
         let Held {
+            fake,
             server,
             deploy: transcript,
             _home,
-            ..
-        } = held(1, &["presented"]);
+        } = held(1, &[]);
         let mut client = Client::connect(server);
         client
             .send(&tasked_with(
@@ -2789,18 +2808,59 @@ mod tasks {
                 &json!({ "form": {} }),
             ))
             .await;
+        let held = at_once(client.reply()).await;
+        assert!(held["result"].get("taskId").is_none(), "{held}");
+        assert_eq!(held["result"]["isError"], true, "{held}");
+        assert_eq!(
+            held["result"]["structuredContent"]["details"]["proposal_id"], PROPOSAL,
+            "{held}"
+        );
+        wrote_once(&fake.requests());
+    }
+
+    #[tokio::test]
+    async fn a_declined_task_can_t_cancel_after_a_later_approval() {
+        let Held {
+            fake,
+            server,
+            deploy: transcript,
+            _home,
+        } = held(1, &["presented", "presented", "approved"]);
+        let mut client = Client::connect(server);
+        client.send(&deploy(2, &transcript.input)).await;
         let created = at_once(client.reply()).await;
         let id = &created["result"]["taskId"];
-        let waiting = task(&mut client, 3, "tasks/get", id).await;
-        assert_eq!(waiting["result"]["status"], "working", "{waiting}");
-        assert!(
-            waiting["result"].get("inputRequests").is_none(),
-            "{waiting}"
-        );
-        let message = waiting["result"]["statusMessage"]
-            .as_str()
-            .unwrap_or_default();
-        assert!(message.contains(PAGE), "{waiting}");
+        task(&mut client, 3, "tasks/get", id).await;
+        client
+            .send(&tasked(
+                4,
+                "tasks/update",
+                json!({ "taskId": id, "inputResponses": { "approve": { "action": "decline" } } }),
+            ))
+            .await;
+        at_once(client.reply()).await;
+        let cancelled = task(&mut client, 5, "tasks/cancel", id).await;
+        assert!(cancelled.get("error").is_some(), "{cancelled}");
+        wrote_once(&fake.requests());
+    }
+
+    #[tokio::test]
+    async fn another_process_names_the_same_proposal_s_task_differently() {
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let Held {
+                server,
+                deploy: transcript,
+                _home,
+                ..
+            } = held(1, &[]);
+            let mut client = Client::connect(server);
+            client.send(&deploy(2, &transcript.input)).await;
+            let created = at_once(client.reply()).await;
+            ids.push(created["result"]["taskId"].clone());
+        }
+        assert!(ids[0].is_string(), "{ids:?}");
+        assert_ne!(ids[0], ids[1]);
     }
 
     #[tokio::test]

@@ -729,7 +729,7 @@ impl ServerHandler for Server {
     ) -> Result<GetTaskResult, McpError> {
         tasks::require(&context)?;
         let backend = self.task_backend().await?;
-        self.tasks.get(&backend, &request.task_id).await
+        self.tasks.get(&context, &backend, &request.task_id).await
     }
 
     async fn update_task(
