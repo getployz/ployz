@@ -740,7 +740,7 @@ and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for o
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Any other run without a
 terminal never prompts either, and nor does one at a terminal whose input has already ended, such
-as under `script` with nothing piped in: it refuses with exit 4 and names the flag to pass. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
+as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
 when you pipe the output. A piped list stays plain tab-separated text either way. Put `--color` before `--`, and before the command `ployz exec` runs;
 after either, it belongs to that command.
 

@@ -109,23 +109,26 @@ fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {
         return Err(refusal(why));
     }
     let tty = tty()?;
-    if ended(&tty)? {
+    if ended(&tty) {
         return Err(refusal(Unasked::Ended));
     }
     Ok(tty)
 }
 
 /// Whether `tty` holds an end of input and nothing before it: it is ready to read, with
-/// no bytes to give. A prompt reads keys raw, where that end is a key it ignores.
-fn ended(tty: &File) -> io::Result<bool> {
+/// no bytes to give. A prompt reads keys raw, where that end is a key it ignores. Only
+/// Linux counts no bytes for a waiting end of input.
+fn ended(tty: &File) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
     let mut ready = [rustix::event::PollFd::new(
         tty,
         rustix::event::PollFlags::IN,
     )];
-    Ok(
-        rustix::event::poll(&mut ready, Some(&rustix::event::Timespec::default()))? > 0
-            && rustix::io::ioctl_fionread(tty)? == 0,
-    )
+    rustix::event::poll(&mut ready, Some(&rustix::event::Timespec::default())).is_ok()
+        && ready[0].revents() == rustix::event::PollFlags::IN
+        && rustix::io::ioctl_fionread(tty).is_ok_and(|waiting| waiting == 0)
 }
 
 /// `tty` as dialoguer's terminal. It reads keys from stdin when that is a terminal, and
