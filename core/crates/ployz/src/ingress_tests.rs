@@ -561,7 +561,9 @@ fn ingress_fleet(
 #[tokio::test]
 async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running() {
     use ployz_testkit::fake_fleet::{FakeFleet, RunState, Scenario};
-    for (servers, at_rest) in [(250, None), (5, Some(3))] {
+    for (servers, at_rest, declared) in
+        [(250, None, false), (5, Some(3), false), (5, Some(3), true)]
+    {
         let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
             ingress_fleet(servers, |index| {
@@ -586,6 +588,9 @@ async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running()
         )
         .await
         .unwrap();
+        if declared {
+            declare_founding_closed(&mut client).await.unwrap();
+        }
         let before = fleet.ledger().unwrap().len();
 
         let check = fill_slots(&mut client, &[], &CancellationToken::new())
@@ -616,6 +621,9 @@ async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running()
             }
             Some(index) => {
                 assert_eq!(asked("set_ingress_doors"), vec![format!("m{index}")]);
+                if declared {
+                    assert_eq!(asked("list_containers"), vec![format!("m{index}")]);
+                }
                 let actions = check
                     .repairs
                     .iter()
