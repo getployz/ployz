@@ -11,6 +11,7 @@ import {
   sharedRuntimeRows,
   makeRuntimeRecorder,
   ORGANIZATION_CONNECT_TIMEOUT,
+  PAIRING_RECHECK_TIMEOUT,
   PAIRING_CHANGE_POLL,
   PAIRING_CHECK_FAILURE_LIMIT,
   RECORD_REASK_CEILING_MS,
@@ -1015,6 +1016,7 @@ const fleetRuntime = Effect.gen(function* () {
   let frame = () => {};
   const framed = new Promise<void>((resolve) => { frame = resolve; });
   const counts = { connects: 0, streams: 0 };
+  let closes = 0;
   const pairing = { generation: "current", sealingPublicKey: "key-1" as string | null };
   let witnessed: PairingWitness = () => Effect.sync(() => ({ ...pairing }));
   const layer = makeOrganizationRuntimeLayer(
@@ -1030,7 +1032,7 @@ const fleetRuntime = Effect.gen(function* () {
       Queue.offerUnsafe(dialing, undefined);
       await Promise.race([dialed, new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))]);
       return asTestDouble<Client>()({
-        close: async () => {},
+        close: async () => { closes += 1; },
         cluster: () => ({ verified: true, foreign: [] }),
         runtime: {
           changes: async function* (): AsyncGenerator<RuntimeChange> {
@@ -1046,6 +1048,7 @@ const fleetRuntime = Effect.gen(function* () {
   })));
   return {
     layer, dialing, streaming, aborts, counts, pairing, dial, frame,
+    closes: () => closes,
     witness: (next: PairingWitness) => { witnessed = next; },
   };
 });
@@ -1231,14 +1234,55 @@ it.effect("a pairing check that outlasts the budget after the rows came back sti
     let witnessed = 0;
     cluster.witness(() => Effect.suspend(() => (witnessed += 1) === 1
       ? Effect.succeed({ ...cluster.pairing })
-      : Queue.offer(checking, undefined).pipe(Effect.andThen(Effect.sleep("10 seconds")), Effect.as({ ...cluster.pairing }))));
+      : Queue.offer(checking, undefined).pipe(Effect.andThen(Effect.sleep("3 seconds")), Effect.as({ ...cluster.pairing }))));
     cluster.dial();
     cluster.frame();
     yield* Effect.gen(function* () {
-      const reading = yield* firstRuntimeRows("org-1").pipe(Effect.forkChild);
+      const reading = yield* sharedRuntimeRows("org-1").pipe(withClusterBudget(1_000), Effect.forkChild);
       yield* Queue.take(checking);
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("3 seconds");
       assert.strictEqual((yield* Fiber.join(reading))?.machines.length, 250);
+    }).pipe(Effect.provide(cluster.layer));
+  }),
+);
+
+/** `cluster`'s witness answers the first check and never the one after the rows came back, which it announces on the queue it returns. */
+const stallingRecheck = (cluster: Effect.Success<typeof fleetRuntime>) => Effect.gen(function* () {
+  const rechecking = yield* Queue.unbounded<void>();
+  let witnessed = 0;
+  cluster.witness(() => Effect.suspend(() => (witnessed += 1) === 1
+    ? Effect.succeed({ ...cluster.pairing })
+    : Queue.offer(rechecking, undefined).pipe(Effect.andThen(Effect.never))));
+  return rechecking;
+});
+
+it.effect("a pairing check that never comes back makes the read unreachable at its deadline, its session already closed", () =>
+  Effect.gen(function* () {
+    const cluster = yield* fleetRuntime;
+    const rechecking = yield* stallingRecheck(cluster);
+    cluster.dial();
+    cluster.frame();
+    yield* Effect.gen(function* () {
+      const reading = yield* readRows("org-1").pipe(Effect.forkChild);
+      yield* Queue.take(rechecking);
+      assert.strictEqual(cluster.closes(), 1);
+      yield* TestClock.adjust(PAIRING_RECHECK_TIMEOUT);
+      assert.deepStrictEqual(yield* Fiber.join(reading), { kind: "unreachable" });
+    }).pipe(Effect.provide(cluster.layer));
+  }),
+);
+
+it.effect("the last read leaving while its pairing check hangs leaves at once", () =>
+  Effect.gen(function* () {
+    const cluster = yield* fleetRuntime;
+    const rechecking = yield* stallingRecheck(cluster);
+    cluster.dial();
+    cluster.frame();
+    yield* Effect.gen(function* () {
+      const reading = yield* readRows("org-1").pipe(Effect.forkChild);
+      yield* Queue.take(rechecking);
+      yield* Fiber.interrupt(reading);
+      assert.strictEqual(cluster.closes(), 1);
     }).pipe(Effect.provide(cluster.layer));
   }),
 );

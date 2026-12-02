@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { Connection, MachineId, RowOp, RuntimeView } from "@ployz/sdk";
-import { Cause, Clock, Context, Data, Deferred, Effect, Exit, type Fiber, FiberSet, Layer, Result, Schedule, Schema, Scope } from "effect";
+import { Cause, Clock, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
 import {
   Ployz,
   PloyzProviderError,
@@ -39,6 +39,9 @@ export const ORGANIZATION_CONNECT_TIMEOUT = "30 seconds";
 export const RUNTIME_ROWS_TIMEOUT_MS = 10_000;
 
 const LOOK_ONCE_CLUSTER_MS = 5_000;
+
+/** How long a shared read waits for its pairing check once the rows came back; past it the read is unreachable. */
+export const PAIRING_RECHECK_TIMEOUT = "5 seconds";
 
 /**
  * How long a plan may spend reading the Cluster, all its reads together. The CLI gives the whole request 60 seconds,
@@ -550,36 +553,41 @@ export function makeOrganizationRuntimeLayer(
           ? loaded
           : { ...loaded, access: { kind: "ready", generation: cohort.witnessed.generation, connections: [] } };
       };
+      // Detached so a check that never returns holds neither the deadline, an interrupt, nor the layer's close.
       const stillPaired = (organizationId: string, cohort: Cohort) => Effect.gen(function* () {
-        const now = yield* Effect.uninterruptible(witness(organizationId));
-        if (cohort.removed || now === null) return "unpaired" as const;
-        return samePairing(cohort.witnessed, now) ? "paired" as const : "unreachable" as const;
+        const checking = yield* Effect.forkDetach(Effect.uninterruptible(witness(organizationId)));
+        const now = yield* Fiber.join(checking).pipe(Effect.timeoutOption(PAIRING_RECHECK_TIMEOUT));
+        if (cohort.removed) return "unpaired" as const;
+        if (Option.isNone(now)) return "unreachable" as const;
+        if (now.value === null) return "unpaired" as const;
+        return samePairing(cohort.witnessed, now.value) ? "paired" as const : "unreachable" as const;
       });
       const lead = (organizationId: string, cohort: Cohort) => Effect.gen(function* () {
         const loading = Effect.uninterruptible(load(organizationId)).pipe(
           Effect.map(pinnedTo(cohort)),
           Effect.ensuring(Deferred.succeed(cohort.clusterClockStarts, undefined)),
         );
-        const scope = yield* Scope.make();
-        return yield* Effect.gen(function* () {
+        const folded = yield* Effect.scoped(Effect.gen(function* () {
           const opened = yield* openSession(organizationId, undefined, Effect.void, loading, closeWithinOwnBudget);
           if (opened.status === "no_connection") return { kind: "unpaired" } as const;
           if (opened.status === "unreachable") return { kind: "unreachable" } as const;
           cohort.joinable = false;
-          const view = yield* opened.session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
-          yield* Deferred.succeed(cohort.clusterClockStops, undefined);
-          const pairing = yield* stillPaired(organizationId, cohort);
-          return pairing === "paired" ? { kind: "rows", view } as const : { kind: pairing } as const;
-        }).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.onExit((exit) => Effect.sync(() => { cohort.joinable = false; }).pipe(
-            Effect.andThen(Deferred.done(cohort.read, exit)),
-            Effect.andThen(Deferred.succeed(cohort.clusterClockStarts, undefined)),
-            Effect.andThen(Deferred.succeed(cohort.clusterClockStops, undefined)),
-          )),
-          Effect.ensuring(Scope.close(scope, Exit.void)),
-        );
-      }).pipe(outsideCallers, Effect.interruptible, Effect.ignore);
+          return { kind: "rows", view: yield* opened.session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS) } as const;
+        }));
+        yield* Deferred.succeed(cohort.clusterClockStops, undefined);
+        if (folded.kind !== "rows") return folded;
+        const pairing = yield* stillPaired(organizationId, cohort);
+        return pairing === "paired" ? folded : { kind: pairing } as const;
+      }).pipe(
+        Effect.onExit((exit) => Effect.sync(() => { cohort.joinable = false; }).pipe(
+          Effect.andThen(Deferred.done(cohort.read, exit)),
+          Effect.andThen(Deferred.succeed(cohort.clusterClockStarts, undefined)),
+          Effect.andThen(Deferred.succeed(cohort.clusterClockStops, undefined)),
+        )),
+        outsideCallers,
+        Effect.interruptible,
+        Effect.ignore,
+      );
       const join = (organizationId: string, witnessed: Witnessed) => Effect.gen(function* () {
         const live = cohorts.get(organizationId) ?? new Set<Cohort>();
         cohorts.set(organizationId, live);
