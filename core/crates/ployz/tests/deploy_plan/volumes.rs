@@ -3926,13 +3926,13 @@ fn a_first_copy_starts_where_an_earlier_deploy_placed_it() {
             "unplaced",
             automatic_provisioned_intent(),
             vec![],
-            (machine_id('1'), first.clone()),
+            (machine_id('2'), first.clone()),
         ),
         (
-            "placed on second",
-            pinned('2'),
+            "placed on first",
+            pinned('1'),
             vec![],
-            (machine_id('2'), first),
+            (machine_id('1'), first),
         ),
         (
             "moved to second",

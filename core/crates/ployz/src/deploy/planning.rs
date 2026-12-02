@@ -2061,7 +2061,11 @@ fn plan_one_service<'snapshot>(
     refuse_volume_in_several_regions(requested)?;
     budget.volumes.refuse_volume_conflicts(requested)?;
     let mut spread = Spread::of(requested, snapshot, options);
-    let (mut machines, away) = spread_machines(&spread, namespace, snapshot, options)?;
+    let order = match requested.mode {
+        ServiceMode::Replicated { .. } => Order::Weighted,
+        ServiceMode::Global => Order::Legacy,
+    };
+    let (machines, away) = spread_machines(&spread, namespace, snapshot, options, order)?;
     spread.wait_for(&away);
     let identity = QualifiedService::new(namespace.clone(), requested.name.clone());
     let existing = services.iter().find(|service| service.identity == identity);
@@ -2085,36 +2089,71 @@ fn plan_one_service<'snapshot>(
     };
     let starts = !machines.is_empty();
     let (operations, regions) = if starts {
-        let reservation = budget.placement.take_reservation(&requested.name);
-        if matches!(requested.mode, ServiceMode::Replicated { .. }) && reservation.is_none() {
-            budget
-                .volumes
-                .constrain_candidates(requested, &mut machines)?;
-        }
-        let target = ServiceTarget {
+        let target = |machines| ServiceTarget {
             spread: &spread,
             service_id,
             current,
             hooks,
             machines,
         };
-        match reservation {
+        match budget.placement.take_reservation(&requested.name) {
             // The reservation fixed each copy's action when it was made.
             Some(reservation) => place_service(
-                &target,
+                &target(machines),
                 Some(reservation),
                 budget,
                 options,
                 Landing::Replace,
             )?,
-            None => Landing::decide(
-                budget
-                    .placement
-                    .can_update_in_place(service_id, current, requested, options),
-                budget,
-                |budget, landing| place_service(&target, None, budget, options, landing),
-                |(operations, _)| Landing::stands(operations.iter().filter_map(TrialStep::of)),
-            )?,
+            None => {
+                let place =
+                    |budget: &mut ServiceBudget<'snapshot>,
+                     mut machines: Vec<&'snapshot MachineObservation>| {
+                        if matches!(requested.mode, ServiceMode::Replicated { .. }) {
+                            budget
+                                .volumes
+                                .constrain_candidates(requested, &mut machines)?;
+                        }
+                        let target = target(machines);
+                        Landing::decide(
+                            budget
+                                .placement
+                                .can_update_in_place(service_id, current, requested, options),
+                            budget,
+                            |budget, landing| {
+                                place_service(&target, None, budget, options, landing)
+                            },
+                            |(operations, _)| {
+                                Landing::stands(operations.iter().filter_map(TrialStep::of))
+                            },
+                        )
+                    };
+                if order == Order::Legacy {
+                    place(budget, machines)?
+                } else {
+                    let mut trial = budget.clone();
+                    let planned = place(&mut trial, machines);
+                    if planned
+                        .as_ref()
+                        .is_ok_and(|(operations, _)| !transfers(operations, current))
+                    {
+                        *budget = trial;
+                        planned?
+                    } else {
+                        let (legacy_machines, _) =
+                            spread_machines(&spread, namespace, snapshot, options, Order::Legacy)?;
+                        let mut legacy = budget.clone();
+                        let kept = place(&mut legacy, legacy_machines);
+                        if legacy_keeps(&planned, &kept, current) {
+                            *budget = legacy;
+                            kept?
+                        } else {
+                            *budget = trial;
+                            planned?
+                        }
+                    }
+                }
+            }
         }
     } else {
         // Every region the counts name is away, so nothing starts. A replica past a
@@ -2323,16 +2362,21 @@ fn spread_machines<'snapshot>(
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
+    order: Order,
 ) -> Result<(Vec<&'snapshot MachineObservation>, Vec<RegionAway>), PlanError> {
     if spread.regions().is_empty() {
-        let machines = eligible_machines(spread.requested(), namespace, snapshot, options)?;
+        let mut machines = eligible_machines(spread.requested(), namespace, snapshot, options)?;
+        order.apply(&mut machines, namespace, spread.requested(), options);
         return Ok((machines, Vec::new()));
     }
     let mut machines = Vec::new();
     let mut unmatched = Vec::new();
     for share in spread.regions() {
         match eligible_machines(&share.spec, namespace, snapshot, options) {
-            Ok(eligible) => {
+            Ok(mut eligible) => {
+                if order == Order::Legacy {
+                    order.apply(&mut eligible, namespace, &share.spec, options);
+                }
                 for machine in eligible {
                     if !machines
                         .iter()
@@ -2345,6 +2389,9 @@ fn spread_machines<'snapshot>(
             Err(PlanError::RegionUnmatched { regions }) => unmatched.extend(regions),
             Err(error) => return Err(error),
         }
+    }
+    if order == Order::Weighted {
+        order.apply(&mut machines, namespace, spread.requested(), options);
     }
     if unmatched.is_empty() || options.mode().blocks_unmountable() {
         Ok((machines, unmatched))
@@ -2388,11 +2435,126 @@ fn eligible_machines<'snapshot>(
         }
         return Err(PlanError::ProvisionedVolumeStorageUnavailable);
     }
-    shuffle(
-        &mut machines,
-        placement_state(options.placement_seed, &requested.name),
-    );
     Ok(machines)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Order {
+    Weighted,
+    Legacy,
+}
+
+impl Order {
+    pub(super) fn apply(
+        self,
+        machines: &mut [&MachineObservation],
+        namespace: &Namespace,
+        requested: &RequestedServiceSpec,
+        options: &PlanOptions,
+    ) {
+        let name = requested.name.as_str().bytes();
+        match self {
+            Self::Weighted => {
+                let state = placement_state(
+                    options.placement_seed,
+                    namespace.as_str().bytes().chain(*b"/").chain(name),
+                );
+                machines.sort_by_cached_key(|machine| {
+                    (
+                        std::cmp::Reverse(memory_weighted_draw(state, machine)),
+                        machine.machine.id,
+                    )
+                });
+            }
+            Self::Legacy => shuffle(machines, placement_state(options.placement_seed, name)),
+        }
+    }
+}
+
+const MEMORY_TICKET_BYTES: u64 = 256 << 20;
+const MAX_MEMORY_TICKETS: u64 = 64;
+const PLOYZ_RESERVED_MEMORY_BYTES: u64 = 512 << 20;
+
+fn memory_tickets(machine: &MachineObservation) -> u64 {
+    (machine
+        .machine
+        .runtime
+        .memory_total_bytes
+        .unwrap_or(0)
+        .saturating_sub(PLOYZ_RESERVED_MEMORY_BYTES)
+        .saturating_add(MEMORY_TICKET_BYTES / 2)
+        / MEMORY_TICKET_BYTES)
+        .clamp(1, MAX_MEMORY_TICKETS)
+}
+
+fn memory_weighted_draw(state: u64, machine: &MachineObservation) -> u64 {
+    let mut state = placement_state(state, machine.machine.id.as_str().bytes());
+    (0..memory_tickets(machine))
+        .map(|_| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            scramble(state)
+        })
+        .max()
+        .unwrap_or(state)
+}
+
+fn legacy_keeps(
+    planned: &Result<(Vec<DeployOperation>, Shortfall), PlanError>,
+    kept: &Result<(Vec<DeployOperation>, Shortfall), PlanError>,
+    current: &[ServiceContainer],
+) -> bool {
+    match (planned, kept) {
+        (Ok((_, planned_short)), Ok((kept_operations, kept_short))) => {
+            !transfers(kept_operations, current)
+                && kept_short.iter().all(|(key, wait)| {
+                    planned_short
+                        .get(key)
+                        .map_or(wait.waiting == 0, |planned| wait.waiting <= planned.waiting)
+                })
+        }
+        (Ok(_), Err(_)) => false,
+        (Err(_), _) => true,
+    }
+}
+
+fn transfers(operations: &[DeployOperation], current: &[ServiceContainer]) -> bool {
+    let running = |container_id: &ContainerId| {
+        current.iter().any(|container| {
+            let copy = container.as_observation();
+            copy.container_id == *container_id && super::is_active_runtime(&copy.runtime)
+        })
+    };
+    let mut change = BTreeMap::<MachineId, isize>::new();
+    for operation in operations {
+        match operation {
+            DeployOperation::RunContainer { machine_id, .. } => {
+                *change.entry(*machine_id).or_default() += 1;
+            }
+            DeployOperation::ReplaceContainer(replacement)
+                if !running(&replacement.old_container_id) =>
+            {
+                *change.entry(replacement.machine_id).or_default() += 1;
+            }
+            DeployOperation::RemoveContainer {
+                machine_id,
+                container_id,
+                purpose: ployz_core::RemoveContainerPurpose::Rollout,
+                ..
+            } if running(container_id) => {
+                *change.entry(*machine_id).or_default() -= 1;
+            }
+            DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::ReplaceContainer(_)
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => {}
+        }
+    }
+    change.values().any(|count| *count < 0) && change.values().any(|count| *count > 0)
 }
 
 /// The part of the Machine Subnet each of `services` takes its new addresses in, as its
@@ -2484,7 +2646,8 @@ pub(crate) fn destinations<'snapshot>(
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let machines = eligible_machines(requested, namespace, snapshot, options)?;
+    let mut machines = eligible_machines(requested, namespace, snapshot, options)?;
+    Order::Weighted.apply(&mut machines, namespace, requested, options);
     let free = |id: &MachineId| {
         snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
             capacity
@@ -2680,8 +2843,8 @@ fn placement_error(spec: &RequestedServiceSpec, candidates: &Candidates<'_>) -> 
     PlanError::no_eligible_machines(constraints)
 }
 
-fn placement_state(seed: u64, name: &ServiceName) -> u64 {
-    name.as_str().bytes().fold(seed, |state, byte| {
+fn placement_state(seed: u64, bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(seed, |state, byte| {
         scramble(
             state
                 .wrapping_add(u64::from(byte))
