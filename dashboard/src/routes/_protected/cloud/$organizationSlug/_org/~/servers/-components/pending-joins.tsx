@@ -1,11 +1,12 @@
 import type { JoinApproval, Signed } from "@ployz/sdk";
 import { passkeyJoinStep } from "@ployz/sdk/authority";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Button } from "#/components/ui/button";
 import { type OnlyPasskey, PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { approvePasskeyJoinServerFn, pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";
-import { pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
+import { claimsLiveQueryOptions, pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
 import { SERVER_ROW_GRID } from "./server-row";
 
 /** How long a passkey's approval stays open, at most: the join's own window may end sooner. */
@@ -30,7 +31,15 @@ export async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = D
 
 export function usePendingJoins(organizationSlug: string): readonly Pending[] {
   const gate = useRoleGate(organizationSlug, "servers:add");
-  return useQuery({ ...pendingJoinsQueryOptions(organizationSlug), enabled: gate.allowed }).data ?? [];
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!gate.allowed) return;
+    const recheck = () => void queryClient.refetchQueries({ queryKey: pendingJoinsKey(organizationSlug), stale: true }, { cancelRefetch: false });
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, [gate.allowed, organizationSlug, queryClient]);
+  const claimsLiveUntil = useQuery({ ...claimsLiveQueryOptions(organizationSlug), enabled: gate.allowed }).data;
+  return useQuery({ ...pendingJoinsQueryOptions(organizationSlug, claimsLiveUntil), enabled: gate.allowed }).data ?? [];
 }
 
 export function JoiningRow({ pending }: { pending: Pending }) {
