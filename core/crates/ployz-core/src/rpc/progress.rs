@@ -16,6 +16,16 @@ pub struct ServerWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub busy_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub slow_disk: bool,
+}
+
+impl ServerWork {
+    #[must_use]
+    pub const fn waiting(&self) -> bool {
+        self.busy_ms.is_some() || matches!(self.phase, ServerPhase::Queued { .. })
+    }
 }
 
 /// The step a call on a progress row is at.
@@ -52,6 +62,60 @@ pub enum ServerPhase {
     Stopping,
     Removing,
     PreparingVolumes,
+}
+
+impl ServerPhase {
+    #[must_use]
+    pub const fn step(&self) -> ServerStep {
+        match self {
+            Self::Admitting => ServerStep::Admitting,
+            Self::Queued { .. } => ServerStep::Queued,
+            Self::Pulling { .. } => ServerStep::Pulling,
+            Self::Creating => ServerStep::Creating,
+            Self::Starting => ServerStep::Starting,
+            Self::Settling { .. } => ServerStep::Settling,
+            Self::Rotating => ServerStep::Rotating,
+            Self::Stopping => ServerStep::Stopping,
+            Self::Removing => ServerStep::Removing,
+            Self::PreparingVolumes => ServerStep::PreparingVolumes,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerStep {
+    Admitting,
+    Queued,
+    Pulling,
+    Creating,
+    Starting,
+    Settling,
+    Rotating,
+    Stopping,
+    Removing,
+    PreparingVolumes,
+    #[serde(other)]
+    Unrecognized,
+}
+
+impl ServerStep {
+    #[must_use]
+    pub const fn doing(self) -> &'static str {
+        match self {
+            Self::Admitting => "checking the request",
+            Self::Queued => "queued",
+            Self::Pulling => "pulling",
+            Self::Creating => "creating",
+            Self::Starting => "starting",
+            Self::Settling => "waiting for health",
+            Self::Rotating => "switching",
+            Self::Stopping => "stopping",
+            Self::Removing => "removing",
+            Self::PreparingVolumes => "preparing volumes",
+            Self::Unrecognized => "working",
+        }
+    }
 }
 
 /// One message on a progress row's stream: a frame while the Machine works, then the

@@ -111,6 +111,7 @@ fn a_removed_service_counts_as_removed_in_the_summary() {
             None,
             [crate::handlers::deploy::progress::rows::Replica {
                 machine: MachineId::random(),
+                server: "s001",
                 state,
                 timing: Timing::Unavailable,
                 starts: false,
@@ -153,6 +154,7 @@ fn a_removal_that_has_begun_reads_as_removing_not_starting() {
             machines.iter().zip(states).map(|(machine, state)| {
                 crate::handlers::deploy::progress::rows::Replica {
                     machine: *machine,
+                    server: "s001",
                     state,
                     timing: Timing::Unavailable,
                     starts: false,
@@ -171,6 +173,7 @@ fn a_removal_that_has_begun_reads_as_removing_not_starting() {
     let removing = RowState::Running {
         phase: RowPhase::RemovingContainer,
         serving: false,
+        wait: None,
     };
     let text = plain(
         removal([&RowState::Pending, &RowState::Pending]),
@@ -245,6 +248,46 @@ fn a_json_event_streams_each_phase_change_once() {
         panic!("one event per changed row: {completed:?}");
     };
     assert_eq!(event.get("phase"), Some(&serde_json::json!("completed")));
+}
+
+#[test]
+fn a_json_event_carries_the_wait_beside_an_unchanged_phase() {
+    let waiting = |slow_disk| {
+        let mut frame = frame(State::Pending);
+        frame.rows = vec![service(
+            "web",
+            0,
+            1,
+            &ployz_store::RowState::Running {
+                phase: RowPhase::CreatingContainer,
+                serving: false,
+                wait: Some(ployz_core::deploy_progress::ServerWait {
+                    step: ployz_core::ServerStep::Creating,
+                    slow_disk,
+                }),
+            },
+        )];
+        frame
+    };
+    let slow = waiting(true);
+    let first = phases(None, &slow);
+    let [(_, event)] = first.as_slice() else {
+        panic!("one event: {first:?}");
+    };
+    assert_eq!(event.get("phase"), Some(&serde_json::json!("booting 0/1")));
+    assert_eq!(
+        event.get("wait"),
+        Some(&serde_json::json!({ "server": "s001", "step": "creating", "slow_disk": true }))
+    );
+    let normal = phases(Some(&slow), &waiting(false));
+    let [(_, event)] = normal.as_slice() else {
+        panic!("one event: {normal:?}");
+    };
+    assert_eq!(event.get("phase"), Some(&serde_json::json!("booting 0/1")));
+    assert_eq!(
+        event.get("wait"),
+        Some(&serde_json::json!({ "server": "s001", "step": "creating" }))
+    );
 }
 
 #[test]
@@ -1085,6 +1128,7 @@ fn service(name: &str, depth: u32, servers: usize, state: &ployz_store::RowState
         None,
         (0..servers).map(|_| crate::handlers::deploy::progress::rows::Replica {
             machine: MachineId::random(),
+            server: "s001",
             state,
             timing: Timing::Finished(Duration::from_secs(5)),
             starts: true,
@@ -1382,6 +1426,7 @@ fn a_service_taken_off_another_server_says_so_on_its_row() {
         None,
         [true, false].map(|starts| crate::handlers::deploy::progress::rows::Replica {
             machine: MachineId::random(),
+            server: "s001",
             state: &completed,
             timing: Timing::Finished(Duration::from_secs(5)),
             starts,

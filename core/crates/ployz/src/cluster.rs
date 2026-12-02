@@ -1298,12 +1298,19 @@ pub(crate) fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcErr
     // Named in the details too, as a lost reply is, so a refusal after it can still say
     // which Machine may have done the call.
     let (timed_out, stalled) = (error.timed_out(), error.stalled());
-    let mut silent = unanswered_by(machine_id, rpc_error(error));
-    if stalled {
-        silent = silent.stalled_call();
-    } else if timed_out {
-        silent = silent.timed_out_call();
-    }
+    let mut silent = match stalled {
+        Some(stalled) => {
+            let error = rpc_error(error);
+            RpcError::unanswered_target(
+                error.code,
+                format!("Machine {machine_id} {}", stalled.words()),
+            )
+            .with_causes(error.cause)
+            .stalled_call(stalled.0)
+        }
+        None if timed_out => unanswered_by(machine_id, rpc_error(error)).timed_out_call(),
+        None => unanswered_by(machine_id, rpc_error(error)),
+    };
     if let serde_json::Value::Object(details) = &mut silent.details {
         details.insert("machine_id".into(), machine_id.to_string().into());
     }
@@ -1997,9 +2004,9 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     let kept = RpcError::unanswered_target(error.code, error.message).with_causes(error.cause);
     match (unreached, stalled, timed_out) {
         (true, _, _) => kept.undialed_target(),
-        (false, true, _) => kept.stalled_call(),
-        (false, false, true) => kept.timed_out_call(),
-        (false, false, false) => kept,
+        (false, Some(ployz_core::Stalled(step)), _) => kept.stalled_call(step),
+        (false, None, true) => kept.timed_out_call(),
+        (false, None, false) => kept,
     }
 }
 

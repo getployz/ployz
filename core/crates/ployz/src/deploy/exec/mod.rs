@@ -330,7 +330,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pulling = pulls
         .iter()
         .enumerate()
-        .map(|(at, pull)| async move { Done::Pulled(at, pull.run(client, auth, holders).await) })
+        .map(|(at, pull)| async move {
+            Done::Pulled(at, pull.run(client, progress, auth, holders).await)
+        })
         .collect::<FuturesUnordered<_>>();
 
     loop {
@@ -1014,24 +1016,32 @@ struct Pull<'a> {
     owner: usize,
     spec: &'a ResolvedServiceSpec,
     tasks: BTreeSet<usize>,
+    consumers: Vec<usize>,
 }
 
 impl Pull<'_> {
     async fn run<C: DeployOperations>(
         &self,
         client: &C,
+        progress: &Progress,
         auth: &BTreeMap<ServiceName, SealedLogin>,
         holders: &ImageHolders,
     ) -> Result<ImagePulled, ExecutionError> {
-        client
-            .ensure_image(
-                &self.machine,
-                self.spec,
-                auth.get(&self.spec.name).cloned(),
-                holders,
+        let pulled = progress
+            .showing_pull(
+                self.consumers.clone(),
+                client.ensure_image(
+                    &self.machine,
+                    self.spec,
+                    auth.get(&self.spec.name).cloned(),
+                    holders,
+                ),
             )
-            .await
-            .map_err(|error| machine_error(MachineAction::PullImage, error))
+            .await;
+        for index in &self.consumers {
+            progress.set_pending_after_pull(*index);
+        }
+        pulled.map_err(|error| machine_error(MachineAction::PullImage, error))
     }
 }
 
@@ -1053,8 +1063,10 @@ fn pulls<'a>(operations: &'a [DeployOperation], groups: &[ServiceGroup]) -> Vec<
                 owner: index,
                 spec,
                 tasks: BTreeSet::new(),
+                consumers: Vec::new(),
             });
         pull.tasks.insert(index);
+        pull.consumers.push(index);
         if strength(spec.container.pull_policy) > strength(pull.spec.container.pull_policy) {
             pull.owner = index;
             pull.spec = spec;

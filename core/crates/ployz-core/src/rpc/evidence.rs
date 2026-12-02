@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use ts_rs::TS;
 
 use super::{DiskFull, RpcError, RpcErrorCode};
-use crate::{MachineId, PullPolicy};
+use crate::{MachineId, PullPolicy, ServerStep};
 
 /// A typed body of [`RpcError::details`]: the whole value when [`Self::KEY`] is `None`,
 /// else the value under that key.
@@ -200,17 +200,36 @@ impl Mark for TimedOut {
 /// The target stopped reporting progress on a progress row for the caller's whole idle
 /// window: its work is hung or gone, not slow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stalled;
+pub struct Stalled(pub Option<ServerStep>);
+
+impl Stalled {
+    #[must_use]
+    pub fn words(self) -> String {
+        match self.0 {
+            Some(step) => format!("stopped making progress while {}", step.doing()),
+            None => "stopped making progress".to_owned(),
+        }
+    }
+}
 
 impl Mark for Stalled {
     const CREATES_OBJECT: bool = true;
 
     fn insert(&self, fields: &mut Map<String, Value>) {
         fields.insert("stalled".into(), Value::Bool(true));
+        if let Some(step) = self.0.and_then(|step| serde_json::to_value(step).ok()) {
+            fields.insert("stalled_in".into(), step);
+        }
     }
 
     fn read(details: &Value) -> Option<Self> {
-        (details.get("stalled").and_then(Value::as_bool) == Some(true)).then_some(Self)
+        (details.get("stalled").and_then(Value::as_bool) == Some(true)).then(|| {
+            Self(
+                details
+                    .get("stalled_in")
+                    .and_then(|step| ServerStep::deserialize(step).ok()),
+            )
+        })
     }
 }
 
@@ -420,5 +439,13 @@ mod tests {
                 .evidence::<Keyed>(),
             None
         );
+    }
+
+    #[test]
+    fn a_stall_in_a_known_step_still_reads_as_stalled_to_an_older_reader() {
+        let error = RpcError::conflict("m").stalled_call(Some(ServerStep::Creating));
+        assert_eq!(error.details.get("stalled"), Some(&json!(true)));
+        assert!(error.stalled());
+        assert_eq!(error.stalled_in(), Some(ServerStep::Creating));
     }
 }

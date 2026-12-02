@@ -223,6 +223,67 @@ impl Progress {
         self.emit();
     }
 
+    pub(super) fn showing<T>(
+        &self,
+        rows: Vec<usize>,
+        call: impl Future<Output = T>,
+    ) -> impl Future<Output = T> {
+        self.hearing(rows, call, Self::set_work)
+    }
+
+    pub(super) fn showing_pull<T>(
+        &self,
+        rows: Vec<usize>,
+        call: impl Future<Output = T>,
+    ) -> impl Future<Output = T> {
+        self.hearing(rows, call, Self::set_pull_work)
+    }
+
+    fn hearing<T>(
+        &self,
+        rows: Vec<usize>,
+        call: impl Future<Output = T>,
+        heard: fn(&Self, usize, ployz_core::ServerWork),
+    ) -> impl Future<Output = T> {
+        let (sent, mut reports) = tokio::sync::watch::channel(None);
+        let mut call = Box::pin(crate::cluster::progress::reporting(sent, call));
+        async move {
+            loop {
+                tokio::select! {
+                    answer = &mut call => return answer,
+                    Ok(()) = reports.changed() => {
+                        if let Some(work) = reports.borrow_and_update().clone() {
+                            for index in &rows {
+                                heard(self, *index, work.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn set_pending_after_pull(&self, index: usize) {
+        let changed = match self.rows().get_mut(index) {
+            Some(row)
+                if matches!(
+                    row.status,
+                    OperationStatus::Running {
+                        phase: OperationPhase::Starting | OperationPhase::PullingImage,
+                        ..
+                    }
+                ) =>
+            {
+                row.status = OperationStatus::Pending;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.emit();
+        }
+    }
+
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
         let changed = match self.rows().get_mut(index) {
             Some(OperationRow {
@@ -233,6 +294,42 @@ impl Progress {
                 true
             }
             _ => false,
+        };
+        if changed {
+            self.emit();
+        }
+    }
+
+    fn set_pull_work(&self, index: usize, reported: ployz_core::ServerWork) {
+        let changed = match self.rows().get_mut(index) {
+            Some(OperationRow { status, .. }) => {
+                let pulling = matches!(
+                    status,
+                    OperationStatus::Running {
+                        phase: OperationPhase::PullingImage,
+                        ..
+                    }
+                );
+                let now = if pulling
+                    || matches!(reported.phase, ployz_core::ServerPhase::Pulling { .. })
+                {
+                    OperationStatus::Running {
+                        phase: OperationPhase::PullingImage,
+                        work: Some(reported),
+                    }
+                } else if reported.waiting() {
+                    OperationStatus::Running {
+                        phase: OperationPhase::Starting,
+                        work: Some(reported),
+                    }
+                } else {
+                    OperationStatus::Pending
+                };
+                let changed = *status != now;
+                *status = now;
+                changed
+            }
+            None => false,
         };
         if changed {
             self.emit();

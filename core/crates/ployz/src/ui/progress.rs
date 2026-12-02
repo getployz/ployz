@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use ployz_core::{
     ContainerId, DeployWarning, InPlaceChange, MachineId, MachineName, ObservationKind,
-    QualifiedService,
+    QualifiedService, ServerStep,
 };
 use ployz_store::{DeploymentId, RowPhase};
 use unicode_segmentation::UnicodeSegmentation;
@@ -94,6 +94,7 @@ pub(crate) struct GraphService {
     /// Servers the Service runs on once this Deploy completed it, kept copies included;
     /// until then, and for a removal, the Servers the Deploy works on.
     pub machines: BTreeSet<MachineId>,
+    pub waiting: Option<(String, ployz_core::deploy_progress::ServerWait)>,
 }
 
 /// What a Service row's running work does.
@@ -135,6 +136,13 @@ impl GraphService {
             State::Pending => "waiting",
             State::Running(_) if self.work == Work::Remove => state.word(),
             State::Running(_) if self.work == Work::Retire => "switched",
+            State::Running(RowPhase::Starting)
+                if self.waiting.as_ref().is_some_and(|(_, wait)| {
+                    matches!(wait.step, ServerStep::Admitting | ServerStep::Queued)
+                }) =>
+            {
+                "waiting"
+            }
             State::Running(phase) => match phase {
                 RowPhase::StoppingContainer => "stopping old",
                 RowPhase::RemovingContainer => "removing old",
@@ -144,6 +152,7 @@ impl GraphService {
                 RowPhase::Compensating => "rolling back",
                 RowPhase::WaitingForSwitch => "switching",
                 RowPhase::Unrecognized => "working",
+                RowPhase::PullingImage => "pulling",
                 RowPhase::Starting
                 | RowPhase::CreatingContainer
                 | RowPhase::StartingContainer
@@ -236,6 +245,7 @@ impl State {
             Self::Pending => "pending",
             Self::Running(phase) => match phase {
                 RowPhase::Starting => "starting",
+                RowPhase::PullingImage => "pulling",
                 RowPhase::CreatingContainer => "creating",
                 RowPhase::StartingContainer => "starting",
                 RowPhase::WaitingForHealth => "waiting for health",
@@ -737,6 +747,30 @@ fn paint(text: &str, tone: Tone, color: bool) -> String {
 }
 
 fn word(row: &Row, frame: &Frame) -> String {
+    let phase = phase(row, frame);
+    match waiting(row) {
+        Some((server, wait)) if wait.step == ServerStep::Queued => {
+            format!("{phase} · queued on {server}")
+        }
+        Some((server, wait)) => {
+            let disk = if wait.slow_disk { " (slow disk)" } else { "" };
+            format!(
+                "{phase} · waiting on {server}{disk} · {}",
+                wait.step.doing()
+            )
+        }
+        None => phase,
+    }
+}
+
+fn waiting(row: &Row) -> Option<&(String, ployz_core::deploy_progress::ServerWait)> {
+    match (&row.subject, &row.state) {
+        (Subject::Service(graph), State::Running(_)) => graph.waiting.as_ref(),
+        _ => None,
+    }
+}
+
+fn phase(row: &Row, frame: &Frame) -> String {
     match &row.subject {
         Subject::Service(graph) => {
             let word = service_word(row, frame, graph);
@@ -1164,12 +1198,14 @@ fn phases(previous: Option<&Frame>, frame: &Frame) -> Vec<(&'static str, serde_j
     };
     let mut events = Vec::new();
     for row in &frame.rows {
-        let phase = word(row, frame);
+        let now = phase(row, frame);
+        let wait = waiting(row);
         let unchanged = previous.is_some_and(|previous| {
             previous.rows.iter().any(|old| {
                 old.subject.same_identity(&row.subject)
                     && old.detail == row.detail
-                    && word(old, previous) == phase
+                    && phase(old, previous) == now
+                    && waiting(old) == wait
             })
         });
         if unchanged {
@@ -1200,7 +1236,13 @@ fn phases(previous: Option<&Frame>, frame: &Frame) -> Vec<(&'static str, serde_j
                 "node"
             }
         };
-        fields.insert("phase".into(), phase.into());
+        fields.insert("phase".into(), now.into());
+        if let Some((server, wait)) = wait
+            && let Ok(serde_json::Value::Object(mut wait)) = serde_json::to_value(wait)
+        {
+            wait.insert("server".into(), server.as_str().into());
+            fields.insert("wait".into(), wait.into());
+        }
         if let Some(detail) = &row.detail {
             fields.insert("detail".into(), detail.as_str().into());
         }

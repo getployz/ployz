@@ -1642,6 +1642,14 @@ impl LocalMachine {
             .await
             else {
                 let (last_check, oom_killed) = seen;
+                if !oom_killed {
+                    return Err(ployz_core::RpcError::new(
+                        ployz_core::RpcErrorCode::Unavailable,
+                        "Docker stopped answering health checks",
+                    )
+                    .stalled_call(Some(ployz_core::ServerStep::Settling))
+                    .into());
+                }
                 return Ok(HealthVerdict::TimedOut {
                     deadline_millis: u64::try_from(limit.as_millis()).ok(),
                     last_check,
