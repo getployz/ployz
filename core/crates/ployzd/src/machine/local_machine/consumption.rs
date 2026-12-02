@@ -694,6 +694,7 @@ impl ConsumptionLog {
         now: Timestamp,
     ) -> Result<Vec<ployz_core::authority::join::JoinAllocation>, Error> {
         self.read(Error::JoinRecord, |tx| {
+            let at = floored(tx, now)?;
             let mut statement = tx.prepare("SELECT approval, reply FROM joins")?;
             let rows = statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -706,7 +707,7 @@ impl ConsumptionLog {
                 }
                 let approval: Signed<JoinApproval> = parsed(&approval)?;
                 if let Ok(body) = approval.open()
-                    && body.expires_at >= now
+                    && ployz_core::authority::join::windows(&approval, at).is_ok()
                 {
                     admitted.push(body.machine);
                 }

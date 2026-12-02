@@ -98,10 +98,9 @@ impl LocalMachine {
         let admitted = self
             .approvals
             .unexpired_admissions(ployz_core::authority::Timestamp::now())?;
-        let unpublished = admitted.iter().filter(|joiner| {
-            joiner.id != request.machine_id
-                && snapshot.machines.iter().all(|peer| peer.id != joiner.id)
-        });
+        let unpublished = admitted
+            .iter()
+            .filter(|joiner| snapshot.machines.iter().all(|peer| peer.id != joiner.id));
         if snapshot
             .machines
             .iter()
