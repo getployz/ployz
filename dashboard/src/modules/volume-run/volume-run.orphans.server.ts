@@ -129,12 +129,8 @@ export const cleanOrphans = (organizationId: string) =>
     Effect.catch((error) => Effect.logWarning("Orphan cleanup failed.", { organizationId, error }).pipe(Effect.as(NO_RUNS))),
   );
 
-/**
- * Whether applied Deployment `deploymentId` removed a Volume, whose mirrors it may have orphaned. False when Cloud
- * couldn't read it: the hourly sweep looks then.
- */
-export const deploymentRemovedVolume = (organizationId: string, deploymentId: string) =>
-  readStore(organizationId, { query: "deployment", id: deploymentId }).pipe(
+export const scansForOrphansNow = (organizationId: string, deploymentId: string, removedEnvironment: boolean) =>
+  removedEnvironment ? Effect.succeed(true) : readStore(organizationId, { query: "deployment", id: deploymentId }).pipe(
     Effect.map((deployment) => deployment.nodes.some((node) => node.type === "volume" && node.outcome === "removed")),
     Effect.catch((error) => Effect.logWarning("Deployment unread; the hourly sweep looks for its orphans.", { organizationId, deploymentId, error }).pipe(Effect.as(false))),
   );
