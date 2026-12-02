@@ -11,7 +11,7 @@ use hickory_server::proto::{
     op::{Message, Metadata, Query as WireQuery, ResponseCode},
     rr::{Name, RData, Record, RecordType, rdata::A},
 };
-use ployz_core::{CopyRotation, MachineId};
+use ployz_core::{ContainerObservation, CopyRotation, MachineId};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -38,6 +38,9 @@ const SETTLE: Duration = Duration::from_secs(5);
 const SILENCE: Duration = Duration::from_millis(300);
 const INTERNAL: &str = "api.app.internal.";
 const FORWARDED: &str = "example.com.";
+const CONTAINERS: &str = "SELECT id, machine_id, container FROM containers ORDER BY id";
+const BURST: u16 = 20;
+const NO_REFRESH: Duration = Duration::from_secs(3600);
 
 struct Harness {
     dir: TempDir,
@@ -383,7 +386,7 @@ async fn a_stalled_resnapshot_reconnects_on_the_refresh() {
 async fn a_failed_rebuild_is_retried_on_the_tick() {
     let mut harness = Harness::new();
     // Only the membership tick may retry here, not the slow re-read.
-    harness.refresh = Duration::from_secs(3600);
+    harness.refresh = NO_REFRESH;
     harness.publish_replicas(2).await;
     let shutdown = CancellationToken::new();
     let process = harness.spawn(&shutdown);
@@ -399,6 +402,114 @@ async fn a_failed_rebuild_is_retried_on_the_tick() {
 
     shutdown.cancel();
     assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
+}
+
+#[tokio::test]
+async fn a_burst_of_container_changes_is_read_once() {
+    let mut harness = Harness::new();
+    harness.refresh = NO_REFRESH;
+    harness.publish_replicas(BURST).await;
+    let shutdown = CancellationToken::new();
+    let process = harness.spawn(&shutdown);
+    harness.wait_for_replicas(BURST.into()).await;
+
+    let reading = harness.cluster.hold_query(CONTAINERS, 1);
+    let store = harness.cluster.store();
+    let mut sent_out = replica_observations(BURST)
+        .into_iter()
+        .skip(1)
+        .map(sent_out);
+    store
+        .publish_container(&sent_out.next().unwrap())
+        .await
+        .unwrap();
+    reading.wait().await;
+    for replica in sent_out {
+        store.publish_container(&replica).await.unwrap();
+    }
+    let held = harness.cluster.snapshot_reads();
+    reading.wait().await;
+
+    harness.wait_for_replicas(1).await;
+    harness.ticks(4).await;
+    let reads = harness.cluster.snapshot_reads() - held;
+    assert!(
+        reads <= 2,
+        "{} changes landed during one read and cost {reads} more",
+        BURST - 2
+    );
+
+    shutdown.cancel();
+    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
+}
+
+#[tokio::test]
+async fn steady_container_changes_cannot_put_off_a_withdrawal() {
+    let mut harness = Harness::new();
+    harness.refresh = NO_REFRESH;
+    harness.publish_replicas(3).await;
+    let shutdown = CancellationToken::new();
+    let process = harness.spawn(&shutdown);
+    harness.wait_for_replicas(3).await;
+
+    let store = harness.cluster.store();
+    let mut withdrawn = sent_out(replica_observations(3).pop().unwrap());
+    let started = Instant::now();
+    let churn = tokio::spawn(async move {
+        for change in 0_u64.. {
+            withdrawn
+                .try_update(|parts| parts.display_name = format!("api-{change}"))
+                .unwrap();
+            store.publish_container(&withdrawn).await.unwrap();
+        }
+    });
+    harness.wait_for_replicas(2).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the withdrawal took {:?}",
+        started.elapsed()
+    );
+    assert!(!churn.is_finished());
+    churn.abort();
+
+    shutdown.cancel();
+    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
+}
+
+#[tokio::test]
+async fn a_re_read_from_before_a_withdrawal_cannot_restore_it() {
+    let harness = Harness::new();
+    harness.publish_replicas(2).await;
+    let shutdown = CancellationToken::new();
+    let process = harness.spawn(&shutdown);
+    harness.wait_for_replicas(2).await;
+
+    let stale = harness.cluster.hold_query(CONTAINERS, 1);
+    stale.wait().await;
+    let withdrawn = sent_out(replica_observations(2).pop().unwrap());
+    harness
+        .cluster
+        .store()
+        .publish_container(&withdrawn)
+        .await
+        .unwrap();
+    harness.wait_for_replicas(1).await;
+    let next = harness.cluster.hold_query(CONTAINERS, 1);
+    stale.wait().await;
+
+    next.wait().await;
+    assert_eq!(harness.answers().await.map(|a| a.len()), Some(1));
+    next.wait().await;
+
+    shutdown.cancel();
+    assert_eq!(process.await.unwrap().unwrap(), DnsExit::Stopped);
+}
+
+fn sent_out(mut replica: ContainerObservation) -> ContainerObservation {
+    replica
+        .try_update(|parts| parts.rotation = Some(CopyRotation::Out))
+        .unwrap();
+    replica
 }
 
 // The daemon runs multi-threaded; there a stop can race the queued UDP send.
