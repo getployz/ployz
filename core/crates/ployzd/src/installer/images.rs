@@ -16,16 +16,13 @@ pub(super) fn spawn_first_pulls() {
     };
     tokio::spawn(async move {
         for image in crate::images::FIRST {
-            if let Err(error) = crate::docker_image::prepare_image(
+            let _ = crate::docker_image::prepare_image(
                 &docker,
                 image,
                 ployz_core::PullPolicy::Missing,
                 None,
             )
-            .await
-            {
-                tracing::debug!(image, error = %ployz_core::error_chain::inline(&error), "left the image to the daemon");
-            }
+            .await;
         }
     });
 }
