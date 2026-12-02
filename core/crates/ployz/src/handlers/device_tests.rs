@@ -355,7 +355,10 @@ fn each_device_command_parses_and_reaches_its_connection() {
     let code = key(0).code().to_string();
     let check = key(0).check_code().to_string();
     for ((args, handler), via) in [
-        (vec!["ls"], list as fn(&ArgMatches) -> Result<(), Error>),
+        (
+            vec!["ls"],
+            list as fn(&ArgMatches, crate::ui::Answer) -> Result<crate::ui::Done, Error>,
+        ),
         (vec!["rm", &code], remove),
         (vec!["rm", &check], remove),
         (vec!["approve", &check, "--yes"], super::approve),
@@ -378,7 +381,10 @@ fn each_device_command_parses_and_reaches_its_connection() {
             )
             .unwrap();
 
-        let message = handler(&root).unwrap_err().report().message;
+        let message = handler(&root, crate::ui::Answer::granted())
+            .unwrap_err()
+            .report()
+            .message;
 
         assert_eq!(
             message, "Ployz couldn't reach your Server's daemon.",
@@ -398,7 +404,9 @@ fn each_device_command_parses_and_reaches_its_connection() {
             &connect,
         ])
         .unwrap();
-    let refused = super::approve(&unconfirmed).unwrap_err().report();
+    let refused = super::approve(&unconfirmed, crate::ui::Answer::granted())
+        .unwrap_err()
+        .report();
     assert_eq!(refused.code, RpcErrorCode::ConfirmationRequired);
     assert_eq!(
         refused.message,
@@ -419,7 +427,9 @@ fn each_device_command_parses_and_reaches_its_connection() {
             "--yes",
         ])
         .unwrap();
-    let refused = super::approve(&by_name).unwrap_err().report();
+    let refused = super::approve(&by_name, crate::ui::Answer::granted())
+        .unwrap_err()
+        .report();
     assert!(
         refused.message.contains("20 letters and digits 2 to 7"),
         "{}",
@@ -483,7 +493,7 @@ async fn rm_names_each_passkey_a_device_that_removed_itself_approved_which_stays
     let _json = crate::ui::test_mode(true);
     let (finished, printed) = crate::ui::captured(|| {
         removed.warn_approved_passkeys(code);
-        removed.finish()
+        removed.finish(crate::ui::Answer::granted())
     });
     finished.unwrap();
     let printed = printed.unwrap();
@@ -823,7 +833,7 @@ async fn rm_again_after_a_partial_removal_hands_the_full_key_from_a_removal_reco
         ]
     );
     let _json = crate::ui::test_mode(true);
-    let (finished, _) = crate::ui::captured(|| settled.finish());
+    let (finished, _) = crate::ui::captured(|| settled.finish(crate::ui::Answer::granted()));
     finished.unwrap();
     server.abort();
 }
@@ -853,7 +863,7 @@ async fn rm_without_the_full_key_is_partial_where_a_server_could_have_marked_it(
         ]
     );
     let _json = crate::ui::test_mode(true);
-    let (finished, printed) = crate::ui::captured(|| settled.finish());
+    let (finished, printed) = crate::ui::captured(|| settled.finish(crate::ui::Answer::granted()));
     assert_eq!(finished.unwrap_err().printed_exit(), Some(3));
     let printed = printed.unwrap();
     let not_marked = printed
