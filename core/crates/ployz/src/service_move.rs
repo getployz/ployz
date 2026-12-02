@@ -329,7 +329,7 @@ pub(crate) fn plan(
             why: NoServices::Down,
         });
     }
-    let requested = newest.to_requested();
+    let requested = copy.resolved_spec.to_requested();
     let share_on_to = if requested.rows.is_empty() {
         match requested.held_on(&to.machine) {
             Some(held) => held,

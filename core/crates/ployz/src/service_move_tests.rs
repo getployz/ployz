@@ -341,3 +341,18 @@ fn an_avoided_server_takes_the_move_and_says_so() {
     assert_eq!(planned.avoids.as_deref(), Some("spot=true"));
     assert!(moving(&snapshot, "s3", None).unwrap().avoids.is_none());
 }
+
+#[test]
+fn a_move_is_weighed_on_the_spec_its_copy_sends() {
+    let plain = replicated(2);
+    let mut avoiding = plain.clone();
+    avoiding.preferences = Some(Box::new(
+        serde_json::from_value(json!({ "avoid": { "labels": { "spot": "true" } } })).unwrap(),
+    ));
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &avoiding), copy('b', '3', 2, &plain)]);
+    *on(&mut snapshot, '2') = labelled(server('2'), "spot", "true");
+
+    let planned = moving(&snapshot, "s2", Some("s1")).unwrap();
+
+    assert_eq!(planned.avoids.as_deref(), Some("spot=true"));
+}
