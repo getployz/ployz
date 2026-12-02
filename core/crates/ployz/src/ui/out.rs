@@ -31,8 +31,6 @@ pub(crate) enum Output {
 #[derive(Debug)]
 pub(crate) struct Done(());
 
-/// A command's handler, by the kind of output it declares. Calling it is what hands the
-/// handler its writer.
 #[derive(Clone, Copy)]
 pub(crate) enum Run {
     Result(fn(&ArgMatches, Answer) -> Result<Done, Failure>),
@@ -70,7 +68,6 @@ impl Answer {
         Self(())
     }
 
-    /// For the answers dispatch gives outside any [`Run`]: `--version` and a published command.
     pub(crate) const fn unlisted() -> Self {
         Self(())
     }
@@ -148,8 +145,7 @@ impl Follow {
         Self(())
     }
 
-    /// For `server add` run through the installer seam, which no [`Run`] dispatches.
-    pub(crate) const fn unlisted() -> Self {
+    pub(crate) const fn past_dispatch() -> Self {
         Self(())
     }
 

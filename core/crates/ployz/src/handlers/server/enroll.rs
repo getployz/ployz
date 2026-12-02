@@ -277,7 +277,7 @@ where
         clippy::disallowed_methods,
         reason = "the seam a test runs server add through, past dispatch"
     )]
-    let out = crate::ui::Follow::unlisted();
+    let out = crate::ui::Follow::past_dispatch();
     enroll_as_add(
         out,
         &EnrollPlan::from_matches(root),

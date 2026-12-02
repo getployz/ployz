@@ -129,6 +129,10 @@ impl Verb {
         self.run.output()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "dispatch: the command's own declared kind"
+    )]
     pub(crate) fn call(&self, matches: &ArgMatches) -> Result<(), Error> {
         self.run.call(matches)
     }
