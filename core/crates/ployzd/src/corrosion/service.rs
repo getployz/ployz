@@ -194,6 +194,7 @@ impl CorrosionConfig {
                 addr: self.gossip_address,
                 bootstrap: self.sorted_bootstrap(),
                 plaintext: true,
+                compression: CompressionConfig { enabled: true },
             },
             api: ApiConfig {
                 addr: self.api_address,
@@ -647,6 +648,12 @@ struct GossipConfig {
     addr: SocketAddr,
     bootstrap: Vec<String>,
     plaintext: bool,
+    compression: CompressionConfig,
+}
+
+#[derive(Serialize)]
+struct CompressionConfig {
+    enabled: bool,
 }
 
 #[derive(Serialize)]
