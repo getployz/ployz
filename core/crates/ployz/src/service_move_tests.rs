@@ -215,6 +215,25 @@ fn two_servers_under_one_name_are_two_holders() {
 }
 
 #[test]
+fn a_holder_sharing_its_name_with_any_server_is_named_by_id() {
+    let spec = replicated(1);
+    let mut snapshot = cluster(vec![copy('a', '1', 1, &spec)]);
+    on(&mut snapshot, '3').machine.name = MachineName::parse("s1").unwrap();
+
+    let one = id('1').to_string();
+    let MoveRefusal::NoCopy { servers, .. } = plan(
+        &snapshot,
+        &ServiceSelector::parse("web").unwrap(),
+        &target("s2"),
+        Some(&target(&id('3').to_string())),
+    )
+    .unwrap_err() else {
+        panic!("the server renamed s1 holds no copy");
+    };
+    assert_eq!(servers, [MachineTarget::parse(one).unwrap()]);
+}
+
+#[test]
 fn a_server_that_takes_no_new_copies_refuses_the_move() {
     let spec = replicated(1);
     let mut snapshot = cluster(vec![copy('a', '1', 1, &spec)]);

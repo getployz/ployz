@@ -267,20 +267,20 @@ pub(crate) fn plan(
         })
         .map(|observed| &observed.machine)
         .collect::<Vec<_>>();
-    let mut holders = holding
-        .iter()
-        .map(|machine| {
-            if holding
-                .iter()
-                .any(|other| other.id != machine.id && other.name == machine.name)
-            {
-                MachineTarget::from(&machine.id)
-            } else {
-                MachineTarget::parse(machine.name.as_str())
-                    .expect("a Machine Name is a Machine Target")
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut holders =
+        holding
+            .iter()
+            .map(|machine| {
+                if snapshot.machines.iter().any(|other| {
+                    other.machine.id != machine.id && other.machine.name == machine.name
+                }) {
+                    MachineTarget::from(&machine.id)
+                } else {
+                    MachineTarget::parse(machine.name.as_str())
+                        .expect("a Machine Name is a Machine Target")
+                }
+            })
+            .collect::<Vec<_>>();
     holders.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     let unfinished = snapshot
         .containers
