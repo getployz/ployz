@@ -1,5 +1,3 @@
-//! The routes `ployz-wg` carries to its peers, and the one writer that changes them.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -12,12 +10,9 @@ use serde::Deserialize;
 
 use crate::network::{NetworkError, WIREGUARD_INTERFACE_NAME, checked_command};
 
-/// A route on `ployz-wg` as Ployz writes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct RouteSpec {
-    /// The WireGuard peer whose allowed IPs hold the route's prefix.
     pub(super) owner: WireGuardPublicKey,
-    /// Preferred source, set on IPv4 routes only.
     pub(super) source: Option<Ipv4Addr>,
     /// Caps the packets sent on the route below the device MTU; the kernel also derives
     /// the TCP MSS it advertises to that peer from it.
@@ -29,7 +24,6 @@ pub(super) trait RouteWriter {
     fn delete(&mut self, prefix: IpNet) -> Result<(), NetworkError>;
 }
 
-/// Writes routes with `ip`.
 pub(super) struct IpRoute;
 
 impl RouteWriter for IpRoute {
@@ -55,7 +49,6 @@ impl RouteWriter for IpRoute {
         checked_command("ip", &args).map(|_| ())
     }
 
-    /// A route already gone counts as deleted.
     fn delete(&mut self, prefix: IpNet) -> Result<(), NetworkError> {
         let family = Family::of(&prefix);
         let prefix = prefix.to_string();
@@ -70,13 +63,13 @@ impl RouteWriter for IpRoute {
                 WIREGUARD_INTERFACE_NAME,
             ],
         ) {
-            Err(NetworkError::Command { stderr, .. }) if stderr.ends_with("No such process") => {
-                Ok(())
-            }
+            Err(NetworkError::Command { stderr, .. }) if stderr.ends_with(ROUTE_ABSENT) => Ok(()),
             deleted => deleted.map(|_| ()),
         }
     }
 }
+
+const ROUTE_ABSENT: &str = "No such process";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Family {
@@ -109,7 +102,6 @@ impl fmt::Display for Family {
     }
 }
 
-/// A route the kernel holds on `ployz-wg`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct KernelRoute {
     pub(super) source: Option<IpAddr>,
@@ -122,7 +114,6 @@ impl KernelRoute {
     }
 }
 
-/// The main table's routes on `ployz-wg` for `family`, by prefix.
 pub(super) fn kernel_routes(family: Family) -> Result<BTreeMap<IpNet, KernelRoute>, NetworkError> {
     let output = checked_command(
         "ip",
@@ -171,20 +162,31 @@ pub(super) fn parse_routes(json: &[u8]) -> Result<BTreeMap<IpNet, KernelRoute>, 
         .collect())
 }
 
-/// The prefixes Ployz manages on `ployz-wg`, each with the route last confirmed there, or
-/// `None` while what the kernel holds for it is unknown. A prefix stays managed until its
-/// route is confirmed deleted or absent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Managed {
+    Unconfirmed,
+    Confirmed(RouteSpec),
+}
+
+enum Held<'table> {
+    Unknown,
+    Absent,
+    Route(&'table KernelRoute),
+}
+
 #[derive(Debug, Default)]
-pub(super) struct ManagedRoutes(BTreeMap<IpNet, Option<RouteSpec>>);
+pub(super) struct ManagedRoutes(BTreeMap<IpNet, Managed>);
 
 impl ManagedRoutes {
-    /// Prefixes whose routes may or may not be installed, such as a retained device's.
     pub(super) fn unconfirmed(prefixes: impl IntoIterator<Item = IpNet>) -> Self {
-        Self(prefixes.into_iter().map(|prefix| (prefix, None)).collect())
+        Self(
+            prefixes
+                .into_iter()
+                .map(|prefix| (prefix, Managed::Unconfirmed))
+                .collect(),
+        )
     }
 
-    /// Write each route of `desired` that isn't confirmed as it is. Every write is tried;
-    /// the first failure is returned.
     pub(super) fn install(
         &mut self,
         desired: &BTreeMap<IpNet, RouteSpec>,
@@ -192,7 +194,7 @@ impl ManagedRoutes {
     ) -> Result<(), NetworkError> {
         let mut failure = None;
         for (prefix, route) in desired {
-            if self.0.get(prefix) == Some(&Some(*route)) {
+            if self.0.get(prefix) == Some(&Managed::Confirmed(*route)) {
                 continue;
             }
             if let Err(error) = self.write(*prefix, *route, writer) {
@@ -202,21 +204,24 @@ impl ManagedRoutes {
         failure.map_or(Ok(()), Err)
     }
 
-    /// Delete each managed prefix `desired` lacks. One whose delete fails stays managed, so
-    /// a later prune or audit deletes it, or finds it gone.
     pub(super) fn prune(
         &mut self,
         desired: &BTreeMap<IpNet, RouteSpec>,
         writer: &mut impl RouteWriter,
     ) {
-        self.0
-            .retain(|prefix, _| desired.contains_key(prefix) || writer.delete(*prefix).is_err());
+        let gone = self
+            .0
+            .keys()
+            .filter(|prefix| !desired.contains_key(prefix))
+            .copied()
+            .collect::<Vec<_>>();
+        for prefix in gone {
+            if writer.delete(prefix).is_ok() {
+                self.0.remove(&prefix);
+            }
+        }
     }
 
-    /// Repair `family`'s managed and desired routes against `table`, what the kernel holds for that
-    /// family on `ployz-wg`. With no `table`, as when it couldn't be read, each desired route
-    /// is written again and no prefix is dropped unless its delete succeeds. Every write is
-    /// tried; the first failure is returned.
     pub(super) fn audit(
         &mut self,
         family: Family,
@@ -233,20 +238,23 @@ impl ManagedRoutes {
             .collect::<BTreeSet<_>>();
         let mut failure = None;
         for prefix in prefixes {
-            let held = table.map(|table| table.get(&prefix));
-            match desired.get(&prefix) {
-                Some(route) if held.flatten().is_some_and(|held| held.carries(route)) => {
-                    self.0.insert(prefix, Some(*route));
+            let held = match table {
+                None => Held::Unknown,
+                Some(table) => table.get(&prefix).map_or(Held::Absent, Held::Route),
+            };
+            match (desired.get(&prefix), held) {
+                (Some(route), Held::Route(held)) if held.carries(route) => {
+                    self.0.insert(prefix, Managed::Confirmed(*route));
                 }
-                Some(route) => {
+                (Some(route), _) => {
                     if let Err(error) = self.write(prefix, *route, writer) {
                         failure.get_or_insert(error);
                     }
                 }
-                None if held == Some(None) => {
+                (None, Held::Absent) => {
                     self.0.remove(&prefix);
                 }
-                None => {
+                (None, Held::Unknown | Held::Route(_)) => {
                     if writer.delete(prefix).is_ok() {
                         self.0.remove(&prefix);
                     }
@@ -263,7 +271,11 @@ impl ManagedRoutes {
         writer: &mut impl RouteWriter,
     ) -> Result<(), NetworkError> {
         let written = writer.replace(prefix, &route);
-        self.0.insert(prefix, written.is_ok().then_some(route));
+        let managed = match written {
+            Ok(()) => Managed::Confirmed(route),
+            Err(_) => Managed::Unconfirmed,
+        };
+        self.0.insert(prefix, managed);
         written
     }
 }

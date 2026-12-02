@@ -787,7 +787,6 @@ struct RecreatedStore {
     record: crate::machine::LocalMachineRecord,
     rows: Vec<Machine>,
     removed: BTreeSet<MachineId>,
-    /// What the Machine view last read, through the record as it stood then.
     view: Option<ReplicatedObservations<Machine, MachineId>>,
     pending: bool,
 }
@@ -805,7 +804,6 @@ impl RecreatedStore {
         }
     }
 
-    /// The view reads the store, then the mesh applies what it read.
     fn rebuild(&mut self, installed: &mut HashMap<Key, Peer>) {
         let snapshot = ReplicatedObservations {
             observations: self
@@ -823,7 +821,6 @@ impl RecreatedStore {
         self.apply(installed);
     }
 
-    /// A record change wakes the mesh only when it changes what the record accepts.
     fn set_record(&mut self, record: crate::machine::LocalMachineRecord) {
         if !record.peers_as(&self.record) {
             self.pending = true;
@@ -831,8 +828,6 @@ impl RecreatedStore {
         self.record = record;
     }
 
-    /// Applies the view's snapshot while a rebuild is pending, as `rebuild_when_pending`
-    /// does on each wake and tick, judging each row by the record as it is now.
     fn apply(&mut self, installed: &mut HashMap<Key, Peer>) {
         let Some(snapshot) = self.view.as_ref().filter(|_| self.pending) else {
             return;
@@ -868,7 +863,6 @@ impl RecreatedStore {
     }
 }
 
-/// `record` after a Forget of `forgotten` ran here: its row is still in the store.
 fn forgetting(
     record: &crate::machine::LocalMachineRecord,
     forgotten: &Machine,
@@ -890,9 +884,6 @@ fn forgetting(
     serde_json::from_value(wire.into()).unwrap()
 }
 
-/// A Forget denies the Machine here before its replicated delete lands. The record change
-/// rebuilds from the view's last snapshot, which still lists the row; the peer must go
-/// anyway, not wait for the delete.
 #[test]
 fn a_forgotten_machine_loses_its_peer_before_its_row_is_deleted() {
     let founder = machine(1, WireGuardPublicKey([1; 32]));
@@ -1854,8 +1845,6 @@ fn a_lowered_mtu_and_probe_reports_stay_with_the_peer_that_owns_the_routes() {
     assert!(!owns_routes(&owners, old.public_key, &old.allowed_ips));
 }
 
-/// Stands in for `ip`: the kernel's routes on `ployz-wg`, the writes and deletes asked of
-/// it, and the prefixes whose writes and deletes fail.
 #[derive(Default)]
 struct FakeRoutes {
     kernel: BTreeMap<IpNet, routes::KernelRoute>,
@@ -1918,9 +1907,6 @@ fn wanted(
     desired_routes(device, &[], lowered, GATEWAY)
 }
 
-/// The one-second retry of a plan that didn't settle reapplies the same peers. At 250
-/// Servers each retry rewrote 498 routes; now it writes none, and a join writes only the
-/// joiner's two.
 #[test]
 fn an_unsettled_retry_writes_no_routes_and_a_join_writes_only_its_own() {
     let peers = (1..=3)
@@ -1951,9 +1937,6 @@ fn an_unsettled_retry_writes_no_routes_and_a_join_writes_only_its_own() {
     assert_eq!((writes, deletes), (own, Vec::new()));
 }
 
-/// A restart keeps `ployz-wg` and its peers, but not the knowledge of which routes the
-/// kernel still holds: a route deleted while the daemon was down comes back, and a peer
-/// that departed in the meantime loses both of its routes.
 #[test]
 fn a_restart_restores_a_missing_route_and_deletes_a_departed_peers() {
     let kept = mesh_peer(1, "10.210.1.0/24");
@@ -1975,7 +1958,6 @@ fn a_restart_restores_a_missing_route_and_deletes_a_departed_peers() {
     );
 }
 
-/// Install every route `device` leads to straight into `ip`'s kernel, as an earlier run did.
 fn managed_routes_for(device: &[Peer], ip: &mut FakeRoutes) {
     let mut earlier = routes::ManagedRoutes::default();
     earlier
@@ -1984,9 +1966,6 @@ fn managed_routes_for(device: &[Peer], ip: &mut FakeRoutes) {
     ip.take();
 }
 
-/// An endpoint write sends a peer's full allowed IPs, so it can take an overlapping subnet
-/// from a peer whose routes carry a lowered MTU. Both of that peer's routes go back to the
-/// full MTU, and a late probe report from it can't lower them again.
 #[test]
 fn an_endpoint_write_that_takes_a_subnet_clears_the_old_mtu_for_good() {
     let old = mesh_peer(1, "10.210.1.0/24");
@@ -2034,7 +2013,6 @@ fn an_endpoint_write_that_takes_a_subnet_clears_the_old_mtu_for_good() {
     assert!(ip.kernel.values().all(|route| route.mtu.is_none()));
 }
 
-/// A write or delete that fails is tried again, and nothing that succeeded is.
 #[test]
 fn a_partial_route_change_retries_only_what_failed() {
     let [first, second, third] =
@@ -2061,11 +2039,6 @@ fn a_partial_route_change_retries_only_what_failed() {
     assert_eq!(ip.take(), (Vec::new(), Vec::new()));
 }
 
-/// The audit rewrites only a managed route the kernel lost or holds differently, in either
-/// family, and leaves healthy and unmanaged routes alone. A table it couldn't read isn't
-/// an empty one: each desired route of that family is written again, and nothing is
-/// dropped unless its delete succeeds. A pending delete whose route is confirmed absent
-/// stops being retried.
 #[test]
 fn the_audit_repairs_only_missing_or_wrong_managed_routes() {
     let healthy = mesh_peer(1, "10.210.1.0/24");

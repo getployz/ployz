@@ -78,7 +78,6 @@ impl MachineView {
     }
 }
 
-/// Whether two snapshots hold the same mesh, as [`MachineView::topology`] counts it.
 fn same_topology(
     before: &ReplicatedObservations<Machine, MachineId>,
     after: &ReplicatedObservations<Machine, MachineId>,
@@ -239,8 +238,6 @@ mod tests {
         server.abort();
     }
 
-    /// WireGuard follows the topology wake. Telemetry on a row must reach the view's readers
-    /// without rebuilding the mesh; every change to who peers, and where, must wake it.
     #[tokio::test]
     async fn telemetry_updates_the_view_without_waking_the_mesh() {
         let cluster = fake_cluster::FakeCluster::start();

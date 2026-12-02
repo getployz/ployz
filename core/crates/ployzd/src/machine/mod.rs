@@ -499,9 +499,6 @@ impl LocalMachineRecord {
         self.filters_peers
     }
 
-    /// Whether `other` would plan this Machine's WireGuard peers as this record does: the
-    /// same phase, own Machine and bootstrap, and the same authority over which rows and
-    /// peers it accepts. Saved endpoint selections don't count.
     pub(crate) fn peers_as(&self, other: &Self) -> bool {
         self.body == other.body
             && self.filters_peers == other.filters_peers

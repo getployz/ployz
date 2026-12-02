@@ -37,8 +37,6 @@ use super::{
     routes::{Family, IpRoute, RouteSpec, kernel_routes},
 };
 
-/// A peer's routes and the MTU set on them, kept while that peer's key holds both routes:
-/// a bootstrap apply keeps routes of peers it no longer plans.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Lowered {
     pub(super) mtu: u32,
@@ -46,7 +44,7 @@ pub(super) struct Lowered {
     pub(super) routes: [IpNet; 2],
 }
 
-/// The peer each allowed IP of the device leads to. WireGuard gives an allowed IP to one
+/// WireGuard gives an allowed IP to one
 /// peer only, so when two Machine Subnets overlap the route leads wherever WireGuard sends
 /// it, whatever the plan's order.
 pub(super) fn route_owners<'a>(
@@ -64,9 +62,6 @@ pub(super) fn route_owners<'a>(
         .collect()
 }
 
-/// Whether every one of `routes` leads to `owner`. A lowered MTU, or a probe report, of a
-/// peer that lost a route never touches the replacement Machine that took its freed IPv4
-/// subnet; that Machine starts at the full MTU, and its own probe lowers it again.
 pub(super) fn owns_routes(
     owners: &BTreeMap<IpNet, WireGuardPublicKey>,
     owner: WireGuardPublicKey,
@@ -75,10 +70,6 @@ pub(super) fn owns_routes(
     routes.iter().all(|route| owners.get(route) == Some(&owner))
 }
 
-/// The routes `ployz-wg` should carry: each allowed IP of the `device` peers but the
-/// `departing` ones, leading to the peer that holds it, with `gateway` as the source of
-/// IPv4 routes. A `lowered` MTU applies while its peer still holds both its routes; one
-/// whose peer lost either is dropped.
 pub(super) fn desired_routes<'a>(
     device: impl IntoIterator<Item = &'a Peer>,
     departing: &[&Key],
@@ -406,8 +397,7 @@ impl NetworkPlane {
             return;
         };
         // A report from a round that began before the peer lost its routes is stale. Read the
-        // owners now: an endpoint write can move an overlapping subnet's allowed IP. A device
-        // that can't be read owns nothing, so no report passes on a guess.
+        // owners now: an endpoint write can move an overlapping subnet's allowed IP.
         let Ok(device) = self.wireguard.read_interface_data() else {
             return;
         };
@@ -483,34 +473,23 @@ impl NetworkPlane {
         }
     }
 
-    /// Rebuild from the view's latest snapshot while `pending`, which stays set until a
-    /// rebuild settles. An unsettled rebuild may have added peers, so the same snapshot
-    /// must be applied again to prune them, even when no change wakes the mesh.
-    pub(super) async fn rebuild_when_pending(
+    pub(super) async fn rebuild_latest(
         &mut self,
         replicated: &ReplicatedStore,
         machines: &MachineView,
-        pending: &mut bool,
         local: &RecordOwner,
         memory: &EndpointMemory,
-    ) -> io::Result<()> {
-        if !*pending {
-            return Ok(());
-        }
+    ) -> io::Result<bool> {
         let Some(snapshot) = machines.current() else {
-            return Ok(());
+            return Ok(false);
         };
-        *pending = !self
-            .rebuild(replicated, &snapshot, local, memory)
+        self.rebuild(replicated, &snapshot, local, memory)
             .await
-            .map_err(io::Error::other)?;
-        Ok(())
+            .map_err(io::Error::other)
     }
 
     /// Whether the snapshot is settled. `false` when the store couldn't be read, or when
-    /// the device keeps a peer the snapshot doesn't list, so a later tick reads again. Rows
-    /// the record refuses now are left out, though the store accepted them when it read
-    /// the snapshot: a Forget denies the Machine here before its row is deleted.
+    /// the device keeps a peer the snapshot doesn't list, so a later tick reads again.
     async fn rebuild(
         &mut self,
         replicated: &ReplicatedStore,
@@ -754,8 +733,6 @@ impl NetworkPlane {
         self.routes.prune(&desired, &mut IpRoute);
     }
 
-    /// Repair the managed routes the kernel lost or holds differently from what the device's
-    /// peers lead to now. Routes Ployz doesn't manage are left alone.
     pub(super) fn audit_routes(&mut self) {
         let device = match self.wireguard.read_interface_data() {
             Ok(device) => device,

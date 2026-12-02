@@ -28,8 +28,6 @@ use crate::{
 };
 
 const NETWORK_MTU: u32 = 1420;
-/// How often the managed routes are checked against the kernel's tables, to repair one
-/// that something else deleted or changed.
 const ROUTE_AUDIT_INTERVAL: Duration = Duration::from_secs(60);
 
 pub struct NetworkPlane {
@@ -144,14 +142,10 @@ impl NetworkPlane {
 
     /// Keep the mesh matching the Machine view and the WireGuard device.
     ///
-    /// Peers are rebuilt when the view's mesh changes, or the Local Machine record changes
-    /// what it accepts, and every second until a rebuild settles. The device is polled
-    /// every second: handshakes and endpoint roaming have no event. An operator's endpoint
-    /// from `choices` goes to WireGuard at once. Routes are written only when they differ
-    /// from what was last written, and checked against the kernel every
-    /// [`ROUTE_AUDIT_INTERVAL`]. The firewall is applied again every [`FIREWALL_INTERVAL`],
-    /// since ufw-docker, a firewalld reload or a security agent can rewrite iptables at
-    /// any time.
+    /// The device is polled every second: handshakes and endpoint roaming have no event.
+    /// An operator's endpoint from `choices` goes to WireGuard at once. The firewall is
+    /// applied again every [`FIREWALL_INTERVAL`], since ufw-docker, a firewalld reload or a
+    /// security agent can rewrite iptables at any time.
     pub async fn run(
         &mut self,
         machines: Option<(ReplicatedStore, MachineView)>,
@@ -202,9 +196,7 @@ impl NetworkPlane {
                         break;
                     }
                     topology.borrow_and_update();
-                    pending = true;
-                    self.rebuild_when_pending(&replicated, &machines, &mut pending, &local, &memory)
-                        .await?;
+                    pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
                 }
                 changed = records.changed() => {
                     if changed.is_err() {
@@ -214,17 +206,15 @@ impl NetworkPlane {
                     let record = Arc::clone(&records.borrow_and_update());
                     if !record.peers_as(&seen) {
                         seen = record;
-                        pending = true;
-                        self.rebuild_when_pending(&replicated, &machines, &mut pending, &local, &memory)
-                            .await?;
+                        pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
                     }
                 }
                 Some(choice) = choices.recv() => self.apply_choice(choice, &memory).await,
                 Some(report) = path_reports.recv() => self.apply_path(report),
                 _ = ticker.tick() => {
-                    // A rebuild that couldn't read the store, or didn't settle, tries again here.
-                    self.rebuild_when_pending(&replicated, &machines, &mut pending, &local, &memory)
-                        .await?;
+                    if pending {
+                        pending = !self.rebuild_latest(&replicated, &machines, &local, &memory).await?;
+                    }
                     self.poll_endpoints(&memory);
                 }
                 _ = audit.tick() => self.audit_routes(),
