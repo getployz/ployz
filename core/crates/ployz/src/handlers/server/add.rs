@@ -33,14 +33,19 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
     let no_install = matches.get_flag("no-install");
     let runtime = runtime()?;
     let assigned = runtime.block_on(async {
-        let mut entry = connect_context_chosen(matches, options.context()).await?;
-        let entry_id = entry
-            .call::<op::Inspect>(
-                InspectRequest::default(),
-                Call::read().waiting(Wait::standard()),
-            )
-            .await?
-            .id;
+        let mut entry = connect_context_chosen(matches, Some(&context_name)).await?;
+        let entry_id = match entry.entry_machine() {
+            Some(confirmed) => confirmed,
+            None => {
+                entry
+                    .call::<op::Inspect>(
+                        InspectRequest::default(),
+                        Call::read().waiting(Wait::standard()),
+                    )
+                    .await?
+                    .id
+            }
+        };
         let own_device = crate::device::key::load(&crate::device::key::path(config.path()))?
             .map(|secret| crate::device::key::public(&secret));
         let entry_answers = entry.answers_for_itself(&entry_id);
