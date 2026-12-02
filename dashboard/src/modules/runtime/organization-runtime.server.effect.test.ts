@@ -8,7 +8,7 @@ import {
   clusterRead,
   firstRuntimeRows,
   makeOrganizationRuntimeLayer,
-  operationRuntimeRows,
+  sharedRuntimeRows,
   makeRuntimeRecorder,
   ORGANIZATION_CONNECT_TIMEOUT,
   PAIRING_CHANGE_POLL,
@@ -18,7 +18,6 @@ import {
   OrganizationRuntime,
   type PairingWitness,
   type RuntimeRecord,
-  runtimeRowsRead,
   withClusterBudget,
 } from "#/modules/runtime/organization-runtime.server";
 import { OrganizationChangeLogFailure } from "#/collections/change-log/change-log.server";
@@ -1002,16 +1001,11 @@ it.effect("shares one enrollment session among callers that overlap, and opens a
   }),
 );
 
-/** A Cluster of 250 Machines running three Containers each. */
 const fleet: Row[] = Array.from({ length: 250 }, (_, index) => `machine-${index}`).flatMap((id): Row[] => [
   { kind: "machine", row: machineRowFixture({ machine: machineFixture(id, id) }) },
   ...[0, 1, 2].map((copy): Row => ({ kind: "container", row: containerFixture(id, `${id}-c${copy}`) })),
 ]);
 
-/**
- * A runtime serving `fleet` whose connects each wait for `dialed`, and whose streams send their frame once `framed`
- * resolves. `pairing` is what both the witness and the load find, unless `witnessed` says otherwise.
- */
 const fleetRuntime = Effect.gen(function* () {
   const dialing = yield* Queue.unbounded<void>();
   const streaming = yield* Queue.unbounded<void>();
@@ -1058,6 +1052,8 @@ const fleetRuntime = Effect.gen(function* () {
 
 const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
 
+const readRows = (organizationId: string) => Effect.flatMap(OrganizationRuntime, (runtime) => runtime.rows(organizationId)).pipe(withClusterBudget(5_000));
+
 it.effect("reads that arrive while the Cluster is connecting share one dial and one stream", () =>
   Effect.gen(function* () {
     const cluster = yield* fleetRuntime;
@@ -1096,20 +1092,20 @@ it.effect("a read that finds another pairing generation or Sealing Key never joi
   Effect.gen(function* () {
     const cluster = yield* fleetRuntime;
     yield* Effect.gen(function* () {
-      const reads = [yield* runtimeRowsRead("org-1").pipe(Effect.forkChild)];
+      const reads = [yield* readRows("org-1").pipe(Effect.forkChild)];
       yield* Queue.take(cluster.dialing);
       cluster.pairing.sealingPublicKey = "key-2";
-      reads.push(yield* runtimeRowsRead("org-1").pipe(Effect.forkChild));
+      reads.push(yield* readRows("org-1").pipe(Effect.forkChild));
       yield* Queue.take(cluster.dialing);
       cluster.pairing.sealingPublicKey = null;
-      reads.push(yield* runtimeRowsRead("org-1").pipe(Effect.forkChild));
+      reads.push(yield* readRows("org-1").pipe(Effect.forkChild));
       yield* Queue.take(cluster.dialing);
       cluster.pairing.generation = "replacement";
-      reads.push(yield* runtimeRowsRead("org-1").pipe(Effect.forkChild));
+      reads.push(yield* readRows("org-1").pipe(Effect.forkChild));
       yield* Queue.take(cluster.dialing);
       cluster.dial();
       cluster.frame();
-      for (const read of reads) assert.strictEqual((yield* Fiber.join(read)).kind, "rows");
+      assert.deepStrictEqual(yield* Effect.forEach(reads, (read) => Effect.map(Fiber.join(read), ({ kind }) => kind)), ["unreachable", "unreachable", "unreachable", "rows"]);
       assert.deepStrictEqual(cluster.counts, { connects: 4, streams: 4 });
     }).pipe(Effect.provide(cluster.layer));
   }),
@@ -1120,11 +1116,11 @@ it.effect("a read whose Servers load under another pairing than it found is unre
     const cluster = yield* fleetRuntime;
     yield* Effect.gen(function* () {
       cluster.witness(() => Effect.succeed({ generation: "current", sealingPublicKey: "key-0" }));
-      assert.deepStrictEqual(yield* runtimeRowsRead("org-1"), { kind: "unreachable" });
+      assert.deepStrictEqual(yield* readRows("org-1"), { kind: "unreachable" });
       cluster.witness(() => Effect.succeed({ generation: "earlier", sealingPublicKey: "key-1" }));
-      assert.deepStrictEqual(yield* runtimeRowsRead("org-1"), { kind: "unreachable" });
+      assert.deepStrictEqual(yield* readRows("org-1"), { kind: "unreachable" });
       cluster.witness(() => Effect.succeed(null));
-      assert.deepStrictEqual(yield* runtimeRowsRead("org-1"), { kind: "unpaired" });
+      assert.deepStrictEqual(yield* readRows("org-1"), { kind: "unpaired" });
       assert.strictEqual(yield* firstRuntimeRows("org-1"), null);
       assert.deepStrictEqual(cluster.counts, { connects: 0, streams: 0 });
     }).pipe(Effect.provide(cluster.layer));
@@ -1137,7 +1133,7 @@ it.effect("one read running out of Cluster time leaves the others it shares a di
     yield* Effect.gen(function* () {
       const hurried = yield* firstRuntimeRows("org-1").pipe(Effect.flip, Effect.forkChild);
       yield* Queue.take(cluster.dialing);
-      const patient = yield* operationRuntimeRows("org-1").pipe(withClusterBudget(20_000), Effect.forkChild);
+      const patient = yield* sharedRuntimeRows("org-1").pipe(withClusterBudget(20_000), Effect.forkChild);
       yield* settle;
       yield* TestClock.adjust("5 seconds");
       assert.instanceOf(yield* Fiber.join(hurried), ClusterOutOfTime);
@@ -1184,14 +1180,46 @@ it.effect("a removal while a shared read loads its Servers leaves it unpaired, a
     })));
     yield* Effect.gen(function* () {
       const service = yield* OrganizationRuntime;
-      const reading = yield* runtimeRowsRead("org-1").pipe(Effect.forkChild);
+      const reading = yield* readRows("org-1").pipe(Effect.forkChild);
       yield* Deferred.await(loading);
       yield* service.cancel("org-1", "current");
-      const later = yield* runtimeRowsRead("org-1").pipe(Effect.forkChild);
+      const later = yield* readRows("org-1").pipe(Effect.forkChild);
       yield* Deferred.succeed(loaded, undefined);
       assert.deepStrictEqual(yield* Fiber.join(reading), { kind: "unpaired" });
       assert.deepStrictEqual(yield* Fiber.join(later), { kind: "unreachable" });
       assert.strictEqual(dialed, 1);
     }).pipe(Effect.provide(runtime));
+  }),
+);
+
+it.effect("a removal that lands while the rows are on their way leaves the read unpaired", () =>
+  Effect.gen(function* () {
+    const cluster = yield* fleetRuntime;
+    cluster.dial();
+    yield* Effect.gen(function* () {
+      const reading = yield* readRows("org-1").pipe(Effect.forkChild);
+      yield* Queue.take(cluster.streaming);
+      yield* (yield* OrganizationRuntime).cancel("org-1", "current");
+      cluster.frame();
+      assert.deepStrictEqual(yield* Fiber.join(reading), { kind: "unpaired" });
+    }).pipe(Effect.provide(cluster.layer));
+  }),
+);
+
+it.effect("rows read under a pairing that changed before they came back are never handed over", () =>
+  Effect.gen(function* () {
+    const cluster = yield* fleetRuntime;
+    cluster.dial();
+    yield* Effect.gen(function* () {
+      const replaced = yield* readRows("org-1").pipe(Effect.forkChild);
+      yield* Queue.take(cluster.streaming);
+      cluster.pairing.generation = "replacement";
+      cluster.frame();
+      assert.deepStrictEqual(yield* Fiber.join(replaced), { kind: "unreachable" });
+      let witnessed = 0;
+      cluster.witness(() => Effect.sync(() => (witnessed += 1) === 1 ? { ...cluster.pairing } : null));
+      assert.deepStrictEqual(yield* readRows("org-1"), { kind: "unpaired" });
+      assert.deepStrictEqual(cluster.counts, { connects: 2, streams: 2 });
+    }).pipe(Effect.provide(cluster.layer));
   }),
 );
