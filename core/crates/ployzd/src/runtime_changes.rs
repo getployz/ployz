@@ -20,7 +20,7 @@ use ployz_core::authority::{Signed, Timestamp, join::JoinApproval};
 use ployz_core::{
     Heard, Machine, MachineId, MachineObservation, MachineRow, ManagementAddress,
     MembershipObservation, OpaquePayload, Row, RowKind, RowOp, RuntimeChange,
-    RuntimeChangesRequest, RuntimeOutbox, RuntimeRows, RuntimeView,
+    RuntimeChangesRequest, RuntimeOutbox, RuntimeRows,
 };
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -406,9 +406,32 @@ async fn produce<S, SFut, T, P, PFut>(
             && let Some(snapshot) = &snapshot
         {
             let heard = heard.borrow_and_update().clone();
-            let joined = join_dates(shared.lock().expect("runtime rows lock").rows.view());
+            let opened = if ready {
+                opened_approvals(
+                    shared
+                        .lock()
+                        .expect("runtime rows lock")
+                        .rows
+                        .view()
+                        .machines(),
+                )
+            } else {
+                opened_approvals(
+                    first
+                        .get(&RowKind::Machine)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|op| {
+                            if let RowOp::Put(Row::Machine(row)) = op {
+                                Some(row)
+                            } else {
+                                None
+                            }
+                        }),
+                )
+            };
             let (rows, probed) =
-                machine_rows(snapshot, &entry, telemetry.as_ref(), &heard, &joined);
+                machine_rows(snapshot, &entry, telemetry.as_ref(), &heard, &opened);
             peers_tx.send_if_modified(|current| {
                 let changed = *current != probed;
                 if changed {
@@ -472,16 +495,17 @@ struct OpenedApproval {
     joined_at: Option<Timestamp>,
 }
 
-fn join_dates(view: &RuntimeView) -> BTreeMap<MachineId, OpenedApproval> {
-    view.machines()
-        .map(|row| {
-            let opened = OpenedApproval {
-                approval: row.machine.join_approval.clone(),
-                joined_at: row.joined_at,
-            };
-            (row.machine.id, opened)
-        })
-        .collect()
+fn opened_approvals<'a>(
+    rows: impl Iterator<Item = &'a MachineRow>,
+) -> BTreeMap<MachineId, OpenedApproval> {
+    rows.map(|row| {
+        let opened = OpenedApproval {
+            approval: row.machine.join_approval.clone(),
+            joined_at: row.joined_at,
+        };
+        (row.machine.id, opened)
+    })
+    .collect()
 }
 
 /// Each Machine's row, an incomplete mark for each Machine whose row won't decode, and the

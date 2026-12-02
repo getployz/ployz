@@ -42,6 +42,13 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
     let follow = leaf_matches(root).get_flag("follow");
     with_client(root, |client| {
         Box::pin(async move {
+            if !follow {
+                return out.one_object().show(&rows_json(
+                    &client
+                        .runtime_view(RuntimeChangesRequest::default())
+                        .await?,
+                ));
+            }
             let mut stream = client
                 .runtime_changes(RuntimeChangesRequest::default())
                 .await?;
@@ -71,13 +78,9 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
                         error,
                     )
                 })?;
-                if !rows.ready() {
-                    continue;
+                if rows.ready() {
+                    out.put(&Rows(rows_json(rows.view())))?;
                 }
-                if !follow {
-                    return out.one_object().show(&rows_json(rows.view()));
-                }
-                out.put(&Rows(rows_json(rows.view())))?;
             }
         })
     })

@@ -402,9 +402,21 @@ impl Client {
     /// breaks its own order. An entry without `ployz.runtime.changes.v1` is `unsupported`,
     /// naming the capability and that the Server needs an upgrade.
     pub(crate) async fn runtime_rows(&self) -> Result<ployz_core::RuntimeView, RpcError> {
-        let request = RuntimeChangesRequest {
+        self.runtime_view(RuntimeChangesRequest {
             compact_machines: true,
-        };
+        })
+        .await
+    }
+
+    /// [`Self::runtime_rows`] with the Machine rows `request` asks for.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::runtime_rows`].
+    pub(crate) async fn runtime_view(
+        &self,
+        request: RuntimeChangesRequest,
+    ) -> Result<ployz_core::RuntimeView, RpcError> {
         let mut stream = self.runtime_changes(request).await.map_err(|error| {
             if error.code != RpcErrorCode::Unsupported {
                 return error;
