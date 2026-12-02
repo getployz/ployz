@@ -4,14 +4,13 @@ import type { PasskeyAssertion } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Context, Effect, Option, Schema } from "effect";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
-import { relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
+import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 
-/** Which passkeys each Server trusts, read from the Servers themselves. */
-export const PasskeyTrust = Context.Reference<{ readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
-  defaultValue: () => ({ trusted: trustedPasskeys }),
+export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
+  defaultValue: () => ({ entry: entryTrust, trusted: trustedPasskeys }),
 });
 
 const ClientData = Schema.fromJsonString(Schema.Struct({
@@ -83,7 +82,10 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   // SAFETY: the passkey_algorithm check admits only these two names.
   if (!answers({ algorithm: row.algorithm, key: row.publicKey }, assertion, challenge, rp)) return mismatch;
-  const servers = yield* (yield* PasskeyTrust).trusted(organizationId);
+  const trust = yield* PasskeyTrust;
+  const entry = yield* trust.entry(organizationId);
+  if (entry?.passkeys.includes(row.code) === true) return null;
+  const servers = yield* trust.trusted(organizationId);
   if (servers === null) return UNREACHED_PASSKEY;
   if (servers.length === 0) return null;
   const answered = servers.flatMap(({ passkeys }) => passkeys ?? []);
