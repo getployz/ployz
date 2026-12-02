@@ -595,8 +595,9 @@ async fn gather_deploy_snapshot(
     }
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
-    if snapshot.listing_gaps().next().is_some() || snapshot.volume_snapshot.gaps().next().is_some()
-    {
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps && intent.options.removals.is_empty() {
         snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
     }
     Ok(snapshot)

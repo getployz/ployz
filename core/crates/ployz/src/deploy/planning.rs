@@ -1621,7 +1621,10 @@ fn assemble_plan(
         &mut warnings,
         &intent.namespace,
         &requested,
-        !intent.options.removals.is_empty() || !retiring.is_empty(),
+        !intent.options.removals.is_empty()
+            || !retiring.is_empty()
+            || (prune_refusal == Some(PruneRefusal::IncompleteSnapshot)
+                && !would_remove.is_empty()),
         snapshot,
         &picked,
         &intent.first_copies,

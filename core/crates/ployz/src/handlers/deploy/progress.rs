@@ -378,13 +378,25 @@ pub(super) fn visible(view: &DeploymentView) -> bool {
         || view
             .preview
             .as_ref()
-            .is_some_and(|preview| !preview.noop() || preview.has_observation_gaps())
+            .is_some_and(|preview| !preview.noop() || observed_partly(preview))
         || view.builds.iter().any(|build| {
             matches!(
                 build.status,
                 BuildStatus::Building | BuildStatus::Built | BuildStatus::Failed
             )
         })
+}
+
+/// A Server whose observation this Deploy lacks, named in its warnings whether or not
+/// it left the result incomplete.
+fn observed_partly(preview: &ployz_core::DeployPreview) -> bool {
+    preview.warnings.iter().any(|warning| {
+        matches!(
+            warning,
+            ployz_core::DeployWarning::ObservationFailed { .. }
+                | ployz_core::DeployWarning::ObservationOmitted { .. }
+        )
+    })
 }
 
 pub(super) fn noop(view: &DeploymentView) -> bool {
@@ -398,7 +410,7 @@ pub(super) fn noop(view: &DeploymentView) -> bool {
         && view
             .preview
             .as_ref()
-            .is_some_and(|preview| preview.noop() && !preview.has_observation_gaps())
+            .is_some_and(|preview| preview.noop() && !observed_partly(preview))
 }
 
 /// Said for a Deployment that changed nothing on the Servers: it still recorded the
@@ -2901,6 +2913,27 @@ mod tests {
             ingress_warnings(&view),
             ["Ingress isn't running on web-1. Deploy again to retry."]
         );
+    }
+
+    #[test]
+    fn an_unchanged_deploy_beside_a_silent_server_still_names_it() {
+        use ployz_core::{DeployPreview, DeployWarning, ObservationKind};
+        let mut view = view();
+        view.deployment.status = DeploymentStatus::Applied;
+        for node in &mut view.nodes {
+            node.outcome = NodeStatus::Unchanged;
+        }
+        let mut preview = DeployPreview::new(Vec::new(), Vec::new(), view.namespace.clone());
+        preview.warnings = vec![DeployWarning::ObservationFailed {
+            gap: None,
+            kind: ObservationKind::Container,
+            machine_id: crate::global_fixtures::machine('b', "web-2").id,
+            machine_name: Some("web-2".parse().unwrap()),
+            message: "target Machine RPC timed out".into(),
+        }];
+        view.preview = Some(preview);
+        assert!(!noop(&view) && visible(&view));
+        assert!(completion(&view, None, Again::Services(&[]), command).is_ok());
     }
 
     #[test]

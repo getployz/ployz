@@ -221,19 +221,20 @@ pub(super) fn release_unpicked(
         return;
     }
     let mut released = BTreeSet::new();
+    let mut mixed = BTreeSet::new();
     for warning in warnings.iter_mut() {
-        let (kind, machine_id, gap) = match warning {
+        let (kind, machine_id, down) = match warning {
             DeployWarning::ObservationFailed {
                 kind,
                 machine_id,
-                gap: gap @ Some(_),
+                gap: Some(gap),
                 ..
             }
             | DeployWarning::ObservationOmitted {
                 kind,
                 machine_id,
-                gap: gap @ Some(_),
-            } => (*kind, *machine_id, gap),
+                gap: Some(gap),
+            } => (*kind, *machine_id, gap.reason == ObservationGapReason::Down),
             DeployWarning::ObservationFailed { gap: None, .. }
             | DeployWarning::ObservationOmitted { gap: None, .. }
             | DeployWarning::StorageHeadroom { .. }
@@ -254,21 +255,32 @@ pub(super) fn release_unpicked(
         let Some(machine) = snapshot.machine(machine_id) else {
             continue;
         };
-        let down = gap
-            .as_ref()
-            .is_some_and(|gap| gap.reason == ObservationGapReason::Down);
-        if (down || unanswered(snapshot, kind, machine))
-            && !picked.contains(&machine_id)
-            && !holders.contains(&machine_id)
-            && !first_copies.values().any(|home| *home == machine_id)
-            && !runs_a_global_service(namespace, requested, machine)
-            && !affected_existing(kind, machine_id, namespace, requested, &[], snapshot)
+        if !(down || unanswered(snapshot, kind, machine))
+            || picked.contains(&machine_id)
+            || holders.contains(&machine_id)
+            || first_copies.values().any(|home| *home == machine_id)
+            || runs_a_global_service(namespace, requested, machine)
+            || affected_existing(kind, machine_id, namespace, requested, &[], snapshot)
         {
+            continue;
+        }
+        released.insert(machine_id);
+        if kind == ObservationKind::Container {
+            mixed.insert(machine.machine.name.clone());
+        }
+        if let DeployWarning::ObservationFailed { gap, .. } = warning {
             *gap = None;
-            released.insert(machine.machine.name.clone());
+        } else {
+            *warning = DeployWarning::ObservationFailed {
+                gap: None,
+                kind,
+                machine_id,
+                machine_name: None,
+                message: "this Entry observed it Down, so it wasn't asked".into(),
+            };
         }
     }
-    released.retain(|name| {
+    mixed.retain(|name| {
         snapshot
             .machines
             .iter()
@@ -278,9 +290,9 @@ pub(super) fn release_unpicked(
     });
     warnings.retain(|warning| match warning {
         DeployWarning::MixedAfterReturn { machine } => {
-            !released.iter().any(|name| name.as_str() == machine)
+            !mixed.iter().any(|name| name.as_str() == machine)
         }
-        DeployWarning::MovedOff { machine, .. } => !released.contains(machine),
+        DeployWarning::MovedOff { machine, .. } => !mixed.contains(machine),
         DeployWarning::StorageHeadroom { .. }
         | DeployWarning::RetiredDiskDisclaimer
         | DeployWarning::ObservationFailed { .. }
@@ -303,8 +315,14 @@ pub(super) fn release_unpicked(
             gap: None,
             ..
         } = warning
+            && released.contains(machine_id)
             && let Some(machine) = snapshot.machine(*machine_id)
-            && released.contains(&machine.machine.name)
+            && snapshot
+                .machines
+                .iter()
+                .filter(|other| other.machine.name == machine.machine.name)
+                .count()
+                == 1
         {
             *machine_name = Some(machine.machine.name.clone());
         }
@@ -786,5 +804,55 @@ mod tests {
         assert!(gap_on_b(&replicated, none.clone(), true, &[a.id]));
         assert!(gap_on_b(&replicated, none.clone(), false, &[b.id]));
         assert!(gap_on_b(&global, none, false, &[a.id]));
+    }
+
+    #[test]
+    fn a_down_server_the_deploy_neither_picked_nor_holds_is_named_down() {
+        use ployz_core::ServiceMode;
+        let a = crate::global_fixtures::machine('a', "web-1");
+        let b = crate::global_fixtures::machine('b', "web-2");
+        let spec = crate::global_fixtures::requested(ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::MIN,
+        });
+        let snapshot = DeploySnapshot {
+            machines: vec![
+                MachineObservation::new(a.clone(), MembershipObservation::Up),
+                MachineObservation::new(b.clone(), MembershipObservation::Down),
+            ],
+            container_omissions: vec![b.id],
+            known_namespace_holders: Some(BTreeSet::new()),
+            ..Default::default()
+        };
+        let namespace = Namespace::parse("shop").unwrap();
+        let requested = std::slice::from_ref(&spec);
+        let mut warnings = warnings(
+            &namespace,
+            requested,
+            &[],
+            &ServiceRemovals::default(),
+            &snapshot,
+        );
+        release_unpicked(
+            &mut warnings,
+            &namespace,
+            requested,
+            false,
+            &snapshot,
+            &BTreeSet::from([a.id]),
+            &BTreeMap::new(),
+        );
+        let lines: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning.observation_gap().is_none()),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("web-2") && line.contains("Down")),
+            "{lines:?}"
+        );
     }
 }
