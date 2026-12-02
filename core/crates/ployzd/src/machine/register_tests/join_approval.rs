@@ -1112,6 +1112,27 @@ async fn enforcing_register_refuses_an_overlapping_allocation_before_proposing()
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[tokio::test]
+async fn a_subnet_admitted_but_not_yet_published_is_not_admitted_again() {
+    let (entry, _, _, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let (first, _) = approved_registration(&entry, &joiner, &signer).await;
+    let mut second = request("second", WireGuardPublicKey([3; 32]));
+    second.assigned_subnet = first.assigned_subnet;
+    assert!(matches!(
+        entry.register(second).await,
+        Err(LocalMachineError::JoinRefused(AuthorityRefusal::Mismatch {
+            field: MismatchField::UnusedSubnet
+        }))
+    ));
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 /// A mesh caller is a Member's own Machine or anything holding its WireGuard key, and the
 /// local socket stays the console's, so a daemon that says `enforced.v1` never gives it Full
 /// scope, before activation or after.
