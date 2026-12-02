@@ -152,37 +152,56 @@ pub(in crate::handlers) fn add(root: &ArgMatches) -> Result<(), Error> {
                 {
                     let refused_after_draft = tokio::time::Instant::now();
                     let code = ployz_core::authority::join::code(assigned.id, assigned.public_key);
-                    let signed = crate::device::within_approval_window(
-                        refused_after_draft,
-                        &assigned.name,
-                        &code,
-                        async {
+                    let expected = ployz_core::RegisterRequest {
+                        assigned_subnet: Some(assigned.subnet),
+                        ..assignment.request.clone()
+                    };
+                    let join_entry = if entry_answers {
+                        crate::device::JoinEntry::Chosen {
+                            pins_its_devices: admitter.is_none(),
+                        }
+                    } else {
+                        crate::device::JoinEntry::relayed(config.path()).await?
+                    };
+                    let signing = crate::device::DeviceSigning::load(&crate::device::key::path(
+                        config.path(),
+                    ))?;
+                    if let (Some(ployz_core::JoinDraft(body)), Some(signing)) =
+                        (error.evidence::<ployz_core::JoinDraft>(), &signing)
+                    {
+                        let mut approved = assignment.clone();
+                        approved.request.join_approval = Some(crate::device::sign_offered_join(
+                            signing,
+                            &expected,
+                            body,
+                            &join_entry,
+                            admitter,
+                        )?);
+                        approved.request.adding_cli_approves = false;
+                        crate::enrollment::publish_enrollment(&mut entry, &approved, admitter)
+                            .await?
+                    } else {
+                        let signed = crate::device::within_approval_window(
+                            refused_after_draft,
+                            &assigned.name,
+                            &code,
                             crate::device::sign_waiting_join(
                                 &mut entry,
                                 config.path(),
-                                &ployz_core::RegisterRequest {
-                                    assigned_subnet: Some(assigned.subnet),
-                                    ..assignment.request.clone()
-                                },
-                                if entry_answers {
-                                    crate::device::JoinEntry::Chosen {
-                                        pins_its_devices: admitter.is_none(),
-                                    }
-                                } else {
-                                    crate::device::JoinEntry::relayed(config.path()).await?
-                                },
+                                &expected,
+                                join_entry,
                                 admitter,
-                            )
-                            .await
-                        },
-                    )
-                    .await?;
-                    if !signed {
-                        return Err(Error::from(error)
-                            .hint(Hint::Next(format!("ployz device approve --join {code}"))));
+                            ),
+                        )
+                        .await?;
+                        if !signed {
+                            return Err(Error::from(error)
+                                .hint(Hint::Next(format!("ployz device approve --join {code}"))));
+                        }
+                        assignment.request.adding_cli_approves = false;
+                        crate::enrollment::publish_enrollment(&mut entry, &assignment, admitter)
+                            .await?
                     }
-                    assignment.request.adding_cli_approves = false;
-                    crate::enrollment::publish_enrollment(&mut entry, &assignment, admitter).await?
                 }
                 result => result?,
             };

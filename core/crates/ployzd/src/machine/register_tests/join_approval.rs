@@ -1613,6 +1613,35 @@ async fn a_join_its_adding_cli_approves_reads_as_approving() {
 }
 
 #[tokio::test]
+async fn the_adding_cli_signs_the_draft_its_refusal_carries_and_registers_with_it() {
+    let (entry, _, _, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let mut by_cli = request("by-cli", joiner.record().private_key().public_key());
+    by_cli.machine_id = joiner.record().id();
+    by_cli.adding_cli_approves = true;
+    let Err(LocalMachineError::JoinAwaitsCli(mut body)) = entry.register(by_cli.clone()).await
+    else {
+        panic!("the adding CLI's join waits for its approval");
+    };
+    body.signer = signer.public().into();
+    let registration = entry
+        .register(ployz_core::RegisterRequest {
+            join_approval: Some(Signed::sign(&*body, &signer).unwrap()),
+            adding_cli_approves: false,
+            ..by_cli
+        })
+        .await
+        .unwrap();
+    assert!(registration.assigned_machine.join_approval.is_some());
+    server.abort();
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
 async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     let (entry, replicated, founder, directory, server) = participating().await;
     let signer = Signer::from_seed(&[1; 32]);

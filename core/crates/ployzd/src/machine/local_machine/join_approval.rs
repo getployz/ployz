@@ -367,10 +367,15 @@ impl LocalMachine {
         let adding_cli_until = request
             .adding_cli_approves
             .then(|| Timestamp::now().plus(ADDING_CLI_APPROVAL_MILLIS));
-        self.draft_join(machine, network, peers, request.first_key, adding_cli_until)?;
-        Err(Error::JoinRefused(AuthorityRefusal::Unsigned {
-            purpose: Purpose::Join,
-        }))
+        let draft =
+            self.draft_join(machine, network, peers, request.first_key, adding_cli_until)?;
+        Err(if request.adding_cli_approves {
+            Error::JoinAwaitsCli(Box::new(draft))
+        } else {
+            Error::JoinRefused(AuthorityRefusal::Unsigned {
+                purpose: Purpose::Join,
+            })
+        })
     }
 
     /// Offer `machine`'s join for a person's approval again when its answer was approved
@@ -399,6 +404,7 @@ impl LocalMachine {
             return Ok(());
         }
         self.draft_join(machine, network, peers, first_key, None)
+            .map(drop)
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
@@ -410,39 +416,38 @@ impl LocalMachine {
         peers: &[Machine],
         first_key: Option<FirstKeyHint>,
         adding_cli_until: Option<Timestamp>,
-    ) -> Result<(), Error> {
+    ) -> Result<JoinApproval, Error> {
         let record = self.record();
         let cluster = crate::sealing_key::SealingKey::load(self.owner.data_dir())
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
         let issued_at = Timestamp::now();
-        self.approvals.draft_join(
-            &JoinApproval {
-                cluster,
-                machine: machine.into(),
-                network,
-                sealing_recipient: machine.public_key,
-                devices: record.devices().collect(),
-                passkeys: record
-                    .passkeys()
-                    .iter()
-                    .map(|trusted| trusted.passkey.clone())
-                    .collect(),
-                grants: record
-                    .grants()
-                    .iter()
-                    .map(|held| held.grant.clone())
-                    .collect(),
-                admitting_machines: vec![record.id()],
-                bootstrap: peers.iter().map(Into::into).collect(),
-                issued_at,
-                expires_at: issued_at.plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
-                signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
-                proposal: None,
-            },
-            first_key,
-            adding_cli_until,
-        )
+        let draft = JoinApproval {
+            cluster,
+            machine: machine.into(),
+            network,
+            sealing_recipient: machine.public_key,
+            devices: record.devices().collect(),
+            passkeys: record
+                .passkeys()
+                .iter()
+                .map(|trusted| trusted.passkey.clone())
+                .collect(),
+            grants: record
+                .grants()
+                .iter()
+                .map(|held| held.grant.clone())
+                .collect(),
+            admitting_machines: vec![record.id()],
+            bootstrap: peers.iter().map(Into::into).collect(),
+            issued_at,
+            expires_at: issued_at.plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
+            signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
+            proposal: None,
+        };
+        self.approvals
+            .draft_join(&draft, first_key, adding_cli_until)?;
+        Ok(draft)
     }
 }

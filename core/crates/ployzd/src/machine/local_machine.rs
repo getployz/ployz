@@ -243,6 +243,10 @@ pub enum Error {
     TrashRefused(ployz_core::authority::AuthorityRefusal),
     #[error("ployz.machine.join.device-approval.v1 needs a signed join approval: {0}")]
     JoinRefused(ployz_core::authority::AuthorityRefusal),
+    #[error(
+        "ployz.machine.join.device-approval.v1 needs a signed join approval: the join waits for this CLI's"
+    )]
+    JoinAwaitsCli(Box<ployz_core::authority::JoinApproval>),
     #[error("could not keep the record of join approvals")]
     JoinRecord(#[source] std::io::Error),
     #[error("the join of Machine {0} has already been admitted")]

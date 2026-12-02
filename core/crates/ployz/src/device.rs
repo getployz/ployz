@@ -93,14 +93,31 @@ pub(crate) async fn sign_waiting_join(
             Call::read().toward(target.as_ref()),
         )
         .await?;
-    let Some(mut body) = pending
+    let Some(body) = pending
         .joins
         .into_iter()
         .find(|body| body.machine.id == expected.machine_id)
     else {
         return Ok(false);
     };
-    if !body.machine.matches_request(expected) {
+    let approval = sign_offered_join(&signing, expected, body, &entry, admitter)?;
+    client
+        .call::<op::ApproveJoin>(
+            ployz_core::ApproveJoinRequest { approval },
+            Call::keyed().toward(target.as_ref()),
+        )
+        .await?;
+    Ok(true)
+}
+
+pub(crate) fn sign_offered_join(
+    signing: &DeviceSigning,
+    expected: &ployz_core::RegisterRequest,
+    mut body: ployz_core::authority::JoinApproval,
+    entry: &JoinEntry,
+    admitter: Option<ployz_core::MachineId>,
+) -> Result<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>, Error> {
+    if body.machine.id != expected.machine_id || !body.machine.matches_request(expected) {
         return Err(Error::conflict(
             "The waiting join does not match the Server identity, keys, allocation, or policy requested. Nothing was approved.",
         ));
@@ -110,16 +127,9 @@ pub(crate) async fn sign_waiting_join(
             "The waiting join names another admitting Server than the one asked. Nothing was approved.",
         ));
     }
-    check_waiting_join(&body, signing.device_key(), &entry)?;
+    check_waiting_join(&body, signing.device_key(), entry)?;
     show_join(&body);
-    let approval = sign_join(&signing, &mut body)?;
-    client
-        .call::<op::ApproveJoin>(
-            ployz_core::ApproveJoinRequest { approval },
-            Call::keyed().toward(target.as_ref()),
-        )
-        .await?;
-    Ok(true)
+    sign_join(signing, &mut body)
 }
 
 /// Refuse to sign a join this computer can't vouch for: a body relayed through Cloud for a
