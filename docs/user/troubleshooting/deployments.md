@@ -679,8 +679,10 @@ this release. Stop the command and deploy again.
 
 ## My new image didn't deploy
 
-Pushing an image to your registry deploys nothing, and a server that already has a tag, like
-`latest`, keeps its copy. Give each release its own tag and change **Container image** to it. See
+Pushing an image to your registry deploys nothing, and **Deploy** in the dashboard may keep the
+image a service already runs while its tag, like `latest`, is unchanged. `ployz deploy` from an
+approved device asks the registry again. Give each release a new tag, or a new digest for a
+private image, and change **Container image** to it. See
 [Ship a new version of your image](../deploy/docker-image.md#ship-a-new-version-of-your-image).
 
 ## My image isn't found
