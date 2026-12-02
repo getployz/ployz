@@ -450,7 +450,7 @@ pub(crate) fn confirm(ask: Option<crate::cli::Rerun>, question: &str) -> Result<
         return Ok(());
     };
     crate::ui::note(
-        "This removes Ployz-managed containers, empties /var/lib/ployz and resets this machine's cluster membership.",
+        "This removes Ployz-managed containers, resets this machine's cluster membership and empties /var/lib/ployz, which belongs to Ployz, apart from prepare/.",
     );
     crate::ui::note(
         "Its writer copies of Volumes stay on its disk, read-only, but its mirrors can be deleted, so don't reset it while a mirror there may be a Volume's last copy.",
