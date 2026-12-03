@@ -5,13 +5,14 @@ description: Model-check how one Deploy run's waiters share route-ack reads (Rou
 
 # Verify route watch
 
-The model in `core/crates/ployz-verify/src/route_watch.rs` explores every interleaving of up to three waiters, each reading one of two Services through one of two observers (an owner and the entry). A waiter joins its observer's open round, wakes and steps, leads a round nobody leads, sleeps until the round's start, sends it, and has its read answered. The clock ticks only while a leader sleeps toward its start. Up to two waiters are dropped at any point: waiting, leading before the send, or with the read out. Every decision is the real `ployz_decide::route_rounds` (`join`, `step`, `send`, `answer`, `leave`); the model re-states only the tokio waiting around it, as the module doc says.
+The model in `core/crates/ployz-verify/src/route_watch.rs` explores every interleaving of up to three waiters, each reading one of two Services through one of two observers (an owner and the entry). A waiter joins its observer's open round, wakes and steps, leads a round nobody leads once no earlier read of its observer is out, sleeps until the round's start, sends it, and has its read answered. The clock ticks only while a leader sleeps toward its start. Up to two waiters are dropped at any point: waiting, leading before the send, or with the read out. Every decision is the real `ployz_decide::route_rounds` (`join`, `step`, `send`, `answer`, `leave`); the model re-states only the tokio waiting around it, as the module doc says.
 
 The properties, in one sentence each:
 
 - Every answer a waiter takes came from a read sent after that waiter asked.
 - Every answer comes from a read through the waiter's observer that named its Service.
 - One observer's reads go out at least `ACK_POLL` apart.
+- An observer has at most one read out.
 - No read goes out unless a waiter still waits on a Service it names.
 - While any waiter is still waiting, some step other than a join or a drop is open to it, so nobody waits forever.
 
@@ -26,6 +27,7 @@ cd core && cargo test -p ployz-verify route_watch -- --nocapture
 Green means the shipped model keeps every property and reaches every `sometimes`, and each mutation test breaks its property:
 
 - `the_leader_waits_for_its_start`: the leader sends as soon as it leads, so two reads go out within `ACK_POLL`.
+- `a_waiter_leads_only_once_the_read_out_is_answered`: a waiter leads the round open now while its observer's earlier read is still out (`Rounds::step_beside_out`, behind ployz-decide's `verify-mutations` feature), so one observer has two reads out.
 - `a_dropped_waiter_leaves_its_round`: a dropped waiter leaves nothing, as a future without `Place`'s `Drop` would, so a dropped leader strands its round.
 
 ## Real bug or model error
@@ -34,4 +36,4 @@ A counterexample is a lead. Check each step of the printed story against `route_
 
 ## Bounds and blind spots
 
-Three waiters, two observers, two Services, two drops, `ACK_POLL` as two clock ticks. Four waiters run out of memory in the checker. Out of scope: what a read returns (the answer is the read's number), read errors (one answer reaches every waiter alike), and the `Notify` wiring and the `yield_now` before a send, which `route_watch_tests.rs` covers on the tokio clock.
+Three waiters, two observers, two Services, two drops, `ACK_POLL` as two clock ticks. Four waiters run out of memory in the checker. Out of scope: what a read returns (the answer is the read's number), read errors (one answer reaches every waiter alike; `wait_routes` in deploy/cleanup.rs reads again after one that went unanswered, until `READ_PATIENCE`), and the `Notify` wiring and the `yield_now` before a send, which `route_watch_tests.rs` covers on the tokio clock.
