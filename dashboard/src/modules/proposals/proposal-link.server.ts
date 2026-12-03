@@ -98,7 +98,8 @@ const storeWriteTitle = (command: ConfigCommand, place: string) => {
     case "cancel":
       return `Cancel the deploy in ${place}`;
     case "admit":
-      return command.admit === "shut_down" ? `Shut down ${place}` : command.admit === "retry" ? `Deploy ${place} again` : `Change ${place}`;
+      return command.admit === "shut_down" ? `Shut down ${place}` : command.admit === "retry" ? `Deploy ${place} again`
+        : command.admit === "latest" ? `Deploy the latest ${command.services.join(", ")} to ${place}` : `Change ${place}`;
     default:
       return `Change ${place}`;
   }
