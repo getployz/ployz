@@ -403,7 +403,7 @@ export async function run() {
     console.log(`${new Date().toISOString()} run ${id} ${run.conclusion} (exit ${code})`);
     void webhook("workflow_run", {
       installation: { id: rule.installation.id }, repository: repositoryJson(rule.installation, rule.repository), sender: sender(rule.actor),
-      action: "completed", workflow_run: { id, path: BUILD_WORKFLOW, status: run.status, conclusion: run.conclusion },
+      action: "completed", workflow_run: { id, path: BUILD_WORKFLOW, run_attempt: run.run_attempt ?? 1, status: run.status, conclusion: run.conclusion },
     }).catch((error: unknown) => console.log(`${new Date().toISOString()} run ${id}: workflow_run webhook failed: ${String(error)}`));
   }
 
@@ -482,7 +482,7 @@ export async function run() {
       if (!run || run.repository !== fullName(i, r)) return { status: 400, body: "Unknown run for this repository." };
       if (input.action === "completed") Object.assign(run, { status: "completed", conclusion: input.conclusion ?? "success" });
       return webhook("workflow_run", {
-        ...common, action: input.action, workflow_run: { id, path: BUILD_WORKFLOW, status: run.status, conclusion: run.conclusion },
+        ...common, action: input.action, workflow_run: { id, path: BUILD_WORKFLOW, run_attempt: run.run_attempt ?? 1, status: run.status, conclusion: run.conclusion },
       });
     }
     if (input.event === "check_suite") {
@@ -545,7 +545,7 @@ export async function run() {
     const unsigned = `${part({ alg: "RS256", typ: "JWT", kid: jwk.kid })}.${part({
       iss: origin, aud: input.aud, iat: now, nbf: now, exp: now + (input.expiresInSeconds ?? 300),
       repository_id: String(input.repository_id), run_id: String(input.run_id), job_workflow_ref: input.job_workflow_ref,
-      event_name: input.event_name ?? "workflow_dispatch", ...input.claims,
+      event_name: input.event_name ?? "workflow_dispatch", run_attempt: "1", ...input.claims,
     })}`;
     return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), signingKey.privateKey).toString("base64url")}`;
   }
