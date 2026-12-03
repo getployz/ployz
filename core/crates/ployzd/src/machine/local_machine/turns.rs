@@ -75,7 +75,8 @@ pub(crate) struct ExclusiveTurn {
 
 /// One Service's claim and the gate shared, held for one effect on a copy of that
 /// Service (or the gate alone, for a Container Docker no longer has), and this Machine serving the call at the access its caller holds under them.
-/// Only [`Installed::service_turn`] and [`Admission::service_turn`] make one.
+/// Only [`Installed::service_turn`], [`Admission::service_turn`] and
+/// [`LocalMachine::finish_service`] make one.
 pub(crate) struct ServiceTurn {
     local: Checked,
     _claims: Claimed,
@@ -245,11 +246,24 @@ impl LocalMachine {
     ) -> Result<T, Error>
     where
         T: Send + 'static,
-        F: FnOnce(Admission) -> Fut + Send + 'static,
+        F: FnOnce(ServiceTurn) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
         let claims = self.claim_all(&Work::Service(service.clone())).await;
-        self.finish_admitted(claims, work).await
+        let local = self.clone().checked_under(&claims)?;
+        let installation = local.admit_installation()?;
+        let turn = ServiceTurn {
+            local,
+            _claims: claims,
+        };
+        tokio::spawn(
+            crate::progress::carried(async move {
+                let _installation = installation;
+                work(turn).await
+            })
+            .in_current_span(),
+        )
+        .await?
     }
 
     /// Run a create of a copy of `service` under the create lock, one at a time. The work

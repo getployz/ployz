@@ -47,6 +47,10 @@ impl Call {
         Self::new(Caller::Routed, ManagementScope::Full, false)
     }
 
+    pub(super) fn daemon_for_operator() -> Self {
+        Self::new(Caller::Routed, ManagementScope::Operator, false)
+    }
+
     pub(crate) fn caller(self) -> Caller {
         self.caller
     }

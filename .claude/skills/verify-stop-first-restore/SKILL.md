@@ -1,11 +1,11 @@
 ---
 name: verify-stop-first-restore
-description: Model-check a stop-first Deploy run's hand-off of an old copy on its owner (the mark written with the Held write, the run's tagged stop, its create and its In) and the owner's Restore of that run (the durable run refusal under the Service's claim, the wait for the create lock, the handoff::next loop that removes the replacement, starts the old copy and routes it, the boot pass's resume) against late steps of a dead run, a resent create, a rollback, a person's stop and a daemon crash, with the Stateright model in core/crates/ployz-verify/src/stop_first_restore.rs. Use when a change touches core/crates/ployz-decide/src/handoff.rs, ployzd's machine/local_machine/restore.rs, the handoffs or refused_runs tables in docker/spec_store.rs, restored_start, Leaving or hold_stopped in container.rs, the Held or Restore writes in rotation.rs, or the handoff and run fields the client sends from deploy/exec/stop_first.rs and cleanup.rs.
+description: Model-check a stop-first Deploy run's hand-off of an old copy on its owner (the mark written with the Held write, the run's tagged stop, its create and its In) and the owner's Restore of that run (the durable run refusal under the Service's claim, the wait for the create lock, the handoff::next loop that removes the replacement, starts the old copy and routes it, the boot pass's resume) against late steps of a dead run, a resent create, a rollback, a person's stop and a daemon crash, with the Stateright model in core/crates/ployz-verify/src/stop_first_restore.rs. Use when a change touches core/crates/ployz-decide/src/handoff.rs, ployzd's machine/local_machine/restore.rs, the handoffs or refused_runs tables in docker/spec_store.rs, restored_start, Leaving, Departure, stop_copy or hold_stopped in container.rs, the Held or Restore writes in rotation.rs, or the handoff and run fields the client sends from deploy/exec/stop_first.rs and cleanup.rs.
 ---
 
 # Verify stop-first restore
 
-The model in `core/crates/ployz-verify/src/stop_first_restore.rs` explores one Service on one Machine. O is the old copy, In and running. Run R replaces it stop-first: it holds O (marking the hand-off with N's slot), stops O, creates and starts N in its slot, routes N, then retires O; or it rolls back after the create or the In. Any step lands late or never, so a dead run, a slow run and a resent step all look alike. A Restore of R may be asked once or twice, a person may stop O, and the daemon may crash twice anywhere and resume refused marks at boot. Every fence calls the real `RunEffect::fenced_run`, every rotation move `CopyRotation::edge`, and every Restore step `handoff::next`; the module doc names the ployzd code each step copies.
+The model in `core/crates/ployz-verify/src/stop_first_restore.rs` explores one Service on one Machine. O is the old copy, In and running. Run R replaces it stop-first: it holds O (marking the hand-off with N's slot), stops O, creates and starts N in its slot, routes N, then retires O; or it rolls back after the create or the In. Any step lands late or never, so a dead run, a slow run and a resent step all look alike. A Restore of R may be asked once or twice, a person may stop O, and the daemon may crash twice anywhere and resume refused marks at boot. Every fence calls the real `RunEffect::fenced_run`, every rotation move `CopyRotation::edge`, every end of a mark by a write `handoff::ends_handoff`, and every Restore step `handoff::next`.
 
 The properties, in one sentence each:
 
@@ -18,6 +18,18 @@ The properties, in one sentence each:
 - A Restore ends Restored only with O In and running, and with no Pending N left.
 
 Each `sometimes` is reached: a Restore that brings back an O the run stopped, one a crash cut off that ends Restored after the boot, one that keeps an In N, one released by a person's stop, one that fails on O's health, one that removes a running Pending N, one that takes out an N the rollback held, a draining stop refused, a create refused at admission, and N's start refused after an admitted create and after an adopted resend.
+
+## What each step copies
+
+The run's steps, as `ployz/src/deploy/exec/stop_first.rs` and `start.rs` send them:
+
+- **Hold O** with N's slot: a Held write under the Service's claim that marks the hand-off in the same transaction (`rotation.rs` `write` with `HandoffWrite::Mark`, `spec_store.rs` `set_rotation_from`). A Held write O already meets marks nothing.
+- **Stop O**, tagged with R (`StopBy::Run`): the drain, then `Leaving::leave` and Docker's stop under the claim (`stop_checked`). A stop already draining when a Restore starts is checked after.
+- **Create N**: the fence under the create lock (`create_with_admission`'s admission), Docker's create, then N's start under the Service's claim (`restored_start`, which takes the `ServiceTurn`), all under the lock. A create that finds N already made adopts it and skips the admission.
+- **In N**, labelled R. Then O retires: **Out O** expecting `Held(R)`, then **Gone O**.
+- Or a rollback after the create or the In: **Gone N** with no drain; an N that is In is then **Held** (no mark) and **stopped** for R; then **In O**, which starts O and routes it. A refused Stop O puts O back In the same way.
+
+A Restore (`restore.rs`): R's refusal under the Service's claim with a read of the marks, a wait for the create lock, then per marked copy a loop of `handoff::next` reads and one step each, under its own claims: take N out, remove N, start O (`start_handed_off`, rechecking the mark and the empty slot under the claim), O's health outside any claim, then O's In write (`HandoffWrite::WhileHandedOffTo`, rechecking `Held(R)` and the mark). A failed step, or the same step twice, ends it `Failed`, and `end_handoff` deletes the mark. A person's stop of O (`ployz service stop`, `StopBy::Person`) ends the hand-off under the claim in `Leaving::leave`; `stop_copy` sends a copy it finds `AlreadyStopped` through `hold_stopped` for the same check. The boot pass (`resume_restores`) resumes a Restore for each mark whose run is refused.
 
 ## Run it
 
@@ -41,7 +53,7 @@ Green means the shipped model keeps every property and reaches every `sometimes`
 
 ## Real bug or model error
 
-A counterexample is a lead. Check each step of the printed story against the code the module doc names. A step the code can't take is a model error: fix the model and say so. If every step matches, it is a finding. Keep the property.
+A counterexample is a lead. Check each step of the printed story against the code the section above names. A step the code can't take is a model error: fix the model and say so. If every step matches, it is a finding. Keep the property.
 
 ## Bounds and blind spots
 

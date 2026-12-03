@@ -845,16 +845,24 @@ impl MachineSpecStore {
         .await
     }
 
-    pub async fn release_handoff(
+    pub async fn release_handoff(&self, container_id: &ContainerId) -> Result<(), Error> {
+        let container_id = container_id.to_string();
+        self.write(move |connection| {
+            connection.execute("DELETE FROM handoffs WHERE id = ?1", [container_id])?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn end_handoff(
         &self,
         container_id: &ContainerId,
-        run: Option<&DeploymentLogId>,
+        run: &DeploymentLogId,
     ) -> Result<(), Error> {
-        let container_id = container_id.to_string();
-        let run = run.map(serde_json::to_string).transpose()?;
+        let (container_id, run) = (container_id.to_string(), serde_json::to_string(run)?);
         self.write(move |connection| {
             connection.execute(
-                "DELETE FROM handoffs WHERE id = ?1 AND (?2 IS NULL OR run = ?2)",
+                "DELETE FROM handoffs WHERE id = ?1 AND run = ?2",
                 params![container_id, run],
             )?;
             Ok(())

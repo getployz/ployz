@@ -386,12 +386,16 @@ impl Lifecycle {
         Ok(self.specs.refuse_run(run, service).await?)
     }
 
-    pub async fn release_handoff(
+    pub async fn release_handoff(&self, container_id: &ContainerId) -> Result<(), Error> {
+        Ok(self.specs.release_handoff(container_id).await?)
+    }
+
+    pub async fn end_handoff(
         &self,
         container_id: &ContainerId,
-        run: Option<&ployz_core::DeploymentLogId>,
+        run: &ployz_core::DeploymentLogId,
     ) -> Result<(), Error> {
-        Ok(self.specs.release_handoff(container_id, run).await?)
+        Ok(self.specs.end_handoff(container_id, run).await?)
     }
 
     /// Report this Container as `stopping` until the returned Withdrawal drops,

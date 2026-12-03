@@ -1,30 +1,51 @@
 use ployz_core::{ContainerRefusal, ContainerRefusalReason, CopyRotation, DeploymentLogId};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StopBy {
+    Run(DeploymentLogId),
+    Person,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum RunEffect<'a> {
     Create {
         deployment: Option<&'a DeploymentLogId>,
     },
-    Start {
+    StartPending {
         label: Option<&'a DeploymentLogId>,
-        rotation: &'a CopyRotation,
     },
-    Hold { run: &'a DeploymentLogId },
-    Route { label: Option<&'a DeploymentLogId> },
-    Stop { run: Option<&'a DeploymentLogId> },
+    StartRouted,
+    Hold {
+        run: &'a DeploymentLogId,
+    },
+    Route {
+        label: Option<&'a DeploymentLogId>,
+    },
+    Stop {
+        by: &'a StopBy,
+    },
 }
 
 impl<'a> RunEffect<'a> {
     #[must_use]
+    pub fn start(label: Option<&'a DeploymentLogId>, rotation: &CopyRotation) -> Self {
+        match rotation {
+            CopyRotation::Pending => Self::StartPending { label },
+            CopyRotation::In | CopyRotation::Held(_) | CopyRotation::Out => Self::StartRouted,
+        }
+    }
+
+    #[must_use]
     pub fn fenced_run(self) -> Option<&'a DeploymentLogId> {
         match self {
             Self::Create { deployment } => deployment,
-            Self::Start { label, rotation } => (*rotation == CopyRotation::Pending)
-                .then_some(label)
-                .flatten(),
-            Self::Hold { run } => Some(run),
+            Self::StartPending { label } => label,
+            Self::StartRouted | Self::Stop { by: StopBy::Person } => None,
+            Self::Hold { run }
+            | Self::Stop {
+                by: StopBy::Run(run),
+            } => Some(run),
             Self::Route { label } => label,
-            Self::Stop { run } => run,
         }
     }
 }
@@ -46,7 +67,7 @@ pub fn ends_handoff(to: &CopyRotation) -> bool {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Seen {
+pub struct OldCopy {
     pub rotation: CopyRotation,
     pub running: bool,
 }
@@ -64,10 +85,7 @@ pub enum Next<Id> {
     Released,
     KeepReplacement(Id),
     TakeOutReplacement(Id),
-    RemoveReplacement {
-        replacement: Id,
-        routed: bool,
-    },
+    RemoveReplacement { replacement: Id, routed: bool },
     StartOld,
     BringOldIn,
     OldGone,
@@ -78,7 +96,7 @@ pub enum Next<Id> {
 pub fn next<Id: Clone>(
     run: &DeploymentLogId,
     marked: bool,
-    old: Option<&Seen>,
+    old: Option<&OldCopy>,
     slot: Option<&InSlot<Id>>,
 ) -> Next<Id> {
     let Some(old) = old else {

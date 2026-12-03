@@ -1,15 +1,15 @@
 use futures_util::future::BoxFuture;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerLocator, ContainerWant, Drain, EnsuredContainer,
-    HandoffOutcome, HandoffRestored, HandoffsRestored, HealthVerdict, ManagementScope,
-    RestoreHandoffRequest, RestoreStep, ServerPhase,
+    HandoffOutcome, HandoffRestored, HandoffsRestored, HealthVerdict, RestoreHandoffRequest,
+    RestoreStep, ServerPhase,
 };
-use ployz_decide::handoff::{InSlot, Next, Seen, next};
+use ployz_decide::handoff::{InSlot, Next, OldCopy, next};
 use ployz_decide::rotation::RotationWant;
 
 use super::{ContainerStep, Error, LocalMachine, is_running, starts_provisioned_holder};
 use crate::docker::Handoff;
-use crate::machine::local_machine::{Call, Caller};
+use crate::machine::local_machine::Call;
 
 impl LocalMachine {
     pub(crate) async fn restore_handoff(
@@ -51,9 +51,7 @@ impl LocalMachine {
                 return;
             }
         };
-        let local = self
-            .clone()
-            .at(Call::new(Caller::Routed, ManagementScope::Operator, false));
+        let local = self.clone().at(Call::daemon_for_operator());
         for handoff in open {
             let (old, run) = (handoff.old, handoff.run.clone());
             match local.restore_copy(handoff).await {
@@ -128,7 +126,7 @@ impl LocalMachine {
         };
         self.docker()?
             .lifecycle()
-            .release_handoff(&handoff.old, Some(&handoff.run))
+            .end_handoff(&handoff.old, &handoff.run)
             .await?;
         Ok(outcome)
     }
@@ -171,7 +169,7 @@ impl LocalMachine {
         let seen = |now: &ployz_core::ContainerNow| {
             now.present().map(|observed| {
                 (
-                    Seen {
+                    OldCopy {
                         rotation: observed.rotation().clone(),
                         running: is_running(&observed.runtime),
                     },

@@ -400,6 +400,7 @@ mod plan {
         HealthObservation, LocalMachinePhase, MachineId, Namespace, NewContainer,
         ResolvedServiceSpec, RunRotation, RunTarget, ServiceName, SlotKey, StopOptions,
     };
+    use ployz_decide::handoff::StopBy;
     use serde_json::json;
 
     use super::super::{ContainerStep, plan_container};
@@ -582,9 +583,17 @@ mod plan {
                     id: id('a'),
                     drain: Drain::DEFAULT,
                     stop: StopOptions::default(),
+                    by: StopBy::Person,
                 },
             ),
-            (stopped(), exited("img"), ContainerStep::Hold(id('a'))),
+            (
+                stopped(),
+                exited("img"),
+                ContainerStep::Hold {
+                    id: id('a'),
+                    by: StopBy::Person,
+                },
+            ),
             (gone(), absent(), ContainerStep::Done),
             (
                 ContainerWant::Gone {
@@ -773,6 +782,7 @@ mod plan {
                     id: id('a'),
                     drain: Drain::DEFAULT,
                     stop: StopOptions::default(),
+                    by: StopBy::Person,
                 }
             );
             assert_eq!(

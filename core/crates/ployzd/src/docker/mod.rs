@@ -696,10 +696,7 @@ impl Observation {
             .and_then(|labels| labels.get(labels::DEPLOYMENT_ID))
             .and_then(|label| ployz_core::DeploymentLogId::parse(label).ok());
         let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
-        let effect = ployz_decide::handoff::RunEffect::Start {
-            label: label.as_ref(),
-            rotation: &rotation,
-        };
+        let effect = ployz_decide::handoff::RunEffect::start(label.as_ref(), &rotation);
         let Some(run) = effect.fenced_run() else {
             return Ok(None);
         };

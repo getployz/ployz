@@ -6,7 +6,7 @@
 use std::{fmt::Write as _, sync::LazyLock};
 
 use ployz_core::{CopyRotation, DeploymentLogId, RotationEdge, RotationTarget};
-use ployz_decide::handoff::{self, InSlot, Next, RunEffect, Seen};
+use ployz_decide::handoff::{self, InSlot, Next, OldCopy, RunEffect, StopBy};
 use stateright::{Model, Property};
 
 use crate::harness::Variant;
@@ -19,6 +19,7 @@ static RESTORED: LazyLock<DeploymentLogId> =
     LazyLock::new(|| DeploymentLogId::parse("deploy-r").expect("a run ID"));
 static OLDER: LazyLock<DeploymentLogId> =
     LazyLock::new(|| DeploymentLogId::parse("deploy-o").expect("a run ID"));
+static STOPPED_BY_RUN: LazyLock<StopBy> = LazyLock::new(|| StopBy::Run(RESTORED.clone()));
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Rot {
@@ -169,9 +170,7 @@ impl Process {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Person {
     Idle,
-    Read {
-        running: bool,
-    },
+    Read { running: bool },
     Done,
 }
 
@@ -214,9 +213,7 @@ pub(crate) enum Action {
     Ask,
     WaitCreates,
     Read,
-    Act {
-        healthy: bool,
-    },
+    Act { healthy: bool },
     WriteIn,
     Release,
     PersonRead,
@@ -259,7 +256,7 @@ impl StopFirstRestore {
     }
 
     fn next(state: &State) -> Next<()> {
-        let old = state.old.map(|old| Seen {
+        let old = state.old.map(|old| OldCopy {
             rotation: old.rot.core(),
             running: old.running,
         });
@@ -284,7 +281,7 @@ impl StopFirstRestore {
                 if self.refuses(
                     state,
                     RunEffect::Stop {
-                        run: Some(&RESTORED),
+                        by: &STOPPED_BY_RUN,
                     },
                     Mutation::NoStopFence,
                 ) {
@@ -394,7 +391,7 @@ impl StopFirstRestore {
                 if self.refuses(
                     state,
                     RunEffect::Stop {
-                        run: Some(&RESTORED),
+                        by: &STOPPED_BY_RUN,
                     },
                     Mutation::NoStopFence,
                 ) {
@@ -472,10 +469,7 @@ impl StopFirstRestore {
         let rotation = new.rot.core();
         if self.refuses(
             state,
-            RunEffect::Start {
-                label: Some(&RESTORED),
-                rotation: &rotation,
-            },
+            RunEffect::start(Some(&RESTORED), &rotation),
             Mutation::NoStartFence,
         ) {
             state.fenced = Some(Fenced::Start { adopted });
@@ -563,8 +557,10 @@ impl StopFirstRestore {
         }
         old.running = false;
         state.person_stopped = true;
-        let stop = RunEffect::Stop { run: None };
-        if stop.fenced_run().is_none() && !self.has(Mutation::PersonStopKeepsMark) {
+        let by = StopBy::Person;
+        if (RunEffect::Stop { by: &by }).fenced_run().is_none()
+            && !self.has(Mutation::PersonStopKeepsMark)
+        {
             state.marked = false;
         }
     }

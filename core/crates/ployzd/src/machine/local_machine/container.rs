@@ -42,7 +42,7 @@ use crate::docker::{
 use crate::docker_image::{Credential, ImagePull};
 use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
 use crate::images::DoorSpecs;
-use ployz_decide::handoff::{self, RunEffect};
+use ployz_decide::handoff::{self, RunEffect, StopBy};
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
 
 const IMAGE_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -435,11 +435,10 @@ impl LocalMachine {
         let service = self.service_of(&container_id).await?;
         self.finish_service(&service.clone(), move |local| async move {
             let _switch = switch;
-            let containers = local.docker()?;
-            if let Some(refusal) = restored_start(containers, &service, &container_id).await? {
+            if let Some(refusal) = restored_start(&local, &service, &container_id).await? {
                 return Ok(Some(refusal));
             }
-            local.start_kept(containers, &container_id).await?;
+            local.start_kept(local.docker()?, &container_id).await?;
             Ok(None)
         })
         .await
@@ -684,7 +683,10 @@ impl Installed {
             service: self.service_of(container).await?,
             fence,
         };
-        self.stop_checked(container, drain, stop, guard).await
+        Ok(self
+            .stop_checked(container, drain, stop, guard)
+            .await?
+            .map(StopOutcome::observed))
     }
 
     /// The rotation is read before the withdrawal, so a copy In is never taken out of
@@ -696,16 +698,15 @@ impl Installed {
         &self,
         service: &QualifiedService,
         container: &ContainerId,
-        (target, run): (RotationTarget, Option<&DeploymentLogId>),
+        departure: Departure<'_>,
         drain: Drain,
         stop: &StopOptions,
-    ) -> Result<Result<ContainerObservation, ContainerRefusal>, Error> {
+    ) -> Result<Result<StopOutcome, ContainerRefusal>, Error> {
         let guard = Leaving {
             containers: self.docker()?,
             container,
             service,
-            target: &target,
-            run,
+            departure,
         };
         self.stop_checked(container, drain, stop, guard).await
     }
@@ -727,7 +728,7 @@ impl Installed {
         drain: Drain,
         stop: &StopOptions,
         guard: G,
-    ) -> Result<Result<ContainerObservation, G::Refusal>, Error> {
+    ) -> Result<Result<StopOutcome, G::Refusal>, Error> {
         let containers = self.docker()?;
         let machine_id = self.record().id();
         let observed = containers
@@ -735,7 +736,7 @@ impl Installed {
             .inspect_managed(container, &machine_id)
             .await?;
         if !is_running(&observed.runtime) {
-            return Ok(Ok(observed));
+            return Ok(Ok(StopOutcome::AlreadyStopped(observed)));
         }
         let _withdrawal = match guard.withdraw(self).await? {
             Ok(withdrawal) => withdrawal,
@@ -788,10 +789,25 @@ impl Installed {
             containers.lifecycle().record_stop(container, &run).await?;
         }
         drop(turn);
-        Ok(Ok(containers
-            .observation()
-            .inspect_managed(container, &machine_id)
-            .await?))
+        Ok(Ok(StopOutcome::Stopped(
+            containers
+                .observation()
+                .inspect_managed(container, &machine_id)
+                .await?,
+        )))
+    }
+}
+
+enum StopOutcome {
+    AlreadyStopped(ContainerObservation),
+    Stopped(ContainerObservation),
+}
+
+impl StopOutcome {
+    fn observed(self) -> ContainerObservation {
+        match self {
+            Self::AlreadyStopped(observed) | Self::Stopped(observed) => observed,
+        }
     }
 }
 
@@ -2014,27 +2030,27 @@ impl LocalMachine {
         service: QualifiedService,
         id: ContainerId,
         (drain, stop): (Drain, StopOptions),
-        run: Option<DeploymentLogId>,
+        by: StopBy,
     ) -> BoxFuture<'_, Result<Option<ContainerRefusal>, Error>> {
         Box::pin(async move {
-            let (stopping, tagged) = (service.clone(), run.clone());
-            let refusal = self
+            let (stopping, stopped_by) = (service.clone(), by.clone());
+            let stopped = self
                 .finish_installed(move |local| async move {
-                    Ok(local
+                    local
                         .stop_out_of_rotation(
                             &stopping,
                             &id,
-                            (RotationTarget::Stopped, tagged.as_ref()),
+                            Departure::Stop(&stopped_by),
                             drain,
                             &stop,
                         )
-                        .await?
-                        .err())
+                        .await
                 })
                 .await?;
-            match (refusal, run) {
-                (None, None) => self.hold_stopped(service, id, None).await,
-                (refusal, _) => Ok(refusal),
+            match stopped {
+                Ok(StopOutcome::AlreadyStopped(_)) => self.hold_stopped(service, id, by).await,
+                Ok(StopOutcome::Stopped(_)) => Ok(None),
+                Err(refusal) => Ok(Some(refusal)),
             }
         })
     }
@@ -2043,7 +2059,7 @@ impl LocalMachine {
         &self,
         service: QualifiedService,
         id: ContainerId,
-        run: Option<DeploymentLogId>,
+        by: StopBy,
     ) -> BoxFuture<'_, Result<Option<ContainerRefusal>, Error>> {
         Box::pin(async move {
             let claimed = service.clone();
@@ -2053,10 +2069,9 @@ impl LocalMachine {
                     containers,
                     container: &id,
                     service: &service,
-                    target: &RotationTarget::Stopped,
-                    run: run.as_ref(),
+                    departure: Departure::Stop(&by),
                 };
-                let turn = match leaving.leave(true).await? {
+                let turn = match leaving.leave().await? {
                     Ok(turn) => turn,
                     Err(refusal) => return Ok(Some(refusal)),
                 };
@@ -2075,7 +2090,6 @@ impl LocalMachine {
     ) -> Result<EnsuredContainer, Error> {
         let locator = want_locator(&want);
         let fence = start_fence(&want);
-        let stop_run = stop_run(&want);
         let replan = (!self.in_switch.held()).then(|| want.clone());
         let mut now = self.container_now(&locator).await?;
         // The one image this request may run, settled before any Container serves it:
@@ -2158,14 +2172,19 @@ impl LocalMachine {
                     },
                 }
             }
-            ContainerStep::Stop { id, drain, stop } => {
+            ContainerStep::Stop {
+                id,
+                drain,
+                stop,
+                by,
+            } => {
                 crate::progress::phase(ServerPhase::Stopping);
-                self.stop_copy(service_of(&now)?, id, (drain, stop), stop_run)
+                self.stop_copy(service_of(&now)?, id, (drain, stop), by)
                     .await?
             }
-            ContainerStep::Hold(id) => {
+            ContainerStep::Hold { id, by } => {
                 crate::progress::phase(ServerPhase::Stopping);
-                self.hold_stopped(service_of(&now)?, id, stop_run).await?
+                self.hold_stopped(service_of(&now)?, id, by).await?
             }
             ContainerStep::StopThenRemove {
                 id,
@@ -2180,7 +2199,7 @@ impl LocalMachine {
                         .stop_out_of_rotation(
                             &service,
                             &id,
-                            (RotationTarget::Gone, None),
+                            Departure::Removal,
                             drain,
                             &StopOptions::default(),
                         )
@@ -2384,7 +2403,7 @@ impl LocalMachine {
                 if let Some((run, expect)) = fence {
                     let refusal = rotation::start_fenced(
                         &local,
-                        (containers, &service),
+                        &service,
                         &created.container_id,
                         run,
                         expect.as_ref(),
@@ -2395,7 +2414,7 @@ impl LocalMachine {
                 // A create may adopt a Container another request made, so its start is
                 // checked as any other.
                 if let Some(refusal) =
-                    restored_start(containers, &service, &created.container_id).await?
+                    restored_start(&local, &service, &created.container_id).await?
                 {
                     return Ok(acted(Some(refusal)));
                 }
@@ -2634,16 +2653,28 @@ struct Leaving<'a> {
     containers: &'a ContainerRuntime,
     container: &'a ContainerId,
     service: &'a QualifiedService,
-    target: &'a RotationTarget,
-    run: Option<&'a DeploymentLogId>,
+    departure: Departure<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum Departure<'a> {
+    Stop(&'a StopBy),
+    Removal,
+}
+
+impl Departure<'_> {
+    fn target(self) -> RotationTarget {
+        match self {
+            Self::Stop(_) => RotationTarget::Stopped,
+            Self::Removal => RotationTarget::Gone,
+        }
+    }
 }
 
 impl<'a> Leaving<'a> {
-    async fn leave(
-        &self,
-        releases: bool,
-    ) -> Result<Result<RotationTurn<'a>, ContainerRefusal>, Error> {
-        if let Some(run) = (RunEffect::Stop { run: self.run }).fenced_run()
+    async fn rotation_turn(&self) -> Result<Result<RotationTurn<'a>, ContainerRefusal>, Error> {
+        if let Departure::Stop(by) = self.departure
+            && let Some(run) = (RunEffect::Stop { by }).fenced_run()
             && self
                 .containers
                 .observation()
@@ -2652,14 +2683,18 @@ impl<'a> Leaving<'a> {
         {
             return Ok(Err(handoff::refusal(run)));
         }
-        let turn = match leave_rotation(self.containers, self.container, self.target).await? {
+        leave_rotation(self.containers, self.container, &self.departure.target()).await
+    }
+
+    async fn leave(&self) -> Result<Result<RotationTurn<'a>, ContainerRefusal>, Error> {
+        let turn = match self.rotation_turn().await? {
             Ok(turn) => turn,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if releases && self.run.is_none() && *self.target == RotationTarget::Stopped {
+        if let Departure::Stop(StopBy::Person) = self.departure {
             self.containers
                 .lifecycle()
-                .release_handoff(self.container, None)
+                .release_handoff(self.container)
                 .await?;
         }
         Ok(Ok(turn))
@@ -2672,7 +2707,7 @@ impl<'a> StopGuard for Leaving<'a> {
     type Held = ();
 
     fn records(&self) -> bool {
-        *self.target == RotationTarget::Stopped
+        matches!(self.departure, Departure::Stop(_))
     }
 
     /// Marked under the Service's claim shared, as [`Fence`]'s is.
@@ -2682,7 +2717,7 @@ impl<'a> StopGuard for Leaving<'a> {
     ) -> Result<Result<Withdrawal, ContainerRefusal>, Error> {
         let _claim = local.withdrawal_claim(self.service).await;
         Ok(self
-            .leave(false)
+            .rotation_turn()
             .await?
             .map(|_turn| self.containers.lifecycle().withdraw(*self.container)))
     }
@@ -2696,7 +2731,7 @@ impl<'a> StopGuard for Leaving<'a> {
     }
 
     async fn check(&self) -> Result<Result<(), ContainerRefusal>, Error> {
-        Ok(self.leave(true).await?.map(|_turn| ()))
+        Ok(self.leave().await?.map(|_turn| ()))
     }
 }
 
@@ -2756,11 +2791,15 @@ enum ContainerStep {
     Start(ContainerId),
     /// Stops a Container already at rest, so its Server holds it there rather than
     /// restarting a stranded ingress.
-    Hold(ContainerId),
+    Hold {
+        id: ContainerId,
+        by: StopBy,
+    },
     Stop {
         id: ContainerId,
         drain: Drain,
         stop: StopOptions,
+        by: StopBy,
     },
     StopThenRemove {
         id: ContainerId,
@@ -2886,7 +2925,7 @@ fn plan_docker(
             container,
             drain,
             stop,
-            ..
+            run,
         } => match present {
             None => not_found(&container),
             Some(observed) if in_rotation(observed.rotation(), &RotationTarget::Stopped) => {
@@ -2899,8 +2938,12 @@ fn plan_docker(
                 id: observed.container_id,
                 drain,
                 stop,
+                by: run.map_or(StopBy::Person, StopBy::Run),
             },
-            Some(observed) => ContainerStep::Hold(observed.container_id),
+            Some(observed) => ContainerStep::Hold {
+                id: observed.container_id,
+                by: run.map_or(StopBy::Person, StopBy::Run),
+            },
         },
         ContainerWant::Gone {
             container,
@@ -2961,22 +3004,13 @@ fn start_fence(want: &ContainerWant) -> Option<StartFence> {
     }
 }
 
-fn stop_run(want: &ContainerWant) -> Option<DeploymentLogId> {
-    match want {
-        ContainerWant::Stopped { run, .. } => run.clone(),
-        ContainerWant::Running { .. }
-        | ContainerWant::Gone { .. }
-        | ContainerWant::Out { .. }
-        | ContainerWant::Held { .. } => None,
-    }
-}
-
 async fn restored_start(
-    containers: &ContainerRuntime,
+    turn: &ServiceTurn,
     service: &QualifiedService,
     id: &ContainerId,
 ) -> Result<Option<ContainerRefusal>, Error> {
-    Ok(containers
+    Ok(turn
+        .docker()?
         .observation()
         .restored_start(id, service)
         .await?
