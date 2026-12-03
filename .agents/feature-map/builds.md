@@ -53,7 +53,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Proof:** the internet fetch succeeds; the private address, the metadata address and the Server itself time out or are refused; DNS (port 53) still resolves; a `FROM` from a registry on a private address fails; if the fence can't be installed the build fails instead of running
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
-- **Compat:** upgrade: the container network fence is new in 0.4 (iptables chain, `br_netfilter`)
+- **Compat:** none
 - **Docs:** builds/railpack-and-dockerfiles.md#what-a-build-can-reach
 
 ### BLD-07 Servers that mix x86 and ARM

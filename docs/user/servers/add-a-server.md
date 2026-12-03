@@ -518,10 +518,8 @@ all. Give it a domain instead.
   Ployz turns on Docker's live-restore, adding `"live-restore": true` to
   `/etc/docker/daemon.json` beside your other settings and reloading Docker, so containers keep
   running when Docker restarts or crashes. The reload doesn't stop running containers.
-  Keep Docker's default iptables firewall. Ployz
-  [keeps unsigned containers away from databases](../services/private-networking.md#who-can-reach-a-service-that-holds-a-volume)
-  with rules in Docker's `DOCKER-USER` chain, so don't add your own iptables rules that accept
-  traffic for the `ployz` bridge in `FORWARD` ahead of Docker's jump to it.
+  Keep Docker's default iptables firewall: Ployz connects containers across servers with a rule
+  in Docker's `DOCKER-USER` chain.
   Docker's default never rotates container logs, so they can fill the disk; see
   [The server's disk is filling up](../troubleshooting/servers.md#the-servers-disk-is-filling-up).
 - **Which Caddy runs?** The one the server's Ployz release ships with. Upgrading Ployz on the

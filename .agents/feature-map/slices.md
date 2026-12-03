@@ -12,7 +12,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [S4](#s4) | Deploy pipeline from the CLI | 21 |
 | [S5](#s5) | Builds on Servers | 13 |
 | [S6](#s6) | Ingress, certificates and private networking | 28 |
-| [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, fence | 18 |
+| [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, upgrade | 18 |
 | [S8](#s8) | Server lifecycle without Cloud: keys, devices, drain, remove, forget, mesh | 24 |
 | [S9](#s9) | Install paths on bare hosts | 19 |
 | [C1](#c1) | Sign-in, account, Organizations, members and tokens | 28 |
@@ -183,7 +183,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [NET-32](networking.md#net-32-services-on-different-servers-reach-each-other-over-wireguard) Services on different Servers reach each other over WireGuard
 - [NET-33](networking.md#net-33-a-container-keeps-its-private-address-across-docker-and-server-restarts) A container keeps its private address across Docker and Server restarts
 - [NET-34](networking.md#net-34-containers-and-the-ingress-proxy-get-ipv6) Containers and the Ingress Proxy get IPv6
-- [NET-35](networking.md#net-35-only-signed-containers-reach-a-service-that-holds-a-volume) Only signed containers reach a Service that holds a Volume
+- [NET-35](networking.md#net-35-containers-keep-reaching-each-other-across-servers-through-an-upgrade-from-the-volume-fence) Containers keep reaching each other across Servers through an upgrade from the volume fence
 - [NET-36](networking.md#net-36-ping-and-raw-sockets-dont-work-inside-a-service) ping and raw sockets don't work inside a Service
 - [NET-37](networking.md#net-37-a-private-name-that-ran-signed-stays-signed) A private name that ran signed stays signed
 - [NET-39](networking.md#net-39-name-or-rename-a-standalone-cluster) Name or rename a Standalone Cluster
@@ -193,7 +193,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## S7
 
-**Volumes on one Cluster: storage, Trash, writers, fence.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-volume-marks, verify-pool-ownership.
+**Volumes on one Cluster: storage, Trash, writers, upgrade.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-volume-marks, verify-pool-ownership.
 
 - [VOL-02](volumes.md#vol-02-add-a-volume-from-the-cli) Add a Volume from the CLI
 - [VOL-04](volumes.md#vol-04-list-an-environments-volumes-and-what-the-next-deploy-does) List an Environment's Volumes and what the next deploy does

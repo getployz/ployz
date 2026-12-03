@@ -52,10 +52,9 @@ and says to choose **Stop first** or allow shared writes.
 If a new replica fails, Ployz starts the old replicas it stopped again, whichever order you chose.
 
 Whichever order you pick, a server keeps each old replica's address until the deploy's traffic
-switch, so it needs a free address for every new replica too. A server has 126 addresses for
-most services, so it can replace about 60 of them in one deploy. Before it starts anything, a
-deploy that wouldn't fit is refused, naming the address range that's short. Add a server to make
-room.
+switch, so it needs a free address for every new replica too. A server has 253 addresses for
+all its containers, so it can replace about 125 in one deploy. Before it starts anything, a
+deploy that wouldn't fit is refused. Add a server to make room.
 
 ## When a deploy stops partway
 

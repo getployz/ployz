@@ -102,7 +102,8 @@ A preview is a copy of the environment you picked, as it was last saved:
 - **Its own address.** Each service with a generated address gets its own, named after the pull
   request, like `web-3-pr-12.acme.ployz.app`. The comment and **Pull requests** link to it.
 
-A preview can't reach your other environments' services or data, or another preview's.
+A preview runs code you approved, and it can reach your other services on the private network,
+like any other service.
 
 ## The limit
 
