@@ -11023,30 +11023,6 @@ fn a_plan_asks_to_sign_each_service_until_a_kept_version_covers_its_run() {
     );
 }
 
-/// A Service that reaches no data and ran before every creation needed a signature is
-/// not asked to sign a Deploy that keeps or scales it down. Scaling it up or changing its
-/// spec asks again.
-#[test]
-fn a_plan_leaves_a_service_that_ran_unsigned_while_it_makes_no_copy() {
-    let (store, who) = shop();
-    set_replicas(&store, &who, "api", 2);
-    admit(&store, &who, 1, &[], None).unwrap();
-    apply(&store, 1);
-    set_replicas(&store, &who, "api", 1);
-    assert_eq!(unsigned(&store, &who), []);
-    set_replicas(&store, &who, "api", 3);
-    assert_eq!(
-        unsigned(&store, &who),
-        [("api".to_owned(), ployz_store::Needs::Version)]
-    );
-    set_replicas(&store, &who, "api", 2);
-    set(&store, &who, "web.env.GREETING", json!("hello"));
-    assert_eq!(
-        unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
-    );
-}
-
 #[test]
 fn a_plan_asks_for_a_digest_for_a_tag_pulled_with_a_login() {
     let (store, who) = shop();

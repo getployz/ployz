@@ -476,9 +476,9 @@ error: Upgrade web-1 first. Deploys and drains now confirm routes with a read on
 
 ### After a server upgrade, deploy each unsigned service once
 
-Containers already running keep starting, stopping and restarting after the upgrade. Only a new
-copy needs a signature: a deploy, more replicas or a move. Redeploy each service that ran
-unsigned before the upgrade, from the dashboard or with `ployz deploy`, so it's signed.
+Containers already running keep starting, stopping and restarting after the upgrade. The next
+deploy of a service that ran unsigned asks for a signature, even one that only scales it down.
+Deploy each such service once: **Deploy** in the dashboard signs it, and so does `ployz deploy`.
 
 A container from a release that kept no record of who approved it won't start again, and a start
 says `This container was made before this server's upgrade ...`. Deploy that service again.
