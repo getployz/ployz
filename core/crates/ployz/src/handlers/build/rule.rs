@@ -78,7 +78,6 @@ pub(super) struct Opened {
     pub(super) rule: RuleId,
     pub(super) generation: u64,
     namespace: ployz_core::Namespace,
-    /// The Service's Sealed record under the rule, `None` when it builds with no secrets.
     secrets: Option<ployz_core::authority::SealedDigest>,
     /// The policy a build of the Service runs under; `None` when it names no such Service.
     policy: Option<BuildPolicy>,
