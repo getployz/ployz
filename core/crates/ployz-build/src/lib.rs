@@ -18,6 +18,7 @@
 )]
 
 mod builder;
+pub use builder::forget_local_state;
 pub mod capture;
 mod execution;
 mod fence;

@@ -59,6 +59,8 @@ enum BuildCommandError {
     Rule(&'static str),
     #[error("GitHub didn't build {0}")]
     Unbuilt(String),
+    #[error("the local build state could not be cleared, so no Service builds here: {0}")]
+    StateLeft(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -161,18 +163,39 @@ fn build_under_rule(
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
     let mut unbuilt = Vec::new();
+    // Each Service builds on a worker and build state of its own, removed after it
+    // whatever it did: BuildKit keeps no secret in its cache keys. A state not confirmed
+    // gone fails this build and every one after it.
+    let mut fresh = Ok(());
     for checked_in in &builds {
         let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
-        let built = built_under_rule(
-            checked_in,
-            commit,
-            source.clone(),
-            &oidc,
-            &cloud,
-            &events,
-            &runtime,
-            &cancellation,
-        );
+        if fresh.is_ok() {
+            fresh = ployz_build::forget_local_state(
+                Path::new("docker"),
+                &ployz_build::Cancellation::from(cancellation.clone()),
+            );
+        }
+        let built = fresh
+            .as_ref()
+            .map_err(|error| Error::command(BuildCommandError::StateLeft(error.to_string())))
+            .and_then(|()| {
+                built_under_rule(
+                    checked_in,
+                    commit,
+                    source.clone(),
+                    &oidc,
+                    &cloud,
+                    &events,
+                    &runtime,
+                    &cancellation,
+                )
+            });
+        if fresh.is_ok() {
+            fresh = ployz_build::forget_local_state(
+                Path::new("docker"),
+                &ployz_build::Cancellation::default(),
+            );
+        }
         // The build's one report, its end: Cloud reads the image token from it. A failure
         // before the grant ends the build too, with the log saying why.
         let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
@@ -303,7 +326,7 @@ fn built_under_rule(
     let mut captured = prepared.capture(Some(opened))?.build;
     captured.pin_local(
         policy.platforms.iter().cloned().collect(),
-        rule::cache_scope(&policy, &authority, &checked_in.attest)?,
+        rule::cache_scope(&relayed, &service, &policy, &authority, &checked_in.attest)?,
     );
     // Cloud refusing a report for the build means it no longer wants it: nothing is pushed.
     let wanted = async {

@@ -818,6 +818,85 @@ fn release(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
     }
 }
 
+/// Remove this host user's local Ployz builder and its build state, its worker and its
+/// cache volume, so the next local Build starts with nothing an earlier one left. A
+/// build under an automatic deploy rule runs each Service in its own: BuildKit keeps no
+/// secret in its cache keys, so one Service's layers must never meet another's.
+///
+/// # Errors
+/// Refuses a container Ployz did not create holding the worker's name, and reports a
+/// worker or volume Docker did not confirm gone. The slot stays marked then, and the
+/// caller must not build on it.
+pub fn forget_local_state(
+    docker: &std::path::Path,
+    cancellation: &crate::Cancellation,
+) -> Result<(), BuildError> {
+    let mut lock = Lock::acquire(docker, cancellation)?;
+    lock.quarantine()?;
+    let environment: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let directory = std::env::temp_dir();
+    let recorder = lock.recorder();
+    let runner = Docker {
+        program: docker,
+        environment: &environment,
+        working_dir: &directory,
+        deadline: crate::Deadline::starting_now(crate::CLEANUP_TIMEOUT),
+        cancellation: None,
+        progress: None,
+        recorder: Some(&recorder),
+    };
+    let name = Access::Full.builder(lock.slot);
+    let parked = lock.take_parked();
+    let forgotten = runner.require_local().and_then(|()| {
+        if holder(&runner, &container(&name))? == Holder::Other {
+            return Err(foreign(&container(&name)));
+        }
+        release(&runner, &name)?;
+        let volume = format!("{}_state", container(&name));
+        match runner.run(
+            "remove the build cache",
+            &["volume", "rm", "--force", &volume],
+            Streams::Captured,
+        ) {
+            Ok(_) => {}
+            Err(error) => return Err(BuildError::UncertainTermination(error.to_string())),
+        }
+        let listed = runner.run(
+            "look for the build cache",
+            &[
+                "volume",
+                "ls",
+                "--quiet",
+                "--filter",
+                &format!("name={volume}"),
+            ],
+            Streams::Captured,
+        )?;
+        if listed.lines().any(|line| line.trim() == volume) {
+            return Err(BuildError::UncertainTermination(format!(
+                "the build cache {volume} is still there after its removal"
+            )));
+        }
+        Ok(())
+    });
+    match forgotten {
+        Ok(()) => {
+            drop(parked);
+            lock.clear()
+        }
+        Err(error) => {
+            if let Some(parked) = parked {
+                lock.park(Parked {
+                    kept: None,
+                    bridge: parked.bridge,
+                });
+            }
+            let _ = lock.disown();
+            Err(error)
+        }
+    }
+}
+
 pub(crate) fn container(builder: &str) -> String {
     format!("{WORKER_PREFIX}{builder}0")
 }
