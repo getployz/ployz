@@ -729,6 +729,8 @@ const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: Gith
   }
 });
 
+const UNREACHED = "Ployz couldn't reach your servers to start this build. Deploy again once they're online.";
+
 /** `checkInRuleBuild` for every build the run holds, each Organization's from its own Servers. */
 const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
@@ -745,7 +747,16 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
   for (const [organization, taken] of byOrganization) {
     const checkedIn = yield* withDeployDial(organization, ({ connections, expect }) =>
       store.githubRuleCheckIns(taken, claims, commit, connections, expect)).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not check in an Organization's GitHub builds.", error).pipe(Effect.as(null))),
+      Effect.catch((error) => Effect.gen(function* () {
+        yield* Effect.logWarning("Could not check in an Organization's GitHub builds.", error);
+        // Its builds fail now, each on its own, rather than wait for the run to end.
+        for (const id of taken) {
+          yield* storeTry(() => store.githubRunFailed(id, Number(claims.run_id), UNREACHED)).pipe(
+            Effect.catch((ended) => Effect.logWarning("Could not fail a GitHub build its run couldn't start.", ended)),
+          );
+        }
+        return null;
+      })),
     );
     builds.push(...checkedIn?.builds ?? []);
   }

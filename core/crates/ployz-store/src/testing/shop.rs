@@ -329,3 +329,124 @@ pub fn registry_worker(store: &ConfigStore, who: &Actor) -> String {
     backend::run(store, &id);
     image
 }
+
+pub type SignedRule = Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>;
+
+/// `generation` of rule `id` on `branch` over web's and api's settings: the latest Saved
+/// revision's, or with `staged` what a Save would save.
+pub fn signed_rule(
+    store: &ConfigStore,
+    who: &Actor,
+    (id, generation, branch): (u8, u64, &str),
+    staged: bool,
+) -> SignedRule {
+    use ployz_core::authority::rule::{
+        BuildPolicy, Builder, GithubSource, PolicyCache, RuleEvent, RuleService, RuleSource,
+        Runner, template,
+    };
+    use ployz_core::authority::{AutoDeployRule, RuleId, Signed, Signer, SignerKey, Timestamp};
+    let view = store
+        .read(
+            who,
+            &crate::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged,
+            },
+        )
+        .unwrap();
+    let signer = Signer::from_seed(&[7; 32]);
+    let services = ["api", "web"]
+        .into_iter()
+        .map(|name| {
+            let spec = view
+                .target
+                .iter()
+                .find(|spec| spec.name.as_str() == name)
+                .unwrap();
+            RuleService {
+                name: spec.name.clone(),
+                template: template(spec, &view.namespace).unwrap(),
+                policy: {
+                    let source = view
+                        .sources
+                        .iter()
+                        .find(|source| source.service == spec.name)
+                        .unwrap();
+                    Some(BuildPolicy::derive(
+                        &source.root_dir,
+                        &source.build,
+                        spec,
+                        ["linux/amd64".to_owned()].into(),
+                        PolicyCache::Off,
+                    ))
+                },
+                secrets: None,
+                seeded: None,
+                image_from: None,
+            }
+        })
+        .collect();
+    let rule = AutoDeployRule {
+        proposal: None,
+        preview: None,
+        cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+        rule: RuleId::from_bytes([id; 16]),
+        generation,
+        namespace: view.namespace,
+        machines: Vec::new(),
+        source: RuleSource::Github(GithubSource {
+            repository_id: 11,
+            owner_id: 1,
+            repository: "acme/web".into(),
+            branch: branch.into(),
+            workflow: ".github/workflows/ployz-build.yml".into(),
+            events: vec![RuleEvent::Push],
+            builder: Builder::pinned(),
+            runner: Runner::GithubHosted,
+        }),
+        services,
+        issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
+        ended: false,
+        signer: SignerKey::Device(ployz_core::DeviceKey::from_bytes(
+            *signer.public().as_bytes(),
+        )),
+    };
+    Box::new(Signed::sign(&rule, &signer).unwrap())
+}
+
+/// Rule 9's generation 1 on `main` over what is staged, kept by a person's Save: the next
+/// push of `main` builds under it.
+pub fn approve_push_rule(store: &ConfigStore, who: &Actor) {
+    let view: crate::RuleView = store
+        .read(
+            who,
+            &crate::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: true,
+            },
+        )
+        .unwrap();
+    let rule = signed_rule(store, who, (9, 1, "main"), true);
+    let permitted = Trusted {
+        permissions: Some(crate::Permission::ALL.iter().copied().collect()),
+        ..Trusted::default()
+    };
+    store
+        .write_trusted(
+            who,
+            &Command::Publish(Publish {
+                id: None,
+                environment: EnvironmentRef::default(),
+                version: view.version,
+                message: None,
+                accept_volume_loss: Vec::new(),
+                rule: Some(crate::SavedRule {
+                    rule,
+                    births: Default::default(),
+                    prior: None,
+                }),
+            }),
+            &permitted,
+        )
+        .unwrap();
+}

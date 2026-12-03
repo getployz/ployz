@@ -496,7 +496,7 @@ pub struct RuleCheckIns {
 /// A rule build's runner checks in once for every build `ids` its run took
 /// ([`ConfigStore::github_close_cohort`]), all of one Organization, whose Servers
 /// `connections` reach: for each, what [`github_rule_check_in`] answers for one. A build
-/// whose rule or inputs no longer read is left out, and ends when the run does.
+/// whose rule or inputs no longer read fails at once, saying why, and is left out.
 ///
 /// # Errors
 /// As [`github_rule_check_in`] for the Cluster's keys.
@@ -520,9 +520,13 @@ pub async fn github_rule_check_ins(
             "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
         ));
     };
+    let run_id: u64 = claims
+        .run_id
+        .parse()
+        .map_err(|_| RpcError::unauthenticated("The token names no run".to_owned()))?;
     let mut checked_in = Vec::with_capacity(ids.len());
     for id in ids {
-        let taken = rule_build(&store, &claims, Some(id), &commit)
+        let taken = rule_build(&store, &claims, Some(id.clone()), &commit)
             .await
             .and_then(|(id, rule, built)| {
                 Ok(RuleCheckIn {
@@ -537,7 +541,17 @@ pub async fn github_rule_check_ins(
             });
         match taken {
             Ok(build) => checked_in.push(build),
-            Err(error) => tracing::warn!(%error, "left a build out of its run's check-in"),
+            Err(error) => {
+                tracing::warn!(%error, "a build of a run's check-in could not start");
+                let end = GithubEnd::Failed {
+                    message: format!("Ployz couldn't start this build: {}", error.message),
+                };
+                let ended =
+                    store_call(&store, move |store| store.github_run_end(&id, run_id, &end)).await;
+                if let Err(error) = ended {
+                    tracing::warn!(%error, "could not end a build its run could not start");
+                }
+            }
         }
     }
     Ok(Dialed {
@@ -1261,5 +1275,97 @@ mod tests {
             panic!("a report can't both end a build and say ployz didn't install");
         };
         assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    }
+
+    /// A store with `web` and `api` of one push's Deployment held by run 77, under the rule.
+    fn held_by_one_run() -> (Arc<ConfigStore>, GithubBuildId, GithubBuildId) {
+        use ployz_store::testing::shop::{self, H1};
+        let (store, who) = shop::shop();
+        shop::publish(&store, &who);
+        shop::approve_push_rule(&store, &who);
+        let automated = shop::system(&store, &shop::push(None, Some(H1), None));
+        let pushed = automated.admitted.first().unwrap().deployment.id.clone();
+        store.github_begin(&pushed, "runner").unwrap();
+        let run = ployz_store::GithubRun {
+            run_id: 77,
+            run_url: "https://github.com/acme/web/actions/runs/77".into(),
+            workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+            repository: ployz_store::testing::backend::repo_name("acme/web"),
+            installation_id: 7,
+            push: Some(true),
+            attempt: Some("runner".into()),
+        };
+        let id = |service: &str| GithubBuildId::parse(&format!("{pushed}.{service}")).unwrap();
+        let (web, api) = (id("web"), id("api"));
+        for build in [&web, &api] {
+            store.github_dispatched(build, &run).unwrap();
+        }
+        (Arc::new(store), web, api)
+    }
+
+    async fn finish(store: &Arc<ConfigStore>, id: &GithubBuildId) -> (BuildStatus, Option<String>) {
+        let finished = github_finish(
+            Arc::clone(store),
+            id.clone(),
+            GithubLook::Ended,
+            Vec::new(),
+            None,
+            "runner".into(),
+            77,
+        )
+        .await
+        .unwrap();
+        let GithubFinish::Ended(settled) = finished else {
+            panic!("the run's end settles the build: {finished:?}");
+        };
+        let who = ployz_store::Actor::system(ployz_store::testing::shop::org());
+        let query = ployz_store::Query::BuildLog(ployz_store::BuildLogQuery {
+            deployment: id.deployment.clone(),
+            service: id.service.clone(),
+        });
+        let ployz_store::View::BuildLog(log) = store.read(&who, &query).unwrap() else {
+            panic!("a build log")
+        };
+        (settled.status, log.build.message)
+    }
+
+    #[tokio::test]
+    async fn a_build_its_run_took_but_never_started_fails_when_the_run_ends() {
+        let (store, web, api) = held_by_one_run();
+        let claims = GithubClaims {
+            repository_id: "11".into(),
+            job_workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+            run_id: "77".into(),
+            event_name: "push".into(),
+        };
+        store
+            .github_close_cohort(&claims, ployz_store::testing::shop::H1)
+            .unwrap();
+        let (status, message) = finish(&store, &web).await;
+        assert_eq!(
+            status,
+            BuildStatus::Failed,
+            "taken by the run, never passed on"
+        );
+        assert_eq!(
+            message.as_deref(),
+            Some(github_build::Why::EndedBeforeStart.message())
+        );
+        assert_eq!(finish(&store, &api).await.0, BuildStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn an_older_builder_that_built_one_service_passes_the_other_on_saying_how_to_build_both()
+    {
+        let (store, web, api) = held_by_one_run();
+        let grant = ployz_store::GithubGrant {
+            id: "grant".into(),
+            machine: ployz_core::MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+            fingerprint: "f".repeat(64),
+        };
+        store.github_check_in(&api, 77, &grant).unwrap();
+        let (status, message) = finish(&store, &web).await;
+        assert_eq!(status, BuildStatus::Pending);
+        assert_eq!(message.as_deref(), Some(ONE_SERVICE_PER_RUN));
     }
 }

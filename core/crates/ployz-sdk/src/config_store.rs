@@ -940,6 +940,25 @@ impl ConfigStore {
             .await
     }
 
+    /// Fail GitHub build `build`, which run `runId` took in its check-in but can't start,
+    /// with `message` for users.
+    ///
+    /// # Errors
+    /// Returns `conflict` once the build ended or another run holds it.
+    #[napi(ts_return_type = "Promise<string>")]
+    pub async fn github_run_failed(
+        &self,
+        build: String,
+        run_id: i64,
+        message: String,
+    ) -> Result<serde_json::Value> {
+        let build = github_id(&build)?;
+        let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
+        let end = ployz_store::GithubEnd::Failed { message };
+        self.run(move |store| store.github_run_end(&build, run_id, &end))
+            .await
+    }
+
     /// `githubRuleCheckIn` for each of `ids`, the builds of one Organization that
     /// `githubCloseCohort` took, whose Servers `connections` reach. A build that no
     /// longer reads is left out.
