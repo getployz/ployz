@@ -190,8 +190,8 @@ pub enum Error {
         hook: ContainerId,
         service: ployz_core::QualifiedService,
     },
-    #[error("pre-deploy hook {0} is still running")]
-    HookRunning(ContainerId),
+    #[error("pre-deploy hook {0} has not ended")]
+    HookNotEnded(ContainerId),
     #[error("Machine is not participating")]
     NotParticipating,
     #[error("Cluster store is not available")]

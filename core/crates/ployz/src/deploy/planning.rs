@@ -149,9 +149,13 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
-    /// Each pre-deploy hook the snapshot listed ended on a Machine it read, with what that
-    /// Machine's row claims of [`ployz_core::TAKE_HOOK_CAPABILITY`] and its name.
-    pub(super) ended_hooks: BTreeMap<ContainerId, (ployz_core::Claim, ployz_core::MachineName)>,
+    pub(super) ended_hooks: BTreeMap<ContainerId, EndedHook>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct EndedHook {
+    pub(super) take: ployz_core::Claim,
+    pub(super) holder: ployz_core::MachineName,
 }
 
 impl DeployPlan {
@@ -280,16 +284,9 @@ impl DeployPlan {
         self
     }
 
-    /// The plan's snapshot listed `hook` ended on `machine`, whose row claims `claim` of the
-    /// take.
     #[cfg(test)]
-    pub(super) fn with_ended_hook(
-        mut self,
-        hook: ContainerId,
-        claim: ployz_core::Claim,
-        machine: ployz_core::MachineName,
-    ) -> Self {
-        self.facts.ended_hooks.insert(hook, (claim, machine));
+    pub(super) fn with_ended_hook(mut self, hook: ContainerId, ended: EndedHook) -> Self {
+        self.facts.ended_hooks.insert(hook, ended);
         self
     }
 
@@ -900,16 +897,20 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .iter()
                 .filter(|hook| {
                     hook.kind == ContainerKind::PreDeployHook
-                        && !super::is_active_runtime(&hook.runtime)
+                        && matches!(
+                            hook.runtime,
+                            ployz_core::ContainerRuntimeObservation::Exited { .. }
+                                | ployz_core::ContainerRuntimeObservation::Dead
+                        )
                 })
                 .filter_map(|hook| {
                     let holder = &snapshot.machine(hook.machine_id)?.machine;
                     Some((
                         hook.container_id,
-                        (
-                            holder.runtime.claim(ployz_core::TAKE_HOOK_CAPABILITY),
-                            holder.name.clone(),
-                        ),
+                        EndedHook {
+                            take: holder.runtime.claim(ployz_core::TAKE_HOOK_CAPABILITY),
+                            holder: holder.name.clone(),
+                        },
                     ))
                 })
                 .collect(),

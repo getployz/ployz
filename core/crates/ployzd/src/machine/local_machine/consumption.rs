@@ -821,11 +821,7 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// The last take of `service`'s pre-deploy hook this Machine recorded.
-    ///
-    /// # Errors
-    /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
-    pub(in crate::machine::local_machine) async fn hook_take(
+    pub(in crate::machine::local_machine) async fn last_hook_take(
         &self,
         service: &QualifiedService,
     ) -> Result<Option<Recorded>, Error> {
@@ -838,23 +834,25 @@ impl ConsumptionLog {
                     |row| {
                         let hook: String = row.get(0)?;
                         let run: String = row.get(1)?;
-                        Ok(ContainerId::parse(hook)
-                            .ok()
-                            .zip(DeploymentLogId::parse(run).ok()))
+                        let corrupt = |column, error: ployz_core::ValueError| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                column,
+                                rusqlite::types::Type::Text,
+                                Box::new(error),
+                            )
+                        };
+                        Ok(Recorded {
+                            hook: ContainerId::parse(hook).map_err(|error| corrupt(0, error))?,
+                            run: DeploymentLogId::parse(run).map_err(|error| corrupt(1, error))?,
+                        })
                     },
                 )
                 .optional()
-                .map(|taken| taken.flatten().map(|(hook, run)| Recorded { hook, run }))
             })
         })
         .await?
     }
 
-    /// Record that `taken.run` took `service`'s pre-deploy hook `taken.hook`, in place of
-    /// any earlier take of the Service.
-    ///
-    /// # Errors
-    /// Returns [`Error::ApprovalRecord`] when the record cannot be written.
     pub(in crate::machine::local_machine) async fn record_hook_take(
         &self,
         service: &QualifiedService,

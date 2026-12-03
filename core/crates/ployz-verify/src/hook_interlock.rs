@@ -1,53 +1,17 @@
-//! How two Deploy runs of Service `app/api` hand over its pre-deploy hook, so a rollout's
-//! command runs once however the runs interleave.
-//!
-//! Machine P holds the Service's hooks: H0, the last one, at the start, and each run's own
-//! once it starts. Two operators, D1 and D2, each run one Deploy. Each step is one call:
-//!
-//! - Plan (`seal_plan`'s `Facts::ended_hooks` in ployz's deploy/planning.rs): the run reads
-//!   P's hooks live, and P's row claims `ployz.container.hook.take.v1` when P serves it, or
-//!   lacks it on a P that went back to a release without it, or claims nothing on an older
-//!   P. The run picks how it clears the hooks with the real
-//!   `ployz_decide::hook_take::clear`.
-//! - Clear (`clear_hooks` in ployz's deploy/exec/hooks.rs): a run that removes removes each
-//!   hook it saw, an absent one counting as removed, and starts its hook. A run that takes
-//!   sends `TakeHook` naming the hook it saw, and may resend it once its answer is lost.
-//! - P's take (`take_hook` in ployzd's local_machine/hook_take.rs): under the Service's
-//!   claim, one take at a time, the real `ployz_decide::hook_take::decide`, then the record
-//!   of the take in the ConsumptionLog, then the removal of the hook, then the answer. P
-//!   answers a take as an unknown route once it went back to an older release.
-//! - Answer: `Taken` starts the run's hook. `Superseded` refuses it. An unknown route goes
-//!   through the real `ployz_decide::hook_take::unsupported`: remove and start, or refuse.
-//! - End: a run's operator dies. Its sent take still lands, as a dead run's late step does.
-//! - Restart: P restarts once, losing a take between its record and its removal.
-//! - Remove: an Operator removes the last hook by hand, once.
-//! - Downgrade: in the second configuration P goes back to an older release once.
-//!
-//! Out of scope: a plan that never read P (a Server its entry doesn't list yet), which
-//! removes nothing and runs its hook as before; a running hook, which a plan stops and
-//! removes as before; more than one hook left by runs before the take, likewise.
-
 use std::{collections::BTreeSet, fmt::Write as _};
 
 use ployz_core::{Claim, ContainerId, DeploymentLogId, HookTaken};
-use ployz_decide::hook_take::{self, Clear, Recorded, Take, Unsupported};
+use ployz_decide::hook_take::{self, Clear, Recorded, Row, Take, Unsupported};
 use stateright::{Model, Property};
 
 use crate::harness::{Coverage, Variant, everywhere, sometimes};
 
 const RUNS: usize = 2;
-
-/// The hook P holds at the start. Run `r`'s own hook is `r + 1`.
 const LAST: u8 = 0;
-
-/// Which release P runs.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Holder {
-    /// Serves the take throughout.
     Serves,
-    /// Serves the take, then may go back to a release without it.
     Downgrades,
-    /// An older release whose row claims nothing.
     Older,
 }
 
@@ -57,32 +21,27 @@ enum Phase {
     Planned {
         seen: BTreeSet<u8>,
         claim: Claim,
-        clear: Clear,
+        clear: Clear<u8>,
     },
     Asked {
         head: u8,
-        claim: Claim,
+        row: Row,
         resent: bool,
     },
     Started,
     Refused,
     Dead,
 }
-
-/// What P answered a run.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Answer {
     Taken,
     Superseded { by: Option<usize> },
     Unknown,
 }
-
-/// A take P is part way through, under the Service's claim.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Taking {
     run: usize,
     hook: u8,
-    /// The take still has to be recorded, after the removal, as `RemoveFirst` has it.
     record_after: bool,
     removed: bool,
 }
@@ -90,11 +49,8 @@ struct Taking {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Start {
     run: usize,
-    /// The hook the run's plan saw last, when it saw exactly one.
     head: Option<u8>,
-    /// The plan read P's row advertising the take.
     advertised: bool,
-    /// P answered the run `Taken` for its head.
     after_taken: bool,
 }
 
@@ -103,30 +59,31 @@ pub(crate) struct State {
     holder: Holder,
     serves: bool,
     hooks: BTreeSet<u8>,
-    recorded: Option<(u8, usize)>,
+    recorded: Option<HookRun>,
     runs: [Phase; RUNS],
-    /// The hook each run's take names, sent and not yet received by P.
     sent: [Option<u8>; RUNS],
-    /// P's answers on their way back, by run.
     answers: [Option<Answer>; RUNS],
     taking: Option<Taking>,
     restarted: bool,
     removed_by_hand: bool,
-    /// Ghost: each hook start.
+    ghost: Ghost,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+struct HookRun {
+    hook: u8,
+    run: usize,
+}
+
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+struct Ghost {
     starts: Vec<Start>,
-    /// Ghost: the takes P answered `Taken`, as (run, hook).
-    taken: BTreeSet<(usize, u8)>,
-    /// Ghost: the takes P removed the hook for, as (run, hook).
-    removed_for: BTreeSet<(usize, u8)>,
-    /// Ghost: P answered `Superseded` to a run it removed that hook for.
+    taken: BTreeSet<HookRun>,
+    removed_for: BTreeSet<HookRun>,
     superseded_taker: bool,
-    /// Ghost: the refusals runs took, with whom P named.
     refusals: BTreeSet<(usize, Refusal)>,
-    /// Ghost: P recorded a take over another run's unfinished one.
     taken_over: bool,
-    /// Ghost: a resent take was answered `Taken`.
     resend_taken: bool,
-    /// Ghost: a run removed the hook as before after an older P answered the take unknown.
     older_removed: bool,
 }
 
@@ -151,18 +108,11 @@ pub(crate) enum Action {
     RemoveByHand,
     Downgrade,
 }
-
-/// One change to the shipped code.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Mutation {
-    /// The code before the take: every run removes the hooks it saw, an absent one
-    /// counting as removed, and starts its own.
     RemoveConverges,
-    /// P keeps no record of the run that took a hook.
     NoRecord,
-    /// P removes the hook before it records the take.
     RemoveFirst,
-    /// A run treats every unknown take as an older P and removes the hook as before.
     UnknownIsOlder,
 }
 
@@ -173,6 +123,10 @@ pub(crate) struct HookInterlock {
 
 fn hook_id(hook: u8) -> ContainerId {
     ContainerId::parse(format!("{:064x}", u64::from(hook) + 1)).expect("a Container id")
+}
+
+fn own_hook(run: usize) -> u8 {
+    u8::try_from(run).expect("a small run index") + 1
 }
 
 fn run_id(run: usize) -> DeploymentLogId {
@@ -193,16 +147,15 @@ impl HookInterlock {
     }
 
     fn start(state: &mut State, run: usize, head: Option<u8>, advertised: bool) {
-        let after_taken = head.is_some_and(|head| state.taken.contains(&(run, head)));
-        state.starts.push(Start {
+        let after_taken =
+            head.is_some_and(|hook| state.ghost.taken.contains(&HookRun { hook, run }));
+        state.ghost.starts.push(Start {
             run,
             head,
             advertised,
             after_taken,
         });
-        state
-            .hooks
-            .insert(u8::try_from(run).expect("a small run index") + 1);
+        state.hooks.insert(own_hook(run));
         *state.phase_mut(run) = Phase::Started;
     }
 
@@ -215,11 +168,12 @@ impl HookInterlock {
     }
 
     fn answer(state: &mut State, run: usize, hook: u8, answer: Answer) {
+        let pair = HookRun { hook, run };
         if matches!(answer, Answer::Taken) {
-            state.taken.insert((run, hook));
+            state.ghost.taken.insert(pair);
         }
-        if matches!(answer, Answer::Superseded { .. }) && state.removed_for.contains(&(run, hook)) {
-            state.superseded_taker = true;
+        if matches!(answer, Answer::Superseded { .. }) && state.ghost.removed_for.contains(&pair) {
+            state.ghost.superseded_taker = true;
         }
         *state.answer_mut(run) = Some(answer);
     }
@@ -243,14 +197,7 @@ impl Model for HookInterlock {
                 taking: None,
                 restarted: false,
                 removed_by_hand: false,
-                starts: Vec::new(),
-                taken: BTreeSet::new(),
-                removed_for: BTreeSet::new(),
-                superseded_taker: false,
-                refusals: BTreeSet::new(),
-                taken_over: false,
-                resend_taken: false,
-                older_removed: false,
+                ghost: Ghost::default(),
             })
             .collect()
     }
@@ -312,7 +259,11 @@ impl Model for HookInterlock {
                 let clear = if self.has(Mutation::RemoveConverges) {
                     Clear::Remove
                 } else {
-                    hook_take::clear(seen.len() == 1, claim)
+                    hook_take::clear(
+                        (seen.len() == 1)
+                            .then(|| seen.first().map(|head| (*head, claim)))
+                            .flatten(),
+                    )
                 };
                 *state.phase_mut(run) = Phase::Planned { seen, claim, clear };
             }
@@ -320,28 +271,28 @@ impl Model for HookInterlock {
                 let Phase::Planned { seen, claim, clear } = state.phase(run).clone() else {
                     return None;
                 };
-                match (clear, seen.first().copied()) {
-                    (Clear::Take, Some(head)) => {
+                match clear {
+                    Clear::Take { hook: head, row } => {
                         *state.sent_mut(run) = Some(head);
                         *state.phase_mut(run) = Phase::Asked {
                             head,
-                            claim,
+                            row,
                             resent: false,
                         };
                     }
-                    (Clear::Take, None) | (Clear::Remove, _) => {
+                    Clear::Remove => {
                         Self::remove_and_start(&mut state, run, &seen, claim == Claim::Advertises);
                     }
                 }
             }
             Action::Resend(run) => {
-                let Phase::Asked { head, claim, .. } = state.phase(run).clone() else {
+                let Phase::Asked { head, row, .. } = state.phase(run).clone() else {
                     return None;
                 };
                 *state.sent_mut(run) = Some(head);
                 *state.phase_mut(run) = Phase::Asked {
                     head,
-                    claim,
+                    row,
                     resent: true,
                 };
             }
@@ -355,9 +306,9 @@ impl Model for HookInterlock {
                 let recorded = if self.has(Mutation::NoRecord) {
                     None
                 } else {
-                    state.recorded.map(|(hook, run)| Recorded {
-                        hook: hook_id(hook),
-                        run: run_id(run),
+                    state.recorded.map(|recorded| Recorded {
+                        hook: hook_id(recorded.hook),
+                        run: run_id(recorded.run),
                     })
                 };
                 let present = state.hooks.contains(&hook);
@@ -376,13 +327,13 @@ impl Model for HookInterlock {
                     Take::Record => {
                         if state
                             .recorded
-                            .is_some_and(|(taken, other)| taken == hook && other != run)
+                            .is_some_and(|recorded| recorded.hook == hook && recorded.run != run)
                         {
-                            state.taken_over = true;
+                            state.ghost.taken_over = true;
                         }
                         let record_after = self.has(Mutation::RemoveFirst);
                         if !record_after && !self.has(Mutation::NoRecord) {
-                            state.recorded = Some((hook, run));
+                            state.recorded = Some(HookRun { hook, run });
                         }
                         state.taking = Some(Taking {
                             run,
@@ -404,7 +355,10 @@ impl Model for HookInterlock {
             Action::Remove => {
                 let mut taking = state.taking?;
                 state.hooks.remove(&taking.hook);
-                state.removed_for.insert((taking.run, taking.hook));
+                state.ghost.removed_for.insert(HookRun {
+                    hook: taking.hook,
+                    run: taking.run,
+                });
                 if taking.record_after {
                     taking.removed = true;
                     state.taking = Some(taking);
@@ -415,7 +369,10 @@ impl Model for HookInterlock {
             }
             Action::Record => {
                 let taking = state.taking.take()?;
-                state.recorded = Some((taking.hook, taking.run));
+                state.recorded = Some(HookRun {
+                    hook: taking.hook,
+                    run: taking.run,
+                });
                 Self::answer(&mut state, taking.run, taking.hook, Answer::Taken);
             }
             Action::Restart => {
@@ -425,40 +382,35 @@ impl Model for HookInterlock {
             Action::Lose(run) => *state.answer_mut(run) = None,
             Action::Deliver(run) => {
                 let answer = state.answer_mut(run).take()?;
-                let Phase::Asked {
-                    head,
-                    claim,
-                    resent,
-                } = state.phase(run).clone()
-                else {
+                let Phase::Asked { head, row, resent } = state.phase(run).clone() else {
                     return None;
                 };
                 let unknown = if self.has(Mutation::UnknownIsOlder) {
                     Unsupported::Remove
                 } else {
-                    hook_take::unsupported(claim)
+                    hook_take::unsupported(row)
                 };
                 match answer {
                     Answer::Taken => {
-                        state.resend_taken |= resent;
-                        Self::start(&mut state, run, Some(head), claim == Claim::Advertises);
+                        state.ghost.resend_taken |= resent;
+                        Self::start(&mut state, run, Some(head), row == Row::Advertises);
                     }
                     Answer::Superseded { by } => {
-                        state.refusals.insert((run, Refusal::Superseded(by)));
+                        state.ghost.refusals.insert((run, Refusal::Superseded(by)));
                         *state.phase_mut(run) = Phase::Refused;
                     }
                     Answer::Unknown => match unknown {
                         Unsupported::Remove => {
-                            state.older_removed |= claim == Claim::Unclaimed;
+                            state.ghost.older_removed |= row == Row::Unclaimed;
                             Self::remove_and_start(
                                 &mut state,
                                 run,
                                 &BTreeSet::from([head]),
-                                claim == Claim::Advertises,
+                                row == Row::Advertises,
                             );
                         }
                         Unsupported::Refuse => {
-                            state.refusals.insert((run, Refusal::Unconfirmed));
+                            state.ghost.refusals.insert((run, Refusal::Unconfirmed));
                             *state.phase_mut(run) = Phase::Refused;
                         }
                     },
@@ -476,8 +428,8 @@ impl Model for HookInterlock {
     fn properties(&self) -> Vec<Property<Self>> {
         let mut properties = vec![
             Property::always(ONCE_PER_HEAD, |_, state: &State| {
-                state.starts.iter().enumerate().all(|(index, start)| {
-                    state.starts.iter().skip(index + 1).all(|other| {
+                state.ghost.starts.iter().enumerate().all(|(index, start)| {
+                    state.ghost.starts.iter().skip(index + 1).all(|other| {
                         start.head.is_none()
                             || start.head != other.head
                             || !(start.advertised && other.advertised)
@@ -486,20 +438,22 @@ impl Model for HookInterlock {
             }),
             Property::always(STARTS_AFTER_TAKEN, |_, state: &State| {
                 state
+                    .ghost
                     .starts
                     .iter()
                     .all(|start| !start.advertised || start.head.is_none() || start.after_taken)
             }),
             Property::always(ONE_TAKER, |_, state: &State| {
-                state.taken.iter().all(|(run, hook)| {
+                state.ghost.taken.iter().all(|taken| {
                     state
+                        .ghost
                         .taken
                         .iter()
-                        .all(|(other, other_hook)| other_hook != hook || other == run)
+                        .all(|other| other.hook != taken.hook || other.run == taken.run)
                 })
             }),
             Property::always(TAKER_NEVER_SUPERSEDED, |_, state: &State| {
-                !state.superseded_taker
+                !state.ghost.superseded_taker
             }),
         ];
         properties.extend(sometimes(COVERAGE, self));
@@ -547,6 +501,7 @@ const COVERAGE: &[Coverage<HookInterlock>] = &[
         omit: None,
         reached: |_, state| {
             state
+                .ghost
                 .refusals
                 .iter()
                 .any(|(run, refusal)| *refusal == Refusal::Superseded(Some(1 - run)))
@@ -558,6 +513,7 @@ const COVERAGE: &[Coverage<HookInterlock>] = &[
         omit: None,
         reached: |_, state| {
             state
+                .ghost
                 .refusals
                 .iter()
                 .any(|(_, refusal)| *refusal == Refusal::Superseded(None))
@@ -567,13 +523,13 @@ const COVERAGE: &[Coverage<HookInterlock>] = &[
         name: "a take resent after its answer was lost is answered Taken",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.resend_taken,
+        reached: |_, state| state.ghost.resend_taken,
     },
     Coverage {
         name: "a take recorded but never removed by a restart goes to the other run",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.taken_over,
+        reached: |_, state| state.ghost.taken_over,
     },
     Coverage {
         name: "a Server that went back to an older release refuses the hook",
@@ -581,6 +537,7 @@ const COVERAGE: &[Coverage<HookInterlock>] = &[
         omit: None,
         reached: |_, state| {
             state
+                .ghost
                 .refusals
                 .iter()
                 .any(|(_, refusal)| *refusal == Refusal::Unconfirmed)
@@ -590,13 +547,13 @@ const COVERAGE: &[Coverage<HookInterlock>] = &[
         name: "an older Server's row claims nothing, and the run removes the hook as before",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.older_removed,
+        reached: |_, state| state.ghost.older_removed,
     },
     Coverage {
         name: "a hook starts after its last one was handed over",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.starts.iter().any(|start| start.after_taken),
+        reached: |_, state| state.ghost.starts.iter().any(|start| start.after_taken),
     },
 ];
 
@@ -620,7 +577,7 @@ fn story(path: &[(State, Option<Action>)]) -> String {
             state.recorded,
             state.serves,
             state.answers,
-            state.starts,
+            state.ghost.starts,
         );
     }
     story
@@ -660,10 +617,6 @@ mod tests {
             variant: Variant::Proposed(mutation),
         }
     }
-
-    /// Every interleaving of two runs, lost answers and resends, a dead run's late take, a
-    /// restart of P mid-take, a hook removed by hand and a P that goes back to an older
-    /// release keeps every property, and every `sometimes` is reached.
     #[test]
     fn a_rollout_s_hook_runs_once() {
         let model = HookInterlock {
@@ -674,29 +627,18 @@ mod tests {
         checker.assert_properties();
         assert_reached(COVERAGE, &model, &checker);
     }
-
-    /// Without the take, two runs that planned from the same hook both start theirs: the
-    /// second operator's confirm runs the command again.
     #[test]
     fn removing_an_absent_hook_runs_the_rollout_twice() {
         breaks(mutated(Mutation::RemoveConverges), ONCE_PER_HEAD);
     }
-
-    /// With no record of who took the hook, a run whose answer was lost is refused on its
-    /// resend.
     #[test]
     fn the_take_is_recorded_for_its_run() {
         breaks(mutated(Mutation::NoRecord), TAKER_NEVER_SUPERSEDED);
     }
-
-    /// Removed before it is recorded, a restart in between refuses the run that took it.
     #[test]
     fn the_take_is_recorded_before_the_removal() {
         breaks(mutated(Mutation::RemoveFirst), TAKER_NEVER_SUPERSEDED);
     }
-
-    /// Read as an older Server, a P that went back to one since the plan lets a run start
-    /// its hook after another run took the same last hook.
     #[test]
     fn an_unknown_take_after_an_advertised_plan_refuses() {
         breaks(mutated(Mutation::UnknownIsOlder), STARTS_AFTER_TAKEN);

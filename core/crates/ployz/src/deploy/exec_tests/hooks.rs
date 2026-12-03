@@ -130,15 +130,17 @@ async fn executing_the_same_plan_twice_runs_a_fresh_hook_each_time() {
 async fn execute_after(
     operations: Vec<DeployOperation>,
     last: ContainerId,
-    claim: ployz_core::Claim,
+    take: ployz_core::Claim,
     client: &Scripted,
 ) -> DeployOutcome<ExecutionError> {
     super::execute_operation_sequence(
         &crate::deploy::DeployPlan::for_execution_test(operations, test_namespace())
             .with_ended_hook(
                 last,
-                claim,
-                ployz_core::MachineName::parse("holder").unwrap(),
+                crate::deploy::planning::EndedHook {
+                    take,
+                    holder: ployz_core::MachineName::parse("holder").unwrap(),
+                },
             ),
         &run_id(),
         client,
@@ -156,22 +158,22 @@ fn hook_after(machine_id: &MachineId, last: &ContainerId) -> DeployOperation {
     }
 }
 
-/// The hook starts only once the Machine holding the last one hands it over, or removes
-/// it as before when that Machine predates the take and its row claimed nothing.
 #[tokio::test]
 async fn a_hook_starts_only_after_its_last_run_is_handed_over() {
     let machine = machine('1');
     let (last, next) = (container('a'), container('b'));
     let unsupported = || RpcError::new(ployz_core::RpcErrorCode::Unsupported, "unknown route");
-    for (claim, reply, hook_runs) in [
+    for (claim, reply, hook_runs, removes) in [
         (
             ployz_core::Claim::Advertises,
             Reply::Took(ployz_core::HookTaken::Taken),
             true,
+            false,
         ),
         (
             ployz_core::Claim::Unclaimed,
             Reply::Error(unsupported()),
+            true,
             true,
         ),
         (
@@ -180,14 +182,15 @@ async fn a_hook_starts_only_after_its_last_run_is_handed_over() {
                 by: Some(DeploymentLogId::parse("other-run").unwrap()),
             }),
             false,
+            false,
         ),
         (
             ployz_core::Claim::Advertises,
             Reply::Error(unsupported()),
             false,
+            false,
         ),
     ] {
-        let removes = matches!(reply, Reply::Error(_)) && hook_runs;
         let mut steps = vec![Step(Call::Take(machine, last), reply)];
         if removes {
             steps.push(ok(Call::Discard(machine, last)));
@@ -221,6 +224,67 @@ async fn a_hook_starts_only_after_its_last_run_is_handed_over() {
                 "{outcome:?}"
             );
         }
+        client.assert_done();
+    }
+}
+
+#[tokio::test]
+async fn a_last_hook_that_never_started_is_removed_not_taken() {
+    let machine = machine('1');
+    let (current, last, next) = (container('a'), container('b'), container('c'));
+    for (runtime, clear) in [
+        (
+            exited(0),
+            Step(
+                Call::Take(machine, last),
+                Reply::Took(ployz_core::HookTaken::Taken),
+            ),
+        ),
+        (
+            ContainerRuntimeObservation::Created,
+            ok(Call::Discard(machine, last)),
+        ),
+    ] {
+        let mut hook = observation(&machine, &last, runtime);
+        hook.try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
+            .unwrap();
+        let snapshot = crate::deploy::DeploySnapshot {
+            machines: vec![ployz_core::MachineObservation::new(
+                machine_record(machine),
+                MembershipObservation::Up,
+            )],
+            containers: vec![observation(&machine, &current, running()), hook],
+            ..Default::default()
+        };
+        let requested: ployz_core::RequestedServiceSpec =
+            serde_json::from_value(serde_json::to_value(spec(None, None, Some(5_000))).unwrap())
+                .unwrap();
+        let plan = crate::deploy::plan_deploy(
+            &crate::deploy::DeployIntent::apply_one(
+                test_namespace(),
+                requested,
+                crate::deploy::PlanOptions::default(),
+            ),
+            &snapshot,
+        )
+        .unwrap();
+        let client = Scripted::new(vec![
+            clear,
+            created(Call::Run(machine, ContainerKind::PreDeployHook), &next),
+            observed(Call::Inspect(machine, next), exited(1)),
+        ]);
+        let outcome = super::execute_operation_sequence(
+            &plan,
+            &run_id(),
+            &client,
+            &CancellationToken::new(),
+            None,
+        )
+        .await;
+        assert!(
+            matches!(outcome, DeployOutcome::Failed { .. }),
+            "{outcome:?}"
+        );
         client.assert_done();
     }
 }

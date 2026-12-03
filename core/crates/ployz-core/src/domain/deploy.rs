@@ -1685,7 +1685,8 @@ impl Display for HookFailure {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HookNotRun {
-    /// Another Deploy changed the Service after this one was planned.
+    /// Since this Deploy was planned, another Deploy took the Service's last hook or the
+    /// hook was removed.
     Superseded {
         /// That Deploy's run, when the Server holding the last hook recorded it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1701,7 +1702,7 @@ impl Display for HookNotRun {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Superseded { .. } => {
-                f.write_str("another deploy changed it after this one was planned")
+                f.write_str("its last run was already taken by another deploy or removed")
             }
             Self::Unconfirmed { machine } => {
                 write!(f, "Server {machine} can't confirm its last pre-deploy run")

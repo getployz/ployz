@@ -100,7 +100,6 @@ enum Call {
     /// Limits of a running Container changed in place.
     UpdateLimits(MachineId, ContainerId),
     UpdatePlacement(MachineId, ContainerId),
-    /// A take of the hook from its Machine.
     Take(MachineId, ContainerId),
 }
 
@@ -127,7 +126,6 @@ enum Reply {
     Error(RpcError),
     /// A typed refusal, naming the Container in the slot when there is one.
     Refused(ContainerRefusalReason, Option<ContainerId>),
-    /// A take's answer.
     Took(ployz_core::HookTaken),
 }
 

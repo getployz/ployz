@@ -206,8 +206,6 @@ pub(crate) trait DeployOperations: Session {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerPlacementUpdated, RpcError>;
-    /// Ask `machine_id`, which holds a Service's last pre-deploy hook, to hand it over
-    /// to this run.
     async fn take_hook(
         &self,
         machine_id: &MachineId,
@@ -526,14 +524,9 @@ impl DeployOperations for Client {
         machine_id: &MachineId,
         request: TakeHookRequest,
     ) -> Result<HookTaken, RpcError> {
-        self.call_shared::<op::TakeHook>(
-            request,
-            Call::once()
-                .to(&MachineTarget::from(machine_id))
-                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
+        self.call_shared::<op::TakeHook>(request, Call::once().to(&MachineTarget::from(machine_id)))
+            .await
+            .map_err(crate::connect::rpc_error)
     }
 
     async fn runs_global(

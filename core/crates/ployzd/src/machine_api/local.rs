@@ -1401,7 +1401,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::NotAHook { .. } => {
             Ok(RpcError::caused(RpcErrorCode::InvalidArgument, &error))
         }
-        LocalMachineError::HookRunning(_) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
+        LocalMachineError::HookNotEnded(_) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
         LocalMachineError::EmptyUpdate => Ok(RpcError::invalid_argument(
             "at least one Machine update is required",
         )),

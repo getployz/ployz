@@ -2,10 +2,10 @@ use super::start::{Attempt, FailedStart, Row, SlotRun, start};
 use super::{PlanFacts, inspect, machine_error, remove_by_id};
 use crate::deploy::machine_calls::MachineOperations;
 use ployz_core::{
-    AnswerWhen, Claim, ContainerId, ContainerLocator, ContainerRuntimeObservation, ContainerWant,
-    Drain, ExecutionError, Gen, HEALTH_POLL_INTERVAL, HookFailure, HookNotRun, HookTaken,
-    MachineAction, MachineId, OperationPhase, QualifiedService, ResolvedServiceSpec, RpcErrorCode,
-    SlotKey, StopOptions, TakeHookRequest,
+    AnswerWhen, ContainerId, ContainerLocator, ContainerRuntimeObservation, ContainerWant, Drain,
+    ExecutionError, Gen, HEALTH_POLL_INTERVAL, HookFailure, HookNotRun, HookTaken, MachineAction,
+    MachineId, OperationPhase, QualifiedService, ResolvedServiceSpec, RpcErrorCode, SlotKey,
+    StopOptions, TakeHookRequest,
 };
 use ployz_decide::hook_take::{self, Clear, Unsupported};
 use std::time::Duration;
@@ -125,9 +125,6 @@ pub(super) async fn run_hook<C: MachineOperations>(
     }
 }
 
-/// Clear the hooks the plan saw before this run's own starts: take the last one from its
-/// Machine when the plan saw only that one, ended, on a Machine that may know the take, and
-/// otherwise remove each.
 async fn clear_hooks<C: MachineOperations>(
     client: &C,
     spec: &ResolvedServiceSpec,
@@ -139,14 +136,14 @@ async fn clear_hooks<C: MachineOperations>(
             .facts
             .ended_hooks
             .get(hook)
-            .map(|held| (holder, hook, held)),
+            .map(|ended| ((holder, hook, ended), ended.take)),
         _ => None,
     };
-    let clear = hook_take::clear(
-        last.is_some(),
-        last.map_or(Claim::Lacks, |(_, _, (claim, _))| *claim),
-    );
-    let (Clear::Take, Some((holder, hook, (claim, name)))) = (clear, last) else {
+    let Clear::Take {
+        hook: (holder, hook, ended),
+        row,
+    } = hook_take::clear(last)
+    else {
         for (old_machine_id, old_container_id) in old_hook_containers {
             remove_by_id(client, old_machine_id, old_container_id, Drain::NONE).await?;
         }
@@ -167,12 +164,12 @@ async fn clear_hooks<C: MachineOperations>(
         Ok(HookTaken::Taken) => return Ok(()),
         Ok(HookTaken::Superseded { by }) => HookNotRun::Superseded { by },
         Err(error) if error.code == RpcErrorCode::Unsupported => {
-            match hook_take::unsupported(*claim) {
+            match hook_take::unsupported(row) {
                 Unsupported::Remove => {
                     return remove_by_id(client, holder, hook, Drain::NONE).await;
                 }
                 Unsupported::Refuse => HookNotRun::Unconfirmed {
-                    machine: name.clone(),
+                    machine: ended.holder.clone(),
                 },
             }
         }

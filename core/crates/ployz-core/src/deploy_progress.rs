@@ -836,9 +836,7 @@ impl Failure {
                 let name = &service.name;
                 (
                     match reason {
-                        HookNotRun::Superseded { .. } => format!(
-                            "Pre-deploy command not run. Another deploy changed {name} after this one was planned. Nothing of {name} changed. Deploy again"
-                        ),
+                        HookNotRun::Superseded { .. } => "Pre-deploy command not run. Its last run was already taken by another deploy or removed. Deploy again".to_owned(),
                         HookNotRun::Unconfirmed { machine } => format!(
                             "Pre-deploy command not run. Server {machine} can't confirm {name}'s last pre-deploy run. Upgrade {machine} or deploy again"
                         ),

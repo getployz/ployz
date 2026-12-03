@@ -301,13 +301,13 @@ starts, Ployz runs its pre-deploy command, and when it fails the deploy stops.
 
 ## My pre-deploy command didn't run
 
-`Pre-deploy command not run. Another deploy changed api after this one was planned. Nothing of
-api changed. Deploy again.`
+`Pre-deploy command not run. Its last run was already taken by another deploy or removed. Deploy
+again.`
 
-Another deploy started api's pre-deploy command between when this deploy read your servers and
-when it reached api, so this one skips the command instead of running it a second time for the
-same change. Nothing of api changed, other services carry on, and services that depend on api
-wait as after any failure. Deploy again: the next deploy plans from what runs now.
+Since this deploy read your servers, another deploy reached api first, or api's last pre-deploy
+container was removed by hand. This deploy skips the command so it doesn't run twice. Other
+services carry on, and services that depend on api wait as after any failure. Deploy again: the
+next deploy plans from what runs now.
 
 `Pre-deploy command not run. Server web-1 can't confirm api's last pre-deploy run. Upgrade web-1
 or deploy again.`

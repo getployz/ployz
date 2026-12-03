@@ -1,11 +1,3 @@
-//! The hand-over of a Service's last pre-deploy hook to the Deploy run that starts the
-//! next one. A run removes the older hooks before it starts its own, and a hook never
-//! starts again, so while the hook a plan saw is still on its Machine no other run has
-//! started a hook since. The run asks that Machine to take the hook for it right before
-//! its own hook starts. The Machine records which run took it, then removes it, under the
-//! Service's claim, so of two runs that planned from the same hook only one gets it, and
-//! the one that did gets it again when it resends.
-
 use ployz_core::{Claim, ContainerId, DeploymentLogId, HookTaken};
 
 /// The take a Machine recorded for one Service: the hook and the run it went to.
@@ -28,12 +20,17 @@ pub enum Take {
     Finish,
 }
 
+enum Standing<'a> {
+    Untaken,
+    OwnUnfinished,
+    Own,
+    OtherUnfinished,
+    Gone { by: Option<&'a DeploymentLogId> },
+}
+
 /// What the Machine holding `hook` does when `run` asks to take it. `present` is whether
 /// the Machine still has the hook, and `recorded` the last take it recorded for the
 /// hook's Service.
-///
-/// A recorded take of a hook still present is one whose removal never finished, so its
-/// run was never answered and another run may take the hook over.
 #[must_use]
 pub fn decide(
     hook: &ContainerId,
@@ -41,54 +38,65 @@ pub fn decide(
     present: bool,
     recorded: Option<&Recorded>,
 ) -> Take {
-    let own = recorded.is_some_and(|recorded| recorded.hook == *hook && recorded.run == *run);
-    match (own, present) {
-        (true, true) => Take::Finish,
-        (true, false) => Take::Answer(HookTaken::Taken),
-        (false, true) => Take::Record,
-        (false, false) => Take::Answer(HookTaken::Superseded {
-            by: recorded
-                .filter(|recorded| recorded.hook == *hook)
-                .map(|recorded| recorded.run.clone()),
-        }),
+    let taker = recorded
+        .filter(|recorded| recorded.hook == *hook)
+        .map(|recorded| &recorded.run);
+    let standing = match (taker, present) {
+        (Some(taker), true) if taker == run => Standing::OwnUnfinished,
+        (Some(taker), false) if taker == run => Standing::Own,
+        (Some(_), true) => Standing::OtherUnfinished,
+        (None, true) => Standing::Untaken,
+        (by, false) => Standing::Gone { by },
+    };
+    match standing {
+        Standing::Untaken | Standing::OtherUnfinished => Take::Record,
+        Standing::OwnUnfinished => Take::Finish,
+        Standing::Own => Take::Answer(HookTaken::Taken),
+        Standing::Gone { by } => Take::Answer(HookTaken::Superseded { by: by.cloned() }),
     }
+}
+
+/// What the row of the Machine holding the last hook says of the take, when a run may ask.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Row {
+    Advertises,
+    Unclaimed,
 }
 
 /// How a run clears the older hooks before it starts its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum Clear {
-    /// Ask the hook's Machine to take it.
-    Take,
-    /// Remove each older hook, as before the take existed: one already gone counts as
-    /// removed.
+pub enum Clear<H> {
+    /// Ask the Machine holding `hook` to take it.
+    Take { hook: H, row: Row },
+    /// Remove each older hook: one already gone counts as removed.
     Remove,
 }
 
-/// How a run clears the hooks its plan saw. `last_at_rest` is whether the plan saw exactly
-/// one hook and that hook had ended, and `claim` is what its Machine's row says of the
-/// take.
+/// How a run clears the hooks its plan saw. `last` is the hook, with what its Machine's row
+/// claims of the take, when the plan saw exactly one hook and saw it ended.
 #[must_use]
-pub fn clear(last_at_rest: bool, claim: Claim) -> Clear {
-    if last_at_rest && claim.may_ask() {
-        Clear::Take
-    } else {
-        Clear::Remove
+pub fn clear<H>(last: Option<(H, Claim)>) -> Clear<H> {
+    match last {
+        Some((hook, Claim::Advertises)) => Clear::Take {
+            hook,
+            row: Row::Advertises,
+        },
+        Some((hook, Claim::Unclaimed)) => Clear::Take {
+            hook,
+            row: Row::Unclaimed,
+        },
+        Some((_, Claim::Lacks)) | None => Clear::Remove,
     }
 }
 
-/// What a run does when the hook's Machine doesn't know the take. A Machine whose row
-/// claimed nothing is an older one, so the run removes the hook as before; one whose row
-/// advertised the take went back to an older release since the plan, and the run can't
-/// tell whether another run took the hook, so its own hook doesn't start.
 #[must_use]
-pub fn unsupported(claim: Claim) -> Unsupported {
-    match claim {
-        Claim::Unclaimed | Claim::Lacks => Unsupported::Remove,
-        Claim::Advertises => Unsupported::Refuse,
+pub fn unsupported(row: Row) -> Unsupported {
+    match row {
+        Row::Unclaimed => Unsupported::Remove,
+        Row::Advertises => Unsupported::Refuse,
     }
 }
 
-/// See [`unsupported`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unsupported {
     Remove,
