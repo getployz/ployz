@@ -129,8 +129,9 @@ pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
         &grant,
         events,
         async { Ok(()) },
-        &cancellation,
+        (&cancellation, &CancellationToken::new()),
     ))?;
+    runtime.block_on(pushed.untag(&CancellationToken::new()));
     pushed.print(None, None)?;
     export_cache(&runtime, build, &cancellation);
     Ok(out.end())
@@ -184,16 +185,16 @@ fn build_under_rule(
                 events: events.report_lines(),
                 platforms,
                 image_token: token.map(ployz_core::GithubToken::as_str),
+                out_of_time: token.is_none() && stop.is_cancelled() && !cancellation.is_cancelled(),
             };
-            runtime
-                .block_on(until_cancelled(
-                    &grace,
-                    cloud.post::<Value>(
-                        &oidc,
-                        &format!("/api/builds/{}/steps", checked_in.build),
-                        &body,
-                    ),
-                ))
+            runtime.block_on(until_cancelled(
+                &grace,
+                cloud.post::<Value>(
+                    &oidc,
+                    &format!("/api/builds/{}/steps", checked_in.build),
+                    &body,
+                ),
+            ))
         };
         let service = (builds.len() > 1).then_some(&checked_in.service);
         let built = isolation.around(&stop, &grace, || {
@@ -205,17 +206,20 @@ fn build_under_rule(
                 &cloud,
                 &events,
                 &runtime,
-                &stop,
+                (&stop, &grace),
             )?;
             let reported = report(&pushed.platforms, Some(&token));
             let printed = pushed.print(Some(&token), service);
+            runtime.block_on(pushed.untag(&grace));
             export_cache(&runtime, build, &stop);
             let reported = reported
                 .map_err(|error| BuildCommandError::Unreported(error.to_string()).into())
-                .and_then(|answer| match answer.get("refused").and_then(Value::as_str) {
-                    Some(why) => Err(BuildCommandError::Refused(why.to_owned()).into()),
-                    None => Ok(()),
-                });
+                .and_then(
+                    |answer| match answer.get("refused").and_then(Value::as_str) {
+                        Some(why) => Err(BuildCommandError::Refused(why.to_owned()).into()),
+                        None => Ok(()),
+                    },
+                );
             Ok(printed.and(reported))
         });
         match built {
@@ -411,6 +415,8 @@ struct FinalReport<'a> {
     platforms: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     image_token: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    out_of_time: bool,
 }
 
 /// Everything a rule build does after check-in: the grant, the secrets, the build, the
@@ -425,7 +431,7 @@ fn built_under_rule(
     cloud: &rule::Cloud,
     events: &Arc<Events>,
     runtime: &tokio::runtime::Runtime,
-    cancellation: &CancellationToken,
+    (cancellation, grace): (&CancellationToken, &CancellationToken),
 ) -> Result<(Pushed, ployz_core::GithubToken, CapturedBuild), Error> {
     let service = checked_in.service.clone();
     let relayed = rule::open(&checked_in.rule, &service)?;
@@ -516,15 +522,23 @@ fn built_under_rule(
         &grant,
         Arc::clone(events),
         wanted,
-        cancellation,
+        (cancellation, grace),
     ))?;
+    // The Machine confirmed the image: its token is minted and reported even once the
+    // run is told to stop, until the grace after it.
     let image = ployz_core::authority::BuiltImageDigest::parse(&pushed.digest)
-        .map_err(|_| BuildCommandError::NotDigestIdentified)?;
-    let built = rule::built_claim(&grant_claim, image, checked_in.attest);
-    let token = runtime.block_on(until_cancelled(cancellation, async {
+        .map_err(|_| BuildCommandError::NotDigestIdentified);
+    let token = runtime.block_on(until_cancelled(grace, async {
+        let built = rule::built_claim(&grant_claim, image?, checked_in.attest);
         oidc.token(&built.audience().map_err(Error::command)?).await
-    }))?;
-    Ok((pushed, token, build))
+    }));
+    match token {
+        Ok(token) => Ok((pushed, token, build)),
+        Err(error) => {
+            runtime.block_on(pushed.untag(grace));
+            Err(error)
+        }
+    }
 }
 
 /// How many times a build asks Cloud whether it still wants the image before it pushes.
@@ -535,7 +549,7 @@ async fn run(
     grant: &BuildGrant,
     events: Arc<Events>,
     wanted: impl Future<Output = Result<(), Error>>,
-    cancellation: &CancellationToken,
+    (cancellation, grace): (&CancellationToken, &CancellationToken),
 ) -> Result<(Pushed, CapturedBuild), Error> {
     let token = ployz_build::Cancellation::from(cancellation.clone());
     let building = Arc::clone(&events);
@@ -547,7 +561,7 @@ async fn run(
     .map_err(std::io::Error::other)?;
     let built = built.map_err(BuildCommandError::from)?;
     until_cancelled(cancellation, wanted).await?;
-    let pushed = push(grant, &built, &events, cancellation).await?;
+    let pushed = push(grant, &built, &events, (cancellation, grace)).await?;
     Ok((pushed, build))
 }
 
@@ -575,9 +589,16 @@ struct Pushed {
     digest: String,
     tag: String,
     platforms: Vec<String>,
+    /// The loopback name it was pushed under, meaningless once this command exits.
+    local: String,
 }
 
 impl Pushed {
+    /// Remove the loopback name, until `grace`.
+    async fn untag(&self, grace: &CancellationToken) {
+        let _ = until_cancelled(grace, docker(&["image", "rm", &self.local])).await;
+    }
+
     /// The Cloud runner's fixed result line, on stdout in every mode.
     fn print(
         &self,
@@ -783,7 +804,7 @@ async fn push(
     grant: &BuildGrant,
     built: &LocalImage,
     events: &Events,
-    cancellation: &CancellationToken,
+    (cancellation, grace): (&CancellationToken, &CancellationToken),
 ) -> Result<Pushed, Error> {
     let digest = &built.image.reference;
     let tag = retained_tag(&built.repository, digest)?;
@@ -794,10 +815,15 @@ async fn push(
     .await?;
     let local = format!("{}/{tag}", registry.address());
     until_cancelled(cancellation, docker(&["tag", digest, &local])).await?;
-    let pushed = until_cancelled(cancellation, docker_push(&local, events)).await;
-    // The loopback name is meaningless once this command exits.
-    let _ = docker(&["image", "rm", &local]).await;
-    if let Err(error) = pushed {
+    let pushed_or = until_cancelled(cancellation, docker_push(&local, events)).await;
+    let pushed = Pushed {
+        digest: digest.clone(),
+        tag,
+        platforms: built.image.platforms.clone(),
+        local,
+    };
+    if let Err(error) = pushed_or {
+        pushed.untag(grace).await;
         return Err(registry.refusal().map_or(error, |refusal| {
             BuildCommandError::GrantRefused(refusal).into()
         }));
@@ -805,11 +831,7 @@ async fn push(
     events.push_line(&format!("Pushed {digest}"));
     // The Machine stores a tagged manifest only when its bytes hash to the tag's
     // digest, so a completed push is the Machine's confirmation of `digest`.
-    Ok(Pushed {
-        digest: digest.clone(),
-        tag,
-        platforms: built.image.platforms.clone(),
-    })
+    Ok(pushed)
 }
 
 /// The tag that retains the image `digest` in `repository`.
@@ -1061,6 +1083,7 @@ mod tests {
             events: events.report_lines(),
             platforms: &platforms,
             image_token: Some("token"),
+            out_of_time: false,
         })
         .unwrap();
         assert_eq!(
@@ -1333,7 +1356,7 @@ mod tests {
                 &grant,
                 Arc::new(Events::to(None, false).unwrap()),
                 async { Ok(()) },
-                &cancellation,
+                (&cancellation, &cancellation),
             ));
             assert!(built.is_err());
         }

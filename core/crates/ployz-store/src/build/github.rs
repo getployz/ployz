@@ -333,6 +333,8 @@ pub enum RunEnd {
     },
     /// Its build failed.
     Failed,
+    /// The run stopped it at the run's build budget.
+    OutOfTime,
 }
 
 /// A Git build handed to GitHub, as Cloud follows it.
@@ -1659,7 +1661,7 @@ pub(crate) fn github_report(
     let (run, started) = match row.building_on(run_id) {
         Some(GithubHold::CheckedIn { run, started }) => (run, started),
         Some(GithubHold::Dispatched { .. } | GithubHold::Accepted { .. })
-            if report.ended == Some(RunEnd::Failed) =>
+            if matches!(report.ended, Some(RunEnd::Failed | RunEnd::OutOfTime)) =>
         {
             let mut log = row.log.clone();
             for line in &report.lines {
