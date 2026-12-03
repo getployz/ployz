@@ -245,11 +245,8 @@ When none of your servers holds a copy, for example because the only one is on a
 removed, the deploy still won't start the service on a new, empty volume:
 
 ```
-Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>
+Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data --env <environment> to delete the Volume's record, then add it back with ployz volume add data --env <environment> --mount <service>:<path> and deploy
 ```
-
-To start over with an empty volume instead, remove it with `ployz volume rm data`, which moves
-its data to each server's trash, add it again and deploy.
 
 Without Ployz Cloud, `ployz volume restore` runs from the CLI, and the reason prints the same
 line. It asks every server what it holds first, and it refuses while one of them doesn't answer,
