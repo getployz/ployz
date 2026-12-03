@@ -1015,6 +1015,7 @@ impl MachineRpc for MachineService {
         };
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
+            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
         let mut routed = routed(rows, &request.service);
@@ -1052,6 +1053,7 @@ impl MachineRpc for MachineService {
         // As in `read_routes`, the rows come before the membership sample they are judged by.
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
+            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
         let mut routed = routed_by_service(rows);
@@ -1649,7 +1651,12 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
-    RpcError::caused(RpcErrorCode::Internal, &error)
+    let code = if error.transient() {
+        RpcErrorCode::Unavailable
+    } else {
+        RpcErrorCode::Internal
+    };
+    RpcError::caused(code, &error)
 }
 
 fn respond(response: impl Into<RpcResponse>) -> Answer {

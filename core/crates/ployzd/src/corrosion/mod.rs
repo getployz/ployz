@@ -74,6 +74,28 @@ pub enum Error {
     SnapshotStalled,
 }
 
+impl Error {
+    /// Whether Corrosion didn't answer in time or the connection to it failed, so the same
+    /// request may go through later.
+    pub(crate) fn transient(&self) -> bool {
+        match self {
+            Self::Io(error) => error.kind() == std::io::ErrorKind::TimedOut,
+            Self::Http(error) => {
+                error.is_timeout() || error.is_connect() || error.is_request() || error.is_body()
+            }
+            Self::Json(_)
+            | Self::Value(_)
+            | Self::Toml(_)
+            | Self::Docker(_)
+            | Self::ImagePull { .. }
+            | Self::Api(_)
+            | Self::InvalidCatchUpTarget(_)
+            | Self::Protocol(_)
+            | Self::SnapshotStalled => false,
+        }
+    }
+}
+
 pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often a subscriber re-reads its tables even when no change was reported.
