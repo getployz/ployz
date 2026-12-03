@@ -545,10 +545,10 @@ const makeAuth = Effect.gen(function* () {
         // standing, and again after, for a link /connect wrote in between.
         delete: {
           before: async (ending, context) => {
-            if (signsOut(ending, context)) await runHook(withAgentGrants(ending.userId, signOutSessionAgents(ending.userId, ending.id)));
+            if (signsOut(ending, context)) await runHook(withAgentGrants(ending.userId, () => signOutSessionAgents(ending.userId, ending.id)));
           },
           after: async (ended, context) => {
-            if (signsOut(ended, context)) await runHook(withAgentGrants(ended.userId, signOutSessionAgents(ended.userId, ended.id)));
+            if (signsOut(ended, context)) await runHook(withAgentGrants(ended.userId, () => signOutSessionAgents(ended.userId, ended.id)));
           },
         },
         update: {

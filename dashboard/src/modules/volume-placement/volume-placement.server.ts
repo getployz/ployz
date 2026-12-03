@@ -22,7 +22,7 @@ import { volumeRun } from "#/modules/volume-run/tables";
 import { admitRun, type Caller, ClusterNotConnected, heldStorage, nameRefusal, resolveVolume, storeRefusal, unreachable } from "#/modules/volume-run/volume-run.rows.server";
 import { planVolumeRun, VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import { planSeed } from "#/modules/volume-run/plan";
-import { whileLocked } from "#/server/advisory-lock.server";
+import { type Held, whileLocked } from "#/server/advisory-lock.server";
 import { Database } from "#/server/database.server";
 import { mountPath, volumeNodePath } from "#/modules/config-store/setting-paths";
 
@@ -70,7 +70,7 @@ const tryExclusive = Effect.fn("VolumePlacement.tryExclusive")(function* (enviro
 const stagingHolders = Semaphore.makeUnsafe(1);
 
 /** Runs `body` while Environment `environmentId`'s lock is held exclusively; none when it is taken. */
-const whileStaging = <A, E, R>(environmentId: string, body: Effect.Effect<A, E, R>) =>
+const whileStaging = <A, E, R>(environmentId: string, body: (held: Held) => Effect.Effect<A, E, R>) =>
   whileLocked(stagingHolders, tryExclusive(environmentId), body);
 
 /**
@@ -199,7 +199,7 @@ export const stageRestore = Effect.fn("VolumePlacement.stageRestore")(function* 
     dockerVolume: run.args.into.dockerVolume,
     point: { guid: input.guid, name: input.name, at: input.at },
   };
-  const outcome = yield* whileStaging(environment.id, Effect.gen(function* () {
+  const outcome = yield* whileStaging(environment.id, (held) => Effect.gen(function* () {
     const { drizzle } = yield* Database;
     const holders = members.flatMap((member) => member.answered && member.view.copy?.newest?.guid === input.guid ? [member.machine.name] : []);
     const [deleting] = holders.length === 0 ? [] : yield* drizzle.select({ id: volumeRun.id }).from(volumeRun).where(and(
@@ -215,6 +215,10 @@ export const stageRestore = Effect.fn("VolumePlacement.stageRestore")(function* 
       staged: { primary: primary.id, mirrors: [], deletes: [], seed },
     }).returning();
     if (row === undefined) return yield* Effect.die("the restore's row was not written");
+    if (yield* held.pipe(Effect.as(false), Effect.catchTag("LockLost", () => Effect.succeed(true)))) {
+      yield* drizzle.delete(volumePlacement).where(eq(volumePlacement.volumeId, id));
+      return { ok: false, refusal: STARTING } satisfies PlacementWrite;
+    }
     const written = yield* callStoreBy(organizationId, by, {
       operation: "write", command: { command: "batch", environment: input.environment, commands, expect: environment.revision },
     });
