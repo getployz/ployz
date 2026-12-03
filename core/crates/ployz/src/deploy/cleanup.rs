@@ -756,6 +756,9 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
         // and unrouted everywhere, for good (#3995).
         let step = match step? {
             Rotated::NotConfirmed(_) => Rotated::Done,
+            Rotated::Refused(refusal) if refusal.reason == ContainerRefusalReason::RunRestored => {
+                Rotated::Done
+            }
             step @ (Rotated::Done | Rotated::Refused(_) | Rotated::Cancelled) => step,
         };
         left_running(&copy, "Held", step)?;
