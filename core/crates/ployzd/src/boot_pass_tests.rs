@@ -42,7 +42,10 @@ fn machine(name: &str, octet: u8) -> Machine {
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
         )],
-        runtime: MachineRuntime::default(),
+        runtime: MachineRuntime {
+            capabilities: BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
+            ..MachineRuntime::default()
+        },
         join_approval: None,
         build_concurrency: None,
     }
@@ -1115,6 +1118,25 @@ async fn stale_own_row_does_not_ack() {
         host.wants().is_empty(),
         "this Machine's row predates its power-off, and its ingress has not acked the Service since"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disabled_proxy_still_holds_back_while_a_machine_predates_disabling() {
+    let mut cluster = Cluster::new();
+    cluster.proxy.accepts_ingress = false;
+    cluster.peer.runtime = MachineRuntime::default();
+    let observed = observed(
+        &cluster.local,
+        &[&cluster.local, &cluster.peer, &cluster.proxy],
+        &[],
+        vec![cluster.old.clone(), cluster.new.clone()],
+        routes(&[
+            (&cluster.local, &[&cluster.new]),
+            (&cluster.peer, &[&cluster.new]),
+        ]),
+    );
+
+    assert!(pass(&cluster.local, observed).await.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,7 +1,7 @@
 //! Observer-local ingress derivation, watching, and shared filesystem state.
 
 use ployz_core::{
-    CertificateHost, Claim, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
+    CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
     IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
     ServiceContainer, ServingContainer, service_containers,
 };
@@ -581,7 +581,12 @@ where
                             caddy::Closed::Yes | caddy::Closed::Unreadable
                         ) =>
                     {
-                        (PassOutcome::Unanswered, Ok(()))
+                        (
+                            PassOutcome::Unanswered,
+                            Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
+                                "Caddy's doors stay closed until its admin confirms a load",
+                            ))),
+                        )
                     }
                     Ok(None) if load.skip(&input, Through::File) => {
                         (PassOutcome::Written { input }, Ok(()))
@@ -760,15 +765,10 @@ fn dials(
 }
 
 async fn every_machine_skips_disabled_acks(replicated: &ReplicatedStore) -> bool {
-    replicated.machines().await.is_ok_and(|machines| {
-        machines.incomplete_ids.is_empty()
-            && machines.observations.iter().all(|machine| {
-                machine
-                    .runtime
-                    .claim(ployz_core::INGRESS_DISABLE_CAPABILITY)
-                    == Claim::Advertises
-            })
-    })
+    replicated
+        .machines()
+        .await
+        .is_ok_and(|machines| crate::route_acks::every_machine_skips_disabled_acks(&machines))
 }
 
 async fn publish_route_acks(

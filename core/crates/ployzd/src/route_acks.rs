@@ -7,7 +7,7 @@ use std::{
 };
 
 use ployz_core::{
-    ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
+    Claim, ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
     QualifiedService,
 };
 
@@ -131,9 +131,12 @@ pub(crate) fn required_ackers(
             reported_down(&machine.id, machine.management_address(), local, states)
         });
     let any_up = !up.is_empty();
+    let skips_disabled = every_machine_skips_disabled_acks(machines);
     let named = up
         .into_iter()
-        .filter(|machine| machine.accepts_ingress || !disabled.contains(&machine.id))
+        .filter(|machine| {
+            machine.accepts_ingress || !(skips_disabled && disabled.contains(&machine.id))
+        })
         .map(|machine| (machine.id, machine.name.clone()))
         .collect::<BTreeMap<_, _>>();
     let ackers = if !machines.incomplete_ids.is_empty() {
@@ -150,6 +153,18 @@ pub(crate) fn required_ackers(
         ackers,
         down: down.into_iter().map(|machine| machine.id).collect(),
     }
+}
+
+pub(crate) fn every_machine_skips_disabled_acks(
+    machines: &ReplicatedObservations<Machine, MachineId>,
+) -> bool {
+    machines.incomplete_ids.is_empty()
+        && machines.observations.iter().all(|machine| {
+            machine
+                .runtime
+                .claim(ployz_core::INGRESS_DISABLE_CAPABILITY)
+                == Claim::Advertises
+        })
 }
 
 /// Only explicit Down evidence counts: a Machine with no evidence is unknown, not Down.

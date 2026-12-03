@@ -3731,9 +3731,15 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
 
     state.wait_for_ack_transactions(1).await;
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    state.wait_for_ack_transactions(2).await;
+    // real-wait: proves no ack lands across the watcher's real 1 s retry
+    tokio::time::sleep(Duration::from_millis(1500)).await;
 
     assert_eq!(proxy_disabled(&state), Some(false));
+    assert_eq!(
+        state.ack_transactions(),
+        1,
+        "a closed Caddy acked routes it doesn't serve"
+    );
     assert_eq!(
         crate::ingress::caddy::read_closed(&config_file),
         crate::ingress::caddy::Closed::Yes

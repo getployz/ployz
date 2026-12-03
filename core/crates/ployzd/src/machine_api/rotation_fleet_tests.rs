@@ -687,7 +687,10 @@ fn machine_row(octet: u8) -> Machine {
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
         )],
-        runtime: MachineRuntime::default(),
+        runtime: MachineRuntime {
+            capabilities: BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
+            ..MachineRuntime::default()
+        },
         join_approval: None,
         build_concurrency: None,
     }
