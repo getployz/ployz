@@ -136,8 +136,8 @@ pub(super) struct Facts {
     pub(super) retiring: BTreeSet<QualifiedService>,
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
-    /// The Machines the snapshot saw each Service's In copies on.
-    pub(super) serving: BTreeMap<QualifiedService, BTreeSet<MachineId>>,
+    /// Each Service's In copies the snapshot saw, with their Machines.
+    pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
@@ -242,6 +242,16 @@ impl DeployPlan {
     #[cfg(test)]
     pub(super) fn with_snapshot(mut self, snapshot: &DeploySnapshot) -> Self {
         self.preview.operations = super::pending_rows(&self.operations, snapshot);
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_serving(
+        mut self,
+        service: QualifiedService,
+        copies: BTreeMap<ContainerId, MachineId>,
+    ) -> Self {
+        self.facts.serving.insert(service, copies);
         self
     }
 
@@ -862,8 +872,8 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .fold(BTreeMap::new(), |mut serving, copy| {
                     serving
                         .entry(copy.identity())
-                        .or_insert_with(BTreeSet::new)
-                        .insert(copy.machine_id);
+                        .or_insert_with(BTreeMap::new)
+                        .insert(copy.container_id, copy.machine_id);
                     serving
                 }),
             dropped_large_packets: snapshot

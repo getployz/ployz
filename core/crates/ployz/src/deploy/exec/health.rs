@@ -1,10 +1,10 @@
 use ployz_core::{
-    ContainerObservation, CopyRotation, DependencyHealthFailure, DeploymentLogId, ExecutionError,
-    HEALTH_POLL_INTERVAL, HEALTHCHECK_RUNTIME_GRACE, HealthExpectation, HealthPoll, MachineId,
-    OperationPhase, QualifiedService, Unconfigured, classify_health, health_deadline_for,
+    ContainerId, CopyRotation, DependencyHealthFailure, ExecutionError, HEALTH_POLL_INTERVAL,
+    HEALTHCHECK_RUNTIME_GRACE, HealthExpectation, HealthPoll, MachineId, OperationPhase,
+    QualifiedService, ServiceName, Unconfigured, classify_health, health_deadline_for,
     monitor_deadline, observed_health,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -12,13 +12,42 @@ use tokio_util::sync::CancellationToken;
 use super::Progress;
 use crate::deploy::machine_calls::CopyLifecycle;
 
+#[derive(Default)]
+pub(super) struct Started(
+    std::sync::Mutex<BTreeMap<ServiceName, BTreeMap<ContainerId, MachineId>>>,
+);
+
+impl Started {
+    pub(super) fn record(&self, service: &ServiceName, copy: ContainerId, machine: MachineId) {
+        self.0
+            .lock()
+            .expect("started copies lock")
+            .entry(service.clone())
+            .or_default()
+            .insert(copy, machine);
+    }
+
+    pub(super) fn of(&self, service: &ServiceName) -> BTreeMap<ContainerId, MachineId> {
+        self.0
+            .lock()
+            .expect("started copies lock")
+            .get(service)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+pub(super) enum Expected {
+    Copies(BTreeMap<ContainerId, MachineId>),
+    Unseen(BTreeSet<MachineId>),
+}
+
 pub(super) async fn wait_healthy<C: CopyLifecycle>(
     client: &C,
     index: usize,
     progress: &Progress,
     dependency: &QualifiedService,
-    holding: &BTreeSet<MachineId>,
-    run: &DeploymentLogId,
+    expected: &Expected,
     cancellation: &CancellationToken,
 ) -> Result<(), ExecutionError> {
     let started = Instant::now();
@@ -34,39 +63,57 @@ pub(super) async fn wait_healthy<C: CopyLifecycle>(
         // leaves it; an answered error or any other silence still fails the check.
         // Where the plan neither starts nor saw a copy, every Server is asked, so one
         // placed since is still found.
-        let listed = if holding.is_empty() {
-            client.listed_copies(dependency).await
-        } else {
-            client.listed_copies_on(holding, dependency).await
+        let listed = match expected {
+            Expected::Copies(copies) => {
+                let owners = copies.values().copied().collect();
+                client.listed_copies_on(&owners, dependency).await
+            }
+            Expected::Unseen(machines) if machines.is_empty() => {
+                client.listed_copies(dependency).await
+            }
+            Expected::Unseen(machines) => client.listed_copies_on(machines, dependency).await,
         }
         .map_err(|error| {
             dependency_health_error(dependency, DependencyHealthFailure::Observation { error })
         })?;
+        let silent = listed
+            .unanswered
+            .iter()
+            .map(|silent| silent.failure.machine_id)
+            .collect::<BTreeSet<_>>();
         for silent in listed.unanswered {
             if reported.insert(silent.failure.machine_id) {
                 silent.warn(progress);
             }
         }
-        let mut containers = listed.copies;
-        containers.retain(|container| {
-            container.kind == ployz_core::ContainerKind::ServiceContainer
-                && container.namespace == dependency.namespace
-                && container.resolved_spec.name == dependency.name
-        });
-        // This run's copies are the ones it is bringing up: Pending or In.
-        // Without any, the copies already In serve the dependent; a copy
-        // Held or Out by another run is leaving and must not fail it.
-        let of_this_run = |container: &ContainerObservation| {
-            container.deploy_label().as_ref() == Some(run)
-                && matches!(
-                    container.rotation(),
-                    CopyRotation::Pending | CopyRotation::In
-                )
-        };
-        if containers.iter().any(of_this_run) {
-            containers.retain(of_this_run);
-        } else {
-            containers.retain(|container| *container.rotation() == CopyRotation::In);
+        let mut containers = Vec::new();
+        match expected {
+            Expected::Copies(copies) => {
+                for (container_id, machine_id) in copies {
+                    if silent.contains(machine_id) {
+                        continue;
+                    }
+                    let Some(copy) = listed
+                        .copies
+                        .iter()
+                        .find(|copy| copy.container_id == *container_id)
+                    else {
+                        return Err(dependency_health_error(
+                            dependency,
+                            DependencyHealthFailure::NoContainers,
+                        ));
+                    };
+                    containers.push(copy.clone());
+                }
+            }
+            Expected::Unseen(_) => {
+                containers.extend(listed.copies.into_iter().filter(|container| {
+                    container.kind == ployz_core::ContainerKind::ServiceContainer
+                        && container.namespace == dependency.namespace
+                        && container.resolved_spec.name == dependency.name
+                        && *container.rotation() == CopyRotation::In
+                }))
+            }
         }
         if containers.is_empty() {
             return Err(dependency_health_error(
