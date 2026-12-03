@@ -115,10 +115,16 @@ impl Client {
             if namespace.name.is_system() {
                 continue;
             }
+            let Ok(loss) = self
+                .data_loss_if_namespace_destroyed(&namespace.name, VolumeFate::Destroy)
+                .await
+            else {
+                continue;
+            };
             match self
                 .destroy_namespace(
                     &namespace.name,
-                    confirm_data_loss,
+                    &loss.confirmed_by_name(confirm_data_loss),
                     VolumeFate::Destroy,
                     cancellation,
                     None,

@@ -35,24 +35,16 @@ impl DataLoss {
         }
     }
 
-    fn covers(&self, observed: &Self) -> bool {
-        let (Self::DockerVolume { id: confirmed }, Self::DockerVolume { id: observed }) =
-            (self, observed);
-        confirmed.id == observed.id
-            && match &confirmed.incarnation {
-                VolumeMatch::ByName => true,
-                VolumeMatch::Exact(_) => confirmed.incarnation == observed.incarnation,
-            }
+    fn same_volume(&self, other: &Self) -> bool {
+        let (Self::DockerVolume { id: this }, Self::DockerVolume { id: other }) = (self, other);
+        this.id == other.id
     }
 
     fn remakes(&self, confirmed: &Self) -> bool {
-        let (Self::DockerVolume { id: observed }, Self::DockerVolume { id: confirmed }) =
-            (self, confirmed);
-        observed.id == confirmed.id
-            && matches!(
-                (&observed.incarnation, &confirmed.incarnation),
-                (VolumeMatch::Exact(now), VolumeMatch::Exact(then)) if now != then
-            )
+        let Self::DockerVolume { id: observed } = self;
+        self.same_volume(confirmed)
+            && self != confirmed
+            && matches!(observed.incarnation, VolumeMatch::Exact(_))
     }
 }
 
@@ -110,8 +102,28 @@ impl ObservedDataLoss {
         Ok(confirmation)
     }
 
+    /// What a yes to `confirmation`'s Volume names confirms of this observation, whichever
+    /// copy has each name now. Only a teardown of the whole Cluster takes a yes this way.
+    #[must_use]
+    pub fn confirmed_by_name(&self, confirmation: &DataLossConfirmation) -> DataLossConfirmation {
+        DataLossConfirmation {
+            confirmed: self
+                .data_loss
+                .iter()
+                .filter(|loss| {
+                    confirmation
+                        .confirmed
+                        .iter()
+                        .any(|confirmed| confirmed.same_volume(loss))
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+
     /// Require this observation to be covered by exact confirmed identities. A Volume
-    /// confirmed with its copy is covered only while the name still designates that copy.
+    /// confirmed with its copy is covered only while the name still designates that copy,
+    /// and one confirmed by name alone only while its Machine still can't tell its copy.
     ///
     /// # Errors
     ///
@@ -120,12 +132,7 @@ impl ObservedDataLoss {
         let missing: Vec<_> = self
             .data_loss
             .iter()
-            .filter(|loss| {
-                !confirmation
-                    .confirmed
-                    .iter()
-                    .any(|confirmed| confirmed.covers(loss))
-            })
+            .filter(|loss| !confirmation.confirmed.contains(loss))
             .cloned()
             .collect();
         if missing.is_empty() {
@@ -149,8 +156,8 @@ impl ObservedDataLoss {
 #[derive(Clone, Debug, Eq, Error, PartialEq, Serialize, Deserialize)]
 pub struct UnconfirmedDataLoss {
     pub missing: Vec<DataLoss>,
-    /// The part of `missing` the confirmation named as another copy: each was made
-    /// again under its name since it was confirmed.
+    /// The part of `missing` whose name is on another copy than the one confirmed, or on a
+    /// copy its Machine couldn't tell apart when it was confirmed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remade: Vec<DataLoss>,
 }
@@ -173,11 +180,8 @@ impl fmt::Display for UnconfirmedDataLoss {
         }
         write!(
             f,
-            "{} made again since you confirmed. Nothing removed. Run the command again to review it.",
-            match self.remade.len() {
-                1 => format!("{} was", joined(&self.remade)),
-                _ => format!("{} were", joined(&self.remade)),
-            }
+            "{} changed since you confirmed. Nothing removed. Run the command again to review it.",
+            joined(&self.remade)
         )
     }
 }

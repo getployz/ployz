@@ -89,7 +89,7 @@ impl VolumeStorage {
         })?;
         Ok(VolumeIncarnation::zfs(
             guid,
-            self.marks(dataset).epoch().await?,
+            self.marks(dataset).generation().await?,
         ))
     }
 

@@ -159,6 +159,7 @@ impl Copied {
             marks.insert(0, Write::Set(Mark::CopyStep, copy.step.to_string()));
         }
         storage.marks(fs).apply(&marks).await?;
+        storage.marks(fs).raise_generation().await?;
         storage.zfs(&["rename", fs, &self.root]).await?;
         Renamed {
             root: self.root,

@@ -27,6 +27,7 @@ pub(crate) enum Outcome {
 pub(crate) struct Token {
     guid: u8,
     epoch: u8,
+    generation: u8,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -111,7 +112,7 @@ pub(crate) enum Action {
     Discard,
     Birth,
     Restore(u8),
-    MoveBack,
+    MoveBack { same_epoch: bool },
     Flip,
 }
 
@@ -120,6 +121,7 @@ pub(crate) enum Broken {
     ByName,
     NoSwitch,
     GuidOnly,
+    EpochToken,
 }
 
 #[derive(Clone, Debug)]
@@ -133,13 +135,17 @@ impl VolumeDeleteModel {
     }
 
     fn token(&self, state: &State, copy: u8) -> Token {
-        let token = state.stored(copy);
+        let made = state.stored(copy);
         match self.broken {
             Some(Broken::GuidOnly) => Token {
-                guid: token.guid,
-                epoch: 0,
+                guid: made.guid,
+                ..Token::default()
             },
-            _ => token,
+            Some(Broken::EpochToken) => Token {
+                generation: 0,
+                ..made
+            },
+            _ => Token { epoch: 0, ..made },
         }
     }
 
@@ -209,7 +215,8 @@ impl Model for VolumeDeleteModel {
             Some(_) => {
                 actions.push(Action::Discard);
                 if state.minted < MAX_COPIES {
-                    actions.push(Action::MoveBack);
+                    actions.push(Action::MoveBack { same_epoch: false });
+                    actions.push(Action::MoveBack { same_epoch: true });
                 }
             }
             None => {
@@ -299,13 +306,13 @@ impl Model for VolumeDeleteModel {
                     copy,
                     Token {
                         guid: copy,
-                        epoch: 0,
+                        ..Token::default()
                     },
                 );
                 next.live = Some(copy);
                 next.seen.insert(copy);
             }
-            Action::MoveBack => {
+            Action::MoveBack { same_epoch } => {
                 let away = state.live?;
                 let copy = next.minted;
                 next.minted += 1;
@@ -314,7 +321,8 @@ impl Model for VolumeDeleteModel {
                     copy,
                     Token {
                         guid: away.guid,
-                        epoch: away.epoch + 1,
+                        epoch: away.epoch + u8::from(!same_epoch),
+                        generation: away.generation + 1,
                     },
                 );
                 next.live = Some(copy);
@@ -327,8 +335,8 @@ impl Model for VolumeDeleteModel {
                 next.store(
                     copy,
                     Token {
-                        guid: restored.guid,
                         epoch: restored.epoch + 1,
+                        ..restored
                     },
                 );
                 next.live = Some(copy);
@@ -417,6 +425,16 @@ mod tests {
         breaks(
             VolumeDeleteModel {
                 broken: Some(Broken::NoSwitch),
+            },
+            "a delete naming its copy removes only that copy",
+        );
+    }
+
+    #[test]
+    fn a_requested_epoch_takes_a_copy_promoted_again_at_the_same_epoch() {
+        breaks(
+            VolumeDeleteModel {
+                broken: Some(Broken::EpochToken),
             },
             "a delete naming its copy removes only that copy",
         );

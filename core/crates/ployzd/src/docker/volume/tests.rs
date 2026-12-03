@@ -1061,3 +1061,21 @@ fn unverified_create_returns_named_observation_failure() {
     );
     assert_eq!(failure, VolumeObservationFailure { id, error });
 }
+
+#[tokio::test]
+async fn a_plain_volume_keeps_its_copy_under_a_mount_over_its_data_and_a_new_create_changes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("vol").join("_data");
+    std::fs::create_dir_all(&data).unwrap();
+    let first = local_incarnation("vol", &data).await;
+    assert!(matches!(first, Copy::Known(_)), "{first:?}");
+
+    std::fs::remove_dir(&data).unwrap();
+    std::fs::create_dir(&data).unwrap();
+    assert_eq!(local_incarnation("vol", &data).await, first);
+
+    std::fs::rename(dir.path().join("vol"), dir.path().join("removed")).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    assert_ne!(local_incarnation("vol", &data).await, first);
+    assert_eq!(local_incarnation("other", &data).await, Copy::Untold);
+}

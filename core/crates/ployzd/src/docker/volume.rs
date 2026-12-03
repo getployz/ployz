@@ -1,5 +1,6 @@
 use ployz_core::labels;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use bollard::{
     Docker,
@@ -879,6 +880,7 @@ fn docker_volume(machine_id: &MachineId, volume: RawVolume) -> Result<DockerVolu
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Copy {
     Known(VolumeIncarnation),
     Untold,
@@ -907,17 +909,31 @@ async fn incarnation(volume: &RawVolume) -> Copy {
     if volume.driver != "local" {
         return Copy::Untold;
     }
-    let Ok(data) = tokio::fs::metadata(&volume.mountpoint).await else {
+    local_incarnation(&volume.name, Path::new(&volume.mountpoint)).await
+}
+
+async fn local_incarnation(name: &str, mountpoint: &Path) -> Copy {
+    let Some(home) = mountpoint
+        .parent()
+        .filter(|_| mountpoint.file_name() == Some("_data".as_ref()))
+        .filter(|home| home.file_name() == Some(name.as_ref()))
+    else {
         return Copy::Untold;
     };
-    let Ok(born) = data.created() else {
+    let Ok(home) = tokio::fs::symlink_metadata(home).await else {
+        return Copy::Untold;
+    };
+    if !home.is_dir() {
+        return Copy::Untold;
+    }
+    let Ok(born) = home.created() else {
         return Copy::Untold;
     };
     let born = chrono::DateTime::<chrono::Utc>::from(born);
     Copy::Known(VolumeIncarnation::docker(
         born.timestamp(),
         born.timestamp_subsec_nanos(),
-        std::os::unix::fs::MetadataExt::ino(&data),
+        std::os::unix::fs::MetadataExt::ino(&home),
     ))
 }
 

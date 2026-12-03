@@ -101,6 +101,9 @@ pub(super) enum Mark {
     /// epoch and the start's admitted spec digest ([`ployz_core::PlacedImage`]). Every
     /// promote writes it just before `ployz:epoch`, set or cleared.
     Image,
+    /// On a root: how many times this dataset became a root on this Machine. Every promote
+    /// and seed landing raises it before its rename, whatever epoch it was asked for.
+    Generation,
 }
 
 impl Mark {
@@ -129,6 +132,7 @@ impl Mark {
             Self::TrashPin => "ployz:trash-pin",
             Self::TrashRestored => "ployz:trash-restored",
             Self::Image => "ployz:image",
+            Self::Generation => "ployz:generation",
         }
     }
 }
@@ -362,6 +366,27 @@ impl Marks<'_> {
             .collect()
     }
 
+    pub(super) async fn generation(&self) -> Result<u64> {
+        match self.local(Mark::Generation).await? {
+            None => Ok(0),
+            Some(value) => value.parse().map_err(|error| {
+                PluginError::from(format!(
+                    "{} carries an unreadable {} {value:?}: {error}",
+                    self.dataset,
+                    Mark::Generation
+                ))
+            }),
+        }
+    }
+
+    pub(super) async fn raise_generation(&self) -> Result<()> {
+        let next = self.generation().await?.checked_add(1).ok_or_else(|| {
+            PluginError::from(format!("{} ran out of {}", self.dataset, Mark::Generation))
+        })?;
+        self.apply(&[Write::Set(Mark::Generation, next.to_string())])
+            .await
+    }
+
     /// The marks a seed lands its slot's `fs` with, just before the rename makes it the
     /// root: the slot may be a mirror that pulled this point, so its pulled mark goes first.
     pub(super) fn landed(guid: impl fmt::Display) -> Vec<Write> {
@@ -383,6 +408,7 @@ impl Marks<'_> {
         image: Option<&PlacedImage>,
     ) -> Result<()> {
         self.apply(&[Write::Inherit(Mark::Pulled)]).await?;
+        self.raise_generation().await?;
         if self.is_set(Mark::Seed).await? {
             self.apply(&[Write::Inherit(Mark::Seed)]).await?;
         }

@@ -86,10 +86,10 @@ fn require_names_fresh_loss_the_confirmation_omitted() {
 
 #[test]
 fn a_volume_made_again_since_the_confirmation_is_not_covered_by_it() {
-    let copy = |epoch: u32| {
+    let copy = |generation: u64| {
         let DataLoss::DockerVolume { mut id } = volume('a', "data");
         id.incarnation =
-            ployz_core::VolumeMatch::Exact(ployz_core::VolumeIncarnation::zfs(7, epoch));
+            ployz_core::VolumeMatch::Exact(ployz_core::VolumeIncarnation::zfs(7, generation));
         DataLoss::DockerVolume { id }
     };
     let reviewed = ObservedDataLoss {
@@ -103,6 +103,27 @@ fn a_volume_made_again_since_the_confirmation_is_not_covered_by_it() {
     let refused = moved_back.require(&confirmation).unwrap_err();
     assert_eq!(refused.remade, vec![copy(2)]);
     assert!(reviewed.require(&confirmation).is_ok());
+}
+
+#[test]
+fn a_yes_to_a_name_alone_needs_asking_again_once_its_copy_can_be_told() {
+    let by_name = ObservedDataLoss {
+        data_loss: vec![volume('a', "data")],
+    };
+    let confirmation = by_name.confirm_names(["data"]).unwrap();
+    let DataLoss::DockerVolume { mut id } = volume('a', "data");
+    id.incarnation = ployz_core::VolumeMatch::Exact(ployz_core::VolumeIncarnation::zfs(7, 1));
+    let exact = ObservedDataLoss {
+        data_loss: vec![DataLoss::DockerVolume { id }],
+    };
+
+    let refused = exact.require(&confirmation).unwrap_err();
+    assert_eq!(refused.remade, exact.data_loss);
+    assert!(
+        exact
+            .require(&exact.confirmed_by_name(&confirmation))
+            .is_ok()
+    );
 }
 
 #[test]

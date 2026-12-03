@@ -799,8 +799,9 @@ impl fmt::Display for DockerVolumeId {
 }
 
 /// Which copy a Docker Volume name designates on its Machine, as that Machine read it:
-/// `zfs:<guid>:<epoch>` for a Provisioned Volume's root, which every promote numbers
-/// again, and `docker:<birth>:<inode>` for a plain Volume's data directory. Only the
+/// `zfs:<guid>:<generation>` for a Provisioned Volume's root, which every promote or seed
+/// landing on the Machine numbers again, and `docker:<birth>:<inode>` for the directory
+/// Docker made for a plain Volume. Only the
 /// Machine that minted it reads inside it; everyone else compares it by equality alone,
 /// so a kind added later never breaks an older reader. A copy made again under the same
 /// name never carries an earlier copy's.
@@ -810,12 +811,12 @@ pub struct VolumeIncarnation(String);
 
 impl VolumeIncarnation {
     #[must_use]
-    pub fn zfs(guid: u64, epoch: impl fmt::Display) -> Self {
-        Self(format!("zfs:{guid}:{epoch}"))
+    pub fn zfs(guid: u64, generation: u64) -> Self {
+        Self(format!("zfs:{guid}:{generation}"))
     }
 
-    /// A plain Docker Volume, by when its data directory was born, in Unix time, and its
-    /// inode.
+    /// A plain Docker Volume, by when the directory Docker made for it was born, in Unix
+    /// time, and its inode.
     #[must_use]
     pub fn docker(seconds: i64, nanos: u32, inode: u64) -> Self {
         Self(format!("docker:{seconds}.{nanos:09}:{inode}"))
