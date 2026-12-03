@@ -1,7 +1,7 @@
 // The fake GitHub a FAKE_GITHUB=1 verify lab points every GitHub URL at: the App's API, its install and OAuth pages,
 // tarballs, and a control route that signs and posts webhooks to Cloud. up.sh runs it with runner.mjs until down.sh
 // stops it. Prints `VERIFY_FAKE_GITHUB <url>` once listening, then one line per request.
-import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -358,7 +358,6 @@ export async function run() {
       finished = true;
       log.end(result.replace(/("imageToken"\s*:\s*")[^"]*"/g, '$1[redacted]"'));
       rmSync(work, { recursive: true, force: true });
-      removeOwnImage(result);
       if (rule.attempt !== attempt) {
         console.log(`${new Date().toISOString()} run ${id} attempt ${attempt.number} exited ${code} after a rerun replaced it`);
         return;
@@ -392,20 +391,6 @@ export async function run() {
       complete(1);
     });
     child.on("close", (code) => complete(code ?? 1, result));
-  }
-
-  // A runner's Docker is gone with its VM. This host's keeps the image the job loaded as its Service's pending tag, whose
-  // layers Docker would then try to mount from that Service's repository into the next push through a grant, which the
-  // grant refuses. Only that tag goes, and only while it still names this job's image.
-  function removeOwnImage(result: string) {
-    const pushed = /"digest":"(sha256:[0-9a-f]{64})","tag":"(ployz-build\/[^":]+):/.exec(result);
-    if (!pushed) return;
-    const [, digest, repository] = pushed;
-    const own = `${repository}:pending`;
-    execFile("docker", ["image", "inspect", "--format", "{{.Id}}", own, digest!], (error, stdout) => {
-      const [tagged, built] = stdout.trim().split("\n");
-      if (!error && tagged === built) execFile("docker", ["image", "rm", own], () => {});
-    });
   }
 
   function finishJob(id: number, code: number) {

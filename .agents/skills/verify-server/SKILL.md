@@ -276,6 +276,7 @@ curl -X POST "$fake/_fake/webhook" -d '{"event":"push","installation":7,"reposit
 
 - **Which Server took it.** The grant Server's journal says `admitted a rule build's grant … service=<name>`, and its `docker images` holds `ployz-build/<name>` at the pushed digest.
 - **One Service per rule.** Every Service from `acme/rules` builds the same image. Two of them building at once on this one Docker can fail the second push with "the Build Grant does not allow this request", because Docker tries a cross-repository mount that a runner's fresh VM never would. Remove the extra Service rather than reading that as a product failure.
+- **Built images stay.** Each job leaves its `ployz-build/<service>:pending` image on this host's Docker, so the Services in one lab should build distinct images.
 - **Image tokens expire.** A rule build's image token lives 5 minutes, as GitHub's does, and a Server refuses it once it's expired. A deployment that starts later fails its create with "the GitHub token is outside its lifetime".
 
 ## Bare hosts
