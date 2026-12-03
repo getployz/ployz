@@ -12,11 +12,11 @@ use clap::ArgMatches;
 use futures_util::{StreamExt, stream};
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices, MachineId,
-    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
-    RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
-    ServingContainer, Unacked, op, serving_containers,
+    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, DeploymentLogId,
+    LiveServices, MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation,
+    Namespace, QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses,
+    RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName,
+    ServiceObservation, ServingContainer, Unacked, op, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -451,7 +451,9 @@ fn judge(
         }
     }
     for service in services {
+        let stopped = check.stopped_partway(&service, &down, complete, now, &next);
         let left = check.left_pending(&service, &down, &next);
+        check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &down, complete, now, &next) {
             check.attention.push(short);
         }
@@ -877,22 +879,100 @@ impl Check {
                 .any(|unseen| !matches!(unseen, Unseen::RollingOut(_)))
     }
 
+    /// Outside a rollout, a copy a deploy stopped for a new copy that never took over is one
+    /// that deploy left partway. Each waits for `ployz service start` or the Service's next
+    /// deploy to bring it back, unless that deploy's new copy is In on its Server. The
+    /// Service is down only when every copy was seen and none serves.
+    fn stopped_partway(
+        &self,
+        service: &ServiceObservation,
+        down: &BTreeSet<MachineId>,
+        complete: bool,
+        now: SystemTime,
+        next: impl Fn(&[&str]) -> String,
+    ) -> Option<Attention> {
+        let copies = || {
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation)
+        };
+        let replaced: BTreeSet<(MachineId, DeploymentLogId)> = copies()
+            .filter(|copy| *copy.rotation() == CopyRotation::In)
+            .filter_map(|copy| Some((copy.machine_id, copy.deploy_label()?)))
+            .collect();
+        let mut stopped: Vec<&ContainerObservation> = copies()
+            .filter(|copy| {
+                !down.contains(&copy.machine_id)
+                    && copy
+                        .handed_off
+                        .as_ref()
+                        .is_some_and(|run| !replaced.contains(&(copy.machine_id, run.clone())))
+            })
+            .collect();
+        if stopped.is_empty() {
+            return None;
+        }
+        stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
+        let serving = serving_containers(&service.containers)
+            .iter()
+            .map(ServingContainer::as_observation)
+            .any(|copy| !down.contains(&copy.machine_id) && just_restarted(copy, now).is_none());
+        let is_down = complete && !serving && copies().all(|copy| !down.contains(&copy.machine_id));
+        let name = self.services.authored_of(&service.identity.name);
+        let hint = next(&["service", "start", name.as_str()]);
+        let start = crate::ui::pasteable(&hint);
+        let message = if is_down {
+            format!("Down: a deploy stopped partway. Run `{start}` to bring the old version back.")
+        } else {
+            let machines = stopped
+                .iter()
+                .map(|copy| copy.machine_id)
+                .collect::<BTreeSet<_>>();
+            format!(
+                "A deploy stopped partway on {}. Run `{start}` to bring the old version back there.",
+                self.names(&machines)
+            )
+        };
+        Some(
+            Attention::new(
+                Some(Subject::StoppedPartway {
+                    service: service.identity.clone(),
+                    down: is_down,
+                    copies: stopped.into_iter().map(|copy| self.copy(copy)).collect(),
+                }),
+                "deploy_stopped_partway",
+                message,
+            )
+            .next(hint),
+        )
+    }
+
     /// Outside a rollout, a Pending copy is one no deploy brought In: a deploy whose reply was
     /// lost or whose cleanup failed left it, or a Move of a stopped Service started it. It
-    /// takes no traffic, and the next deploy of its Service settles it.
+    /// takes no traffic, and the next deploy of its Service settles it. A copy a deploy
+    /// that stopped partway made is left to [`Self::stopped_partway`].
     fn left_pending(
         &self,
         service: &ServiceObservation,
         down: &BTreeSet<MachineId>,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
+        let stopped: BTreeSet<(MachineId, DeploymentLogId)> = service
+            .containers
+            .iter()
+            .map(ServiceContainer::as_observation)
+            .filter_map(|copy| Some((copy.machine_id, copy.handed_off.clone()?)))
+            .collect();
         let mut left: Vec<&ContainerObservation> = service
             .containers
             .iter()
             .map(ServiceContainer::as_observation)
             .filter(|copy| {
                 // A copy with no recorded rotation predates rotations, and deploys keep it.
-                copy.rotation == Some(CopyRotation::Pending) && !down.contains(&copy.machine_id)
+                copy.rotation == Some(CopyRotation::Pending)
+                    && !down.contains(&copy.machine_id)
+                    && !crate::deploy::cleanup::restore_owns(copy, &stopped)
             })
             .collect();
         if left.is_empty() {

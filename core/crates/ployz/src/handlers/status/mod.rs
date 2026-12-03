@@ -338,6 +338,7 @@ fn status_record(status: &Status) -> Fields {
                 | Subject::StaleAddress { service, .. }
                 | Subject::NotServing { service, .. }
                 | Subject::LeftPending { service, .. }
+                | Subject::StoppedPartway { service, .. }
                 | Subject::NoCopies { service },
             ) => Cow::Owned(crate::ui::escaped(&service.name.to_string())),
             Some(

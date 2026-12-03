@@ -634,6 +634,117 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
     assert!(warned(&check).is_empty());
 }
 
+/// A copy of web that `run`, a stop-first deploy, stopped for a new copy and still holds.
+fn stopped_by(
+    machine: &Machine,
+    hex: char,
+    run: &DeploymentLogId,
+    replicas: u32,
+) -> ContainerObservation {
+    edited(
+        web_copy(
+            machine,
+            hex,
+            CopyRotation::Held(run.clone()),
+            ContainerRuntimeObservation::Exited { code: 0 },
+            replicas,
+            1,
+        ),
+        |parts| {
+            parts.stopped = true;
+            parts.handed_off = Some(run.clone());
+        },
+    )
+}
+
+/// The copy `run` made to take another's place.
+fn made_by(copy: ContainerObservation, run: &DeploymentLogId) -> ContainerObservation {
+    edited(copy, |parts| {
+        parts
+            .labels
+            .insert(labels::DEPLOYMENT_ID.into(), run.to_string());
+    })
+}
+
+fn judged_web(copies: Vec<ContainerObservation>) -> Check {
+    let [one, two, three] = machines();
+    judged_deploying(
+        Observed {
+            machines: listed(&[&one, &two, &three], &[]),
+            copies: Copies::Listed {
+                live: listed_copies(copies),
+                reads: Vec::new(),
+                routed: BTreeMap::new(),
+            },
+        },
+        &[("web", "web")],
+    )
+}
+
+#[test]
+fn a_deploy_stopped_partway_with_no_copy_serving_reads_down_and_names_service_start() {
+    let [one, ..] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 1),
+        made_by(
+            web_copy(&one, '2', CopyRotation::Pending, healthy(), 1, 2),
+            &run,
+        ),
+    ]);
+
+    let attention = serde_json::to_value(&check.attention).unwrap();
+    assert_eq!(
+        attention,
+        json!([{
+            "reason": "deploy_stopped_partway",
+            "message": "Down: a deploy stopped partway. Run `ployz service start web` to bring the old version back.",
+            "next": "ployz service start web",
+            "service": "app/web",
+            "down": true,
+            "copies": [{
+                "machine": "machine-1",
+                "container": "1".repeat(64),
+                "rotation": {"held": "dead-run"},
+                "runtime": {"state": "exited", "code": 0},
+            }],
+        }])
+    );
+}
+
+#[test]
+fn a_deploy_stopped_partway_beside_a_serving_copy_names_only_its_servers() {
+    let [one, two, _] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 2),
+        made_by(
+            web_copy(&one, '2', CopyRotation::Pending, healthy(), 2, 2),
+            &run,
+        ),
+        web_copy(&two, '3', CopyRotation::In, healthy(), 2, 1),
+    ]);
+
+    assert_eq!(
+        messages(&check),
+        [
+            "A deploy stopped partway on machine-1. Run `ployz service start web` to bring the old version back there."
+        ]
+    );
+}
+
+#[test]
+fn a_deploy_whose_new_copy_took_over_is_not_named_stopped_partway() {
+    let [one, ..] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 1),
+        made_by(web_copy(&one, '2', CopyRotation::In, healthy(), 1, 2), &run),
+    ]);
+
+    assert!(check.attention.is_empty(), "{:?}", messages(&check));
+}
+
 fn left_pending_hint(deployed: &[(&str, &str)], authored: &[&str]) -> Vec<Option<String>> {
     let [one, two, three] = machines();
     let check = judged_authoring(
@@ -2464,6 +2575,16 @@ fn one_of_each_attention() -> Vec<Attention> {
             "1 copy takes no traffic.",
         )
         .next("ployz deploy web"),
+        Attention::new(
+            Some(Subject::StoppedPartway {
+                service: qualified("app", "web"),
+                down: true,
+                copies: vec![copy()],
+            }),
+            "deploy_stopped_partway",
+            "Down: a deploy stopped partway.",
+        )
+        .next("ployz service start web"),
         down_attention(&listed(&[], &[&one]).into_iter().next().unwrap()),
         Attention::new(
             Some(Subject::DiskFull {
@@ -2502,6 +2623,7 @@ fn every_attention_and_subject_serializes_to_these_bytes() {
             r#"{"reason":"deployment_failed","message":"Deployment 4 did not complete","deployment":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","next":"ployz deploy status"}"#.to_owned(),
             format!(r#"{{"reason":"copies_not_serving","message":"Serving 0 of 1 copy.","next":"ployz logs web","service":"app/web","serving":0,"wanted":1,"copies":[{copy}]}}"#),
             format!(r#"{{"reason":"copies_left_pending","message":"1 copy takes no traffic.","next":"ployz deploy web","service":"app/web","copies":[{copy}]}}"#),
+            format!(r#"{{"reason":"deploy_stopped_partway","message":"Down: a deploy stopped partway.","next":"ployz service start web","service":"app/web","down":true,"copies":[{copy}]}}"#),
             r#"{"reason":"machine_down","message":"Down. Its copies serve again once it's back.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"disk_full","message":"Its disk is nearly full.","machine":"machine-1","free_bytes":30000000}"#.to_owned(),
             r#"{"reason":"no_copies","message":"No copies running. For a global Service, no Server matches its placement.","next":"deploy web","service":"app/web"}"#.to_owned(),
@@ -2522,6 +2644,7 @@ fn every_attention_renders_under_the_label_its_subject_gives() {
          needs attention  Deployment 4 did not complete\n\
          web              Serving 0 of 1 copy.\n\
          web              1 copy takes no traffic.\n\
+         web              Down: a deploy stopped partway.\n\
          machine-1        Down. Its copies serve again once it's back.\n\
          machine-1        Its disk is nearly full.\n\
          web              No copies running. For a global Service, no Server matches its placement.\n\
