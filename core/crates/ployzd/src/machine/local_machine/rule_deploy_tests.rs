@@ -313,6 +313,76 @@ async fn a_verified_build_creates_after_its_token_expired_and_the_branch_moved()
         .unwrap();
 }
 
+impl Fixture {
+    async fn verify(&self, proof: &RuleProof, head: CommitSha) -> Result<VerifiedBuild, Error> {
+        self.machine
+            .verify_rule_build(
+                proof,
+                (
+                    &Namespace::parse("app").unwrap(),
+                    &ServiceName::parse("web").unwrap(),
+                ),
+                &github(head),
+                now(),
+            )
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_build_verified_early_still_deploys_on_its_token_and_its_verified_build() {
+    let fixture = fixture().await;
+    let rule = fixture.deploy_rule(3);
+    let claim = fixture.built(&rule, fixture.attest());
+    let proof = fixture.proof(&rule, &claim, token_for(&claim, "early"));
+    let verified = fixture.verify(&proof, commit()).await.unwrap();
+    // Verifying spent nothing the deploy's own online check needs.
+    fixture
+        .deploy(
+            want("service_container", "k1", &spec()),
+            &proof,
+            commit(),
+            now(),
+        )
+        .await
+        .unwrap();
+    fixture
+        .deploy(
+            want("service_container", "k2", &spec()),
+            &Fixture::offline(&proof, verified),
+            moved(),
+            after_expiry(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_early_check_refuses_what_the_deploy_would_and_keeps_no_newer_generation() {
+    let fixture = fixture().await;
+    let rule = fixture.deploy_rule(3);
+    let claim = fixture.built(&rule, fixture.attest());
+    let proof = fixture.proof(&rule, &claim, token_for(&claim, "moved"));
+    assert_eq!(
+        refused(fixture.verify(&proof, moved()).await.map(drop)),
+        "a commit"
+    );
+    let newer = fixture.deploy_rule(4);
+    let newer_claim = fixture.built(&newer, fixture.attest());
+    let newer_proof = fixture.proof(&newer, &newer_claim, token_for(&newer_claim, "newer"));
+    fixture.verify(&newer_proof, commit()).await.unwrap();
+    // The check marked no generation, so the older one still deploys.
+    fixture
+        .deploy(
+            want("service_container", "k1", &spec()),
+            &proof,
+            commit(),
+            now(),
+        )
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn a_verified_build_stands_only_for_its_own_build_service_and_generation() {
     let fixture = fixture().await;

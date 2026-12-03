@@ -399,6 +399,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "VerifyRuleBuild",
+        "verify_rule_build",
+        "ployz.build.rule.verify.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "PublishCertificateMaterial",
         "publish_certificate_material",
         "ployz.certificates.publish.v1",

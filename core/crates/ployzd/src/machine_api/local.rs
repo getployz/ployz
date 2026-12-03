@@ -950,6 +950,33 @@ impl MachineRpc for MachineService {
         }
     }
 
+    async fn verify_rule_build(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::VerifyRuleBuild>(request)?;
+        let target = (&request.namespace, &request.service);
+        let now = ployz_core::authority::Timestamp::now();
+        #[cfg(test)]
+        if let Some(github) = &self.github {
+            return finish(
+                local
+                    .verify_rule_build(&request.proof, target, github.as_ref(), github.now(now))
+                    .await
+                    .map(|verified| ployz_core::RuleBuildVerified { verified }),
+            );
+        }
+        let Some(github) = crate::machine::local_machine::rule_grant::GithubOnline::shared() else {
+            return respond(RpcError::unavailable(
+                "This Server cannot reach GitHub to check a rule build",
+            ));
+        };
+        finish(
+            local
+                .verify_rule_build(&request.proof, target, github, now)
+                .await
+                .map(|verified| ployz_core::RuleBuildVerified { verified }),
+        )
+    }
+
     async fn publish_certificate_material(&self, request: Request<OpaquePayload>) -> Answer {
         let request = expect::<op::PublishCertificateMaterial>(request)?;
         let replicated = match self.ready_replicated() {

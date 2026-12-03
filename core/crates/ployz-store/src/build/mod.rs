@@ -24,7 +24,9 @@ pub(crate) use github::{
     github_stop,
 };
 pub use proof::{ImageToken, VerifiedClaim};
-pub(crate) use proof::{image_tokens, keep_verified, verified, verified_proof};
+pub(crate) use proof::{
+    github_keep_verified, image_tokens, keep_verified, verified, verified_proof,
+};
 pub use sources::GitSource;
 pub(crate) use sources::{
     pin, pin_admitted, pin_running, pinner, retried, routed, sources, uploads_of,

@@ -570,6 +570,7 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
       Effect.catchIf(newerAttempt, () => Effect.succeed(null)),
     );
     if (finished === "waiting") return "waiting" as const;
+    if (finished?.ended.status === "built") yield* verifyBuilt(organizationId, target.build);
     if (finished?.ended.owed) yield* cancelOwed([{ build: target.build, run: build.run }]);
     return "done" as const;
   });
@@ -581,6 +582,39 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   }
   if (build.ended !== null || (yield* runEnded(build))) return yield* finish("ended");
   return "waiting" as const;
+});
+
+/**
+ * A token that only reads the contents of the Deployment's GitHub repository, for each Server to read the branch head an
+ * automatic deploy rule builds from before it creates under the rule. None for a public repository, and none when
+ * GitHub can't mint one: a Server then reads a public head or refuses.
+ */
+export const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
+  const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
+  for (const source of sources) {
+    if (source.access.type === "public") continue;
+    const authority = yield* GithubAuthority;
+    return yield* authority.readToken(source.access.installationId, { repositoryIds: [source.repository_id], permissions: { contents: "read" } }).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
+    );
+  }
+  return null;
+});
+
+/**
+ * Has a Server check the image rule build `buildId` ended Built with while its token is fresh, so its Deployment still
+ * proves the image once the token lapses. A Server too old to check early keeps nothing, and the Deployment carries the
+ * token as before.
+ */
+const verifyBuilt = Effect.fn("StoreGithub.verifyBuilt")(function* (organizationId: string, buildId: string) {
+  const store = yield* cloudStore;
+  // Only a rule build reports an image token; any other has nothing to check.
+  const ended = (yield* heldGithubBuild(buildId).pipe(Effect.orElseSucceed(() => null)))?.ended;
+  if (ended?.end !== "built" || ended.image_token === undefined) return;
+  const reader = yield* headReader(store, deploymentOfBuild(buildId));
+  yield* dialedStore(organizationId, ({ connections, expect }) => store.githubVerifyBuilt(buildId, reader, connections, expect)).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not have a Server check a built image early.", error)),
+  );
 });
 
 /** Whether a build GitHub holds is still on GitHub: a final report may settle it before a wait begins. */
@@ -659,10 +693,11 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
     const attempt = build.run.attempt;
     if (reported.ended && attempt !== undefined) {
       // The walk's next look ends it otherwise. It ends it as the attempt whose run holds it, for that run alone.
-      yield* dialedStore(build.organization, ({ connections, expect }) =>
+      const finished = yield* dialedStore(build.organization, ({ connections, expect }) =>
         store.githubFinish(buildId, "ended", connections, expect, attempt, build.run.run_id)).pipe(
-        Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error)),
+        Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error).pipe(Effect.as(null))),
       );
+      if (finished !== null && finished !== "waiting" && finished.ended.status === "built") yield* verifyBuilt(build.organization, buildId);
     }
     // Unread reads as open: the walks' own looks find the run's end.
     const open = reported.ended && (yield* storeTry(() => store.githubRunOpen(build.run.run_id)).pipe(

@@ -3,7 +3,7 @@ import type { ConfigStore, DeploymentStep } from "@ployz/sdk";
 import { Effect, Option } from "effect";
 import { cloudStore, deployDialOf, refusedWith, storeTry } from "#/modules/config-store/store-sdk.server";
 import { callStore, readStore, requestChecks } from "#/modules/config-store/config-store.server";
-import { cancelStoreGithubBuilds, newerAttempt } from "#/modules/config-store/store-github-builds.server";
+import { cancelStoreGithubBuilds, headReader, newerAttempt } from "#/modules/config-store/store-github-builds.server";
 import { fromGithub, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
 import { deploymentRun } from "#/modules/config-store/tables";
 import { discardFailedRestore, type FailedRestore, releasePlacementClaims } from "#/modules/volume-placement/volume-placement.deploy.server";
@@ -45,23 +45,6 @@ const checkoutSources = Effect.fn("StoreDeployment.checkoutSources")(function* (
       fromGithub(sourcePaths(repository, source.root_dir, source.dockerfile_path ?? undefined)).pipe(Effect.as([source.service, repository] as const)))),
   ), { concurrency: "unbounded" });
   return Object.fromEntries(checkouts.flat());
-});
-
-/**
- * A token that only reads the contents of the Deployment's GitHub repository, for each Server to read the branch head an
- * automatic deploy rule builds from before it creates under the rule. None for a public repository, and none when
- * GitHub can't mint one: a Server then reads a public head or refuses.
- */
-const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
-  const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
-  for (const source of sources) {
-    if (source.access.type === "public") continue;
-    const authority = yield* GithubAuthority;
-    return yield* authority.readToken(source.access.installationId, { repositoryIds: [source.repository_id], permissions: { contents: "read" } }).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
-    );
-  }
-  return null;
 });
 
 /**

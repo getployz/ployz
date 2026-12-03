@@ -1097,6 +1097,35 @@ impl ConfigStore {
         )
     }
 
+    /// Check the image `build` ended Built with on a Machine while its token is fresh,
+    /// with `reader` for the Machine's head read, and keep the verified build it issued.
+    /// Resolves to whether it kept one: a build under no rule, or Machines too old to
+    /// check early, keep none.
+    ///
+    /// # Errors
+    /// Returns a storage error, a dial's failure or the Machine's refusal.
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub async fn github_verify_built(
+        &self,
+        build: String,
+        #[napi(ts_arg_type = "string | null")] reader: Option<String>,
+        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
+        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let (build, connections) = (github_id(&build)?, parse_connections(connections)?);
+        let expect = parse_expect(expect)?;
+        to_json(
+            ployz::sdk::github_verify_built(
+                Arc::clone(&self.store),
+                build,
+                reader.map(ployz_core::GithubToken::new),
+                connections,
+                expect,
+            )
+            .await,
+        )
+    }
+
     /// Stop Deployment `deployment`'s GitHub builds for worker run `runner`
     /// (`GithubOwed`). Each build a run holds fails as
     /// cancelled in the same write that checks the run's attempt still holds the

@@ -52,6 +52,7 @@ pub use github_build::{
     GithubCheckIn, GithubFinish, GithubKey, GithubLook, GithubReported, GithubStart,
     ONE_SERVICE_PER_RUN, RuleAsk, RuleCheckIn, RuleGranted, github_check_in, github_finish,
     github_report, github_rule_check_in, github_rule_check_ins, github_rule_grant, github_start,
+    github_verify_built,
 };
 pub use observe::{observe_copies, observe_running, observe_volumes};
 pub use preview::{
@@ -860,6 +861,19 @@ impl Session {
         request: ployz_core::InspectBuildGrantRequest,
     ) -> Result<ployz_core::BuildGrantInspected, RpcError> {
         self.unary::<op::InspectBuildGrant>(request, Call::read())
+            .await
+    }
+
+    /// Check a build under an automatic deploy rule on the entry Machine while its token
+    /// is fresh, and read the verified build it issued. Checking keeps nothing there.
+    ///
+    /// # Errors
+    /// Returns cancellation, transport errors, or the Machine's refusal.
+    pub async fn verify_rule_build(
+        &self,
+        request: ployz_core::VerifyRuleBuildRequest,
+    ) -> Result<ployz_core::RuleBuildVerified, RpcError> {
+        self.unary::<op::VerifyRuleBuild>(request, Call::read())
             .await
     }
 

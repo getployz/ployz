@@ -500,6 +500,7 @@ define_responses! {
     ImagesRemoved(ImagesRemoved) => "images_removed";
     BuildGrantMinted(BuildGrantMinted) => "build_grant_minted";
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";
+    RuleBuildVerified(RuleBuildVerified) => "rule_build_verified";
     CertificateMaterialPublished(CertificateMaterialPublished) => "certificate_material_published";
     RoutesRead(RoutesRead) => "routes_read";
     RoutesBatch(RoutesBatch) => "routes_batch";

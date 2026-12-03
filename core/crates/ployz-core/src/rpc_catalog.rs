@@ -111,6 +111,7 @@ macro_rules! rpc_catalog {
                 AwaitPeerPullSent: (await_peer_pull_sent, AwaitPeerPullSentRequest, PeerPullSent, AWAIT_PEER_PULL_SENT_CAPABILITY, "ployz.image.pull-from-machine.sent.v1", Container, Operator),
                 MintBuildGrant: (mint_build_grant, MintBuildGrantRequest, BuildGrantMinted, MINT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.mint.v1", Container, Operator),
                 InspectBuildGrant: (inspect_build_grant, InspectBuildGrantRequest, BuildGrantInspected, INSPECT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.inspect.v1", Container, Operator),
+                VerifyRuleBuild: (verify_rule_build, VerifyRuleBuildRequest, RuleBuildVerified, VERIFY_RULE_BUILD_CAPABILITY, "ployz.build.rule.verify.v1", Container, Operator),
                 PublishCertificateMaterial: (publish_certificate_material, PublishCertificateMaterialRequest, CertificateMaterialPublished, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, "ployz.certificates.publish.v1", Cluster, Operator),
                 ReadRoutes: (read_routes, ReadRoutesRequest, RoutesRead, READ_ROUTES_CAPABILITY, "ployz.serving.routes.v1", Cluster, Operator),
                 ReadRoutesBatch: (read_routes_batch, ReadRoutesBatchRequest, RoutesBatch, READ_ROUTES_BATCH_CAPABILITY, "ployz.serving.routes.batch.v1", Cluster, Operator),

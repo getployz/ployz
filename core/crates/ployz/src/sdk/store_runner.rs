@@ -2196,39 +2196,47 @@ async fn rule_proofs(
 }
 
 /// The proof each Service built under `claimed`'s automatic deploy rule creates with:
-/// the rule, and the verified build a Server issued for the image it runs, with the claim
-/// that build covers; else the image token and the claim its audience names, rebuilt from
-/// the rule, the pinned commit, the image the Machine received, the Cluster's keys, and
-/// the generation and authority the token was built under. A Service without either
-/// gets none, and a Server refuses it.
+/// the rule and its build's image token while that token has [`FRESH_FOR`] left, with
+/// the claim its audience names, rebuilt from the rule, the pinned commit, the image the
+/// Machine received, the Cluster's keys, and the generation and authority the token was
+/// built under, so each Server reads the branch head again; else the verified build a
+/// Server issued for the image it runs, with the claim that build covers. A Service
+/// without either gets none, and a Server refuses it.
 async fn built_proofs(
     session: &Session,
     claimed: &Claimed,
     receipts: &BTreeMap<ServiceName, BuildReceipt>,
     run: &Run,
 ) -> crate::deploy::RuleProofs {
-    use ployz_core::authority::{
-        BuildClaim, BuildStage, BuiltImageDigest, CommitSha, KeptRule, PolicyDigest, RuleEvidence,
-        RuleProof,
-    };
+    use ployz_core::authority::{BuildStage, BuiltImageDigest, KeptRule, RuleEvidence, RuleProof};
     let mut proofs = crate::deploy::RuleProofs::default();
     let Some(signed) = &claimed.rule else {
         return proofs;
     };
+    let now = std::time::SystemTime::now();
+    let fresh = |service: &ServiceName| {
+        (claimed.image_tokens.get(service)).is_some_and(|token| fresh_for(&token.token, now))
+    };
+    let mut verified = Vec::new();
     for (service, kept) in &claimed.verified {
         let runs = receipts
             .get(service)
             .and_then(|receipt| BuiltImageDigest::parse(&receipt.image.reference).ok());
         if matches!(kept.claim.stage, BuildStage::Built { image, .. } if Some(image) == runs) {
-            proofs.insert(
+            verified.push((
                 service.clone(),
-                KeptRule::built(RuleProof {
+                RuleProof {
                     rule: signed.clone(),
                     evidence: RuleEvidence::Verified(kept.verified),
                     claim: Some(kept.claim.clone()),
                     reader: None,
-                }),
-            );
+                },
+            ));
+        }
+    }
+    for (service, proof) in &verified {
+        if !fresh(service) {
+            proofs.insert(service.clone(), KeptRule::built(proof.clone()));
         }
     }
     // An image this Deployment reuses without its own evidence carries what a Server
@@ -2238,7 +2246,7 @@ async fn built_proofs(
         let Ok(image) = BuiltImageDigest::parse(&receipt.image.reference) else {
             continue;
         };
-        if proofs.contains(service) {
+        if proofs.contains(service) || fresh(service) {
             continue;
         }
         let (deployment, namespace, name) = (
@@ -2253,60 +2261,128 @@ async fn built_proofs(
             Ok(Some(proof)) => proofs.insert(service.clone(), KeptRule::built(proof)),
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!(%error, %service, "could not read a reused image's verified build")
+                tracing::warn!(%error, "could not read a reused image's verified build")
             }
         }
     }
+    token_proofs(session, claimed, receipts, run, &mut proofs).await;
+    // A fresh token whose claim couldn't be rebuilt leaves the verified build.
+    for (service, proof) in verified {
+        if !proofs.contains(&service) {
+            proofs.insert(service, KeptRule::built(proof));
+        }
+    }
+    proofs
+}
+
+/// How long an image token must still live for a Deploy to carry it in place of a
+/// verified build: long enough for each Server to check it online as it creates.
+const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether GitHub's `token` names an expiry at least [`FRESH_FOR`] past `now`. Read
+/// from its own claims, unchecked: each Server checks the token itself, so a wrong read
+/// only picks which proof a Deploy carries.
+fn fresh_for(token: &str, now: std::time::SystemTime) -> bool {
+    use base64::Engine as _;
+    #[derive(serde::Deserialize)]
+    struct Expiry {
+        exp: u64,
+    }
+    let Some(claims) = token.split('.').nth(1) else {
+        return false;
+    };
+    let Ok(claims) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims) else {
+        return false;
+    };
+    let Ok(Expiry { exp }) = serde_json::from_slice(&claims) else {
+        return false;
+    };
+    let Ok(now) = now.duration_since(std::time::UNIX_EPOCH) else {
+        return false;
+    };
+    exp >= now.saturating_add(FRESH_FOR).as_secs()
+}
+
+/// The claim the audience of `token`, GitHub's image token of `service` under `rule`,
+/// names: the rule, the generation and authority the token was built under, `commit`,
+/// `image`, and the Cluster's `keys`. None for a Service the rule builds nothing for.
+pub(super) fn token_claim(
+    rule: &ployz_core::authority::AutoDeployRule,
+    service: &ServiceName,
+    keys: (
+        ployz_core::SealingPublicKey,
+        ployz_core::authority::AttestKey,
+    ),
+    (commit, image): (
+        ployz_core::authority::CommitSha,
+        ployz_core::authority::BuiltImageDigest,
+    ),
+    token: &ployz_store::ImageToken,
+) -> Option<ployz_core::authority::BuildClaim> {
+    use ployz_core::authority::{BuildClaim, BuildStage, PolicyDigest};
+    let policy = PolicyDigest::of(&rule.build_policy(service)?).ok()?;
+    let (cluster, attest) = keys;
+    Some(BuildClaim {
+        cluster,
+        rule: rule.rule,
+        generation: token.generation,
+        service: service.clone(),
+        policy,
+        commit,
+        authority: token.authority.clone(),
+        stage: BuildStage::Built { image, attest },
+    })
+}
+
+/// Each image token's proof, for a Service `proofs` holds none for.
+async fn token_proofs(
+    session: &Session,
+    claimed: &Claimed,
+    receipts: &BTreeMap<ServiceName, BuildReceipt>,
+    run: &Run,
+    proofs: &mut crate::deploy::RuleProofs,
+) {
+    use ployz_core::authority::{BuiltImageDigest, CommitSha, KeptRule, RuleEvidence, RuleProof};
+    let Some(signed) = &claimed.rule else {
+        return;
+    };
     if claimed.image_tokens.is_empty() {
-        return proofs;
+        return;
     }
     let Ok(rule) = signed.open() else {
-        return proofs;
+        return;
     };
     let contract = match session.about().await {
         Ok(contract) => contract,
         Err(error) => {
             tracing::warn!(%error, "could not read the Cluster's keys for a rule's proof");
-            return proofs;
+            return;
         }
     };
     let (Some(ployz_core::Sealing::Held { public_key }), Some(attest)) =
         (contract.sealing, contract.attest)
     else {
-        return proofs;
+        return;
     };
     for (service, token) in &claimed.image_tokens {
         if proofs.contains(service) {
             continue;
         }
-        let approved = rule.build_policy(service);
-        let receipt = receipts.get(service);
         let commit = claimed
             .sources
             .iter()
             .find(|source| source.service == *service)
             .and_then(|source| source.commit.as_ref())
             .and_then(|commit| CommitSha::parse(commit.as_str()).ok());
-        let (Some(policy), Some(receipt), Some(commit)) = (approved, receipt, commit) else {
+        let image = receipts
+            .get(service)
+            .and_then(|receipt| BuiltImageDigest::parse(&receipt.image.reference).ok());
+        let (Some(commit), Some(image)) = (commit, image) else {
             continue;
         };
-        let (Ok(image), Ok(policy)) = (
-            BuiltImageDigest::parse(&receipt.image.reference),
-            PolicyDigest::of(&policy),
-        ) else {
+        let Some(claim) = token_claim(&rule, service, (public_key, attest), (commit, image), token)
+        else {
             continue;
-        };
-        // The generation and authority the token was built under: the Machine checks
-        // each against the rule.
-        let claim = BuildClaim {
-            cluster: public_key,
-            rule: rule.rule,
-            generation: token.generation,
-            service: service.clone(),
-            policy,
-            commit,
-            authority: token.authority.clone(),
-            stage: BuildStage::Built { image, attest },
         };
         let token = ployz_core::GithubToken::new(token.token.clone());
         proofs.insert(
@@ -2319,7 +2395,6 @@ async fn built_proofs(
             }),
         );
     }
-    proofs
 }
 
 /// The proof each image Service `claimed`'s registry rule covers creates with: the signed

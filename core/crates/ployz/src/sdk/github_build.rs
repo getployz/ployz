@@ -1185,6 +1185,83 @@ pub async fn github_finish(
     }
 }
 
+/// Check the image GitHub build `id` ended Built with on a Machine of `connections`
+/// while its token is fresh, with `reader` for the Machine's head read, and keep the
+/// verified build it issued for the build's Deployment and later ones. Answers whether
+/// it kept one. A build under no rule, one without a token, and a Machine too old to
+/// check one early keep nothing, and a Deploy carries the token as before.
+///
+/// # Errors
+/// Returns a storage error, a dial's failure or the Machine's refusal.
+pub async fn github_verify_built(
+    store: Arc<ConfigStore>,
+    id: GithubBuildId,
+    reader: Option<ployz_core::GithubToken>,
+    connections: Vec<Connection>,
+    expect: Option<ClusterExpectation>,
+) -> Result<bool, RpcError> {
+    use ployz_core::authority::{BuiltImageDigest, CommitSha, RuleEvidence, RuleProof};
+    let (built, rule) = store_call(&store, {
+        let id = id.clone();
+        move |store| Ok((store.github_input(&id)?, store.github_rule(&id)?))
+    })
+    .await?;
+    let (Some(token), Some(rule)) = (built.image_token, rule) else {
+        return Ok(false);
+    };
+    let signed = rule.signed().clone();
+    let terms = signed
+        .open()
+        .map_err(|error| RpcError::internal(error.to_string()))?;
+    let (Ok(image), Ok(commit)) = (
+        BuiltImageDigest::parse(&token.image),
+        CommitSha::parse(built.commit.as_str()),
+    ) else {
+        return Ok(false);
+    };
+    let namespace = super::preparation::frozen_intent(only(&built.input, &id.service)?)?.namespace;
+    let session = super::dial(connections, Arc::new(SystemConnector::default()), expect)
+        .await
+        .map_err(|error| RpcError::unavailable(error.to_string()))?;
+    let verified = async {
+        let contract = session.about().await?;
+        let (true, Some(ployz_core::Sealing::Held { public_key }), Some(attest)) = (
+            contract.supports(ployz_core::VERIFY_RULE_BUILD_CAPABILITY),
+            contract.sealing,
+            contract.attest,
+        ) else {
+            return Ok(None);
+        };
+        let Some(claim) = super::store_runner::token_claim(
+            &terms,
+            &id.service,
+            (public_key, attest),
+            (commit, image),
+            &token,
+        ) else {
+            return Ok(None);
+        };
+        let request = ployz_core::VerifyRuleBuildRequest {
+            proof: RuleProof {
+                rule: signed,
+                evidence: RuleEvidence::Online(ployz_core::GithubToken::new(token.token.clone())),
+                claim: Some(claim.clone()),
+                reader,
+            },
+            namespace,
+            service: id.service.clone(),
+        };
+        let verified = session.verify_rule_build(request).await?.verified;
+        Ok::<_, RpcError>(Some(ployz_store::VerifiedClaim { claim, verified }))
+    }
+    .await;
+    session.close().await;
+    let Some(kept) = verified? else {
+        return Ok(false);
+    };
+    store_call(&store, move |store| store.github_keep_verified(&id, &kept)).await
+}
+
 async fn settle(
     store: &Arc<ConfigStore>,
     id: GithubBuildId,

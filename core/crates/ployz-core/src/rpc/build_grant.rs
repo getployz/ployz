@@ -143,6 +143,28 @@ pub struct BuildGrantInspected {
     pub expires_in_seconds: u64,
 }
 
+/// Check a build under an automatic deploy rule now, while its GitHub token is fresh, as
+/// a deploy of its image would check it online, and answer the verified build. Nothing
+/// is kept: a deploy still checks its own rule, generation, floor and spec.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct VerifyRuleBuildRequest {
+    /// The signed rule, the image token and the Built claim its audience names.
+    #[ts(type = "unknown")]
+    pub proof: crate::authority::RuleProof,
+    /// The Environment the image would deploy into.
+    pub namespace: crate::Namespace,
+    /// The Service the image would run as.
+    pub service: crate::ServiceName,
+}
+
+/// The verified build of the claim a [`VerifyRuleBuildRequest`] carried.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RuleBuildVerified {
+    #[ts(type = "string")]
+    pub verified: crate::authority::VerifiedBuild,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

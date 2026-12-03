@@ -1092,6 +1092,31 @@ impl AutoDeployRule {
         if creation.service != facts.service || &creation.spec.name != facts.service {
             return Err(mismatch(MismatchField::Service));
         }
+        self.admits_here(facts, &creation)?;
+        let image = self.verify_build(claim, facts)?;
+        if BuiltImageDigest::named_by(&creation.spec.container.image) != Some(image) {
+            return Err(mismatch(MismatchField::Image));
+        }
+        self.approves_spec(facts, &creation)?;
+        Ok(image)
+    }
+
+    /// Check `claim` as this rule's build of `facts`' Service, with no Container yet: the
+    /// rule's Cluster and Environment, a live generation, a builder Ployz still trusts,
+    /// the claim's rule, generation, policy and the head when `facts` read one, and an
+    /// image built with secrets sealed from this Machine's attest key. `claim` must
+    /// already be authentic. Returns the image. A creation of it still needs
+    /// [`Self::verify_creation`].
+    ///
+    /// # Errors
+    /// Returns [`AuthorityRefusal::RetiredBuilder`] for a retired builder, and
+    /// [`AuthorityRefusal::Mismatch`] naming the first other fact that does not hold.
+    pub fn verify_build(
+        &self,
+        claim: &BuildClaim,
+        facts: &RuleFacts<'_>,
+    ) -> Result<BuiltImageDigest, AuthorityRefusal> {
+        let mismatch = |field| AuthorityRefusal::Mismatch { field };
         let github = self.github()?;
         if github.builder.retired() {
             return Err(AuthorityRefusal::RetiredBuilder {
@@ -1102,8 +1127,10 @@ impl AutoDeployRule {
         let policy = self
             .build_policy(built)
             .map(|policy| PolicyDigest::of(&policy));
-        self.admits_here(facts, &creation)?;
         first_mismatch([
+            (MismatchField::Cluster, self.cluster == facts.cluster),
+            (MismatchField::Environment, self.deploys_in(facts.namespace)),
+            (MismatchField::EndedRule, !self.ended),
             (MismatchField::Cluster, claim.cluster == facts.cluster),
             (
                 MismatchField::Service,
@@ -1130,10 +1157,6 @@ impl AutoDeployRule {
         if attest != facts.attest {
             return Err(mismatch(MismatchField::AttestKey));
         }
-        if BuiltImageDigest::named_by(&creation.spec.container.image) != Some(image) {
-            return Err(mismatch(MismatchField::Image));
-        }
-        self.approves_spec(facts, &creation)?;
         Ok(image)
     }
 

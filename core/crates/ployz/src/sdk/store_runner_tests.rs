@@ -2821,3 +2821,19 @@ async fn a_phase_queued_seconds_before_its_completion_keeps_its_own_span() {
         1
     );
 }
+
+fn token_expiring(exp: u64) -> String {
+    use base64::Engine as _;
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(serde_json::json!({ "exp": exp }).to_string());
+    format!("header.{claims}.signature")
+}
+
+#[test]
+fn a_deploy_carries_a_token_only_while_it_outlives_the_servers_checks() {
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    assert!(fresh_for(&token_expiring(1_000_000 + 3_600), now));
+    assert!(!fresh_for(&token_expiring(1_000_000 + 60), now));
+    assert!(!fresh_for(&token_expiring(999_000), now));
+    assert!(!fresh_for("not-a-token", now));
+}

@@ -333,6 +333,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: the runner asks it beside each peer pull it lends a holder slot for; an older daemon ignores the pull's `id` and refuses the question, and the runner keeps the slot until the pull ends, as before",
     ),
     (
+        "ployz.build.rule.verify.v1",
+        "gated: Cloud checks a rule build early only on a Server advertising it; otherwise it keeps nothing and the Deploy carries the image token as before",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),

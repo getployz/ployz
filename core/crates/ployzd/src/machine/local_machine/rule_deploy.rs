@@ -27,8 +27,8 @@ use std::time::Instant;
 
 use hkdf::hmac::Mac as _;
 use ployz_core::{
-    ContainerKind, ContainerWant, ImageDigest, QualifiedService, RunTarget, SealedLogin, Sealing,
-    ServiceName,
+    ContainerKind, ContainerWant, ImageDigest, Namespace, NewContainer, QualifiedService,
+    RunTarget, SealedLogin, Sealing, ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, ChargedAuthority, CommitAuthority,
         MismatchField, RegistryPin, RuleEvidence, RuleFacts, RuleProof, RuleSource, Signed,
@@ -238,6 +238,17 @@ impl HookPlace {
     }
 }
 
+/// What a rule's proof is checked for: an Operator's new Container, or a build whose
+/// image no Container runs yet, checked as its deploy would check it online.
+#[derive(Clone, Copy)]
+enum RuleTarget<'a> {
+    Create(&'a NewContainer),
+    Build {
+        namespace: &'a Namespace,
+        service: &'a ServiceName,
+    },
+}
+
 impl LocalMachine {
     /// Admit an Operator's new Container on `proof`, at `now`, with the rule's signature
     /// charged to `budget`, and name the rule, its generation and its signer. A build
@@ -262,6 +273,65 @@ impl LocalMachine {
         } = want
         else {
             unreachable!("only a new creation is admitted under a rule");
+        };
+        self.admit_rule(
+            RuleTarget::Create(new),
+            proof,
+            (github, registry),
+            now,
+            budget,
+            admit,
+        )
+        .await
+    }
+
+    /// Check `proof`'s build of `service` in `namespace` online at `now`, as a deploy of
+    /// its image would, and answer the verified build. It keeps nothing: no generation, no
+    /// floor and no hook's place, so the deploy that follows checks all of them again,
+    /// and the spec it creates.
+    ///
+    /// # Errors
+    /// As [`Self::admit_rule_deploy`], and a refusal of any evidence but GitHub's token.
+    pub(crate) async fn verify_rule_build(
+        &self,
+        proof: &RuleProof,
+        (namespace, service): (&Namespace, &ServiceName),
+        github: &impl Github,
+        now: Timestamp,
+    ) -> Result<VerifiedBuild, Error> {
+        let stage = || {
+            Error::RuleDeployRefused(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
+                field: MismatchField::Stage,
+            }))
+        };
+        if !matches!(proof.evidence, RuleEvidence::Online(_)) {
+            return Err(stage());
+        }
+        self.admit_rule(
+            RuleTarget::Build { namespace, service },
+            proof,
+            (github, self),
+            now,
+            &mut Budget::default(),
+            Admit::Check,
+        )
+        .await?
+        .verified
+        .ok_or_else(stage)
+    }
+
+    async fn admit_rule(
+        &self,
+        target: RuleTarget<'_>,
+        proof: &RuleProof,
+        (github, registry): (&impl Github, &impl Registry),
+        now: Timestamp,
+        budget: &mut Budget,
+        admit: Admit,
+    ) -> Result<RuleAdmitted, Error> {
+        let (namespace, service_name, new) = match target {
+            RuleTarget::Create(new) => (&new.slot.namespace, &new.slot.service, Some(new)),
+            RuleTarget::Build { namespace, service } => (namespace, service, None),
         };
         let started = Instant::now();
         let refused = |refusal| Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal));
@@ -301,10 +371,10 @@ impl LocalMachine {
         };
         // An ended generation still supersedes every one below it.
         self.approvals.mark_rule(&rule, admit, superseded).await?;
-        let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
+        let service = QualifiedService::new(namespace.clone(), service_name.clone());
         self.rule_floor(cluster, &service, &rule, now)
             .await?
-            .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+            .map_err(|refusal| logged(&rule, service_name, refusal))?;
         let by = AdmittedBy::Rule {
             service,
             signer: signer.into(),
@@ -316,19 +386,19 @@ impl LocalMachine {
             cluster,
             attest,
             machine: &machine,
-            namespace: &new.slot.namespace,
-            service: &new.slot.service,
+            namespace,
+            service: service_name,
             head: None,
         };
-        let creation = Creation {
+        let creation = new.map(|new| Creation {
             service: &new.slot.service,
             kind: new.slot.kind,
             spec: &new.resolved_spec,
-        };
+        });
         if matches!(proof.evidence, RuleEvidence::Pinned) {
-            if proof.claim.is_some() {
+            let (None, Some(creation), Some(new)) = (&proof.claim, creation, new) else {
                 return Err(held(MismatchField::Stage));
-            }
+            };
             rule.verify_pinned(&facts, creation)
                 .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
             tracing::info!(
@@ -348,6 +418,9 @@ impl LocalMachine {
         let claim = match (proof.build_claim().map_err(refused)?, &rule.source) {
             (Some(claim), RuleSource::Github(_)) => claim,
             (None, RuleSource::Registry(_)) => {
+                let (Some(creation), Some(new)) = (creation, new) else {
+                    return Err(held(MismatchField::RuleSource));
+                };
                 let pin = rule
                     .verify_registry_creation(&facts, creation)
                     .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
@@ -437,11 +510,14 @@ impl LocalMachine {
             RuleEvidence::Verified(_) | RuleEvidence::Pinned => None,
             RuleEvidence::Registry => return Err(held(MismatchField::RuleSource)),
         };
-        rule.verify_authority(authority, cluster, claim.commit, Some(&new.slot.namespace))
-            .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+        rule.verify_authority(authority, cluster, claim.commit, Some(namespace))
+            .map_err(|refusal| logged(&rule, service_name, refusal))?;
         let facts = RuleFacts { head, ..facts };
-        rule.verify_creation(claim, &facts, creation)
-            .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+        match creation {
+            Some(creation) => rule.verify_creation(claim, &facts, creation),
+            None => rule.verify_build(claim, &facts),
+        }
+        .map_err(|refusal| logged(&rule, service_name, refusal))?;
         let verified = match &proof.evidence {
             RuleEvidence::Verified(verified) => {
                 if !holds(&proof.rule, claim, verified, &key) {
@@ -463,21 +539,23 @@ impl LocalMachine {
             }
             RuleEvidence::Registry => return Err(held(MismatchField::RuleSource)),
         };
-        let hook = (new.slot.kind == ContainerKind::PreDeployHook).then(|| HookPlace {
-            rule: rule.rule,
-            preview: rule.preview.as_ref().map(|_| new.slot.namespace.clone()),
-            push: HookPush::Build {
-                service: new.slot.service.clone(),
-                claim: Box::new(claim.clone()),
-            },
-            slot: new.slot.creation_key.clone(),
-        });
+        let hook = new
+            .filter(|new| new.slot.kind == ContainerKind::PreDeployHook)
+            .map(|new| HookPlace {
+                rule: rule.rule,
+                preview: rule.preview.as_ref().map(|_| new.slot.namespace.clone()),
+                push: HookPush::Build {
+                    service: new.slot.service.clone(),
+                    claim: Box::new(claim.clone()),
+                },
+                slot: new.slot.creation_key.clone(),
+            });
         tracing::info!(
-            kind = %new.slot.kind,
+            kind = new.map(|new| new.slot.kind.to_string()),
             admission_us = started.elapsed().as_micros(),
             offline = matches!(proof.evidence, RuleEvidence::Verified(_)),
             "deploy of {} admitted under rule {} gen {} commit {}",
-            new.slot.service,
+            service_name,
             rule.rule,
             rule.generation,
             claim.commit.short(),

@@ -144,6 +144,47 @@ pub(crate) fn keep_verified(
     Ok(())
 }
 
+/// Keep what a Server issued for the image GitHub build `id` ended Built with, checked
+/// while its token was fresh, so its Deployment's runner and later ones need no token.
+/// Kept only on a build that ended Built with the image `kept` names, for its own
+/// Service. Answers whether it was kept.
+///
+/// # Errors
+/// Returns `not_found` for an unknown build, or a storage error.
+pub(crate) fn github_keep_verified(
+    tx: &mut dyn Tx,
+    id: &super::GithubBuildId,
+    kept: &VerifiedClaim,
+) -> Result<bool, RpcError> {
+    let row = rows(tx, &id.deployment)?
+        .into_iter()
+        .find(|row| row.service == id.service)
+        .ok_or_else(|| error::not_found("No GitHub build has this id", json!({})))?;
+    let built = row
+        .receipt
+        .as_ref()
+        .and_then(|receipt| receipt.pointer("/image/reference"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|image| BuiltImageDigest::parse(image).ok());
+    let holds = matches!(row.stage.status(), RowStatus::Reported(BuildStatus::Built))
+        && kept.claim.service == id.service
+        && built.is_some()
+        && built == kept.image();
+    if !holds {
+        return Ok(false);
+    }
+    let verified = json_text(kept);
+    tx.execute(
+        "UPDATE config_build SET verified = ?3 WHERE deployment_id = ?1 AND service = ?2",
+        &[
+            id.deployment.as_str().into(),
+            id.service.as_str().into(),
+            verified.as_str().into(),
+        ],
+    )?;
+    Ok(true)
+}
+
 /// The newest verified build `organization` keeps for `image` of `service` in
 /// `namespace`, under the rule and generation its Environment keeps now, as the proof a
 /// Server takes in place of a token: what a drain sends with a copy a rule built, and

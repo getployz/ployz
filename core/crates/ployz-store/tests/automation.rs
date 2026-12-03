@@ -1743,6 +1743,54 @@ fn a_persons_deploy_reuses_an_image_under_the_rule_only_with_proof_of_its_genera
 }
 
 #[test]
+fn a_build_checked_early_proves_its_image_before_any_runner_holds_its_deployment() {
+    let (store, who) = shop();
+    servers_first(&store, &who);
+    set(&store, &who, "web.env.GREETING", json!("hello"));
+    let version = staged_version(&store, &who);
+    let rule = signed_rule(&store, &who, (9, 1, "main"), true);
+    let deployed = deploy_with_rule(&store, &person(), &version, (rule, None)).unwrap();
+    pin_web(&store, &deployed.id, H1, &permitted()).unwrap();
+    let deployed = build_id(&deployed.id, "web");
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let built = build_id(&pushed, "web");
+    let image = format!("sha256:{}", "d".repeat(64));
+    let mut other = verified_web(1);
+    other.claim.stage = ployz_core::authority::BuildStage::Built {
+        image: ployz_core::authority::BuiltImageDigest::from_bytes([0xee; 32]),
+        attest: ployz_core::authority::AttestKey::from_bytes([5; 32]),
+    };
+    assert!(
+        !store
+            .github_keep_verified(&built, &verified_web(1))
+            .unwrap(),
+        "a build still on GitHub keeps nothing"
+    );
+    built_on_github(&store, &built, 41, "token-1", &image);
+    assert!(
+        !store.github_keep_verified(&built, &other).unwrap(),
+        "nor one for another image than it built"
+    );
+    assert!(!store.github_proven(&deployed, &image).unwrap());
+    assert!(
+        store
+            .github_keep_verified(&built, &verified_web(1))
+            .unwrap()
+    );
+    assert!(store.github_proven(&deployed, &image).unwrap());
+    let runner = ployz_store::RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&pushed, &runner).unwrap();
+    assert_eq!(
+        claimed.verified.get(&ServiceName::parse("web").unwrap()),
+        Some(&verified_web(1)),
+        "its own runner carries it too"
+    );
+}
+
+#[test]
 fn a_build_under_the_rule_fails_saying_why_when_the_build_order_leaves_github_out() {
     let (store, who) = shop();
     store

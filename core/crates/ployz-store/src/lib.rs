@@ -417,6 +417,21 @@ impl ConfigStore {
             .write(|tx| build::keep_verified(tx, deployment, runner, kept))
     }
 
+    /// Keep what a Server issued for the image GitHub build `id` ended Built with, once
+    /// it checked the build while its token was fresh. Kept only on a build that ended
+    /// Built with that image; answers whether it was. In-process only.
+    ///
+    /// # Errors
+    /// Returns `not_found` for an unknown build, or a storage error.
+    pub fn github_keep_verified(
+        &self,
+        id: &GithubBuildId,
+        kept: &VerifiedClaim,
+    ) -> Result<bool, RpcError> {
+        self.storage
+            .write(|tx| build::github_keep_verified(tx, id, kept))
+    }
+
     /// Record when steps of Deployment `deployment` ran, replacing what an earlier write
     /// said of the same step. Cloud writes the steps before a runner claims it, and the
     /// runner the rest. In-process only.

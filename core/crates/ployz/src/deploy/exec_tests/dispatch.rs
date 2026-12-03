@@ -840,6 +840,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::AwaitPeerPullSent(_)
                     | RpcRequestBody::MintBuildGrant(_)
                     | RpcRequestBody::InspectBuildGrant(_)
+                    | RpcRequestBody::VerifyRuleBuild(_)
                     | RpcRequestBody::PublishCertificateMaterial(_)
                     | RpcRequestBody::ReadRoutes(_)
                     | RpcRequestBody::ReadRoutesBatch(_)
