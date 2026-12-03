@@ -17,6 +17,7 @@ import {
   OrganizationRuntime,
   operationRuntimeRows,
   RUNTIME_ROWS_TIMEOUT_MS,
+  sharedRuntimeRows,
 } from "#/modules/runtime/organization-runtime.server";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { Settle } from "#/modules/runtime/ployz.server";
@@ -276,13 +277,17 @@ export function removePlan(
   };
 }
 
-export const observe = (organizationId: string, settle?: Settle) => operationRuntimeRows(organizationId, undefined, settle).pipe(
+const required = <E, R>(read: Effect.Effect<RuntimeView | null, E, R>) => read.pipe(
   Effect.mapError(unreachable),
   Effect.flatMap((frame) => frame === null ? Effect.fail(unreachable()) : Effect.succeed(frame)),
 );
 
+export const observe = (organizationId: string) => required(sharedRuntimeRows(organizationId));
+
+const observeSettled = (organizationId: string, settle: Settle) => required(operationRuntimeRows(organizationId, undefined, settle));
+
 export const planDrain = Effect.fn("ServerOperations.planDrain")(function* (organizationId: string, machineId: string) {
-  const frame = yield* observe(organizationId, drainSettle(machineId));
+  const frame = yield* observeSettled(organizationId, drainSettle(machineId));
   return drainPlan(frame, new Set(yield* ownedNamespaces(organizationId)), machineId);
 });
 

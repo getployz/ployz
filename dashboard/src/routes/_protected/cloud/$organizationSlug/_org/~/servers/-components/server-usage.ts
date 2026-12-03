@@ -1,12 +1,15 @@
 import type { DiskSample, ServiceMetrics } from "#/modules/metrics/metrics-model";
 import { freshLast } from "./server-now";
 
-export type DiskSegment = { readonly key: "volumes" | "mirrors" | "logsAndMetrics" | "other" | "used" | "free"; readonly label: string; readonly bytes: number };
+export type DiskSegment = { readonly key: "volumes" | "mirrors" | "images" | "buildCache" | "logsAndMetrics" | "systemLogs" | "other" | "used" | "free"; readonly label: string; readonly bytes: number };
 
 const BREAKDOWN = [
   { key: "volumes", label: "Volumes" },
   { key: "mirrors", label: "Mirrors" },
+  { key: "images", label: "Images" },
+  { key: "buildCache", label: "Build cache" },
   { key: "logsAndMetrics", label: "Logs and metrics" },
+  { key: "systemLogs", label: "System logs" },
   { key: "other", label: "Other" },
 ] as const satisfies readonly { key: keyof DiskSample; label: string }[];
 

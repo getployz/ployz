@@ -22,8 +22,8 @@ fn new_replicated_service_runs_the_requested_count_across_available_machines() {
         [
             DeployOperation::RunContainer { machine_id: first, spec: first_spec, .. },
             DeployOperation::RunContainer { machine_id: second, spec: second_spec, .. },
-        ] if first == &machine_id('1')
-            && second == &machine_id('2')
+        ] if first == &machine_id('2')
+            && second == &machine_id('1')
             && first_spec.service_id == second_spec.service_id
     ));
 }
@@ -620,7 +620,7 @@ fn missing_mounted_volume_is_previewed_for_replicas_on_one_machine() {
         [
             DeployOperation::RunContainer { machine_id: first, .. },
             DeployOperation::RunContainer { machine_id: second, .. },
-        ] if first == &machine_id('1')
+        ] if first == &machine_id('2')
             && second == first
             && volume.name.as_str() == "app_data"
             && volume.maximum_bytes.is_none()
@@ -1704,7 +1704,7 @@ fn counts_by_region_keep_the_replicas_already_in_those_regions() {
 
     assert_eq!(
         placements_recorded(&plan, &api),
-        [container_id('b'), container_id('c')]
+        [container_id('c'), container_id('b')]
     );
 }
 
@@ -1730,7 +1730,7 @@ fn counts_set_back_to_a_plain_count_keep_every_replica() {
 
     assert_eq!(
         placements_recorded(&plan, &api),
-        [container_id('b'), container_id('c')]
+        [container_id('c'), container_id('b')]
     );
 }
 
@@ -3177,7 +3177,7 @@ fn replicated_socket_repair_preserves_each_desired_replica_claim() {
         DeployOperation::RemoveContainer { container_id: remove_first, .. },
         DeployOperation::RemoveContainer { container_id: remove_second, .. },
     ] if first != second && *first == replace_first.machine_id && *second == replace_second.machine_id
-        && stop_first == remove_first && stop_second == remove_second));
+        && stop_first == remove_second && stop_second == remove_first));
     snapshot.machines.truncate(1);
     assert!(plan_deploy([&service], &snapshot, PlanOptions::default()).is_err());
 }
@@ -4116,6 +4116,137 @@ fn a_replacement_on_an_unchanged_cluster_stays_on_its_seeded_server() {
             operations(&again)
         );
         assert!(again.moves.is_empty(), "{:?}", again.moves);
+    }
+}
+
+fn fleet(memory_gib: impl Fn(u8) -> Option<u64>) -> Vec<MachineObservation> {
+    (0..250_u8)
+        .map(|index| {
+            let mut server = machine('1', &format!("s{index}"));
+            server.machine.id = MachineId::parse(format!("{index:032x}")).unwrap();
+            server.machine.subnet = format!("10.210.{index}.0/24").parse().unwrap();
+            server.machine.public_key = WireGuardPublicKey([index; 32]);
+            server.machine.runtime.memory_total_bytes = memory_gib(index).map(|gib| gib << 30);
+            server
+        })
+        .collect()
+}
+
+fn template_burst(
+    machines: Vec<MachineObservation>,
+    services: &[RequestedServiceSpec],
+) -> BTreeMap<MachineId, usize> {
+    let snapshot = DeploySnapshot {
+        machines,
+        ..Default::default()
+    };
+    let mut per_server = BTreeMap::<MachineId, usize>::new();
+    for project in 0..200 {
+        let plan = preview_deploy(
+            &DeployIntent::apply_all(
+                Namespace::parse(format!("class-{project}")).unwrap(),
+                services,
+                PlanOptions::default(),
+            ),
+            &snapshot,
+        )
+        .unwrap();
+        for machine in run_machine_ids(&plan) {
+            *per_server.entry(machine).or_default() += 1;
+        }
+    }
+    per_server
+}
+
+#[test]
+fn same_named_services_of_many_namespaces_spread_over_the_cluster() {
+    let per_server = template_burst(fleet(|_| None), &[replicated("web", 3)]);
+
+    let busiest = per_server.values().max().copied().unwrap_or(0);
+    assert!(per_server.len() > 150, "{} Servers", per_server.len());
+    assert!(busiest <= 16, "{busiest} copies on one Server");
+}
+
+#[test]
+fn servers_with_more_memory_take_more_copies() {
+    let gib = |index: u8| match index % 3 {
+        0 => 2,
+        1 => 4,
+        _ => 16,
+    };
+    let per_server = template_burst(
+        fleet(|index| Some(gib(index))),
+        &[replicated("db", 1), replicated("web", 3)],
+    );
+    let copies = |index: u8| {
+        per_server
+            .get(&MachineId::parse(format!("{index:032x}")).unwrap())
+            .copied()
+            .unwrap_or(0)
+    };
+    let of_size = |size| (0..250_u8).filter(move |index| gib(*index) == size);
+    let mean = |size| of_size(size).map(copies).sum::<usize>() * 100 / of_size(size).count();
+
+    let (small, medium, large) = (mean(2), mean(4), mean(16));
+    let busiest_small = of_size(2).map(copies).max().unwrap_or(0);
+    assert!(
+        small < medium && medium < large && small * 4 < large,
+        "copies per 100 Servers by size: {small}, {medium}, {large}"
+    );
+    assert!(
+        busiest_small <= 4,
+        "{busiest_small} copies on one 2 GiB Server"
+    );
+}
+
+#[test]
+fn a_replacement_stays_where_the_name_alone_placed_it() {
+    let web = replicated("web", 1);
+    let servers = ['1', '2', '3', '4'];
+    let first = plan_deploy(
+        [&web],
+        &DeploySnapshot {
+            machines: cluster(servers),
+            ..Default::default()
+        },
+        PlanOptions::default(),
+    )
+    .unwrap();
+    let [weighted] = run_machine_ids(&first)[..] else {
+        panic!("{:?}", operations(&first))
+    };
+    let legacy = '3';
+    assert_ne!(weighted, machine_id(legacy));
+    let weighted = servers
+        .into_iter()
+        .find(|hex| machine_id(*hex) == weighted)
+        .unwrap();
+    let mut exited = container('e', weighted, &web, &service_id('a'));
+    exited
+        .try_update(|parts| parts.runtime = ContainerRuntimeObservation::Exited { code: 0 })
+        .unwrap();
+
+    for containers in [
+        vec![container('c', legacy, &web, &service_id('a'))],
+        vec![container('c', legacy, &web, &service_id('a')), exited],
+    ] {
+        let snapshot = DeploySnapshot {
+            machines: cluster(servers),
+            containers,
+            ..Default::default()
+        };
+        let plan = plan_deploy([&web], &snapshot, recreating()).unwrap();
+        assert!(
+            operations(&plan).iter().any(|operation| matches!(
+                operation,
+                DeployOperation::ReplaceContainer(replacement)
+                    if replacement.machine_id == machine_id(legacy)
+                        && replacement.old_container_id == container_id('c')
+            )),
+            "{:?}",
+            operations(&plan)
+        );
+        assert!(plan.moves.is_empty(), "{:?}", plan.moves);
     }
 }
 

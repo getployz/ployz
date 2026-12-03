@@ -305,9 +305,9 @@ impl PoolStorage {
     /// # Errors
     /// Returns an error when any path cannot be inspected.
     pub(super) fn has_held_a_pool(&self) -> Result<bool> {
-        Ok(self.has_device_pool()?
-            || path_exists(self.backing(), "Machine Pool backing file")?
-            || path_exists(&self.volume_root, "Volume mount root")?)
+        self.files
+            .has_held_a_pool(&self.volume_root)
+            .map_err(|error| ployz_core::error_chain::inline(&error).into())
     }
 
     /// Which Pool is this Machine's own for `need`, judged by [`machine_pool::read`] from

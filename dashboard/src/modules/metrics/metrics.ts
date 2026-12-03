@@ -56,7 +56,10 @@ export type DiskUse = {
   readonly free: number;
   readonly volumes?: number;
   readonly mirrors?: number;
+  readonly images?: number;
+  readonly buildCache?: number;
   readonly logsAndMetrics?: number;
+  readonly systemLogs?: number;
   readonly other?: number;
 };
 

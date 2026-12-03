@@ -27,7 +27,7 @@ export function settingName(name: string) {
 }
 
 /** Each field a Service's `source` row holds, by the Setting that sets it: the source changes as one row. */
-export const SOURCE_FIELDS = [["image", "image"], ["repository", "repository"], ["rootDir", "rootDir"], ["registryCredential", "credentials"]] as const;
+export const SOURCE_FIELDS = [["image", "image"], ["repository", "repository"], ["rootDir", "rootDir"], ["registryCredential", "credentials"], ["imageFrom", "service"]] as const;
 
 /**
  * A Service's source as the Store shows it, without its repository's ID, authority or stored version. History holds
@@ -52,6 +52,7 @@ const Source = Schema.Union([
   Schema.Struct({ type: Schema.Literal("git"), repository: Schema.String, rootDir: Schema.optional(Schema.String),
     branch: Schema.optional(Branch) }),
   Schema.Struct({ type: Schema.Literal("empty"), rootDir: Schema.optional(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("image-from"), service: Schema.NullOr(Schema.String) }),
 ]);
 const decodeSource = Schema.decodeUnknownOption(Source);
 
@@ -74,6 +75,8 @@ function sourceParts(source: typeof Source.Type) {
       return { from: `${source.repository} · `, part: branchName(source.branch), rest: inRoot(source.rootDir) };
     case "empty":
       return { from: "None", part: "", rest: inRoot(source.rootDir) };
+    case "image-from":
+      return { from: `${source.service ?? "a removed service"}'s image`, part: "", rest: "" };
   }
 }
 

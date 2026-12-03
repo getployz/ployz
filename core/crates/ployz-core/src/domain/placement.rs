@@ -140,7 +140,7 @@ impl<'a> JoinedServer<'a> {
     pub fn all(view: &'a crate::RuntimeView) -> impl Iterator<Item = Self> + 'a {
         let read = view.decoded_machines().map(|row| Self::Read {
             subnet: row.machine.subnet,
-            joined: row.machine.joined_at(),
+            joined: row.joined_at(),
             label: row
                 .machine
                 .labels

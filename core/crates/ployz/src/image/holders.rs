@@ -61,6 +61,12 @@ struct Holder {
     /// The variant it serves.
     platform: String,
     serving: usize,
+    /// It answered that it doesn't hold the image, so it serves no pull until it pulls
+    /// the image again.
+    absent: bool,
+    /// Advanced each time it pulls the image again, so an answer to a loan from before
+    /// that can't mark it absent.
+    generation: u64,
 }
 
 /// The holders of one image variant and the pulls each is serving.
@@ -80,6 +86,8 @@ impl Sources {
                         machine,
                         platform,
                         serving: 0,
+                        absent: false,
+                        generation: 0,
                     })
                     .collect(),
             ),
@@ -101,7 +109,7 @@ impl Sources {
                 let mut holders = self.holders.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut others = holders
                     .iter_mut()
-                    .filter(|holder| holder.machine != *dest)
+                    .filter(|holder| holder.machine != *dest && !holder.absent)
                     .peekable();
                 others.peek()?;
                 if let Some(holder) = others
@@ -119,6 +127,7 @@ impl Sources {
                         machine: holder.machine,
                         platform: holder.platform.clone(),
                         dest: *dest,
+                        generation: holder.generation,
                     });
                 }
             }
@@ -135,6 +144,7 @@ pub(super) struct Lent<'sources> {
     pub(super) machine: MachineId,
     pub(super) platform: String,
     dest: MachineId,
+    generation: u64,
 }
 
 impl Lent<'_> {
@@ -142,6 +152,21 @@ impl Lent<'_> {
     /// send and serves the next pull while the destination still writes the image.
     pub(super) fn sent(&mut self) {
         self.slot = None;
+    }
+
+    /// The holder answered that it no longer holds the image, so no pull of this Deploy
+    /// is lent it again unless it pulls the image here.
+    pub(super) fn absent(self) {
+        if let Some(holder) = self
+            .sources
+            .holders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter_mut()
+            .find(|holder| holder.machine == self.machine && holder.generation == self.generation)
+        {
+            holder.absent = true;
+        }
     }
 
     /// The destination pulled the image, so it serves the same variant from now on.
@@ -152,13 +177,23 @@ impl Lent<'_> {
                 .holders
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            // A destination whose own listing failed can already be listed as a holder.
-            if holders.iter().all(|holder| holder.machine != self.dest) {
-                holders.push(Holder {
+            // A destination whose own listing failed, or that answered absent, can already
+            // be listed as a holder.
+            match holders
+                .iter_mut()
+                .find(|holder| holder.machine == self.dest)
+            {
+                Some(holder) => {
+                    holder.absent = false;
+                    holder.generation += 1;
+                }
+                None => holders.push(Holder {
                     machine: self.dest,
                     platform: self.platform.clone(),
                     serving: 0,
-                });
+                    absent: false,
+                    generation: 0,
+                }),
             }
         }
         self.sources.changed.notify_waiters();
@@ -273,6 +308,67 @@ mod tests {
             futures_util::poll!(waiting.as_mut()).is_pending(),
             "the founder serves two pulls, not three"
         );
+    }
+
+    #[tokio::test]
+    async fn a_holder_that_no_longer_holds_the_image_is_never_lent_again() {
+        let (gone, kept) = (id(1), id(2));
+        let sources = Sources::new(vec![
+            (gone, "linux/amd64".to_owned()),
+            (kept, "linux/amd64".to_owned()),
+        ]);
+        let first = sources.lend(&id(3)).await.unwrap();
+        assert_eq!(first.machine, kept);
+        let absent = sources.lend(&id(3)).await.unwrap();
+        assert_eq!(absent.machine, gone);
+        absent.absent();
+        drop(first);
+        for _ in 0..3 {
+            assert_eq!(sources.lend(&id(3)).await.unwrap().machine, kept);
+        }
+        let only = Sources::new(vec![(gone, "linux/amd64".to_owned())]);
+        only.lend(&id(3)).await.unwrap().absent();
+        assert!(only.lend(&id(3)).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_holder_that_answered_absent_serves_again_once_it_pulls_the_image() {
+        let (founder, again) = (id(1), id(2));
+        let sources = Sources::new(vec![
+            (founder, "linux/amd64".to_owned()),
+            (again, "linux/amd64".to_owned()),
+        ]);
+        let answered_absent = sources.lend(&id(10)).await.unwrap();
+        let from_founder = sources.lend(&id(11)).await.unwrap();
+        let outstanding = sources.lend(&id(12)).await.unwrap();
+        assert_eq!(
+            (
+                answered_absent.machine,
+                from_founder.machine,
+                outstanding.machine
+            ),
+            (again, founder, again)
+        );
+        answered_absent.absent();
+        let pulled_again = sources.lend(&again).await.unwrap();
+        assert_eq!(pulled_again.machine, founder);
+        pulled_again.served();
+        // A late answer to the loan from before it pulled again.
+        outstanding.absent();
+        drop(from_founder);
+
+        let mut lent = Vec::new();
+        for dest in 20..24 {
+            lent.push(sources.lend(&id(dest)).await.unwrap());
+        }
+        let from_again = lent.iter().filter(|lent| lent.machine == again).count();
+        assert_eq!(
+            from_again, 2,
+            "it serves its full share, no more and no less"
+        );
+        let waiting_dest = id(24);
+        let mut waiting = std::pin::pin!(sources.lend(&waiting_dest));
+        assert!(futures_util::poll!(waiting.as_mut()).is_pending());
     }
 
     #[tokio::test]

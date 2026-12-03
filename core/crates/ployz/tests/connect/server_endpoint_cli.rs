@@ -113,7 +113,11 @@ async fn a_new_endpoint_reaches_every_other_server_when_the_target_is_off_the_me
 
 #[tokio::test]
 async fn a_target_that_does_not_answer_is_named_with_an_unknown_outcome() {
-    let (address, _two) = serve_discovery(entry('b')).await;
+    let mut two = entry('b');
+    if let Some(one) = two.machines.first_mut() {
+        one.machine.public_ip = Some("203.0.113.5".parse().unwrap());
+    }
+    let (address, _two) = serve_discovery(two).await;
     let config = std::env::temp_dir().join(format!("ployz-endpoint-{}.yaml", MachineId::random()));
     std::fs::write(
         &config,
@@ -143,11 +147,19 @@ async fn a_target_that_does_not_answer_is_named_with_an_unknown_outcome() {
     assert_eq!(
         result.pointer("/error/message"),
         Some(&json!(
-            "Server one didn't answer, so the change may or may not have landed. Check it with ployz server ls once it's back, or run this on the Server."
+            "Server one didn't answer, so the change may or may not have landed. Check it with ployz server ls once it's back. To make the change now, run it again over SSH to the Server (203.0.113.5)."
         )),
         "{result}"
     );
     assert_eq!(result.pointer("/error/code"), Some(&json!("unavailable")));
+    assert_eq!(
+        result.pointer("/error/details/retry"),
+        Some(&json!(format!(
+            "ployz --ployz-config {} --json --why '<REASON>' --connect '<CONNECT>' server set one --label-add 'a=b'",
+            config.display()
+        ))),
+        "{result}"
+    );
 }
 
 #[tokio::test]

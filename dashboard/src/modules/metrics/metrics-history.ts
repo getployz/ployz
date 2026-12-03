@@ -65,7 +65,10 @@ export const HOST_METRICS = {
 export const DISK_METRIC = "ployz.disk.bytes";
 
 /** The `kind` attribute of `ployz.disk.bytes`: the whole disk, what is free, and the parts of what is used. */
-export const DISK_KINDS = { total: "total", free: "free", volumes: "volumes", mirrors: "mirror_slots", logsAndMetrics: "observe_store", other: "other" } as const;
+export const DISK_KINDS = {
+  total: "total", free: "free", volumes: "volumes", mirrors: "mirror_slots", logsAndMetrics: "observe_store",
+  images: "images", buildCache: "build_cache", systemLogs: "system_logs", unsplitOther: "other", splitOther: "split_other",
+} as const;
 
 const NS_PER_SECOND = 1e9;
 /** The `system.cpu.time` states, as hostmetrics names them, in which a core waits rather than works. Every other state is busy. */
@@ -118,6 +121,13 @@ export function servicePoints(rows: readonly MetricRow[], window: SeriesWindow, 
   });
 }
 
+function otherOf(kinds: ReadonlyMap<string, number>): number | undefined {
+  const splitOther = kinds.get(DISK_KINDS.splitOther);
+  if (splitOther !== undefined) return splitOther;
+  const split = [DISK_KINDS.images, DISK_KINDS.buildCache, DISK_KINDS.systemLogs].some((kind) => kinds.has(kind));
+  return split ? undefined : kinds.get(DISK_KINDS.unsplitOther);
+}
+
 /** The disk of one bucket. Without `total` and `free` there is no disk to draw. */
 function diskOf(kinds: ReadonlyMap<string, number>): DiskUse | undefined {
   const total = kinds.get(DISK_KINDS.total);
@@ -127,13 +137,19 @@ function diskOf(kinds: ReadonlyMap<string, number>): DiskUse | undefined {
     const bytes = kinds.get(kind);
     return bytes === undefined ? undefined : Math.round(bytes);
   };
-  const [volumes, mirrors, logsAndMetrics, other] = [part(DISK_KINDS.volumes), part(DISK_KINDS.mirrors), part(DISK_KINDS.logsAndMetrics), part(DISK_KINDS.other)];
+  const [volumes, mirrors, logsAndMetrics] = [part(DISK_KINDS.volumes), part(DISK_KINDS.mirrors), part(DISK_KINDS.logsAndMetrics)];
+  const [images, buildCache, systemLogs] = [part(DISK_KINDS.images), part(DISK_KINDS.buildCache), part(DISK_KINDS.systemLogs)];
+  const otherBytes = otherOf(kinds);
+  const other = otherBytes === undefined ? undefined : Math.round(otherBytes);
   return {
     total: Math.round(total),
     free: Math.round(free),
     ...(volumes !== undefined && { volumes }),
     ...(mirrors !== undefined && { mirrors }),
+    ...(images !== undefined && { images }),
+    ...(buildCache !== undefined && { buildCache }),
     ...(logsAndMetrics !== undefined && { logsAndMetrics }),
+    ...(systemLogs !== undefined && { systemLogs }),
     ...(other !== undefined && { other }),
   };
 }

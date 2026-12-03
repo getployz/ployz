@@ -14,10 +14,15 @@ use super::{Error, LocalMachine, consumption, join_approval, published_network};
 impl LocalMachine {
     /// Publish a client-selected assignment from a participating Entry Machine.
     ///
+    /// The reply lists every Member but the joiner. For a joiner that claims
+    /// `join.peers.v1`, a Member its approval's bootstrap names by ID, key and subnet comes
+    /// without its own join approval.
+    ///
     /// # Errors
     /// Rejects absent assignments, invalid assignments, unavailable storage, or
     /// a Cluster network not yet published.
     pub async fn register(&self, request: RegisterRequest) -> Result<Registered, Error> {
+        let learns_peers = claims(&request, ployz_core::JOIN_PEERS_CAPABILITY);
         let mut registered = self
             .finish_members(move |local| async move {
                 local.record().require_participating()?;
@@ -28,11 +33,7 @@ impl LocalMachine {
             })
             .await?;
         let members = self.replicated()?.machines().await?.observations;
-        let joiner = registered.assigned_machine.id;
-        registered.visible_peers = members
-            .into_iter()
-            .filter(|machine| machine.id != joiner)
-            .collect();
+        registered.visible_peers = peers_of(&registered.assigned_machine, learns_peers, members);
         Ok(registered)
     }
 
@@ -302,6 +303,33 @@ fn admit_joiner(declared: &DeclaredDoors, request: &RegisterRequest) -> Result<(
             joiner: request.name.clone(),
         })
     }
+}
+
+fn peers_of(
+    joiner: &ployz_core::Machine,
+    learns_peers: bool,
+    members: Vec<ployz_core::Machine>,
+) -> Vec<ployz_core::Machine> {
+    let pinned: std::collections::HashSet<_> = joiner
+        .join_approval
+        .as_ref()
+        .filter(|_| learns_peers)
+        .and_then(|approval| approval.open().ok())
+        .map(|body| body.bootstrap)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|peer| (peer.id, peer.public_key, peer.subnet))
+        .collect();
+    members
+        .into_iter()
+        .filter(|machine| machine.id != joiner.id)
+        .map(|mut peer| {
+            if pinned.contains(&(peer.id, peer.public_key, peer.subnet)) {
+                peer.join_approval = None;
+            }
+            peer
+        })
+        .collect()
 }
 
 /// Whether the joiner `request` registers claims `capability`.

@@ -385,6 +385,16 @@ impl MachineRpc for MachineService {
             .inspect(expect::<op::Inspect>(request)?)
             .await;
         finish(details.map(|mut details| {
+            if let Some(ployz_core::TelemetryObservation::Full { host, .. }) =
+                &mut details.telemetry
+                && details
+                    .machine
+                    .as_ref()
+                    .is_some_and(|machine| machine.accepts_builds)
+            {
+                host.build_cache_floor_bytes =
+                    self.builds.cache_floor_bytes(host.docker_root().total());
+            }
             for rtt in &mut details.rtts {
                 let Some(machine) = &rtt.machine else {
                     continue;
@@ -436,21 +446,16 @@ impl MachineRpc for MachineService {
             .machines
             .as_ref()
             .and_then(crate::corrosion::MachineView::current);
-        finish(
-            local
-                .list_machines(viewed, request.enrollment)
-                .await
-                .map(|mut list| {
-                    for machine in &mut list.machines {
-                        machine.path = self.paths.get(&machine.machine.id);
-                        machine.wireguard = self.paths.wireguard(&machine.machine.id);
-                        if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
-                            machine.rtt = Some(rtt);
-                        }
-                    }
-                    list
-                }),
-        )
+        finish(local.list_machines(viewed, request).await.map(|mut list| {
+            for machine in &mut list.machines {
+                machine.path = self.paths.get(&machine.machine.id);
+                machine.wireguard = self.paths.wireguard(&machine.machine.id);
+                if let Some(rtt) = self.paths.rtt(&machine.machine.id) {
+                    machine.rtt = Some(rtt);
+                }
+            }
+            list
+        }))
     }
 
     async fn list_containers(&self, request: Request<OpaquePayload>) -> Answer {
@@ -774,7 +779,8 @@ impl MachineRpc for MachineService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<Self::RuntimeChangesStream>, Status> {
-        op::RuntimeChanges::from_request_body(request_body(request)?).map_err(invalid_request)?;
+        let request = op::RuntimeChanges::from_request_body(request_body(request)?)
+            .map_err(invalid_request)?;
         let store = self
             .ready_replicated()
             .map_err(|error| Status::unavailable(error.message))?
@@ -782,7 +788,13 @@ impl MachineRpc for MachineService {
         let entry_id = self.local_record().id();
         let stream = self
             .runtime_changes
-            .subscribe(store, self.machines.clone(), self.local.clone(), entry_id)
+            .subscribe(
+                store,
+                self.machines.clone(),
+                self.local.clone(),
+                entry_id,
+                request,
+            )
             .await
             .map_err(|error| ployz_core::rpc::caused_status(tonic::Code::Unavailable, &error))?;
         Ok(Response::new(stream))

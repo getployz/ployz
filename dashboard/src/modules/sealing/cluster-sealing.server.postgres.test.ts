@@ -20,6 +20,7 @@ import { testConfigEnvironment } from "#/test/config-environment";
 import { sendsNowhere } from "#/test/store-cloud";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000c51";
 const encryption = makeSecretEncryption("cluster-sealing-test-encryption-secret");
@@ -47,7 +48,7 @@ describe("readClusterSealing", () => {
   let cluster: RuntimeView | "unreachable" | "unread";
   let opened: number;
   let entries: (RuntimeEntry | undefined)[];
-  const runtime = {
+  const runtime = withRows({
     cancel: () => Effect.void, attach: () => Effect.void,
     open: (_organizationId: string, entry?: RuntimeEntry) => Effect.sync(() => {
       opened += 1;
@@ -57,7 +58,7 @@ describe("readClusterSealing", () => {
         ? { status: "unreachable" as const, error: null }
         : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ runtimeRows: () => Effect.succeed(cluster) }) };
     }),
-  };
+  });
   const config = () => AppConfig.layer.pipe(Layer.provide(ConfigProvider.layer(
     ConfigProvider.fromEnv({ env: { ...testConfigEnvironment(), DATABASE_URL: harness.databaseUrl } }),
   )));

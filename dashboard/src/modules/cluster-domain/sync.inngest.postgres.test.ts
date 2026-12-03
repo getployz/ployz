@@ -26,6 +26,7 @@ import { AppConfig } from "#/server/config.server";
 import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000b01";
 const otherOrganizationId = "00000000-0000-4000-8000-000000000b02";
@@ -69,7 +70,7 @@ describe("sync-cluster-domain", () => {
     return harness.runEffect(operation.pipe(
       Effect.provideService(SecretEncryption, encryption),
       Effect.provideService(InngestClient, inngest),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed(offline
           ? { status: "unreachable" as const, error: null }
@@ -80,7 +81,7 @@ describe("sync-cluster-domain", () => {
             runtimeRows: () => Effect.succeed(frame),
             publishCertificateMaterial: (request: PublishCertificateMaterialRequest) => Effect.sync(() => { publishedMaterial.push(request); }),
           }) }),
-      }),
+      })),
       Effect.provide(config),
     ));
   }) as typeof runInngestEffect;

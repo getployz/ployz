@@ -98,7 +98,11 @@ or `rmme: removed 0/0; couldn't check web-2, the next full deploy removes any co
 it found none, and the service is removed either way. Your next deploy of the whole environment
 removes the replica on web-2 once it is back. A warning that names an incomplete Server observation also
 makes an otherwise successful invocation exit 3 when that Server was relevant to the selected
-Services or their dependencies, or to observed work the deploy affected. An Entry's
+Services or their dependencies, or to observed work the deploy affected. A Server that didn't
+answer or is down, that the deploy placed nothing on, and that your Servers' shared records show
+holding nothing of this environment is only named: the deploy exits 0. A deploy that removes a
+service, or a service that runs on every Server, still exits 3 for it. A warning that ingress
+couldn't be checked doesn't change the exit code. An Entry's
 Down observation is evidence from that Entry, not proof that somebody stopped the
 Server. Missing telemetry and unknown membership values alone do not establish Down.
 A Server whose membership the Entry doesn't recognize (`server ls` shows a state such as
@@ -125,9 +129,11 @@ If Ployz cannot read every required Server's Containers and Volumes while deploy
 with an ingress hostname, it warns that hostname conflicts were not fully checked. Resolve the
 observation warnings, then deploy again.
 
-If Cloud stops answering while the CLI follows a Deployment, the command exits 1 with
+If Cloud stops answering while the CLI follows a Deployment, the CLI retries the read
+up to three times. If Cloud still doesn't answer, the command exits 1 with
 `Stopped following Deployment #N; it keeps running in Ployz Cloud.` and an `inspect:` line
-for `ployz deployment show N`. Ctrl-C stops following a Cloud Deployment and exits 130; an active Cloud Deployment
+for `ployz deployment follow N`. That command resumes watching without starting a new
+Deployment. Ctrl-C stops following a Cloud Deployment and exits 130; an active Cloud Deployment
 keeps running. The command returns its last known result when one is available, including
 a completion observed during interruption. An active
 Cloud request can take up to 15 seconds to return. For local execution, Ctrl-C requests
@@ -675,8 +681,10 @@ this release. Stop the command and deploy again.
 
 ## My new image didn't deploy
 
-Pushing an image to your registry deploys nothing, and a server that already has a tag, like
-`latest`, keeps its copy. Give each release its own tag and change **Container image** to it. See
+Pushing an image to your registry deploys nothing, and **Deploy** in the dashboard may keep the
+image a service already runs while its tag, like `latest`, is unchanged. `ployz deploy` from an
+approved device asks the registry again. Give each release a new tag, or a new digest for a
+private image, and change **Container image** to it. See
 [Ship a new version of your image](../deploy/docker-image.md#ship-a-new-version-of-your-image).
 
 ## My image isn't found

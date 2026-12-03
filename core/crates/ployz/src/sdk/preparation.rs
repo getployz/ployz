@@ -333,6 +333,7 @@ fn capture_frozen(
     let intent = frozen.intent;
     let mut build = crate::build::capture(&intent, builds, opened).map_err(invalid)?;
     build.build_free(&input.free);
+    build.set_image_runners(frozen.builder_of);
     // The latest receipt names the warm Machine even when its image is stale.
     // ponytail: one preference per call; a multi-Service prepare builds on one
     // Machine, so it follows its first target's cache holder.
@@ -452,6 +453,7 @@ struct Frozen {
     identities: BTreeMap<ServiceName, Value>,
     /// Content digest of each Service built from an Uploaded Source.
     uploaded: BTreeMap<ServiceName, UploadDigest>,
+    builder_of: BTreeMap<ServiceName, ServiceName>,
 }
 
 /// What a build's fingerprint covers about its source and recipe. Hashed through
@@ -496,7 +498,7 @@ fn freeze(
                 ..
             } => (root_dir, Some(repository_id)),
             ServiceSource::Empty { root_dir, .. } => (root_dir, None),
-            ServiceSource::Image { .. } => continue,
+            ServiceSource::Image { .. } | ServiceSource::ImageFrom { .. } => continue,
         };
         // Tagged, so an upload's identity never equals a commit's.
         let source = match (uploads.remove(name), repository_id) {
@@ -546,6 +548,29 @@ fn freeze(
     if !uploads.is_empty() {
         return Err(invalid("upload supplied for a Service that pulls an image"));
     }
+    let builder_of = image_builders(&deployment)?;
+    for (index, snapshot) in snapshots.iter().enumerate() {
+        let Some(name) = snapshot
+            .pointer("/config/privateDns")
+            .and_then(Value::as_str)
+            .and_then(|name| ServiceName::parse(name).ok())
+        else {
+            continue;
+        };
+        let Some((name, from)) = builder_of.get_key_value(&name) else {
+            continue;
+        };
+        let method = built
+            .values()
+            .find(|(_, built)| built == from)
+            .map(|(method, _)| *method)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{name} runs {from}'s image, and this Deploy doesn't build {from}"
+                ))
+            })?;
+        built.insert(index, (method, name.clone()));
+    }
     // Whatever `builtWith` the caller sent is replaced, never read: it is cleared before the
     // input is typed, as the key was overwritten before it was parsed.
     for snapshot in deployment
@@ -569,7 +594,48 @@ fn freeze(
         checkouts,
         identities,
         uploaded,
+        builder_of,
     })
+}
+
+pub(crate) fn image_builders(
+    deployment: &Value,
+) -> Result<BTreeMap<ServiceName, ServiceName>, RpcError> {
+    let snapshots = deployment
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let runtime = |id: &str| {
+        snapshots
+            .iter()
+            .find(|snapshot| snapshot.get("serviceId").and_then(Value::as_str) == Some(id))
+            .and_then(|snapshot| snapshot.pointer("/config/privateDns"))
+            .and_then(Value::as_str)
+            .and_then(|name| ServiceName::parse(name).ok())
+    };
+    let mut builder_of = BTreeMap::new();
+    for snapshot in snapshots {
+        let Ok(config) = ployz_core::config::parse_service_config(snapshot["config"].clone())
+        else {
+            continue;
+        };
+        let Some(lineage) = config.settings.source.image_from() else {
+            continue;
+        };
+        let name = config.settings.private_dns;
+        let from = deployment
+            .pointer(&format!("/lineages/{lineage}"))
+            .and_then(Value::as_str)
+            .and_then(runtime)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{name} runs the image of a Service this Deploy doesn't hold"
+                ))
+            })?;
+        builder_of.insert(name, from);
+    }
+    Ok(builder_of)
 }
 
 /// sha256 of a build's identity (source, recipe, ployz version) and the values of

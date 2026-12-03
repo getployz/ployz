@@ -426,8 +426,6 @@ pub(super) async fn build_images(
     }
     let machines = observe_machines(client, intent, cancellation).await?;
     let free: Vec<_> = build.free().cloned().collect();
-    // Every Service whose image runs by a Free receipt, built now or reused, needs Servers
-    // that take one.
     let runs_free: Vec<_> = free
         .iter()
         .chain(
@@ -436,6 +434,7 @@ pub(super) async fn build_images(
                 .filter(|built| built.free.is_some())
                 .map(|built| &built.name),
         )
+        .flat_map(|name| std::iter::once(name).chain(build.image_runners().runners_of(name)))
         .cloned()
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -445,7 +444,14 @@ pub(super) async fn build_images(
     let mut builds = if sourceless.is_empty() {
         Vec::new()
     } else {
-        reuse_without_source(client, intent, &machines, &sourceless, cancellation).await?
+        reuse_without_source(
+            client,
+            (intent, &build),
+            &machines,
+            &sourceless,
+            cancellation,
+        )
+        .await?
     };
     build.cover_machines(intent, &machines)?;
     builds.extend(
@@ -460,7 +466,7 @@ pub(super) async fn build_images(
         .collect::<std::collections::BTreeSet<_>>();
     progress(Progress::Platforms(platforms.into_iter().collect()));
     if targets.is_empty() {
-        return Ok(builds);
+        return Ok(build.image_runners().with_runners(builds));
     }
     // Only the targets reuse left decide whether the Builder must run a Free Build.
     let builds_free: Vec<_> = build.free().cloned().collect();
@@ -486,6 +492,7 @@ pub(super) async fn build_images(
     let id = selected.machine.id;
     progress(Progress::Selected(Box::new(selected)));
     // Await terminal evidence and cleanup; cancelling this future would erase Unknown.
+    let image_runners = build.image_runners().clone();
     builds.extend(
         build
             .execute_remote_images(client, id, admit_by, cancellation.clone(), |event| {
@@ -493,7 +500,7 @@ pub(super) async fn build_images(
             })
             .await?,
     );
-    Ok(builds)
+    Ok(image_runners.with_runners(builds))
 }
 
 /// Serve each receipt alone, as a Builder outside the Cluster would: its image must
@@ -501,7 +508,7 @@ pub(super) async fn build_images(
 /// placed on. Any that can't mean a new upload.
 async fn reuse_without_source(
     client: &Client,
-    intent: &DeployIntent,
+    (intent, build): (&DeployIntent, &CapturedBuild),
     machines: &[MachineObservation],
     receipts: &[&BuiltService],
     cancellation: &CancellationToken,
@@ -529,6 +536,21 @@ async fn reuse_without_source(
                     machines,
                     &stores,
                 )
+            })
+            .filter(|_| {
+                let runners: Vec<_> = build.image_runners().runners_of(&receipt.name).collect();
+                intent
+                    .target
+                    .iter()
+                    .filter(|spec| runners.contains(&&spec.name))
+                    .all(|spec| {
+                        crate::build::runs_everywhere(
+                            &receipt.built,
+                            spec,
+                            &intent.namespace,
+                            machines,
+                        )
+                    })
             });
         if let Some(machine_id) = holder {
             missing.retain(|name| name != &receipt.name);

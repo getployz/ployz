@@ -80,6 +80,8 @@ const OTHER_NAMESPACE = "blog-production";
 const SHARED_SERVICE = "api";
 const SHARED_MEMORY = { [NAMESPACE]: 300, [OTHER_NAMESPACE]: 700 } as const;
 
+const DISK_MACHINE = "machine-disk";
+
 /** Each Organization's CPU counter grows by its own amount, so a leaked row changes the sum. */
 const GROWTH = { "org-a": 10, "org-b": 500 } as const;
 
@@ -94,6 +96,11 @@ async function seed() {
   await insert("otel_metrics_gauge", ORGANIZATIONS.map((org) => ({
     ResourceAttributes: { "ployz.org": org, "ployz.machine": MACHINE }, MetricName: DISK_METRIC, Attributes: { kind: "volumes" }, TimeUnix: clickhouseTime(TIMES[1]), Value: GROWTH[org],
   })));
+  // One bucket of disk readings: an earlier one with images, then a newer one without them.
+  const readings: [number, Record<string, number>][] = [[ROLL + 5, { total: 100, images: 60 }], [ROLL + 15, { total: 100, other: 30 }]];
+  await insert("otel_metrics_gauge", readings.flatMap(([time, kinds]) => Object.entries(kinds).map(([kind, value]) => ({
+    ResourceAttributes: { "ployz.org": "org-a", "ployz.machine": DISK_MACHINE }, MetricName: DISK_METRIC, Attributes: { kind }, TimeUnix: clickhouseTime(time), Value: value,
+  }))));
   // Counters that fan out: a Machine of two cores, one pinned and one idle, and a Service reading two block devices.
   const counter = (index: number, grow: number) => 1000 + index * grow;
   await insert("otel_metrics_sum", TIMES.flatMap((time, index) => [
@@ -180,6 +187,11 @@ it("reads a Server's rows and disk for the session's Organization alone when two
     expect((await asOrganization(readDiskRows(org, range, MACHINE))).map((row) => row.value)).toEqual([GROWTH[org]]);
   }
   expect(await asOrganization(readHostRows("org-c", range, MACHINE))).toEqual([]);
+}, 60_000);
+
+it("reads each disk bucket from its newest reading alone", async () => {
+  const rows = await asOrganization(readDiskRows("org-a", range, DISK_MACHINE));
+  expect(Object.fromEntries(rows.map((row) => [row.kind, row.value]))).toEqual({ other: 30, total: 100 });
 }, 60_000);
 
 it("reads crash events for the session's Organization alone", async () => {

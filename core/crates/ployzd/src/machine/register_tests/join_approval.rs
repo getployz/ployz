@@ -1812,3 +1812,115 @@ async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[tokio::test]
+async fn each_listing_projection_answers_its_part_of_the_full_listing_without_approvals() {
+    use futures_util::{SinkExt, StreamExt};
+    use ployz_core::{
+        IngressDoors, ListMachinesRequest, ListedProjection, Machine, MachineObservation,
+    };
+
+    let (entry, raw, _, directory, server) = participating().await;
+    let signer = Signer::from_seed(&[1; 32]);
+    enforce(&entry, &signer).await;
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let (request, registration) = approved_registration(&entry, &joiner, &signer).await;
+    let approval = registration.assigned_machine.join_approval.clone().unwrap();
+    joiner
+        .enroll(EnrollRequest {
+            role: EnrollAs::Member {
+                pin: crate::machine::test_support::pin_of(&registration),
+                registration,
+            },
+            wireguard_mtu: None,
+            pinned: Default::default(),
+        })
+        .unwrap();
+    confirm(&entry, &request, &approval, join_dir.path()).await;
+    raw.publish_cluster_doors(&IngressDoors::closed())
+        .await
+        .unwrap();
+    let socket = directory.join("admin.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let admin = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mut framed = tokio_util::codec::LengthDelimitedCodec::builder()
+                .big_endian()
+                .length_field_length(4)
+                .new_framed(stream);
+            framed.next().await;
+            framed
+                .send(serde_json::to_vec("Success").unwrap().into())
+                .await
+                .unwrap();
+        }
+    });
+    let lister = entry
+        .clone()
+        .with_cluster(Some((raw.clone(), AdminClient::new(&socket))));
+    let viewed = Some(std::sync::Arc::new(raw.machines().await.unwrap()));
+    let list = |request| lister.list_machines(viewed.clone(), request);
+    let unapproved = |observed: &[MachineObservation]| {
+        let mut observed = observed.to_vec();
+        for row in &mut observed {
+            row.machine.join_approval = None;
+        }
+        observed
+    };
+
+    let full = list(ListMachinesRequest::default()).await.unwrap();
+    let snapshot = full.enrollment.clone().unwrap();
+    assert!(
+        full.machines
+            .iter()
+            .any(|row| row.machine.join_approval.is_some())
+    );
+    assert_eq!(snapshot.doors, Some(IngressDoors::closed()));
+
+    let omitted = list(ListMachinesRequest::OMITTED).await.unwrap();
+    assert_eq!(omitted.enrollment, None);
+    assert_eq!(omitted.machines, unapproved(&full.machines));
+
+    let doors = list(ListMachinesRequest::projected(ListedProjection::Doors))
+        .await
+        .unwrap();
+    assert_eq!(doors.machines, unapproved(&full.machines));
+    assert_eq!(doors.enrollment.unwrap().doors, snapshot.doors);
+
+    let allocation = entry
+        .list_machines(
+            viewed.clone(),
+            ListMachinesRequest::projected(ListedProjection::Allocation),
+        )
+        .await
+        .unwrap();
+    let allocated = allocation.enrollment.unwrap();
+    assert!(allocation.machines.is_empty());
+    assert_eq!(allocated.network, snapshot.network);
+    assert_eq!(
+        allocated.machines,
+        snapshot
+            .machines
+            .iter()
+            .map(Machine::without_join_approval)
+            .collect::<Vec<_>>()
+    );
+
+    let versions = entry
+        .list_machines(
+            viewed.clone(),
+            ListMachinesRequest::projected(ListedProjection::Versions),
+        )
+        .await
+        .unwrap()
+        .enrollment
+        .unwrap();
+    assert_eq!(versions.network, snapshot.network);
+    assert_eq!(versions.target_versions, snapshot.target_versions);
+
+    admin.abort();
+    server.abort();
+    drop((entry, lister));
+    std::fs::remove_dir_all(directory).unwrap();
+}

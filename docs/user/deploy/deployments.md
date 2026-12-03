@@ -299,12 +299,15 @@ approved before it creates the container and each time the dashboard starts it a
 you remove all of them, that container won't start from the dashboard. It keeps running if
 it's running. Deploy it again to sign it with a device you kept.
 
-Every image runs by digest, since a tag names whatever the registry holds under it now. For
+Every image a device signs runs by digest, since a tag names whatever the registry holds under it now. For
 a tag on a public registry, `ployz deploy` reads the digest from the registry itself and
 signs it, so `web` above keeps `nginx:1.29-alpine` in your settings and runs that exact
-image. The next deploy reads the tag again, so a tag pushed again runs its new image only
-after you deploy. The digest is the tag's multi-arch index, which works across CPU
-architectures. If you write a digest yourself, write the index digest, not one platform's.
+image. The next `ployz deploy` reads the tag again, so a tag pushed again runs its new image
+only after you deploy. **Deploy** in the dashboard may not read it again; see
+[Ship a new version of your image](docker-image.md#ship-a-new-version-of-your-image). The digest
+is the one the registry serves for the tag, a multi-arch index when the image has one. If you
+write a digest yourself for servers that mix x86 and ARM, write the index digest, not one
+platform's.
 
 A private image can't be read without credentials, so write its digest. `ployz deploy` stops
 before anything is queued:

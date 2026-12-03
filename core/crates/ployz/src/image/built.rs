@@ -72,6 +72,9 @@ pub(crate) async fn push_from_machine_using_machines(
                 reference: image.reference.clone(),
                 message: error.to_string(),
             })?;
+    let _ = Cancellation::new(cancellation)
+        .race(hold(client, &source.peer.machine, &reference))
+        .await;
     let mut deliveries: futures_util::stream::FuturesUnordered<_> = selection
         .targets
         .iter()

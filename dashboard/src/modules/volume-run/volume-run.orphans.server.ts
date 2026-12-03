@@ -129,6 +129,12 @@ export const cleanOrphans = (organizationId: string) =>
     Effect.catch((error) => Effect.logWarning("Orphan cleanup failed.", { organizationId, error }).pipe(Effect.as(NO_RUNS))),
   );
 
+export const scansForOrphansNow = (organizationId: string, deploymentId: string, removedEnvironment: boolean) =>
+  removedEnvironment ? Effect.succeed(true) : readStore(organizationId, { query: "deployment", id: deploymentId }).pipe(
+    Effect.map((deployment) => deployment.nodes.some((node) => node.type === "volume" && node.outcome === "removed")),
+    Effect.catch((error) => Effect.logWarning("Deployment unread; the hourly sweep looks for its orphans.", { organizationId, deploymentId, error }).pipe(Effect.as(false))),
+  );
+
 export const organizationsWithMachines = Effect.fn("VolumeRun.organizationsWithMachines")(function* () {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.selectDistinct({ organizationId: organizationMachine.organizationId }).from(organizationMachine);

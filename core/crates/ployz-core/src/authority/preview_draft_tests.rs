@@ -101,3 +101,23 @@ fn a_kept_preview_rule_for_the_same_parent_signs_its_next_generation() {
         (RuleId::from_bytes([5; 16]), 1)
     );
 }
+
+#[test]
+fn a_preview_rule_covers_a_service_that_runs_the_image_of_one_it_builds() {
+    let mut with = view(PINNED);
+    with["sources"][0]["shared_by"] = json!(["worker"]);
+    with["target"]
+        .as_array_mut()
+        .unwrap()
+        .push(spec("worker", "ployz-build/web"));
+    let rule =
+        AutoDeployRule::draft_preview(&serde_json::from_value(with).unwrap(), terms(9)).unwrap();
+    let worker = rule
+        .service(&crate::ServiceName::parse("worker").unwrap())
+        .unwrap();
+    assert_eq!(
+        worker.image_from.as_ref().map(|from| from.as_str()),
+        Some("web")
+    );
+    assert!(worker.policy.is_none());
+}

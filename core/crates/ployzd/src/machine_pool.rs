@@ -28,6 +28,15 @@ pub struct DevicePoolFiles {
     marker: PathBuf,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("could not inspect {record} {}", path.display())]
+pub(crate) struct UnreadPoolRecord {
+    record: &'static str,
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+}
+
 impl DevicePoolFiles {
     /// The marker is the backing path with `.device` appended.
     #[must_use]
@@ -50,6 +59,23 @@ impl DevicePoolFiles {
     #[must_use]
     pub fn marker(&self) -> &Path {
         &self.marker
+    }
+
+    pub(crate) fn has_held_a_pool(&self, volume_root: &Path) -> Result<bool, UnreadPoolRecord> {
+        for (record, path) in [
+            ("device Machine Pool marker", self.marker()),
+            ("Machine Pool backing file", self.backing()),
+            ("Volume mount root", volume_root),
+        ] {
+            if path.try_exists().map_err(|source| UnreadPoolRecord {
+                record,
+                path: path.to_owned(),
+                source,
+            })? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// What the marker holds now.

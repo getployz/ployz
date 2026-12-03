@@ -4,6 +4,7 @@ pub(super) mod crsql;
 mod decode;
 mod rows;
 pub(super) mod tombstone;
+pub(crate) use decode::decode_machine_row;
 use decode::{
     INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_ingress_route,
     decode_machine, decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
@@ -264,7 +265,15 @@ pub(crate) fn publishable_machine(
             machine.runtime.storage = overlay.storage;
             machine.runtime.disk_sync = overlay.disk_sync;
             machine.runtime.memory_available_bytes = overlay.memory_available_bytes;
-            machine.runtime.docker_disk = overlay.docker_disk;
+            machine.runtime.docker_disk =
+                overlay
+                    .docker_disk
+                    .map(|disk| ployz_core::DockerDiskReading {
+                        build_cache_floor_bytes: disk
+                            .build_cache_floor_bytes
+                            .filter(|_| machine.accepts_builds),
+                        ..disk
+                    });
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
@@ -960,14 +969,31 @@ impl ReplicatedStore {
         })
     }
 
+    pub(crate) async fn service_names(&self) -> Result<std::collections::BTreeSet<String>, Error> {
+        self.api
+            .query(Statement::new(
+                "SELECT DISTINCT service_name FROM containers",
+                [],
+            ))
+            .await?
+            .rows(["service_name"])?
+            .into_iter()
+            .map(|[name]| text(&name, "container Service name").map(str::to_owned))
+            .collect()
+    }
+
     /// Wake when any Machine row changes. The payload is discarded; callers re-read.
     ///
     /// # Errors
     ///
     /// Returns if the subscription cannot be opened.
     pub(crate) async fn subscribe_machine_changes(&self) -> Result<Subscription, Error> {
+        self.api.subscribe(Statement::new(MACHINES_QUERY, [])).await
+    }
+
+    pub(crate) async fn subscribe_machine_rows(&self) -> Result<Subscription, Error> {
         self.api
-            .subscribe(Statement::new("SELECT id, info FROM machines", []))
+            .subscribe_rows(Statement::new(MACHINES_QUERY, []))
             .await
     }
 
@@ -1660,6 +1686,7 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
 
 /// Every row of an observation table, as its base read and its subscriptions select it.
 const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
+const MACHINES_QUERY: &str = "SELECT id, info FROM machines";
 const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 

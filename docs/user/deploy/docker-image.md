@@ -51,11 +51,22 @@ the digest written, such as `ghcr.io/acme/web@sha256:…`. See
 
 ## Ship a new version of your image
 
-Ployz doesn't watch registries, so pushing a new image deploys nothing. Deploying the same tag
-again doesn't help either: a server that already has `latest` keeps its old copy.
+Ployz doesn't watch registries, so pushing a new image deploys nothing. When you push a new
+image under a tag you already deploy, such as `latest`, what picks it up depends on how you deploy:
 
-Give each release its own tag, like `1.5.0` or the Git commit, and change **Container image**
-to it. Doing that from your CI after it pushes the image is CLI-only:
+- `ployz deploy` from an [approved device](deployments.md#deploy-from-an-approved-device) asks
+  the registry for each public tag again and runs the image it points to now. So does a CI key's
+  `--image`, for each image it names, even an unchanged tag.
+- **Deploy** in the dashboard and an approval link ask the registry only for services they sign.
+  When a deploy can reuse a signed version, it keeps that version's image.
+- A service that runs unsigned runs by its tag. A server can reuse a copy it already pulled. If it
+  has to pull again, it gets the image the tag points to then.
+- **Redeploy** and **Roll back** reuse the images that deployment recorded. A service it ran by
+  tag behaves as an unsigned one does. See [History and rollback](history-and-rollback.md).
+- A private image is written by digest, so it changes only when you write a new one.
+
+So give each release of a public image its own tag, like `1.5.0` or the Git commit, and change
+**Container image** to it. For a private image, write the new digest. Doing that from your CI after it pushes the image is CLI-only:
 
 ```sh
 # In CI, with a CI key in PLOYZ_KEY

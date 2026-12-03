@@ -37,6 +37,17 @@ pub(super) fn decode_machine(id: &str, encoded: &str) -> Result<Option<Machine>,
     Ok(machine)
 }
 
+pub(crate) fn decode_machine_row(cells: &[Value]) -> Result<(MachineId, Option<Machine>), Error> {
+    let [id, info] = cells else {
+        return Err(Error::Protocol("row has unexpected width".into()));
+    };
+    let id = text(id, "row ID")?;
+    Ok((
+        MachineId::parse(id)?,
+        decode_machine(id, text(info, "replicated JSON")?)?,
+    ))
+}
+
 /// A Container row whose `machine_id` cell is still the column default is incomplete, as one
 /// with an empty document is. Corrosion applies an actor's versions out of order, so a peer can
 /// take a later upsert, which carries the document but not an unchanged Machine, before the

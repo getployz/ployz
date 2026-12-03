@@ -430,12 +430,15 @@ pub(crate) fn edit(
             set.push((path.settings_of()?.clone(), *setting));
         }
     }
-    for (service, setting) in &set {
-        if *setting == ServiceSetting::Image
-            && set.contains(&(service.clone(), ServiceSetting::Git(GitSetting::Repository)))
-        {
+    for service in set.iter().map(|(service, _)| service) {
+        let sources: Vec<_> = ServiceSetting::ALL
+            .into_iter()
+            .filter(|setting| is_source(*setting) && set.contains(&(service.clone(), *setting)))
+            .map(|setting| format!("{service}.{}", setting.name()))
+            .collect();
+        if let [first, second, ..] = sources.as_slice() {
             return Err(error::invalid(
-                format!("Set {service}.image or {service}.repository, not both"),
+                format!("Set {first} or {second}, not both"),
                 json!({ "service": service }),
             ));
         }
@@ -587,7 +590,9 @@ fn identity(path: &SettingPath, environment: &Environment) -> SettingPath {
 const fn is_source(setting: ServiceSetting) -> bool {
     matches!(
         setting,
-        ServiceSetting::Image | ServiceSetting::Git(GitSetting::Repository)
+        ServiceSetting::Image
+            | ServiceSetting::ImageFrom
+            | ServiceSetting::Git(GitSetting::Repository)
     )
 }
 
@@ -664,10 +669,10 @@ impl Editing<'_> {
                 )?,
                 None => {
                     let config = &mut self.environment.service_mut(service)?.config;
-                    let was = setting.value(config, &Policy::default());
+                    let was = setting.stored_value(config, &Policy::default());
                     setting.unset(config)?;
                     registry::Changed {
-                        staged: setting.value(config, &Policy::default()) != was,
+                        staged: setting.stored_value(config, &Policy::default()) != was,
                         rotated: false,
                     }
                 }
@@ -713,6 +718,10 @@ impl Editing<'_> {
                 config.private_dns = name;
                 (changed, Apply::Staged)
             }
+            (Some(Target::Setting(ServiceSetting::ImageFrom)), Some(value)) => (
+                settings::set_image_from(environment, service, &value)?,
+                Apply::Staged,
+            ),
             (Some(Target::Setting(ServiceSetting::Healthcheck)), Some(value))
                 if settings::is_healthcheck_text(&value) =>
             {
@@ -720,13 +729,13 @@ impl Editing<'_> {
             }
             (Some(Target::Setting(setting)), value) => {
                 let config = &mut environment.service_mut(service)?.config;
-                let was = setting.value(config, &Policy::default());
+                let was = setting.stored_value(config, &Policy::default());
                 match value {
                     Some(value) => setting.set(config, value, self.trusted)?,
                     None => setting.unset(config)?,
                 }
                 (
-                    setting.value(config, &Policy::default()) != was,
+                    setting.stored_value(config, &Policy::default()) != was,
                     setting.apply(),
                 )
             }

@@ -59,11 +59,7 @@ async fn set_web_traffic_on(
     let mut args = vec!["ployz", "server", "set", typed, "--accepts-ingress=true"];
     args.extend(name.iter().flat_map(|name| ["--name", name]));
     let root = crate::cli::command().try_get_matches_from(args).unwrap();
-    let recovery = root
-        .subcommand_matches("server")
-        .and_then(|server| server.subcommand_matches("set"))
-        .unwrap()
-        .clone();
+    let recovery = root.clone();
     let result = crate::handlers::server::apply_update(
         &mut client,
         ployz_core::MachineTarget::from(&id),
@@ -378,11 +374,7 @@ async fn set_on_a_silent_server(wireguard: Option<ployz_core::WireGuardObservati
     let root = crate::cli::command()
         .try_get_matches_from(["ployz", "server", "set", "two", "--accepts-ingress=true"])
         .unwrap();
-    let recovery = root
-        .subcommand_matches("server")
-        .and_then(|server| server.subcommand_matches("set"))
-        .unwrap()
-        .clone();
+    let recovery = root.clone();
     let result = crate::handlers::server::apply_update(
         &mut client,
         ployz_core::MachineTarget::from(&id),

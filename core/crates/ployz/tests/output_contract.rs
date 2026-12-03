@@ -44,6 +44,7 @@ const CALLS: &[Call] = &[
     call("ctx rm", &["ctx", "rm", "nowhere"]),
     call("ctx use", &["ctx", "use", "nowhere"]),
     call("deployment cancel", &["deployment", "cancel", "1"]),
+    call("deployment follow", &["deployment", "follow", "1"]),
     call("deployment ls", &["deployment", "ls"]),
     call("deployment redeploy", &["deployment", "redeploy", "1"]),
     call("deployment show", &["deployment", "show", "1"]),
