@@ -54,3 +54,218 @@ fn deploy_warning_display_is_the_cli_line_body() {
         serde_json::json!({"type": "observer_relative_hostname_conflict"})
     );
 }
+
+mod scoped {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use ployz_core::{
+        AdmittedPrune, DeployIntent, MachineId, MachineName, Namespace, PlanOptions, PruneRefusal,
+        RemoveContainerPurpose, RequestedServiceSpec,
+    };
+    use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
+    use serde_json::{Value, json};
+
+    use crate::deploy::{DeployOperation, DeployPlan};
+
+    const SERVICES: [&str; 3] = ["web", "api", "worker"];
+
+    /// `servers` Servers, each running a Container of another Namespace. Each of the
+    /// Namespace's three Services runs on its home, where a Deploy of the three would
+    /// place it, and `m1` runs a Service the Namespace no longer declares.
+    fn fleet(servers: usize, homes: &BTreeMap<String, MachineId>) -> FleetFile {
+        let machines = (0..servers)
+            .map(|index| {
+                let id = MachineId::parse(format!("{:032x}", index + 1)).unwrap();
+                let mut containers = vec![json!({
+                    "id": format!("m{index}-other"), "namespace": "other",
+                    "service": "other", "image": "other:1", "state": "running",
+                })];
+                for (service, _) in homes.iter().filter(|(_, home)| **home == id) {
+                    containers.push(json!({
+                        "id": format!("m{index}-{service}"), "namespace": "shop",
+                        "service": service, "image": format!("{service}:1"), "state": "running",
+                    }));
+                }
+                if index == 1 && !homes.is_empty() {
+                    containers.push(json!({
+                        "id": "m1-old", "namespace": "shop",
+                        "service": "old", "image": "old:1", "state": "running",
+                    }));
+                }
+                json!({
+                    "name": format!("m{index}"), "id": id,
+                    "version": "0.4.0", "online": true, "containers": containers,
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::from_value(json!({ "machines": machines })).unwrap()
+    }
+
+    /// Where a first Deploy of the three Services places each on `servers` Servers.
+    async fn homes(servers: usize) -> BTreeMap<String, MachineId> {
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(
+            fleet(servers, &BTreeMap::new()),
+            Scenario::default(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        plan(&fleet, &intent(AdmittedPrune::Unbound))
+            .await
+            .operations()
+            .iter()
+            .filter_map(|operation| {
+                let DeployOperation::RunContainer {
+                    machine_id, spec, ..
+                } = operation
+                else {
+                    return None;
+                };
+                Some((spec.name.to_string(), *machine_id))
+            })
+            .collect()
+    }
+
+    async fn redeploy(
+        servers: usize,
+        scenario: Value,
+        admitted: AdmittedPrune,
+    ) -> (DeployPlan, Vec<LedgerEntry>, std::time::Duration) {
+        let homes = homes(servers).await;
+        assert_eq!(homes.len(), 3);
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(
+            fleet(servers, &homes),
+            serde_json::from_value(scenario).unwrap(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let plan = plan(&fleet, &intent(admitted)).await;
+        (plan, fleet.ledger().unwrap(), started.elapsed())
+    }
+
+    fn intent(admitted: AdmittedPrune) -> DeployIntent {
+        let specs = SERVICES
+            .iter()
+            .map(|service| {
+                serde_json::from_value::<RequestedServiceSpec>(json!({
+                    "name": service,
+                    "mode": { "mode": "replicated", "replicas": 1 },
+                    "container": { "image": format!("{service}:2"), "pull_policy": "missing" },
+                }))
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut intent = DeployIntent::apply_all(
+            Namespace::parse("shop").unwrap(),
+            &specs,
+            PlanOptions::default(),
+        );
+        intent.options.admitted_prune = admitted;
+        intent
+    }
+
+    async fn plan(fleet: &FakeFleet, intent: &DeployIntent) -> DeployPlan {
+        let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
+        let mut client = crate::connect::connect_selected_with(
+            crate::context::SelectedConnections {
+                source: crate::context::ConnectionSource::Direct,
+                connections: vec![crate::context::Connection::unix(socket).unwrap()],
+            },
+            std::sync::Arc::new(crate::connect::SystemConnector::default()),
+        )
+        .await
+        .unwrap();
+        let machines = client.machines().await.unwrap();
+        super::plan_gathered(&mut client, machines, intent)
+            .await
+            .unwrap()
+    }
+
+    fn replaced(plan: &DeployPlan) -> usize {
+        plan.operations()
+            .iter()
+            .filter(|operation| matches!(operation, DeployOperation::ReplaceContainer(_)))
+            .count()
+    }
+
+    fn retired(plan: &DeployPlan) -> Vec<ployz_core::ContainerId> {
+        plan.operations()
+            .iter()
+            .filter_map(|operation| {
+                let DeployOperation::RemoveContainer {
+                    container_id,
+                    purpose: RemoveContainerPurpose::Retire,
+                    ..
+                } = operation
+                else {
+                    return None;
+                };
+                Some(*container_id)
+            })
+            .collect()
+    }
+
+    /// The Servers asked for `command`, and whether the ask named a Namespace.
+    fn asked(ledger: &[LedgerEntry], command: &str, namespaced: bool) -> BTreeSet<String> {
+        ledger
+            .iter()
+            .filter(|entry| {
+                entry.command == command
+                    && (entry
+                        .request
+                        .get("namespace")
+                        .is_some_and(|value| *value != Value::Null)
+                        == namespaced)
+            })
+            .map(|entry| entry.machine.to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_redeploy_on_256_servers_reads_only_what_it_touches_and_still_prunes() {
+        let (plan, ledger, _) = redeploy(256, json!({}), AdmittedPrune::Unbound).await;
+
+        assert_eq!(replaced(&plan), 3);
+        assert_eq!(plan.preview().prune_refusal, None);
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
+        let touched = plan
+            .operations()
+            .iter()
+            .map(|operation| operation.machine_id())
+            .collect::<BTreeSet<_>>();
+        let read = asked(&ledger, "list_containers", false);
+        assert_eq!(read.len(), touched.len());
+        assert_eq!(asked(&ledger, "list_volumes", false), read);
+        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_skips_the_prune_without_holding_the_plan() {
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": "m7", "command": "list_containers"},
+        ]});
+        let (plan, ledger, took) = redeploy(8, stalled, AdmittedPrune::Unbound).await;
+
+        assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
+        assert_eq!(replaced(&plan), 3);
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+        assert!(retired(&plan).is_empty());
+        assert!(asked(&ledger, "list_containers", true).contains("m7"));
+    }
+
+    #[tokio::test]
+    async fn a_census_prunes_only_what_the_admission_named() {
+        let (plan, _, _) = redeploy(8, json!({}), AdmittedPrune::Names(BTreeSet::new())).await;
+
+        assert_eq!(replaced(&plan), 3);
+        assert_eq!(plan.preview().prune_refusal, Some(PruneRefusal::Unadmitted));
+        assert!(retired(&plan).is_empty());
+    }
+}

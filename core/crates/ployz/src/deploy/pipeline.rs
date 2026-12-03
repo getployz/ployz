@@ -54,8 +54,7 @@ impl Client {
     /// Returns when snapshot gathering or planning fails.
     pub async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError> {
         let machines = self.machines().await?;
-        let snapshot = gather_deploy_snapshot(self, machines, &intent).await?;
-        preview_gathered(self, snapshot, &intent).await
+        plan_gathered(self, machines, &intent).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
@@ -603,31 +602,175 @@ pub(crate) async fn plan_namespace(
     intent: &DeployIntent,
     machines: Vec<MachineObservation>,
 ) -> Result<DeployPlan, DeployError> {
+    plan_gathered(client, machines, intent).await
+}
+
+/// Plan `intent` from live listings of only the Servers it touches when the plan does
+/// only what those listings witness, and from every Server's listing otherwise.
+async fn plan_gathered(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+) -> Result<DeployPlan, DeployError> {
+    match plan_scoped(client, &machines, intent).await {
+        Ok(plan) => {
+            tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
+            return Ok(plan);
+        }
+        Err(widen) => {
+            tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
+        }
+    }
     let snapshot = gather_deploy_snapshot(client, machines, intent).await?;
-    preview_gathered(client, snapshot, intent).await
+    preview_gathered(client, &snapshot, intent).await
+}
+
+/// The plan from a snapshot that lists only the Servers `intent` touches, as
+/// [`planning::scope`] reads them from the entry's runtime rows. A full prune lists its
+/// Namespace on every Server alongside, and takes what has answered once the plan's own
+/// reads are done; the plan never waits for the rest.
+async fn plan_scoped(
+    client: &mut Client,
+    machines: &[MachineObservation],
+    intent: &DeployIntent,
+) -> Result<DeployPlan, planning::Widen> {
+    planning::scopable(intent)?;
+    let census = (intent.prune_refusal(true).is_none())
+        .then(|| CensusLane::start(client, machines, &intent.namespace));
+    let view = tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
+        .await
+        .unwrap_or_else(|_| {
+            Err(RpcError::unavailable("the entry's store didn't answer in time").timed_out_call())
+        })
+        .map_err(planning::Widen::RowsUnread)?;
+    let scope = planning::scope(intent, &view, machines)?;
+    let asked = machines
+        .iter()
+        .filter(|machine| scope.contains(&machine.machine.id))
+        .cloned()
+        .collect();
+    let mut snapshot = read_live(client, asked, intent)
+        .await
+        .map_err(|error| planning::Widen::Refused(Box::new(error)))?;
+    snapshot.machines = machines
+        .iter()
+        .map(|machine| {
+            snapshot
+                .machines
+                .iter()
+                .find(|read| read.machine.id == machine.machine.id)
+                .unwrap_or(machine)
+                .clone()
+        })
+        .collect();
+    snapshot.unasked = machines
+        .iter()
+        .map(|machine| machine.machine.id)
+        .filter(|machine| !scope.contains(machine))
+        .collect();
+    snapshot.census = census.map(CensusLane::cut);
+    if snapshot.listing_gaps().next().is_some() || snapshot.volume_snapshot.gaps().next().is_some()
+    {
+        snapshot.known_namespace_holders = namespace_holders(&view, intent);
+    }
+    let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
+    let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
+    planning::witnessed(&plan, &snapshot, intent)?;
+    finish_preview(client, &snapshot, intent, plan)
+        .await
+        .map_err(refused)
+}
+
+/// A full prune's census of its Namespace, one call per Server that invites one, each
+/// with the ordinary read deadline.
+struct CensusLane {
+    calls: tokio::task::JoinSet<(
+        MachineId,
+        Result<Vec<ployz_core::ContainerObservation>, RpcError>,
+    )>,
+    required: BTreeSet<MachineId>,
+}
+
+impl CensusLane {
+    fn start(client: &Client, machines: &[MachineObservation], namespace: &Namespace) -> Self {
+        let mut calls = tokio::task::JoinSet::new();
+        let mut required = BTreeSet::new();
+        for machine in machines.iter().filter(|machine| machine.invites_rpc()) {
+            let id = machine.machine.id;
+            required.insert(id);
+            let (client, namespace) = (client.clone(), namespace.clone());
+            calls.spawn(async move {
+                (
+                    id,
+                    crate::cluster::list_namespace_on(client, id, namespace).await,
+                )
+            });
+        }
+        Self { calls, required }
+    }
+
+    /// What answered by now. Every other call is dropped and its Server unanswered.
+    fn cut(mut self) -> super::Census {
+        let mut census = super::Census {
+            containers: Vec::new(),
+            unanswered: self.required,
+        };
+        while let Some(joined) = self.calls.try_join_next() {
+            if let Ok((machine, Ok(containers))) = joined {
+                census.unanswered.remove(&machine);
+                census.containers.extend(containers);
+            }
+        }
+        census
+    }
 }
 
 async fn preview_gathered(
     client: &Client,
-    snapshot: DeploySnapshot,
+    snapshot: &DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    let mut preview = match plan_deploy(intent, &snapshot) {
+    let preview = match plan_deploy(intent, snapshot) {
         Err(error) if capacity_unknown(&error) => {
-            return Err(address_parts_unreported(client, &snapshot)
+            return Err(address_parts_unreported(client, snapshot)
                 .await
                 .unwrap_or(error)
                 .into());
         }
         planned => planned?,
     };
+    finish_preview(client, snapshot, intent, preview).await
+}
+
+async fn finish_preview(
+    client: &Client,
+    snapshot: &DeploySnapshot,
+    intent: &DeployIntent,
+    mut preview: DeployPlan,
+) -> Result<DeployPlan, DeployError> {
     require_route_batches(client, &snapshot.machines, &preview).await?;
-    let warnings = hostname_warnings(&preview, &snapshot, intent.cluster_domain.as_ref()).await;
+    let warnings = hostname_warnings(&preview, snapshot, intent.cluster_domain.as_ref()).await;
     preview.prepend_warnings(warnings);
     Ok(preview)
 }
 
 async fn gather_deploy_snapshot(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+) -> Result<DeploySnapshot, DeployError> {
+    let mut snapshot = read_live(client, machines, intent).await?;
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps && intent.options.removals.is_empty() {
+        snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
+    }
+    Ok(snapshot)
+}
+
+/// Every Container, Docker Volume and bridge budget on `machines`, with their storage
+/// when the target mounts a Provisioned Volume.
+async fn read_live(
     client: &mut Client,
     mut machines: Vec<MachineObservation>,
     intent: &DeployIntent,
@@ -662,11 +805,6 @@ async fn gather_deploy_snapshot(
     }
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
-    let gaps = snapshot.listing_gaps().next().is_some()
-        || snapshot.volume_snapshot.gaps().next().is_some();
-    if gaps && intent.options.removals.is_empty() {
-        snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
-    }
     Ok(snapshot)
 }
 
@@ -680,6 +818,13 @@ async fn stored_namespace_holders(
     .await
     .ok()?
     .ok()?;
+    namespace_holders(&view, intent)
+}
+
+fn namespace_holders(
+    view: &ployz_core::RuntimeView,
+    intent: &DeployIntent,
+) -> Option<BTreeSet<MachineId>> {
     let undecoded = [ployz_core::RowKind::Container, ployz_core::RowKind::Volume]
         .into_iter()
         .any(|kind| view.incomplete(kind).next().is_some());

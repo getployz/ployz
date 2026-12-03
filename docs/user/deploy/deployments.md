@@ -50,8 +50,9 @@ running in the environment that the environment doesn't hold: the ones you remov
 does the same when it ships every service. `ployz deploy` and `ployz deployment show` name each
 service it removes, such as `db: removed 1/1 (not in this environment)`, and `ployz deploy --plan`
 warns that it will. Their volumes and data stay. A deploy that can't check a server that should
-answer skips pruning, still deploys, and says `Prune skipped: not every Server answered`. A server
-Ployz already knows is down doesn't stop the prune: the replicas on the other servers are removed,
+answer skips pruning, still deploys, and says `Prune skipped: not every Server answered`. It doesn't
+wait for a slow server either: one that hasn't answered by the time the deploy is planned skips the
+prune the same way. A server Ployz already knows is down doesn't stop the prune: the replicas on the other servers are removed,
 as below.
 
 Before Ployz Cloud queues a whole-environment deploy that prunes, it asks your servers what runs

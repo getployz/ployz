@@ -69,6 +69,16 @@ struct Free {
 }
 
 impl Free {
+    fn unread() -> Self {
+        Self {
+            bridge: i64::MAX,
+            parts: AddressPart::ALL
+                .into_iter()
+                .map(|part| (part, i64::MAX))
+                .collect(),
+        }
+    }
+
     fn of(capacity: &ployz_core::BridgeEndpointCapacity) -> Self {
         let count = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
         Self {
@@ -94,10 +104,14 @@ impl Free {
 impl CapacityBudget {
     pub(super) fn from_snapshot(snapshot: &DeploySnapshot, parts: Parts) -> Self {
         Self {
+            // A Server the snapshot didn't ask takes any count: placement that ranks it
+            // ahead picks it, and a plan with work there is made again from every
+            // Server's listing, rather than passing it over for want of a reading.
             free: snapshot.capacity.as_ref().map(|capacity| {
                 capacity
                     .iter()
                     .map(|(id, capacity)| (*id, Free::of(capacity)))
+                    .chain(snapshot.unasked.iter().map(|id| (*id, Free::unread())))
                     .collect()
             }),
             parts,

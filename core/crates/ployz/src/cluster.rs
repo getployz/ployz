@@ -1295,6 +1295,8 @@ pub(crate) fn snapshot_from_partial(
         container_omissions,
         capacity: Some(capacity),
         known_namespace_holders: None,
+        unasked: BTreeSet::new(),
+        census: None,
     })
 }
 
@@ -1918,6 +1920,41 @@ pub(crate) async fn list_on_machine(
             machine_id,
             error: unanswered_kept(error),
         })
+}
+
+/// `namespace`'s Containers on `machine_id`, redacted. A daemon that predates the
+/// Namespace filter lists every Namespace, so the answer is filtered here too, and an
+/// answer naming a Container of another Server is refused rather than trusted.
+pub(crate) async fn list_namespace_on(
+    mut client: Client,
+    machine_id: MachineId,
+    namespace: ployz_core::Namespace,
+) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
+    let listed = client
+        .call::<op::ListContainers>(
+            ListContainersRequest {
+                environment: EnvironmentValues::Redacted,
+                namespace: Some(namespace.clone()),
+            },
+            Call::target_read(&MachineTarget::from(&machine_id)),
+        )
+        .await
+        .map_err(unanswered_kept)?;
+    if let Some(stray) = listed
+        .containers
+        .iter()
+        .find(|container| container.machine_id != machine_id)
+    {
+        return Err(RpcError::internal(format!(
+            "Container listing from Machine {machine_id} named Container {} of Machine {}",
+            stray.container_id, stray.machine_id
+        )));
+    }
+    Ok(listed
+        .containers
+        .into_iter()
+        .filter(|container| container.namespace == namespace)
+        .collect())
 }
 
 /// [`rpc_error`] in its own words, marked unanswered when the router or this client's
