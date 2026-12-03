@@ -254,9 +254,7 @@ struct Scripted {
     deploys: Mutex<Vec<Option<ployz_core::DeploymentLogId>>>,
     /// The run each In ask carried, by copy.
     in_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
-    /// The slot each Held ask handed the copy off to, by copy.
     hand_offs: Mutex<Vec<(ContainerId, Option<SlotKey>)>>,
-    /// The run each stop carried, by copy.
     stop_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
     cancel_on_prepare: Option<CancellationToken>,
     /// This call cancels the Deploy once it is made.

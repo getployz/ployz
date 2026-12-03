@@ -185,7 +185,6 @@ pub enum Error {
     MemberRemoved(MachineId),
     #[error("Machine is not participating")]
     NotParticipating,
-    /// A Restore refused the Deploy run that asked for the create.
     #[error("a Restore refused Deploy run {0} for this Service on this Server")]
     RunRestored(DeploymentLogId),
     #[error("Cluster store is not available")]

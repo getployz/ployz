@@ -1,6 +1,3 @@
-//! The owner's Restore of a stop-first hand-off, through the Machine API: what it puts
-//! back, what it leaves, and what the restored run may still do on the Service.
-
 use super::*;
 use futures_util::future::LocalBoxFuture;
 use ployz_core::{
@@ -9,7 +6,6 @@ use ployz_core::{
 
 const RUN: &str = "deploy-r";
 
-/// A copy of `name` in slot `key` that `run` makes.
 fn made_by(key: &str, name: &str, run: &str) -> ContainerWant {
     let mut new = new_copy(key, spec(name), 2);
     new.deployment_id = Some(self::run(run));
@@ -23,7 +19,6 @@ fn slot(key: &str, name: &str) -> SlotKey {
     new_copy(key, spec(name), 2).slot
 }
 
-/// The Held a stop-first replacement asks of the copy it replaces with slot `to`.
 fn handed_off(container: ContainerId, run: &str, to: SlotKey) -> ContainerWant {
     ContainerWant::Held {
         container: id(container),
@@ -42,8 +37,6 @@ fn stopped_for(container: ContainerId, run: &str) -> ContainerWant {
     }
 }
 
-/// The Machine API's answer to `want`. Each call this file awaits is boxed out of the test's
-/// frame: a debug build polls an ensure close to the test thread's 2 MiB stack.
 fn ask(node: &Node, want: ContainerWant) -> LocalBoxFuture<'_, EnsuredContainer> {
     Box::pin(ensure(node, want))
 }
@@ -52,7 +45,6 @@ fn routed<'a>(fleet: &'a Fleet, key: &'a str, name: &'a str) -> LocalBoxFuture<'
     Box::pin(fleet.routed(0, key, name, 1))
 }
 
-/// The boot pass's resume of the Restores a restart cut off.
 fn resume(node: &Node) -> LocalBoxFuture<'_, ()> {
     Box::pin(node.service.local.resume_restores())
 }
@@ -83,8 +75,6 @@ fn restored(old: ContainerId, outcome: HandoffOutcome) -> Vec<HandoffRestored> {
     vec![HandoffRestored { old, outcome }]
 }
 
-/// A routed copy of `name` that [`RUN`] handed off to slot `{name}-new` and stopped, as a
-/// run that died before its create leaves it.
 fn handed_off_and_stopped<'a>(fleet: &'a Fleet, name: &'a str) -> LocalBoxFuture<'a, ContainerId> {
     Box::pin(async move {
         let node = fleet.node(0);

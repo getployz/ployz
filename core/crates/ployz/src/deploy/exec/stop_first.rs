@@ -254,8 +254,7 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
 }
 
 /// An In copy is Held for this run so a failed Service can bring it back; a
-/// copy another run holds goes Out, since Held never passes between runs. A
-/// replacement names its new copy's `handoff` slot, which the owner marks.
+/// copy another run holds goes Out, since Held never passes between runs.
 /// Returns the copy as it now is, or `None` when it needs no withdrawal.
 pub(super) async fn withdraw<C: MachineOperations>(
     client: &C,

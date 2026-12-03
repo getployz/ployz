@@ -421,7 +421,7 @@ impl LocalMachine {
     }
 
     /// Start one local container holding its Service's claim, and `switch` until the start
-    /// ends, even when the caller stops waiting. A copy a Restore fenced is refused.
+    /// ends, even when the caller stops waiting.
     ///
     /// # Errors
     ///
@@ -2009,10 +2009,6 @@ impl LocalMachine {
         }
     }
 
-    /// Stops a running copy, drained, as [`Installed::stop_out_of_rotation`] does. A copy
-    /// that stopped before the stop's turn was stopped with no check, so a person's stop
-    /// then ends its hand-off under the claim as [`Self::hold_stopped`] does. Boxed, as
-    /// `hold_stopped` is, so `converge_now`'s frame stays the size it was.
     fn stop_copy(
         &self,
         service: QualifiedService,
@@ -2043,9 +2039,6 @@ impl LocalMachine {
         })
     }
 
-    /// Stops a copy that keeps its rotation under its Service's claim, after the checks a
-    /// stop takes there: a stop for a refused run is refused, and a person's stop ends the
-    /// copy's hand-off.
     fn hold_stopped(
         &self,
         service: QualifiedService,
@@ -2636,7 +2629,7 @@ impl<'a> StopGuard for Fence<'a> {
 }
 
 /// A stop of a Container taken out of routing for `target`, refused while a copy is
-/// In, and for a `run` a Restore refused.
+/// In.
 struct Leaving<'a> {
     containers: &'a ContainerRuntime,
     container: &'a ContainerId,
@@ -2646,9 +2639,6 @@ struct Leaving<'a> {
 }
 
 impl<'a> Leaving<'a> {
-    /// The copy's rotation turn, unless the stop is refused. Under the Service's claim, a
-    /// person's stop ends the copy's hand-off when it `releases`, so no Restore starts the
-    /// copy again.
     async fn leave(
         &self,
         releases: bool,
@@ -2971,7 +2961,6 @@ fn start_fence(want: &ContainerWant) -> Option<StartFence> {
     }
 }
 
-/// The run a `Stopped` want stops for: `None` for a person's stop, and for any other want.
 fn stop_run(want: &ContainerWant) -> Option<DeploymentLogId> {
     match want {
         ContainerWant::Stopped { run, .. } => run.clone(),
@@ -2982,9 +2971,6 @@ fn stop_run(want: &ContainerWant) -> Option<DeploymentLogId> {
     }
 }
 
-/// Why a start of `id`, a copy of `service`, is refused: it never left Pending, and a
-/// Restore refused the run that created it. The caller holds the Service's claim, which
-/// the refusal is written under.
 async fn restored_start(
     containers: &ContainerRuntime,
     service: &QualifiedService,

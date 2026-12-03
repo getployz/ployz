@@ -1,16 +1,3 @@
-//! The owner's Restore of a stop-first hand-off.
-//!
-//! A run that held an In copy for a stop-first replacement marked the copy with its new
-//! copy's slot. A Restore of that run refuses the run's later effects on the Service under
-//! the Service's claim, waits out the create under way, and then takes each marked copy
-//! back one [`next`] step at a time. Every step takes its own claims, as the same want
-//! from a caller would, so the Restore never holds the Service's claim across work that
-//! takes it again. A step on the old copy acts only while its mark stands: a person's stop
-//! or an Out ends the mark under the same claim, and no Restore starts the copy again.
-//!
-//! The mark goes when the Restore ends for the copy. A restart before then leaves it, with
-//! the run refused, and the daemon finishes that Restore when it starts.
-
 use futures_util::future::BoxFuture;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerLocator, ContainerWant, Drain, EnsuredContainer,
@@ -25,13 +12,6 @@ use crate::docker::Handoff;
 use crate::machine::local_machine::{Call, Caller};
 
 impl LocalMachine {
-    /// Restore the copies `run` handed off to a stop-first replacement of `service` on
-    /// this Machine, refusing the run's later effects on the Service first.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the caller's access no longer holds, or Docker or the Machine database
-    /// cannot be read. A hand-off still open then is picked up by a resend.
     pub(crate) async fn restore_handoff(
         &self,
         request: RestoreHandoffRequest,
@@ -57,8 +37,6 @@ impl LocalMachine {
         Ok(HandoffsRestored { copies })
     }
 
-    /// Finish each Restore a restart cut off, as an Operator's: every start in it is checked
-    /// as an Operator's is.
     pub(crate) async fn resume_restores(&self) {
         let Ok(containers) = self.docker() else {
             return;
@@ -92,8 +70,6 @@ impl LocalMachine {
         }
     }
 
-    /// Takes one handed-off copy back. A step that fails, or leaves the copy as it was,
-    /// ends the Restore of it as `Failed` once a fresh read shows no other end.
     async fn restore_copy(&self, handoff: Handoff) -> Result<HandoffOutcome, Error> {
         let mut last: Option<(Act, Option<String>)> = None;
         let outcome = loop {
@@ -157,8 +133,6 @@ impl LocalMachine {
         Ok(outcome)
     }
 
-    /// One step of the Restore of `handoff`, boxed out of the loop's frame: each is as
-    /// large as an ensure.
     fn step<'a>(
         &'a self,
         act: Act,
@@ -187,7 +161,6 @@ impl LocalMachine {
         }
     }
 
-    /// What the Restore of `handoff` does next.
     async fn handoff_next(&self, handoff: &Handoff) -> Result<Next<ContainerId>, Error> {
         let containers = self.docker()?;
         let marked = containers
@@ -230,9 +203,6 @@ impl LocalMachine {
         ))
     }
 
-    /// Starts the handed-off copy under its Service's claim, holding the switch as any
-    /// start of a copy that mounts a Provisioned Volume does, and only while the hand-off
-    /// stands and nothing holds the replacement's slot.
     async fn start_handed_off(&self, handoff: &Handoff) -> Result<EnsuredContainer, Error> {
         let locator = ContainerLocator::Id(handoff.old);
         let now = self.container_now(&locator).await?;
@@ -285,7 +255,6 @@ impl LocalMachine {
     }
 }
 
-/// A step a Restore takes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Act {
     TakeOut(ContainerId),

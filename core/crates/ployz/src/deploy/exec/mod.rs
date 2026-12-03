@@ -1530,8 +1530,6 @@ async fn execute_operation<C: MachineOperations>(
     }
 }
 
-/// Stop a Container for `run`, when the stop is part of this Deploy's run; one already
-/// gone counts as stopped.
 async fn stop<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,

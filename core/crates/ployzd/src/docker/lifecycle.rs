@@ -378,12 +378,6 @@ impl Lifecycle {
         Ok(self.specs.set_stopped(container_id, run).await?)
     }
 
-    /// Refuse `run` for `service` for good, and answer the hand-offs it left open, in one
-    /// write. The caller holds the Service's claim.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Machine database cannot be written.
     pub async fn refuse_run(
         &self,
         run: &ployz_core::DeploymentLogId,
@@ -392,11 +386,6 @@ impl Lifecycle {
         Ok(self.specs.refuse_run(run, service).await?)
     }
 
-    /// End the copy's hand-off, only `run`'s when one is named.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Machine database cannot be written.
     pub async fn release_handoff(
         &self,
         container_id: &ContainerId,

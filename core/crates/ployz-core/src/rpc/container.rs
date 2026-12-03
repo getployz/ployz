@@ -174,13 +174,11 @@ pub enum HandoffOutcome {
     Failed { step: RestoreStep, message: String },
 }
 
-/// A step of a Restore.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreStep {
     /// Taking the replacement out of routing and removing it.
     RemoveReplacement,
-    /// Starting the old copy.
     StartOld,
     /// Waiting for the old copy's health and routing it.
     BringOldIn,

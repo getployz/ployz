@@ -39,7 +39,6 @@ struct CopyState {
     r#gen: Gen,
     rotation: CopyRotation,
     spec: ResolvedServiceSpec,
-    /// The run that created it.
     deployment: Option<DeploymentLogId>,
 }
 
@@ -56,13 +55,9 @@ impl CopyState {
     }
 }
 
-/// What a rotation write does with the copy's stop-first hand-off, beside ending it with In
-/// or Out.
 enum HandoffWrite {
     None,
-    /// Mark it, with the write of Held.
     Mark(Handoff),
-    /// Write only while the copy's hand-off to this run stands: a Restore's In.
     Restore(DeploymentLogId),
 }
 
@@ -102,8 +97,7 @@ enum Written {
 }
 
 impl LocalMachine {
-    /// Out or Held. The guards that read other copies run once, inside `write`. A Held
-    /// want's `handoff` slot is marked with the write.
+    /// Out or Held. The guards that read other copies run once, inside `write`.
     pub(super) async fn rotate(
         &self,
         locator: ContainerLocator,
@@ -243,8 +237,6 @@ impl LocalMachine {
             .await
     }
 
-    /// Routes `old` back In for the Restore of `run`'s hand-off of it, once healthy, through
-    /// the same guards as any In and only while that hand-off stands. The write ends it.
     pub(super) async fn restore_in(
         &self,
         old: ContainerId,
@@ -300,8 +292,6 @@ impl LocalMachine {
 
     /// Re-checks `want` under the Service's claim against this Machine's record, which
     /// every removal of the copy takes too. In is written only on a copy that still runs.
-    /// Held and In are refused for a run a Restore refused, as that Restore was written
-    /// under the same claim.
     async fn write(
         &self,
         copy: CopyState,
@@ -754,9 +744,9 @@ fn is_sibling(copy: &CopyState, observed: &ContainerObservation) -> bool {
         && observed.identity() == copy.service
 }
 
-/// Starts `id`, a copy of `service`, for an In want with `run` and `expect` only if the
-/// want still holds against this Machine's record, so a refused In starts nothing, nor a
-/// start a Restore fenced. The caller holds the copy's Service claim.
+/// Starts `id` for an In want with `run` and `expect` only if the want still holds
+/// against this Machine's record, so a refused In starts nothing. The caller holds the
+/// copy's Service claim.
 pub(super) async fn start_fenced(
     local: &crate::machine::local_machine::Checked,
     (containers, service): (&ContainerRuntime, &QualifiedService),

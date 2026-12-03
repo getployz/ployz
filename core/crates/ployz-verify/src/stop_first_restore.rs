@@ -1,42 +1,7 @@
 //! A stop-first Deploy run's hand-off of an old copy on its owner, and the Restore that puts
-//! the copy back once someone says the run is over.
-//!
-//! One Service on one Machine. O is the old copy, made by an earlier run, In and running.
-//! Run R replaces it stop-first: N is R's copy in its replacement slot. Each step R sends
-//! lands whenever it lands, so a step of a dead run, a slow run and a resent step all land
-//! late; a run that stops sending is dead or slow, and the owner cannot tell which. The
-//! steps, as `ployz/src/deploy/exec/stop_first.rs` and `start.rs` send them:
-//!
-//! - **Hold O** with N's slot: a Held write under the Service's claim that marks the
-//!   hand-off in the same transaction (`rotation.rs` `write`, `spec_store.rs`
-//!   `set_rotation_from`). A Held write O already meets marks nothing.
-//! - **Stop O**, tagged with R: the drain, then the check and Docker's stop under the claim
-//!   (`stop_checked`). A stop already draining when a Restore starts is checked after.
-//! - **Create N**: the fence under the create lock (`create_with_admission`'s admission),
-//!   Docker's create, then N's start under the claim (`restored_start`), all under the lock.
-//!   A create that finds N already made adopts it and skips the admission.
-//! - **In N**, labelled R. Then O retires: **Out O** expecting `Held(R)`, then **Gone O**.
-//! - Or a rollback after the create or the In: **Gone N** with no drain; an N that is In is
-//!   then **Held** (no mark) and **stopped** for R; then **In O**, which starts O and
-//!   routes it. A refused Stop O puts O back In the same way.
-//!
-//! A Restore (`restore.rs`): R's refusal under the Service's claim with a read of the
-//! marks, a wait for the create lock, then per marked copy a loop of `handoff::next` reads
-//! and one step each, under its own claims: take N out, remove N, start O (rechecking the
-//! mark and the empty slot under the claim), O's health outside any claim, then O's In write
-//! (rechecking `Held(R)` and the mark). A failed step, or the same step twice, ends it
-//! `Failed`. It then deletes the mark. A person's stop of O (`ployz service stop`, no run)
-//! ends the hand-off under the claim. The daemon may crash twice anywhere; its boot resumes
-//! a Restore for each mark whose run is refused, and a resent Create or Restore follows.
-//!
-//! Every fence calls `ployz_decide::handoff::RunEffect::fenced_run`, every rotation move
-//! `CopyRotation::edge`, every end of a mark by a write `handoff::ends_handoff`, and each
-//! Restore step `handoff::next`.
-//!
-//! Out of scope: several marked copies on one Machine, which each Restore loops one at a
-//! time; two Restores of one run at once; Docker's restart policy; N or O exiting on their
-//! own; a person's start; the reads of `handoff_next`, taken here as one; the Provisioned
-//! Volume holder check, which backs the slot check up.
+//! it back, against late steps of a dead run, a rollback, a person's stop and daemon crashes.
+//! `.claude/skills/verify-stop-first-restore/SKILL.md` names the properties, the mutations,
+//! the code each step copies, and what the model leaves out.
 
 use std::{fmt::Write as _, sync::LazyLock};
 
@@ -48,7 +13,6 @@ use crate::harness::Variant;
 
 const MAX_CRASHES: u8 = 2;
 const MAX_ASKS: u8 = 2;
-/// A Restore of one copy takes each of its four steps at most once.
 const MAX_ACTS: u8 = 4;
 
 static RESTORED: LazyLock<DeploymentLogId> =
@@ -56,7 +20,6 @@ static RESTORED: LazyLock<DeploymentLogId> =
 static OLDER: LazyLock<DeploymentLogId> =
     LazyLock::new(|| DeploymentLogId::parse("deploy-o").expect("a run ID"));
 
-/// A recorded rotation. Only R holds a copy here.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Rot {
     Pending,
@@ -79,7 +42,6 @@ impl Rot {
         self.core().edge(target)
     }
 
-    /// Where an allowed move to `target` leaves the copy, or `None` when it is refused.
     fn moved(self, target: &RotationTarget) -> Option<Self> {
         match self.edge(target) {
             RotationEdge::Write(CopyRotation::Pending) => Some(Self::Pending),
@@ -102,7 +64,6 @@ struct Container {
     running: bool,
 }
 
-/// R's steps, in the order the run sends them.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Step {
     HoldOld,
@@ -117,7 +78,6 @@ pub(crate) enum Step {
     InOld,
 }
 
-/// The owner's create of N, under the create lock from the fence to N's start.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Creating {
     Idle,
@@ -158,11 +118,9 @@ enum Outcome {
     Failed(Failed),
 }
 
-/// The owner's Restore, which a crash loses.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Process {
     Idle,
-    /// Refused R; `open` is whether O's mark stood then.
     Waiting {
         open: bool,
     },
@@ -176,7 +134,6 @@ enum Process {
         acts: u8,
         resumed: bool,
     },
-    /// O's health passed; the In write is next.
     Settled {
         acts: u8,
         resumed: bool,
@@ -212,14 +169,12 @@ impl Process {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Person {
     Idle,
-    /// Read O; a running O takes `stop_checked`'s path.
     Read {
         running: bool,
     },
     Done,
 }
 
-/// An effect of R a fence refused in the step just taken.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Fenced {
     Hold,
@@ -233,11 +188,8 @@ enum Fenced {
 pub(crate) struct State {
     old: Option<Container>,
     new: Option<Container>,
-    /// The owner's durable mark: R handed O off to N's slot.
     marked: bool,
-    /// The owner's durable refusal of R for the Service.
     refused: bool,
-    /// R's next step, `None` once the run has nothing left to send.
     run: Option<Step>,
     creating: Creating,
     process: Process,
@@ -245,24 +197,17 @@ pub(crate) struct State {
     asks: u8,
     crashes: u8,
     booting: bool,
-    /// Ghost: an effect of R landed after R's refusal.
     late: bool,
-    /// Ghost: a person's stop of O was answered.
     person_stopped: bool,
-    /// Ghost: a Restore started or routed O after the person's stop.
     undone: bool,
-    /// Ghost: a Restore took a step.
     acted: bool,
-    /// Ghost: R's stop stopped O.
     stopped_by_run: bool,
-    /// Ghost: the fence that refused in the step just taken.
     fenced: Option<Fenced>,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
     Land(Step),
-    /// R gives up after its create or its In, as when another copy of the group fails.
     RollBack,
     CreateMake,
     CreateStart,
@@ -280,31 +225,18 @@ pub(crate) enum Action {
     Boot,
 }
 
-/// One change to the shipped code.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Mutation {
-    /// A create's admission skips the refusal.
     NoCreateFence,
-    /// A start of R's Pending copy skips the refusal.
     NoStartFence,
-    /// A Held write for R skips the refusal.
     NoHoldFence,
-    /// A stop tagged with R skips the refusal.
     NoStopFence,
-    /// An In write of R's copy skips the refusal.
     NoInFence,
-    /// The Restore reads the slot without waiting out the create lock.
     NoWaitForCreates,
-    /// The Restore's start of O skips the mark under the claim.
     StartSkipsMark,
-    /// A person's stop keeps the mark.
     PersonStopKeepsMark,
-    /// A person's stop of a copy that stopped before the stop's turn returns without the
-    /// claim, as `stop_checked` alone does.
     PersonStopSkipsStopped,
-    /// The boot pass resumes every mark, refused or not.
     BootResumesBareMarks,
-    /// The loop repeats a step that did not take effect.
     NoRepeatGuard,
 }
 
@@ -318,7 +250,6 @@ impl StopFirstRestore {
         self.variant.proposal() == Some(mutation)
     }
 
-    /// Whether the fence refuses R's `effect`. One that lands after R's refusal is late.
     fn refuses(self, state: &mut State, effect: RunEffect<'_>, cut: Mutation) -> bool {
         let refuses = !self.has(cut) && state.refused && effect.fenced_run() == Some(&*RESTORED);
         if state.refused && !refuses {
@@ -327,7 +258,6 @@ impl StopFirstRestore {
         refuses
     }
 
-    /// `handoff::next` for the copy, from the owner's state.
     fn next(state: &State) -> Next<()> {
         let old = state.old.map(|old| Seen {
             rotation: old.rot.core(),
@@ -559,8 +489,6 @@ impl StopFirstRestore {
         state.run = Some(Step::InNew);
     }
 
-    /// One Restore step; `Some(failed)` once it ends, `None` when O's health passed and
-    /// the In write follows.
     fn act(self, state: &mut State, act: Act, healthy: bool) -> Option<bool> {
         state.acted = true;
         match act {
@@ -1046,9 +974,6 @@ mod tests {
         }
     }
 
-    /// Every interleaving of R's steps, landing late or never, its rollback, a resent
-    /// create, a Restore asked once or twice, a person's stop, and a crash anywhere keeps
-    /// every property, and every `sometimes` is reached.
     #[test]
     fn a_restore_takes_back_only_what_the_run_handed_off() {
         let checker = check(StopFirstRestore {
@@ -1058,75 +983,57 @@ mod tests {
         checker.assert_properties();
     }
 
-    /// With no fence at admission, R's create lands after the Restore started O, and O is
-    /// reported Restored beside a Pending N.
     #[test]
     fn the_create_is_fenced_at_admission() {
         breaks(mutated(Mutation::NoCreateFence), RESTORED_CLEARS);
     }
 
-    /// With no fence at the start, a create admitted before the refusal starts N after it.
     #[test]
     fn the_start_of_a_pending_copy_is_fenced() {
         breaks(mutated(Mutation::NoStartFence), NO_LATE_EFFECT);
     }
 
-    /// With no fence on Held, R's Hold lands after a Restore found nothing to restore, and
-    /// its mark is left with no Restore to finish it.
     #[test]
     fn the_hold_is_fenced() {
         breaks(mutated(Mutation::NoHoldFence), OBLIGATION_OWNED);
     }
 
-    /// With no fence on a tagged stop, a stop that was draining stops O between its health
-    /// and its In write, and the Restore reports a stopped O Restored.
     #[test]
     fn a_draining_stop_is_fenced() {
         breaks(mutated(Mutation::NoStopFence), RESTORED_SERVES);
     }
 
-    /// With no fence on In, R routes N while the Restore removes it.
     #[test]
     fn the_in_of_the_runs_copy_is_fenced() {
         breaks(mutated(Mutation::NoInFence), NO_LATE_EFFECT);
     }
 
-    /// Without the wait, a create admitted before the refusal makes N after the Restore read
-    /// an empty slot, and N is left Pending beside a restored O.
     #[test]
     fn the_restore_waits_out_the_create_lock() {
         breaks(mutated(Mutation::NoWaitForCreates), RESTORED_CLEARS);
     }
 
-    /// Without the mark under the claim, a person's stop between the Restore's read and its
-    /// start is undone.
     #[test]
     fn the_start_rechecks_the_mark() {
         breaks(mutated(Mutation::StartSkipsMark), USER_STOP_WINS);
     }
 
-    /// A person's stop that keeps the mark is undone by the next Restore.
     #[test]
     fn a_persons_stop_ends_the_hand_off() {
         breaks(mutated(Mutation::PersonStopKeepsMark), USER_STOP_WINS);
     }
 
-    /// A person's stop that read O running, while R's stop stopped it first, would return
-    /// with the mark standing, and a Restore would start O again.
     #[test]
     fn a_persons_stop_of_a_stopped_copy_ends_the_hand_off() {
         breaks(mutated(Mutation::PersonStopSkipsStopped), USER_STOP_WINS);
     }
 
-    /// Resuming a mark no Restore refused brings O back under a live run, which then starts
-    /// N beside it.
     #[test]
     fn the_boot_pass_resumes_only_refused_runs() {
         breaks(mutated(Mutation::BootResumesBareMarks), ONLY_WHEN_ASKED);
         breaks(mutated(Mutation::BootResumesBareMarks), ONE_RUNNING);
     }
 
-    /// Without the repeat guard, a Restore whose O never turns healthy loops for good.
     #[test]
     fn a_step_without_effect_ends_the_restore() {
         breaks(mutated(Mutation::NoRepeatGuard), BOUNDED);

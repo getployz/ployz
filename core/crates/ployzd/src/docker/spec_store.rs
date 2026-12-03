@@ -151,8 +151,6 @@ impl KeptRow {
     }
 }
 
-/// A copy a stop-first Deploy run held for the replacement it creates in `slot`, which a
-/// Restore of that run puts back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handoff {
     pub old: ContainerId,
@@ -166,7 +164,6 @@ impl Handoff {
         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
     }
 
-    /// The row as a record; `None` when a column this store wrote no longer parses.
     fn parse((old, run, service, slot): (String, String, String, String)) -> Option<Self> {
         Some(Self {
             old: ContainerId::parse(old).ok()?,
@@ -177,7 +174,6 @@ impl Handoff {
     }
 }
 
-/// Every hand-off `query` selects with `params`, oldest copy ID first.
 fn handoffs(
     connection: &Connection,
     query: &str,
@@ -717,7 +713,6 @@ impl MachineSpecStore {
     /// observations at once, without a Docker event. The caller holds the copy's Service
     /// claim, which every other rotation write of the copy takes; only a listing's
     /// adoption of a copy from before rotation writes beside it, and then this refuses.
-    /// The same write ends the copy's hand-off when `rotation` does, and marks `handoff`.
     pub(super) async fn set_rotation_from(
         &self,
         container_id: &ContainerId,
@@ -775,7 +770,6 @@ impl MachineSpecStore {
         Ok(written)
     }
 
-    /// The copy's hand-off, if a run marked one that hasn't ended.
     pub async fn handoff(&self, container_id: &ContainerId) -> Result<Option<Handoff>, Error> {
         let container_id = container_id.to_string();
         self.run(move |connection| {
@@ -789,7 +783,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// Whether a Restore refused `run` for `service`.
     pub async fn run_refused(
         &self,
         run: &DeploymentLogId,
@@ -806,7 +799,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// Whether a Restore refused any run for `service`.
     pub async fn refuses_any(&self, service: &QualifiedService) -> Result<bool, Error> {
         let service = serde_json::to_string(service)?;
         self.run(move |connection| {
@@ -819,8 +811,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// Refuse `run` for `service` for good, and answer the hand-offs it left open, in one
-    /// write. The caller holds the Service's claim.
     pub async fn refuse_run(
         &self,
         run: &DeploymentLogId,
@@ -844,8 +834,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// The hand-offs a Restore refused the run of and has not ended: the Restores a restart
-    /// cut off.
     pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {
         self.run(|connection| {
             handoffs(
@@ -857,7 +845,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// End the copy's hand-off, only `run`'s when one is named.
     pub async fn release_handoff(
         &self,
         container_id: &ContainerId,

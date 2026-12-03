@@ -3283,8 +3283,6 @@ async fn a_cancelled_stop_first_stops_the_new_copy_before_the_old_copy_returns()
     client.assert_done();
 }
 
-/// The owner marks only the old copy as handed off, so a Restore of the run never takes
-/// the run's own copy for one, and every stop names the run a Restore refuses.
 #[tokio::test(start_paused = true)]
 async fn a_stop_first_hold_hands_the_old_copy_to_the_new_slot_and_its_stops_name_the_run() {
     let machine = machine('1');

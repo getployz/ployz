@@ -398,8 +398,6 @@ impl From<Waited> for Rotated {
     }
 }
 
-/// Holds `copy` for `run`. A stop-first Deploy names the `handoff` slot of the copy that
-/// takes this one's place, so the owner can put this one back if the run never ends.
 pub(crate) async fn hold<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,

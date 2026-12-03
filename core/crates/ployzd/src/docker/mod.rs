@@ -343,9 +343,7 @@ impl RotationTurn<'_> {
         &self.rotation
     }
 
-    /// Record `rotation` and republish observations at once, without a Docker event. A
-    /// rotation that ends the copy's hand-off ends it in the same write, and `handoff`
-    /// marks one.
+    /// Record `rotation` and republish observations at once, without a Docker event.
     ///
     /// # Errors
     ///
@@ -672,20 +670,10 @@ impl Observation {
         Ok(self.specs.rotations(container_ids).await?)
     }
 
-    /// The copy's open hand-off, if a stop-first run marked one.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Machine database cannot be read.
     pub async fn handoff(&self, container_id: &ContainerId) -> Result<Option<Handoff>, Error> {
         Ok(self.specs.handoff(container_id).await?)
     }
 
-    /// Whether a Restore refused `run` for `service` on this Machine.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Machine database cannot be read.
     pub async fn run_refused(
         &self,
         run: &ployz_core::DeploymentLogId,
@@ -694,13 +682,6 @@ impl Observation {
         Ok(self.specs.run_refused(run, service).await?)
     }
 
-    /// The run a start of `container_id`, a copy of `service`, is refused for: a Restore
-    /// refused the run its `ployz.deployment.id` label names, and the copy never left
-    /// Pending. Reads Docker only while the Service has a refused run.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker or the Machine database cannot be read.
     pub async fn restored_start(
         &self,
         container_id: &ContainerId,
@@ -729,11 +710,6 @@ impl Observation {
             .then(|| run.clone()))
     }
 
-    /// The hand-offs whose Restore a restart cut off.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Machine database cannot be read.
     pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {
         Ok(self.specs.restoring().await?)
     }
