@@ -1068,16 +1068,20 @@ pub(crate) fn github_authorize(
         .into_iter()
         .find(|source| source.service == id.service)
         .ok_or_else(no_such_build)?;
-    let refused =
-        |message: &str| Err(RpcError::unauthenticated(message.to_owned()).with_details(json!({})));
+    let refused = |message: &str, reason: &str| {
+        Err(RpcError::unauthenticated(message.to_owned()).with_details(json!({ "reason": reason })))
+    };
     if claims.repository_id != source.repository_id.to_string() {
-        return refused("The token is for another repository");
+        return refused("The token is for another repository", "other_repository");
     }
     if claims.job_workflow_ref != build.run.workflow_ref {
-        return refused("The token is for another workflow or branch");
+        return refused(
+            "The token is for another workflow or branch",
+            "other_workflow",
+        );
     }
     if claims.run_id != build.run.run_id.to_string() {
-        return refused("The token is for another run");
+        return refused("The token is for another run", "other_run");
     }
     // A rule's build of a push runs on the run GitHub started, which Cloud followed. Any
     // other build runs only on the dispatch Cloud sent.
@@ -1086,7 +1090,7 @@ pub(crate) fn github_authorize(
         Some(GithubRule::Dispatch(_)) | None => "workflow_dispatch",
     };
     if claims.event_name != event {
-        return refused("The run was not dispatched by Ployz");
+        return refused("The run was not dispatched by Ployz", "not_dispatched");
     }
     Ok(build)
 }
@@ -1354,9 +1358,10 @@ pub(crate) fn github_close_cohort(
         if !late {
             return Ok(GithubCohort::Waiting);
         }
-        return Err(RpcError::not_found(
-            "No build holds this run yet".to_owned(),
-        ));
+        return Err(
+            RpcError::not_found("No build holds this run yet".to_owned())
+                .with_details(json!({ "reason": "no_build" })),
+        );
     }
     ranked::take(Lock::GithubRun(run_id));
     tx.execute(

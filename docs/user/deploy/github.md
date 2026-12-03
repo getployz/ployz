@@ -244,6 +244,9 @@ built for the branch's current head, under these settings. The repository needs 
 workflow as `.github/workflows/ployz-build.yml` on the rule's branch. **Organization → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
+Until a rule for the pushed branch is on and approved, that push's run fails with
+`Ployz isn't waiting for a build from this run.`, and a run Ployz refuses for another reason
+names it the same way.
 Commit it exactly as Ployz gives it:
 
 ```yaml

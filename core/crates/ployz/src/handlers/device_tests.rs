@@ -775,6 +775,7 @@ async fn a_change_scoped_to_one_server_reports_no_other_member_as_missed() {
         [id('1')]
     );
     assert!(settled.gaps.is_complete(), "{:?}", settled.gaps);
+    assert_eq!(settled.unasked, ["machine-2", "machine-3"]);
     server.abort();
 }
 

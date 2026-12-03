@@ -162,6 +162,16 @@ describe("cleanPlan and removePlan", () => {
     ]);
   });
 
+  it("a yes to one copy of a Volume doesn't cover the copy made again under its name", () => {
+    const copy = (incarnation: string) => ({ kind: "docker_volume" as const, id: { machine_id: here as MachineId, name: "old_a", incarnation } });
+    const asked = (incarnation: string) => cleanPlan(frame({}), "old", [copy(incarnation)]);
+    const approved = asked("zfs:7:1");
+
+    expect(operationDigest(asked("zfs:7:2"))).not.toEqual(operationDigest(approved));
+    expect(operationDigest(asked("zfs:7:1"))).toEqual(operationDigest(approved));
+    expect(approved.doomed.map(({ identity }) => identity)).toEqual([copy("zfs:7:1")]);
+  });
+
   it("removing a Server always destroys the Server, and each Volume it confirms losing", () => {
     expect(removePlan(here, "fra-1", { verb: "remove", volumes: [] }).effects).toEqual([
       { kind: "removes_server", name: "fra-1", node: here, path: `servers/${here}` },

@@ -156,6 +156,15 @@ pub(super) fn warnings(
             });
         }
     }
+    warnings.extend(snapshot.census_misses().map(|(machine_id, error)| {
+        DeployWarning::ObservationFailed {
+            gap: None,
+            kind: ObservationKind::Container,
+            machine_id,
+            machine_name: None,
+            message: ployz_core::error_chain::row(error),
+        }
+    }));
     // A Server outside this Deploy's work leaves no gap, but its failure still names
     // it, unless another Server shares that name and only the ID tells them apart.
     for warning in &mut warnings {

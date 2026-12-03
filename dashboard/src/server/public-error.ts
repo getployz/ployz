@@ -12,7 +12,8 @@ import type { StoreRefusal } from "#/lib/refusal";
 
 export class NotFound extends Data.TaggedError("NotFound")<{
   readonly message: string;
-}> {
+  readonly reason?: string;
+} & UserFacing> {
   readonly publicErrorCategory = "not-found" as const;
 }
 
@@ -47,6 +48,7 @@ export class RateLimited extends Data.TaggedError("RateLimited")<{
 
 export class Forbidden extends Data.TaggedError("Forbidden")<{
   readonly message: string;
+  readonly reason?: string;
 } & UserFacing> {
   readonly publicErrorCategory = "forbidden" as const;
 }
@@ -90,7 +92,7 @@ const PUBLIC_ERRORS = {
   validation: { status: 422, retriable: false, message: "The request is invalid.", userFacing: true },
   unauthorized: { status: 401, retriable: true, message: "Authentication is required.", userFacing: true },
   forbidden: { status: 403, retriable: true, message: "You do not have permission to perform this action.", userFacing: true },
-  "not-found": { status: 404, retriable: false, message: "The requested resource was not found.", userFacing: false },
+  "not-found": { status: 404, retriable: false, message: "The requested resource was not found.", userFacing: true },
   conflict: { status: 409, retriable: false, message: "The request conflicts with the current state.", userFacing: true },
   "rate-limited": { status: 429, retriable: true, message: "Too many requests. Try again later.", userFacing: true },
   "build-grant-unavailable": { status: 503, retriable: true, message: "Your Cluster could not mint a Build Grant.", userFacing: false },
@@ -230,6 +232,8 @@ export function publicErrorResponse(
   if (cause instanceof RateLimited && cause.retryAfterSeconds !== undefined && !headers.has("retry-after")) {
     headers.set("retry-after", String(cause.retryAfterSeconds));
   }
+  const reason = decodeReason(cause);
+  if (isUserFacing(cause) && Option.isSome(reason)) headers.set(REFUSAL_REASON_HEADER, reason.value.reason);
   return Response.json(error, {
     status: init?.status ?? statusForPublicError(error),
     headers,
