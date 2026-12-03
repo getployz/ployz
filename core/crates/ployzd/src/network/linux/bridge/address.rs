@@ -6,10 +6,6 @@
 //! Each new address lies in the [`AddressPart`] its Container belongs to, which the fence
 //! reads back from the address alone. A Container keeps the address it holds or is pinned
 //! to, unless its admission record puts it in another part.
-//!
-//! Every bridge endpoint ployzd writes is pinned here, by [`pin`], and only at an address
-//! [`super::retired::Retired::hand_out`] cleared of the reset fence, so no Container joins at a fenced
-//! address. Nothing else writes an endpoint's IPAM config.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -295,8 +291,6 @@ mod tests {
         assert!(at("/EndpointID").is_none_or(|id| id.is_null()));
     }
 
-    /// A create or rejoin that pinned its address anywhere but [`pin`] could put a Container
-    /// at an address the reset fence still holds, and every new connection to it would reset.
     #[test]
     fn only_pin_writes_a_bridge_endpoints_address() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

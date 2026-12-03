@@ -1,33 +1,3 @@
-//! The reset fence on removed Containers' bridge addresses: `Retired` in ployzd's
-//! network/linux/bridge/retired.rs, which calls `ployz_decide::retired_fence` for every
-//! change to the set, and what a stale proxy meets when it dials. The model calls the same
-//! functions, and `ployz_core::carried_in_view` and `proxy_routes` for the proxy's
-//! carried route.
-//!
-//! The actors, each step one statement or one event:
-//!
-//! - The owner daemon. `Lifecycle::retire` arms the Container's address, then Docker
-//!   removes it, refuses, or times out and removes it anyway; a remove that answered
-//!   `Failed` disarms. `create_container` takes an address under `endpoint_creates` and
-//!   hands it out (`Retired::hand_out`) before Docker's create, which lands later. A daemon
-//!   restart forgets the set and the allocator's notes, then `Retired::rebuild` reads the
-//!   chain back less every address a Container holds, and `apply_firewall_rules` installs.
-//!   A reboot also empties the kernel's chain.
-//! - The firewall keeper: `Installed::reapply`, which rewrites PLOYZ-RETIRED from the set
-//!   and puts the DOCKER-USER hook back first. Outside
-//!   Ployz, a flush deletes the chain and the hook (firewalld's reload), or with
-//!   `flush_keeps_chain` empties both and leaves the chain declared (`iptables -F`).
-//! - A stale proxy: it dials any address, and carries its route across passes from the
-//!   rows its replica holds, which appear, go In, lose columns and get deleted with lag.
-//!
-//! Bounds: two addresses, three Containers in all (one In at the start), one retire and
-//! one create in flight at once (two under `creates_at_once`), one daemon restart, one reboot, one external flush and
-//! one incomplete row. Out of scope: `How::Departing`, which arms nothing; two retires of
-//! one Container; `join_bridge` and the boot's `pin_members`, which hand out through the
-//! same `hand_out`; a Docker listing that fails at daemon start, which fences nothing; an
-//! external flush while the daemon is down; `signed_view` and `KeptNames` in `Reach::pass`;
-//! Down Machines; the iptables writes failing.
-
 use std::{collections::BTreeSet, fmt::Write as _, net::Ipv4Addr, sync::OnceLock};
 
 use ployz_core::{
@@ -50,32 +20,22 @@ pub(crate) const NO_FENCED_BODY: &str = "no create body carries a fenced address
 pub(crate) const STALE_DIAL_RESET: &str = "a stale dial to an address between its retire and its next hand-out gets a reset, unless a reboot or a lost chain intervened";
 pub(crate) const DELETED_NEVER_ROUTED: &str = "no pass routes a copy whose row was deleted";
 
-/// A guard the shipped code has, removed.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Broken {
-    /// `retire` arms after Docker's remove instead of before it.
     pub(crate) arm_after_remove: bool,
-    /// A remove that answered `Failed` keeps the fence (`disarms` ignored).
     pub(crate) keeps_failed_fence: bool,
-    /// `create_container` releases `endpoint_creates` after `take` and hands the address
-    /// out as a later step.
     pub(crate) hand_out_unlocked: bool,
-    /// `Installed::reapply` copies the set and drops its lock before `writer()`.
     pub(crate) reapply_snapshot_released: bool,
     /// `install` writes PLOYZ-RETIRED only when the chain is missing.
     pub(crate) reapply_declares_only_when_missing: bool,
-    /// `rebuild` keeps every address the chain lists, live Containers' too.
     pub(crate) rebuild_keeps_held: bool,
-    /// `Reach::pass` carries the last route whole, without `carried_in_view`.
     pub(crate) carry_keeps_deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct RetiredFence {
     pub(crate) broken: Broken,
-    /// Docker's remove may time out and remove the Container anyway.
     pub(crate) remove_times_out: bool,
-    /// The external flush empties the chain and leaves it declared.
     pub(crate) flush_keeps_chain: bool,
     pub(crate) creates_at_once: usize,
 }
@@ -107,7 +67,6 @@ pub(crate) enum Rotation {
     In,
 }
 
-/// The Container's row in the stale proxy's replica.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Row {
     Unseen,
@@ -122,13 +81,10 @@ pub(crate) struct Container {
     pub(crate) row: Row,
 }
 
-/// How Docker's remove ends.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Removed,
-    /// The Container stays.
     Refused,
-    /// The answer is lost and the Container goes anyway.
     TimedOut,
 }
 
@@ -152,11 +108,9 @@ pub(crate) struct Retiring {
     pub(crate) outcome: Option<Outcome>,
 }
 
-/// A create between `take` and Docker's answer, its address noted in `Handed`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Creating {
     pub(crate) at: u8,
-    /// `hand_out` cleared it and the body carries it.
     pub(crate) handed_out: bool,
 }
 
@@ -171,19 +125,15 @@ pub(crate) enum Answer {
 pub(crate) struct Dial {
     pub(crate) at: u8,
     pub(crate) answer: Answer,
-    /// The address was between its retire and its next hand-out, with the firewall intact.
-    pub(crate) owed: bool,
+    pub(crate) owed_reset: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Flush {
-    /// The chain and the hook are deleted.
     Deleted,
-    /// Every rule goes and the chain stays declared.
     Emptied,
 }
 
-/// A branch a `COVERAGE` row names, set by the step that took it.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Took {
     ClearedForCreate,
@@ -199,23 +149,15 @@ pub(crate) enum Took {
 pub(crate) struct State {
     pub(crate) containers: Vec<Container>,
     pub(crate) up: bool,
-    /// `Retired`'s set.
     pub(crate) set: BTreeSet<Ipv4Addr>,
-    /// PLOYZ-RETIRED's rules, `None` when the chain is not declared.
     pub(crate) chain: Option<BTreeSet<Ipv4Addr>>,
-    /// DOCKER-USER jumps to the chain.
     pub(crate) hooked: bool,
-    /// An external flush the keeper has not re-applied since.
     pub(crate) flushed: bool,
     pub(crate) retiring: Option<Retiring>,
     pub(crate) creating: Vec<Creating>,
-    /// `Handed`'s last address, for the rotation.
     pub(crate) last_handed: Option<u8>,
-    /// The re-apply's copy of the set, under `reapply_snapshot_released`.
     pub(crate) snapshot: Option<BTreeSet<Ipv4Addr>>,
-    /// Addresses between a retire's first step and their next hand-out.
-    pub(crate) owed: BTreeSet<u8>,
-    /// The proxy's carried route for the one Service, `None` before any pass routed it.
+    pub(crate) owed_reset: BTreeSet<u8>,
     pub(crate) routed: Option<BTreeSet<usize>>,
     pub(crate) dialed: Option<Dial>,
     pub(crate) routed_deleted: bool,
@@ -289,8 +231,6 @@ impl State {
             .collect()
     }
 
-    /// `Handed::take`: the first free address after the last one handed out, wrapping;
-    /// with none handed out, past the highest taken.
     fn take(&self) -> Option<u8> {
         let taken =
             |at: u8| self.live_at(at) || self.creating.iter().any(|creating| creating.at == at);
@@ -308,13 +248,12 @@ impl State {
         self.set = fenced;
     }
 
-    /// `Retired::hand_out`.
     fn hand_out(&mut self, at: u8) {
         if let Some(cleared) = retired_fence::clear(&self.set, &one(at)) {
             self.write(cleared);
             self.took = Some(Took::ClearedForCreate);
         }
-        self.owed.remove(&at);
+        self.owed_reset.remove(&at);
     }
 
     fn create(&mut self, at: u8, model: &RetiredFence) {
@@ -333,7 +272,6 @@ impl State {
         }
     }
 
-    /// A retire ends once it armed and Docker answered, unless the answer disarms.
     fn settle_retire(&mut self, model: &RetiredFence) {
         let Some(retiring) = self.retiring else {
             return;
@@ -508,7 +446,7 @@ impl Model for RetiredFence {
             creating: Vec::new(),
             last_handed: Some(0),
             snapshot: None,
-            owed: BTreeSet::new(),
+            owed_reset: BTreeSet::new(),
             routed: Some(BTreeSet::from([0])),
             dialed: None,
             routed_deleted: false,
@@ -633,7 +571,7 @@ impl Model for RetiredFence {
                             armed: true,
                             outcome: None,
                         });
-                        state.owed.insert(at);
+                        state.owed_reset.insert(at);
                     }
                 }
                 state.settle_retire(self);
@@ -643,7 +581,7 @@ impl Model for RetiredFence {
                 if outcome.removes() {
                     state.container_mut(id).docker = Docker::Gone;
                 } else {
-                    state.owed.remove(&at);
+                    state.owed_reset.remove(&at);
                 }
                 match &mut state.retiring {
                     Some(retiring) => retiring.outcome = Some(outcome),
@@ -654,7 +592,7 @@ impl Model for RetiredFence {
                             outcome: Some(outcome),
                         });
                         if outcome.removes() {
-                            state.owed.insert(at);
+                            state.owed_reset.insert(at);
                         }
                     }
                 }
@@ -707,7 +645,7 @@ impl Model for RetiredFence {
                 state.chain = None;
                 state.hooked = false;
                 state.flushed = false;
-                state.owed.clear();
+                state.owed_reset.clear();
             }
             Action::Start => {
                 let held = if self.broken.rebuild_keeps_held {
@@ -726,7 +664,7 @@ impl Model for RetiredFence {
                     state.took = Some(Took::StartKeptFence);
                 }
                 if state.chain.is_none() || state.flushed {
-                    state.owed.clear();
+                    state.owed_reset.clear();
                 }
                 state.write(fenced);
                 state.hooked = true;
@@ -738,7 +676,7 @@ impl Model for RetiredFence {
                     .filter(|container| container.docker == Docker::Live)
                     .map(|container| container.at)
                     .collect();
-                state.owed.retain(|at| !live.contains(at));
+                state.owed_reset.retain(|at| !live.contains(at));
             }
             Action::Flush(flush) => {
                 state.flushes -= 1;
@@ -825,7 +763,7 @@ impl Model for RetiredFence {
                 state.dialed = Some(Dial {
                     at,
                     answer,
-                    owed: state.owed.contains(&at) && !state.flushed,
+                    owed_reset: state.owed_reset.contains(&at) && !state.flushed,
                 });
             }
         }
@@ -853,7 +791,7 @@ impl Model for RetiredFence {
             Property::always(STALE_DIAL_RESET, |_, state: &State| {
                 state
                     .dialed
-                    .is_none_or(|dial| !dial.owed || dial.answer == Answer::Reset)
+                    .is_none_or(|dial| !dial.owed_reset || dial.answer == Answer::Reset)
             }),
             Property::always(DELETED_NEVER_ROUTED, |_, state: &State| {
                 !state.routed_deleted
@@ -873,7 +811,7 @@ const COVERAGE: &[Coverage] = &[
         omit: None,
         reached: |_, state| {
             state.dialed.is_some_and(|dial| {
-                dial.owed && dial.answer == Answer::Reset && !state.live_at(dial.at)
+                dial.owed_reset && dial.answer == Answer::Reset && !state.live_at(dial.at)
             })
         },
     },
@@ -978,8 +916,6 @@ fn reads_as(state: &State, action: Action) -> String {
     }
 }
 
-/// `path` in the code's words: each step, then the Containers, the set, the kernel's
-/// chain, the addresses owed a fence and the proxy's route once it ran.
 pub(crate) fn story(path: &[(State, Option<Action>)]) -> String {
     let mut story = String::new();
     let mut led_by: Option<(&State, Action)> = None;
@@ -1006,7 +942,7 @@ pub(crate) fn story(path: &[(State, Option<Action>)]) -> String {
             .chain
             .as_ref()
             .map_or_else(|| "missing".to_owned(), addresses);
-        let owed: BTreeSet<Ipv4Addr> = state.owed.iter().map(|at| ip(*at)).collect();
+        let owed: BTreeSet<Ipv4Addr> = state.owed_reset.iter().map(|at| ip(*at)).collect();
         let dialed = state.dialed.map_or_else(String::new, |dial| {
             format!(" | dial .{} -> {:?}", ip(dial.at).octets()[3], dial.answer)
         });
@@ -1060,7 +996,7 @@ mod tests {
 
     fn dial_unreset_while_owed(state: &State) {
         let dial = state.dialed.expect("a dial");
-        assert!(dial.owed);
+        assert!(dial.owed_reset);
         assert_ne!(dial.answer, Answer::Reset);
     }
 
@@ -1082,9 +1018,6 @@ mod tests {
         checker.assert_properties();
     }
 
-    /// `take` notes the address in `Handed` until Docker answers, so no other create can
-    /// take it, and nothing re-arms an address no Container holds. With the hand-out
-    /// moved outside `endpoint_creates` and two creates in flight, every property holds.
     #[test]
     fn hand_out_unlocked_breaks_nothing_while_take_notes_the_address() {
         let model = RetiredFence {
@@ -1233,10 +1166,6 @@ mod tests {
         )));
     }
 
-    /// A finding: Docker's remove times out and removes the Container anyway. The answer is
-    /// `Failed`, so `retire` disarms, and the removed Container's address answers a stale
-    /// dial with a timeout until its next hand-out, as with no fence. The other properties
-    /// hold.
     #[test]
     fn finding_a_timed_out_remove_unfences_a_removed_container() {
         let model = RetiredFence {

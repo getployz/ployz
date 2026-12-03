@@ -300,7 +300,6 @@ impl NetworkPlane {
         )
     }
 
-    /// The reset fence this start rebuilt, for the Containers' Docker to arm and clear.
     pub(crate) fn retired(&self) -> Arc<Retired> {
         Arc::clone(&self.retired)
     }

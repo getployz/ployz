@@ -116,8 +116,6 @@ pub struct LocalDocker {
     /// Peer pulls: their Docker CLI and its host, their ledger of staging names, the
     /// retention lock, and the sweep.
     peer_pulls: Arc<peer_pull::PeerPulls>,
-    /// Armed before a bridge Container's removal and cleared before its address is handed
-    /// out again.
     retired: Arc<crate::network::Retired>,
 }
 
@@ -180,8 +178,6 @@ impl LocalDocker {
         &self.client
     }
 
-    /// This Docker with removed Containers' addresses fenced in `retired`, without which it
-    /// fences none.
     pub(crate) fn with_retired(self, retired: Arc<crate::network::Retired>) -> Self {
         Self { retired, ..self }
     }
@@ -1446,8 +1442,6 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Network(#[from] crate::network::NetworkError),
-    /// The firewall couldn't fence a Container's address before its removal, or clear one
-    /// before it was handed out.
     #[error("this Server's firewall could not update the reset fence on its ployz network")]
     AddressFence(#[source] Box<crate::network::NetworkError>),
     #[error(transparent)]

@@ -1089,8 +1089,6 @@ impl NetworkPlane {
         let _ = self.rejoin_with(member, endpoint, ipv4, stopped).await;
     }
 
-    /// `ipv4` cleared of the reset fence for `member` to join at, or `None` once that's
-    /// reported, and the member stays as it is.
     async fn hand_out(&self, member: &BridgeMember, ipv4: Ipv4Addr) -> Option<HandedOut> {
         self.retired
             .hand_out(ipv4)

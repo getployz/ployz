@@ -19,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ReplicatedStore, Wake,
-        WatchPolicy,
+        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ProxyState, ReplicatedStore,
+        Wake, WatchPolicy,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -118,15 +118,11 @@ fn serves_nothing(
     local.all(|observation| observation.runtime.at_rest())
 }
 
-/// This Machine's `proxy:` row as this watcher, its only writer, last read or wrote it.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ProxyRow {
     Unread,
     Serving,
-    /// `acks_dropped` once its route acks are deleted with the row's write.
-    Disabled {
-        acks_dropped: bool,
-    },
+    Disabled { acks_dropped: bool },
 }
 
 fn newest_local_ingress(machine: &Machine, containers: &[ServiceContainer]) -> Option<ContainerId> {
@@ -433,13 +429,16 @@ where
                 };
                 if matches!(off, Some(Ok(None))) {
                     load = CaddyLoad::Unapplied;
-                    let closed = if caddy::is_closed(&config_file) {
+                    let closed = if matches!(
+                        caddy::read_closed(&config_file),
+                        caddy::Closed::Yes | caddy::Closed::Unreadable
+                    ) {
                         Ok(())
                     } else {
                         let (path, config) = (config_file.clone(), caddy::closed_config(&machine));
                         off_runtime(move || caddy::write_config(&path, &config)).await
                     };
-                    let drop_acks = every_machine_disables(&replicated).await;
+                    let drop_acks = every_machine_skips_disabled_acks(&replicated).await;
                     let wanted = ProxyRow::Disabled {
                         acks_dropped: drop_acks,
                     };
@@ -449,7 +448,7 @@ where
                             Ok(())
                         }
                         Ok(()) => replicated
-                            .publish_proxy(&machine.id, true, drop_acks)
+                            .publish_proxy(&machine.id, ProxyState::Disabled { drop_acks })
                             .await
                             .map_err(|error| ployz_core::error_chain::inline(&error)),
                     };
@@ -487,8 +486,10 @@ where
                     continue;
                 }
                 if matches!(proxy, ProxyRow::Disabled { .. }) {
-                    // Readers count this proxy again before it loads anything.
-                    match replicated.publish_proxy(&machine.id, false, false).await {
+                    match replicated
+                        .publish_proxy(&machine.id, ProxyState::Serving)
+                        .await
+                    {
                         Ok(()) => {
                             proxy = ProxyRow::Serving;
                             continue;
@@ -574,7 +575,14 @@ where
                             (pass, result)
                         }
                     },
-                    Ok(None) if caddy::is_closed(&config_file) => (PassOutcome::Unanswered, Ok(())),
+                    Ok(None)
+                        if matches!(
+                            caddy::read_closed(&config_file),
+                            caddy::Closed::Yes | caddy::Closed::Unreadable
+                        ) =>
+                    {
+                        (PassOutcome::Unanswered, Ok(()))
+                    }
                     Ok(None) if load.skip(&input, Through::File) => {
                         (PassOutcome::Written { input }, Ok(()))
                     }
@@ -751,8 +759,7 @@ fn dials(
         .collect()
 }
 
-/// Whether every Machine skips a disabled proxy's acks, so this one may drop its own.
-async fn every_machine_disables(replicated: &ReplicatedStore) -> bool {
+async fn every_machine_skips_disabled_acks(replicated: &ReplicatedStore) -> bool {
     replicated.machines().await.is_ok_and(|machines| {
         machines.incomplete_ids.is_empty()
             && machines.observations.iter().all(|machine| {

@@ -52,7 +52,6 @@ pub(super) struct Projection {
 
 pub(super) struct ProjectionInputs {
     pub(super) observations: Vec<ContainerObservation>,
-    /// Rows the replica holds without every column yet, so their copies stay carried.
     pub(super) incomplete: BTreeSet<ContainerId>,
     pub(super) cluster: Option<ClusterName>,
     pub(super) reach: Reach,

@@ -1260,8 +1260,6 @@ mod tests {
         }
     }
 
-    /// The web servers `server set --accepts-ingress=false` removes from a Server whose
-    /// daemon advertises `capabilities`.
     async fn removed_by_turning_ingress_off(
         capabilities: std::collections::BTreeSet<String>,
     ) -> Vec<ployz_core::ContainerLocator> {
@@ -1371,8 +1369,6 @@ mod tests {
         );
     }
 
-    /// An older daemon still counts a Server without ingress as a proxy that must confirm
-    /// routes, so its web server stays until every Server can skip it.
     #[tokio::test(start_paused = true)]
     async fn turning_ingress_off_keeps_the_web_server_while_a_server_runs_an_older_release() {
         let mut older = ployz_core::served_capabilities();

@@ -1468,10 +1468,6 @@ impl Lifecycle {
     /// leave a Container no record describes. A Container Docker no longer has is
     /// settled only if a record of it remained, so a name that was never ours still
     /// answers not found.
-    ///
-    /// An asked removal fences the Container's bridge addresses first, so a proxy that
-    /// still dials it gets a reset and retries another copy. A fence that fails refuses
-    /// the removal, and a removal that fails clears the fence.
     async fn retire(&self, container_id: &ContainerId, how: How) -> Result<(), Error> {
         let (removed, kept) = match how {
             How::Asked { volumes, force } => {

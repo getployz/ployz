@@ -269,8 +269,7 @@ impl Inspected {
         })
     }
 
-    /// The addresses the Container holds or is pinned to on the ployz bridge. A stopped one
-    /// holds none, but keeps its pin.
+    /// Docker clears a stopped Container's address but keeps its pin.
     pub(crate) fn bridge_addresses(&self) -> BTreeSet<Ipv4Addr> {
         let Some(endpoint) = self
             .network_settings

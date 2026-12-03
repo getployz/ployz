@@ -488,8 +488,6 @@ impl LocalMachine {
         .collect()
     }
 
-    /// Only copies some ack row names can pass, so only those rows are read. When no
-    /// Machine must ack, every copy of the Service that may serve can.
     async fn routed(&self, copy: &CopyState) -> Result<Routed, Error> {
         let replicated = self.replicated()?;
         let (rows, membership) = tokio::try_join!(
@@ -536,8 +534,7 @@ impl LocalMachine {
     /// proxy. A Machine list that is only partly replicated never passes, and a copy
     /// on a Down Machine serves no one. A copy on another Machine counts only if its
     /// owner answers that it is In and not leaving; one that doesn't answer counts as
-    /// gone, so the copy stays In. When no Machine must ack, a sibling counts only while
-    /// it may serve.
+    /// gone, so the copy stays In.
     async fn last_in(
         &self,
         copy: &CopyState,

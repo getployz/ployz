@@ -22,13 +22,11 @@ pub(crate) enum Ackers {
         named: BTreeMap<MachineId, MachineName>,
         unnamed: Vec<MachineId>,
     },
-    /// Every Machine is known and up ones exist, and each one's Ingress Proxy is disabled.
     NoneMustAck,
     Unread,
 }
 
 impl Ackers {
-    /// Every Machine that must ack is known, and there is at least one, or none must.
     pub(crate) fn complete(&self) -> bool {
         matches!(self, Self::Known(machines) if !machines.is_empty()) || *self == Self::NoneMustAck
     }
@@ -67,9 +65,6 @@ pub(crate) struct Membership {
     pub(crate) down: BTreeSet<MachineId>,
 }
 
-/// Machines whose ingress must ack: every one not reported Down, or every one
-/// when membership cannot be sampled, less those that take no ingress and whose
-/// Ingress Proxy is in `disabled`.
 pub(crate) async fn sample_ackers(
     machines: &ReplicatedObservations<Machine, MachineId>,
     disabled: &BTreeSet<MachineId>,

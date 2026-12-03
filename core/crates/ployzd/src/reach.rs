@@ -55,9 +55,6 @@ impl Reach {
 
     /// The routes the observed `containers` give, carrying the route kept by [`Self::keep`].
     ///
-    /// The carried route keeps a copy only while its row is in `containers` or among the
-    /// `incomplete` rows, so a deleted copy is never dialed again.
-    ///
     /// `kept` narrows both: a copy it doesn't admit is neither routed now nor carried from
     /// an earlier pass, so a signed copy that is Pending or on a Down Machine never falls
     /// back to one. A carried route with only such copies counts as never routed, so its

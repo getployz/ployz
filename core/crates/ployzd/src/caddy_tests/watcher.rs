@@ -1853,7 +1853,10 @@ async fn routed_addresses_are_empty_on_a_machine_that_takes_no_ingress() {
     .await
     .expect("no Caddy runs here, so this Machine routes nothing")
     .unwrap();
-    assert!(crate::ingress::caddy::is_closed(&caddyfile));
+    assert_eq!(
+        crate::ingress::caddy::read_closed(&caddyfile),
+        crate::ingress::caddy::Closed::Yes
+    );
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -3234,11 +3237,8 @@ struct WatchState {
     lose_next_transaction_response: Arc<AtomicBool>,
     fail_queries: Arc<AtomicBool>,
     machine: Arc<Mutex<Option<Machine>>>,
-    /// This Machine's `proxy:` row.
     proxy: Arc<Mutex<Option<String>>>,
-    /// The config file the watcher writes, read when its proxy row says disabled.
     config_file: Arc<Mutex<Option<PathBuf>>>,
-    /// That config file, and the transaction that wrote the row, when it said disabled.
     at_disable: Arc<Mutex<Option<AtDisable>>>,
 }
 
@@ -3590,8 +3590,6 @@ async fn caddyfile_where(path: &Path, what: &str, done: impl Fn(&str) -> bool) -
     .unwrap_or_else(|_| panic!("{what}"))
 }
 
-/// The fixture's Machine as a Server without ingress whose Ingress Proxy is gone, in a
-/// Cluster where every Server advertises `served`.
 fn without_ingress(state: &WatchState, served: BTreeSet<String>) {
     let mut row = state.machine.lock().unwrap();
     let row = row.as_mut().expect("watch fixture has a Machine row");
@@ -3649,7 +3647,11 @@ async fn a_server_without_ingress_closes_its_caddy_config_before_saying_its_prox
         })
         .await;
     let (config, transaction) = state.at_disable.lock().unwrap().clone().unwrap();
-    assert!(crate::ingress::caddy::is_closed(&config_file), "{config}");
+    assert_eq!(
+        crate::ingress::caddy::read_closed(&config_file),
+        crate::ingress::caddy::Closed::Yes,
+        "{config}"
+    );
     assert!(!config.contains("10.210.1.2:80"), "{config}");
     assert!(
         transaction
@@ -3732,7 +3734,10 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
     state.wait_for_ack_transactions(2).await;
 
     assert_eq!(proxy_disabled(&state), Some(false));
-    assert!(crate::ingress::caddy::is_closed(&config_file));
+    assert_eq!(
+        crate::ingress::caddy::read_closed(&config_file),
+        crate::ingress::caddy::Closed::Yes
+    );
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();

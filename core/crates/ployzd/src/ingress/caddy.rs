@@ -303,8 +303,6 @@ pub(crate) fn write_config(path: &Path, config: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The config a Caddy on a Server that serves no web traffic starts from: its admin and
-/// logs, and no `http` app, so nothing listens on 80, 443 or the origin socket.
 pub(crate) fn closed_config(machine: &Machine) -> String {
     let mut config = config(&IngressProjection {
         machine: machine.clone(),
@@ -317,13 +315,26 @@ pub(crate) fn closed_config(machine: &Machine) -> String {
     config.to_string()
 }
 
-/// Whether the config file at `path` is a [`closed_config`]. A file that can't be read,
-/// though it exists, counts as closed, so a Caddy starting from it opens nothing.
-pub(crate) fn is_closed(path: &Path) -> bool {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Closed {
+    Yes,
+    No,
+    Unreadable,
+}
+
+pub(crate) fn read_closed(path: &Path) -> Closed {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-            .is_ok_and(|config| config.pointer("/apps/http").is_none()),
-        Err(error) => error.kind() != io::ErrorKind::NotFound,
+        Ok(bytes) => {
+            if serde_json::from_slice::<Value>(&bytes)
+                .is_ok_and(|config| config.pointer("/apps/http").is_none())
+            {
+                Closed::Yes
+            } else {
+                Closed::No
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Closed::No,
+        Err(_) => Closed::Unreadable,
     }
 }
 

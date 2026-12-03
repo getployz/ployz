@@ -1569,8 +1569,6 @@ impl ReplicatedStore {
         Ok(())
     }
 
-    /// The Machines whose `proxy:` row says their Ingress Proxy is disabled. A row that
-    /// won't decode reads as not disabled.
     pub(crate) async fn disabled_proxies(&self) -> Result<BTreeSet<MachineId>, Error> {
         let query = self
             .api
@@ -1590,7 +1588,6 @@ impl ReplicatedStore {
             .collect())
     }
 
-    /// Whether `machine_id`'s own `proxy:` row says its Ingress Proxy is disabled.
     pub(crate) async fn proxy_disabled(&self, machine_id: &MachineId) -> Result<bool, Error> {
         let query = self
             .api
@@ -1606,14 +1603,12 @@ impl ReplicatedStore {
             .is_some_and(|row| row.disabled))
     }
 
-    /// Write `machine_id`'s `proxy:` row, and with `drop_acks`, delete its route acks in
-    /// the same transaction.
     pub(crate) async fn publish_proxy(
         &self,
         machine_id: &MachineId,
-        disabled: bool,
-        drop_acks: bool,
+        state: ProxyState,
     ) -> Result<(), Error> {
+        let disabled = matches!(state, ProxyState::Disabled { .. });
         let mut statements = vec![Statement::new(
             "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             [
@@ -1621,7 +1616,7 @@ impl ReplicatedStore {
                 json!(serde_json::to_string(&ProxyRow { v: 1, disabled })?),
             ],
         )];
-        if drop_acks {
+        if state == (ProxyState::Disabled { drop_acks: true }) {
             statements.push(Statement::new(
                 "DELETE FROM ingress_routes WHERE machine_id = ?",
                 [json!(machine_id)],
@@ -1903,18 +1898,21 @@ fn forget_statements(machine_id: &MachineId) -> Vec<Statement> {
         .collect()
 }
 
-/// `cluster` keys holding each Machine's [`ProxyRow`]; only that Machine writes its own.
 const PROXY_KEY_PREFIX: &str = "proxy:";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProxyState {
+    Serving,
+    Disabled { drop_acks: bool },
+}
 
 fn proxy_key(machine_id: &MachineId) -> String {
     format!("{PROXY_KEY_PREFIX}{machine_id}")
 }
 
-/// What a Machine says of its own Ingress Proxy.
 #[derive(serde::Deserialize, serde::Serialize)]
 struct ProxyRow {
     v: u8,
-    /// It takes no ingress, runs no Ingress Proxy, and its Caddy config listens on nothing.
     disabled: bool,
 }
 

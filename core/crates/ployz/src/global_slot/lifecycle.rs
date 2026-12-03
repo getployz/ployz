@@ -36,12 +36,6 @@ pub(crate) async fn participating(
         .ok_or_else(|| RpcError::conflict("the Server does not observe itself participating"))
 }
 
-/// Remove `machine_id`'s Ingress Proxy once this entry lists its ingress role off, so
-/// nothing the entry plans next places it again.
-///
-/// # Errors
-///
-/// As [`crate::cluster::wait_for_role`] and [`retire_ingress_proxy`].
 pub(crate) async fn retire_once_listed_off(
     client: &mut Client,
     machine_id: &MachineId,

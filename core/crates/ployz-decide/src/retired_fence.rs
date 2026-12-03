@@ -6,8 +6,7 @@
 use std::{collections::BTreeSet, net::Ipv4Addr};
 
 /// What the fence holds after a Container holding `addresses` is armed, ahead of Docker's
-/// remove. It is written even when nothing is new, since the chain may have lost a rule the
-/// set still holds.
+/// remove.
 #[must_use]
 pub fn arm(fenced: &BTreeSet<Ipv4Addr>, addresses: &BTreeSet<Ipv4Addr>) -> BTreeSet<Ipv4Addr> {
     fenced.union(addresses).copied().collect()

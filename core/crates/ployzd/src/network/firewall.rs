@@ -17,7 +17,8 @@ use crate::dns;
 use super::{
     CORROSION_GOSSIP_PORT, DOCKER_NETWORK_NAME, MACHINE_API_PORT, NetworkError,
     TUNNEL_NETWORK_NAME, UNREGISTRY_PORT, WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
-    bridge::retired::Retired, docker_firewall::Ipv6Off,
+    bridge::retired::{Fenced, Retired},
+    docker_firewall::Ipv6Off,
 };
 
 const INPUT_CHAIN: &str = "PLOYZ-INPUT";
@@ -30,8 +31,6 @@ const BUILD_FORWARD_CHAIN: &str = "PLOYZ-BUILD-FORWARD";
 const TUNNEL_FORWARD_CHAIN: &str = "PLOYZ-TUNNEL-FORWARD";
 /// Hooked first in DOCKER-USER for traffic into the ployz bridge.
 const FENCE_CHAIN: &str = "PLOYZ-FENCE";
-/// Hooked first in DOCKER-USER, ahead of [`FENCE_CHAIN`]: a reset for each new TCP
-/// connection to an address [`Retired`] fences.
 const RETIRED_CHAIN: &str = "PLOYZ-RETIRED";
 /// Where PLOYZ-FENCE sends each packet between two preview addresses on this bridge. It ends
 /// in a drop, and the daemon puts the preview Namespaces' own chains ahead of it.
@@ -161,14 +160,12 @@ enum PreviewSets {
     Kept,
 }
 
-/// Called with [`Retired`]'s set lock and then [`writer`] held, `fenced` being that set, so
-/// rewriting [`RETIRED_CHAIN`] from it never puts back an address handed out since.
 fn install(
     subnet: MachineSubnet,
     management_address: ManagementAddress,
     fence: BridgeFence,
     previews: PreviewSets,
-    fenced: &BTreeSet<Ipv4Addr>,
+    fenced: &Fenced<'_>,
 ) -> Result<Restored, NetworkError> {
     let mut restored = Restored::default();
     let hooks: Vec<Hook> = hooks(subnet).into_iter().chain(fence_hooks()).collect();
@@ -320,8 +317,6 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     hooks
 }
 
-/// Ahead of every other rule in DOCKER-USER, so whatever an operator or the fence accepts
-/// first, a new connection to a fenced address still gets its reset.
 fn retired_hook() -> Hook {
     Hook {
         program: "iptables",
@@ -332,8 +327,7 @@ fn retired_hook() -> Hook {
     }
 }
 
-/// [`RETIRED_CHAIN`] declared with a rule for each of `fenced`. A SYN alone matches, so a
-/// flow that was open before its Container went keeps draining.
+/// A SYN alone matches, so a flow that was open before its Container went keeps draining.
 fn retired_chain(fenced: &BTreeSet<Ipv4Addr>) -> String {
     let mut chain = format!(":{RETIRED_CHAIN} - [0:0]\n");
     for address in fenced {
@@ -344,7 +338,6 @@ fn retired_chain(fenced: &BTreeSet<Ipv4Addr>) -> String {
     chain
 }
 
-/// The addresses `iptables -S` lists [`RETIRED_CHAIN`] fencing.
 fn retired_listing(listing: &str) -> BTreeSet<Ipv4Addr> {
     let rule = format!("-A {RETIRED_CHAIN} -d ");
     listing
@@ -359,29 +352,31 @@ fn retired_listing(listing: &str) -> BTreeSet<Ipv4Addr> {
         .collect()
 }
 
-/// Replace [`RETIRED_CHAIN`] with `fenced`'s rules in one commit. Called with [`Retired`]'s
-/// set lock held.
-pub(super) fn write_retired(fenced: &BTreeSet<Ipv4Addr>) -> Result<(), NetworkError> {
+pub(super) fn write_retired(
+    fenced: &mut Fenced<'_>,
+    next: BTreeSet<Ipv4Addr>,
+) -> Result<(), NetworkError> {
     let _writer = writer();
     restore(
         "iptables",
-        &format!("*filter\n{}COMMIT\n", retired_chain(fenced)),
-    )
+        &format!("*filter\n{}COMMIT\n", retired_chain(&next)),
+    )?;
+    fenced.set(next);
+    Ok(())
 }
 
-/// Settle [`RETIRED_CHAIN`] at daemon start: what it still fences, which a ployzd restart
-/// leaves in the kernel, less `held`, written back and returned; nothing when `held` is
-/// unknown. Called with [`Retired`]'s set lock held.
 pub(super) fn rebuild_retired(
+    fenced: &mut Fenced<'_>,
     held: Option<&BTreeSet<Ipv4Addr>>,
-) -> Result<BTreeSet<Ipv4Addr>, NetworkError> {
+) -> Result<(), NetworkError> {
     let _writer = writer();
     let Some(held) = held else {
         restore(
             "iptables",
             &format!("*filter\n{}COMMIT\n", retired_chain(&BTreeSet::new())),
         )?;
-        return Ok(BTreeSet::new());
+        fenced.set(BTreeSet::new());
+        return Ok(());
     };
     let output = Command::new("iptables")
         .args(waiting(&["-t", "filter", "-S", RETIRED_CHAIN]))
@@ -392,12 +387,13 @@ pub(super) fn rebuild_retired(
         Some(1) => BTreeSet::new(),
         _ => return Err(NetworkError::failed("iptables".as_ref(), &output)),
     };
-    let fenced = ployz_decide::retired_fence::rebuild(&in_kernel, held);
+    let rebuilt = ployz_decide::retired_fence::rebuild(&in_kernel, held);
     restore(
         "iptables",
-        &format!("*filter\n{}COMMIT\n", retired_chain(&fenced)),
+        &format!("*filter\n{}COMMIT\n", retired_chain(&rebuilt)),
     )?;
-    Ok(fenced)
+    fenced.set(rebuilt);
+    Ok(())
 }
 
 /// The fence's hooks outside PLOYZ-FENCE's own jump. Only [`remove_fence`] takes them
@@ -1781,9 +1777,6 @@ mod tests {
         );
     }
 
-    /// A displaced or flushed reset fence comes back first in DOCKER-USER with every address
-    /// it held, a re-apply never empties a live one, and a restart reads it back from the
-    /// kernel less the addresses Containers hold.
     #[test]
     #[ignore = "needs root and ip netns"]
     fn the_reset_fence_survives_reapplies_and_restarts_but_never_a_held_address() {

@@ -39,7 +39,7 @@ use tonic::Request;
 
 use super::MachineService;
 use crate::corrosion::{
-    AdminClient, IngressRouteAck, IngressRouteChange, IngressRouteRow, MachineView,
+    AdminClient, IngressRouteAck, IngressRouteChange, IngressRouteRow, MachineView, ProxyState,
     ReplicatedStore, fake_cluster::FakeCluster,
 };
 use crate::docker::{
@@ -80,7 +80,6 @@ struct Fleet {
     silent: Arc<Mutex<BTreeSet<MachineId>>>,
     /// The next peer inspect of a copy on this Machine waits on the gate.
     held: HeldInspect,
-    /// The Machine each peer inspect asked.
     inspected: Arc<Mutex<Vec<MachineId>>>,
 }
 
@@ -2879,7 +2878,6 @@ async fn a_resend_during_a_leave_re_observes_its_copy() {
     takes_creations_again(node, "a failed Leave").await;
 }
 
-/// Machine `index` takes no ingress, and its Ingress Proxy is disabled.
 async fn disabled_proxy(fleet: &Fleet, index: usize) {
     let row = Machine {
         accepts_ingress: false,
@@ -2894,7 +2892,7 @@ async fn disabled_proxy(fleet: &Fleet, index: usize) {
         .unwrap();
     fleet
         .store
-        .publish_proxy(&row.id, true, true)
+        .publish_proxy(&row.id, ProxyState::Disabled { drop_acks: true })
         .await
         .unwrap();
 }
@@ -2939,7 +2937,7 @@ async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
         publication.publish(worker).await.unwrap();
         fleet
             .store
-            .publish_proxy(&worker.id, true, true)
+            .publish_proxy(&worker.id, ProxyState::Disabled { drop_acks: true })
             .await
             .unwrap();
     }

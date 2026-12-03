@@ -115,7 +115,6 @@ fn pass(
     pass_beside(copies, &BTreeSet::new(), down, routed)
 }
 
-/// [`pass`] with `incomplete` rows the replica holds without every column.
 fn pass_beside(
     copies: impl IntoIterator<Item = ContainerObservation>,
     incomplete: &BTreeSet<ContainerId>,
@@ -338,8 +337,6 @@ fn a_routed_copy_whose_row_is_incomplete_stays_in_caddy() {
     assert_eq!(next.dialed, Some(BTreeSet::from([1])));
 }
 
-/// A proxy carries a copy on a Down Machine while its sibling enters. Once the copy's
-/// row is deleted, as when its Server is removed, no later pass dials it.
 #[test]
 fn a_carried_copy_whose_row_is_deleted_never_comes_back_into_the_route() {
     let entering = copy(2, machine('b'), CopyRotation::Pending);
