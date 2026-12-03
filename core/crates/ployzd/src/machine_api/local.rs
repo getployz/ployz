@@ -957,11 +957,10 @@ impl MachineRpc for MachineService {
         let now = ployz_core::authority::Timestamp::now();
         #[cfg(test)]
         if let Some(github) = &self.github {
-            return finish(
+            return verified(
                 local
                     .verify_rule_build(&request.proof, target, github.as_ref(), github.now(now))
-                    .await
-                    .map(|verified| ployz_core::RuleBuildVerified { verified }),
+                    .await,
             );
         }
         let Some(github) = crate::machine::local_machine::rule_grant::GithubOnline::shared() else {
@@ -969,11 +968,10 @@ impl MachineRpc for MachineService {
                 "This Server cannot reach GitHub to check a rule build",
             ));
         };
-        finish(
+        verified(
             local
                 .verify_rule_build(&request.proof, target, github, now)
-                .await
-                .map(|verified| ployz_core::RuleBuildVerified { verified }),
+                .await,
         )
     }
 
@@ -1586,6 +1584,17 @@ fn upgrade_error(error: crate::installer::upgrade::Error) -> Result<RpcError, St
         | Error::Admission(mutation::Error::Io(_)) => RpcErrorCode::Internal,
     };
     Ok(RpcError::caused(code, &error))
+}
+
+/// A rule build's check: GitHub keeping this Machine from deciding is Unavailable, so the
+/// caller tells it apart from a refusal of the build.
+fn verified(result: Result<ployz_core::authority::VerifiedBuild, LocalMachineError>) -> Answer {
+    match result {
+        Err(LocalMachineError::RuleDeployRefused(refusal)) if refusal.undecided() => Err(
+            ployz_core::rpc::caused_status(tonic::Code::Unavailable, &refusal),
+        ),
+        result => finish(result.map(|verified| ployz_core::RuleBuildVerified { verified })),
+    }
 }
 
 fn finish(result: Result<impl Into<RpcResponse>, LocalMachineError>) -> Answer {

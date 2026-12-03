@@ -120,3 +120,33 @@ fn a_rule_gate_names_what_a_person_runs_only_when_that_helps() {
         assert_eq!(got_details, details, "{name}: details");
     }
 }
+
+#[test]
+fn a_rule_builds_check_refuses_under_the_rules_gate_and_github_failing_is_unavailable() {
+    use crate::github::head::HeadError;
+    use crate::machine::local_machine::rule_deploy::RuleDeployRefusal;
+    use ployz_core::authority::MismatchField;
+
+    let answer = |refusal| {
+        super::verified(Err(Error::RuleDeployRefused(refusal)))
+            .expect_err("a refused check fails the call as a status")
+    };
+    let refused = answer(RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
+        field: MismatchField::Commit,
+    }));
+    assert_eq!(refused.code(), tonic::Code::PermissionDenied);
+    assert_eq!(
+        status_details(refused.details()).unwrap(),
+        json!({ "capability": ployz_core::DEPLOY_RULE_CAPABILITY })
+    );
+    for undecided in [
+        RuleDeployRefusal::Head(HeadError::Status {
+            status: reqwest::StatusCode::BAD_GATEWAY,
+        }),
+        RuleDeployRefusal::Rule(AuthorityRefusal::Mismatch {
+            field: MismatchField::GitHubClient,
+        }),
+    ] {
+        assert_eq!(answer(undecided).code(), tonic::Code::Unavailable);
+    }
+}

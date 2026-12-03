@@ -124,6 +124,26 @@ impl RuleDeployRefusal {
             Self::Rule(_) | Self::Proof(_) | Self::Head(_) | Self::Pull(_) => None,
         }
     }
+
+    /// Whether GitHub, not the build, kept this Machine from deciding: it could not reach
+    /// GitHub or GitHub's keys, GitHub failed, or the token ran out before the check.
+    pub(crate) fn undecided(&self) -> bool {
+        use crate::github::{
+            head::HeadError,
+            oidc::{ProofRefusal, TokenRefusal},
+        };
+        match self {
+            Self::Rule(AuthorityRefusal::Mismatch {
+                field: MismatchField::GitHubClient,
+            })
+            | Self::Proof(ProofRefusal::Token(TokenRefusal::Keys(_) | TokenRefusal::Lifetime(_)))
+            | Self::Head(HeadError::Unavailable(_)) => true,
+            Self::Head(HeadError::Status { status }) => {
+                status.is_server_error() || status.as_u16() == 429
+            }
+            Self::Rule(_) | Self::Proof(_) | Self::Head(_) | Self::Pull(_) => false,
+        }
+    }
 }
 
 /// A rule's build that passed every online check here: the token, its audience, the
