@@ -50,11 +50,6 @@ export function namesReview(current: string, given: string) {
   return reviewed === current || reviewed.startsWith(`${current}:`);
 }
 
-/**
- * Whether `entry`'s Service builds from source under the automatic deploy rule, so no passkey signs a version of it. The
- * Deploy's tap may sign the rule with it, a revoked one included, and each Server checks the build against the rule
- * that stands.
- */
 export const underRule = ({ needs }: Unsigned) => needs === "rule" || needs === "rebuild";
 
 /**

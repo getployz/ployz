@@ -1,13 +1,6 @@
-/**
- * An Environment's automatic deploy rule as the browser reads it, and revoking it: the ending generation is drafted
- * with the ployz-core code the CLI and the Servers run, and the person's passkey answers it with a prompt of its own.
- * A Save or Deploy signs the rule (see `save-tap.ts` and `deploy-tap.ts`). Cloud keeps and relays the answered rule and can
- * change none of it.
- */
 import type { AutoDeployRule, RuleDraft, RuleView, Signed } from "@ployz/sdk";
 import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 
-/** Why a rule couldn't be revoked, in words the dialog shows as they are. */
 export class RuleRefused extends Error {}
 
 /** The rule the Environment keeps, ended or not, or null before the first approval. */
@@ -30,7 +23,6 @@ export const ruleOn = (view: Pick<RuleView, "rule">) => {
 /** What ployz-core said keeps the rule from being drafted, as the dialog shows it. */
 const drafting = (message: string | null) => new RuleRefused(message || "This browser couldn't draft the rule. Try again.");
 
-/** The generation that revokes the kept rule. */
 export async function draftEnd(view: RuleView, now = Date.now()): Promise<RuleDraft> {
   const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
   try {

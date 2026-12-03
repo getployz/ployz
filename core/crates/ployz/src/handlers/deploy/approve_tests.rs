@@ -296,7 +296,6 @@ fn a_built_service_the_kept_rule_no_longer_approves_is_refused_before_signing() 
         ..kept_over_web(false)
     };
 
-    // An ended rule builds nothing until a Deploy signs it again.
     for ruled in [changed, moved, kept_over_web(true), Ruled::default()] {
         let error = ruled.building(web_and_api()).unwrap_err();
         assert_eq!(

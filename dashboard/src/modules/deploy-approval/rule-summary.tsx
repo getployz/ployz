@@ -3,12 +3,10 @@ import { Badge } from "#/components/ui/badge";
 
 type Summary = RuleDraft["summary"];
 
-/** Where the rule deploys from: a repository's branch, or a registry repository. */
 export const ruleSource = (summary: Summary) => summary.source.kind === "github"
   ? `${summary.source.repository} on ${summary.source.branch}`
   : summary.source.repository;
 
-/** What signing the rule approves: pushes to its branch, or images pushed to its repository. */
 export const ruleApproves = (summary: Summary) =>
   `Approves ${summary.source.kind === "github" ? "pushes from" : "images pushed to"} ${ruleSource(summary)}`;
 

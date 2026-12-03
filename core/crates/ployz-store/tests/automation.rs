@@ -1388,8 +1388,6 @@ fn a_status_or_conclusion_github_adds_later_reads_other() {
     assert_eq!(conclusion, ployz_store::CheckConclusion::Other);
 }
 
-/// Sign `generation` of an automatic deploy rule over web's and api's settings and keep it
-/// with a Save of what is staged, as a Save's tap signs it.
 fn approve_rule(
     store: &ConfigStore,
     who: &Actor,
@@ -1553,7 +1551,6 @@ fn a_save_that_keeps_a_rule_without_its_review_saves_nothing_staged_after_the_ta
     assert_eq!(staged_version(&store, &who), moved, "nothing was saved");
 }
 
-/// End rule 9 at `generation`, as Revoke does.
 fn end_rule(store: &ConfigStore, who: &Actor, generation: u64) {
     use ployz_core::authority::{Signed, Signer};
     let mut rule = signed_rule(store, who, (9, generation, "main"), false)
@@ -2048,7 +2045,6 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
             ("api".to_owned(), Needs::Rebuild)
         ]
     );
-    // Once the person revokes the rule, only a Deploy that signs it again builds them.
     end_rule(&store, &who, 3);
     assert_eq!(
         unsigned(&store, &who),
@@ -2060,8 +2056,6 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
     assert_eq!(sources(&store, &who, &[]), ["web", "api"]);
 }
 
-// Catches a revoked rule leaving a Deploy no Source step to sign, so a new push can't be
-// deployed at all; and a Deploy without one turning the rule back on.
 #[test]
 fn a_deploy_signs_a_revoked_rule_again_only_with_its_own_source_step() {
     let (store, who) = shop();
@@ -2096,8 +2090,6 @@ fn a_deploy_signs_a_revoked_rule_again_only_with_its_own_source_step() {
     assert_eq!(sources(&store, &who, &[]), Vec::<String>::new());
 }
 
-// Catches turning a Service's Auto-deploy off dropping it from the rule the next Save or
-// Deploy signs, so a Deploy of its new push has no rule to build under.
 #[test]
 fn turning_auto_deploy_off_keeps_the_service_in_the_rule_a_tap_drafts() {
     let (store, who) = shop();

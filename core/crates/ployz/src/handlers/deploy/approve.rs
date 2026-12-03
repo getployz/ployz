@@ -378,12 +378,6 @@ impl Ruled {
     }
 }
 
-/// The rule the Environment keeps, and the one a Deploy at review `version` signs with its
-/// versions when what it saves isn't what the kept rule approves, drafted as the
-/// dashboard's Deploy tap drafts it. No draft when it needs none, or after a warning when
-/// it can't be read or drafted: the Deploy goes on without it, and pushes wait. A rule the
-/// person ended is signed again only for the branch of what the Deploy builds, `sourced`,
-/// which the sheet shows before the Device signs.
 fn source(
     matches: &ArgMatches,
     store: &Store,
@@ -436,24 +430,25 @@ fn source(
         return ruled(None);
     }
     let on = reopens(&basis, sourced).map(SourceOn::Branch);
-    // A live registry rule is approved in the dashboard alone; this Deploy signs versions.
-    if on.is_none()
-        && (source_need(&basis) == SourceNeed::None
-            || kept
-                .as_ref()
-                .is_some_and(|kept| kept.source.registry().is_some()))
-    {
+    let kept_registry_rule = kept
+        .as_ref()
+        .is_some_and(|kept| kept.source.registry().is_some());
+    let kept_rule_stands = source_need(&basis) == SourceNeed::None || kept_registry_rule;
+    if on.is_none() && kept_rule_stands {
         return ruled(None);
     }
+    let kept_builder = (kept.as_ref())
+        .and_then(|kept| kept.source.github())
+        .map(|kept| kept.builder.clone());
+    let builder = match (&on, kept_builder) {
+        (None, Some(kept)) => kept,
+        (Some(_), _) | (None, None) => Builder::pinned(),
+    };
     let terms = RuleTerms {
         cluster: enforcing.cluster,
         machines: enforcing.machines.clone(),
         owner_id: 0,
-        // Signing a rule again for a branch pins Ployz's own release, as the dashboard does.
-        builder: (kept.as_ref())
-            .filter(|_| on.is_none())
-            .and_then(|kept| kept.source.github())
-            .map_or_else(Builder::pinned, |kept| kept.builder.clone()),
+        builder,
         platform: renewed_platform(kept.as_ref()),
         // The births the versions mint come from the same seed, so a Volume both mount is
         // born once.

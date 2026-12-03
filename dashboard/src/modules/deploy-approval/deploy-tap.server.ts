@@ -44,12 +44,6 @@ export type DeployTap =
     readonly members: readonly string[];
   };
 
-/**
- * The automatic deploy rule a Deploy may sign with its tap when the kept rule doesn't approve what it saves: the staged
- * rule view to draft it from, or why the tap can't sign it, so the Deploy goes without it and pushes wait. `unchecked`
- * marks a rule only the Servers it names may leave behind, or one Cloud couldn't check: a push may not wait. `on` is the
- * branch it signs the rule for when none is kept or the person revoked it.
- */
 export type DeploySource =
   | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean; readonly on?: PushBranch }
   | { readonly kind: "held"; readonly reason: string; readonly unchecked: boolean };
@@ -84,7 +78,6 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   const plan = read.value;
   const unsigned = (plan.unsigned ?? []).filter((entry) => !underRule(entry));
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
-  // A Service only a digest can cover refuses before any lookup, unless nothing enforces.
   const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
     .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
@@ -125,12 +118,6 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   return source === null ? planned : { ...planned, source };
 });
 
-/**
- * What a Deploy of `plan` in `environment` needs for its Source step, read from the staged rule view and the Services the
- * plan builds only under a new rule, before any Server or passkey is reached: null when it needs none, when nothing
- * builds from GitHub, when the review moved, or when a protector decides the member's writes here, unless `classify`:
- * someone else approves it then.
- */
 const sourceOf = Effect.fn("DeployTap.source")(function* (
   access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources">, userId: string, classify: boolean,
 ) {

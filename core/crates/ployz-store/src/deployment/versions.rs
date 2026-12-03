@@ -1457,13 +1457,6 @@ fn saved_service<'a>(
         })
 }
 
-/// Each Service of `target`, by the name it runs under, that builds from a Git repository
-/// and that the live automatic deploy rule doesn't approve as it stands, whether or not it
-/// reaches data: only a Source step signed with the Deploy builds it, and signs the rule
-/// again when the person ended it.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a row that doesn't read.
 pub(crate) fn unsourced(
     tx: &mut dyn Tx,
     (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),

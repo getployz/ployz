@@ -10,7 +10,7 @@ import { ChangeList } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup } from "./source-step";
-import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule, signRule, type TurnOn } from "./save-tap";
+import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule, signRule, type ApproveFor } from "./save-tap";
 
 /** A Save that was not sent: refused before any prompt, or cancelled. Whoever said why already showed it. */
 class SaveNotSent extends Error {}
@@ -47,8 +47,7 @@ export function useSaveTap(organizationSlug: string) {
     },
   };
 
-  /** Saves `command`; with `on`, Approve again's Save, which signs the rule for that branch or repository. */
-  const save = (command: Publish, handles: readonly string[] = [], on?: TurnOn) => saveWith(steps, command, handles, on);
+  const save = (command: Publish, handles: readonly string[] = [], on?: ApproveFor) => saveWith(steps, command, handles, on);
 
   function close(sheet: Open, failed: Error | null) {
     sheet.settle(failed);

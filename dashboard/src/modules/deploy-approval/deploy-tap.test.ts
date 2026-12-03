@@ -50,7 +50,6 @@ describe("prepareDeploy", () => {
     });
   });
 
-  // Catches a revoked rule leaving a Deploy of a new push nothing to build under, and a Deploy reviving it unseen.
   it("signs a revoked rule again only as the Source step of the Deploy's own tap", async () => {
     const revoked = view({ body: autoDeployRuleEndBody(view(kept()), { issued_at: 2_000, signer: "passkey" }).body, signatures: [] });
     const read = (source: DeploySource) => async () => ({

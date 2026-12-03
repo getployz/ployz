@@ -305,9 +305,8 @@ pub fn source_need(view: &str) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// The branch a Deploy that builds `building`, Service names, signs a rule for when none
-/// is kept or the person ended it, as [`version_draft::reopens`] reads the Store's rule
-/// `view`: `null` while a live rule is kept or nothing it builds has a branch.
+/// [`version_draft::reopens`] for the Store's rule `view` and the Service names in
+/// `building`: the branch, or `null`.
 ///
 /// # Errors
 /// Rejects a malformed view or name.

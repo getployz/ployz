@@ -101,9 +101,6 @@ pub struct PushImages {
 }
 
 impl SourceAsked {
-    /// The rule the tap signs as its step at `place`, or none when the kept rule still
-    /// approves every Service of its branch on every Server it may place one on. A rule
-    /// the person ended stays ended unless `on` names a branch.
     fn draft(
         self,
         (cluster, namespace, volumes): (SealingPublicKey, &Namespace, &PlannedVolumes),
@@ -240,15 +237,6 @@ pub fn source_need(basis: &RuleBasis) -> SourceNeed {
     }
 }
 
-/// The Services a Source step covers: every one that builds from GitHub, whatever its
-/// Auto-deploy, on the one branch they build from, or on `on`. Without `on`, none when the
-/// person ended the rule, which stays ended until a tap names its branch again, or when
-/// they build from several branches.
-///
-/// A registry rule is signed only on Automatic deploys: `on` names its repository, and
-/// the image Services of that repository are covered. Without `on`, a kept registry rule
-/// covers nothing, so a Save or Deploy signs no generation of it, nor a branch's rule in
-/// its place; a changed setting holds new images until the person approves it again.
 fn eligible(basis: &RuleBasis, on: Option<&SourceOn>) -> Option<Covered> {
     match on {
         Some(SourceOn::Images(on)) => {

@@ -290,8 +290,7 @@ fn an_ended_rule_stays_ended() {
     );
 }
 
-/// Approving automatic deploys for `branch` of `sources` beside `rule`.
-fn turning_on(
+fn approving(
     rule: Option<&AutoDeployRule>,
     sources: serde_json::Value,
     branch: &str,
@@ -311,7 +310,7 @@ fn the_switch_turns_an_ended_rule_on_again_as_its_next_generation() {
     let (_, mut kept) = first_rule();
     kept.ended = true;
 
-    let next = turning_on(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
+    let next = approving(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
 
     assert_eq!(
         (next.rule, next.generation, next.ended),
@@ -325,7 +324,7 @@ fn the_switch_turns_an_ended_rule_on_again_as_its_next_generation() {
 fn approving_again_signs_the_next_generation_even_when_nothing_changed() {
     let (_, kept) = first_rule();
 
-    let next = turning_on(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
+    let next = approving(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
 
     assert_eq!(
         (next.rule, next.generation, next.ended),
@@ -342,7 +341,7 @@ fn with_several_branches_the_switch_follows_the_one_the_person_picks() {
     sources.as_array_mut().unwrap().push(cache);
     assert_eq!(saving(None, sources.clone()).draft().unwrap(), None);
 
-    let rule = turning_on(None, sources, "dev").unwrap();
+    let rule = approving(None, sources, "dev").unwrap();
 
     assert_eq!(rule.source.github().unwrap().branch, "dev");
     let covered: Vec<&str> = rule
@@ -425,8 +424,6 @@ fn services_that_moved_off_the_kept_branch_onto_two_others_sign_nothing() {
     assert_eq!(need(Some(&kept), sources), SourceNeed::None);
 }
 
-// Catches a Deploy after the person ended the rule finding no branch to sign it for, so
-// nothing it builds can deploy.
 #[test]
 fn a_deploy_reopens_an_ended_rule_on_the_branch_of_what_it_builds() {
     let mut sources = view_json()["sources"].clone();

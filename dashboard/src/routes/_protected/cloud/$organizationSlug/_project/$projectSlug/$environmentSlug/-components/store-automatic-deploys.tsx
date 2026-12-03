@@ -35,11 +35,6 @@ function imageRepositories(view: RuleView): Repository[] {
   return [...found.values()];
 }
 
-/**
- * The rule the person's passkey signed for this Environment: pushes to one branch, which a Deploy approves and each
- * Service's Auto-deploy triggers, or every image pushed to one registry repository. Approve again signs its next
- * generation, and Revoke ends it: a revoked rule builds nothing until a tap signs it again.
- */
 export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environmentSlug }: Place) {
   const environment = { project: projectSlug, environment: environmentSlug };
   const read = useStoreView(organizationSlug, ruleQuery(environment));
@@ -62,7 +57,6 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   const held = on ? view.changed : [];
   const approve = (source: { repository_id: number; branch: string } | { registry: RegistrySource }) => {
     if (clean === null) return;
-    // Whatever stopped it already showed; the row stays as the Store keeps the rule.
     saveTap.save({ command: "publish", environment, version: clean, accept_volume_loss: [], message: null }, [], { ...source, shown: priorOf(view) })
       .catch(() => undefined);
   };
@@ -142,7 +136,6 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   );
 }
 
-/** What revoking the rule asks: one passkey prompt for its ending generation, which `commit` keeps in the Store. */
 function RevokeDialog({ view, stops, onClose, commit }: {
   view: RuleView;
   stops: string;

@@ -181,9 +181,6 @@ pub(crate) fn approve(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<R
 /// What an older CLI's `ployz github rule approve` is told, and this one's hidden verb.
 pub const RULE_APPROVE_GONE: &str = "ployz github rule approve is gone. Deploy from Ployz Cloud or with ployz deploy to approve automatic deploys.";
 
-/// Keep the rule a Save's or Deploy's tap signed, once it saved under `environment`'s
-/// lock, unless the rule kept moved since the tap read it. A rule the person ended since
-/// stays ended: only a tap that read it ended signs it again.
 pub(crate) fn keep_saved(
     tx: &mut dyn Tx,
     who: &Actor,
