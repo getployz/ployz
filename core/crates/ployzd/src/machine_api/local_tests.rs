@@ -6673,6 +6673,7 @@ mod ensure_container {
                 panic!("the open must fail: {response:?}");
             };
             assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+            assert!(error.departure().is_none(), "{error:?}");
         }
 
         #[track_caller]
@@ -6732,6 +6733,35 @@ mod ensure_container {
                 .into_inner()
                 .decode_response()
                 .unwrap())
+        }
+
+        #[tokio::test]
+        async fn a_leaving_machine_refuses_every_mint_before_it_spends_the_proof() {
+            use crate::machine::local_machine::rule_grant::tests as rule;
+            let mut fixture = enforced_sealing("ployzd-leaving-mint").await;
+            fixture.service.github = Some(Arc::new(rule::github(rule::commit())));
+            let record = foreign_sealed();
+
+            fixture
+                .runtime
+                .lifecycle()
+                .remove_all_managed()
+                .await
+                .unwrap();
+            for response in [
+                mint(&fixture.service, false).await.unwrap(),
+                mint_under_rule(&fixture, &record, "leaving").await.unwrap(),
+            ] {
+                let RpcResponseBody::Error(error) = &response.body else {
+                    panic!("a leaving Machine mints nothing: {response:?}");
+                };
+                assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+                assert!(error.departure().is_some(), "{error:?}");
+            }
+
+            fixture.runtime.lifecycle().departure_failed();
+            opened_and_failed(&mint_under_rule(&fixture, &record, "leaving").await.unwrap());
+            std::fs::remove_dir_all(&fixture.data_dir).unwrap();
         }
 
         #[tokio::test]
