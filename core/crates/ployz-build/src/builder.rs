@@ -31,6 +31,7 @@ pub(crate) struct Builder<'a> {
     /// The ID of the worker this Build runs on, from the inspect that showed
     /// it is Ployz's. Only that container is ever kept.
     worker: std::sync::OnceLock<String>,
+    cgroup: std::sync::OnceLock<crate::CgroupPath>,
 }
 
 /// Whether an attempt may start in the builder its slot's last attempt kept.
@@ -89,6 +90,7 @@ impl<'a> Builder<'a> {
             reuse,
             spec: String::new(),
             worker: std::sync::OnceLock::new(),
+            cgroup: std::sync::OnceLock::new(),
         };
         // Mark before any Docker mutation so a killed daemon cannot silently
         // reuse state whose termination was never observed.
@@ -224,6 +226,11 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The fenced worker's cgroup, once a fence named it.
+    pub(crate) fn cgroup(&self) -> Option<&crate::CgroupPath> {
+        self.cgroup.get()
     }
 
     fn slot(&self) -> usize {
@@ -413,6 +420,7 @@ impl<'a> Builder<'a> {
             .map_err(|error| refuse(format!("read its cgroup: {error}")))?;
         let cgroup = crate::fence::container_cgroup(&cgroups, id)
             .ok_or_else(|| refuse(format!("no cgroup names container {id}")))?;
+        let _ = self.cgroup.set(cgroup.clone());
         install(&crate::Fence {
             slot: self.slot(),
             cgroup,
@@ -3882,6 +3890,7 @@ exit 1
             reuse: Reuse::Never,
             spec: String::new(),
             worker: std::sync::OnceLock::new(),
+            cgroup: std::sync::OnceLock::new(),
         };
         let error = builder.run(&[], false, || {}).unwrap_err();
         assert_eq!(

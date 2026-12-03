@@ -8,7 +8,8 @@ use std::{
     fs, io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 pub(crate) const DIRECTORY: &str = "private/sealed";
@@ -38,6 +39,7 @@ pub struct SealedStaging(Arc<Staging>);
 struct Staging {
     root: PathBuf,
     revoked: Mutex<bool>,
+    worker: OnceLock<crate::CgroupPath>,
 }
 
 impl SealedStaging {
@@ -45,7 +47,44 @@ impl SealedStaging {
         Self(Arc::new(Staging {
             root: root.to_owned(),
             revoked: Mutex::new(false),
+            worker: OnceLock::new(),
         }))
+    }
+
+    /// Name the cgroup of the BuildKit worker that solves with these values.
+    pub(crate) fn solved_in(&self, worker: crate::CgroupPath) {
+        let _ = self.0.worker.set(worker);
+    }
+
+    /// Kill every process left in the worker that solved with these values, so a step that
+    /// already read one ends with it, and confirm none is left.
+    ///
+    /// # Errors
+    /// The kernel refused the kill, or processes remain in the worker's cgroup.
+    pub fn kill_worker(&self) -> io::Result<()> {
+        let Some(worker) = self.0.worker.get() else {
+            return Ok(());
+        };
+        let cgroup = Path::new("/sys/fs/cgroup").join(worker.as_str().trim_start_matches('/'));
+        if !cgroup.is_dir() {
+            return Ok(());
+        }
+        fs::write(cgroup.join("cgroup.kill"), "1")?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match fs::read_to_string(cgroup.join("cgroup.events")) {
+                Ok(events) if events.lines().any(|line| line == "populated 0") => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+                Ok(_) if Instant::now() >= deadline => {
+                    return Err(io::Error::other(format!(
+                        "processes still run in {} after it was killed",
+                        worker.as_str()
+                    )));
+                }
+                Ok(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
     }
 
     /// Remove every value staged here and stage none again, so a solve still running reads

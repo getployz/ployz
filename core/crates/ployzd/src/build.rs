@@ -503,9 +503,17 @@ async fn attempt(
             ),
         },
     };
-    // Unknown holds no opened value: one a builder still running staged is taken back.
+    // Unknown holds no opened value: one a builder still running staged is taken back,
+    // and a step that already read one is killed with its worker.
     if matches!(outcome, Outcome::Unknown { .. }) {
         revoke(&staged);
+        if let Err(error) = tokio::task::spawn_blocking(move || staged.kill_worker())
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|killed| killed)
+        {
+            tracing::warn!(error = %error, "could not kill the worker of a Build that did not confirm it stopped");
+        }
     }
     outcome.with_work(state.evidence.lock().expect("Build evidence lock").clone())
 }
