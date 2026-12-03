@@ -253,8 +253,9 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
     wait_routes(
-        || client.read_routes(observer, service),
+        client,
         observer,
+        service,
         |routed| copies.is_subset(routed),
         gaps,
         cancellation,
@@ -273,8 +274,9 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
     wait_routes(
-        || client.read_routes(None, service),
+        client,
         None,
+        service,
         |routed| routed.is_disjoint(copies),
         &BTreeSet::new(),
         cancellation,
@@ -292,8 +294,9 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
     wait_routes(
-        || client.read_routes(Some(machine_id), service),
+        client,
         Some(machine_id),
+        service,
         |routed| !routed.contains(container_id),
         &BTreeSet::new(),
         cancellation,
@@ -303,25 +306,27 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     .await
 }
 
-async fn wait_routes<Read>(
-    read: impl Fn() -> Read,
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the read, the verdict it waits for, and the bounds the caller sets"
+)]
+async fn wait_routes<C: CopyLifecycle>(
+    client: &C,
     observer: Option<&MachineId>,
+    service: &QualifiedService,
     satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     mut acked: impl FnMut(&MachineId),
     deadline: Instant,
-) -> Result<Waited, RpcError>
-where
-    Read: Future<Output = Result<RoutesRead, RpcError>>,
-{
+) -> Result<Waited, RpcError> {
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
         let read = tokio::select! {
-            read = read() => read,
+            read = client.read_routes(observer, service) => read,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         };
         let read = match read {
@@ -332,6 +337,7 @@ where
                 {
                     return end;
                 }
+                client.read_routes_again(observer);
                 tokio::select! {
                     () = tokio::time::sleep_until(asked + ACK_POLL) => {}
                     () = cancellation.cancelled() => return Ok(Waited::Cancelled),

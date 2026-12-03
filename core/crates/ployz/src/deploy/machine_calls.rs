@@ -81,6 +81,9 @@ pub(crate) trait Session {
     fn entry(&self) -> Option<MachineId> {
         None
     }
+
+    /// A route wait reads through `observer` again after a read it left unanswered.
+    fn read_routes_again(&self, _observer: Option<&MachineId>) {}
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do

@@ -14,7 +14,6 @@ use ployz_core::{
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::deploy::cleanup::unanswered_read;
 use crate::deploy::progress::Progress;
 use crate::image::ImageHolders;
 
@@ -141,32 +140,46 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 }
 
 impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
-    /// [`CopyLifecycle::read_routes`] from the run's shared rounds, each round's batch
-    /// sent again while its Machine restarts.
+    /// [`CopyLifecycle::read_routes`] from the run's shared rounds. A batch is sent once:
+    /// the route wait owns the patience for a Machine that doesn't answer, so a batch that
+    /// met a closed session only dials the entry again for the next one.
     async fn watched_routes(
         &self,
         observer: Option<&MachineId>,
         service: &QualifiedService,
     ) -> Result<RoutesRead, RpcError> {
+        let observer = self.observer(observer);
         self.routes
             .read(observer, service, |services| async move {
-                let batch = self
-                    .waited(|| self.inner.read_routes_batch(observer, &services))
-                    .await;
-                if let Err(error) = &batch
-                    && unanswered_read(error)
-                {
-                    self.warn_unanswered(observer);
+                let seen = self.session().await;
+                let batch = self.inner.read_routes_batch(observer, &services).await;
+                match &batch {
+                    Err(error) if crate::connect::on_closed_session(error) => {
+                        match self.redial_since(seen).await {
+                            Some(Err(RedialFailure::Refused(refusal))) => Err(refusal),
+                            Some(Ok(()) | Err(RedialFailure::Failed)) | None => batch,
+                        }
+                    }
+                    Ok(_) | Err(_) => batch,
                 }
-                batch
             })
             .await
     }
+}
 
-    fn warn_unanswered(&self, observer: Option<&MachineId>) {
+impl<C: Session> RestartTolerant<'_, C> {
+    /// `observer`, or `None` when it names the entry, so the entry's reads share one round.
+    fn observer<'m>(&self, observer: Option<&'m MachineId>) -> Option<&'m MachineId> {
+        observer.filter(|machine| Some(**machine) != self.inner.entry())
+    }
+}
+
+impl<C: Session> Session for RestartTolerant<'_, C> {
+    fn read_routes_again(&self, observer: Option<&MachineId>) {
         let Some(reads) = &self.unanswered_reads else {
             return;
         };
+        let observer = self.observer(observer);
         let first = reads
             .warned
             .lock()
@@ -189,8 +202,6 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
             .warn(DeployWarning::RouteReadUnanswered { machine });
     }
 }
-
-impl<C> Session for RestartTolerant<'_, C> {}
 
 // Each method names its restart policy. `wait` resends while the Machine is
 // restarting, so its daemon side must converge on a resend. `once` sends one

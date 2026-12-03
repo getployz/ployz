@@ -3934,7 +3934,7 @@ async fn a_brief_unanswered_route_read_does_not_end_the_group_wait() {
     );
     assert_eq!(client.rotation(&one), None);
     assert_eq!(client.rotation(&two), None);
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(warnings, [unanswered_read(None)]);
     client.assert_done();
 }
 
@@ -4003,6 +4003,122 @@ async fn an_entry_read_that_times_out_once_costs_its_waiters_a_round_not_their_s
         ])
     );
     assert_eq!(warnings, [unanswered_read(Some("machine-1"))]);
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_that_restarts_through_one_route_read_warns_once_and_the_deploy_succeeds() {
+    let machine = machine('1');
+    let (plan, groups, steps) = three_new_services(&machine);
+    let client = Scripted {
+        unavailable_entry_reads: Mutex::new(1),
+        entry: Some(machine),
+        ..Scripted::new(steps)
+    };
+
+    let (outcome, warnings) = execute_groups_reported(&plan, groups, &[machine], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(warnings, [unanswered_read(Some("machine-1"))]);
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_restart_warns_once_though_the_entry_reads_for_itself_and_as_an_owner() {
+    use crate::deploy::{GroupRole, ServiceGroup, Stage};
+
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let web = ServiceName::parse("web").unwrap();
+    let mut web_spec = spec(None, None, None);
+    web_spec.name = web.clone();
+    let plan = vec![
+        run(&machine, web_spec, true),
+        DeployOperation::RemoveContainer {
+            machine_id: machine,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Retire,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    let groups = vec![
+        ServiceGroup {
+            role: GroupRole::Service {
+                service: web,
+                dependencies: Vec::new(),
+                drained: Vec::new(),
+                publish: true,
+            },
+            steps: vec![Stage::Parallel(vec![0])],
+        },
+        ServiceGroup {
+            role: GroupRole::Removals(ServiceName::parse("api").unwrap()),
+            steps: vec![Stage::Serial(1)],
+        },
+    ];
+    let client = Scripted {
+        unavailable_entry_reads: Mutex::new(2),
+        entry: Some(machine),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            ok(Call::Remove(machine, old)),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let (outcome, warnings) = execute_groups_reported(&plan, groups, &[machine], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(warnings, [unanswered_read(Some("machine-1"))]);
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_that_stays_unavailable_fails_the_route_wait_after_the_unanswered_window() {
+    let machine = machine('1');
+    let plan = vec![run(&machine, spec(None, None, None), true)];
+    let client = Scripted {
+        unavailable_entry_reads: Mutex::new(usize::MAX),
+        ..Scripted::new(vec![
+            created(
+                Call::Run(machine, ContainerKind::ServiceContainer),
+                &container('a'),
+            ),
+            ok(Call::Remove(machine, container('a'))),
+        ])
+    };
+    let started = tokio::time::Instant::now();
+
+    let (outcome, warnings) =
+        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
+
+    let DeployOutcome::Failed {
+        failed:
+            FailedOperation::Operation {
+                error: ExecutionError::Machine { action, error },
+                ..
+            },
+        ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(*action, MachineAction::ReadRoutes);
+    assert_eq!(error.message, "the entry Machine is restarting");
+    let window = crate::deploy::cleanup::UNANSWERED_READS_FOR;
+    let elapsed = started.elapsed();
+    assert!(
+        window <= elapsed && elapsed <= window + crate::deploy::cleanup::ACK_POLL,
+        "{elapsed:?}"
+    );
+    assert_eq!(warnings, [unanswered_read(None)]);
     client.assert_done();
 }
 
