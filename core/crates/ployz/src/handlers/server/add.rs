@@ -465,7 +465,7 @@ mod tests {
         assert!(
             refusal.hints().iter().any(|hint| matches!(
                 hint,
-                Hint::Next(next) if next == "ployz server add root@machine-3 --name NAME"
+                Hint::Next(next) if next == "ployz server add 'root@machine-3' --name NAME"
             )),
             "next: names --name: {:?}",
             refusal.hints()
