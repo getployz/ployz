@@ -5,9 +5,6 @@ use ployz_core::{ExecutionError, HandoffOutcome, ServiceName};
 
 use super::{MachineOperations, Progress, Shared};
 
-/// Before any step, Restore each other run the plan's snapshot saw holding a copy of a
-/// Service this plan changes. Returns the operation the Deploy stops at and why, so the
-/// next Deploy plans from what the Restores put back.
 pub(super) async fn restore_stopped_partway<C: MachineOperations>(
     client: &C,
     progress: &Progress,

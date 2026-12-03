@@ -3318,8 +3318,6 @@ async fn a_stop_first_hold_hands_the_old_copy_to_the_new_slot_and_its_stops_name
     client.assert_done();
 }
 
-/// `api`'s old copy on machine-1, which `dead` held and stopped before it made the copy
-/// it left Pending there.
 fn stopped_partway(dead: &DeploymentLogId, steps: Vec<Step>) -> Scripted {
     let machine = machine('1');
     let (old, unrouted) = (container('a'), container('c'));
@@ -3332,7 +3330,6 @@ fn stopped_partway(dead: &DeploymentLogId, steps: Vec<Step>) -> Scripted {
     client
 }
 
-/// Runs the Deploy of a new `api` image the planner makes from what `client` holds.
 async fn deploy_new_image(client: &Scripted) -> DeployOutcome<ExecutionError> {
     let mut requested = spec(None, None, None);
     requested.container.image = "alpine:new".into();

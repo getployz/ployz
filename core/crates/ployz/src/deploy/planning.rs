@@ -149,8 +149,6 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
-    /// Each run the snapshot saw holding a copy it stopped to replace, with that copy's
-    /// Machine and Service.
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
 }
 

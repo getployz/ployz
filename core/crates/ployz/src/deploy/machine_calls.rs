@@ -149,8 +149,6 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         container_id: &ContainerId,
     ) -> Result<ContainerDetails, RpcError>;
-    /// Bring back the copies of `service` that `run` stopped to replace on `machine_id`, and
-    /// refuse `run` there from then on.
     async fn restore_and_fence_handoff(
         &self,
         machine_id: &MachineId,
