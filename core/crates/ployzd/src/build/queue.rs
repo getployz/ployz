@@ -28,7 +28,8 @@ pub(crate) struct Runner {
     active: Arc<Semaphore>,
     slots: Arc<Mutex<Slots>>,
     waiting: Arc<Semaphore>,
-    /// Builds running now, for the Machine's published observation.
+    /// Builds running now. Its receivers wake only when it goes from none to some or
+    /// back, which is all the Machine's published observation says.
     running: watch::Sender<u32>,
     cache: Arc<CacheTurns>,
     /// Whether startup's cleanup of abandoned build slots has finished. Builds
@@ -61,7 +62,10 @@ impl Slot {
     /// Count this slot as a running Build until it drops. Capability checks
     /// hold slots too, but they are not Builds.
     pub(super) fn count_as_build(&mut self, runner: &Runner) {
-        runner.running.send_modify(|running| *running += 1);
+        runner.running.send_if_modified(|running| {
+            *running += 1;
+            *running == 1
+        });
         self.running = Some(runner.running.clone());
     }
 }
@@ -110,7 +114,10 @@ impl Drop for FullBuild {
 impl Drop for Slot {
     fn drop(&mut self) {
         if let Some(running) = self.running.take() {
-            running.send_modify(|running| *running -= 1);
+            running.send_if_modified(|running| {
+                *running -= 1;
+                *running == 0
+            });
         }
         let mut slots = self.slots.lock().expect("build slot lock");
         if slots.debt > 0
@@ -156,7 +163,8 @@ impl Runner {
         self.cache.clone()
     }
 
-    /// The number of Builds running now; it changes as they start and end.
+    /// The number of Builds running now; receivers wake when the first starts and the
+    /// last ends.
     pub(crate) fn running_builds(&self) -> watch::Receiver<u32> {
         self.running.subscribe()
     }
@@ -404,6 +412,27 @@ mod tests {
         build.count_as_build(&runner);
         assert_eq!(*running.borrow(), 1);
         drop(build);
+        assert_eq!(*running.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_first_build_starting_and_the_last_ending_wake_the_publisher() {
+        let runner = Runner::new(HostPolicy::default(), CancellationToken::new()).unwrap();
+        runner.resize(limit("2"));
+        let mut running = runner.running_builds();
+        let mut first = active(&runner);
+        first.count_as_build(&runner);
+        assert!(running.has_changed().unwrap());
+        running.mark_unchanged();
+        let mut second = active(&runner);
+        second.count_as_build(&runner);
+        drop(first);
+        assert!(
+            !running.has_changed().unwrap(),
+            "a second Build republished"
+        );
+        drop(second);
+        assert!(running.has_changed().unwrap());
         assert_eq!(*running.borrow(), 0);
     }
 

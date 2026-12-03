@@ -1249,7 +1249,7 @@ $ ployz server ls
 stdout:
 ```
 SERVER	MEMBERSHIP	STORAGE	PUBLIC IP	SUBNET	DAEMON	OS
-machine-1	up	Managed volumes available (7.0 GB, 10 MB used, 7.0 GB free)	2001:db8::10	10.210.0.0/24	0.3.0-beta.6	Ubuntu 24.04.4 LTS x86_64
+machine-1	up	Managed volumes available (7.0 GB)	2001:db8::10	10.210.0.0/24	0.3.0-beta.6	Ubuntu 24.04.4 LTS x86_64
 ```
 
 ### server ls --json
@@ -1343,8 +1343,7 @@ stdout:
           "kernel_version": "7.0.0-38-generic",
           "memory_total_bytes": 4101672960,
           "os_pretty_name": "Ubuntu 24.04.4 LTS",
-          "pool_committable_bytes": 18253611008,
-          "running_builds": 0
+          "building": false
         },
         "subnet": "10.210.0.0/24"
       },
@@ -1486,8 +1485,7 @@ stdout:
         "kernel_version": "7.0.0-38-generic",
         "memory_total_bytes": 4101672960,
         "os_pretty_name": "Ubuntu 24.04.4 LTS",
-        "pool_committable_bytes": null,
-        "running_builds": 0
+        "building": false
       },
       "subnet": "10.210.0.0/24"
     },

@@ -370,11 +370,6 @@ impl Daemon {
             UnixListenerStream::new(UnixListener::from_std(socket.listener)?),
             shutdown.clone().cancelled_owned(),
         );
-        let (memory_available, memory_availables) = tokio::sync::watch::channel(None);
-        tokio::spawn(crate::host_facts::read_memory_available(
-            memory_available,
-            shutdown.clone(),
-        ));
         let publisher = run_machine_publisher(
             link.as_ref().map(ClusterLink::observed),
             local.clone(),
@@ -382,16 +377,11 @@ impl Daemon {
                 running_builds,
                 containers.as_ref().map_or_else(
                     || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::pool_committable_bytes,
-                ),
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::storage_reading,
                 ),
-                memory_availables,
                 containers.as_ref().map_or_else(
                     || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::docker_disk_reading,
+                    ContainerRuntime::docker_disk_flags,
                 ),
             ),
             shutdown.clone(),

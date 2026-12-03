@@ -76,7 +76,6 @@ pub enum ServerState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct Disk {
-    pub used_bytes: u64,
     pub total_bytes: u64,
 }
 

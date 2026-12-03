@@ -2236,7 +2236,7 @@
       "title": "Show the GitHub connection"
     },
     {
-      "description": "Show your Servers, or one: state, release and any newer one, draining, disk use, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.",
+      "description": "Show your Servers, or one: state, release and any newer one, draining, Pool size, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

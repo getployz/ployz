@@ -63,8 +63,8 @@ deploy made instead, or, if that deploy is still under way or just ended, stops 
 it again in a few minutes. Once the volume deploys, you
 can grow it on Ployz Cloud while its service keeps running. Type a larger **Storage limit** there
 and click **Grow**. The panel shows the resize until it ends. Before you confirm,
-it refuses a smaller limit, a server whose Ployz is too old to grow it or that isn't reporting to
-Cloud, and a size a server reports no room for. You can also grow it from the CLI, which goes through
+it refuses a smaller limit, and a server whose Ployz is too old to grow it or that isn't reporting
+to Cloud. You can also grow it from the CLI, which goes through
 Ployz Cloud too:
 
 ```sh

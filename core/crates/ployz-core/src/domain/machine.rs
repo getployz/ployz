@@ -291,14 +291,17 @@ pub struct MachineRuntime {
     /// Host memory, absent when the daemon could not observe it.
     #[ts(optional = nullable)]
     pub memory_total_bytes: Option<u64>,
-    /// Builds this Machine's daemon is running now; live, never persisted.
-    pub running_builds: u32,
-    /// Bytes of Provisioned Volume bounds this Machine's Pool could still take on, net
-    /// of the bounds its copies commit, growing its backing where it can: a whole-GiB hint
-    /// kept below the exact edge, which the Machine's own admission still decides. Live,
-    /// never persisted. Absent when unobserved and from older daemons.
+    /// Whether this Machine's daemon is running a Build now, republished only when that
+    /// flips. Live, never persisted. Absent from older daemons, which publish
+    /// [`Self::legacy_running_builds`] instead: read [`Self::is_building`].
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub pool_committable_bytes: Option<u64>,
+    pub building: Option<bool>,
+    /// How many Builds an older daemon was running. A newer daemon leaves it 0 and
+    /// publishes [`Self::building`].
+    #[serde(rename = "running_builds", skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<u32>", optional)]
+    pub legacy_running_builds: u32,
     /// What this Machine holds of the Cluster's Sealing Key. Live, never persisted.
     /// Absent when unobserved and from older daemons.
     #[ts(optional = nullable)]
@@ -342,23 +345,66 @@ pub struct MachineRuntime {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub storage: Option<StorageReading>,
-    /// Host memory a new process could take without swapping (`MemAvailable`), republished
-    /// only when it moves 256 MiB from the published value. Live, never persisted. Absent
-    /// before the Machine's first reading, when it could not read it, from older daemons,
-    /// and when an older entry relays the row, so absence claims nothing: never read it as 0.
+    /// The lines this Machine's Docker root is under, republished only when one flips.
+    /// Live, never persisted. Absent before the Machine's first reading, when it could not
+    /// read it, and from older daemons, which publish [`Self::legacy_docker_disk`] instead:
+    /// read [`Self::docker_disk`].
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub memory_available_bytes: Option<u64>,
-    /// Free space under this Machine's Docker root, republished only when it moves past
-    /// [`DockerDiskReading::republishes`]. Live, never persisted. Absent before the
-    /// Machine's first reading, when it could not read it, from older daemons, and when
-    /// an older entry relays the row, so absence claims nothing.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub docker_disk_flags: Option<DockerDiskFlags>,
+    /// The free space an older daemon published under its Docker root. A newer daemon
+    /// publishes [`Self::docker_disk_flags`] instead and never sets it.
+    #[serde(rename = "docker_disk", skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
-    pub docker_disk: Option<DockerDiskReading>,
+    pub legacy_docker_disk: Option<DockerDiskReading>,
 }
 
-/// The bytes free under a Machine's Docker root, and when it published them.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+/// The lines a Machine's Docker root is under.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct DockerDiskFlags {
+    /// Under [`crate::DOCKER_ROOT_NEARLY_FULL_BYTES`] free, so a pull fails or soon will.
+    pub nearly_full: bool,
+    /// Under the free space its builds keep, so they free cache. Never set on a Machine
+    /// that takes no Builds.
+    pub under_build_floor: bool,
+}
+
+impl DockerDiskFlags {
+    const MARGIN_FLOOR_BYTES: u64 = 100_000_000;
+
+    /// The lines a Docker root with `free_bytes` free is under, after `published`. It
+    /// goes under a line below it, and back over only once it clears the line by a tenth,
+    /// at least 100 MB, so a disk hovering at a line flips once.
+    #[must_use]
+    pub fn read(published: Option<Self>, free_bytes: u64, build_floor: Option<u64>) -> Self {
+        let published = published.unwrap_or_default();
+        let under = |was_under: bool, line: u64| {
+            let line = if was_under {
+                line.saturating_add((line / 10).max(Self::MARGIN_FLOOR_BYTES))
+            } else {
+                line
+            };
+            free_bytes < line
+        };
+        Self {
+            nearly_full: under(published.nearly_full, crate::DOCKER_ROOT_NEARLY_FULL_BYTES),
+            under_build_floor: build_floor
+                .is_some_and(|floor| under(published.under_build_floor, floor)),
+        }
+    }
+}
+
+/// The bytes free under a Machine's Docker root, as a daemon before
+/// [`MachineRuntime::docker_disk_flags`] published them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct DockerDiskReading {
     pub free_bytes: u64,
@@ -370,37 +416,14 @@ pub struct DockerDiskReading {
     pub build_cache_floor_bytes: Option<u64>,
 }
 
-impl DockerDiskReading {
-    const DRIFT_FLOOR_BYTES: u64 = crate::DOCKER_ROOT_NEARLY_FULL_BYTES / 10;
-
-    /// Whether a Docker root this close to full fails or soon fails a pull.
-    #[must_use]
-    pub const fn nearly_full(&self) -> bool {
-        self.free_bytes < crate::DOCKER_ROOT_NEARLY_FULL_BYTES
-    }
-
-    /// Whether builds here free cache because the Docker root is under their floor.
-    #[must_use]
-    pub const fn under_build_floor(&self) -> bool {
-        match self.build_cache_floor_bytes {
-            Some(floor) => self.free_bytes < floor,
-            None => false,
+impl From<DockerDiskReading> for DockerDiskFlags {
+    fn from(reading: DockerDiskReading) -> Self {
+        Self {
+            nearly_full: reading.free_bytes < crate::DOCKER_ROOT_NEARLY_FULL_BYTES,
+            under_build_floor: reading
+                .build_cache_floor_bytes
+                .is_some_and(|floor| reading.free_bytes < floor),
         }
-    }
-
-    /// Whether `free_bytes` differs from this published reading enough to publish: it
-    /// crosses the nearly-full line or the build-cache floor, or moves by a tenth of the
-    /// published free space, at least 100 MB.
-    #[must_use]
-    pub fn republishes(&self, free_bytes: u64) -> bool {
-        let read = Self {
-            free_bytes,
-            ..*self
-        };
-        read.nearly_full() != self.nearly_full()
-            || read.under_build_floor() != self.under_build_floor()
-            || self.free_bytes.abs_diff(free_bytes)
-                >= (self.free_bytes / 10).max(Self::DRIFT_FLOOR_BYTES)
     }
 }
 
@@ -413,30 +436,19 @@ pub struct StorageReading {
 }
 
 impl StorageReading {
-    /// Pool bytes that move a published reading less than this stay unpublished: each
-    /// Machine row change wakes every Server's Machine view.
-    const POOL_DRIFT_FLOOR_BYTES: u64 = 1 << 30;
-
     /// Whether `read` differs from this published reading enough to publish: another
-    /// state or Pool size, or Pool usage moved by a twentieth of the Pool, at least 1 GiB.
+    /// state or Pool size. Pool usage never republishes, since each Machine row change
+    /// reaches every Server, so a published reading's used and free bytes are stale.
     #[must_use]
     pub fn republishes(&self, read: Option<MachineStorageObservation>) -> bool {
         match (self.storage, read) {
             (
                 Some(MachineStorageObservation::Pool {
-                    size_bytes: published_size,
-                    used_bytes: published_used,
+                    size_bytes: published,
                     ..
                 }),
-                Some(MachineStorageObservation::Pool {
-                    size_bytes,
-                    used_bytes,
-                    ..
-                }),
-            ) if published_size == size_bytes => {
-                published_used.abs_diff(used_bytes)
-                    >= (size_bytes.get() / 20).max(Self::POOL_DRIFT_FLOOR_BYTES)
-            }
+                Some(MachineStorageObservation::Pool { size_bytes, .. }),
+            ) => published != size_bytes,
             (published, read) => published != read,
         }
     }
@@ -456,6 +468,20 @@ pub enum Claim {
 }
 
 impl MachineRuntime {
+    /// Whether this Machine's daemon is running a Build, from a row of any daemon.
+    #[must_use]
+    pub fn is_building(&self) -> bool {
+        self.building.unwrap_or(self.legacy_running_builds > 0)
+    }
+
+    /// The lines this Machine's Docker root is under, from a row of any daemon; `None`
+    /// when its row carries no reading.
+    #[must_use]
+    pub fn docker_disk(&self) -> Option<DockerDiskFlags> {
+        self.docker_disk_flags
+            .or_else(|| self.legacy_docker_disk.map(DockerDiskFlags::from))
+    }
+
     /// What this row claims about `capability`.
     #[must_use]
     pub fn claim(&self, capability: &str) -> Claim {
@@ -1727,41 +1753,129 @@ mod mesh_prefix_tests {
 
 #[cfg(test)]
 mod docker_disk_tests {
-    use super::DockerDiskReading;
+    use std::num::NonZeroU64;
 
-    fn published(free_bytes: u64) -> DockerDiskReading {
-        DockerDiskReading {
-            free_bytes,
-            observed_at_unix_seconds: 0,
-            build_cache_floor_bytes: None,
-        }
+    use serde_json::json;
+
+    use super::{DockerDiskFlags, MachineRuntime, MachineStorageObservation, StorageReading};
+
+    const FLOOR: Option<u64> = Some(8_000_000_000);
+
+    fn walk(free: &[u64]) -> Vec<DockerDiskFlags> {
+        let mut published = None;
+        free.iter()
+            .map(|&free_bytes| {
+                let read = DockerDiskFlags::read(published, free_bytes, FLOOR);
+                published = Some(read);
+                read
+            })
+            .collect()
     }
 
     #[test]
-    fn the_line_is_one_billion_free_bytes() {
-        assert!(!published(1_000_000_000).nearly_full());
-        assert!(published(999_999_999).nearly_full());
-    }
-
-    #[test]
-    fn a_small_move_across_the_line_publishes_and_drift_beside_it_does_not() {
-        assert!(published(1_020_000_000).republishes(990_000_000));
-        assert!(published(990_000_000).republishes(1_020_000_000));
-        assert!(!published(500_000_000).republishes(450_000_000));
-        assert!(published(500_000_000).republishes(390_000_000));
-        assert!(!published(200_000_000_000).republishes(185_000_000_000));
-        assert!(published(200_000_000_000).republishes(175_000_000_000));
-    }
-
-    #[test]
-    fn a_small_move_across_the_build_floor_publishes_both_ways() {
-        let floored = |free_bytes| DockerDiskReading {
-            build_cache_floor_bytes: Some(8_000_000_000),
-            ..published(free_bytes)
+    fn a_disk_hovering_at_a_line_flips_once_and_clears_only_past_the_margin() {
+        let nearly_full = |free: &[u64]| {
+            walk(free)
+                .iter()
+                .map(|flags| flags.nearly_full)
+                .collect::<Vec<_>>()
         };
-        assert!(floored(8_100_000_000).republishes(7_900_000_000));
-        assert!(floored(7_900_000_000).republishes(8_100_000_000));
-        assert!(!floored(8_300_000_000).republishes(8_100_000_000));
-        assert!(!published(8_100_000_000).republishes(7_900_000_000));
+        assert_eq!(
+            nearly_full(&[
+                1_000_000_000,
+                999_999_999,
+                1_020_000_000,
+                990_000_000,
+                1_099_999_999
+            ]),
+            [false, true, true, true, true]
+        );
+        assert_eq!(
+            nearly_full(&[900_000_000, 1_100_000_000, 1_050_000_000]),
+            [true, false, false]
+        );
+        let under_floor = |free: &[u64]| {
+            walk(free)
+                .iter()
+                .map(|flags| flags.under_build_floor)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            under_floor(&[
+                8_100_000_000,
+                7_900_000_000,
+                8_700_000_000,
+                8_800_000_000,
+                8_100_000_000
+            ]),
+            [false, true, true, false, false]
+        );
+    }
+
+    #[test]
+    fn a_machine_without_a_build_floor_is_never_under_it() {
+        assert!(!DockerDiskFlags::read(None, 1, None).under_build_floor);
+    }
+
+    #[test]
+    fn an_older_daemons_row_reads_as_building_and_its_disk_reading_as_flags() {
+        let runtime: MachineRuntime = serde_json::from_value(json!({
+            "running_builds": 2,
+            "docker_disk": {
+                "free_bytes": 4_100_000_000_u64,
+                "observed_at_unix_seconds": 0,
+                "build_cache_floor_bytes": 8_100_000_000_u64,
+            },
+        }))
+        .unwrap();
+        assert!(runtime.is_building());
+        assert_eq!(
+            runtime.docker_disk(),
+            Some(DockerDiskFlags {
+                nearly_full: false,
+                under_build_floor: true,
+            })
+        );
+        let idle: MachineRuntime = serde_json::from_value(json!({ "running_builds": 0 })).unwrap();
+        assert!(!idle.is_building());
+        assert_eq!(idle.docker_disk(), None);
+    }
+
+    #[test]
+    fn a_newer_daemons_row_is_read_by_its_flags_and_relayed_as_written() {
+        let runtime = MachineRuntime {
+            building: Some(true),
+            docker_disk_flags: Some(DockerDiskFlags {
+                nearly_full: true,
+                under_build_floor: false,
+            }),
+            ..MachineRuntime::default()
+        };
+        let encoded = serde_json::to_value(&runtime).unwrap();
+        assert_eq!(encoded.get("running_builds"), None);
+        assert_eq!(encoded.get("docker_disk"), None);
+        let decoded: MachineRuntime = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, runtime);
+        assert!(decoded.is_building());
+        assert!(decoded.docker_disk().unwrap().nearly_full);
+    }
+
+    #[test]
+    fn storage_republishes_on_a_state_or_pool_size_change_never_on_usage() {
+        let pool = |size: u64, used: u64| {
+            Some(MachineStorageObservation::Pool {
+                size_bytes: NonZeroU64::new(size).unwrap(),
+                used_bytes: used,
+                free_bytes: size - used,
+            })
+        };
+        let published = StorageReading {
+            storage: pool(100 << 30, 1 << 30),
+            observed_at_unix_seconds: 0,
+        };
+        assert!(!published.republishes(pool(100 << 30, 90 << 30)));
+        assert!(published.republishes(pool(200 << 30, 1 << 30)));
+        assert!(published.republishes(Some(MachineStorageObservation::Ready)));
+        assert!(published.republishes(None));
     }
 }

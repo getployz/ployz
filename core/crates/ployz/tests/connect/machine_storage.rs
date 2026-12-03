@@ -44,7 +44,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     let mut service = storage_service(true);
     let listed = service.machines.first_mut().unwrap();
     listed.machine.runtime.daemon_version = env!("CARGO_PKG_VERSION").into();
-    listed.machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
+    listed.machine.runtime.legacy_docker_disk = Some(ployz_core::DockerDiskReading {
         free_bytes: 30_000_000,
         observed_at_unix_seconds: 1_700_000_000,
         build_cache_floor_bytes: None,
@@ -57,7 +57,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "! Server one's disk is nearly full: 30 MB free for Docker. \
+        "! Server one's disk is nearly full. \
          Pulling an image onto it can fail until you free space.\n"
     );
     assert_eq!(inspect_calls.load(Ordering::SeqCst), 0);

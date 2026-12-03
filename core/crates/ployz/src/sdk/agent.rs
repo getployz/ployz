@@ -192,12 +192,7 @@ fn server(
             .find(|(key, _)| key.as_str() == ployz_core::Region::LABEL)
             .map(|(_, value)| value.as_str().to_owned()),
         disk: match observed.storage {
-            Some(MachineStorageObservation::Pool {
-                size_bytes,
-                used_bytes,
-                ..
-            }) => Some(Disk {
-                used_bytes,
+            Some(MachineStorageObservation::Pool { size_bytes, .. }) => Some(Disk {
                 total_bytes: size_bytes.get(),
             }),
             Some(MachineStorageObservation::Stateless | MachineStorageObservation::Ready)

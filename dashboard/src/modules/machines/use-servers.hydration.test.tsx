@@ -16,7 +16,7 @@ const scope = { queryClient, sessionId: "session", userId: "user" };
 const machine: RuntimeMachineRecord = {
   id: "m1", name: "fra-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [],
   acceptsBuilds: true, acceptsServices: true, storage: null, buildConcurrency: null, region: null, labels: {}, effectiveBuildConcurrency: 1,
-  runningBuilds: 0, daemonVersion: "0.2.1", capabilities: [], poolCommittableBytes: null, sealing: null, membership: "up",
+  building: false, daemonVersion: "0.2.1", capabilities: [], sealing: null, membership: "up",
   heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-07-01T00:00:00.000Z",
 };
 
