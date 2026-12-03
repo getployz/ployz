@@ -30,10 +30,12 @@ use super::NetworkPlane;
 
 pub(crate) mod address;
 mod pins;
+pub(crate) mod retired;
 mod stopped;
 
 use address::{Handed, NoAddress};
 use pins::Pins;
+use retired::HandedOut;
 use stopped::Stopped;
 
 /// The Docker network every Service Container and the Ingress Proxy join.
@@ -625,6 +627,17 @@ impl NetworkPlane {
         // Both passes may stop members, which start again only once a bridge stands.
         let _extend =
             crate::systemd_timeout::extend_systemd_start_timeout("settling the ployz network");
+        let held = self
+            .bridge_containers()
+            .await
+            .map(|containers| address::taken(&containers))
+            .inspect_err(|error| {
+                eprintln!(
+                    "the firewall fences no removed Container's address on the {DOCKER_NETWORK_NAME} network, since the network's Containers could not be listed: {error}",
+                    error = ployz_core::error_chain::inline(error),
+                );
+            });
+        self.retired.rebuild(held.as_ref().ok())?;
         let mut stopped = Stopped::load(data_dir);
         let mut pins = Pins::load(data_dir);
         let created = self
@@ -950,6 +963,10 @@ impl NetworkPlane {
                     continue;
                 }
             };
+            let Some(ipv4) = self.hand_out(member, ipv4).await else {
+                unjoined.insert(member.id.clone());
+                continue;
+            };
             let mut endpoint = address::endpoint(member.ipv6, ipv4);
             if member.attached {
                 if !recorded {
@@ -1065,8 +1082,27 @@ impl NetworkPlane {
     }
 
     async fn rejoin(&self, member: &BridgeMember, ipv4: Ipv4Addr, stopped: &mut Stopped) {
+        let Some(ipv4) = self.hand_out(member, ipv4).await else {
+            return;
+        };
         let endpoint = address::endpoint(member.ipv6, ipv4);
         let _ = self.rejoin_with(member, endpoint, ipv4, stopped).await;
+    }
+
+    /// `ipv4` cleared of the reset fence for `member` to join at, or `None` once that's
+    /// reported, and the member stays as it is.
+    async fn hand_out(&self, member: &BridgeMember, ipv4: Ipv4Addr) -> Option<HandedOut> {
+        self.retired
+            .hand_out(ipv4)
+            .await
+            .inspect_err(|error| {
+                eprintln!(
+                    "container {container} stays off {ipv4} on the {DOCKER_NETWORK_NAME} network, which the firewall still fences: {error}",
+                    container = member.id,
+                    error = ployz_core::error_chain::inline(error),
+                );
+            })
+            .ok()
     }
 
     /// Rejoins only at `ipv4`: a member Docker won't take there stays detached, and the
@@ -1076,7 +1112,7 @@ impl NetworkPlane {
         &self,
         member: &BridgeMember,
         endpoint: EndpointSettings,
-        ipv4: Ipv4Addr,
+        ipv4: HandedOut,
         stopped: &mut Stopped,
     ) -> bool {
         let connect = || NetworkConnectRequest {

@@ -276,7 +276,11 @@ impl Daemon {
             Some(specs) => match LocalDocker::connect() {
                 Ok(docker) => Some(
                     ContainerRuntime::new(
-                        docker.with_staging_ledger(config.data_dir.join("peer-pull-staging")),
+                        match network.as_ref() {
+                            Some(network) => docker.with_retired(network.retired()),
+                            None => docker,
+                        }
+                        .with_staging_ledger(config.data_dir.join("peer-pull-staging")),
                         specs,
                     )
                     .with_sealing_key(config.data_dir.clone())

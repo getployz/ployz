@@ -6,6 +6,10 @@
 //! Each new address lies in the [`AddressPart`] its Container belongs to, which the fence
 //! reads back from the address alone. A Container keeps the address it holds or is pinned
 //! to, unless its admission record puts it in another part.
+//!
+//! Every bridge endpoint ployzd writes is pinned here, by [`pin`], and only at an address
+//! [`super::retired::Retired::hand_out`] cleared of the reset fence, so no Container joins at a fenced
+//! address. Nothing else writes an endpoint's IPAM config.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,7 +19,7 @@ use std::{
 use bollard::models::{ContainerSummary, EndpointIpamConfig, EndpointSettings};
 use ployz_core::{AddressPart, FreeAddresses, MachineSubnet};
 
-use super::DOCKER_NETWORK_NAME;
+use super::{DOCKER_NETWORK_NAME, retired::HandedOut};
 
 /// Why a Container got no new address on the bridge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -35,16 +39,16 @@ pub enum NoAddress {
 
 /// The ployz endpoint of a Container, pinned at `ipv4`. Only a Container that
 /// [`super::takes_ipv6`] takes IPv6.
-pub(crate) fn endpoint(ipv6: bool, ipv4: Ipv4Addr) -> EndpointSettings {
+pub(crate) fn endpoint(ipv6: bool, ipv4: HandedOut) -> EndpointSettings {
     pin(super::base_endpoint(ipv6).unwrap_or_default(), ipv4)
 }
 
 /// `endpoint` pinned at `ipv4`, keeping any other address it asks for.
-pub(crate) fn pin(mut endpoint: EndpointSettings, ipv4: Ipv4Addr) -> EndpointSettings {
+pub(crate) fn pin(mut endpoint: EndpointSettings, ipv4: HandedOut) -> EndpointSettings {
     endpoint
         .ipam_config
         .get_or_insert_with(EndpointIpamConfig::default)
-        .ipv4_address = Some(ipv4.to_string());
+        .ipv4_address = Some(ipv4.address().to_string());
     endpoint
 }
 
@@ -268,7 +272,8 @@ mod tests {
             "NetworkID": "n",
         }))
         .unwrap();
-        let rejoined = serde_json::to_value(pin(reconnect(current), address(9))).unwrap();
+        let rejoined =
+            serde_json::to_value(pin(reconnect(current), HandedOut::unfenced(address(9)))).unwrap();
         let at = |pointer: &str| rejoined.pointer(pointer).cloned();
         assert_eq!(at("/Aliases"), Some(serde_json::json!(["db"])));
         assert_eq!(
@@ -288,6 +293,35 @@ mod tests {
             Some(serde_json::json!("fdcd::9"))
         );
         assert!(at("/EndpointID").is_none_or(|id| id.is_null()));
+    }
+
+    /// A create or rejoin that pinned its address anywhere but [`pin`] could put a Container
+    /// at an address the reset fence still holds, and every new connection to it would reset.
+    #[test]
+    fn only_pin_writes_a_bridge_endpoints_address() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let here = root.join("network/linux/bridge/address.rs");
+        let mut writers = Vec::new();
+        let mut directories = vec![root];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    directories.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs")
+                    && path != here
+                {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    if source.contains("ipam_config") || source.contains("ipv4_address") {
+                        writers.push(path);
+                    }
+                }
+            }
+        }
+        assert!(
+            writers.is_empty(),
+            "an endpoint's IPAM config is written outside address::pin: {writers:?}"
+        );
     }
 
     #[test]

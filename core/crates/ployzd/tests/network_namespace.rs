@@ -9,7 +9,7 @@ use defguard_wireguard_rs::{
 };
 use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, ManagementAddress, UNREGISTRY_PORT};
 use ployzd::network::{
-    BridgeFence, NetworkError, apply_firewall_rules, fence_builder, write_preview_sets,
+    BridgeFence, NetworkError, Retired, apply_firewall_rules, fence_builder, write_preview_sets,
 };
 
 const TEST_NAME: &str = "mesh_firewall_policy";
@@ -82,6 +82,7 @@ fn firewall_surfaces_command_start_errors() {
             "10.210.2.0/24".parse().unwrap(),
             ManagementAddress("fdcc::2".parse().unwrap()),
             BridgeFence::IfAvailable,
+            &Retired::off(),
         )
         .unwrap_err();
         assert!(matches!(error, NetworkError::Io(_)));
@@ -109,6 +110,7 @@ fn mesh_firewall_policy() {
             subnet.parse().unwrap(),
             ManagementAddress(management_address),
             BridgeFence::IfAvailable,
+            &Retired::off(),
         )
         .unwrap();
         return;
@@ -1193,6 +1195,7 @@ fn a_preview_meets_only_its_own_preview_whatever_flows_it_held() {
                 "10.210.2.0/24".parse().unwrap(),
                 ManagementAddress("fdcc::2".parse().unwrap()),
                 BridgeFence::IfAvailable,
+                &Retired::off(),
             )
             .unwrap()
         };
@@ -1210,7 +1213,7 @@ fn a_preview_meets_only_its_own_preview_whatever_flows_it_held() {
                     .status()
                     .unwrap();
                 assert!(flushed.success());
-                installed.reapply().unwrap().unwrap();
+                installed.reapply(&Retired::off()).unwrap().unwrap();
             }
             other => panic!("unknown step {other}"),
         }

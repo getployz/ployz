@@ -16,6 +16,7 @@ use ployz_core::{
 
 #[cfg(test)]
 use ployz_core::MachineGateway;
+use ployz_decide::retired_fence::{self, Remove};
 
 use crate::{
     docker_image::{ImagePull, UnsignedImage},
@@ -1467,6 +1468,10 @@ impl Lifecycle {
     /// leave a Container no record describes. A Container Docker no longer has is
     /// settled only if a record of it remained, so a name that was never ours still
     /// answers not found.
+    ///
+    /// An asked removal fences the Container's bridge addresses first, so a proxy that
+    /// still dials it gets a reset and retries another copy. A fence that fails refuses
+    /// the removal, and a removal that fails clears the fence.
     async fn retire(&self, container_id: &ContainerId, how: How) -> Result<(), Error> {
         let (removed, kept) = match how {
             How::Asked { volumes, force } => {
@@ -1483,6 +1488,12 @@ impl Lifecycle {
                             .v(remove_volumes)
                             .force(force)
                             .build();
+                        let addresses = inspected.bridge_addresses();
+                        self.docker
+                            .retired
+                            .arm(addresses.clone())
+                            .await
+                            .map_err(Error::AddressFence)?;
                         let changing = self.standing.change(*container_id);
                         let removed = crate::trace::docker(
                             "remove",
@@ -1493,6 +1504,19 @@ impl Lifecycle {
                         .await
                         .map_err(|error| docker_error(container_id, error));
                         drop(changing);
+                        let remove = match &removed {
+                            Ok(()) => Remove::Removed,
+                            Err(Error::ContainerNotFound(_)) => Remove::Gone,
+                            Err(_) => Remove::Failed,
+                        };
+                        if retired_fence::disarms(remove)
+                            && let Err(error) = self.docker.retired.disarm(addresses).await
+                        {
+                            eprintln!(
+                                "container {container_id} is still fenced on the {DOCKER_NETWORK_NAME} network after its removal failed, until the daemon restarts: {error}",
+                                error = ployz_core::error_chain::inline(&error),
+                            );
+                        }
                         (removed, kept)
                     }
                     Err(error) => (Err(error), Vec::new()),
@@ -1610,13 +1634,20 @@ impl super::LocalDocker {
     ) -> Result<(), Error> {
         let mut handed = self.endpoint_creates.lock().await;
         let address = self.bridge().await?.take(&mut handed, part)?;
+        let cleared = match self.retired.hand_out(address).await {
+            Ok(cleared) => cleared,
+            Err(error) => {
+                handed.settle(address);
+                return Err(Error::AddressFence(error));
+            }
+        };
         let connected = self
             .client
             .connect_network(
                 DOCKER_NETWORK_NAME,
                 NetworkConnectRequest {
                     container: container_id.to_string(),
-                    endpoint_config: Some(bridge::address::endpoint(ipv6, address)),
+                    endpoint_config: Some(bridge::address::endpoint(ipv6, cleared)),
                 },
             )
             .await;
@@ -1647,13 +1678,20 @@ impl super::LocalDocker {
                 return Err(Error::EndpointCapacity);
             }
             let address = bridge.take(&mut handed, part)?;
+            let cleared = match self.retired.hand_out(address).await {
+                Ok(cleared) => cleared,
+                Err(error) => {
+                    handed.settle(address);
+                    return Err(Error::AddressFence(error));
+                }
+            };
             let endpoints = body
                 .networking_config
                 .get_or_insert_default()
                 .endpoints_config
                 .get_or_insert_default();
             let endpoint = endpoints.entry(DOCKER_NETWORK_NAME.to_owned()).or_default();
-            endpoint.ipam_config = bridge::address::endpoint(false, address).ipam_config;
+            *endpoint = bridge::address::pin(std::mem::take(endpoint), cleared);
             Some(address)
         } else {
             None
