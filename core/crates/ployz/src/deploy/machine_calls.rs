@@ -77,6 +77,11 @@ pub(crate) trait Session {
     async fn redial(&self) -> Option<Result<(), RedialFailure>> {
         None
     }
+
+    /// The entry Machine, when this client knows it.
+    fn entry(&self) -> Option<MachineId> {
+        None
+    }
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
@@ -259,6 +264,10 @@ impl Session for Client {
                 RedialFailure::Failed
             }
         }))
+    }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.entry_machine()
     }
 }
 
@@ -720,6 +729,10 @@ struct NewReplica {
 impl Session for Approved {
     async fn redial(&self) -> Option<Result<(), RedialFailure>> {
         self.client.redial().await
+    }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.client.entry()
     }
 }
 

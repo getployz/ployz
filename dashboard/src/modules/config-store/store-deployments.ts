@@ -452,6 +452,8 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
       // As the CLI prints it, for a Server cleanup couldn't reach or confirm, but "full" as above.
       case "mixed_after_return":
         return `If ${found.machine} restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next full deploy`;
+      case "route_read_unanswered":
+        return `${found.machine} didn't answer a route check in time, so this deployment checked again`;
       // The planner warns only below 1 GiB.
       case "storage_headroom":
         return `Only ${Math.round(found.remaining_bytes / 2 ** 20)} MiB of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;

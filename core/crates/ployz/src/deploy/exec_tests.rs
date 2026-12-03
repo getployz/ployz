@@ -324,6 +324,11 @@ struct Scripted {
     cut_off_after: Option<(Move, MachineId)>,
     /// This many entry route reads go unanswered before the next one answers.
     blipped_entry_reads: Mutex<usize>,
+    /// This many entry route reads run out the client's deadline before the next one
+    /// answers.
+    timed_out_entry_reads: Mutex<usize>,
+    /// The entry Machine, as the client knows it.
+    entry: Option<MachineId>,
     /// What each proxy last routed, kept by the real rule.
     served: Mutex<BTreeMap<MachineId, ployz_core::ProxyRoutes>>,
     /// What the entry Machine's store answers.
@@ -386,6 +391,8 @@ impl Scripted {
             reads_fail_after: None,
             cut_off_after: None,
             blipped_entry_reads: Mutex::new(0),
+            timed_out_entry_reads: Mutex::new(0),
+            entry: None,
             served: Mutex::new(BTreeMap::new()),
             store: Store::Empty,
             store_reads: Mutex::new(0),
@@ -1260,6 +1267,10 @@ impl Session for Scripted {
         *self.redials.lock().unwrap() += 1;
         Some(answer)
     }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.entry
+    }
 }
 
 impl CopyLifecycle for Scripted {
@@ -1502,6 +1513,9 @@ impl CopyLifecycle for Scripted {
         observer: Option<&MachineId>,
         services: &BTreeSet<QualifiedService>,
     ) -> Result<RoutesBatch, RpcError> {
+        if observer.is_none() && take_one(&self.timed_out_entry_reads) {
+            return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
+        }
         if observer.is_none() {
             let mut blipped = self.blipped_entry_reads.lock().unwrap();
             if *blipped > 0 {
@@ -1805,6 +1819,14 @@ fn serving(
         })
         .unwrap();
     observation
+}
+
+/// Takes one from `left`, when any are left.
+fn take_one(left: &Mutex<usize>) -> bool {
+    let mut left = left.lock().unwrap();
+    let taken = *left > 0;
+    *left = left.saturating_sub(1);
+    taken
 }
 
 fn machine(hex: char) -> MachineId {

@@ -1961,6 +1961,10 @@ pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> S
     )
 }
 
+fn unanswered_read(machine: &str) -> String {
+    format!("{machine} didn't answer a route check in time, so the deploy checked again.")
+}
+
 fn mixed_after_return(machine: &str) -> String {
     format!(
         "If {machine} restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy."
@@ -3430,6 +3434,7 @@ async fn a_restored_old_copy_whose_listing_is_unconfirmed_keeps_the_new_copy_sto
     assert_eq!(
         warnings,
         [
+            unanswered_read("machine-1"),
             left_running(
                 &old,
                 "machine-1",
@@ -3827,6 +3832,7 @@ async fn a_failed_route_read_after_the_outs_leaves_every_old_copy_of_the_group_r
     assert_eq!(
         warnings,
         [
+            unanswered_read("this Entry"),
             left_running(
                 &one,
                 "machine-1",
@@ -3929,6 +3935,116 @@ async fn a_brief_unanswered_route_read_does_not_end_the_group_wait() {
     client.assert_done();
 }
 
+/// Three new Services, each in its own group, on one Machine.
+fn three_new_services(
+    machine: &MachineId,
+) -> (
+    Vec<DeployOperation>,
+    Vec<crate::deploy::schedule::ServiceGroup>,
+    Vec<Step>,
+) {
+    let names = ["api", "web", "db"];
+    let plan = names
+        .iter()
+        .map(|name| {
+            let mut named = spec(None, None, None);
+            named.name = ServiceName::parse(*name).unwrap();
+            run(machine, named, true)
+        })
+        .collect();
+    let groups = names
+        .iter()
+        .enumerate()
+        .map(|(task, name)| crate::deploy::schedule::ServiceGroup {
+            role: crate::deploy::GroupRole::Service {
+                service: ServiceName::parse(*name).unwrap(),
+                dependencies: Vec::new(),
+                drained: Vec::new(),
+                publish: true,
+            },
+            steps: vec![crate::deploy::schedule::Stage::Parallel(vec![task])],
+        })
+        .collect();
+    let steps = ['a', 'b', 'c']
+        .map(|id| {
+            created(
+                Call::Run(*machine, ContainerKind::ServiceContainer),
+                &container(id),
+            )
+        })
+        .into();
+    (plan, groups, steps)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_read_that_times_out_once_costs_its_waiters_a_round_not_their_services() {
+    let machine = machine('1');
+    let (plan, groups, steps) = three_new_services(&machine);
+    let client = Scripted {
+        timed_out_entry_reads: Mutex::new(1),
+        entry: Some(machine),
+        ..Scripted::new(steps)
+    };
+
+    let (outcome, warnings) = execute_groups_reported(&plan, groups, &[machine], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.services(),
+        ended(&[
+            ("api", ServiceResult::New),
+            ("web", ServiceResult::New),
+            ("db", ServiceResult::New),
+        ])
+    );
+    assert_eq!(warnings, [unanswered_read("machine-1")]);
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn entry_reads_that_keep_timing_out_fail_the_wait_with_the_read_error() {
+    let machine = machine('1');
+    let plan = vec![run(&machine, spec(None, None, None), true)];
+    let client = Scripted {
+        timed_out_entry_reads: Mutex::new(usize::MAX),
+        ..Scripted::new(vec![
+            created(
+                Call::Run(machine, ContainerKind::ServiceContainer),
+                &container('a'),
+            ),
+            ok(Call::Remove(machine, container('a'))),
+        ])
+    };
+    let started = tokio::time::Instant::now();
+
+    let (outcome, warnings) =
+        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
+
+    let DeployOutcome::Failed {
+        failed:
+            FailedOperation::Operation {
+                error: ExecutionError::Machine { action, error },
+                ..
+            },
+        ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(*action, MachineAction::ReadRoutes);
+    assert_eq!(error.message, "target Machine RPC timed out");
+    assert!(
+        started.elapsed() >= crate::deploy::cleanup::READ_PATIENCE,
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(warnings, [unanswered_read("this Entry")]);
+    client.assert_done();
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_add_only_repair_on_one_machine_keeps_every_other_copy_where_it_was() {
     let (repaired, other) = (machine('1'), machine('2'));
@@ -4018,6 +4134,7 @@ async fn only_the_machine_that_did_not_answer_is_named_away() {
         [
             left_running(&olds[2], "machine-3", "machine-3 did not answer"),
             mixed_after_return("machine-3"),
+            unanswered_read("this Entry"),
             left_running(
                 &olds[0],
                 "machine-1",
@@ -4347,6 +4464,7 @@ async fn an_owner_whose_calls_time_out_on_this_client_is_named_away() {
         [
             left_running(&olds[2], "machine-3", "machine-3 did not answer"),
             mixed_after_return("machine-3"),
+            unanswered_read("this Entry"),
             left_running(
                 &olds[0],
                 "machine-1",

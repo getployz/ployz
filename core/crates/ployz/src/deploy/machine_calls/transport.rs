@@ -1,18 +1,21 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerLimitsUpdated, ContainerNow, ContainerObservation,
-    ContainerPlacementUpdated, ContainerWant, EnsuredContainer, HealthVerdict, ImagePulled,
-    IngressDoorsSet, MachineId, PrivateAccessSet, QualifiedService, ResolvedServiceSpec, Retry,
-    RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin, SetIngressDoorsRequest,
-    SetPrivateAccessRequest, SlotKey,
+    ContainerPlacementUpdated, ContainerWant, DeployWarning, EnsuredContainer, HealthVerdict,
+    ImagePulled, IngressDoorsSet, MachineId, MachineName, PrivateAccessSet, QualifiedService,
+    ResolvedServiceSpec, Retry, RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin,
+    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::deploy::cleanup::unanswered_read;
+use crate::deploy::progress::Progress;
 use crate::image::ImageHolders;
 
 use super::route_watch::RouteWatch;
@@ -29,6 +32,15 @@ pub(crate) struct RestartTolerant<'a, C> {
     sessions: tokio::sync::Mutex<u64>,
     /// The run's route-ack reads, shared by every Service waiting on them.
     routes: RouteWatch,
+    /// Where the run warns of an observer whose route reads went unanswered.
+    unanswered_reads: Option<UnansweredReads<'a>>,
+}
+
+/// The run's warning that an observer left a route read unanswered, given once per observer.
+struct UnansweredReads<'a> {
+    progress: &'a Progress,
+    names: &'a BTreeMap<MachineId, MachineName>,
+    warned: Mutex<BTreeSet<Option<MachineId>>>,
 }
 
 impl<'a, C: Session> RestartTolerant<'a, C> {
@@ -38,6 +50,24 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
             cancellation,
             sessions: tokio::sync::Mutex::new(0),
             routes: RouteWatch::default(),
+            unanswered_reads: None,
+        }
+    }
+
+    /// Warn the run's `progress` the first time each observer leaves a route read
+    /// unanswered, naming it by `names`.
+    pub(in crate::deploy) fn warning_of_unanswered_reads(
+        self,
+        progress: &'a Progress,
+        names: &'a BTreeMap<MachineId, MachineName>,
+    ) -> Self {
+        Self {
+            unanswered_reads: Some(UnansweredReads {
+                progress,
+                names,
+                warned: Mutex::default(),
+            }),
+            ..self
         }
     }
 
@@ -124,10 +154,46 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
     ) -> Result<RoutesRead, RpcError> {
         self.routes
             .read(observer, service, |services| async move {
-                self.waited(|| self.inner.read_routes_batch(observer, &services))
-                    .await
+                let batch = self
+                    .waited(|| self.inner.read_routes_batch(observer, &services))
+                    .await;
+                if let Err(error) = &batch
+                    && unanswered_read(error)
+                {
+                    self.warn_unanswered(observer);
+                }
+                batch
             })
             .await
+    }
+
+    fn warn_unanswered(&self, observer: Option<&MachineId>) {
+        let Some(reads) = &self.unanswered_reads else {
+            return;
+        };
+        let first = reads
+            .warned
+            .lock()
+            .expect("unanswered reads lock")
+            .insert(observer.copied());
+        if !first {
+            return;
+        }
+        let machine = observer
+            .copied()
+            .or_else(|| self.inner.entry())
+            .map_or_else(
+                || String::from("this Entry"),
+                |machine| {
+                    reads
+                        .names
+                        .get(&machine)
+                        .map_or_else(|| machine.to_string(), ToString::to_string)
+                },
+            );
+        reads
+            .progress
+            .warn(DeployWarning::RouteReadUnanswered { machine });
     }
 }
 

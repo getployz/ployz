@@ -307,7 +307,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let slots = Slots::new(run, &plan.namespace, operations);
     let progress = Progress::new(plan.pending_rows(), tx);
     progress.emit();
-    let client = RestartTolerant::new(client, cancellation);
+    let facts = plan.facts();
+    let client = RestartTolerant::new(client, cancellation)
+        .warning_of_unanswered_reads(&progress, &facts.machine_names);
     let mut completed = BTreeSet::new();
     let tasks = operations
         .iter()
