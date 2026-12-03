@@ -3305,7 +3305,7 @@ fn a_run_that_checks_in_late_with_no_build_is_told_none_is_coming() {
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
     let refused = store
-        .github_close_cohort(&push_claims(78), H1, true)
+        .github_close_cohort(&push_claims(78), H1, true, &[org()].into())
         .expect_err("no build follows run 78");
     assert_eq!(refused.code, ployz_core::RpcErrorCode::NotFound);
     assert_eq!(
