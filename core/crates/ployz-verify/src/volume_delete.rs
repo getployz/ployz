@@ -1,36 +1,14 @@
-//! A delete of one Docker Volume on one Machine, planned from an observation and landing
-//! any time later, while the name is made again under it.
-//!
-//! An operator reads which copy the name designates (`VolumeSnapshot::observed` in
-//! core/crates/ployz/src/deploy.rs), live or from a replica any number of steps behind, and
-//! sends the delete (`Client::remove_volume_on` in core/crates/ployz/src/cluster.rs), which
-//! may be resent and land twice. A delete that names its copy goes to
-//! `ployz.volume.remove-exact.v1`; one read from a Machine that named no copy goes to
-//! `ployz.volume.remove.v1` by name. The Machine serves the exact route by reading the copy
-//! the name designates and removing it under the Switch, the create lock and the gate
-//! (`LocalMachine::remove_volume_exact` in
-//! core/crates/ployzd/src/machine/local_machine/container.rs, `Work::VolumeDelete`), and
-//! the model calls the real verdict, `ployz_decide::volume_delete`.
-//!
-//! Meanwhile the name changes copy: a delete moves the copy to the Trash and a fresh create
-//! or a mirror promote makes a new one, a Trash restore brings an older copy back under the
-//! name with its own guid, and a Move away and back receives a new one. The Machine's
-//! daemon is rolled back and upgraded again, so the route may vanish between the read and
-//! the delete.
-
 use std::fmt::Write as _;
 
-use ployz_decide::volume_delete::{VolumeDelete as Verdict, volume_delete};
+use ployz_decide::volume_delete::{Designated, VolumeDelete as Verdict, volume_delete};
 use stateright::{Model, Property};
 
 use crate::harness::Narrated;
 
-/// The copies a run can mint, so the state space stays finite.
-const COPIES: u8 = 3;
-/// How often the daemon may be rolled back or upgraded in one run.
-const FLIPS: u8 = 2;
-/// How many times the operator may send its delete.
-const SENDS: u8 = 2;
+const MAX_COPIES: u8 = 3;
+const MAX_DAEMON_FLIPS: u8 = 2;
+const MAX_SENDS: u8 = 2;
+const MAX_RESTORES: u8 = 2;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Route {
@@ -38,85 +16,110 @@ pub(crate) enum Route {
     ByName,
 }
 
-/// What the operator learned from one delete it sent.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// It reports the Volume removed: the Machine removed it, or had no Volume by the name.
     Removed,
-    /// The Machine kept the Volume because the name designates another copy.
     Refused,
-    /// The Machine no longer serves the exact route, so the Volume is kept.
-    Kept,
+    Unsupported,
 }
 
-/// The Machine's half of an exact delete taken apart by [`Broken::NoSwitch`]: the copy it
-/// read, waiting for the removal.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub(crate) struct Token {
+    guid: u8,
+    epoch: u8,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Planned {
+    Unread,
+    ByName,
+    Copy { copy: u8, token: Token },
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub(crate) struct Copies(u8);
+
+impl Copies {
+    const fn of(copy: u8) -> Self {
+        Self(1 << copy)
+    }
+
+    const fn contains(self, copy: u8) -> bool {
+        self.0 & (1 << copy) != 0
+    }
+
+    const fn insert(&mut self, copy: u8) {
+        self.0 |= 1 << copy;
+    }
+
+    const fn remove(&mut self, copy: u8) {
+        self.0 &= !(1 << copy);
+    }
+
+    fn iter(self) -> impl Iterator<Item = u8> {
+        (0..MAX_COPIES).filter(move |copy| self.contains(*copy))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Checked {
-    planned: u8,
+    copy: u8,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct State {
-    /// The copy the name designates now; `None` when no Volume has the name.
     live: Option<u8>,
-    /// Copies the name has designated so far, as bits: what a lagging replica can show.
-    seen: u8,
-    /// Copies in the Machine's Trash, as bits.
-    trash: u8,
+    seen: Copies,
+    trash: Copies,
     minted: u8,
+    tokens: [Token; MAX_COPIES as usize],
+    restores: u8,
     new_daemon: bool,
     flips: u8,
-    /// The operator's read: `Some(None)` read no copy, as from an older Machine.
-    planned: Option<Option<u8>>,
+    planned: Planned,
     sends: u8,
     in_flight: u8,
     checking: Option<Checked>,
     outcome: Option<Outcome>,
-    /// A delete that named its copy removed another one.
     wrong_copy: bool,
-    /// A delete that named its copy went to the by-name route.
     by_name_with_copy: bool,
-    /// The operator was told `Removed` while its copy still had the name.
     removed_but_live: bool,
-    /// The copy the operator planned was removed by its delete.
     planned_removed: bool,
 }
 
 impl State {
-    const fn bit(copy: u8) -> u8 {
-        1 << copy
+    fn stored(&self, copy: u8) -> Token {
+        self.tokens
+            .get(usize::from(copy))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn store(&mut self, copy: u8, token: Token) {
+        if let Some(slot) = self.tokens.get_mut(usize::from(copy)) {
+            *slot = token;
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// The operator reads the copy: live, or one a replica still shows.
     Read(Option<u8>),
     Send,
     Land,
-    /// [`Broken::NoSwitch`]'s removal after its read.
-    Remove,
-    /// The copy goes to the Trash, as a delete or `docker volume rm` by someone else.
+    RemoveAfterCheck,
     Discard,
-    /// A fresh create, or a mirror promote, mints a new copy under the free name.
     Birth,
-    /// A Trash restore brings an older copy back under the free name.
     Restore(u8),
-    /// A Move away and back receives a new copy in place of the old one.
     MoveBack,
     Flip,
 }
 
-/// A guard taken out, to show it is what holds the properties.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Broken {
-    /// The operator deletes by name even when it read the copy: the delete before this
-    /// change.
     ByName,
-    /// The Machine reads the copy and removes it in two turns, without the Switch, so a
-    /// restore or switch step lands between them.
     NoSwitch,
+    GuidOnly,
 }
 
 #[derive(Clone, Debug)]
@@ -129,13 +132,22 @@ impl VolumeDeleteModel {
         Self { broken: None }
     }
 
-    /// The Machine removes whatever copy has the name, as Docker's remove does, and the
-    /// copy goes to the Trash.
+    fn token(&self, state: &State, copy: u8) -> Token {
+        let token = state.stored(copy);
+        match self.broken {
+            Some(Broken::GuidOnly) => Token {
+                guid: token.guid,
+                epoch: 0,
+            },
+            _ => token,
+        }
+    }
+
     fn remove_live(next: &mut State, planned: Option<u8>) {
         let Some(copy) = next.live.take() else {
             return;
         };
-        next.trash |= State::bit(copy);
+        next.trash.insert(copy);
         match planned {
             Some(planned) if planned == copy => next.planned_removed = true,
             Some(_) => next.wrong_copy = true,
@@ -145,8 +157,8 @@ impl VolumeDeleteModel {
 
     fn report(next: &mut State, outcome: Outcome) {
         if outcome == Outcome::Removed
-            && let Some(Some(planned)) = next.planned
-            && next.live == Some(planned)
+            && let Planned::Copy { copy, .. } = next.planned
+            && next.live == Some(copy)
         {
             next.removed_but_live = true;
         }
@@ -161,12 +173,14 @@ impl Model for VolumeDeleteModel {
     fn init_states(&self) -> Vec<State> {
         vec![State {
             live: Some(0),
-            seen: State::bit(0),
-            trash: 0,
+            seen: Copies::of(0),
+            trash: Copies::default(),
             minted: 1,
+            tokens: [Token::default(); MAX_COPIES as usize],
+            restores: 0,
             new_daemon: true,
             flips: 0,
-            planned: None,
+            planned: Planned::Unread,
             sends: 0,
             in_flight: 0,
             checking: None,
@@ -179,41 +193,35 @@ impl Model for VolumeDeleteModel {
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
-        if state.planned.is_none() {
-            for copy in 0..COPIES {
-                if state.seen & State::bit(copy) != 0 {
-                    actions.push(Action::Read(Some(copy)));
-                }
-            }
+        if state.planned == Planned::Unread {
+            actions.extend(state.seen.iter().map(|copy| Action::Read(Some(copy))));
             actions.push(Action::Read(None));
-        } else if state.sends < SENDS {
+        } else if state.sends < MAX_SENDS {
             actions.push(Action::Send);
         }
         if state.in_flight > 0 && state.checking.is_none() {
             actions.push(Action::Land);
         }
         if state.checking.is_some() {
-            actions.push(Action::Remove);
+            actions.push(Action::RemoveAfterCheck);
         }
         match state.live {
             Some(_) => {
                 actions.push(Action::Discard);
-                if state.minted < COPIES {
+                if state.minted < MAX_COPIES {
                     actions.push(Action::MoveBack);
                 }
             }
             None => {
-                if state.minted < COPIES {
+                if state.minted < MAX_COPIES {
                     actions.push(Action::Birth);
                 }
-                for copy in 0..COPIES {
-                    if state.trash & State::bit(copy) != 0 {
-                        actions.push(Action::Restore(copy));
-                    }
+                if state.restores < MAX_RESTORES {
+                    actions.extend(state.trash.iter().map(Action::Restore));
                 }
             }
         }
-        if state.flips < FLIPS {
+        if state.flips < MAX_DAEMON_FLIPS {
             actions.push(Action::Flip);
         }
     }
@@ -222,8 +230,13 @@ impl Model for VolumeDeleteModel {
         let mut next = *state;
         match action {
             Action::Read(copy) => {
-                let copy = if state.new_daemon { copy } else { None };
-                next.planned = Some(copy);
+                next.planned = match copy {
+                    Some(copy) if state.new_daemon => Planned::Copy {
+                        copy,
+                        token: self.token(state, copy),
+                    },
+                    Some(_) | None => Planned::ByName,
+                };
             }
             Action::Send => {
                 next.sends += 1;
@@ -231,12 +244,15 @@ impl Model for VolumeDeleteModel {
             }
             Action::Land => {
                 next.in_flight -= 1;
-                let planned = state.planned.flatten();
-                let route = match (planned, self.broken) {
+                let (planned, token) = match state.planned {
+                    Planned::Copy { copy, token } => (Some(copy), Some(token)),
+                    Planned::ByName | Planned::Unread => (None, None),
+                };
+                let route = match (token, self.broken) {
                     (Some(_), Some(Broken::ByName)) | (None, _) => Route::ByName,
                     (Some(_), _) => Route::Exact,
                 };
-                match (route, planned) {
+                match (route, token) {
                     (Route::ByName, _) => {
                         if planned.is_some() {
                             next.by_name_with_copy = true;
@@ -245,18 +261,21 @@ impl Model for VolumeDeleteModel {
                         Self::report(&mut next, Outcome::Removed);
                     }
                     (Route::Exact, Some(_)) if !state.new_daemon => {
-                        Self::report(&mut next, Outcome::Kept);
+                        Self::report(&mut next, Outcome::Unsupported);
                     }
-                    (Route::Exact, Some(planned)) => {
-                        let found = state.live.map(Some);
-                        match volume_delete(&planned, found.as_ref().map(|copy| copy.as_ref())) {
+                    (Route::Exact, Some(token)) => {
+                        let found = state.live.map(|live| self.token(state, live));
+                        let found = found.as_ref().map_or(Designated::Absent, Designated::Copy);
+                        match volume_delete(&token, found) {
                             Verdict::Gone => Self::report(&mut next, Outcome::Removed),
-                            Verdict::Changed => Self::report(&mut next, Outcome::Refused),
+                            Verdict::Changed | Verdict::Unreadable => {
+                                Self::report(&mut next, Outcome::Refused);
+                            }
                             Verdict::Delete if self.broken == Some(Broken::NoSwitch) => {
-                                next.checking = Some(Checked { planned });
+                                next.checking = planned.map(|copy| Checked { copy });
                             }
                             Verdict::Delete => {
-                                Self::remove_live(&mut next, Some(planned));
+                                Self::remove_live(&mut next, planned);
                                 Self::report(&mut next, Outcome::Removed);
                             }
                         }
@@ -264,23 +283,54 @@ impl Model for VolumeDeleteModel {
                     (Route::Exact, None) => return None,
                 }
             }
-            Action::Remove => {
+            Action::RemoveAfterCheck => {
                 let checked = next.checking.take()?;
-                Self::remove_live(&mut next, Some(checked.planned));
+                Self::remove_live(&mut next, Some(checked.copy));
                 Self::report(&mut next, Outcome::Removed);
             }
             Action::Discard => {
                 let copy = next.live.take()?;
-                next.trash |= State::bit(copy);
+                next.trash.insert(copy);
             }
-            Action::Birth | Action::MoveBack => {
+            Action::Birth => {
                 let copy = next.minted;
                 next.minted += 1;
+                next.store(
+                    copy,
+                    Token {
+                        guid: copy,
+                        epoch: 0,
+                    },
+                );
                 next.live = Some(copy);
-                next.seen |= State::bit(copy);
+                next.seen.insert(copy);
+            }
+            Action::MoveBack => {
+                let away = state.live?;
+                let copy = next.minted;
+                next.minted += 1;
+                let away = state.stored(away);
+                next.store(
+                    copy,
+                    Token {
+                        guid: away.guid,
+                        epoch: away.epoch + 1,
+                    },
+                );
+                next.live = Some(copy);
+                next.seen.insert(copy);
             }
             Action::Restore(copy) => {
-                next.trash &= !State::bit(copy);
+                next.trash.remove(copy);
+                next.restores += 1;
+                let restored = state.stored(copy);
+                next.store(
+                    copy,
+                    Token {
+                        guid: restored.guid,
+                        epoch: restored.epoch + 1,
+                    },
+                );
                 next.live = Some(copy);
             }
             Action::Flip => {
@@ -312,7 +362,7 @@ impl Model for VolumeDeleteModel {
                 state.outcome == Some(Outcome::Refused)
             }),
             Property::sometimes("a rolled-back Machine keeps it", |_, state: &State| {
-                state.outcome == Some(Outcome::Kept)
+                state.outcome == Some(Outcome::Unsupported)
             }),
         ]
     }
@@ -324,9 +374,10 @@ impl Narrated for VolumeDeleteModel {
         for (state, action) in path {
             let _ = writeln!(
                 story,
-                "  live={:?} trash={:#b} new_daemon={} planned={:?} in_flight={} outcome={:?}",
+                "  live={:?} tokens={:?} trash={:#b} new_daemon={} planned={:?} in_flight={} outcome={:?}",
                 state.live,
-                state.trash,
+                state.tokens,
+                state.trash.0,
                 state.new_daemon,
                 state.planned,
                 state.in_flight,
@@ -346,17 +397,11 @@ mod tests {
     use crate::harness::{breaks, check};
     use stateright::Checker;
 
-    /// Whatever re-creates the name between the read and a delete that lands, resent and
-    /// late, with the daemon rolled back and upgraded around it, a delete that names its
-    /// copy removes that copy or nothing, never goes by name, and reports removed only once
-    /// the copy no longer has the name.
     #[test]
     fn a_delete_removes_only_the_copy_it_read() {
         check(VolumeDeleteModel::shipped()).assert_properties();
     }
 
-    /// The delete before this change goes by name, so a Volume made again under the name
-    /// after the read is the one it removes.
     #[test]
     fn a_delete_by_name_removes_a_copy_made_again() {
         breaks(
@@ -367,13 +412,21 @@ mod tests {
         );
     }
 
-    /// Without the Switch, a Trash restore or a Move lands between the Machine's read of the
-    /// copy and its removal, and the removal takes the copy that landed.
     #[test]
     fn the_read_and_the_removal_hold_the_switch_together() {
         breaks(
             VolumeDeleteModel {
                 broken: Some(Broken::NoSwitch),
+            },
+            "a delete naming its copy removes only that copy",
+        );
+    }
+
+    #[test]
+    fn a_guid_alone_takes_a_copy_moved_back() {
+        breaks(
+            VolumeDeleteModel {
+                broken: Some(Broken::GuidOnly),
             },
             "a delete naming its copy removes only that copy",
         );

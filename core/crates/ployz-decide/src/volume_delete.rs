@@ -1,25 +1,34 @@
-//! Whether a Machine deletes the Docker Volume a delete names by its copy
-//! (ployzd `LocalMachine::remove_volume_exact`, model `ployz-verify` `volume_delete`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Designated<I> {
+    Absent,
+    Unreadable,
+    Copy(I),
+}
 
-/// What a delete that names its copy does with what the name designates now.
+impl<I> Designated<I> {
+    pub const fn as_ref(&self) -> Designated<&I> {
+        match self {
+            Self::Absent => Designated::Absent,
+            Self::Unreadable => Designated::Unreadable,
+            Self::Copy(copy) => Designated::Copy(copy),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeDelete {
-    /// No Volume has the name: it is already gone.
     Gone,
-    /// The name designates another copy, or one whose copy this Machine can't tell, so
-    /// the delete keeps it.
     Changed,
-    /// The name still designates the copy the delete names.
+    Unreadable,
     Delete,
 }
 
-/// `found` is `None` when no Volume has the name, and `Some(None)` when one has it but
-/// this Machine can't read which copy it is.
 #[must_use]
-pub fn volume_delete<I: PartialEq>(expected: &I, found: Option<Option<&I>>) -> VolumeDelete {
+pub fn volume_delete<I: PartialEq>(expected: &I, found: Designated<&I>) -> VolumeDelete {
     match found {
-        None => VolumeDelete::Gone,
-        Some(Some(found)) if found == expected => VolumeDelete::Delete,
-        Some(_) => VolumeDelete::Changed,
+        Designated::Absent => VolumeDelete::Gone,
+        Designated::Unreadable => VolumeDelete::Unreadable,
+        Designated::Copy(found) if found == expected => VolumeDelete::Delete,
+        Designated::Copy(_) => VolumeDelete::Changed,
     }
 }

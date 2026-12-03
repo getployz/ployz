@@ -3092,7 +3092,7 @@ async fn docker_sees_a_cut_root_through_its_slot_until_the_root_is_back() {
 
     assert_eq!(
         post(&socket, "/VolumeDriver.Get", json!({"Name": "data"})).await,
-        json!({"Volume": {"Name": "data", "Mountpoint": "", "Status": {"bound_bytes": 1073741824, "used_bytes": 0}}, "Err": ""})
+        json!({"Volume": {"Name": "data", "Mountpoint": "", "Status": {"bound_bytes": 1073741824, "used_bytes": 0, "incarnation": "zfs:1:0"}}, "Err": ""})
     );
     let mount = post(
         &socket,

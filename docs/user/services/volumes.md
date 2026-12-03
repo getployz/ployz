@@ -324,9 +324,10 @@ it is still in use on Server web-1`. Deploying again deletes the data without as
 because your confirmation stays with the change. See
 [Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-deploy-that-deletes-data).
 
-A server deletes only the copy of a volume that Ployz showed you. If the volume was made again
-under the same name since, such as by another deploy, the server keeps it and nothing is deleted.
-Run the command again to review the new copy. A server on an older Ployz deletes by name.
+When you clean a namespace, with `ployz server clean` or from Ployz Cloud, a server deletes only
+the copy of each volume you were shown. If a volume was made again under the same name since, the
+server keeps it. Volumes already deleted by then stay deleted, so run the command again to review
+what's left. A server on an older Ployz deletes by name.
 
 A volume that was never deployed holds no data, so it goes on your next deploy without asking.
 A mounted volume whose first deploy is still running counts as deployed, since that deploy may

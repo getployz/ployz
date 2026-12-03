@@ -2501,7 +2501,7 @@ pub(super) async fn remove_volumes(
     }
     session
         .remove_volumes(ployz_core::RemoveVolumesRequest {
-            volumes: volumes.into_iter().map(Into::into).collect(),
+            volumes,
             force: false,
         })
         .await

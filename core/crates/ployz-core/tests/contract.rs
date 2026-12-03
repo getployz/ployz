@@ -1798,10 +1798,10 @@ fn remove_volumes_request_identifies_each_volume_by_machine_and_name() {
     .unwrap();
     assert_eq!(
         request.volumes,
-        vec![ployz_core::ObservedVolume::from(DockerVolumeId {
+        vec![DockerVolumeId {
             machine_id: MachineId::parse(MACHINE_ID).unwrap(),
             name: DockerVolumeName::parse("data").unwrap(),
-        })]
+        }]
     );
     assert!(!request.force);
 }

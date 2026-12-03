@@ -9,6 +9,7 @@ use thiserror::Error;
 use super::PartialResult;
 use crate::{
     CodedRefusal, Evidence, LocalMachineRemoved, Namespace, ObservedVolume, RpcError, RpcErrorCode,
+    VolumeMatch,
 };
 
 /// One named thing an operation will destroy.
@@ -34,26 +35,23 @@ impl DataLoss {
         }
     }
 
-    /// Whether confirming `self` covers `observed`: the same Volume, and the same copy
-    /// unless `self` was confirmed without one.
     fn covers(&self, observed: &Self) -> bool {
         let (Self::DockerVolume { id: confirmed }, Self::DockerVolume { id: observed }) =
             (self, observed);
         confirmed.id == observed.id
-            && confirmed
-                .incarnation
-                .as_ref()
-                .is_none_or(|copy| observed.incarnation.as_ref() == Some(copy))
+            && match &confirmed.incarnation {
+                VolumeMatch::ByName => true,
+                VolumeMatch::Exact(_) => confirmed.incarnation == observed.incarnation,
+            }
     }
 
-    /// Whether `self` is the Volume `confirmed` names, made again since.
     fn remakes(&self, confirmed: &Self) -> bool {
         let (Self::DockerVolume { id: observed }, Self::DockerVolume { id: confirmed }) =
             (self, confirmed);
         observed.id == confirmed.id
             && matches!(
                 (&observed.incarnation, &confirmed.incarnation),
-                (Some(now), Some(then)) if now != then
+                (VolumeMatch::Exact(now), VolumeMatch::Exact(then)) if now != then
             )
     }
 }

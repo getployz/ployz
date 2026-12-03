@@ -153,13 +153,10 @@ async fn volume_mounts_and_partial_results_stay_machine_local() {
 
     let removed = client
         .remove_volumes(RemoveVolumesRequest {
-            volumes: vec![
-                DockerVolumeId {
-                    machine_id: first_machine.machine.id,
-                    name: shared.clone(),
-                }
-                .into(),
-            ],
+            volumes: vec![DockerVolumeId {
+                machine_id: first_machine.machine.id,
+                name: shared.clone(),
+            }],
             force: false,
         })
         .await
@@ -196,13 +193,10 @@ async fn volume_mounts_and_partial_results_stay_machine_local() {
 
     let partial_remove = client
         .remove_volumes(RemoveVolumesRequest {
-            volumes: vec![
-                DockerVolumeId {
-                    machine_id: first_machine.machine.id,
-                    name: DockerVolumeName::parse("reachable").unwrap(),
-                }
-                .into(),
-            ],
+            volumes: vec![DockerVolumeId {
+                machine_id: first_machine.machine.id,
+                name: DockerVolumeName::parse("reachable").unwrap(),
+            }],
             force: false,
         })
         .await

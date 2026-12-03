@@ -451,7 +451,7 @@ fn described_with(capabilities: &[&str]) -> ployz_core::ContractDescription {
 
 fn remove<const N: usize>(volumes: [DockerVolumeId; N], force: bool) -> RemoveVolumesRequest {
     RemoveVolumesRequest {
-        volumes: volumes.into_iter().map(Into::into).collect(),
+        volumes: volumes.into(),
         force,
     }
 }

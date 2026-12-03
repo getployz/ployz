@@ -71,7 +71,6 @@ pub(crate) fn is_active_runtime(runtime: &ContainerRuntimeObservation) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VolumeSnapshot {
     observations: Vec<DockerVolume>,
-    /// The copy each observed Volume's name designated, where its Machine said.
     incarnations: BTreeMap<DockerVolumeId, VolumeIncarnation>,
     named_failures: Vec<VolumeObservationFailure>,
     machine_failures: Vec<MachineFailure<RpcError>>,
@@ -225,9 +224,8 @@ impl VolumeSnapshot {
         &self.observations
     }
 
-    /// `id` with the copy its Machine said its name designated, when it said.
     pub(crate) fn observed(&self, id: DockerVolumeId) -> ObservedVolume {
-        let incarnation = self.incarnations.get(&id).cloned();
+        let incarnation = self.incarnations.get(&id).cloned().into();
         ObservedVolume { id, incarnation }
     }
 

@@ -131,6 +131,14 @@ async fn inventory_reads_provisioned_details_and_keeps_healthy_siblings() {
             .collect::<Vec<_>>(),
         ["malformed", "unavailable", "mismatched"]
     );
+    assert_eq!(
+        inventory
+            .incarnations
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.incarnation.to_string()))
+            .collect::<Vec<_>>(),
+        [("healthy", "zfs:7:1".to_owned())]
+    );
     let requests = fake.requests.lock().unwrap();
     assert!(
         requests
@@ -141,6 +149,43 @@ async fn inventory_reads_provisioned_details_and_keeps_healthy_siblings() {
         !requests
             .iter()
             .any(|(method, path)| method == Method::GET && path.ends_with("/volumes/plain"))
+    );
+}
+
+#[tokio::test]
+async fn a_provisioned_volume_whose_copy_is_unread_is_an_observation_failure() {
+    let (runtime, fake) = fake_runtime().await;
+    fake.volumes.lock().unwrap().insert(
+        "healthy".into(),
+        serde_json::json!({
+            "Name":"healthy",
+            "Driver":"ployz",
+            "Mountpoint":"/var/lib/ployz-volumes/healthy",
+            "Status":{"bound_bytes":1073741824,"used_bytes":4096,"incarnation_error":"zfs get guid failed"}
+        }),
+    );
+
+    let inventory = runtime
+        .volumes()
+        .list_volumes(&MachineId::random())
+        .await
+        .unwrap();
+
+    let failure = inventory
+        .failures
+        .iter()
+        .find(|failure| failure.id.name.as_str() == "healthy")
+        .unwrap();
+    assert!(
+        failure.error.message.contains("zfs get guid failed"),
+        "{}",
+        failure.error.message
+    );
+    assert!(
+        inventory
+            .incarnations
+            .iter()
+            .all(|entry| entry.name.as_str() != "healthy")
     );
 }
 

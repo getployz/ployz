@@ -86,21 +86,22 @@ fn require_names_fresh_loss_the_confirmation_omitted() {
 
 #[test]
 fn a_volume_made_again_since_the_confirmation_is_not_covered_by_it() {
-    let copy = |incarnation: u64| {
+    let copy = |epoch: u32| {
         let DataLoss::DockerVolume { mut id } = volume('a', "data");
-        id.incarnation = Some(ployz_core::VolumeIncarnation::zfs(incarnation));
+        id.incarnation =
+            ployz_core::VolumeMatch::Exact(ployz_core::VolumeIncarnation::zfs(7, epoch));
         DataLoss::DockerVolume { id }
     };
     let reviewed = ObservedDataLoss {
-        data_loss: vec![copy(7)],
+        data_loss: vec![copy(1)],
     };
     let confirmation = reviewed.confirm_names(["data"]).unwrap();
-    let fresh = ObservedDataLoss {
-        data_loss: vec![copy(8)],
+    let moved_back = ObservedDataLoss {
+        data_loss: vec![copy(2)],
     };
 
-    let refused = fresh.require(&confirmation).unwrap_err();
-    assert_eq!(refused.remade, vec![copy(8)]);
+    let refused = moved_back.require(&confirmation).unwrap_err();
+    assert_eq!(refused.remade, vec![copy(2)]);
     assert!(reviewed.require(&confirmation).is_ok());
 }
 

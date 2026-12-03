@@ -598,7 +598,10 @@ async fn get_of_a_cut_volume_reads_cut_on_the_slot_copy() {
     assert!(reply.get("Volume").is_some(), "{reply}");
     assert_eq!(
         trace(&commands(&test)),
-        ["zfs get -H -o value ployz:cut tank/ployz-mirror/data/fs"]
+        [
+            "zfs get -H -o value ployz:cut tank/ployz-mirror/data/fs",
+            "zfs get -H -o value ployz:epoch tank/ployz-mirror/data/fs"
+        ]
     );
     server.abort();
 }

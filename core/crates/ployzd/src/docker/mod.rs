@@ -1505,6 +1505,8 @@ pub enum Error {
     /// Docker reported that the ployz volume plugin failed to list its Volumes.
     #[error("the ployz volume plugin could not list Volumes: {0}")]
     VolumePluginListFailed(String),
+    #[error("Ployz couldn't tell which copy Docker Volume {name} is: {reason}")]
+    VolumeIncarnationUnread { name: String, reason: String },
     /// Fresh local storage evidence was unavailable for a Provisioned Volume container.
     #[error("local storage could not be observed for a mounted Provisioned Volume")]
     StorageUnobservable,
@@ -1690,6 +1692,7 @@ impl Error {
             Self::VolumeCreatedButUnverified { .. }
             | Self::StorageUnobservable
             | Self::VolumePluginListFailed(_)
+            | Self::VolumeIncarnationUnread { .. }
             | Self::VolumeHoldersUnlisted(_)
             | Self::VolumeOriginUnread { .. }
             | Self::EventStreamClosed

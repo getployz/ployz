@@ -237,8 +237,6 @@ impl LocalMachine {
         self.finish_admitted(claims, work).await
     }
 
-    /// Run `work`, a delete of a Docker Volume by its copy, alone and between switch
-    /// steps, so the copy it reads stays the one it deletes.
     pub(super) async fn finish_volume_delete<T, F, Fut>(&self, work: F) -> Result<T, Error>
     where
         T: Send + 'static,
