@@ -79,7 +79,6 @@ impl SealedStaging {
                 }
                 Ok(_) => kill_processes_under(&cgroup, worker.as_str())?,
             }
-            // real-wait: the kernel empties the cgroup as the killed processes exit.
             std::thread::sleep(Duration::from_millis(50));
         }
     }
