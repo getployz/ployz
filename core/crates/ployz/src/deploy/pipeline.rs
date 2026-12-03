@@ -997,15 +997,19 @@ impl CensusTail {
     pub(super) fn aborting(&self) -> CensusAbort<'_> {
         CensusAbort(self)
     }
+
+    pub(super) fn abort(&self) {
+        for (_, _, call) in self.calls.values() {
+            call.0.abort();
+        }
+    }
 }
 
 pub(super) struct CensusAbort<'tail>(&'tail CensusTail);
 
 impl Drop for CensusAbort<'_> {
     fn drop(&mut self) {
-        for (_, _, call) in self.0.calls.values() {
-            call.0.abort();
-        }
+        self.0.abort();
     }
 }
 

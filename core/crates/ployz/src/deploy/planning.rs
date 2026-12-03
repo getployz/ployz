@@ -266,6 +266,11 @@ impl DeployPlan {
         self
     }
 
+    /// Stop the census calls this plan still holds, as when it closes unconfirmed.
+    pub(crate) fn abort_census(&self) {
+        self.facts.census_tail.abort();
+    }
+
     pub(super) fn with_census_tail(mut self, tail: super::pipeline::CensusTail) -> Self {
         self.facts.census_tail = tail;
         self

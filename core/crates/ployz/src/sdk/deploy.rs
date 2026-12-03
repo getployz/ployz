@@ -79,6 +79,7 @@ impl PreparedDeploy {
         let mut prep = self.prep.lock().expect("prepared deploy lock");
         if matches!(*prep, Prep::Open(_)) {
             *prep = Prep::Closed;
+            self.preview.abort_census();
         }
     }
 
