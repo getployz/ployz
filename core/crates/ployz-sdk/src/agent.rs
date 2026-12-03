@@ -202,7 +202,11 @@ impl Client {
         let of = match of.as_str() {
             "start" => ployz::sdk::agent::StartOf::Start,
             "restart" => ployz::sdk::agent::StartOf::Restart,
-            other => return Err(invalid_argument(format!("{other} is not start or restart"))),
+            other => {
+                return Err(invalid_argument(format!(
+                    "Use start or restart, not {other}."
+                )));
+            }
         };
         ployz::sdk::agent::start_one(&self.inner, machine, container, of)
             .await

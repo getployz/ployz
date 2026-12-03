@@ -1565,9 +1565,12 @@ impl CopyLifecycle for Scripted {
         run: &DeploymentLogId,
         service: &QualifiedService,
     ) -> Result<ployz_core::HandoffsRestored, RpcError> {
-        let lost = match self.next(Call::Restore(*machine_id, run.clone())) {
-            Reply::Lost(error) => Some(error),
-            reply => unit(reply).map(|()| None)?,
+        let reply = self.next(Call::Restore(*machine_id, run.clone()));
+        let lost = if let Reply::Lost(error) = reply {
+            Some(error)
+        } else {
+            unit(reply)?;
+            None
         };
         let mut copies = self.copies.lock().unwrap();
         let here = |copy: &Recorded| {
