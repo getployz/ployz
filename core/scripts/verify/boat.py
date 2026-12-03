@@ -1026,6 +1026,7 @@ systemctl start docker ployz.service $observe
         return self.commands([*self.target(node), shlex.join(args)], **kwargs)
 
     def tunnel(self, node, port):
+        end_tunnel(self.sandbox(node).get("tunnel"))
         with (self.commands.evidence / f"tunnel-{node['name']}.log").open("ab") as log:
             process = subprocess.Popen([*self.target(node, control=False), "-N", "-o", "ExitOnForwardFailure=yes",
                                         "-R", f"{port}:localhost:{port}"],

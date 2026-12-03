@@ -137,7 +137,13 @@ def build(run, commands, *, daemon):
     destination = Path(run["manifest"]).parent / "artifacts"
     cargo_args = shlex.split(os.environ.get("PLOYZ_VERIFY_CARGO_ARGS", ""))
     names = [*([] if run.get("cli") else ["ployz"]), *(["ployzd"] if daemon == "checkout" else [])]
-    artifacts.binaries(destination, names, cargo_args, commands)
+    if run.get("rule_builds"):
+        artifacts.binaries(destination, [name for name in names if name != "ployzd"],
+                           artifacts.for_packages(cargo_args, ["ployz"], ["ployzd"]), commands)
+        artifacts.binaries(destination, [name for name in names if name == "ployzd"],
+                           [*artifacts.for_packages(cargo_args, ["ployzd"], ["ployz"]), "--features", "ployzd/verify-faults"], commands)
+    else:
+        artifacts.binaries(destination, names, cargo_args, commands)
     if daemon == "main":
         if not artifacts.fetch_main(artifacts.key("ployzd", shlex.join(cargo_args)), destination, "--daemon checkout to build",
                                     deep=True):
@@ -199,6 +205,8 @@ def select_daemons(run, commands, specs, *, default):
             if name not in names:
                 raise RuntimeError(f"--daemon {spec}: this run has no Machine named {name}")
             chosen[name] = source
+    if run.get("rule_builds") and set(chosen.values()) != {"checkout"}:
+        raise RuntimeError("--rule-builds needs --daemon checkout on every Machine: only it builds ployzd with verify-faults")
     started = time.monotonic()
     versions = {}
     for node in run["machines"]:
@@ -233,15 +241,34 @@ def dashboard_state(dashboard):
     return url, json.loads((state / "seed.json").read_text())
 
 
-def pair_cloud(private, commands, owns):
-    """Start this checkout's dashboard verify instance, or attach to the one that started this run."""
+def pair_cloud(private, commands, owns, rule_builds=False):
     if owns:
         environment = {key: value for key, value in os.environ.items() if key != "SERVERS"}
+        if rule_builds:
+            environment.update(FAKE_GITHUB="1", FAKE_GITHUB_PLOYZ=str(private.parent / "artifacts" / "ployz"))
         commands([DASHBOARD / "scripts" / "verify" / "up.sh"], env={**environment, "VERIFY_REAL_SERVERS": "1", "VERIFY_IDLE_TIMEOUT": "0"}, timeout=1800)
     url, seed = dashboard_state(DASHBOARD)
     # down stops only the instance this run started, not one a later up.sh started in its place.
     return dict(dashboard=str(DASHBOARD), url=url, organization=seed["organizationSlug"], owns_dashboard=owns,
                 instance=dashboard_instance(DASHBOARD))
+
+
+def attach_fake_github(run, backend, nodes):
+    environment = (Path(run["cloud"]["dashboard"]) / ".verify" / "run" / "env").read_text().splitlines()
+    origin = next(line.split("=", 1)[1] for line in environment if line.startswith("PLOYZ_VERIFY_GITHUB_ORIGIN="))
+    run["fake_github"] = origin
+    for node in nodes:
+        reaches = lambda: not backend.exec(node, ["curl", "-fsS", "-o", "/dev/null", origin + "/.well-known/jwks"],  # noqa: E731
+                                           check=False, timeout=10).returncode
+        if not reaches():
+            backend.tunnel(node, urllib.parse.urlsplit(origin).port)
+        backend.exec(node, ["sh", "-ec", 'echo "$1" > /etc/default/ployz-verify-github', "attach", origin])
+        deadline = time.monotonic() + 30
+        while not reaches():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{node['name']} cannot reach the fake GitHub at {origin} through its forward")
+            time.sleep(1)
+    save(run)
 
 
 def dashboard_instance(dashboard):
@@ -401,7 +428,7 @@ def partition(run, backend, node, cut):
     backend.exec(node, ["bash", "-ec", PARTITION if cut else UNPARTITION, "partition", *peers])
 
 
-def power(backend, node, on):
+def power(run, backend, node, on):
     if not on:
         backend.power_off(node)
         return
@@ -414,6 +441,8 @@ def power(backend, node, on):
         if time.monotonic() >= deadline:
             raise RuntimeError(f"{node['name']}: ployz and docker were not active 180s after boot")
         time.sleep(1)
+    if run.get("fake_github"):
+        attach_fake_github(run, backend, [node])
 
 
 def alive(pid):
@@ -852,6 +881,10 @@ def up(args):
                timings={}, machines=[dict(name=f"machine-{index}") for index in range(1, args.machines + 1)])
     if args.bare:
         run.update(bare=True, distro=args.distro)
+    if args.rule_builds:
+        if not args.cloud or args.bare or args.provider != "boat":
+            raise RuntimeError("--rule-builds needs --cloud on Boat, without --bare")
+        run["rule_builds"] = True
     # A down or reap that landed mid-up would leave its failure cleanup no run to tear down, stranding what it made.
     with locked(run):
         launch(args, run, private, total_started)
@@ -895,7 +928,7 @@ def launch(args, run, private, total_started):
             binaries = builder.submit(build, run, commands, daemon=local_daemon(
                 [*boot.values(), *(node["daemon"] for node in run["machines"])]))
             if paired:
-                cloud = builder.submit(pair_cloud, private, commands, owns=args.cloud)
+                cloud = builder.submit(pair_cloud, private, commands, owns=args.cloud, rule_builds=args.rule_builds)
             started = time.monotonic()
             backend.prepare()
             run["timings"]["prepare_image"] = round(time.monotonic() - started, 3)
@@ -915,6 +948,8 @@ def launch(args, run, private, total_started):
             binaries.result()
             if paired:
                 run["cloud"] = cloud.result()
+            if args.rule_builds:
+                attach_fake_github(run, backend, run["machines"])
         run["timings"]["boot_and_install"] = round(time.monotonic() - started, 3)
         save(run)
         if paired:
@@ -1031,6 +1066,8 @@ def add(run, commands, backend, roles, region=None):
     save(run)
     try:
         provision(run, backend, node, node["daemon"], lambda: None)
+        if run.get("fake_github"):
+            attach_fake_github(run, backend, [node])
         save(run)
         require_reachable(run, backend, [node], [peer for peer in unintended(run) if peer is not node])
         enroll(run, commands, node, Path(run["manifest"]).parent / "private", roles, region)
@@ -1182,6 +1219,9 @@ def main():
                          help="Start this checkout's dashboard verify instance and enroll through it; down stops it")
     # dashboard/scripts/verify/up.sh started the dashboard and owns it.
     pairing.add_argument("--cloud-attach", action="store_true", help=argparse.SUPPRESS)
+    launch.add_argument("--rule-builds", action="store_true",
+                        help="With --cloud: the dashboard's fake GitHub runs each automatic deploy rule build with this run's "
+                             "`ployz build --cloud` on this host, and the Servers check its tokens against the fake")
     launch.add_argument("--bare", action="store_true",
                         help="Stage the daemon's binaries on fresh hosts without installing or enrolling; "
                              "with --cloud or --cloud-attach each host gets PLOYZ_CLOUD_URL but no token")
@@ -1277,7 +1317,7 @@ def main():
     if hasattr(args, "machine") and machine is None:
         raise RuntimeError(f"Unknown Machine: {args.machine}")
     if args.action == "power":
-        power(backend, machine, args.state == "on")
+        power(run, backend, machine, args.state == "on")
         # A Machine this run cut is down by intent, so its failures stay product results.
         run["powered_off"] = sorted(set(run.get("powered_off", [])) - {machine["name"]} | ({machine["name"]} if args.state == "off" else set()))
         save(run)
