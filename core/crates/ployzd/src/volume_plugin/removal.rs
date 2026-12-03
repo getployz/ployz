@@ -9,7 +9,7 @@ use axum::{
     Json,
     extract::{State, rejection::JsonRejection},
 };
-use ployz_core::TrashPlace;
+use ployz_core::{TrashPlace, VolumeIncarnation};
 use serde::Serialize;
 
 use super::{
@@ -75,7 +75,22 @@ impl VolumeStorage {
         if self.marks(&dataset.name).hidden().await? {
             return Ok(None);
         }
-        Ok(Some(PluginVolume::new(name, dataset)))
+        let mut volume = PluginVolume::new(name, dataset);
+        volume.status.observe(self.incarnation(&dataset.name).await);
+        Ok(Some(volume))
+    }
+
+    async fn incarnation(&self, dataset: &str) -> Result<VolumeIncarnation> {
+        let guid = self.property(dataset, "guid").await?.unwrap_or_default();
+        let guid = guid.parse::<u64>().map_err(|error| {
+            PluginError::from(format!(
+                "{dataset} carries an unreadable guid {guid:?}: {error}"
+            ))
+        })?;
+        Ok(VolumeIncarnation::zfs(
+            guid,
+            self.marks(dataset).generation().await?,
+        ))
     }
 
     /// A root that SetVolumeCopy cut into the slot keeps Docker's record for the Volume
@@ -93,13 +108,17 @@ impl VolumeStorage {
         if !self.marks(&fs.name).is_set(Mark::Cut).await? {
             return Ok(None);
         }
+        let mut status = VolumePluginStatus {
+            bound_bytes: fs.refquota,
+            used_bytes: fs.referenced_bytes,
+            incarnation: None,
+            incarnation_error: None,
+        };
+        status.observe(self.incarnation(&fs.name).await);
         Ok(Some(PluginVolume {
             name: name.to_string(),
             mountpoint: String::new(),
-            status: VolumePluginStatus {
-                bound_bytes: fs.refquota,
-                used_bytes: fs.referenced_bytes,
-            },
+            status,
         }))
     }
 
@@ -222,6 +241,8 @@ impl PluginVolume {
             status: VolumePluginStatus {
                 bound_bytes: dataset.refquota,
                 used_bytes: dataset.referenced_bytes,
+                incarnation: None,
+                incarnation_error: None,
             },
         }
     }

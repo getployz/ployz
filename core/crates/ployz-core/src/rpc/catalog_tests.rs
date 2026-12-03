@@ -519,6 +519,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Progress",
     ),
     (
+        "RemoveVolumeExact",
+        "remove_volume_exact",
+        "ployz.volume.remove-exact.v1",
+        "Container",
+        "Operator",
+        "Progress",
+    ),
+    (
         "PullImage",
         "pull_image",
         "ployz.image.pull.v1",

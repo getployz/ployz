@@ -10,6 +10,22 @@ pub(crate) struct VolumePluginStatus {
     pub(crate) bound_bytes: u64,
     /// Current referenced ZFS dataset bytes.
     pub(crate) used_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) incarnation: Option<ployz_core::VolumeIncarnation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) incarnation_error: Option<String>,
+}
+
+impl VolumePluginStatus {
+    fn observe<E: std::fmt::Display>(
+        &mut self,
+        incarnation: Result<ployz_core::VolumeIncarnation, E>,
+    ) {
+        match incarnation {
+            Ok(incarnation) => self.incarnation = Some(incarnation),
+            Err(error) => self.incarnation_error = Some(error.to_string()),
+        }
+    }
 }
 
 /// Where Docker finds the Ployz Volume plugin, and where the daemon reaches it.

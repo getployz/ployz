@@ -914,6 +914,16 @@ fn pin_tags(
         .collect()
 }
 
+pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
+    matches!(silent::key(matches), Ok(None))
+        && super::super::config_path(matches).is_ok_and(|config| {
+            matches!(
+                DeviceSigning::load(&crate::device::key::path(&config)),
+                Ok(None)
+            )
+        })
+}
+
 /// What the Servers say about checking what this device signs.
 #[derive(Debug, PartialEq)]
 pub(in crate::handlers) enum Probe {

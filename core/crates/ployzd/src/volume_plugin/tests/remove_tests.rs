@@ -259,7 +259,7 @@ async fn get_returns_volume_identity_mountpoint_bound_and_usage() {
             "Volume":{
                 "Name":"data",
                 "Mountpoint":"/var/lib/ployz-volumes/data",
-                "Status":{"bound_bytes":1073741824,"used_bytes":966367642}
+                "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:1:0"}
             },
             "Err":""
         })

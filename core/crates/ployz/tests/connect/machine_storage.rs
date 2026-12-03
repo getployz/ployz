@@ -102,6 +102,34 @@ async fn machine_ls_json_shows_a_published_pool_without_its_stale_usage() {
 }
 
 #[tokio::test]
+async fn machine_ls_reads_storage_live_from_a_0_3_daemon() {
+    let mut service = storage_service(true);
+    service.storage = ployz_core::MachineStorageObservation::Pool {
+        size_bytes: std::num::NonZeroU64::new(10_737_418_240).unwrap(),
+        used_bytes: 1_073_741_824,
+        free_bytes: 9_663_676_416,
+    };
+    service
+        .machines
+        .first_mut()
+        .unwrap()
+        .machine
+        .runtime
+        .daemon_version = "0.3.19".into();
+    let (address, server) = serve_discovery(service).await;
+
+    let output = run_ployz(address, &["server", "ls", "--json"]).await;
+
+    assert!(output.status.success(), "{output:?}");
+    let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        observed.pointer("/servers/0/storage"),
+        Some(&json!({ "state": "pool", "size_bytes": 10_737_418_240_u64 }))
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn machine_ls_warns_without_failing_when_one_daemon_version_differs() {
     let mut service = storage_service(true);
     service

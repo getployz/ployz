@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use thiserror::Error;
+
 use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
     CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
@@ -474,12 +476,13 @@ pub(super) fn prepare_namespace_removal(
     let mut planned = plan_operations(&intent, snapshot)?;
     if volumes == VolumeFate::Destroy && planned.prune_refusal.is_none() {
         let first = planned.operations.len();
-        planned.operations.extend(
-            planned
-                .preserved_volumes
-                .drain(..)
-                .map(|volume| DeployOperation::RemoveVolume { id: volume.id }),
-        );
+        planned
+            .operations
+            .extend(planned.preserved_volumes.drain(..).map(|volume| {
+                DeployOperation::RemoveVolume {
+                    id: snapshot.volume_snapshot.observed(volume.id),
+                }
+            }));
         // Volume removal joins the tail so it runs after every stop, one at a time.
         let range = first..planned.operations.len();
         match planned.groups.last_mut() {
@@ -873,6 +876,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
             newest_copy: snapshot
                 .containers
                 .iter()
+                .chain(snapshot.census.iter().flat_map(|census| &census.containers))
                 .filter(|copy| {
                     copy.kind == ContainerKind::ServiceContainer && copy.namespace == *namespace
                 })
@@ -1012,16 +1016,16 @@ fn prune_refusal(
     services: &[ServiceObservation],
     snapshot: &DeploySnapshot,
 ) -> Option<PruneRefusal> {
-    intent
-        .prune_refusal(snapshot.is_observer_complete())
-        .or_else(|| {
-            intent.options.admitted_prune.refusal(
-                &obsolete_services(intent, services)
-                    .into_iter()
-                    .filter(|service| !intent.options.removals.contains(&service.name))
-                    .collect::<Vec<_>>(),
-            )
-        })
+    let complete = snapshot.is_observer_complete()
+        && (intent.prune_refusal(true).is_some() || snapshot.census_misses().next().is_none());
+    intent.prune_refusal(complete).or_else(|| {
+        intent.options.admitted_prune.refusal(
+            &obsolete_services(intent, services)
+                .into_iter()
+                .filter(|service| !intent.options.removals.contains(&service.name))
+                .collect::<Vec<_>>(),
+        )
+    })
 }
 
 /// The Services this Deploy retires: what a full Deploy prunes, and the removals it
@@ -1029,7 +1033,7 @@ fn prune_refusal(
 /// nothing. A named removal needs no such evidence: it goes ahead on the Servers the
 /// snapshot observed, and the next full Deploy prunes a copy on one it couldn't check.
 fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<QualifiedService> {
-    let services = snapshot.services_in(&intent.namespace);
+    let services = retirable_services(intent, snapshot);
     let mut retiring = if prune_refusal(intent, &services, snapshot).is_none() {
         obsolete_services(intent, &services)
     } else {
@@ -1043,6 +1047,263 @@ fn retiring_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<Qu
         }
     }
     retiring
+}
+
+#[derive(Debug, Error)]
+pub(super) enum Widen {
+    #[error("{0} is Global, so it touches every eligible Server")]
+    Global(ServiceName),
+    #[error("it deploys a reserved Namespace")]
+    Reserved,
+    #[error("it removes Services by name")]
+    Removals,
+    #[error("the client hasn't entered a Server")]
+    NoEntry,
+    #[error("the entry predates runtime rows")]
+    PredatesRows,
+    #[error("the entry's runtime rows didn't read: {0}")]
+    RowsUnread(RpcError),
+    #[error("the entry holds runtime rows it can't decode")]
+    RowsUndecoded,
+    #[error("Server {0} holds part of the Deploy but isn't in its membership read")]
+    OffRoster(MachineId),
+    #[error("planning the Servers it touches refused: {0}")]
+    Refused(Box<super::DeployError>),
+    #[error("a Service waits or is blocked")]
+    Waits,
+    #[error("it creates Docker Volumes")]
+    CreatesVolumes,
+    #[error("it moves a copy")]
+    Moves,
+    #[error("it places work on Server {0}, which it didn't list")]
+    OffScope(MachineId),
+    #[error("Server {0} lists the Namespace, but the entry's runtime rows don't show it yet")]
+    Unrowed(MachineId),
+    #[error("{}: {operation}", service.as_ref().map_or("", ServiceName::as_str))]
+    Unwitnessed {
+        service: Option<ServiceName>,
+        operation: &'static str,
+    },
+}
+
+pub(super) fn scopable(intent: &DeployIntent) -> Result<(), Widen> {
+    if intent.namespace.is_system() {
+        return Err(Widen::Reserved);
+    }
+    if !intent.options.removals.is_empty() {
+        return Err(Widen::Removals);
+    }
+    match intent
+        .target
+        .iter()
+        .find(|spec| matches!(spec.mode, ServiceMode::Global))
+    {
+        Some(spec) => Err(Widen::Global(spec.name.clone())),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn scope(
+    intent: &DeployIntent,
+    view: &ployz_core::RuntimeView,
+    roster: &[MachineObservation],
+) -> Result<BTreeSet<MachineId>, Widen> {
+    if [ployz_core::RowKind::Container, ployz_core::RowKind::Volume]
+        .into_iter()
+        .any(|kind| view.incomplete(kind).next().is_some())
+    {
+        return Err(Widen::RowsUndecoded);
+    }
+    let hostnames = intent
+        .target
+        .iter()
+        .flat_map(|spec| explicit_ingress_hosts(&spec.ports))
+        .collect::<BTreeSet<_>>();
+    let mounted = intent
+        .target
+        .iter()
+        .flat_map(|spec| {
+            spec.volume_graph()
+                .mounted_volumes()
+                .filter_map(|volume| volume.source.docker_volume_name().cloned())
+                .collect::<Vec<_>>()
+        })
+        .collect::<BTreeSet<_>>();
+    let prefix = format!("{}_", intent.namespace);
+    let holders = view
+        .containers()
+        .filter(|container| {
+            container.namespace == intent.namespace
+                || explicit_ingress_hosts(&container.resolved_spec.ports)
+                    .any(|hostname| hostnames.contains(hostname))
+        })
+        .map(|container| container.machine_id)
+        .chain(
+            view.volumes()
+                .filter(|volume| {
+                    volume.id.name.as_str().starts_with(&prefix)
+                        || mounted.contains(&volume.id.name)
+                })
+                .map(|volume| volume.id.machine_id),
+        )
+        .chain(intent.first_copies.values().copied())
+        .collect::<BTreeSet<_>>();
+    match holders
+        .iter()
+        .find(|holder| !roster.iter().any(|machine| machine.machine.id == **holder))
+    {
+        Some(off) => Err(Widen::OffRoster(*off)),
+        None => Ok(holders),
+    }
+}
+
+pub(super) fn witnessed(
+    plan: &DeployPlan,
+    snapshot: &DeploySnapshot,
+    intent: &DeployIntent,
+) -> Result<(), Widen> {
+    let preview = plan.preview();
+    if !preview.blocked.is_empty() || !preview.waiting.is_empty() {
+        return Err(Widen::Waits);
+    }
+    if !preview.volumes_to_create.is_empty() {
+        return Err(Widen::CreatesVolumes);
+    }
+    if !preview.moves.is_empty() {
+        return Err(Widen::Moves);
+    }
+    let mounts = intent
+        .target
+        .iter()
+        .filter(|spec| spec.volume_graph().mounted_volumes().next().is_some())
+        .map(|spec| &spec.name)
+        .collect::<BTreeSet<_>>();
+    for operation in plan.operations() {
+        if retires_by_name(operation) {
+            continue;
+        }
+        let machine_id = operation.machine_id();
+        if snapshot.unasked.contains(&machine_id) {
+            return Err(Widen::OffScope(machine_id));
+        }
+        let mounts_a_volume = operation
+            .service_name()
+            .is_some_and(|name| mounts.contains(name));
+        let because = if mounts_a_volume {
+            "it mounts a Volume"
+        } else if claims_a_hostname_anew(operation, snapshot, intent) {
+            "it claims a hostname its running copy doesn't publish"
+        } else if replaces_a_serving_copy_there(operation, snapshot) || changes_in_place(operation)
+        {
+            continue;
+        } else {
+            unwitnessed_because(operation)
+        };
+        return Err(Widen::Unwitnessed {
+            service: operation.service_name().cloned(),
+            operation: because,
+        });
+    }
+    Ok(())
+}
+
+fn retires_by_name(operation: &DeployOperation) -> bool {
+    matches!(
+        operation,
+        DeployOperation::RemoveContainer {
+            purpose: ployz_core::RemoveContainerPurpose::Retire,
+            ..
+        }
+    )
+}
+
+fn replaces_a_serving_copy_there(operation: &DeployOperation, snapshot: &DeploySnapshot) -> bool {
+    let DeployOperation::ReplaceContainer(replacement) = operation else {
+        return false;
+    };
+    snapshot.containers.iter().any(|copy| {
+        copy.machine_id == replacement.machine_id
+            && copy.container_id == replacement.old_container_id
+            && super::is_active_runtime(&copy.runtime)
+            && placement::serving_rotation(copy)
+    })
+}
+
+fn claims_a_hostname_anew(
+    operation: &DeployOperation,
+    snapshot: &DeploySnapshot,
+    intent: &DeployIntent,
+) -> bool {
+    let Some(spec) = operation.spec() else {
+        return false;
+    };
+    let vouching_copy = snapshot.containers.iter().find(|copy| {
+        Some(copy.container_id) == operation.container_id()
+            && copy.machine_id == operation.machine_id()
+            && copy.namespace == intent.namespace
+            && copy.resolved_spec.name == spec.name
+            && copy.signed() == intent.options.signs(&spec.name)
+    });
+    explicit_ingress_hosts(&spec.ports).any(|hostname| {
+        !vouching_copy.is_some_and(|copy| {
+            explicit_ingress_hosts(&copy.resolved_spec.ports).any(|held| held == hostname)
+        })
+    })
+}
+
+fn changes_in_place(operation: &DeployOperation) -> bool {
+    matches!(
+        operation,
+        DeployOperation::UpdateContainer(_)
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer {
+                purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
+                ..
+            }
+    )
+}
+
+fn unwitnessed_because(operation: &DeployOperation) -> &'static str {
+    match operation {
+        DeployOperation::ReplaceContainer(_) => "it replaces a copy that isn't running",
+        DeployOperation::RunContainer { .. } => "it starts a copy no running copy precedes",
+        DeployOperation::RemoveContainer { .. } | DeployOperation::StopContainer { .. } => {
+            "it takes a copy out"
+        }
+        DeployOperation::RunHook { .. } | DeployOperation::StopHook { .. } => "it runs a hook",
+        DeployOperation::PrepareVolumes { .. } | DeployOperation::RemoveVolume { .. } => {
+            "it prepares or removes Volumes"
+        }
+        DeployOperation::UpdateContainer(_) | DeployOperation::WaitHealthy { .. } => {
+            "it changes a copy in place"
+        }
+    }
+}
+
+fn retirable_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<ServiceObservation> {
+    let Some(census) = &snapshot.census else {
+        return snapshot.services_in(&intent.namespace);
+    };
+    let listed = snapshot
+        .containers
+        .iter()
+        .filter(|container| container.namespace == intent.namespace);
+    let listed_ids = listed
+        .clone()
+        .map(|container| container.container_id)
+        .collect::<BTreeSet<_>>();
+    ployz_core::derive_services(
+        listed.cloned().chain(
+            census
+                .containers
+                .iter()
+                .filter(|container| {
+                    container.namespace == intent.namespace
+                        && !listed_ids.contains(&container.container_id)
+                })
+                .cloned(),
+        ),
+    )
 }
 
 /// The hostnames moving between two Services this Deploy applies. Each one orders the
@@ -1342,8 +1603,9 @@ fn assemble_plan(
         retiring,
     } = bound;
     let services = snapshot.services_in(&intent.namespace);
-    let would_remove = obsolete_services(intent, &services);
-    let prune_refusal = prune_refusal(intent, &services, snapshot);
+    let retirable = retirable_services(intent, snapshot);
+    let would_remove = obsolete_services(intent, &retirable);
+    let prune_refusal = prune_refusal(intent, &retirable, snapshot);
     let mut warnings = observation::warnings(
         &intent.namespace,
         &requested,
@@ -1579,7 +1841,7 @@ fn assemble_plan(
     let mut operations = service_operations;
     let prelude = operations.len() - before_volumes;
     let preserved_volumes = preserved_owned_volumes(&intent.namespace, &target, snapshot);
-    let (removals, tail) = removal_operations(&services, &retiring, operations.len());
+    let (removals, tail) = removal_operations(&retirable, &retiring, operations.len());
     operations.extend(removals);
     let mut groups = Vec::new();
     if prelude > 0 {

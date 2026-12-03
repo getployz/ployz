@@ -145,6 +145,7 @@ login/agent-token-refused | unauthenticated | null
 login/no-agent-login | unauthenticated | null
 login/token-malformed | unauthenticated | null
 login/legacy-token | unauthenticated | null
+login/retired-token | unauthenticated | {"next":"ployz key add --ci --env ENV --project PROJECT"}
 login/not-member | unauthenticated | {"next":"ployz logout"}
 login/token-bound | invalid_argument | null
 login/unknown-organization | not_found | {"next":"ployz org ls"}
