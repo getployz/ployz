@@ -136,7 +136,6 @@ pub(super) struct Facts {
     pub(super) retiring: BTreeSet<QualifiedService>,
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
-    /// Each Service's In copies the snapshot saw, with their Machines.
     pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.

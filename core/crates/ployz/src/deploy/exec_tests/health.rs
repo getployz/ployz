@@ -794,6 +794,68 @@ async fn a_kept_copy_gone_from_its_server_is_not_stood_in_for_by_another_in_copy
     assert!(no_containers(&outcome), "{outcome:?}");
 }
 
+async fn wait_on_kept(kept: &[(char, char)], client: &Scripted) -> DeployOutcome<ExecutionError> {
+    let dependency = QualifiedService::parse("app/api").unwrap();
+    let plan = crate::deploy::DeployPlan::for_execution_test(
+        vec![DeployOperation::WaitHealthy {
+            machine_id: machine('1'),
+            dependent: QualifiedService::parse("app/web").unwrap(),
+            dependency: dependency.clone(),
+        }],
+        test_namespace(),
+    )
+    .with_serving(
+        dependency,
+        kept.iter()
+            .map(|(copy, on)| (container(*copy), machine(*on)))
+            .collect(),
+    );
+    super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_copy_out_of_rotation_does_not_count_however_healthy() {
+    let mut kept = observation(&machine('1'), &container('b'), healthy());
+    kept.try_update(|parts| parts.resolved_spec.container.healthcheck = Some(healthcheck()))
+        .unwrap();
+    let client = Scripted {
+        observations: Some(vec![kept]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine('1'), &container('b'), CopyRotation::Out);
+
+    let outcome = wait_on_kept(&[('b', '1')], &client).await;
+
+    assert!(no_containers(&outcome), "{outcome:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_copy_on_a_server_gone_down_since_the_plan_is_left_out() {
+    let mut kept = routed(&machine('1'), &container('b'), healthy());
+    kept.try_update(|parts| parts.resolved_spec.container.healthcheck = Some(healthcheck()))
+        .unwrap();
+    let client = Scripted {
+        observations: Some(vec![kept]),
+        down: BTreeSet::from([machine('2')]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine('1'), &container('b'), CopyRotation::In);
+
+    let outcome = wait_on_kept(&[('b', '1'), ('c', '2')], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+}
+
 /// A stop-first replacement fails to start, and the old copy it restores is OOM-killed.
 /// The failure names the old copy's own memory limit, not the replacement's.
 async fn restored_oom_limit(replacement_mib: i64) {

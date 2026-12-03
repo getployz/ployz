@@ -1271,7 +1271,7 @@ impl<'a> PlanFacts<'a> {
             BTreeMap::new()
         };
         if !started.is_empty() {
-            return Expected::Copies(started);
+            return Expected::Started(started);
         }
         let retired = self
             .operations
@@ -1301,7 +1301,10 @@ impl<'a> PlanFacts<'a> {
             .map(|(container_id, machine_id)| (*container_id, *machine_id))
             .collect::<BTreeMap<_, _>>();
         if !kept.is_empty() {
-            return Expected::Copies(kept);
+            return Expected::Kept(kept);
+        }
+        if self.facts.unobserved_containers.is_empty() {
+            return Expected::Anywhere;
         }
         Expected::Unseen(self.facts.unobserved_containers.clone())
     }

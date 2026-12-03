@@ -34,6 +34,7 @@ pub(in crate::deploy) use transport::{RESTART_POLL, RESTART_WAIT, wait_out_resta
 pub(crate) struct Listed {
     pub(crate) copies: Vec<ContainerObservation>,
     pub(crate) unanswered: Vec<Unanswered>,
+    pub(crate) omitted: BTreeSet<MachineId>,
 }
 
 /// A Machine whose listing went unanswered, a [`crate::deploy::listing_gap`].
@@ -94,6 +95,7 @@ pub(crate) trait CopyLifecycle: Session {
         Ok(Listed {
             copies: self.service_containers(service).await?,
             unanswered: Vec::new(),
+            omitted: BTreeSet::new(),
         })
     }
     /// [`Self::listed_copies`] on `machines` alone, so no other Machine is asked and no
@@ -110,6 +112,7 @@ pub(crate) trait CopyLifecycle: Session {
         listed
             .unanswered
             .retain(|silent| machines.contains(&silent.failure.machine_id));
+        listed.omitted.retain(|machine| machines.contains(machine));
         Ok(listed)
     }
     /// `service`'s copies on `machine_id`, listed by that Machine alone, so no other
@@ -577,11 +580,11 @@ fn listed_of(
             Some(_) | None => return Err(failure.error),
         }
     }
-    if let Some(machine_id) = listed.omissions.into_iter().find(|machine_id| {
+    if let Some(machine_id) = listed.omissions.iter().find(|machine_id| {
         omission_requires_observation(
             machines
                 .iter()
-                .find(|machine| machine.machine.id == *machine_id)
+                .find(|machine| machine.machine.id == **machine_id)
                 .map(|machine| &machine.membership),
         )
     }) {
@@ -599,7 +602,11 @@ fn listed_of(
                 && container.resolved_spec.name == service.name
         })
         .collect();
-    Ok(Listed { copies, unanswered })
+    Ok(Listed {
+        copies,
+        unanswered,
+        omitted: listed.omissions.into_iter().collect(),
+    })
 }
 
 pub(in crate::deploy) fn omission_requires_observation(

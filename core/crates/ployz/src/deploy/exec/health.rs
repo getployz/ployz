@@ -38,8 +38,10 @@ impl Started {
 }
 
 pub(super) enum Expected {
-    Copies(BTreeMap<ContainerId, MachineId>),
+    Started(BTreeMap<ContainerId, MachineId>),
+    Kept(BTreeMap<ContainerId, MachineId>),
     Unseen(BTreeSet<MachineId>),
+    Anywhere,
 }
 
 pub(super) async fn wait_healthy<C: CopyLifecycle>(
@@ -59,19 +61,13 @@ pub(super) async fn wait_healthy<C: CopyLifecycle>(
                 DependencyHealthFailure::Cancelled,
             ));
         }
-        // A Machine whose silence is a listing gap is left out, as a Deploy's gen choice
-        // leaves it; an answered error or any other silence still fails the check.
-        // Where the plan neither starts nor saw a copy, every Server is asked, so one
-        // placed since is still found.
         let listed = match expected {
-            Expected::Copies(copies) => {
+            Expected::Started(copies) | Expected::Kept(copies) => {
                 let owners = copies.values().copied().collect();
                 client.listed_copies_on(&owners, dependency).await
             }
-            Expected::Unseen(machines) if machines.is_empty() => {
-                client.listed_copies(dependency).await
-            }
             Expected::Unseen(machines) => client.listed_copies_on(machines, dependency).await,
+            Expected::Anywhere => client.listed_copies(dependency).await,
         }
         .map_err(|error| {
             dependency_health_error(dependency, DependencyHealthFailure::Observation { error })
@@ -88,16 +84,19 @@ pub(super) async fn wait_healthy<C: CopyLifecycle>(
         }
         let mut containers = Vec::new();
         match expected {
-            Expected::Copies(copies) => {
+            Expected::Started(copies) | Expected::Kept(copies) => {
                 for (container_id, machine_id) in copies {
-                    if silent.contains(machine_id) {
+                    if silent.contains(machine_id) || listed.omitted.contains(machine_id) {
                         continue;
                     }
-                    let Some(copy) = listed
-                        .copies
-                        .iter()
-                        .find(|copy| copy.container_id == *container_id)
-                    else {
+                    let Some(copy) = listed.copies.iter().find(|copy| {
+                        copy.container_id == *container_id
+                            && match copy.rotation() {
+                                CopyRotation::In => true,
+                                CopyRotation::Pending => matches!(expected, Expected::Started(_)),
+                                CopyRotation::Held(_) | CopyRotation::Out => false,
+                            }
+                    }) else {
                         return Err(dependency_health_error(
                             dependency,
                             DependencyHealthFailure::NoContainers,
@@ -106,7 +105,7 @@ pub(super) async fn wait_healthy<C: CopyLifecycle>(
                     containers.push(copy.clone());
                 }
             }
-            Expected::Unseen(_) => {
+            Expected::Unseen(_) | Expected::Anywhere => {
                 containers.extend(listed.copies.into_iter().filter(|container| {
                     container.kind == ployz_core::ContainerKind::ServiceContainer
                         && container.namespace == dependency.namespace

@@ -1322,6 +1322,7 @@ impl CopyLifecycle for Scripted {
         Ok(Listed {
             copies: self.service_containers(service).await?,
             unanswered,
+            omitted: self.down.clone(),
         })
     }
 
