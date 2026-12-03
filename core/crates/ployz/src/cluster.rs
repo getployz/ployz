@@ -1901,7 +1901,10 @@ pub(crate) async fn list_on_machine(
 ) -> Result<MachineSuccess<Vec<ployz_core::ContainerObservation>>, MachineFailure<RpcError>> {
     client
         .call::<op::ListContainers>(
-            ListContainersRequest { environment },
+            ListContainersRequest {
+                environment,
+                namespace: None,
+            },
             Call::read()
                 .to(&MachineTarget::from(&machine_id))
                 .budget(budget),

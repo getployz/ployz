@@ -467,6 +467,9 @@ impl MachineRpc for MachineService {
         let machine_id = self.local_record().id();
         match containers.lifecycle().list_managed(&machine_id).await {
             Ok(mut observations) => {
+                if let Some(namespace) = &request.namespace {
+                    observations.retain(|observed| observed.namespace == *namespace);
+                }
                 if request.environment == EnvironmentValues::Redacted {
                     observations
                         .iter_mut()
