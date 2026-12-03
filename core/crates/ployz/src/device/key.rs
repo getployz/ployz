@@ -1,9 +1,8 @@
 //! This computer's Device key file.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    fs, io,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -30,6 +29,11 @@ impl From<KeyError> for crate::failure::Failure {
 
 pub(crate) fn path(config: &Path) -> PathBuf {
     crate::config_dir::ConfigDir::new(config).device_key()
+}
+
+/// Where `ployz login` keeps a Device key until a Server trusts it. Only login reads it.
+pub(crate) fn request_path(config: &Path) -> PathBuf {
+    crate::config_dir::ConfigDir::new(config).device_request_key()
 }
 
 pub(crate) fn public(secret: &[u8; 32]) -> DeviceKey {
@@ -66,27 +70,15 @@ pub(crate) fn generate() -> [u8; 32] {
     iroh::SecretKey::generate().to_bytes()
 }
 
-/// Write `secret` to `path`, readable only by its owner. False when a key is already
-/// there, which is never replaced.
+/// Write `secret` to `path`, readable only by its owner, in one step so a reader never finds
+/// part of it. False when a key is already there, which is never replaced.
 pub(crate) fn store(path: &Path, secret: &[u8; 32]) -> Result<bool, KeyError> {
-    let write = |source| KeyError::Write {
-        path: path.to_owned(),
-        source,
-    };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(write)?;
+    match crate::atomic_file::create(path, secret, crate::atomic_file::OWNER_ONLY) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(source) => Err(KeyError::Write {
+            path: path.to_owned(),
+            source,
+        }),
     }
-    let mut file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(source) => return Err(write(source)),
-    };
-    file.write_all(secret).map_err(write)?;
-    file.sync_all().map_err(write)?;
-    Ok(true)
 }

@@ -22,6 +22,11 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("device.key")
     }
 
+    /// The Device key `ployz login` filed and no Server trusts yet.
+    pub(crate) fn device_request_key(self) -> PathBuf {
+        self.0.with_file_name("device-request.key")
+    }
+
     /// The sealing key of the in-process Config Store.
     pub(crate) fn store_key(self) -> PathBuf {
         self.0.with_file_name("store.key")
@@ -49,6 +54,7 @@ impl<'a> ConfigDir<'a> {
             self.agent_login(),
             self.cloud(),
             self.device_key(),
+            self.device_request_key(),
             self.store_key(),
             self.sealing_keys(),
             self.links(),
@@ -71,6 +77,7 @@ mod tests {
             (dir.agent_login(), "agent.json"),
             (dir.cloud(), "cloud.json"),
             (dir.device_key(), "device.key"),
+            (dir.device_request_key(), "device-request.key"),
             (dir.store_key(), "store.key"),
             (dir.sealing_keys(), "sealing-keys.json"),
             (dir.links(), "links.json"),

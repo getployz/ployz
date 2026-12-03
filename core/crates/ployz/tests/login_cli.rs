@@ -211,6 +211,10 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         })
     );
 
+    // Nothing is filed yet, so exec has no key no Server knows to sign with.
+    let device_key = dir.path().join("device.key");
+    assert!(!device_key.exists());
+
     // The browser approves; running login again (Cloud remembered) finishes it.
     *browser.lock().unwrap() = Browser::Approved;
     let finished = ployz(&config, &["login", "--json"]);
@@ -223,6 +227,12 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         .unwrap();
     // An Organization with no Servers yet has nothing to approve the Device on.
     assert_eq!(device.pointer("/status").unwrap(), "no_servers");
+    // The second run files the Device the page the person opened names, and keeps it.
+    let shown = url.as_str().unwrap().rsplit_once("device=").unwrap().1;
+    let filed = device.pointer("/code").unwrap().as_str().unwrap();
+    assert!(filed.starts_with(shown), "{filed} {shown}");
+    assert!(device_key.exists());
+    assert!(!dir.path().join("device-request.key").exists());
     assert_eq!(
         finished_json,
         json!({
@@ -312,6 +322,7 @@ fn a_denied_login_fails_with_the_command_to_start_over() {
         &["login", "--json", "--wait", "--cloud-url", &cloud],
     );
     assert_eq!(denied.status.code(), Some(1));
+    assert!(!dir.path().join("device.key").exists());
     assert_eq!(
         json_of(&denied),
         json!({ "error": {

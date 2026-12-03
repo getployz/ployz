@@ -4,7 +4,7 @@
 use clap::{ArgMatches, Command};
 use serde::Serialize;
 
-use super::key::login::{DeviceStep, page, trust_this_device};
+use super::key::login::{DeviceStep, LoginKey, page, trust_this_device};
 use super::{Error, config_path, leaf_matches, runtime};
 use crate::cli::switch;
 use crate::cloud;
@@ -84,12 +84,12 @@ pub(super) fn login(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::
         )));
     }
     let wait = matches.get_flag("wait") || !crate::ui::json();
-    let key = super::device::own_key(&config_path(matches)?)?;
+    let key = LoginKey::read(&config_path(matches)?)?;
     runtime()?.block_on(async {
         let (signed_in, shown) = match cloud::login::start(&store, &cloud).await? {
             Start::SignedIn(signed_in) => (signed_in, false),
             Start::Pending { pending, resumed } => {
-                let url = page(&pending.url, key);
+                let url = page(&pending.url, key.public());
                 if !wait {
                     return out.answer().json_only(&PendingReport {
                         status: "pending",
@@ -107,7 +107,9 @@ pub(super) fn login(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::
             "Signed in to {} as {} in Organization {}.",
             signed_in.cloud, signed_in.account.email, signed_in.organization.slug
         ));
-        let device = trust_this_device(matches, &signed_in, key, shown, wait, &out).await?;
+        let device =
+            trust_this_device(matches, &signed_in, key.public(), shown, wait, &out).await?;
+        key.keep(&device)?;
         let report = SignInReport {
             status: "signed_in",
             cloud: &signed_in.cloud,

@@ -2,6 +2,7 @@
 //! doesn't trust it yet by a person's passkey on the sign-in page. Cloud only carries the
 //! request and the passkey's answer; each Server checks the passkey and the Device it names.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ployz_core::authority::{KeyChange, KeyMember, KeyStep, NewKey, Signed};
@@ -16,6 +17,7 @@ use super::{Answer, answered, results};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::login::SignedIn;
+use crate::device::key;
 use crate::ui::{self, Gaps};
 
 /// How long `ployz login` waits for a passkey on the sign-in page.
@@ -29,11 +31,93 @@ pub(in crate::handlers) fn page(sign_in: &str, key: DeviceKey) -> String {
     format!("{sign_in}{separator}device={}", key.code())
 }
 
+/// The Device key `ployz login` files: this computer's own, or until a Server trusts it, a
+/// requested one kept apart, so nothing signs with a key no Server knows.
+pub(in crate::handlers) enum LoginKey {
+    Own(DeviceKey),
+    Requested {
+        secret: [u8; 32],
+        own: PathBuf,
+        request: PathBuf,
+    },
+}
+
+impl LoginKey {
+    /// This computer's Device key beside `config`, else its requested key, made now if it
+    /// has none.
+    ///
+    /// # Errors
+    /// Fails when a key can't be read or written.
+    pub(in crate::handlers) fn read(config: &Path) -> Result<Self, Error> {
+        let own = key::path(config);
+        let request = key::request_path(config);
+        if let Some(secret) = key::load(&own)? {
+            return Ok(Self::Own(key::public(&secret)));
+        }
+        key::store(&request, &key::generate())?;
+        let secret = key::load(&request)?.ok_or_else(|| key::KeyError::Write {
+            path: request.clone(),
+            source: std::io::ErrorKind::NotFound.into(),
+        })?;
+        // Another login may have kept its key while this one read the request.
+        if let Some(secret) = key::load(&own)? {
+            return Ok(Self::Own(key::public(&secret)));
+        }
+        Ok(Self::Requested {
+            secret,
+            own,
+            request,
+        })
+    }
+
+    pub(in crate::handlers) fn public(&self) -> DeviceKey {
+        match self {
+            Self::Own(key) => *key,
+            Self::Requested { secret, .. } => key::public(secret),
+        }
+    }
+
+    /// Make a requested key this computer's Device key once `step` says it may sign with it.
+    /// A Device key already there is never replaced.
+    ///
+    /// # Errors
+    /// Fails when a key can't be written or the request removed.
+    pub(in crate::handlers) fn keep(&self, step: &DeviceStep) -> Result<(), Error> {
+        let Self::Requested {
+            secret,
+            own,
+            request,
+        } = self
+        else {
+            return Ok(());
+        };
+        if !step.keeps_key() {
+            return Ok(());
+        }
+        if !key::store(own, secret)? && key::load(own)?.as_ref() != Some(secret) {
+            return Ok(());
+        }
+        match std::fs::remove_file(request) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(key::KeyError::Write {
+                    path: request.clone(),
+                    source: error,
+                }
+                .into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// What the Device step did, and the Servers it couldn't confirm.
 #[derive(Serialize)]
 pub(in crate::handlers) struct DeviceStep {
     code: CheckCode,
     status: &'static str,
+    /// Whether some Server confirmed it trusts the key.
+    #[serde(skip)]
+    confirmed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -43,6 +127,12 @@ pub(in crate::handlers) struct DeviceStep {
 }
 
 impl DeviceStep {
+    /// Whether this computer may sign with the key: a Server confirmed it trusts it, or
+    /// there is no Server to refuse it.
+    fn keeps_key(&self) -> bool {
+        self.confirmed || self.status == "no_servers"
+    }
+
     /// Show what happened, at a terminal.
     pub(in crate::handlers) fn say(&self) {
         match self.status {
@@ -89,9 +179,10 @@ pub(in crate::handlers) async fn trust_this_device(
         page(&format!("{}/device", signed_in.cloud), key),
         signed_in.organization.slug
     );
-    let step = |status, servers, gaps| DeviceStep {
+    let step = |status, confirmed, servers, gaps| DeviceStep {
         code,
         status,
+        confirmed,
         url: None,
         servers,
         gaps,
@@ -103,20 +194,20 @@ pub(in crate::handlers) async fn trust_this_device(
                 "{} This computer isn't approved on your servers.",
                 error.report().message
             ));
-            return Ok(step("skipped", Vec::new(), Gaps::default()));
+            return Ok(step("skipped", false, Vec::new(), Gaps::default()));
         }
         Err(error) if error.report().code == RpcErrorCode::Unavailable => {
             ui::note(format_args!(
                 "{} This computer isn't approved on your servers yet; run ployz login again once one is back.",
                 error.report().message
             ));
-            return Ok(step("unreachable", Vec::new(), Gaps::default()));
+            return Ok(step("unreachable", false, Vec::new(), Gaps::default()));
         }
         Err(error) => return Err(error),
     };
     let Some(mut client) = client else {
         file(credential, key, None).await?;
-        return Ok(step("no_servers", Vec::new(), Gaps::default()));
+        return Ok(step("no_servers", false, Vec::new(), Gaps::default()));
     };
     let mut roster = Roster::read(&mut client).await?;
     let mut missing: Vec<KeyMember> = roster
@@ -135,12 +226,12 @@ pub(in crate::handlers) async fn trust_this_device(
         } else {
             "partial"
         };
-        return Ok(step(status, Vec::new(), unread));
+        return Ok(step(status, !roster.members.is_empty(), Vec::new(), unread));
     }
     if !wait {
         return Ok(DeviceStep {
             url: Some(url),
-            ..step("pending", Vec::new(), unread)
+            ..step("pending", false, Vec::new(), unread)
         });
     }
     if !shown {
@@ -171,7 +262,12 @@ pub(in crate::handlers) async fn trust_this_device(
     } else {
         "partial"
     };
-    Ok(step(status, answered(&roster.reach, answers), gaps))
+    Ok(step(
+        status,
+        !answers.is_empty(),
+        answered(&roster.reach, answers),
+        gaps,
+    ))
 }
 
 async fn file(
@@ -255,3 +351,7 @@ async fn approval(
 fn refused() -> Error {
     Error::conflict("The approval Ployz Cloud returned isn't for this computer. Nothing changed.")
 }
+
+#[cfg(test)]
+#[path = "login_tests.rs"]
+mod tests;
