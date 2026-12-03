@@ -175,6 +175,8 @@ pub enum Fault {
     Stall {
         machine: MachineName,
         command: String,
+        #[serde(default)]
+        nth: Option<NonZeroU32>,
     },
 }
 
@@ -736,7 +738,9 @@ impl Fleet {
                     machine, command, ..
                 }
                 | Fault::DisconnectAfter { machine, command }
-                | Fault::Stall { machine, command } => (machine, command),
+                | Fault::Stall {
+                    machine, command, ..
+                } => (machine, command),
             };
             find_mut(&mut machines, machine)?;
             if !ployz_core::rpc::ROUTES
@@ -865,7 +869,13 @@ impl Fleet {
                     Fault::Stall {
                         machine,
                         command: faulted,
-                    } if *machine == name && faulted == command => return Some(FaultAction::Stall),
+                        nth,
+                    } if *machine == name
+                        && faulted == command
+                        && nth.is_none_or(|nth| nth.get() == calls) =>
+                    {
+                        return Some(FaultAction::Stall);
+                    }
                     Fault::DropReply { .. }
                     | Fault::DisconnectAfter { .. }
                     | Fault::Stall { .. } => return None,

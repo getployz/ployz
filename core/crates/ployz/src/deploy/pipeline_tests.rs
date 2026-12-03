@@ -690,7 +690,90 @@ mod scoped {
             "{took:?}"
         );
         assert!(!asked(&ledger, "list_containers", false).contains(&silent));
-        assert!(!asked(&ledger, "list_volumes", false).contains(&silent));
+    }
+
+    #[tokio::test]
+    async fn a_hook_widen_keeps_the_listing_of_a_server_only_its_census_missed() {
+        let homes = homes(8).await;
+        let held = homes
+            .values()
+            .copied()
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        let silent = (0..8)
+            .map(|index| format!("m{index}"))
+            .find(|name| !held.contains(name))
+            .unwrap();
+        let home = *homes.get("web").unwrap();
+        let mut file = fleet(8, &homes);
+        file.machines
+            .iter_mut()
+            .find(|machine| machine.id == home)
+            .unwrap()
+            .containers
+            .push(
+                serde_json::from_value(json!({
+                    "id": "web-hook", "namespace": "shop", "service": "web", "image": "web:1",
+                    "state": "exited", "hook": true,
+                }))
+                .unwrap(),
+            );
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": silent, "command": "list_containers"},
+            {"fault": "stall", "machine": server(home), "command": "list_containers", "nth": 1},
+        ]});
+
+        let (plan, _, _) = plan_on(file, stalled, &migrating(1)).await;
+
+        let old_hooks = plan
+            .operations()
+            .iter()
+            .find_map(|operation| {
+                let DeployOperation::RunHook {
+                    old_hook_containers,
+                    ..
+                } = operation
+                else {
+                    return None;
+                };
+                Some(old_hook_containers.clone())
+            })
+            .unwrap();
+        assert_eq!(old_hooks, [(home, container_id("web-hook"))]);
+    }
+
+    #[tokio::test]
+    async fn a_scale_up_widen_reads_a_server_its_census_missed_again() {
+        let homes = homes(8).await;
+        let grown = adding(&[
+            kept("web", 2, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ]);
+        let (plan, _, _) = plan_on(fleet(8, &homes), json!({}), &grown).await;
+        let [(_, pick)] = started(&plan)[..] else {
+            panic!("{:?}", plan.operations());
+        };
+        let read = homes
+            .values()
+            .copied()
+            .chain([pick])
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        let silent = (0..8)
+            .map(|index| format!("m{index}"))
+            .find(|name| !read.contains(name))
+            .unwrap();
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": silent, "command": "list_containers"},
+            {"fault": "stall", "machine": server(pick), "command": "list_containers", "nth": 2},
+        ]});
+
+        let (_, ledger, _) = plan_on(fleet(8, &homes), stalled, &grown).await;
+
+        assert!(asked(&ledger, "list_containers", false).contains(&silent));
     }
 
     #[tokio::test]
