@@ -57,6 +57,31 @@ most services, so it can replace about 60 of them in one deploy. Before it start
 deploy that wouldn't fit is refused, naming the address range that's short. Add a server to make
 room.
 
+## When a deploy stops partway
+
+With **Stop first** or **Rolling**, a deploy that stops before its new replica takes over, for
+example because the computer running `ployz deploy` lost its connection, can leave the old replica
+stopped. `ployz status` says so:
+
+```text
+web = Down: a deploy stopped partway. Run `ployz service start web` to bring the old version back.
+```
+
+When other replicas still serve, it names the servers instead:
+``A deploy stopped partway on web-2. Run `ployz service start web` to bring the old version back there.``
+
+To bring the old version back:
+
+```sh
+ployz service start web
+```
+
+On each of those servers, Ployz removes the deploy's new replica, starts the old one, and sends it
+requests once it's healthy. That deploy can't change `web` on those servers again, even if it's
+still running. Where its new replica already serves, the new replica stays.
+
+Your next deploy of `web` brings the old version back the same way before it stops anything.
+
 ## When a server is cut off during a deploy
 
 Ployz waits up to five minutes for each server to switch. If a server is cut off or powered off,

@@ -362,6 +362,21 @@ shows up here.
 The line goes away once enough replicas serve. A replica removed outside Ployz, for example with
 `docker rm`, is unseen, so status can't name it.
 
+## Status says a deploy stopped partway
+
+``web = Down: a deploy stopped partway. Run `ployz service start web` to bring the old version back.``
+
+A **Stop first** or **Rolling** deploy stopped the old replica and ended before its new one took
+over. Bring the old version back:
+
+```sh
+ployz service start web
+```
+
+The deploy that stopped partway can't change `web` on those servers after that, even if it's still
+running. Then fix what stopped it and deploy again. A deploy of `web` also brings the old version
+back first. See [When a deploy stops partway](../deploy/zero-downtime.md#when-a-deploy-stops-partway).
+
 ## Status says a service runs no copies
 
 `api = No copies running. For a global Service, no Server matches its placement.`

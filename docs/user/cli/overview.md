@@ -597,6 +597,15 @@ When you removed the service from your config but haven't deployed since,
 `next` is plain `ployz deploy`. A replica on a down server isn't named. While a server joins, or
 Cloud moves a volume, a replica that's still starting can be named until it's in routing.
 
+When a deploy stopped a replica for a new one and ended before the new one took over, `ployz
+status` says ``web = Down: a deploy stopped partway. Run `ployz service start web` to bring the old
+version back.`` When other replicas still serve, it names the servers where the deploy stopped
+instead. With `--json` the row has reason `deploy_stopped_partway`, the `service`, `down`, and
+`copies` in the same shape as above, and its `next` is `ployz service start web`. `ployz service
+start` then brings the old version back on those servers, and that deploy can't change the service
+there again. With `--json`, each replica it brought back has `handed_back` `restored`, or
+`kept_replacement` where the deploy's new replica already served.
+
 This check has limits:
 
 - A replica removed outside Ployz, for example with `docker rm`, is unseen, so status can't name
