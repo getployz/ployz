@@ -1352,14 +1352,7 @@ impl Early<'_> {
             match checked {
                 Ok(Some(kept)) => return Ok(Checked::Verified(Box::new(kept))),
                 Ok(None) => {}
-                Err(error)
-                    if matches!(
-                        error.code,
-                        RpcErrorCode::Unauthenticated
-                            | RpcErrorCode::InvalidArgument
-                            | RpcErrorCode::Conflict
-                    ) =>
-                {
+                Err(error) if refused_the_build(&error) => {
                     return Ok(Checked::Refused(error.message));
                 }
                 Err(error) => {
@@ -1374,6 +1367,12 @@ impl Early<'_> {
             Checked::Unverifiable
         })
     }
+}
+
+/// Whether a Server's answer to the early check refuses the build itself. GitHub keeping
+/// it from deciding answers Unavailable, so only the rule's gate is a refusal.
+fn refused_the_build(error: &RpcError) -> bool {
+    crate::connect::refused_by_enforcement(error, ployz_core::DEPLOY_RULE_CAPABILITY)
 }
 
 async fn settle(
@@ -2040,6 +2039,31 @@ mod tests {
             grant_read(Err(error(RpcErrorCode::Unavailable)), &machine),
             GrantRead::Unreachable
         );
+    }
+
+    /// The statuses a Server's early check writes (`verified` in ployzd's machine API),
+    /// read the way a session reads them.
+    #[test]
+    fn a_servers_refusal_of_the_built_image_fails_the_build_and_github_failing_does_not() {
+        use ployz_core::rpc::Evidence as _;
+        let read = |status: tonic::Status| {
+            refused_the_build(&crate::connect::TransportError::from(status).to_rpc_error())
+        };
+        let why = std::io::Error::other("the build's commit does not match the rule");
+        assert!(read(ployz_core::rpc::hinted_status(
+            tonic::Code::PermissionDenied,
+            &why,
+            ployz_core::rpc::Gate::new(ployz_core::DEPLOY_RULE_CAPABILITY).to_details(),
+        )));
+        assert!(!read(ployz_core::rpc::caused_status(
+            tonic::Code::Unavailable,
+            &why
+        )));
+        assert!(!read(ployz_core::rpc::hinted_status(
+            tonic::Code::PermissionDenied,
+            &why,
+            ployz_core::rpc::Gate::new(ployz_core::BUILD_CAPABILITY).to_details(),
+        )));
     }
 
     #[test]
