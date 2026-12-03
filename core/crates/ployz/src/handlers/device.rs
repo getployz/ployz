@@ -709,7 +709,6 @@ impl Reach {
         Ok(reach)
     }
 
-    /// The Members this reach knows of but leaves out of its scope, by name.
     fn unasked(&self) -> Vec<String> {
         self.names
             .iter()
@@ -882,7 +881,6 @@ impl Reach {
 struct Settled {
     answers: Vec<Answer>,
     gaps: Gaps,
-    /// The Members a `--connect` to one Server leaves out, by name.
     unasked: Vec<String>,
 }
 
