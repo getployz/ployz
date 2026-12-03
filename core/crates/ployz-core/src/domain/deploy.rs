@@ -1789,12 +1789,12 @@ impl ExecutionError {
     /// This step's failure once a Restore took the run back from `service`.
     #[must_use]
     pub fn taken_back(self, service: ServiceName) -> Self {
-        match self {
-            taken @ Self::TakenBack { .. } => taken,
-            cause => Self::TakenBack {
-                service,
-                cause: Box::new(cause),
-            },
+        if matches!(self, Self::TakenBack { .. }) {
+            return self;
+        }
+        Self::TakenBack {
+            service,
+            cause: Box::new(self),
         }
     }
 
