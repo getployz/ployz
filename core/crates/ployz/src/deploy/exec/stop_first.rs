@@ -1,5 +1,5 @@
 use super::publish::{gaps_still_routing, left_unless_done};
-use super::report::{Left, left_by};
+use super::report::{Left, NotBack, left_by};
 use super::start::{Attempt, FailedStart, NewCopy, Row, SlotRun, Unstarted, discard_new, start};
 use super::{
     DeployOperation, ReplacementCompensation, ReplacementOperation, RestoreAttempt, StopAttempt,
@@ -940,7 +940,7 @@ struct Restored {
     /// Each copy the plan removes that a Restore started again or left stopped.
     back: Vec<(Place, ContainerId)>,
     /// Each Restore, or copy in one, that did not bring the old version back.
-    failed: Vec<(Place, RpcError)>,
+    failed: Vec<(Place, NotBack)>,
 }
 
 async fn restore_handed_off<C: MachineOperations>(
@@ -955,10 +955,10 @@ async fn restore_handed_off<C: MachineOperations>(
         return old;
     }
     let restored = restore(client, &handoffs).await;
-    for ((machine_id, service), error) in restored.failed {
+    for ((machine_id, service), why) in restored.failed {
         shared
             .report
-            .not_brought_back(progress, &service, machine_id, error);
+            .not_brought_back(progress, &service, machine_id, why);
     }
     let reread = reread(client, shared, tasks, &handoffs, restored.back, &old).await;
     old.extend(reread);
@@ -1038,16 +1038,16 @@ async fn restore<C: MachineOperations>(client: &C, handoffs: &StepHandoffs) -> R
         let copies = match answer {
             Ok(answer) => answer.copies,
             Err(error) => {
-                restored.failed.push((at.clone(), error));
+                restored.failed.push((at.clone(), NotBack::Call(error)));
                 continue;
             }
         };
         for copy in copies {
             match copy.outcome {
                 HandoffOutcome::Restored => {}
-                HandoffOutcome::Failed { step, message } => restored
-                    .failed
-                    .push((at.clone(), cleanup::restore_failed(step, message))),
+                HandoffOutcome::Failed { message, .. } => {
+                    restored.failed.push((at.clone(), NotBack::Step(message)));
+                }
                 HandoffOutcome::KeptReplacement { .. } | HandoffOutcome::Released => continue,
             }
             let back = (at.clone(), copy.old);

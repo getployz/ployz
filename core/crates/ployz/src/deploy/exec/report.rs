@@ -48,6 +48,14 @@ impl From<cleanup::Rotated> for Option<Left> {
     }
 }
 
+/// Why a Restore of a copy a dead run stopped partway did not bring it back.
+pub(super) enum NotBack {
+    /// The Restore itself failed.
+    Call(RpcError),
+    /// The Restore answered that one of its steps failed, in the Server's words.
+    Step(String),
+}
+
 pub(super) fn left_by(error: ExecutionError) -> Left {
     match error {
         ExecutionError::Machine { error, .. } => Left::Failed(error),
@@ -160,9 +168,12 @@ impl<'a> Report<'a> {
         progress: &Progress,
         service: &QualifiedService,
         machine_id: MachineId,
-        error: RpcError,
+        why: NotBack,
     ) {
-        let (reason, _) = self.failed_on(machine_id, error);
+        let reason = match why {
+            NotBack::Call(error) => self.failed_on(machine_id, error).0,
+            NotBack::Step(message) => message,
+        };
         progress.warn(DeployWarning::NotBroughtBack {
             service: service.clone(),
             machine: self.machine_name(&machine_id),

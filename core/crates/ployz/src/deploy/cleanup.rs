@@ -815,10 +815,18 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
         Some(HandoffOutcome::KeptReplacement { .. }) => {
             Ok(UserStarted::HandedBack(HandedBack::KeptReplacement))
         }
-        Some(HandoffOutcome::Failed { step, message }) => Err(not_brought_back(
-            old,
-            restore_failed(*step, message.clone()),
-        )),
+        Some(HandoffOutcome::Failed { step, message }) => {
+            let error = match step {
+                RestoreStep::RemoveReplacement => RpcError::conflict(message.clone()),
+                RestoreStep::StartOld | RestoreStep::BringOldIn => {
+                    RpcError::unavailable(message.clone())
+                }
+            };
+            Err(not_brought_back(
+                old,
+                error.with_details(json!({ "step": step })),
+            ))
+        }
         Some(HandoffOutcome::Released) | None => {
             start_observed(client, &observe(client, machine_id, old).await?).await
         }
@@ -883,15 +891,6 @@ impl IntoIterator for Handoffs {
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
-}
-
-/// The error a Restore's failed `step` stands for.
-pub(crate) fn restore_failed(step: RestoreStep, message: String) -> RpcError {
-    let error = match step {
-        RestoreStep::RemoveReplacement => RpcError::conflict(message),
-        RestoreStep::StartOld | RestoreStep::BringOldIn => RpcError::unavailable(message),
-    };
-    error.with_details(json!({ "step": step }))
 }
 
 fn not_brought_back(container_id: &ContainerId, error: RpcError) -> RpcError {
