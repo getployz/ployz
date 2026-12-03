@@ -39,6 +39,7 @@ import { revokeOrganizationPairing } from "#/modules/machines/pairing-removal.se
 import { lockOrganizationEnrollment } from "#/modules/machines/pairing-release.server";
 import {
   decryptPairingSecret, foundingClaimFresh, loadOrganizationConnections, managementIdentity, SERVER_REACH_TIMEOUT_MS,
+  knownAddresses, machineAddresses, withAddresses,
 } from "#/modules/runtime/connections.server";
 import { checkedNow } from "#/db/tables";
 
@@ -780,7 +781,7 @@ const requireEnrollmentMachine = Effect.fn("MachineEnrollment.requireMachine")(f
   const notOwned = refuse("other_server");
   if (pairing.founderClaimMachineId === machineId) {
     if (pairing.founderPublicKey !== claimedPublicKey) return yield* notOwned;
-    return;
+    return undefined;
   }
   const { drizzle } = yield* Database;
   const [allocation] = yield* drizzle.select().from(enrollmentAllocation).where(and(
@@ -792,6 +793,7 @@ const requireEnrollmentMachine = Effect.fn("MachineEnrollment.requireMachine")(f
     || Buffer.from(assignment.machine.public_key).toString("base64") !== claimedPublicKey) {
     return yield* notOwned;
   }
+  return assignment.machine;
 });
 
 /**
@@ -841,7 +843,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
       if (!credentialsMatch(secret, input.pairingCredential)) {
         return yield* refuse("attempt_replaced");
       }
-      yield* requireEnrollmentMachine(token.organizationId, pairing, secret, input.machineId, token.claimedPublicKey);
+      const joiner = yield* requireEnrollmentMachine(token.organizationId, pairing, secret, input.machineId, token.claimedPublicKey);
       if (verified?.turn !== undefined) {
         // A turn that lapsed may have been taken since: whatever this one verified is no longer the newest.
         if (pairing.founderPublication !== verified.turn) {
@@ -858,7 +860,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
       // A founder's freshness reads activate its credential before Cloud saves it, so its publications take turns, none
       // waiting: the last to activate a credential is the last to save one.
       const verification = (iv: string | undefined) => Effect.gen(function* () {
-        if (!founding) return { iv, founding, encryptedPairingSecret: pairing.encryptedPairingSecret, turn: undefined };
+        if (!founding) return { iv, founding, encryptedPairingSecret: pairing.encryptedPairingSecret, turn: undefined, joiner };
         const turn = crypto.randomUUID();
         const [taken] = yield* drizzle.update(schemaOrganizationPairing).set({
           founderPublication: turn,
@@ -868,7 +870,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
           or(isNull(schemaOrganizationPairing.founderPublication), lt(schemaOrganizationPairing.founderPublicationUntil, checkedNow())),
         )).returning({ organizationId: schemaOrganizationPairing.organizationId });
         if (!taken) return yield* publicationBusy();
-        return { iv, founding, encryptedPairingSecret: pairing.encryptedPairingSecret, turn };
+        return { iv, founding, encryptedPairingSecret: pairing.encryptedPairingSecret, turn, joiner };
       });
       const [saved] = yield* drizzle.select().from(organizationMachine).where(scope);
       if (expectedIv !== undefined && (saved?.clusterKey !== clusterKey || saved.encryptedCapability.iv !== expectedIv)) {
@@ -915,7 +917,10 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
       // itself, since the SDK's own deadline fails like any cancellation.
       return yield* Effect.scoped(Effect.gen(function* () {
         const ployz = yield* Ployz;
-        const connection = { machine_id: input.machineId, management: input.capability };
+        const addresses = verify.joiner === undefined
+          ? (yield* knownAddresses(token.organizationId, hashEnrollmentToken(input.pairingCredential))).get(input.machineId)
+          : machineAddresses(verify.joiner);
+        const connection = withAddresses({ machine_id: input.machineId, management: input.capability }, addresses);
         const connect = ployz.connect({ connections: [connection] }, { closeWithin: clusterRead })
           .pipe(Effect.timeout(SERVER_REACH_TIMEOUT_MS), Effect.mapError(unlessAnswered));
         if (!verify.founding) {

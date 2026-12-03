@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { sha256Hex } from "#/lib/hash.server";
-import { witnessPairing } from "#/modules/runtime/connections.server";
+import { knownAddresses, recordMachineAddresses, witnessPairing } from "#/modules/runtime/connections.server";
+import { machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { makeSecretEncryption } from "#/utils/encrypted-secret.server";
 
@@ -32,4 +33,26 @@ it("witnesses the current pairing with only its own recorded Sealing Key, and no
   expect(await witness()).toBeNull();
   await harness.pool.query("delete from organization_pairing where organization_id = $1", [organizationId]);
   expect(await witness()).toBeNull();
+});
+
+it("dials the addresses Cloud stored until this process folds the Cluster's rows", async () => {
+  const stored = "00000000-0000-4000-8000-000000000a72";
+  const [joiner, ingress] = ["2".repeat(32), "3".repeat(32)];
+  await harness.pool.query("insert into organization (id, name, slug) values ($1,$2,$2)", [stored, "stored-addresses"]);
+  await harness.pool.query("insert into enrollment_allocation (organization_id, cluster_key, assignments) values ($1,$2,$3)", [stored, generation,
+    JSON.stringify([{ machine: { id: joiner, public_ip: "203.0.113.2", advertised_endpoints: ["[2001:db8::2]:51820", "203.0.113.2:51820"] } }])]);
+  await harness.pool.query(`insert into organization_cluster_domain (organization_id, endpoint, name, encrypted_token, reserved_at, lease_renewed_at, traffic)
+    values ($1, 'https://dns.test', 'stored', $2, now(), now(), $3)`, [stored, encryption.encrypt("token"),
+    JSON.stringify({ kind: "probed", reachable: [{ machineId: ingress, address: "198.51.100.3" }], unreachable: [{ machineId: joiner, address: "203.0.113.9" }] })]);
+  const known = () => harness.runEffect(knownAddresses(stored, generation));
+  const fromStore = {
+    [joiner]: ["203.0.113.2", "2001:db8::2", "203.0.113.9"],
+    [ingress]: ["198.51.100.3"],
+  };
+  expect(Object.fromEntries(await known())).toEqual(fromStore);
+  const folded = { machines: [machineRowFixture({ machine: machineFixture(ingress, "ingress", { public_ip: "198.51.100.4", advertised_endpoints: [] }) })] };
+  recordMachineAddresses(stored, "an earlier pairing", folded);
+  expect(Object.fromEntries(await known())).toEqual(fromStore);
+  recordMachineAddresses(stored, generation, folded);
+  expect(Object.fromEntries(await known())).toEqual({ [ingress]: ["198.51.100.4"] });
 });
