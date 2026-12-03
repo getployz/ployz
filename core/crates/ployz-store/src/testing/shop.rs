@@ -332,8 +332,6 @@ pub fn registry_worker(store: &ConfigStore, who: &Actor) -> String {
 
 pub type SignedRule = Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>;
 
-/// `generation` of rule `id` on `branch` over web's and api's settings: the latest Saved
-/// revision's, or with `staged` what a Save would save.
 pub fn signed_rule(
     store: &ConfigStore,
     who: &Actor,
@@ -414,8 +412,6 @@ pub fn signed_rule(
     Box::new(Signed::sign(&rule, &signer).unwrap())
 }
 
-/// Rule 9's generation 1 on `main` over what is staged, kept by a person's Save: the next
-/// push of `main` builds under it.
 pub fn approve_push_rule(store: &ConfigStore, who: &Actor) {
     let view: crate::RuleView = store
         .read(

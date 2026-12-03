@@ -1103,10 +1103,8 @@ pub async fn github_finish(
         }));
     }
     let owe = matches!(look, GithubLook::Budget | GithubLook::StartLimit);
-    let (end, waits) = match github_build::first(build.grant.as_ref(), build.accepted, look) {
+    let (end, waits) = match github_build::first(build.taken(), look) {
         First::Unstarted(why) => {
-            // An older builder builds one Service of a run and leaves the rest: say how to
-            // move to one that builds them all.
             let alone = why == github_build::Why::EndedBeforeStart
                 && store_call(&store, move |store| store.github_run_alone(run_id))
                     .await
@@ -1887,7 +1885,6 @@ mod tests {
         assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
     }
 
-    /// A store with `web` and `api` of one push's Deployment held by run 77, under the rule.
     fn held_by_one_run() -> (Arc<ConfigStore>, GithubBuildId, GithubBuildId) {
         use ployz_store::testing::shop::{self, H1};
         let (store, who) = shop::shop();

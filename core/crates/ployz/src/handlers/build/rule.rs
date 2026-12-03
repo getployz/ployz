@@ -57,8 +57,6 @@ impl CheckedIn {
     }
 }
 
-/// What Cloud answers a check-in for every build the run holds. An older Cloud answers
-/// for the run's one build.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(super) enum CheckIns {
