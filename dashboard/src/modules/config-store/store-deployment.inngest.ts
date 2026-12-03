@@ -193,6 +193,9 @@ export async function startGithubBuilds(
   return started;
 }
 
+/** Inngest's least wait: the start limit's look once its window ran out before the wait began. */
+const START_LOOK_NOW = "1s";
+
 /**
  * One build's go on GitHub, before the runner claims the Deployment: start it, then wait for its run while the runner
  * checks in and pushes. Each wait first reads whether a final report already ended it; each timeout also asks GitHub,
@@ -206,20 +209,24 @@ export async function walkGithub(
 ): Promise<string | null> {
   const key = target.service;
   if (started?.kind !== "dispatched") return null;
+  // The start limit's one look is owed until it runs: by the first wait that times out at `startBy`, or the first
+  // look opened past it, which waits only Inngest's least. Each comes from memoized steps, never the check's own clock.
   let startBy: number | null = null;
+  let limitOwed = target.hasNext;
   for (let check = 0; ; check += 1) {
     // A run memoized before the open step returned its time reads `true`, and keeps its old start limit: the first look.
     const open: number | boolean = await step.run(`github-open-${key}-${check}`, () => runEffect(storeGithubBuildOpen(target).pipe(Effect.map((held) => held && Date.now()))));
     if (open === false) return null;
-    if (check === 0 && target.hasNext) startBy = open === true ? 0 : open + START_WITHIN_MINUTES * 60_000;
-    const deadline = startBy;
-    await step.waitForEvent(`github-wait-${key}-${check}`, {
+    if (check === 0 && open !== true) startBy = open + START_WITHIN_MINUTES * 60_000;
+    const inWindow = limitOwed && startBy !== null && open !== true && open < startBy;
+    const woke = await step.waitForEvent(`github-wait-${key}-${check}`, {
       event: githubBuildRunCompleted.name, if: `async.data.runId == ${started.runId}`,
-      timeout: deadline !== null && deadline > Date.now() ? new Date(deadline) : GITHUB_CHECK_INTERVAL,
+      timeout: !limitOwed ? GITHUB_CHECK_INTERVAL : startBy === null ? `${START_WITHIN_MINUTES}m` : inWindow ? new Date(startBy) : START_LOOK_NOW,
     });
+    const seen = { startLimit: limitOwed && !(inWindow && woke !== null) };
+    if (seen.startLimit) limitOwed = false;
     const runId = started.runId;
-    const found = await step.run(`github-check-${key}-${check}`, () =>
-      runEffect(checkStoreGithubBuild(organizationId, target, { startLimit: deadline !== null && Date.now() >= deadline }, attempt, runId)));
+    const found = await step.run(`github-check-${key}-${check}`, () => runEffect(checkStoreGithubBuild(organizationId, target, seen, attempt, runId)));
     if (found === "done") return null;
     if (found !== "waiting") return found.failed;
   }

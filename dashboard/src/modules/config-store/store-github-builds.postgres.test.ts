@@ -437,10 +437,11 @@ it.live("a wake for a run GitHub still runs, and the Store hasn't seen end, leav
   }), 60_000);
 
 /**
- * A Deployment's walk over a build GitHub holds with no check-in, the next Builder after GitHub, every wait woken at once
- * and each look real: `openedAt` is when its first `github-open` looked, and GitHub completes the run at the second wait.
+ * A Deployment's walk over a build GitHub holds with no check-in, the next Builder after GitHub, and each look real.
+ * `opens` answers the `github-open` steps it names, as Inngest's memo would; every wait is woken by the run's event, and
+ * GitHub completes the run at wait `completesAt`.
  */
-const walkWokenEarly = (openedAt: number) => Effect.gen(function* () {
+const walkWoken = (opens: Record<string, number | boolean>, completesAt = 2) => Effect.gen(function* () {
   let completed = false;
   const services = yield* storeTestCloud(acmeGithub({ workflow: () => activeWorkflow, completed: () => completed }).services);
   const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(Effect.provide(services));
@@ -457,11 +458,11 @@ const walkWokenEarly = (openedAt: number) => Effect.gen(function* () {
   }));
   const waits: Array<[string, unknown]> = [];
   const step = asTestDouble<Parameters<typeof walkGithub>[4]>()({
-    run: async <A>(id: string, fn: () => Promise<A>) => id === "github-open-web-0" ? openedAt : fn(),
+    run: async <A>(id: string, fn: () => Promise<A>) => id in opens ? opens[id] : fn(),
     waitForEvent: async (id: string, options: { timeout: unknown }) => {
       waits.push([id, options.timeout]);
-      completed = waits.length > 1;
-      return null;
+      completed = waits.length >= completesAt;
+      return { name: "github/build-run.completed", data: { runId: RUN } };
     },
   });
   const target = { build: BUILD, service: "web", repository: "acme/web", repositoryId: 42, installationId: 7, hasNext: true };
@@ -469,19 +470,29 @@ const walkWokenEarly = (openedAt: number) => Effect.gen(function* () {
     (effect) => Effect.runPromise(provided(effect))));
   return { waits, looks: githubFinish.mock.calls.map(([, look]) => look) };
 });
+const START_MS = START_WITHIN_MINUTES * 60_000;
 
 it.live("a wake that proves nothing inside the start window waits out the rest of it, and GitHub's end then ends the build", () =>
   Effect.gen(function* () {
     const openedAt = Date.now();
-    const { waits, looks } = yield* walkWokenEarly(openedAt);
-    const startBy = new Date(openedAt + START_WITHIN_MINUTES * 60_000);
+    const { waits, looks } = yield* walkWoken({ "github-open-web-0": openedAt });
+    const startBy = new Date(openedAt + START_MS);
     expect(waits).toEqual([["github-wait-web-0", startBy], ["github-wait-web-1", startBy]]);
     expect(looks).toEqual(["ended"]);
   }), 60_000);
 
-it.live("a build whose start window ran out is passed on at the first look, woken or not", () =>
+it.live("a start window that runs out after a wake that proved nothing gets its look at once, not after the next poll", () =>
   Effect.gen(function* () {
-    const { looks } = yield* walkWokenEarly(Date.now() - START_WITHIN_MINUTES * 60_000 - 1);
+    const openedAt = Date.now() - START_MS + 60_000;
+    const { waits, looks } = yield* walkWoken({ "github-open-web-0": openedAt, "github-open-web-1": openedAt + START_MS }, Infinity);
+    expect(waits).toEqual([["github-wait-web-0", new Date(openedAt + START_MS)], ["github-wait-web-1", "1s"]]);
+    expect(looks).toEqual(["start_limit"]);
+  }), 60_000);
+
+it.live("a walk whose first look was memoized before looks returned their time keeps its old start limit", () =>
+  Effect.gen(function* () {
+    const { waits, looks } = yield* walkWoken({ "github-open-web-0": true });
+    expect(waits).toEqual([["github-wait-web-0", `${START_WITHIN_MINUTES}m`]]);
     expect(looks).toEqual(["start_limit"]);
   }), 60_000);
 
