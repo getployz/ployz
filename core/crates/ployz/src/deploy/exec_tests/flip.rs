@@ -3318,6 +3318,104 @@ async fn a_stop_first_hold_hands_the_old_copy_to_the_new_slot_and_its_stops_name
     client.assert_done();
 }
 
+/// A dead stop-first run left its old copy stopped and its own copy unrouted. The next
+/// Deploy brings the old copy back through a Restore of that run before it withdraws
+/// anything, then hands it off itself.
+#[tokio::test]
+async fn the_next_deploy_restores_a_copy_a_dead_stop_first_run_left_stopped_before_withdrawing_it()
+{
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let machine = machine('1');
+    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
+    let client = Scripted::new(vec![
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Restore(machine, dead.clone())),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Stop(machine, old)),
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Remove(machine, old)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
+    .with_copy(&machine, &unrouted, CopyRotation::Pending)
+    .with_deploy(&unrouted, &dead)
+    .with_handoff(&old, &dead);
+
+    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(old, CopyRotation::Held(run_id())),
+            Move::To(new, CopyRotation::In),
+            Move::To(old, CopyRotation::Out),
+            Move::Gone(old),
+        ]
+    );
+    assert_eq!(client.rotation(&unrouted), None);
+    client.assert_done();
+}
+
+/// The next Deploy planned to replace a dead run's unrouted copy and to remove, later,
+/// the old copy that run left stopped. Its Restore removes the unrouted copy and starts
+/// the old one again, so the step withdraws and stops the old copy before the new copy
+/// starts: one copy writes the Volume at a time.
+#[tokio::test]
+async fn a_restore_that_removes_the_planned_old_copy_has_the_step_stop_the_copy_it_brought_back() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let machine = machine('1');
+    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
+    let plan = vec![
+        global_replacement(&machine, &unrouted, UpdateOrder::StopFirst),
+        DeployOperation::RemoveContainer {
+            machine_id: machine,
+            container_id: old,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+        },
+    ];
+    let gone = || RpcError::not_found("No such container".to_owned());
+    let client = Scripted::new(vec![
+        observed(Call::Inspect(machine, unrouted), running()),
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Restore(machine, dead.clone())),
+        Step(Call::Inspect(machine, unrouted), Reply::Error(gone())),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Stop(machine, old)),
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        Step(Call::Inspect(machine, unrouted), Reply::Error(gone())),
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Remove(machine, old)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
+    .with_copy(&machine, &unrouted, CopyRotation::Pending)
+    .with_deploy(&unrouted, &dead)
+    .with_handoff(&old, &dead);
+
+    let outcome = execute_groups(&plan, crate::deploy::planning::test_groups(&plan), &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(old, CopyRotation::Held(run_id())),
+            Move::To(new, CopyRotation::In),
+            Move::To(old, CopyRotation::Out),
+            Move::Gone(old),
+        ]
+    );
+    assert_eq!(client.rotation(&unrouted), None);
+    client.assert_done();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_restored_old_copy_whose_listing_is_unconfirmed_keeps_the_new_copy_stopped() {
     let machine = machine('1');

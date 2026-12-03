@@ -18,9 +18,9 @@ use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerObservation,
     ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
-    DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId, OperationPhase,
-    QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode,
-    RunRotation, RunTarget, SlotKey,
+    DeploymentLogId, Drain, ExecutionError, HandoffOutcome, MachineAction, MachineId,
+    OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError,
+    RpcErrorCode, RunRotation, RunTarget, SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -844,20 +844,13 @@ impl<'a> StopFirstSteps<'a> {
                             Some(operation.old_container_id),
                         ),
                     );
-                    let observed =
-                        match inspect(client, &operation.machine_id, &operation.old_container_id)
-                            .await
-                        {
-                            Ok(details) => Ok(Some(details.container)),
-                            Err(ExecutionError::Machine { error, .. })
-                                if error.code == RpcErrorCode::NotFound =>
-                            {
-                                Ok(None)
-                            }
-                            Err(error) => Err(error),
-                        };
-                    old.insert(*task, observed);
+                    old.insert(
+                        *task,
+                        inspect_old(client, &operation.machine_id, &operation.old_container_id)
+                            .await,
+                    );
                 }
+                let old = restore_handed_off(client, shared, &step.tasks, old).await;
                 withdraw_step(client, progress, shared, old, &handoffs, cancellation).await
             })
             .await;
@@ -916,6 +909,126 @@ impl<'a> StopFirstSteps<'a> {
         )
         .await;
     }
+}
+
+async fn inspect_old<C: MachineOperations>(
+    client: &C,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+) -> Result<Option<ContainerObservation>, ExecutionError> {
+    match inspect(client, machine_id, container_id).await {
+        Ok(details) => Ok(Some(details.container)),
+        Err(ExecutionError::Machine { error, .. }) if error.code == RpcErrorCode::NotFound => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Before a step withdraws anything, each copy another run stopped on the step's Servers
+/// for a stop-first replacement of its Service comes back through a Restore of that run.
+/// The Restore refuses that run there for good, so it can no longer route its own copy
+/// beside this run's. When the Restore removed a task's old copy, as that run's new copy,
+/// the task takes instead a copy it brought back that this run removes in a rollout, so
+/// that copy stops before the task's new one starts. A Restore that fails leaves the step
+/// to go on as it would have.
+async fn restore_handed_off<C: MachineOperations>(
+    client: &C,
+    shared: &Shared<'_>,
+    tasks: &[(usize, &ReplacementOperation)],
+    mut old: BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>,
+) -> BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>> {
+    let place = |(_, operation): &(usize, &ReplacementOperation)| {
+        (
+            operation.machine_id,
+            shared.plan.service(&operation.spec.name),
+        )
+    };
+    let places = tasks.iter().map(place).collect::<BTreeSet<_>>();
+    let removed = shared
+        .plan
+        .removals
+        .iter()
+        .filter_map(|(index, service)| {
+            let DeployOperation::RemoveContainer {
+                machine_id,
+                container_id,
+                ..
+            } = operation_at(shared.plan.operations, *index)
+            else {
+                return None;
+            };
+            Some(((*machine_id, shared.plan.service(service)), *container_id))
+        })
+        .filter(|(place, _)| places.contains(place))
+        .collect::<Vec<_>>();
+    let mut seen = old
+        .values()
+        .filter_map(|observed| observed.as_ref().ok()?.clone())
+        .collect::<Vec<_>>();
+    for ((machine_id, _), container_id) in &removed {
+        if seen.iter().any(|copy| copy.container_id == *container_id) {
+            continue;
+        }
+        if let Ok(Some(copy)) = inspect_old(client, machine_id, container_id).await {
+            seen.push(copy);
+        }
+    }
+    let runs = seen
+        .iter()
+        .filter_map(|copy| {
+            let run = copy
+                .handed_off
+                .clone()
+                .filter(|run| run != shared.plan.run())?;
+            let at = (copy.machine_id, copy.identity());
+            places.contains(&at).then_some((at, run))
+        })
+        .collect::<BTreeSet<_>>();
+    if runs.is_empty() {
+        return old;
+    }
+    let answers = join_all(
+        runs.iter()
+            .map(|((machine_id, service), run)| client.restore_handoff(machine_id, run, service)),
+    )
+    .await;
+    let mut back = runs
+        .iter()
+        .zip(answers)
+        .filter_map(|((at, _), answer)| Some((at, answer.ok()?)))
+        .flat_map(|(at, restored)| {
+            restored
+                .copies
+                .into_iter()
+                .filter(|copy| {
+                    matches!(
+                        copy.outcome,
+                        HandoffOutcome::Restored | HandoffOutcome::Failed { .. }
+                    )
+                })
+                .map(move |copy| (at.clone(), copy.old))
+        })
+        .filter(|back| removed.contains(back))
+        .collect::<Vec<_>>();
+    for task in tasks {
+        let at = place(task);
+        if !runs.iter().any(|(restored, _)| *restored == at) {
+            continue;
+        }
+        let (index, operation) = task;
+        let was_there = matches!(old.get(index), Some(Ok(Some(_))));
+        let mut now = inspect_old(client, &operation.machine_id, &operation.old_container_id).await;
+        if was_there
+            && matches!(now, Ok(None))
+            && let Some(taken) = back.iter().position(|(restored, _)| *restored == at)
+        {
+            let ((machine_id, _), copy) = back.remove(taken);
+            now = inspect_old(client, &machine_id, &copy).await;
+        }
+        old.insert(*index, now);
+    }
+    old
 }
 
 /// Withdraw every old copy of a stop-first step together. If one is not
