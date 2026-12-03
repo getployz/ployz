@@ -590,8 +590,6 @@ pub async fn github_rule_grant(
     })
 }
 
-/// Build `id`, or without one the first the run `claims` names holds, authorized for
-/// that run, with its rule and inputs, once it pins `commit` and has no grant yet.
 async fn rule_build(
     store: &Arc<ConfigStore>,
     claims: &GithubClaims,

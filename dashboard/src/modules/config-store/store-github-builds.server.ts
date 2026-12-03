@@ -642,9 +642,7 @@ export const checkInStoreGithubBuild = Effect.fn("StoreGithub.checkIn")(function
 const MAX_STEPS_REPORT_BYTES = 16 * 1024 * 1024;
 
 /**
- * A runner's batch of Build Steps for a Store build, into its build log. The final one (with `platforms`) ends the
- * build at once, its grant ended and its receipt written. The run's last final report wakes its walks: one wake per
- * run, as GitHub's own end would bring, so a report never reads as the run ending for a build still on it.
+ * A runner's batch of Build Steps for a Store build, into its build log.
  */
 export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(function* (request: Request, buildId: string, text: string) {
   const claims = yield* runnerClaims(request);
@@ -662,7 +660,6 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
         Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error)),
       );
     }
-    // Unread reads as open: the walks' own looks find the run's end.
     const open = reported.ended && (yield* storeTry(() => store.githubRunOpen(build.run.run_id)).pipe(
       Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
     ));
