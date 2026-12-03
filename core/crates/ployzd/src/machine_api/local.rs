@@ -1033,7 +1033,7 @@ impl MachineRpc for MachineService {
             .collect();
         respond(RoutesRead {
             routes,
-            complete: matches!(membership.ackers, Ackers::Known(_)),
+            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
         })
     }
@@ -1067,7 +1067,7 @@ impl MachineRpc for MachineService {
             .collect();
         respond(RoutesBatch {
             services,
-            complete: matches!(membership.ackers, Ackers::Known(_)),
+            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
         })
     }
@@ -1134,7 +1134,7 @@ fn listed(ackers: &Ackers) -> impl Iterator<Item = ployz_core::MachineId> + '_ {
     let (named, unnamed) = match ackers {
         Ackers::Known(named) => (Some(named), None),
         Ackers::Incomplete { named, unnamed } => (Some(named), Some(unnamed)),
-        Ackers::Unread => (None, None),
+        Ackers::NoneMustAck | Ackers::Unread => (None, None),
     };
     named
         .into_iter()

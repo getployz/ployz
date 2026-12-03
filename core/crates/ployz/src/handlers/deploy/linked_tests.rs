@@ -454,3 +454,41 @@ fn cloud_failing_inside_or_unavailable_is_tried_again() {
     let refused = crate::cloud::reply::public_error(body.as_bytes()).unwrap();
     assert!(!temporary(&StoreCallError::Refused(refused)));
 }
+
+#[test]
+fn a_keyless_deploy_with_no_passkey_stops_at_once_and_names_device_approve() {
+    let cloud = fake_cloud(|route, _| match route {
+        "GET /api/cli/organizations" => (
+            200,
+            json!({"organizations": [
+                {"id": "org", "slug": "acme", "name": "Acme", "current": true}
+            ]}),
+        ),
+        "POST /api/cli/passkeys" => (200, json!({ "passkeys": [], "entryTrustsDevice": null })),
+        other => panic!("unexpected {other}"),
+    });
+    let matches = deploy_matches();
+    let store = cloud_store(&cloud, &matches);
+    let id = DeploymentId::parse(mint()).unwrap();
+    let Err(StoreCallError::Stopped(failure)) = keyless(
+        &crate::ui::Follow::granted(),
+        &store,
+        link_answer(&cloud),
+        &id,
+        Approval::Waits,
+    ) else {
+        panic!("a keyless deploy with no passkey waited on its link");
+    };
+    assert_eq!(crate::ui::exit_code(&failure.report().code), 4);
+    let json = failure.json();
+    assert_eq!(
+        json.pointer("/details/next").and_then(Value::as_str),
+        Some("ployz device approve --this-device --connect ssh://root@HOST"),
+        "{json}"
+    );
+    assert_eq!(
+        json.pointer("/details/proposal_id"),
+        Some(&json!(PROPOSAL)),
+        "{json}"
+    );
+}

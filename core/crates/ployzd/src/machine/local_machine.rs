@@ -575,8 +575,17 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        let machines = cluster.replicated.machines().await?;
-        Ok(crate::route_acks::sample_ackers(&machines, &self.record().id(), &cluster.admin).await)
+        let (machines, disabled) = tokio::try_join!(
+            cluster.replicated.machines(),
+            cluster.replicated.disabled_proxies()
+        )?;
+        Ok(crate::route_acks::sample_ackers(
+            &machines,
+            &disabled,
+            &self.record().id(),
+            &cluster.admin,
+        )
+        .await)
     }
 
     /// [`Self::route_membership`] from the daemon's shared Machines view, for the route
@@ -599,7 +608,14 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        Ok(crate::route_acks::sample_ackers(&viewed, &self.record().id(), &cluster.admin).await)
+        let disabled = cluster.replicated.disabled_proxies().await?;
+        Ok(crate::route_acks::sample_ackers(
+            &viewed,
+            &disabled,
+            &self.record().id(),
+            &cluster.admin,
+        )
+        .await)
     }
 
     /// `container` as `machine` observes it now, with the environment and Config content

@@ -3,7 +3,7 @@ import type { ConfigStore, GithubBuild, GithubClaims, GithubOwed } from "@ployz/
 import { eq } from "drizzle-orm";
 import { Cause, Data, Effect, Exit, Schedule, Schema } from "effect";
 import { cloudStore, dialedStore, refusedWith, storeTry, withDeployDial } from "#/modules/config-store/store-sdk.server";
-import { runnerRefusal } from "#/modules/config-store/store-refusal";
+import { RUNNER_REASONS, runnerRefusal } from "#/modules/config-store/store-refusal";
 import { StoreRefused } from "#/lib/refusal";
 import { pinStoreSources, sourceIdentity } from "#/modules/config-store/store-sources.server";
 import { GithubSources } from "#/modules/github/github-sources.server";
@@ -595,7 +595,7 @@ const runnerClaims = Effect.fn("StoreGithub.claims")(function* (request: Request
   return { repository_id: claims.repository_id, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
 });
 
-const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder." });
+const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder.", reason: "passed_on", userFacing: true });
 
 /**
  * The build a runner's call is about, once GitHub still holds it (else the next Builder has it: `Conflict`) and its
@@ -688,7 +688,7 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
       const build = yield* heldGithubBuild(id);
       if (build !== null) return { id, build };
     }
-    if (Date.now() >= deadline) return yield* new NotFound({ message: "No build follows this run." });
+    if (Date.now() >= deadline) return yield* new NotFound({ message: RUNNER_REASONS.no_build, reason: "no_build", userFacing: true });
     yield* Effect.sleep(RULE_CHECK_IN_LOOK);
   }
 });

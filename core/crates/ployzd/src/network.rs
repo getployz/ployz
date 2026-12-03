@@ -33,6 +33,7 @@ pub use firewall::{
 };
 pub(crate) use linux::bridge;
 pub use linux::bridge::DOCKER_NETWORK_NAME;
+pub use linux::bridge::retired::Retired;
 pub use linux::{Leftover, NetworkPlane};
 pub(crate) use path::PathBook;
 pub use preview_fence::write_preview_sets;

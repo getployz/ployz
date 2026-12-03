@@ -7,10 +7,10 @@ use clap::{Arg, ArgAction, ArgMatches, Command, ValueHint};
 use crate::cli::{Rerun, base, log_flags, machine_policy_flags, many, positional, switch, value};
 use crate::env;
 use ployz_core::{
-    BuildConcurrencyUpdate, EnvironmentValues, Hint, IngressDoors, InspectRequest,
-    ListContainersRequest, Machine, MachineId, MachineName, MachineObservation, MachineTarget,
-    MachineUpdate, PublicIpUpdate, RpcError, RpcErrorCode, SelectedEndpoint, UpdateMachineRequest,
-    op,
+    BuildConcurrencyUpdate, Claim, EnvironmentValues, Hint, INGRESS_DISABLE_CAPABILITY,
+    IngressDoors, InspectRequest, ListContainersRequest, Machine, MachineId, MachineName,
+    MachineObservation, MachineTarget, MachineUpdate, PublicIpUpdate, RpcError, RpcErrorCode,
+    SelectedEndpoint, UpdateMachineRequest, op,
 };
 
 use ployz_store::region_key;
@@ -487,9 +487,58 @@ pub(crate) async fn apply_update(
         ));
         crate::ui::hint(&Hint::Next(next.clone()));
     }
-    // The update is committed; starting the Ingress Proxy for a new ingress role is a
-    // follow-up. Turning the role off leaves the proxy serving: Hosted DNS stops
-    // advertising the Server at its next sync, and `server rm` stops the proxy.
+    if accepts_ingress == Some(false) {
+        let every_server_disables = client.machines().await.is_ok_and(|machines| {
+            machines.iter().all(|observed| {
+                observed.machine.runtime.claim(INGRESS_DISABLE_CAPABILITY) == Claim::Advertises
+            })
+        });
+        if !every_server_disables {
+            crate::ui::stream(format_args!(
+                "Web traffic is off on {}. Its web server keeps running until every Server is upgraded.",
+                machine.name
+            ));
+            return out.json_only(&json!({
+                "server": server_json(&machine),
+                "endpoint": seeding,
+                "public_ip_pinned": public_ip_pinned,
+                "next": next,
+                "web_server_removed": false,
+            }));
+        }
+        let removed = crate::global_slot::retire_once_listed_off(
+            client,
+            &machine.id,
+            &CancellationToken::new(),
+        )
+        .await
+        .map_err(|error| {
+            let server = if renamed {
+                machine.id.to_string()
+            } else {
+                selector.as_str().to_owned()
+            };
+            Error::from(error)
+                .context(format!(
+                    "Server {} updated, but its web server is still there.",
+                    machine.name
+                ))
+                .hint(Hint::Next(ingress_set(&recovery, &server, false)))
+        });
+        if removed.is_ok() {
+            crate::ui::stream(format_args!("Removed the web server on {}.", machine.name));
+        }
+        return out.committed(
+            json!({
+                "server": server_json(&machine),
+                "endpoint": seeding,
+                "public_ip_pinned": public_ip_pinned,
+                "next": next,
+                "web_server_removed": removed.is_ok(),
+            }),
+            removed,
+        );
+    }
     if accepts_ingress != Some(true) {
         return out.json_only(&json!({
             "server": server_json(&machine),
@@ -860,7 +909,7 @@ pub(super) fn remove_command(command: Command) -> Command {
 
 pub(super) fn set_command(command: Command) -> Command {
     machine_policy_flags(base(command, "Change a Server's name, labels, pool, roles, public IP or build concurrency")
-                .long_about("Change a Server's name, labels, pool, roles, public IP or build concurrency. --accepts-ingress=true also starts the Ingress Proxy on that Server; rerun the same command to finish a start that failed. --accepts-ingress=false stops advertising the Server in Hosted DNS from the next sync, but its Ingress Proxy keeps serving until `ployz server rm`. When no other online Server takes web traffic, through public ports or a tunnel, --accepts-ingress=false asks first; pass --yes to skip the question, which non-interactive runs need."))
+                .long_about("Change a Server's name, labels, pool, roles, public IP or build concurrency. --accepts-ingress=true also starts the Ingress Proxy on that Server; rerun the same command to finish a start that failed. --accepts-ingress=false stops advertising the Server in Hosted DNS from the next sync and removes its Ingress Proxy once every Server is upgraded. When no other online Server takes web traffic, through public ports or a tunnel, --accepts-ingress=false asks first; pass --yes to skip the question, which non-interactive runs need."))
                 .arg(many("label-rm", None).value_name("KEY").help("Remove the label KEY; repeat for more"))
                 .arg(value("name", None).help("Its new name"))
                 .arg(value("pool", None).value_name("NAME").help("Put the Server in pool NAME, so only replicas set to that pool run on it; '' takes it out"))
@@ -1209,6 +1258,123 @@ mod tests {
                 .unwrap();
             server.abort();
         }
+    }
+
+    async fn removed_by_turning_ingress_off(
+        capabilities: std::collections::BTreeSet<String>,
+    ) -> Vec<ployz_core::ContainerLocator> {
+        use std::sync::{Arc, Mutex};
+
+        use ployz_core::{
+            ContainerList, ContainerNow, ContainerWant, EnsuredContainer, MachineList,
+            MachineUpdated, MembershipObservation, OpaquePayload, QualifiedService, RpcRequestBody,
+            RpcResponse,
+        };
+        use tonic::{Request, Response};
+
+        let mut off = web("machine-3", false, None, MembershipObservation::Up);
+        off.machine.id = crate::global_fixtures::machine('3', "machine-3").id;
+        off.machine.runtime.capabilities = capabilities;
+        let id = off.machine.id;
+        let door = |hex, door: QualifiedService| {
+            let mut observation = crate::global_fixtures::running_on(&off.machine, hex);
+            observation
+                .try_update(|parts| {
+                    parts.namespace = door.namespace;
+                    parts.resolved_spec.name = door.name;
+                })
+                .unwrap();
+            observation
+        };
+        let doors = vec![
+            door('c', QualifiedService::system_ingress_holder()),
+            door('a', QualifiedService::system_ingress()),
+        ];
+        let gone = Arc::new(Mutex::new(Vec::new()));
+        let (mut client, server) = crate::connect::test_support::rpc_stream_client({
+            let gone = Arc::clone(&gone);
+            move |request: Request<OpaquePayload>| {
+                let (off, doors, gone) = (off.clone(), doors.clone(), Arc::clone(&gone));
+                async move {
+                    #[expect(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "server set sends the update, the list and the removal"
+                    )]
+                    let response = match request.into_inner().decode_request().unwrap().body {
+                        RpcRequestBody::UpdateMachine(_) => RpcResponse::from(MachineUpdated {
+                            machine: off.machine,
+                        }),
+                        RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                            enrollment: None,
+                            machines: vec![off],
+                        }),
+                        RpcRequestBody::ListContainers(_) => {
+                            RpcResponse::from(ContainerList { containers: doors })
+                        }
+                        RpcRequestBody::EnsureContainer(ensure) => {
+                            let ContainerWant::Gone { container, .. } = ensure.want else {
+                                panic!("only a removal is asked: {:?}", ensure.want);
+                            };
+                            gone.lock().unwrap().push(container.clone());
+                            RpcResponse::from(EnsuredContainer::Ensured {
+                                now: ContainerNow::Absent { of: container },
+                                health: None,
+                                verified: None,
+                            })
+                        }
+                        other => panic!("unexpected RPC: {other:?}"),
+                    };
+                    Ok::<_, tonic::Status>(Response::new(tokio_stream::iter([Ok(response
+                        .encode()
+                        .unwrap())])))
+                }
+            }
+        })
+        .await;
+        let recovery = crate::cli::command()
+            .try_get_matches_from([
+                "ployz",
+                "server",
+                "set",
+                id.as_str(),
+                "--accepts-ingress=false",
+            ])
+            .unwrap();
+        apply_update(
+            &mut client,
+            MachineTarget::from(&id),
+            MachineUpdate {
+                accepts_ingress: Some(false),
+                ..Default::default()
+            },
+            None,
+            String::new(),
+            recovery,
+            crate::ui::Answer::granted(),
+        )
+        .await
+        .unwrap();
+        server.abort();
+        gone.lock().unwrap().clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turning_ingress_off_removes_the_web_server_caddy_first() {
+        assert_eq!(
+            removed_by_turning_ingress_off(ployz_core::served_capabilities()).await,
+            [
+                ployz_core::ContainerLocator::Id(crate::global_fixtures::container_id('a')),
+                ployz_core::ContainerLocator::Id(crate::global_fixtures::container_id('c')),
+            ],
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turning_ingress_off_keeps_the_web_server_while_a_server_runs_an_older_release() {
+        let mut older = ployz_core::served_capabilities();
+        older.remove(ployz_core::INGRESS_DISABLE_CAPABILITY);
+
+        assert!(removed_by_turning_ingress_off(older).await.is_empty());
     }
 
     #[test]

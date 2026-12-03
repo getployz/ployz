@@ -109,7 +109,8 @@ same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run
-`ployz login` again once it's back.
+`ployz login` again once it's back. While any server still runs a release before 0.4, `login`
+signs you in, approves nothing, and warns with the `ployz server upgrade` command to run first.
 
 `exec` and `port-forward` use the device only once a server approves it, so a login nobody
 approves leaves them as they were.
@@ -126,15 +127,14 @@ ployz device approve mmg42-klgyq-p3w7d-xa5re
 `approve` takes the code with or without dashes, in any case. The device must have run
 `ployz login` in the last 24 hours, and runs it again afterwards to start using the device.
 
-To approve your computer's own device, run this on your computer, connecting to any one of your
-servers:
+To approve your computer's own device, run this on your computer, once for each of your servers:
 
 ```sh
 ployz device approve --this-device --connect ssh://root@HOST
 ```
 
-It makes the device key if your computer has none and adds it to every server it reaches through
-that one. With
+It makes the device key if your computer has none and adds it to that one server only, and names
+the servers it left out. With
 `--connect`, the server's first key trusts only your computer and the server's SSH. Run on a
 server's own terminal, it refuses: a device made there would stay trusted after the server is
 gone.
@@ -621,8 +621,14 @@ server holds port 80, the switch goes back off and the section says why: **Could
 traffic · Port 80 is in use on web-1. Free it, then try again.** Fix the cause and click **Retry**.
 If it still can't start, the section says why again and the switch stays off.
 
-From the CLI, `ployz server set web-1 --accepts-ingress=false` turns the role off but leaves the web
-server running; use the switch to stop it. `--accepts-ingress=true` turns the role on before it
+A deploy waits for the new replicas to be routed only on servers that take web traffic or still run
+a web server.
+
+From the CLI, `ployz server set web-1 --accepts-ingress=false` does what the switch does: it turns the
+role off, then removes the web server and says `Removed the web server on web-1.` If the web server
+can't be removed, it says so, prints the command that tries again, and exits with code 3. While a
+server still runs an older Ployz, it only turns the role off and says `Web traffic is off on web-1.
+Its web server keeps running until every Server is upgraded.` `--accepts-ingress=true` turns the role on before it
 starts the web server, so while the web server starts, the line under the switch reads **The web server
 isn't running, so your domains don't point here.** When the role was off and the command sees that no
 web server is left on the server, it turns the role back off and says why. That happens when something
@@ -852,6 +858,9 @@ A server that already runs the newest release on the channel you name, or a newe
 reinstalled or restarted. An exact version it already runs says `Server machine-1 already runs 0.3.1.`
 A downgrade says `Downgraded Server machine-1 from 0.3.1 to 0.3.0.` The Ingress Proxy follow-up
 reports whether any Service changes are needed without claiming that every Server is current.
+Without Ployz Cloud, a server on a release that can't move the Ingress Proxy, such as one rolled
+back to 0.3.19, keeps the Ingress Proxy it runs: the command says so in a note and doesn't fail
+for it.
 Ctrl-C stops the command, not the upgrade: the server finishes it on its own, and
 `ployz server show` says how it ended.
 With `--json`, each entry in `attempts` names its server's id under `server`, and `unattempted`

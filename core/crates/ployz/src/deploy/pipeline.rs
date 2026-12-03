@@ -656,6 +656,10 @@ async fn plan_gathered(
             }
         }
     };
+    let hints = match &rows {
+        Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
+        Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::Unread,
+    };
     let snapshot = Box::pin(gather_deploy_snapshot(
         client,
         machines,
@@ -664,7 +668,8 @@ async fn plan_gathered(
         pruning_through,
     ))
     .await?;
-    let plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    let mut plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    plan.hint_images(hints);
     Ok((plan, CensusTail::default()))
 }
 
@@ -683,8 +688,13 @@ async fn plan_scoped(
     };
     let scope = planning::scope(intent, view, machines)?;
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
+    let read = |machines| {
+        let client = client.clone();
+        async move { client.deploy_snapshot(machines).await }
+    };
+    Box::pin(read_picks(&mut snapshot, intent, read)).await?;
     let (cut, ends) = census.cut();
-    let cut = vouch_for_unasked(cut, &scope)?;
+    let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
     let tail = CensusTail::of(&snapshot, &cut, ends);
     let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
     snapshot.census = Some(super::Census {
@@ -699,9 +709,26 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
-    let plan = finish_preview(client, &snapshot, intent, plan)
+    let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
+        view.containers()
+            .chain(&snapshot.containers)
+            .any(|copy| copy.namespace == intent.namespace && copy.resolved_spec.name == **service)
+    };
+    if let Some(service) = planning::services_starting_copies(&plan)
+        .into_iter()
+        .find(may_hide_on_an_unheard_server)
+        && let Some((machine, why)) = snapshot.census_misses().next()
+    {
+        return Err(planning::Widen::Unheard {
+            service: service.clone(),
+            machine,
+            why: Box::new(why.clone()),
+        });
+    }
+    let mut plan = finish_preview(client, &snapshot, intent, plan)
         .await
         .map_err(refused)?;
+    plan.hint_images(crate::image::ImageHints::of(view));
     Ok((plan, tail))
 }
 
@@ -737,7 +764,7 @@ async fn read_scope(
         .collect();
     let mut snapshot = read_live(client, asked, intent)
         .await
-        .map_err(|error| planning::Widen::Refused(Box::new(error)))?;
+        .map_err(|error| planning::Widen::Unread(Box::new(error)))?;
     snapshot.machines = machines
         .iter()
         .map(|machine| {
@@ -757,15 +784,47 @@ async fn read_scope(
     Ok(snapshot)
 }
 
+const PICK_ROUNDS: usize = 3;
+
+async fn read_picks<Read>(
+    snapshot: &mut DeploySnapshot,
+    intent: &DeployIntent,
+    mut read: impl FnMut(Vec<MachineObservation>) -> Read,
+) -> Result<(), planning::Widen>
+where
+    Read: Future<Output = Result<DeploySnapshot, ConnectError>>,
+{
+    for _ in 0..PICK_ROUNDS {
+        let picks = planning::picks(intent, snapshot);
+        if picks.is_empty() {
+            return Ok(());
+        }
+        let machines = snapshot
+            .machines
+            .iter()
+            .filter(|machine| picks.contains(&machine.machine.id))
+            .cloned()
+            .collect();
+        let picked = read(machines)
+            .await
+            .map_err(|error| planning::Widen::Unread(Box::new(error.into())))?;
+        snapshot.take_in(picked);
+    }
+    match planning::picks(intent, snapshot).first() {
+        Some(machine) => Err(planning::Widen::OffScope(*machine)),
+        None => Ok(()),
+    }
+}
+
 fn vouch_for_unasked(
     cut: CensusCut,
-    scope: &BTreeSet<MachineId>,
+    unasked: &BTreeSet<MachineId>,
 ) -> Result<CensusCut, planning::Widen> {
     match cut
         .containers
         .iter()
         .map(|container| container.machine_id)
-        .find(|machine| !scope.contains(machine))
+        .find(|machine| unasked.contains(machine))
     {
         Some(holder) => Err(planning::Widen::Unrowed(holder)),
         None => Ok(cut),

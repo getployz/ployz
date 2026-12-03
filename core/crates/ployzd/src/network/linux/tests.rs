@@ -1748,7 +1748,10 @@ fn a_member_between_restarts_rejoins_at_the_address_it_is_pinned_to() {
         network_settings: Some(ContainerSummaryNetworkSettings {
             networks: Some(HashMap::from([(
                 DOCKER_NETWORK_NAME.to_owned(),
-                bridge::address::endpoint(false, "10.210.1.7".parse().unwrap()),
+                bridge::address::endpoint(
+                    false,
+                    bridge::retired::HandedOut::unfenced("10.210.1.7".parse().unwrap()),
+                ),
             )])),
         }),
         ..Default::default()
