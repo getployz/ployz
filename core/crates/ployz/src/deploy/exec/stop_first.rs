@@ -326,7 +326,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
                     service,
                     container_id: *container_id,
                     rotation: CopyRotation::In,
-                    publishes: true,
+                    publishes_hostname: true,
                 };
                 shared
                     .report

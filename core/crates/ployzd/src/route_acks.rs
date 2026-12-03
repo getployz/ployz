@@ -7,7 +7,7 @@ use std::{
 };
 
 use ployz_core::{
-    Claim, ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
+    Claim, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
     QualifiedService, ResolvedServiceSpec,
 };
 
@@ -27,7 +27,6 @@ pub(crate) enum Ackers {
 }
 
 impl Ackers {
-    /// Whether a guard judging a copy of `spec` needs every listed proxy's ack.
     pub(crate) fn must_ack(&self, spec: &ResolvedServiceSpec) -> bool {
         *self != Self::NoneMustAck && spec.publishes_hostname()
     }
@@ -201,15 +200,7 @@ fn reported_down(
         && states.is_some_and(|states| states.get(&address) == Some(&MembershipEvidence::Down))
 }
 
-/// Each Machine's route row for one Service, `None` for a row whose containers are unknown.
-pub(crate) type Routes = BTreeMap<MachineId, Option<BTreeSet<ContainerId>>>;
-
-fn containers(row: IngressRouteRow) -> Option<BTreeSet<ContainerId>> {
-    match row {
-        IngressRouteRow::Acked(ack) => Some(ack.containers),
-        IngressRouteRow::UnknownContainers => None,
-    }
-}
+pub(crate) type Routes = BTreeMap<MachineId, IngressRouteRow>;
 
 pub(crate) fn routed(
     rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
@@ -217,7 +208,7 @@ pub(crate) fn routed(
 ) -> Routes {
     rows.into_iter()
         .filter(|((_, routed), _)| routed == service)
-        .map(|((machine, _), row)| (machine, containers(row)))
+        .map(|((machine, _), row)| (machine, row))
         .collect()
 }
 
@@ -226,10 +217,7 @@ pub(crate) fn routed_by_service(
 ) -> BTreeMap<QualifiedService, Routes> {
     let mut routed = BTreeMap::<_, Routes>::new();
     for ((machine, service), row) in rows {
-        routed
-            .entry(service)
-            .or_default()
-            .insert(machine, containers(row));
+        routed.entry(service).or_default().insert(machine, row);
     }
     routed
 }

@@ -118,7 +118,6 @@ fn serves_nothing(
     local.all(|observation| observation.runtime.at_rest())
 }
 
-/// Read back from the store first, so a row an earlier daemon wrote can be deleted.
 #[derive(Eq, PartialEq)]
 enum Acked {
     Unread,

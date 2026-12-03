@@ -26,6 +26,7 @@ use ployz_core::{
 use ployz_decide::rotation::{Checked, RotationWant, decide};
 
 use super::{AdmittedSpec, Error, LocalMachine, not_found_refusal, redacted, refuse};
+use crate::corrosion::IngressRouteRow;
 use crate::docker::{ContainerRuntime, published_spec};
 use crate::mesh_peer::{confirmed_row, supersedes};
 use crate::route_acks::{Membership, Routes, routed};
@@ -514,7 +515,7 @@ impl LocalMachine {
         } else {
             let named = routes
                 .values()
-                .flatten()
+                .filter_map(IngressRouteRow::acked)
                 .flatten()
                 .filter(|routed| Some(**routed) != copy.id)
                 .collect::<BTreeSet<_>>();
@@ -612,7 +613,7 @@ impl LocalMachine {
                 membership.ackers.unacked(|machine| {
                     routes
                         .get(machine)
-                        .and_then(Option::as_ref)
+                        .and_then(IngressRouteRow::acked)
                         .is_some_and(|routed| routed.contains(sibling))
                 })
             })

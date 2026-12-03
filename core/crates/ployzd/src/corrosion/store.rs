@@ -984,7 +984,6 @@ impl ReplicatedStore {
         .await
     }
 
-    /// [`Self::service_containers`] of several Services in one read.
     pub(crate) async fn services_containers(
         &self,
         services: &BTreeSet<QualifiedService>,
@@ -1861,6 +1860,15 @@ pub(crate) struct IngressRouteAck {
 pub(crate) enum IngressRouteRow {
     Acked(IngressRouteAck),
     UnknownContainers,
+}
+
+impl IngressRouteRow {
+    pub(crate) fn acked(&self) -> Option<&BTreeSet<ContainerId>> {
+        match self {
+            Self::Acked(ack) => Some(&ack.containers),
+            Self::UnknownContainers => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

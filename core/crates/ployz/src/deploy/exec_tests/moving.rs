@@ -53,7 +53,7 @@ fn old_copy() -> Copy {
         service: api(),
         container_id: container('a'),
         rotation: CopyRotation::In,
-        publishes: true,
+        publishes_hostname: true,
     }
 }
 
@@ -663,7 +663,7 @@ async fn a_rerun_retires_the_old_copy_behind_the_copy_an_earlier_move_brought_in
         service: api(),
         container_id: container('b'),
         rotation: CopyRotation::In,
-        publishes: true,
+        publishes_hostname: true,
     };
     for (image, health, end) in [
         ("a", healthy(), OldCopyEnd::Stopped),

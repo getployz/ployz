@@ -300,7 +300,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     service: service.clone(),
                     container_id: *container_id,
                     rotation: CopyRotation::Pending,
-                    publishes: true,
+                    publishes_hostname: true,
                 };
                 shared.report.leave_running(progress, &copy, left_by(error));
                 continue;
@@ -357,7 +357,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
                     let judged = cleanup::Listed {
                         ids: ids.clone(),
-                        publishes: copy.publishes,
+                        publishes_hostname: copy.publishes_hostname,
                     };
                     let left = match cleanup::wait_listed_beside(
                         client,
@@ -414,7 +414,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
     let deadline = Instant::now() + cleanup::ACK_WAIT;
     let sent = join_all(
         outs.iter()
-            .map(|copy| cleanup::send_out_listed(client, copy, cancellation, deadline)),
+            .map(|copy| cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline)),
     )
     .await;
     // An Out that may have landed but was never seen unlisted admits no
@@ -457,7 +457,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
     if !unlisting.is_empty() {
         let unlisted = cleanup::Listed {
             ids: unlisting.iter().map(|copy| copy.container_id).collect(),
-            publishes: unlisting.iter().any(|copy| copy.publishes),
+            publishes_hostname: unlisting.iter().any(|copy| copy.publishes_hostname),
         };
         let waiting = progress.step(StepName::WaitingForOldRoutes, Some(&service.name));
         let unlisted = cleanup::wait_none_listed(client, service, &unlisted, cancellation).await;
@@ -587,7 +587,7 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     copy: &cleanup::Copy,
     gaps: impl IntoIterator<Item = MachineId>,
 ) -> Option<cleanup::Unconfirmed> {
-    if !copy.publishes {
+    if !copy.publishes_hostname {
         return None;
     }
     let read = client
@@ -655,7 +655,7 @@ pub(super) async fn route_new<C: MachineOperations>(
                     service: service.clone(),
                     container_id: *container_id,
                     rotation: CopyRotation::Pending,
-                    publishes: spec.publishes_hostname(),
+                    publishes_hostname: spec.publishes_hostname(),
                 };
                 let error =
                     match cleanup::bring_in(client, &copy, Some(shared.plan.run().clone())).await {
@@ -678,7 +678,7 @@ pub(super) async fn route_new<C: MachineOperations>(
     brought.into_iter().collect::<Result<Vec<()>, _>>()?;
     let ids = cleanup::Listed {
         ids: new.iter().map(|(_, _, id)| *id).collect(),
-        publishes: publishes(operations, new),
+        publishes_hostname: any_publishes_hostname(operations, new),
     };
     // The entry's view, which every group's publish shares: an old copy's owner, which
     // must see the new copies acked before it lets that copy Out, is asked on its own
@@ -703,8 +703,10 @@ pub(super) async fn route_new<C: MachineOperations>(
     }
 }
 
-/// Whether any of `new`'s specs publishes an Ingress Hostname.
-fn publishes(operations: &[DeployOperation], new: &[(usize, MachineId, ContainerId)]) -> bool {
+fn any_publishes_hostname(
+    operations: &[DeployOperation],
+    new: &[(usize, MachineId, ContainerId)],
+) -> bool {
     new.iter().any(|(task, _, _)| {
         operation_at(operations, *task)
             .spec()

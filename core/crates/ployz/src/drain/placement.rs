@@ -955,7 +955,7 @@ pub(crate) async fn relocate<C: MachineOperations>(
         service: old.service.clone(),
         container_id: started.container_id,
         rotation: CopyRotation::Pending,
-        publishes: spec.publishes_hostname(),
+        publishes_hostname: spec.publishes_hostname(),
     };
     let not_in = match cleanup::bring_in(client, &new, started.deploy.clone())
         .await

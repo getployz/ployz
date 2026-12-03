@@ -460,8 +460,6 @@ impl PublishedAcks {
         self.variant.proposal() == Some(mutation)
     }
 
-    /// Whether a barrier about `judged` reads proxy rows: only when one of those copies
-    /// publishes an Ingress Hostname.
     fn reads_rows(self, state: &State, replica: Replica, judged: Copies) -> bool {
         if self.mutated(Mutation::ReaderAlwaysAcks) {
             return true;
@@ -519,7 +517,6 @@ impl PublishedAcks {
         self.listed(state, ENTRY, Copies::of(NEW))
     }
 
-    /// The owner's wait comes before its LastIn guard, which judges the old copy.
     fn owner_listed(self, state: &State) -> bool {
         self.listed(state, OLD.owner().replica(), Copies::of(OLD))
     }
@@ -531,8 +528,7 @@ impl PublishedAcks {
         })
     }
 
-    /// Whether a guard judging `copy` on `replica` needs every proxy's ack.
-    fn judged_publishes(self, state: &State, replica: Replica, copy: CopyAt) -> bool {
+    fn guard_needs_acks(self, state: &State, replica: Replica, copy: CopyAt) -> bool {
         if self.mutated(Mutation::JudgesByView) {
             state.acked_in(replica)
         } else {
@@ -624,7 +620,7 @@ impl PublishedAcks {
         if !new.is_in() || !owner_says_in {
             return false;
         }
-        if self.judged_publishes(state, owner, OLD) {
+        if self.guard_needs_acks(state, owner, OLD) {
             ProxyAt::ALL
                 .into_iter()
                 .all(|proxy| view.ack(proxy).is_some_and(|ack| ack.has(NEW)))
@@ -640,7 +636,7 @@ impl PublishedAcks {
         if !state.copy(OLD).is_in() || !new.is_in() {
             return false;
         }
-        if !self.judged_publishes(state, restarted.replica(), OLD) {
+        if !self.guard_needs_acks(state, restarted.replica(), OLD) {
             return new.serves() && state.copy(NEW).serves();
         }
         let own = match state.proxy(restarted).memory {

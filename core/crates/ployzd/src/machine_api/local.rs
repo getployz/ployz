@@ -22,6 +22,7 @@ use tonic::{Request, Response, Status};
 
 use super::provenance::Provenance;
 use crate::{
+    corrosion::IngressRouteRow,
     corrosion::{CertificateMaterial, ReplicatedStore},
     docker::{ContainerRuntime, ImageIngest},
     logs::{RpcStream, open_journal_logs, serve_logs},
@@ -1152,8 +1153,6 @@ impl MachineRpc for MachineService {
     }
 }
 
-/// Each listed proxy's row. Without `rows_only`, as an older CLI asks, a Service no copy in
-/// this view publishes is answered for each proxy without a row by the copies serving here.
 fn service_routes(
     membership: &Membership,
     view: &[ContainerObservation],
@@ -1168,7 +1167,10 @@ fn service_routes(
         return membership
             .ackers
             .listed()
-            .map(|machine| (machine, routed.get(&machine).cloned().flatten()))
+            .map(|machine| {
+                let row = routed.get(&machine).and_then(IngressRouteRow::acked);
+                (machine, row.cloned())
+            })
             .collect();
     }
     let live = view
@@ -1181,10 +1183,10 @@ fn service_routes(
     }
     ackers
         .map(|machine| {
-            let routes = routed
-                .get(&machine)
-                .cloned()
-                .unwrap_or(Some(serving.clone()));
+            let routes = match routed.get(&machine) {
+                Some(row) => row.acked().cloned(),
+                None => Some(serving.clone()),
+            };
             (machine, routes)
         })
         .collect()

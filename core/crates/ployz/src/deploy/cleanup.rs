@@ -34,9 +34,7 @@ pub(crate) struct Copy {
     pub(crate) service: QualifiedService,
     pub(crate) container_id: ContainerId,
     pub(crate) rotation: CopyRotation,
-    /// Whether its spec publishes an Ingress Hostname: a barrier about a copy that doesn't
-    /// waits on no proxy, since no proxy routes it publicly.
-    pub(crate) publishes: bool,
+    pub(crate) publishes_hostname: bool,
 }
 
 impl Copy {
@@ -46,7 +44,7 @@ impl Copy {
             service: observation.identity(),
             container_id: observation.container_id,
             rotation: observation.rotation().clone(),
-            publishes: observation.resolved_spec.publishes_hostname(),
+            publishes_hostname: observation.resolved_spec.publishes_hostname(),
         }
     }
 
@@ -205,17 +203,16 @@ pub(crate) async fn wait_listed<C: CopyLifecycle>(
     .await
 }
 
-/// Copies a wait reads listed, and whether any of them publishes an Ingress Hostname.
 pub(crate) struct Listed {
     pub(crate) ids: BTreeSet<ContainerId>,
-    pub(crate) publishes: bool,
+    pub(crate) publishes_hostname: bool,
 }
 
 impl Listed {
     pub(crate) fn of(copy: &Copy) -> Self {
         Self {
             ids: BTreeSet::from([copy.container_id]),
-            publishes: copy.publishes,
+            publishes_hostname: copy.publishes_hostname,
         }
     }
 }
@@ -254,7 +251,7 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
-    if !copies.publishes {
+    if !copies.publishes_hostname {
         return Ok(Waited::Done);
     }
     wait_routes(
@@ -275,7 +272,7 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     copies: &Listed,
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
-    if !copies.publishes {
+    if !copies.publishes_hostname {
         return Ok(Waited::Done);
     }
     wait_routes(
@@ -293,7 +290,7 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     copy: &Copy,
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
-    if !copy.publishes {
+    if !copy.publishes_hostname {
         return Ok(Waited::Done);
     }
     wait_routes(
@@ -491,11 +488,7 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
     Ok(None)
 }
 
-/// [`send_out`] for a copy whose owner was seen to read every proxy listing the new copies,
-/// or that publishes no Ingress Hostname and so waited on no proxy. Its LastIn check also
-/// needs each new copy's own In row, which reaches the owner's store apart from the acks,
-/// so a LastIn refusal is asked again every [`ACK_POLL`] until `deadline`.
-pub(crate) async fn send_out_listed<C: CopyLifecycle>(
+pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     cancellation: &CancellationToken,
@@ -543,7 +536,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
         &copy.service,
         &Listed {
             ids: listed.clone(),
-            publishes: copy.publishes,
+            publishes_hostname: copy.publishes_hostname,
         },
         &BTreeSet::new(),
         cancellation,
@@ -556,7 +549,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
         return Err(NotListed::Failure(RotationFailure::Cancelled));
     }
     Ok(
-        match send_out_listed(client, copy, cancellation, deadline).await {
+        match send_out_retrying_last_in(client, copy, cancellation, deadline).await {
             Ok(None) => {
                 let out = Copy {
                     rotation: CopyRotation::Out,
