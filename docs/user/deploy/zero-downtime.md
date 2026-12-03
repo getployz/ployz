@@ -65,11 +65,8 @@ connection, the old replica stays stopped. `ployz status` can't tell a running d
 stopped, so it says:
 
 ```text
-web = Down while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back.
+web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run `ployz service start web` to bring the old version back.
 ```
-
-When other replicas still serve, it names the servers instead:
-``Stopped on web-2 while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back there.``
 
 To bring the old version back:
 
@@ -82,12 +79,15 @@ requests once it's healthy. That stops the deploy on those servers, even if it's
 Where the deploy already switched to its new replica, the new replica stays. `ployz service
 restart` never does this.
 
-Your next deploy of `web` brings the old version back the same way before it stops anything. If it
-can't, it warns and carries on:
+Your next deploy of `web` brings the old version back the same way, then stops before it changes
+anything else:
 
 ```text
-! Couldn't bring back the old version of my-app-production/web on web-2 (web-2 did not answer).
+web's last deploy stopped partway. Its old version is back. Deploy again.
 ```
+
+Deploy again to replace it. If a server couldn't bring the old version back, the message names it
+and says why.
 
 ## When a server is cut off during a deploy
 

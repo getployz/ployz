@@ -362,9 +362,9 @@ shows up here.
 The line goes away once enough replicas serve. A replica removed outside Ployz, for example with
 `docker rm`, is unseen, so status can't name it.
 
-## Status says a deploy replaces a service
+## Status says a deploy is replacing a service
 
-``web = Down while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back.``
+``web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run `ployz service start web` to bring the old version back.``
 
 A **Stop first** or **Rolling** deploy stopped the old replica to start its new one. While that
 deploy runs, the line clears once the new replica takes over. If no deploy is running, the deploy
@@ -375,8 +375,8 @@ ployz service start web
 ```
 
 That stops the deploy on those servers, even if it's still running. Then fix what stopped it and
-deploy again. A deploy of `web` also brings the old version back first. See
-[When a deploy stops partway](../deploy/zero-downtime.md#when-a-deploy-stops-partway).
+deploy again. A deploy of `web` also brings the old version back first, then stops and asks you to
+deploy again. See [When a deploy stops partway](../deploy/zero-downtime.md#when-a-deploy-stops-partway).
 
 ## Status says a service runs no copies
 

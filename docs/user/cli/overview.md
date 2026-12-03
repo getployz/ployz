@@ -598,13 +598,13 @@ When you removed the service from your config but haven't deployed since,
 Cloud moves a volume, a replica that's still starting can be named until it's in routing.
 
 When a deploy stopped a replica for a new one that hasn't taken over yet, `ployz status` says
-``web = Down while a deploy replaces it. If no deploy is running, run `ployz service start web` to
-bring the old version back.`` When other replicas still serve, it names the servers where the
-replica is stopped instead. With `--json` the row has reason `stopped_for_deploy`, the `service`,
-`down`, and `copies` in the same shape as above, and its `next` is `ployz service start web`.
-`ployz service start` then brings the old version back on those servers, which stops that deploy
-there even if it's still running. With `--json`, each replica it brought back has `handed_back`
-`restored`, or `kept_replacement` where the deploy already switched to its new replica.
+``web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run
+`ployz service start web` to bring the old version back.`` With `--json` the row has reason
+`stopped_for_deploy`, the `service` and `copies` in the same shape as above, and its `next` is
+`ployz service start web`. `ployz service start` then brings the old version back on those servers,
+which stops that deploy there even if it's still running. With `--json`, each replica it brought
+back has `handed_back` `restored`, or `kept_replacement` where the deploy already switched to its
+new replica.
 
 This check has limits:
 
