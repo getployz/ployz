@@ -59,10 +59,6 @@ impl LoginKey {
             path: request.clone(),
             source: std::io::ErrorKind::NotFound.into(),
         })?;
-        // Another login may have kept its key while this one read the request.
-        if let Some(secret) = key::load(&own)? {
-            return Ok(Self::Own(key::public(&secret)));
-        }
         Ok(Self::Requested {
             secret,
             own,
@@ -91,7 +87,7 @@ impl LoginKey {
         else {
             return Ok(());
         };
-        if !step.keeps_key() {
+        if !step.keeps_key {
             return Ok(());
         }
         if !key::store(own, secret)? && key::load(own)?.as_ref() != Some(secret) {
@@ -115,9 +111,8 @@ impl LoginKey {
 pub(in crate::handlers) struct DeviceStep {
     code: CheckCode,
     status: &'static str,
-    /// Whether some Server confirmed it trusts the key.
     #[serde(skip)]
-    confirmed: bool,
+    keeps_key: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -127,12 +122,6 @@ pub(in crate::handlers) struct DeviceStep {
 }
 
 impl DeviceStep {
-    /// Whether this computer may sign with the key: a Server confirmed it trusts it, or
-    /// there is no Server to refuse it.
-    fn keeps_key(&self) -> bool {
-        self.confirmed || self.status == "no_servers"
-    }
-
     /// Show what happened, at a terminal.
     pub(in crate::handlers) fn say(&self) {
         match self.status {
@@ -179,10 +168,10 @@ pub(in crate::handlers) async fn trust_this_device(
         page(&format!("{}/device", signed_in.cloud), key),
         signed_in.organization.slug
     );
-    let step = |status, confirmed, servers, gaps| DeviceStep {
+    let step = |status, keeps_key, servers, gaps| DeviceStep {
         code,
         status,
-        confirmed,
+        keeps_key,
         url: None,
         servers,
         gaps,
@@ -207,7 +196,7 @@ pub(in crate::handlers) async fn trust_this_device(
     };
     let Some(mut client) = client else {
         file(credential, key, None).await?;
-        return Ok(step("no_servers", false, Vec::new(), Gaps::default()));
+        return Ok(step("no_servers", true, Vec::new(), Gaps::default()));
     };
     let mut roster = Roster::read(&mut client).await?;
     let mut missing: Vec<KeyMember> = roster

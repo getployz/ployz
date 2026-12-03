@@ -22,7 +22,6 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("device.key")
     }
 
-    /// The Device key `ployz login` filed and no Server trusts yet.
     pub(crate) fn device_request_key(self) -> PathBuf {
         self.0.with_file_name("device-request.key")
     }

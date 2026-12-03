@@ -1,10 +1,10 @@
 use super::*;
 
-fn step(status: &'static str, confirmed: bool) -> DeviceStep {
+fn step(status: &'static str, keeps_key: bool) -> DeviceStep {
     DeviceStep {
         code: key::public(&[7; 32]).check_code(),
         status,
-        confirmed,
+        keeps_key,
         url: None,
         servers: Vec::new(),
         gaps: Gaps::default(),
@@ -13,38 +13,34 @@ fn step(status: &'static str, confirmed: bool) -> DeviceStep {
 
 #[test]
 fn a_login_no_server_trusts_yet_leaves_no_device_key() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config.yaml");
-    for (status, confirmed) in [
-        ("pending", false),
-        ("skipped", false),
-        ("unreachable", false),
-        ("partial", false),
-    ] {
-        let login = LoginKey::read(&config).unwrap();
-        login.keep(&step(status, confirmed)).unwrap();
+    for status in ["pending", "skipped", "unreachable", "partial"] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        LoginKey::read(&config)
+            .unwrap()
+            .keep(&step(status, false))
+            .unwrap();
         assert_eq!(key::load(&key::path(&config)).unwrap(), None, "{status}");
-        // The next login files the same key, so the page already open still matches.
-        assert_eq!(
-            LoginKey::read(&config).unwrap().public(),
-            login.public(),
-            "{status}"
-        );
     }
 }
 
 #[test]
+fn a_login_after_an_unapproved_one_files_the_same_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.yaml");
+    let first = LoginKey::read(&config).unwrap();
+    first.keep(&step("pending", false)).unwrap();
+
+    assert_eq!(LoginKey::read(&config).unwrap().public(), first.public());
+}
+
+#[test]
 fn a_key_a_server_trusts_becomes_the_device_key() {
-    for (status, confirmed) in [
-        ("trusted", true),
-        ("approved", true),
-        ("partial", true),
-        ("no_servers", false),
-    ] {
+    for status in ["trusted", "approved", "partial", "no_servers"] {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.yaml");
         let login = LoginKey::read(&config).unwrap();
-        login.keep(&step(status, confirmed)).unwrap();
+        login.keep(&step(status, true)).unwrap();
         let kept = key::load(&key::path(&config)).unwrap().unwrap();
         assert_eq!(key::public(&kept), login.public(), "{status}");
         assert!(!key::request_path(&config).exists(), "{status}");

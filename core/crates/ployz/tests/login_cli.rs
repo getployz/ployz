@@ -211,7 +211,6 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         })
     );
 
-    // Nothing is filed yet, so exec has no key no Server knows to sign with.
     let device_key = dir.path().join("device.key");
     assert!(!device_key.exists());
 
@@ -227,7 +226,6 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         .unwrap();
     // An Organization with no Servers yet has nothing to approve the Device on.
     assert_eq!(device.pointer("/status").unwrap(), "no_servers");
-    // The second run files the Device the page the person opened names, and keeps it.
     let shown = url.as_str().unwrap().rsplit_once("device=").unwrap().1;
     let filed = device.pointer("/code").unwrap().as_str().unwrap();
     assert!(filed.starts_with(shown), "{filed} {shown}");
