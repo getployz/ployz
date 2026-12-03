@@ -111,11 +111,9 @@ stdout:
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
           "management_identity": "0531cab1ea28058996cc044172c7cb627671796e75ad8cc9e2c6ccca1a915e97",
-          "memory_available_bytes": 55663161344,
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "pool_committable_bytes": 375809638400,
-          "running_builds": 0,
+          "building": false,
           "storage": {
             "observed_at_unix_seconds": 1796197125,
             "storage": {
@@ -170,11 +168,9 @@ stdout:
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
           "management_identity": "7fb3bcc91fb4d64b302620b8df183051a03b6570739fe66b3f247f51e399474c",
-          "memory_available_bytes": 54824075264,
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "pool_committable_bytes": 374735896576,
-          "running_builds": 0,
+          "building": false,
           "storage": {
             "observed_at_unix_seconds": 1796197166,
             "storage": {
@@ -242,11 +238,9 @@ stdout:
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
           "management_identity": "b060af7ec589b8d14b3185ab1eb645d6b31421077b610520d11e6270042ba7d2",
-          "memory_available_bytes": 57014915072,
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "pool_committable_bytes": 375809638400,
-          "running_builds": 0,
+          "building": false,
           "storage": {
             "observed_at_unix_seconds": 1796197176,
             "storage": {

@@ -3,10 +3,13 @@
 //! builds the same commit. Services without a source of their own build from the
 //! Deployment's upload. The runner reports each build's progress and log here.
 
+mod freshness;
 mod github;
 mod proof;
 mod sources;
 
+pub(crate) use freshness::states;
+pub use freshness::{Behind, SourceCommit, SourceState, SourcesQuery, SourcesView};
 pub use github::{
     COHORT_CLOSED, GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant,
     GithubHandOff, GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRule, GithubRun,

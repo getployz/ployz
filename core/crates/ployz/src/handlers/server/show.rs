@@ -30,14 +30,13 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
             }
             None => (Vec::new(), None),
         };
-        let now = chrono::Utc::now();
         if let Some(warning) = daemon_skew_warning(&machines, env!("CARGO_PKG_VERSION")) {
             ui::warn(warning);
         }
         if let Some(warning) = power_cut_warning(&machines) {
             ui::warn(warning);
         }
-        for warning in disk_warnings(&machines, now) {
+        for warning in disk_warnings(&machines) {
             ui::warn(warning.to_string());
         }
         for observed in machines
@@ -90,7 +89,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                     observed.membership.as_str(),
                     membership_tone(&observed.membership),
                 ),
-                Cell::from(storage_as_of(observed, now)),
+                Cell::from(published_storage(observed.storage)),
                 Cell::from(
                     machine
                         .public_ip
@@ -220,18 +219,13 @@ fn prose_list<'item>(items: impl IntoIterator<Item = &'item str>, conjunction: &
     }
 }
 
-fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Utc>) -> String {
-    let shown = format_storage(observed.storage);
-    let Some(reading) = observed.machine.runtime.storage else {
-        return shown;
-    };
-    let Some(at) = i64::try_from(reading.observed_at_unix_seconds)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-    else {
-        return shown;
-    };
-    format!("{shown}, as of {}", ui::ago(at, now))
+fn published_storage(storage: Option<MachineStorageObservation>) -> String {
+    match storage {
+        Some(MachineStorageObservation::Pool { size_bytes, .. }) => {
+            format!("Managed volumes available ({})", size(size_bytes.get()))
+        }
+        storage => format_storage(storage),
+    }
 }
 
 #[must_use]
@@ -334,9 +328,11 @@ async fn inspect(
         (&details.machine, &details.telemetry)
         && let Some(warning) = disk_warning(
             &machine.name,
-            host.docker_root().available(),
-            host.build_cache_floor_bytes,
-            None,
+            ployz_core::DockerDiskFlags::read(
+                None,
+                host.docker_root().available(),
+                host.build_cache_floor_bytes,
+            ),
         )
     {
         ui::warn(warning.reason());
@@ -741,6 +737,7 @@ fn observation_json(observation: &MachineObservation) -> Value {
             json!(observation.machine.subnet.gateway().0),
         );
     }
+    crate::enrollment::output::omit_published_pool_usage(value.get_mut("storage"));
     value
 }
 
@@ -784,6 +781,18 @@ mod tests {
                 free_bytes: 429_496_730,
             })),
             "Managed volumes available (4.3 GB, 3.9 GB used, 429.5 MB free)"
+        );
+    }
+
+    #[test]
+    fn a_listed_server_shows_its_published_pool_size_without_stale_usage() {
+        assert_eq!(
+            published_storage(Some(MachineStorageObservation::Pool {
+                size_bytes: std::num::NonZeroU64::new(4_294_967_296).unwrap(),
+                used_bytes: 3_865_470_566,
+                free_bytes: 429_496_730,
+            })),
+            "Managed volumes available (4.3 GB)"
         );
     }
 

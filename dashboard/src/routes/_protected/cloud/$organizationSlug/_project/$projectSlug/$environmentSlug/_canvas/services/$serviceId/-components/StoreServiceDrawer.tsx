@@ -48,6 +48,7 @@ import { useSealing } from "#/modules/sealing/use-sealing";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { ServiceCommandField } from "./ServiceCommandField";
 import { HealthcheckSettings } from "./HealthcheckField";
+import { StoreSourceCommits } from "./StoreSourceCommits";
 import { StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef, useSourceLock } from "./StoreGitFields";
 import { SERVICE_SETTINGS_SECTIONS, type ServiceSettingsSectionId } from "./service-settings-sections";
 import { useRemoveStoreService } from "./useRemoveStoreService";
@@ -737,6 +738,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
       <>
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}
           change={state.changes.get("branch")} locked={locked} onSet={(branch) => set("branch", branch)} />
+        <StoreSourceCommits organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
         <StoreOptionalField state={state} name="rootDir" addLabel="Root directory" unset="/" />
         {/* Its Deployment Policy: when a push to the branch deploys. Both Settings share one note, said once. */}
         <StoreSettingField state={state} name="autoDeploy" noted />

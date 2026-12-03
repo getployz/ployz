@@ -257,6 +257,28 @@ A fix proof on the product path runs `--cloud` and names its mode in the evidenc
 
 `--cloud` starts this checkout's dashboard (`../dashboard/scripts/verify/up.sh`) with Inngest and the worker. It then enrolls the Machines through it from the run's CLI, signed in as the seeded owner, rather than `--standalone`. `cli` then goes through Cloud as that device, and `doctor` also checks that Cloud lists exactly this run's Machines. `down` stops the dashboard it started. It skips the dashboard's idle stop, since a cluster's CLI calls are too brief to count as a connection. When the dashboard's `SERVERS=N up.sh` started the cluster instead, the dashboard owns it and its `down.sh` removes the cluster. Cloud enrollment needs a daemon that speaks this checkout's CLI protocol and reports its version. A release qualifies only when this checkout is that release's tagged commit; a release with the same version string can still predate the checkout's protocol. Any other release Machine enrolls on the checkout daemon, which `up` then compiles, and gets its release installed right after enrollment. It keeps the state the checkout made at enrollment, such as the Sealing Key and firewall rules, so it is not a genuine N-1 Server. For one, use `--bare` and enroll with the old release's install line or `server add --command`. Because it enrolled with this checkout's CLI, that run keeps this checkout's CLI. Any `--daemon` choice therefore works with `--cloud`, mixed ones included, and `doctor` also checks that Cloud reports each Machine's daemon version. Cloud enrollment pins the provider's `--public-ip` and `--wg-endpoint` as a direct join does (#3516). A release CLI before 0.3.8 drops them, so `up` also sets a Boat Machine's public IP with `server set` after it enrolls.
 
+### Rule builds
+
+```bash
+run=$(scripts/verify-cluster up --cloud --rule-builds --machines 3)
+```
+
+`--rule-builds` runs real automatic deploy rule builds against the dashboard's fake GitHub, for checks of the grant pick, the runner's check-in, the push or the handoff. It needs Boat and `--cloud`. It starts the dashboard with `FAKE_GITHUB=1`, builds `ployzd` with `verify-faults`, and points each Machine's rule grants at the fake through a reverse SSH forward and `/etc/default/ployz-verify-github`, so the Servers check the fake's OIDC tokens and branch heads; `power on` and `add` set both up again. The fixture repository `acme/rules` holds the rule workflow, and its branches are real git commits. A dispatch of its workflow, or a push sent through the fake, which adds a commit, starts a run whose job is getployz/build's one step, `ployz build --cloud`, run with this run's CLI on this host's Docker. The job's exit completes the run and sends `workflow_run`. `../dashboard/.verify/run/fake-github.log` logs each run's start, with its log path, and its end.
+
+```bash
+scripts/verify-cluster cli "$run" -- project new rules
+scripts/verify-cluster cli "$run" -- link --project rules
+scripts/verify-cluster cli "$run" -- service add edge --repo acme/rules
+scripts/verify-cluster cli --timeout 900 "$run" -- deploy --yes     # signs the rule; its build is a rule build
+fake=$(sed -n 's/^PLOYZ_VERIFY_GITHUB_ORIGIN=//p' ../dashboard/.verify/run/env)
+curl -X POST "$fake/_fake/webhook" -d '{"event":"push","installation":7,"repository":"acme/rules","ref":"refs/heads/main"}'
+```
+
+- **Which Server took it.** The grant Server's journal says `admitted a rule build's grant … service=<name>`, and its `docker images` holds `ployz-build/<name>` at the pushed digest.
+- **One Service per rule.** Every Service from `acme/rules` builds the same image. Two of them building at once on this one Docker can fail the second push with "the Build Grant does not allow this request", because Docker tries a cross-repository mount that a runner's fresh VM never would. Remove the extra Service rather than reading that as a product failure.
+- **Built images stay.** Each job leaves its `ployz-build/<service>:pending` image on this host's Docker, so the Services in one lab should build distinct images.
+- **Image tokens expire.** A rule build's image token lives 5 minutes, as GitHub's does, and a Server refuses it once it's expired. A deployment that starts later fails its create with "the GitHub token is outside its lifetime".
+
 ## Bare hosts
 
 ```bash

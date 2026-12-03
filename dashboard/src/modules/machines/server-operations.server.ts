@@ -10,7 +10,7 @@ import { machineUpdateForPolicyChange, type ServerPolicyChange } from "#/modules
 import { dataCheck, type DataPlan, dataPlan } from "#/modules/machines/server-drain-volumes";
 import { globalsStopDrain } from "#/modules/machines/server-drain-view";
 import { SYSTEM_NAMESPACE, splitQualifiedService } from "#/modules/machines/server-services";
-import { needsAttention, serverStatus } from "#/modules/machines/server-status";
+import { isBuilding, needsAttention, serverStatus } from "#/modules/machines/server-status";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import {
   clusterRead,
@@ -162,7 +162,7 @@ export const drainRefusal = (plan: DrainPlan) => {
 
 const servesWeb = ({ machine }: RuntimeView["machines"][number]) => machine.accepts_ingress && machine.public_ip !== null;
 const online = ({ machine, membership, heard }: RuntimeView["machines"][number]) =>
-  !needsAttention(serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: heard === "unanswered" }));
+  !needsAttention(serverStatus({ membership, building: isBuilding(machine.runtime), unanswered: heard === "unanswered" }));
 
 /**
  * What turning web traffic off on `machineId` loses: every domain the Cluster serves, when no other online Server with

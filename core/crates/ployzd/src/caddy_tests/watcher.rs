@@ -6,7 +6,7 @@ use crate::{
         ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
         fake_cluster::events,
     },
-    ingress::caddy::{CONFIG_FILE, CaddyAdmin, Error as CaddyError, run},
+    ingress::caddy::{CONFIG_FILE, CaddyAdmin, Error as CaddyError, Marker, run},
     ingress::{WATCH_DEBOUNCE, watch_caddy},
 };
 use axum::{
@@ -62,6 +62,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
+        None,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -145,7 +146,7 @@ async fn first_snapshot_loads_immediately_and_bursts_load_only_the_latest_snapsh
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let config_file = directory.join(CONFIG_FILE);
     let watcher = tokio::spawn(watch_caddy(
@@ -306,7 +307,7 @@ async fn replacing_the_local_caddy_process_reloads_an_unchanged_projection() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
@@ -346,7 +347,7 @@ async fn a_write_without_an_admin_is_loaded_once_the_admin_answers() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(false));
     let caddyfile = directory.join(CONFIG_FILE);
     let shutdown = CancellationToken::new();
@@ -394,7 +395,7 @@ async fn a_store_read_error_does_not_reload_an_unchanged_projection() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
@@ -442,7 +443,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
@@ -529,7 +530,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
 }
 
 #[tokio::test]
-async fn a_failed_admin_probe_on_a_loaded_input_neither_reloads_nor_holds_back_acks() {
+async fn a_failed_admin_probe_holds_back_acks_until_the_admin_confirms_the_loaded_config() {
     let WatcherFixture {
         machine,
         state,
@@ -539,7 +540,7 @@ async fn a_failed_admin_probe_on_a_loaded_input_neither_reloads_nor_holds_back_a
     } = watcher_fixture().await;
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let probes = Arc::new(AtomicUsize::new(0));
     state
         .lose_next_transaction_response
@@ -555,10 +556,10 @@ async fn a_failed_admin_probe_on_a_loaded_input_neither_reloads_nor_holds_back_a
         {
             let probes = Arc::clone(&probes);
             move || {
-                std::future::ready(if probes.fetch_add(1, Ordering::SeqCst) == 0 {
-                    Ok(Some(admin.clone()))
-                } else {
+                std::future::ready(if probes.fetch_add(1, Ordering::SeqCst) == 1 {
                     Err(CaddyError::Admin("admin probe timed out".into()))
+                } else {
+                    Ok(Some(admin.clone()))
                 })
             }
         },
@@ -576,13 +577,12 @@ async fn a_failed_admin_probe_on_a_loaded_input_neither_reloads_nor_holds_back_a
     state.wait_for_ack_transactions(2).await;
     assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
     assert!(
-        load_rx.try_recv().is_err(),
-        "an unchanged, loaded input was posted to /load again"
+        probes.load(Ordering::SeqCst) >= 3,
+        "acks waited for an admin that confirms the loaded config"
     );
-    assert_eq!(
-        probes.load(Ordering::SeqCst),
-        1,
-        "an unchanged, loaded input probed the admin"
+    assert!(
+        load_rx.try_recv().is_err(),
+        "an unchanged, loaded input was loaded again"
     );
 
     shutdown.cancel();
@@ -601,7 +601,7 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let (route_publishes, mut published) = watch::channel(Default::default());
     // A pass's file work runs on blocking threads, which paused time doesn't wait for, so
@@ -717,6 +717,7 @@ async fn transient_apply_failure_retries_without_a_replicated_event() {
         attempts: Arc::clone(&attempts),
         loads: load_tx,
         release: None,
+        running: Arc::default(),
     };
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -770,6 +771,7 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
+        None,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -819,6 +821,7 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
         load_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
+        None,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -847,7 +850,7 @@ async fn ingress_never_reads_or_subscribes_to_ingress_routes() {
     } = watcher_fixture().await;
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -937,7 +940,7 @@ async fn certificate_only_reload_writes_no_ack() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -989,7 +992,7 @@ async fn empty_route_writes_empty_ack() {
     } = watcher_fixture().await;
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
@@ -1015,8 +1018,33 @@ async fn empty_route_writes_empty_ack() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[derive(Clone)]
+struct RestartsMidApply {
+    loads: mpsc::UnboundedSender<String>,
+    running: Arc<Mutex<Option<Marker>>>,
+    restart_next: Arc<AtomicBool>,
+}
+
+impl CaddyAdmin for RestartsMidApply {
+    async fn load(&self, config: &str) -> Result<(), CaddyError> {
+        if !self.restart_next.swap(false, Ordering::SeqCst) {
+            *self.running.lock().unwrap() = Marker::of(config);
+        }
+        self.loads.send(config.to_owned()).unwrap();
+        Ok(())
+    }
+
+    async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
+        Ok(BTreeSet::new())
+    }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        Ok(self.running.lock().unwrap().clone())
+    }
+}
+
 #[tokio::test]
-async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
+async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_before_any_ack() {
     let WatcherFixture {
         machine,
         state,
@@ -1026,7 +1054,64 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
     } = watcher_fixture().await;
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = RestartsMidApply {
+        loads: load_tx,
+        running: Arc::default(),
+        restart_next: Arc::default(),
+    };
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        tokio::sync::watch::channel(Default::default()).0,
+        shutdown.clone(),
+        {
+            let admin = admin.clone();
+            move || std::future::ready(Ok(Some(admin.clone())))
+        },
+    ));
+    next_load(&mut load_rx).await;
+    state.wait_for_ack_transactions(1).await;
+
+    let second = observation(
+        2,
+        &machine.id,
+        "api",
+        Some([10, 210, 1, 3]),
+        vec![ingress("example.com", 80, HttpProtocol::Http)],
+    );
+    admin.restart_next.store(true, Ordering::SeqCst);
+    state.containers.lock().unwrap().push(second.clone());
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    let lost = next_load(&mut load_rx).await;
+    assert!(lost.contains("10.210.1.3:80"), "{lost}");
+    assert_eq!(state.ack_transactions(), 1);
+
+    let again = next_load(&mut load_rx).await;
+    assert!(again.contains("10.210.1.3:80"), "{again}");
+    state.wait_for_ack_transactions(2).await;
+    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first, &second])]);
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let first = state.api_container();
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
@@ -1053,6 +1138,8 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
         "{withdrawn}"
     );
     assert!(!withdrawn.contains("10.210.1.2:80"), "{withdrawn}");
+    state.wait_for_ack_transactions(2).await;
+    assert_eq!(state.last_acks(), vec![ack(&machine, &[])]);
 
     state.mutate(|parts| {
         parts.runtime = ContainerRuntimeObservation::Running {
@@ -1062,7 +1149,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_keeps_its_ack() {
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let running = next_load(&mut load_rx).await;
     assert!(running.contains("10.210.1.2:80"), "{running}");
-    assert_eq!(state.ack_transactions(), 1);
+    state.wait_for_ack_transactions(3).await;
     assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
 
     shutdown.cancel();
@@ -1082,7 +1169,7 @@ async fn removed_service_deletes_its_ack() {
     } = watcher_fixture().await;
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
@@ -1148,7 +1235,7 @@ async fn committed_ack_with_a_lost_response_is_rewritten_when_the_route_returns(
         .unwrap();
     state.containers.lock().unwrap().push(second.clone());
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
@@ -1197,6 +1284,7 @@ async fn ack_written_without_a_caddy_admin() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
+        None,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -1228,6 +1316,7 @@ async fn no_ack_when_the_caddy_load_fails() {
         attempts: Arc::clone(&attempts),
         loads: load_tx,
         release: Some(Arc::clone(&release)),
+        running: Arc::default(),
     };
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -1285,6 +1374,7 @@ async fn route_publishes_count_only_this_process() {
         attempts: Arc::clone(&attempts),
         loads: load_tx,
         release: None,
+        running: Arc::default(),
     };
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
@@ -1370,7 +1460,7 @@ async fn routed_addresses_follow_the_applied_config_even_when_the_ack_write_fail
         .lose_next_transaction_response
         .store(true, Ordering::SeqCst);
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -1419,7 +1509,7 @@ async fn routed_addresses_follow_a_loaded_config_even_when_the_caddyfile_write_f
     let api = state.api_container();
     std::fs::create_dir_all(directory.join(CONFIG_FILE)).unwrap();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -1471,7 +1561,7 @@ async fn returning_to_the_last_written_config_reloads_caddy_after_a_failed_caddy
     } = watcher_fixture().await;
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -1537,7 +1627,7 @@ async fn routed_addresses_leave_out_an_https_route_caddy_has_no_certificate_for(
     );
     state.containers.lock().unwrap().push(web.clone());
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -1595,7 +1685,7 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
     } = watcher_fixture().await;
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(true));
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, mut published) =
@@ -1671,7 +1761,7 @@ async fn routed_addresses_claim_nothing_after_a_failed_write_without_the_admin()
     } = watcher_fixture().await;
     let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(true));
     let caddyfile = directory.join(CONFIG_FILE);
     let (route_publishes, mut published) =
@@ -1866,7 +1956,7 @@ async fn routed_addresses_are_empty_once_a_loaded_caddy_stops() {
         directory,
     } = watcher_fixture().await;
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(true));
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
@@ -2120,7 +2210,7 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
     } = watcher_fixture().await;
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -2196,7 +2286,7 @@ async fn routed_addresses_stand_while_the_caddy_that_loaded_them_refuses_a_new_l
     } = watcher_fixture().await;
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -2418,7 +2508,7 @@ async fn an_undecodable_certificate_row_does_not_block_other_routes() {
         ("good.example.com", material_body("good.example.com")),
     ]);
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
@@ -2676,7 +2766,7 @@ async fn a_refused_load_claims_nothing_once_the_same_caddy_failed_to_write_its_c
     } = watcher_fixture().await;
     let api = state.api_container();
     let (load_tx, mut loads) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
@@ -2746,6 +2836,10 @@ impl CaddyAdmin for FailingReadsAfterProbe {
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         self.fail_queries.store(true, Ordering::SeqCst);
         self.inner.loaded_certificates().await
+    }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        self.inner.marker().await
     }
 }
 
@@ -2834,7 +2928,7 @@ async fn certificates_caddy_loaded_before_a_failed_caddyfile_write_survive_an_ad
     let caddyfile = directory.join(CONFIG_FILE);
     std::fs::create_dir_all(&caddyfile).unwrap();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin { loads: load_tx };
+    let admin = TestAdmin::new(load_tx);
     let admin_up = Arc::new(AtomicBool::new(true));
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -3009,6 +3103,10 @@ impl CaddyAdmin for RefusingAdmin {
             super::pinned_stems(&running)
         })
     }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        Ok(Marker::of(&self.running.lock().unwrap()))
+    }
 }
 
 /// Fails every load `inner` would accept once `loads_left` loads have succeeded.
@@ -3036,21 +3134,40 @@ impl CaddyAdmin for FailingAfter {
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         self.inner.loaded_certificates().await
     }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        self.inner.marker().await
+    }
 }
 
 #[derive(Clone)]
 struct TestAdmin {
     loads: mpsc::UnboundedSender<String>,
+    running: Arc<Mutex<Option<Marker>>>,
+}
+
+impl TestAdmin {
+    fn new(loads: mpsc::UnboundedSender<String>) -> Self {
+        Self {
+            loads,
+            running: Arc::default(),
+        }
+    }
 }
 
 impl CaddyAdmin for TestAdmin {
     async fn load(&self, config: &str) -> Result<(), CaddyError> {
+        *self.running.lock().unwrap() = Marker::of(config);
         self.loads.send(config.to_owned()).unwrap();
         Ok(())
     }
 
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         Ok(BTreeSet::new())
+    }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        Ok(self.running.lock().unwrap().clone())
     }
 }
 
@@ -3060,10 +3177,11 @@ struct RetryAdmin {
     loads: mpsc::UnboundedSender<()>,
     /// Holds a successful load from returning until notified.
     release: Option<Arc<tokio::sync::Notify>>,
+    running: Arc<Mutex<Option<Marker>>>,
 }
 
 impl CaddyAdmin for RetryAdmin {
-    async fn load(&self, _json: &str) -> Result<(), CaddyError> {
+    async fn load(&self, json: &str) -> Result<(), CaddyError> {
         let mut first = false;
         self.attempts.send_modify(|attempts| {
             first = *attempts == 0;
@@ -3072,6 +3190,7 @@ impl CaddyAdmin for RetryAdmin {
         if first {
             return Err(CaddyError::Admin("temporary load failure".into()));
         }
+        *self.running.lock().unwrap() = Marker::of(json);
         self.loads.send(()).unwrap();
         if let Some(release) = &self.release {
             release.notified().await;
@@ -3081,6 +3200,9 @@ impl CaddyAdmin for RetryAdmin {
 
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         Ok(BTreeSet::new())
+    }
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        Ok(self.running.lock().unwrap().clone())
     }
 }
 

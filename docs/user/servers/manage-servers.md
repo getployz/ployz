@@ -111,6 +111,9 @@ whose passkey your servers trust. Ployz Cloud only passes the approval on, and e
 your passkey and the device it names. A server that's down then doesn't get the device; run
 `ployz login` again once it's back.
 
+`exec` and `port-forward` use the device only once a server approves it, so a login nobody
+approves leaves them as they were.
+
 With `--json`, `login` prints the page at once unless you pass `--wait`, and while it waits it
 streams an `approval` event with the page and the device code.
 
@@ -121,7 +124,7 @@ ployz device approve mmg42-klgyq-p3w7d-xa5re
 ```
 
 `approve` takes the code with or without dashes, in any case. The device must have run
-`ployz login` in the last 24 hours.
+`ployz login` in the last 24 hours, and runs it again afterwards to start using the device.
 
 To approve your computer's own device, run this on your computer, connecting to any one of your
 servers:
@@ -907,6 +910,8 @@ When a server's release can't serve a feature, the feature names that server:
   such a server waits at "Starting" until you upgrade it, then finishes.
 - **Drain** in Ployz Cloud names the servers to upgrade before it changes anything:
   "Drains need a newer Ployz on web-1".
+- **Deploy** through Ployz Cloud names the server to upgrade before it runs anything:
+  "Deploys need a newer Ployz on web-1. Upgrade it, then deploy again."
 - **Upgrade** off Ployz 0.2.4 that stops partway while the old Ployz keeps running looks like it's
   still going: Cloud waits until the upgrade times out, then shows its result as unknown rather
   than interrupted. Start the upgrade again.

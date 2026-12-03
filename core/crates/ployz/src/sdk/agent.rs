@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::join_all;
 use ployz_agent_tools::cloud::{
-    ContainerReport, ContainerState, ContainersAnswer, Disk, Health, LogsAnswer, ServerLog,
-    ServerReport, ServerState, ServersAnswer,
+    ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, ServerLog, ServerReport,
+    ServerState, ServersAnswer,
 };
 use ployz_agent_tools::{
     CloudQuery, Freshness, LogsQuery, ServerLogsQuery, ServerName, ServerRef, Source, Timestamp,
@@ -14,8 +14,7 @@ use ployz_core::authority::HeldContainer;
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
     EnvironmentValues, HealthObservation, HealthVerdict, LiveServices, MachineId,
-    MachineObservation, MachineStorageObservation, Namespace, Region, RpcError, ServiceName,
-    StopOptions,
+    MachineObservation, Namespace, Region, RpcError, ServiceName, StopOptions,
 };
 use ployz_store::DeploymentId;
 use serde_json::Value;
@@ -114,7 +113,6 @@ async fn servers(
             if let Some(only) = only {
                 machines.retain(|machine| &machine.machine.name == only);
             }
-            crate::cluster::published_machine_storage(&mut machines);
             let live = client
                 .observe_services(&machines)
                 .await
@@ -191,18 +189,6 @@ fn server(
             .iter()
             .find(|(key, _)| key.as_str() == ployz_core::Region::LABEL)
             .map(|(_, value)| value.as_str().to_owned()),
-        disk: match observed.storage {
-            Some(MachineStorageObservation::Pool {
-                size_bytes,
-                used_bytes,
-                ..
-            }) => Some(Disk {
-                used_bytes,
-                total_bytes: size_bytes.get(),
-            }),
-            Some(MachineStorageObservation::Stateless | MachineStorageObservation::Ready)
-            | None => None,
-        },
         namespaces: namespaces
             .remove(&machine.id)
             .unwrap_or_default()

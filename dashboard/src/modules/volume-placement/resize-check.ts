@@ -1,24 +1,17 @@
 import type { MachineId } from "@ployz/sdk";
-import { GB, gigabytes } from "#/modules/config-store/store-volumes";
+import { gigabytes } from "#/modules/config-store/store-volumes";
 import { listNames } from "#/lib/plural";
-import type { RuntimeMachineRecord, RuntimeVolumeCopy } from "#/modules/runtime/runtime.collection";
+import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { serverSupports } from "#/modules/runtime/daemon-compat";
 import { observePlacement } from "#/modules/volume-placement/volume-placement";
 import { type Bytes, gb, RESIZE_ORDER } from "#/modules/volume-run/resize";
 import type { Member } from "#/modules/volume-run/volume-run";
-import { parseDockerVolumeName } from "#/modules/runtime/naming";
 
-/**
- * A Server holding a copy, with what its machine record says and the bound its copy holds there; null fields are a
- * record or a bound Cloud hasn't seen.
- */
 export type CopyHolder = {
   readonly id: MachineId;
   readonly name: string;
   readonly role: "primary" | "mirror" | "old_copy";
   readonly capabilities: readonly string[] | null;
-  readonly committableBytes: number | null;
-  readonly boundBytes: number | null;
 };
 
 /** A size typed for a deployed Volume. `holders` is null until the Servers have answered and their records are in. */
@@ -59,28 +52,15 @@ export function checkResize({ volume, recorded, working, requested, holders }: R
   if (lacking.length > 0) return { kind: "refused", message: `Growing needs a newer Ployz on ${lacking.map((holder) => holder.name).join(", ")}.` };
 
   const growing = READING_ORDER.flatMap((role) => holders.filter((holder) => holder.role === role));
-  const lacksFromItsBound = (holder: CopyHolder) => Math.max(0, requested - (holder.boundBytes ?? recorded));
-  const [short] = growing.flatMap((holder) =>
-    holder.committableBytes !== null && lacksFromItsBound(holder) > holder.committableBytes ? [{ name: holder.name, room: holder.committableBytes }] : []);
-  if (short !== undefined) {
-    const room = Math.floor(short.room / GB) * GB;
-    return { kind: "refused", message: room === 0 ? `${short.name} has no room to grow it.` : `${short.name} has room to grow it by ${gb(room)} at most.` };
-  }
   return { kind: "grow", from: recorded, to: requested, copies: growing.map(({ name, role }) => ({ name, role })) };
 }
 
-/** The copies of `volumeId` the Servers report, each with its machine record and its bound. Null until both are known. */
-export function holdersOf(volumeId: string, members: readonly Member[] | undefined, machines: readonly RuntimeMachineRecord[] | null,
-  copies: readonly RuntimeVolumeCopy[]): readonly CopyHolder[] | null {
+export function holdersOf(members: readonly Member[] | undefined, machines: readonly RuntimeMachineRecord[] | null): readonly CopyHolder[] | null {
   if (members === undefined || machines === null) return null;
   const observed = observePlacement(members);
   const holder = (server: { readonly id: MachineId; readonly name: string }, role: CopyHolder["role"]): CopyHolder => {
     const machine = machines.find((candidate) => candidate.id === server.id);
-    const copy = copies.find((candidate) => candidate.machineId === server.id && parseDockerVolumeName(candidate.name)?.volumeId === volumeId);
-    return {
-      id: server.id, name: server.name, role, capabilities: machine?.capabilities ?? null, committableBytes: machine?.poolCommittableBytes ?? null,
-      boundBytes: copy?.boundBytes ?? null,
-    };
+    return { id: server.id, name: server.name, role, capabilities: machine?.capabilities ?? null };
   };
   return [
     ...(observed.primary === null ? [] : [holder(observed.primary, "primary")]),

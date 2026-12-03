@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     corrosion::{Error as CorrosionError, ReplicatedStore},
+    docker::LocalDocker,
     filesystem::{atomic_write, set_ployz_group},
     ingress::{
         certificates::certificate_file_stem,
@@ -63,12 +64,35 @@ pub(crate) enum Error {
     /// Caddy rejected or omitted an administration result.
     #[error("{0}")]
     Admin(String),
+    #[error("Caddy's config changed while the load was sent")]
+    Superseded,
+    #[error("{0}")]
+    Unconfirmed(&'static str),
 }
+
+/// The `@id` one load carries in Caddy's HTTP app. Caddy keeps it in the config it runs,
+/// so reading it back names the load Caddy serves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Marker(String);
+
+impl Marker {
+    pub(crate) fn fresh() -> Self {
+        Self(format!("ployz-load-{:016x}", fastrand::u64(..)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(config: &str) -> Option<Self> {
+        let config = serde_json::from_str::<Value>(config).ok()?;
+        Some(Self(config.pointer("/apps/http/@id")?.as_str()?.to_owned()))
+    }
+}
+
+const MARKER_PATH: &str = "/config/apps/http/@id";
 
 /// Caddy's concrete acknowledged-load interface.
 pub(crate) trait CaddyAdmin: Send + Sync {
-    /// Load Caddy JSON and wait for acknowledgement.
     fn load(&self, json: &str) -> impl Future<Output = Result<(), Error>> + Send;
+    fn marker(&self) -> impl Future<Output = Result<Option<Marker>, Error>> + Send;
     /// File stems of the certificates the running config loads.
     fn loaded_certificates(&self) -> impl Future<Output = Result<BTreeSet<String>, Error>> + Send;
 }
@@ -91,17 +115,6 @@ impl AdminClient {
                 .unix_socket(socket)
                 .build()?,
         }))
-    }
-
-    async fn post(&self, path: &str, content_type: &str, body: String) -> Result<String, Error> {
-        let response = self
-            .client
-            .post(format!("http://localhost{path}"))
-            .header(header::CONTENT_TYPE, content_type)
-            .body(body)
-            .send()
-            .await?;
-        Self::body(response).await
     }
 
     async fn get(&self, path: &str) -> Result<String, Error> {
@@ -129,10 +142,42 @@ impl AdminClient {
 }
 
 impl CaddyAdmin for AdminClient {
+    /// Posts to `/config/` with the config's ETag in `If-Match`, which Caddy checks under its
+    /// config lock. A load whose answer was lost and lands after a newer one is refused, where
+    /// `/load` takes no precondition.
     async fn load(&self, json: &str) -> Result<(), Error> {
-        self.post("/load", "application/json", json.to_owned())
+        let current = self.client.get("http://localhost/config/").send().await?;
+        let etag = current.headers().get(header::ETAG).cloned();
+        Self::body(current).await?;
+        let etag = etag.ok_or(Error::Unconfirmed(
+            "Caddy's admin gave no ETag for its config",
+        ))?;
+        let response = self
+            .client
+            .post("http://localhost/config/")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::IF_MATCH, etag)
+            .body(json.to_owned())
+            .send()
             .await?;
+        if response.status() == StatusCode::PRECONDITION_FAILED {
+            return Err(Error::Superseded);
+        }
+        Self::body(response).await?;
         Ok(())
+    }
+
+    async fn marker(&self) -> Result<Option<Marker>, Error> {
+        let response = self
+            .client
+            .get(format!("http://localhost{MARKER_PATH}"))
+            .send()
+            .await?;
+        // Caddy answers 400 for a path its config lacks.
+        if response.status() == StatusCode::BAD_REQUEST {
+            return Ok(None);
+        }
+        Ok(serde_json::from_str::<Option<String>>(&Self::body(response).await?)?.map(Marker))
     }
 
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, Error> {
@@ -172,12 +217,17 @@ pub(crate) fn config_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ingress").join("caddy").join(CONFIG_FILE)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each input comes from a separate daemon plane"
+)]
 pub async fn run<LoadDown, DownFuture>(
     machine: Machine,
     replicated: ReplicatedStore,
     load_down: LoadDown,
     config_file: PathBuf,
     admin_socket: PathBuf,
+    docker: Option<LocalDocker>,
     route_publishes: tokio::sync::watch::Sender<super::PublishedRoutes>,
     shutdown: CancellationToken,
 ) -> io::Result<()>
@@ -198,8 +248,18 @@ where
         route_publishes,
         shutdown,
         move || {
-            let admin_socket = admin_socket.clone();
-            async move { AdminClient::connect_if_available(&admin_socket).await }
+            let (admin_socket, docker) = (admin_socket.clone(), docker.clone());
+            async move {
+                if let Some(admin) = AdminClient::connect_if_available(&admin_socket).await? {
+                    return Ok(Some(admin));
+                }
+                match docker {
+                    Some(docker) if docker.runs_ingress_proxy().await.unwrap_or(true) => Err(
+                        Error::Unconfirmed("Caddy runs but its admin does not answer"),
+                    ),
+                    _ => Ok(None),
+                }
+            }
         },
     )
     .await
@@ -213,9 +273,17 @@ where
 /// Returns an acknowledged-load error.
 pub(crate) async fn load<A: CaddyAdmin>(
     projection: &IngressProjection,
+    marker: &Marker,
     admin: Option<&A>,
 ) -> Result<String, Error> {
-    let config = render(projection);
+    let mut config = config(projection);
+    if let Some(http) = config
+        .pointer_mut("/apps/http")
+        .and_then(Value::as_object_mut)
+    {
+        http.insert("@id".to_owned(), json!(marker.0));
+    }
+    let config = config.to_string();
     tracing::info!(routes = %route_summary(projection), "ingress config");
     if let Some(admin) = admin {
         admin.load(&config).await?;
@@ -237,6 +305,7 @@ pub(crate) fn write_config(path: &Path, config: &str) -> Result<(), Error> {
 
 /// Caddy's JSON config for one projection: the public HTTP and HTTPS listeners and the
 /// origin socket the Tunnel door reaches.
+#[cfg(test)]
 pub(super) fn render(projection: &IngressProjection) -> String {
     serde_json::to_string(&config(projection)).expect("JSON serialization cannot fail")
 }

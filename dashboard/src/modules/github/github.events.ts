@@ -103,11 +103,7 @@ export const githubBuildRunCompleted = defineEvent({
 export const createGithubBuildRunCompletedEvent = ({ id, runId }: { id: string; runId: number }) =>
   ({ id, ...githubBuildRunCompleted.create({ runId }) }) as const;
 
-/**
- * The one wake a GitHub run gets, whether its runner's final report, GitHub's `workflow_run` or Cloud's stop brings it:
- * a walk over several builds stops for good when one build's end reaches it twice at once
- * (https://github.com/inngest/inngest/issues/5216).
- */
+/** A walk over several builds stops for good when one build's end reaches it twice (https://github.com/inngest/inngest/issues/5216). */
 export const githubRunEndedId = (runId: number) => `github-run-${runId}`;
 
 export type GithubInstallationWebhookEventData = typeof githubInstallationReceived.schema.Type;
