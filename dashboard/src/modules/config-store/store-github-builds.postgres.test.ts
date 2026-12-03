@@ -440,9 +440,7 @@ it.live("a run that builds two Services wakes their walks once, after the last o
         run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
       }));
     }
-    expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(true);
     yield* provided(recordGithubStarts(DEPLOYMENT, ATTEMPT));
-    expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(false);
     expect(yield* Effect.promise(() => store.githubCohortClosed(RUN))).toBe(false);
     const failed = (build: string) => recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${build}/steps`, {
       method: "POST", headers: { authorization: `Bearer ${oidcToken()}` },

@@ -66,9 +66,9 @@ pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView,
 pub use build::{Behind, SourceCommit, SourceState, SourcesQuery, SourcesView};
 pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, COHORT_CLOSED, GitSource,
-    GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff,
-    GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRule, GithubRun, GithubSettled,
-    ImageToken, RunEnd, UNRESERVED, VerifiedClaim,
+    GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubCohort, GithubEnd, GithubGrant,
+    GithubHandOff, GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRerun, GithubRule,
+    GithubRun, GithubSettled, ImageToken, RunEnd, UNRESERVED, VerifiedClaim,
 };
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
@@ -717,17 +717,28 @@ impl ConfigStore {
     }
 
     /// Run `claims` names takes every build it holds that pins `commit` in its one
-    /// check-in; see `build::github_close_cohort`.
+    /// check-in, or waits; see `build::github_close_cohort`.
     ///
     /// # Errors
-    /// `not_found` while it holds no such build, `conflict` once it checked in.
+    /// `not_found` when `late` and it holds no such build, `conflict` once it checked in.
     pub fn github_close_cohort(
         &self,
         claims: &GithubClaims,
         commit: &str,
-    ) -> Result<Vec<GithubBuildId>, RpcError> {
+        late: bool,
+    ) -> Result<GithubCohort, RpcError> {
         self.storage
-            .write(|tx| build::github_close_cohort(tx, claims, commit))
+            .write(|tx| build::github_close_cohort(tx, claims, commit, late))
+    }
+
+    /// Which Deployment asks GitHub to run push run `run_id` again from `attempt`; see
+    /// `build::github_claim_rerun`.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_claim_rerun(&self, run_id: u64, attempt: u64) -> Result<GithubRerun, RpcError> {
+        self.storage
+            .write(|tx| build::github_claim_rerun(tx, run_id, attempt))
     }
 
     /// Whether run `run_id` took its builds in one check-in.
@@ -750,15 +761,6 @@ impl ConfigStore {
     ) -> Result<(), RpcError> {
         self.storage
             .write(|tx| build::github_starts_recorded(tx, deployment, attempt))
-    }
-
-    /// Whether a Deployment that builds `commit` may still follow a run with it.
-    ///
-    /// # Errors
-    /// Returns a storage error.
-    pub fn github_starts_pending(&self, commit: &str) -> Result<bool, RpcError> {
-        self.storage
-            .read(|tx| build::github_starts_pending(tx, commit))
     }
 
     /// Whether run `run_id` took a grant without taking its builds in one check-in.

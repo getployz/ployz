@@ -158,11 +158,18 @@ fn build_under_rule(
             &json!({"commit": commit, "every": true}),
         ),
     ))?;
-    let builds = checked_in.builds();
-    if builds.is_empty() {
+    let (builds, failed) = checked_in.builds();
+    if builds.is_empty() && failed.is_empty() {
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
     let mut unbuilt = Vec::new();
+    for failed in &failed {
+        crate::ui::warn(format!(
+            "{} was not built: {}",
+            failed.service, failed.message
+        ));
+        unbuilt.push(failed.service.to_string());
+    }
     for checked_in in &builds {
         let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
         let built = built_under_rule(
@@ -208,7 +215,7 @@ fn build_under_rule(
             }
         };
         if let Err(error) = ended {
-            if builds.len() == 1 || cancellation.is_cancelled() {
+            if (builds.len() == 1 && failed.is_empty()) || cancellation.is_cancelled() {
                 return Err(error);
             }
             crate::ui::warn_cause(format!("{} was not built", checked_in.service), &error);
@@ -303,23 +310,30 @@ fn built_under_rule(
         rule::cache_scope(&policy, &authority, &checked_in.attest)?,
     );
     let wanted = async {
-        let still = cloud
-            .post::<Value>(
-                oidc,
-                &format!("/api/builds/{}/steps", checked_in.build),
-                &json!({"from": 0, "events": []}),
-            )
-            .await;
-        match still {
-            Err(error)
-                if matches!(
-                    error.report().code,
-                    RpcErrorCode::Conflict | RpcErrorCode::NotFound | RpcErrorCode::Unauthenticated
-                ) =>
-            {
-                Err(error.context("Ployz Cloud no longer wants this build"))
+        let mut tries = 1;
+        loop {
+            let still = cloud
+                .post::<Value>(
+                    oidc,
+                    &format!("/api/builds/{}/steps", checked_in.build),
+                    &json!({"from": 0, "events": []}),
+                )
+                .await;
+            let error = match still {
+                Ok(_) => return Ok(()),
+                Err(error) => error,
+            };
+            if matches!(
+                error.report().code,
+                RpcErrorCode::Conflict | RpcErrorCode::NotFound | RpcErrorCode::Unauthenticated
+            ) {
+                return Err(error.context("Ployz Cloud no longer wants this build"));
             }
-            _ => Ok(()),
+            if tries == WANTED_TRIES {
+                return Err(error.context("Ployz Cloud didn't confirm it still wants this build"));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2 << tries)).await;
+            tries += 1;
         }
     };
     let pushed = runtime.block_on(run(
@@ -337,6 +351,9 @@ fn built_under_rule(
     }))?;
     Ok((pushed, token))
 }
+
+/// How many times a build asks Cloud whether it still wants the image before it pushes.
+const WANTED_TRIES: u32 = 3;
 
 async fn run(
     build: CapturedBuild,

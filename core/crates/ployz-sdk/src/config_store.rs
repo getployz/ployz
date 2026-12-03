@@ -887,19 +887,36 @@ impl ConfigStore {
     }
 
     /// The push run `claims` names, at `commit`, takes every build it holds in its one
-    /// check-in, and no later build follows it. Resolves to the builds it took.
+    /// check-in, and no later build follows it. Until `late`, it waits while a
+    /// Deployment that builds the commit may still hand it a build.
     ///
     /// # Errors
-    /// Returns `not_found` while it holds no build it may take, and `conflict` once it
-    /// checked in.
-    #[napi(ts_return_type = "Promise<string[]>")]
+    /// Returns `not_found` when `late` and it holds no build it may take, and
+    /// `conflict` once it checked in.
+    #[napi(ts_return_type = "Promise<GithubCohort>")]
     pub async fn github_close_cohort(
         &self,
         #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
         commit: String,
+        late: bool,
     ) -> Result<serde_json::Value> {
         let claims = claims_of(claims)?;
-        self.run(move |store| store.github_close_cohort(&claims, &commit))
+        self.run(move |store| store.github_close_cohort(&claims, &commit, late))
+            .await
+    }
+
+    /// Which Deployment asks GitHub to run push run `runId` again from its attempt
+    /// `attempt`: `won` for the first to ask, once per run, and the attempt it asks
+    /// from, after which every Deployment waits for a new one.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<GithubRerun>")]
+    pub async fn github_claim_rerun(&self, run_id: i64, attempt: i64) -> Result<serde_json::Value> {
+        let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
+        let attempt =
+            u64::try_from(attempt).map_err(|_| invalid_argument("Expected a run attempt"))?;
+        self.run(move |store| store.github_claim_rerun(run_id, attempt))
             .await
     }
 
@@ -930,16 +947,6 @@ impl ConfigStore {
             .await
     }
 
-    /// Whether a Deployment that builds `commit` may still have a run follow it.
-    ///
-    /// # Errors
-    /// Returns a storage error.
-    #[napi(ts_return_type = "Promise<boolean>")]
-    pub async fn github_starts_pending(&self, commit: String) -> Result<serde_json::Value> {
-        self.run(move |store| store.github_starts_pending(&commit))
-            .await
-    }
-
     /// Fail GitHub build `build`, which run `runId` took in its check-in but can't start,
     /// with `message` for users.
     ///
@@ -961,12 +968,12 @@ impl ConfigStore {
 
     /// `githubRuleCheckIn` for each of `ids`, the builds of one Organization that
     /// `githubCloseCohort` took, whose Servers `connections` reach. A build that no
-    /// longer reads is left out.
+    /// longer reads fails, and `failed` names it with why.
     ///
     /// # Errors
     /// As `githubRuleCheckIn` for the Cluster's keys.
     #[napi(
-        ts_return_type = "Promise<{ builds: { build: string; rule?: unknown; preview?: unknown; cluster: string; attest: string; service: string; deployment: unknown }[]; foreign: string[] }>"
+        ts_return_type = "Promise<{ builds: { build: string; rule?: unknown; preview?: unknown; cluster: string; attest: string; service: string; deployment: unknown }[]; failed: { service: string; message: string }[]; foreign: string[] }>"
     )]
     pub async fn github_rule_check_ins(
         &self,

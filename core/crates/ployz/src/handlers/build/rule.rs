@@ -60,15 +60,27 @@ impl CheckedIn {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(super) enum CheckIns {
-    Every { builds: Vec<CheckedIn> },
+    Every {
+        builds: Vec<CheckedIn>,
+        #[serde(default)]
+        failed: Vec<Unstartable>,
+    },
     One(Box<CheckedIn>),
 }
 
+/// A build the run took that Cloud failed before it could start, and why.
+#[derive(Debug, Deserialize)]
+pub(super) struct Unstartable {
+    pub(super) service: ServiceName,
+    pub(super) message: String,
+}
+
 impl CheckIns {
-    pub(super) fn builds(self) -> Vec<CheckedIn> {
+    /// The builds to run, and the ones the run took that failed before they could.
+    pub(super) fn builds(self) -> (Vec<CheckedIn>, Vec<Unstartable>) {
         match self {
-            Self::Every { builds } => builds,
-            Self::One(build) => vec![*build],
+            Self::Every { builds, failed } => (builds, failed),
+            Self::One(build) => (vec![*build], Vec::new()),
         }
     }
 }

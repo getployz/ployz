@@ -423,6 +423,7 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
         serde_json::from_value::<CheckIns>(answer)
             .unwrap()
             .builds()
+            .0
             .into_iter()
             .map(|build| build.build)
             .collect::<Vec<_>>()
@@ -437,4 +438,18 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
     );
     assert_eq!(builds(answer("web")), ["deployment.web"]);
     assert!(builds(json!({"builds": [], "cohort": "timed_out"})).is_empty());
+    let (_, failed) = serde_json::from_value::<CheckIns>(json!({
+        "builds": [answer("web")],
+        "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
+        "cohort": "closed",
+    }))
+    .unwrap()
+    .builds();
+    assert_eq!(
+        failed
+            .iter()
+            .map(|failed| failed.service.as_str())
+            .collect::<Vec<_>>(),
+        ["api"]
+    );
 }
