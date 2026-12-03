@@ -477,7 +477,8 @@ pub async fn github_rule_check_in(
     else {
         return Err(ployz_core::RpcError::conflict(
             "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
-        ));
+        )
+        .with_details(serde_json::json!({ "reason": "servers_lack" })));
     };
     Ok(Dialed {
         outcome: RuleCheckIn {
@@ -531,7 +532,8 @@ pub async fn github_rule_grant(
     if ask.service != id.service {
         return Err(ployz_core::RpcError::conflict(
             "The grant asks for another Service than its build's",
-        ));
+        )
+        .with_details(serde_json::json!({ "reason": "other_service" })));
     }
     let deployment = only(&built.input, &id.service)?;
     let fingerprint = super::expected_fingerprints(
@@ -605,24 +607,28 @@ async fn rule_build(
     let claims = claims.clone();
     let commit = commit.to_owned();
     store_call(store, move |store| {
-        let id = store
-            .github_by_run(run_id)?
-            .ok_or_else(|| RpcError::not_found("No build holds this run yet".to_owned()))?;
+        let id = store.github_by_run(run_id)?.ok_or_else(|| {
+            RpcError::not_found("No build holds this run yet".to_owned())
+                .with_details(serde_json::json!({ "reason": "no_build" }))
+        })?;
         let build = store.github_authorize(&id, &claims)?;
         if build.status != BuildStatus::Building || build.grant.is_some() {
             return Err(ployz_core::RpcError::conflict(
                 "This build already checked in or is no longer wanted",
-            ));
+            )
+            .with_details(serde_json::json!({ "reason": "not_wanted" })));
         }
         let rule = store.github_rule(&id)?.ok_or_else(|| {
             ployz_core::RpcError::conflict("This build runs under no automatic deploy rule")
+                .with_details(serde_json::json!({ "reason": "no_rule" }))
         })?;
         let rule = rule.signed().clone();
         let built = store.github_input(&id)?;
         if built.commit.as_str() != commit {
             return Err(ployz_core::RpcError::conflict(
                 "This run checked out another commit than the one this build pins",
-            ));
+            )
+            .with_details(serde_json::json!({ "reason": "other_commit" })));
         }
         Ok((id, rule, built))
     })

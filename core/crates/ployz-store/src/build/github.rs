@@ -998,8 +998,10 @@ pub(crate) fn github_authorize(
         .into_iter()
         .find(|source| source.service == id.service)
         .ok_or_else(no_such_build)?;
-    let refused =
-        |message: &str| Err(RpcError::unauthenticated(message.to_owned()).with_details(json!({})));
+    let refused = |message: &str| {
+        Err(RpcError::unauthenticated(message.to_owned())
+            .with_details(json!({ "reason": "other_run" })))
+    };
     if claims.repository_id != source.repository_id.to_string() {
         return refused("The token is for another repository");
     }

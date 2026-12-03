@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import { BuildGrantUnavailable, Conflict, Forbidden, NotFound, statusForRefusal, Unavailable, Validation } from "#/server/public-error";
 
@@ -35,11 +35,27 @@ export const refusedPublicly = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
  */
 export const runnerRefusal = (error: StoreRefused) => {
   const { message } = error;
+  const reason = Option.getOrUndefined(decodeRunnerReason(error.details))?.reason;
+  const shown = reason === undefined || !isRunnerReason(reason) ? { message } : { message: RUNNER_REASONS[reason], reason, userFacing: true as const };
   switch (error.code) {
-    case "unauthenticated": return new Forbidden({ message });
-    case "not_found": return new NotFound({ message });
-    case "conflict": return new Conflict({ message });
+    case "unauthenticated": return new Forbidden(shown);
+    case "not_found": return new NotFound(shown);
+    case "conflict": return new Conflict(shown);
     case "invalid_argument": return new Validation({ message });
     default: return new BuildGrantUnavailable({ cause: error });
   }
 };
+
+/** What a build runner reads for each reason the Store gives a refusal of its run. */
+export const RUNNER_REASONS = {
+  no_build: "Ployz isn't waiting for a build from this run. A push builds only while an automatic deploy rule for its branch is on and approved.",
+  not_wanted: "This build already checked in or is no longer wanted.",
+  no_rule: "This build runs under no automatic deploy rule.",
+  other_commit: "This run checked out another commit than the one its build pins.",
+  servers_lack: "GitHub builds under an automatic deploy rule need a newer Ployz on your servers.",
+  other_service: "The grant asks for another Service than its build's.",
+  other_run: "This run's token doesn't match the build: another repository, workflow, branch or run.",
+} as const;
+
+const decodeRunnerReason = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }));
+const isRunnerReason = (reason: string): reason is keyof typeof RUNNER_REASONS => Object.hasOwn(RUNNER_REASONS, reason);
