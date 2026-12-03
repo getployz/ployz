@@ -1728,6 +1728,9 @@ pub enum ExecutionError {
         /// In plan order.
         services: Vec<PartwayService>,
     },
+    /// A Restore of this run brought `service`'s old version back, so the run stopped.
+    #[error("{service}'s old version was brought back while this deploy ran. This deploy stopped.")]
+    TakenBack { service: ServiceName },
     #[error("deploy cancelled")]
     Cancelled,
     /// Sent by a newer Ployz than this one.

@@ -9,8 +9,8 @@ use futures_util::FutureExt;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
-    QualifiedService, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
+    AnonymousVolumes, ContainerId, ContainerRefusalReason, CopyRotation, ExecutionError,
+    MachineAction, MachineId, QualifiedService, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
@@ -654,6 +654,13 @@ pub(super) async fn route_new<C: MachineOperations>(
                             Err(NotIn::OlderThanIn(_)) => ExecutionError::NewerServing {
                                 service: service.clone(),
                             },
+                            Err(NotIn::Refused(refusal))
+                                if refusal.reason == ContainerRefusalReason::RunRestored =>
+                            {
+                                ExecutionError::TakenBack {
+                                    service: service.name.clone(),
+                                }
+                            }
                             Err(NotIn::Refused(refusal)) => {
                                 machine_error(MachineAction::StartContainer, refusal.into_error())
                             }

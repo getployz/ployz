@@ -1451,6 +1451,48 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
 }
 
 #[tokio::test]
+async fn a_deploy_whose_old_version_was_brought_back_while_it_ran_says_so() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let withdrawn = HealthVerdict::Failed {
+        observation: ContainerRuntimeObservation::Running {
+            health: HealthObservation::Stopping,
+        },
+        last_check: Some(LastHealthCheck::exited(1, "")),
+        oom_killed: false,
+        last_exit_code: None,
+        departing: None,
+    };
+    let client = Scripted::new(vec![
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Stop(machine, old)),
+        Step(
+            Call::Run(machine, ContainerKind::ServiceContainer),
+            Reply::Settled(new, withdrawn),
+        ),
+        ok(Call::Discard(machine, new)),
+        Step(
+            Call::Restart(machine, old),
+            Reply::Refused(ContainerRefusalReason::RunRestored, None),
+        ),
+    ])
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_with(
+        &[replacement(&machine, &old, UpdateOrder::StopFirst)],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        "api's old version was brought back while this deploy ran. This deploy stopped."
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
 async fn a_stop_first_replacement_that_cannot_inspect_its_old_copy_leaves_it_in() {
     let machine = machine('1');
     let old = container('a');

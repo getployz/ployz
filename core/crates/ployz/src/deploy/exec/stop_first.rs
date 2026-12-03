@@ -105,8 +105,10 @@ pub(super) async fn restore_group<C: MachineOperations>(
             let (attempt, may_run) = if blocked {
                 (None, false)
             } else {
-                let restore = restore_old(client, progress, old, spec, shared, cleanup).await;
-                (Some(restore.attempt), restore.may_run)
+                match restore_old(client, progress, old, spec, shared, cleanup).await {
+                    Restore::Attempted { attempt, may_run } => (Some(attempt), may_run),
+                    Restore::TakenBack => (Some(RestoreAttempt::Restored), true),
+                }
             };
             let why = match &attempt {
                 None => Some("its new copy may be serving".to_owned()),
@@ -576,6 +578,11 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
             Err(NotIn::OlderThanIn(_)) => {
                 return retire_older(client, progress, copy, shared).await;
             }
+            Err(NotIn::Refused(refusal))
+                if refusal.reason == ContainerRefusalReason::RunRestored =>
+            {
+                None
+            }
             Err(NotIn::Refused(refusal)) => Some(refusal.message),
         },
         Err(error) => Some(error.message),
@@ -637,12 +644,20 @@ pub(super) async fn compensate<C: MachineOperations>(
         None => None,
     };
     let compensation = match held_old {
-        Some((spec, old)) => ReplacementCompensation::OldStopped {
-            stop_new_container,
-            restore_old_container: restore_old(client, progress, &old, &spec, shared, cancellation)
-                .await
-                .attempt,
-        },
+        Some((spec, old)) => {
+            match restore_old(client, progress, &old, &spec, shared, cancellation).await {
+                Restore::Attempted { attempt, .. } => ReplacementCompensation::OldStopped {
+                    stop_new_container,
+                    restore_old_container: attempt,
+                },
+                Restore::TakenBack => {
+                    return ExecutionError::TakenBack {
+                        service: operation.spec.name.clone(),
+                    }
+                    .into();
+                }
+            }
+        }
         None => match stop_new_container {
             Some(stop_new_container) => {
                 ReplacementCompensation::OldUntouched { stop_new_container }
@@ -659,9 +674,13 @@ pub(super) async fn compensate<C: MachineOperations>(
 /// A restore that failed may still have started the old copy: `may_run`
 /// stays true unless the Machine refused it. An error, even one the Machine
 /// answered, can come after the copy already runs.
-pub(super) struct Restore {
-    pub(super) attempt: RestoreAttempt<ExecutionError>,
-    pub(super) may_run: bool,
+pub(super) enum Restore {
+    Attempted {
+        attempt: RestoreAttempt<ExecutionError>,
+        may_run: bool,
+    },
+    /// A Restore of this run took the old copy back first.
+    TakenBack,
 }
 
 pub(super) async fn restore_old<C: MachineOperations>(
@@ -672,7 +691,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Restore {
-    let ended = |attempt, may_run| Restore { attempt, may_run };
+    let ended = |attempt, may_run| Restore::Attempted { attempt, may_run };
     let failed = |error| RestoreAttempt::Failed { error };
     match &old.rotation {
         CopyRotation::Out => return ended(RestoreAttempt::NotServing, false),
@@ -709,6 +728,11 @@ pub(super) async fn restore_old<C: MachineOperations>(
         Ok(Err(NotIn::OlderThanIn(_))) => {
             retire_older(client, progress, old, shared).await;
             return ended(RestoreAttempt::NewerServing, false);
+        }
+        Ok(Err(NotIn::Refused(refusal)))
+            if refusal.reason == ContainerRefusalReason::RunRestored =>
+        {
+            return Restore::TakenBack;
         }
         Ok(Err(NotIn::Refused(refusal))) => {
             return ended(

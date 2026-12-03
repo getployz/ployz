@@ -1005,14 +1005,19 @@ impl Scripted {
                     }
                     Reply::Settled(_, verdict) => Some(verdict),
                     Reply::Error(error) => return Err(error),
+                    Reply::Refused(reason, _) => {
+                        return Ok(EnsuredContainer::Refused {
+                            now: self.now(machine_id, &container_id),
+                            refusal: refusal(reason, "the restart was refused"),
+                        });
+                    }
                     Reply::Pending => std::future::pending().await,
                     Reply::Listed(_)
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
                     | Reply::Observed(..)
-                    | Reply::ObservedDoor(..)
-                    | Reply::Refused(..) => {
-                        panic!("scripted restart requires Ok, Settled or Error")
+                    | Reply::ObservedDoor(..) => {
+                        panic!("scripted restart requires Ok, Settled, Error or Refused")
                     }
                 }
             } else {
