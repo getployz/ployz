@@ -54,7 +54,10 @@ export const RUNNER_REASONS = {
   other_commit: "This run checked out another commit than the one its build pins.",
   servers_lack: "GitHub builds under an automatic deploy rule need a newer Ployz on your servers.",
   other_service: "The grant asks for another Service than its build's.",
-  other_run: "This run's token doesn't match the build: another repository, workflow, branch or run.",
+  other_repository: "The token is for another repository",
+  other_workflow: "The token is for another workflow or branch",
+  other_run: "The token is for another run",
+  not_dispatched: "The run was not dispatched by Ployz",
 } as const;
 
 const decodeRunnerReason = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }));
