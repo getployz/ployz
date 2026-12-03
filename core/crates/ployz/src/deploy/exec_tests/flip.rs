@@ -2492,8 +2492,6 @@ async fn a_gapped_publish_removes_a_surplus_the_undialed_proxy_never_routed() {
     client.assert_done();
 }
 
-/// The owner's route read that tells whether the undialed proxy still routes the surplus
-/// waits out a brief restart instead of reading as "may still route".
 #[tokio::test(start_paused = true)]
 async fn a_gapped_publish_removes_the_surplus_though_its_owner_restarts_through_the_read() {
     let (machine, undialed) = (machine('1'), machine('2'));

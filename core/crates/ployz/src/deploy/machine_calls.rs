@@ -82,8 +82,7 @@ pub(crate) trait Session {
         None
     }
 
-    /// A route wait reads through `observer` again after a read it left unanswered.
-    fn read_routes_again(&self, _observer: Option<&MachineId>) {}
+    fn route_read_unanswered(&self, _observer: Option<&MachineId>) {}
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
@@ -174,8 +173,6 @@ pub(crate) trait CopyLifecycle: Session {
             .await?;
         routes_of(&batch, service)
     }
-    /// [`Self::read_routes`], sent once for a route wait that gives the Machine its own
-    /// window to answer in.
     async fn read_routes_once(
         &self,
         observer: Option<&MachineId>,

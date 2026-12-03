@@ -26,8 +26,6 @@ pub(in crate::deploy) const RESTART_POLL: Duration = Duration::from_millis(250);
 pub(crate) struct RestartTolerant<'a, C> {
     inner: &'a C,
     cancellation: &'a CancellationToken,
-    /// Calls that met the same closed session dial the entry once between them, and
-    /// share what that dial answered.
     redials: tokio::sync::Mutex<Redials>,
     /// The run's route-ack reads, shared by every Service waiting on them.
     routes: RouteWatch,
@@ -76,8 +74,6 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
         self.redials.lock().await.tried
     }
 
-    /// Dial the entry again, unless another call already has since `seen`: then that
-    /// dial's answer.
     async fn redial_since(&self, seen: u64) -> Option<Result<(), RedialFailure>> {
         let mut redials = self.redials.lock().await;
         if redials.tried != seen {
@@ -146,15 +142,12 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 }
 
 impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
-    /// [`CopyLifecycle::read_routes`] from the run's shared rounds. Each round's batch is
-    /// sent once, so a round a route wait joins never outlasts the wait's own window; a
-    /// batch that met a closed session dials the entry again for the next one.
-    async fn watched_routes(
+    async fn watched_routes_once(
         &self,
         observer: Option<&MachineId>,
         service: &QualifiedService,
     ) -> Result<RoutesRead, RpcError> {
-        let observer = self.observer(observer);
+        let observer = self.entry_as_none(observer);
         self.routes
             .read(observer, service, |services| async move {
                 let seen = self.session().await;
@@ -174,18 +167,17 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 }
 
 impl<C: Session> RestartTolerant<'_, C> {
-    /// `observer`, or `None` when it names the entry, so the entry's reads share one round.
-    fn observer<'m>(&self, observer: Option<&'m MachineId>) -> Option<&'m MachineId> {
+    fn entry_as_none<'m>(&self, observer: Option<&'m MachineId>) -> Option<&'m MachineId> {
         observer.filter(|machine| Some(**machine) != self.inner.entry())
     }
 }
 
 impl<C: Session> Session for RestartTolerant<'_, C> {
-    fn read_routes_again(&self, observer: Option<&MachineId>) {
+    fn route_read_unanswered(&self, observer: Option<&MachineId>) {
         let Some(reads) = &self.unanswered_reads else {
             return;
         };
-        let observer = self.observer(observer);
+        let observer = self.entry_as_none(observer);
         let first = reads
             .warned
             .lock()
@@ -212,8 +204,7 @@ impl<C: Session> Session for RestartTolerant<'_, C> {
 // Each method names its restart policy. `wait` resends while the Machine is
 // restarting, so its daemon side must converge on a resend. `once` sends one
 // time and names why a resend is unsafe. `watched` answers from the run's shared
-// route rounds, each read sent again as `wait` does, and `watched_once` sends it once
-// for a caller that waits on its own. A row without a policy does not parse.
+// route rounds, each read sent again as `wait` does. A row without a policy does not parse.
 macro_rules! restart_policy {
     ($($trait:ident { $($policy:ident $(($reason:literal))? fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* })*) => {
         $(
@@ -233,10 +224,10 @@ macro_rules! restart_policy {
         $self.inner.$name($($arg),*).await
     };
     (@send watched $self:ident $name:ident $($arg:ident)*) => {
-        $self.waited(|| $self.watched_routes($($arg),*)).await
+        $self.waited(|| $self.watched_routes_once($($arg),*)).await
     };
     (@send watched_once $self:ident $name:ident $($arg:ident)*) => {
-        $self.watched_routes($($arg),*).await
+        $self.watched_routes_once($($arg),*).await
     };
 }
 

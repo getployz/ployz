@@ -337,7 +337,7 @@ async fn wait_routes<C: CopyLifecycle>(
                 {
                     return end;
                 }
-                client.read_routes_again(observer);
+                client.route_read_unanswered(observer);
                 tokio::select! {
                     () = tokio::time::sleep_until(asked + ACK_POLL) => {}
                     () = cancellation.cancelled() => return Ok(Waited::Cancelled),
