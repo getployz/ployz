@@ -1374,9 +1374,6 @@ impl Lifecycle {
         if !matches!(wanted, Ok(true)) {
             return wanted;
         }
-        if let Some(plan) = plan {
-            plan.proceed();
-        }
         managed?;
         let mut options = StopContainerOptionsBuilder::default();
         if let Some(signal) = signal {
@@ -1386,6 +1383,15 @@ impl Lifecycle {
             options = options.t(seconds);
         }
         let changing = self.standing.change(*container_id);
+        if let Err(error) =
+            super::holder::keep_down(&self.docker.client, container_id.as_str()).await
+            && classify(&error) != Status::Absent
+        {
+            return Err(Error::Docker(error).into());
+        }
+        if let Some(plan) = plan {
+            plan.proceed();
+        }
         let result = crate::trace::docker(
             "stop",
             self.docker

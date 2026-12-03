@@ -285,7 +285,8 @@ an amber **⚠**. See
 
 **Unless stopped** by default, which brings a stopped replica back unless you stopped it. Choose
 **On failure** to restart only after an error, so a task that finishes stays stopped, or **Never**
-to leave it down. **Always** restarts it whenever it stops. See
+to leave it down. **Always** restarts it whenever it stops. A replica you or Ployz stopped stays
+stopped under any policy, even when Docker or the server restarts, until Ployz starts it. See
 [My service shows Crashed or Stopped](../troubleshooting/deployments.md#my-service-shows-crashed-or-stopped).
 
 ### Max retries
