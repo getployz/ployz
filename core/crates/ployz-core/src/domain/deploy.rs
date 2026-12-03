@@ -1745,10 +1745,10 @@ pub struct PartwayService {
     pub service: ServiceName,
     /// Every Restore brought the old version back.
     pub restored: bool,
-    /// Each Server where the old version didn't come back, by name, with why.
+    /// Each Server whose Restore failed, by name, with the Server's words.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, String>>")]
-    pub not_back: BTreeMap<String, String>,
+    pub failed_on: BTreeMap<String, String>,
 }
 
 fn stopped_partway(services: &[PartwayService]) -> String {
@@ -1756,9 +1756,9 @@ fn stopped_partway(services: &[PartwayService]) -> String {
         .iter()
         .map(|partway| {
             let service = &partway.service;
-            if !partway.not_back.is_empty() {
+            if !partway.failed_on.is_empty() {
                 let on = partway
-                    .not_back
+                    .failed_on
                     .iter()
                     .map(|(server, reason)| format!("{server} ({})", reason.trim_end_matches('.')))
                     .collect::<Vec<_>>()

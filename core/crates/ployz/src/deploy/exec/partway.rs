@@ -55,7 +55,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             .or_insert_with(|| PartwayService {
                 service: service.name.clone(),
                 restored: true,
-                not_back: BTreeMap::new(),
+                failed_on: BTreeMap::new(),
             });
         let server = shared.report.machine_name(machine_id);
         let copies = match answer {
@@ -63,7 +63,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             Err(error) => {
                 partway.restored = false;
                 let (reason, _) = shared.report.failed_on(*machine_id, error);
-                partway.not_back.insert(server, reason);
+                partway.failed_on.insert(server, reason);
                 continue;
             }
         };
@@ -73,7 +73,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
                 HandoffOutcome::Restored => {}
                 HandoffOutcome::Failed { message, .. } => {
                     partway.restored = false;
-                    partway.not_back.insert(server.clone(), message);
+                    partway.failed_on.insert(server.clone(), message);
                 }
                 HandoffOutcome::KeptReplacement { .. } | HandoffOutcome::Released => {
                     partway.restored = false;
