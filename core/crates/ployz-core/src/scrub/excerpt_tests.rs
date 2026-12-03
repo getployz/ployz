@@ -124,7 +124,10 @@ fn a_line_cut_inside_a_password_keeps_none_of_it() {
         &format!("connect postgres://app:{password}@db:5432/app"),
         &secrets(&[]),
     );
-    assert_eq!(joined(&out), "connect postgres://<USER>:<PASSWORD>@db:5432/app");
+    assert_eq!(
+        joined(&out),
+        "connect postgres://<USER>:<PASSWORD>@db:5432/app"
+    );
 }
 
 #[test]
