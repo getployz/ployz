@@ -138,6 +138,19 @@ pub(crate) enum CutRefusal {
     Stopped,
 }
 
+/// This Machine's own copies of the mounted names, in name order, up to the first it
+/// couldn't read.
+struct MountInspection<'a> {
+    held: Vec<(&'a DockerVolumeName, HeldCopy)>,
+    unread: Option<Error>,
+}
+
+struct HeldCopy {
+    copy: Option<ployz_core::VolumeCopy>,
+    /// This Machine forgot a copy, so the data lives elsewhere however late the view.
+    forgot: bool,
+}
+
 impl LocalMachine {
     /// Return fresh local storage evidence for container admission and Global reconciliation.
     pub(crate) async fn observe_storage(&self) -> Option<MachineStorageObservation> {
@@ -160,12 +173,18 @@ impl LocalMachine {
             let containers = local.docker()?;
             let record = local.record();
             let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
-            for name in specs.iter().flat_map(|spec| {
-                spec.volume_graph()
-                    .mounted_volumes()
-                    .filter_map(|volume| volume.source.managed_docker_volume_name())
-            }) {
-                local.open_preview_arrival(name)?;
+            let arriving: Vec<_> = specs
+                .iter()
+                .flat_map(|spec| {
+                    spec.volume_graph()
+                        .mounted_volumes()
+                        .filter_map(|volume| volume.source.managed_docker_volume_name())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for name in &arriving {
+                local.open_preview_arrival(name).await?;
             }
             let storage = local.observe_storage().await;
             let mut requested = std::collections::BTreeMap::new();
@@ -199,10 +218,8 @@ impl LocalMachine {
                 .volumes()
                 .validate_provisioned_volumes(&machine.id, &specs)
                 .await?;
-            for (name, volume) in &mounted {
-                let forgot = containers.lifecycle().forgot_here(volume).await?;
-                local.admit_plain_mount(&machine.id, name, forgot).await?;
-            }
+            let inspection = local.inspect_mounts(containers, &mounted).await;
+            local.admit_plain_mounts(&machine.id, inspection).await?;
             let names: Vec<ployz_core::DockerVolumeName> = local
                 .plugin()
                 .call(crate::volume_copy::STORAGE_PREPARE_ROUTE, &requested)
@@ -216,16 +233,34 @@ impl LocalMachine {
         .await
     }
 
-    /// A plain Deploy mounts `name` only on its writer: this Machine's writable root, or
-    /// nothing at all while no other Machine holds a copy. `forgot` says this Machine
-    /// forgot a copy of the data, which then lives elsewhere however late the view.
-    async fn admit_plain_mount(
+    async fn inspect_mounts<'a>(
         &self,
-        me: &ployz_core::MachineId,
+        containers: &ContainerRuntime,
+        mounted: &'a std::collections::BTreeMap<DockerVolumeName, &ployz_core::ServiceVolume>,
+    ) -> MountInspection<'a> {
+        let mut inspection = MountInspection {
+            held: Vec::new(),
+            unread: None,
+        };
+        for (name, volume) in mounted {
+            match self.held_copy(containers, name, volume).await {
+                Ok(held) => inspection.held.push((name, held)),
+                Err(error) => {
+                    inspection.unread = Some(error);
+                    break;
+                }
+            }
+        }
+        inspection
+    }
+
+    async fn held_copy(
+        &self,
+        containers: &ContainerRuntime,
         name: &DockerVolumeName,
-        forgot: bool,
-    ) -> Result<(), Error> {
-        use ployz_core::{CopyRole, DockerVolumeStorageObservation, KnownCopy, SwitchError};
+        volume: &ployz_core::ServiceVolume,
+    ) -> Result<HeldCopy, Error> {
+        let forgot = containers.lifecycle().forgot_here(volume).await?;
         let held: ployz_core::VolumeCopyView = self
             .plugin()
             .call(
@@ -236,61 +271,86 @@ impl LocalMachine {
                 },
             )
             .await?;
-        let replicated = self.replicated()?;
-        let machines = replicated.machines().await?.observations;
+        Ok(HeldCopy {
+            copy: held.copy,
+            forgot,
+        })
+    }
+
+    /// A plain Deploy mounts each name only on its writer: this Machine's writable root,
+    /// or nothing at all while no other Machine holds a copy. The copies elsewhere are read
+    /// once, after `inspection`, and a refusal answers before a mount left unread.
+    async fn admit_plain_mounts(
+        &self,
+        me: &ployz_core::MachineId,
+        MountInspection { held, unread }: MountInspection<'_>,
+    ) -> Result<(), Error> {
+        use ployz_core::{CopyRole, DockerVolumeStorageObservation, KnownCopy, SwitchError};
+        let names = held.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+        if names.is_empty() {
+            return unread.map_or(Ok(()), Err);
+        }
+        let volumes = self.replicated()?.named_volumes(&names).await?.observations;
+        let viewed = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current);
         let machine_name =
-            |id: &ployz_core::MachineId| match machines.iter().find(|machine| machine.id == *id) {
+            |id: &ployz_core::MachineId| match viewed.as_ref().and_then(|viewed| viewed.get(id)) {
                 Some(machine) => Some(machine.name.clone()),
                 None => ployz_core::MachineName::parse(id.as_str()).ok(),
             };
-        let elsewhere: Vec<KnownCopy> = replicated
-            .volumes()
-            .await?
-            .observations
-            .into_iter()
-            .filter(|volume| volume.id.machine_id != *me && volume.id.name == *name)
-            .filter_map(|volume| {
-                let DockerVolumeStorageObservation::Provisioned { role, .. } = volume.storage
-                else {
-                    return None;
-                };
-                Some(KnownCopy {
-                    machine: machine_name(&volume.id.machine_id)?,
-                    role: role.unwrap_or(CopyRole::Writer),
+        for (name, HeldCopy { copy, forgot }) in held {
+            let elsewhere: Vec<KnownCopy> = volumes
+                .iter()
+                .filter(|volume| volume.id.machine_id != *me && volume.id.name == *name)
+                .filter_map(|volume| {
+                    let DockerVolumeStorageObservation::Provisioned { role, .. } = volume.storage
+                    else {
+                        return None;
+                    };
+                    Some(KnownCopy {
+                        machine: machine_name(&volume.id.machine_id)?,
+                        role: role.unwrap_or(CopyRole::Writer),
+                    })
                 })
-            })
-            .collect();
-        let admitted = if forgot && held.copy.is_none() {
-            Err(SwitchError::NoWriter)
-        } else {
-            ployz_core::admit_plain_mount(held.copy.as_ref(), &elsewhere)
-        };
-        match admitted {
-            Ok(()) => Ok(()),
-            Err(SwitchError::NoWriter) => {
-                // This Server's own slot is a copy Restore can name, beside any elsewhere.
-                let mut copies = elsewhere;
-                if let Some(ployz_core::VolumeCopy::Slot { .. }) = held.copy
-                    && let Some(machine) = machine_name(me)
-                {
-                    copies.push(KnownCopy {
-                        machine,
-                        role: CopyRole::Slot,
-                    });
+                .collect();
+            let admitted = if forgot && copy.is_none() {
+                Err(SwitchError::NoWriter)
+            } else {
+                ployz_core::admit_plain_mount(copy.as_ref(), &elsewhere)
+            };
+            match admitted {
+                Ok(()) => {}
+                Err(SwitchError::NoWriter) => {
+                    // This Server's own slot is a copy Restore can name, beside any elsewhere.
+                    let mut copies = elsewhere;
+                    if let Some(ployz_core::VolumeCopy::Slot { .. }) = copy
+                        && let Some(machine) = machine_name(me)
+                    {
+                        copies.push(KnownCopy {
+                            machine,
+                            role: CopyRole::Slot,
+                        });
+                    }
+                    return Err(SwitchError::NoWriter
+                        .rpc_error(ployz_core::no_writer_observation(
+                            ployz_core::Namespace::declared_volume_name(name)
+                                .unwrap_or(name.as_str()),
+                            &copies,
+                        ))
+                        .into());
                 }
-                Err(SwitchError::NoWriter
-                    .rpc_error(ployz_core::no_writer_observation(
-                        ployz_core::Namespace::declared_volume_name(name).unwrap_or(name.as_str()),
-                        &copies,
-                    ))
-                    .into())
+                Err(reason) => {
+                    return Err(reason
+                        .rpc_error(format!(
+                            "Volume {name} is mid-run on this Machine; wait for the run to finish"
+                        ))
+                        .into());
+                }
             }
-            Err(reason) => Err(reason
-                .rpc_error(format!(
-                    "Volume {name} is mid-run on this Machine; wait for the run to finish"
-                ))
-                .into()),
         }
+        unread.map_or(Ok(()), Err)
     }
 
     /// Create a container after storage admission and deferred Machine-local validation.
@@ -917,7 +977,17 @@ impl LocalMachine {
         &self,
         address: &ployz_core::ManagementAddress,
     ) -> Result<Option<ployz_core::MachineId>, Error> {
-        let machines = self.replicated()?.machines().await?;
+        let replicated = self.replicated()?;
+        if let Some(hint) = self.record().pin_hint_at(address)
+            && let Some(member) = replicated.pinned_row(&hint).await?
+            && member.management_address() == *address
+        {
+            replicated.refresh_removed_members().await?;
+            if replicated.trusts_member(&member) {
+                return Ok(Some(member.id));
+            }
+        }
+        let machines = replicated.machines().await?;
         Ok(machines
             .observations
             .into_iter()
@@ -1158,6 +1228,20 @@ impl LocalMachine {
             })
         })
         .await
+    }
+
+    pub(crate) fn refuse_departing(&self) -> Result<(), Error> {
+        let departing = self
+            .containers
+            .as_ref()
+            .is_some_and(|containers| containers.lifecycle().departing());
+        match self.record().machine() {
+            Some(machine) if departing => Err(Error::Departing {
+                server: machine.name.clone(),
+                source: Box::new(crate::docker::Error::WorkNotAccepted.into()),
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// Start or reconcile image ingest without taking a turn in Machine admission:
@@ -1700,7 +1784,7 @@ impl LocalMachine {
         })
     }
 
-    async fn settle_health(
+    pub(super) async fn settle_health(
         &self,
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
@@ -2258,7 +2342,8 @@ impl LocalMachine {
                     }
                     local
                         .approvals
-                        .mark_hook_made(new.slot.creation_key.as_str())?;
+                        .mark_hook_made(new.slot.creation_key.as_str())
+                        .await?;
                 }
                 if let Some((run, expect)) = fence {
                     let refusal = rotation::start_fenced(
@@ -2311,7 +2396,8 @@ impl LocalMachine {
         .map_err(Error::PreviewRefused)?;
         if ployz_core::PreviewNamespace::of(namespace).is_some() {
             self.approvals
-                .open_preview(namespace)?
+                .open_preview(namespace)
+                .await?
                 .map_err(Error::PreviewRefused)?;
         }
         // Only a key or a rule keeps a name: Cloud never learns of a deploy through this
@@ -2350,7 +2436,7 @@ impl LocalMachine {
                         // A deploy's hook runs once: a slot whose hook was made and
                         // is now gone is never made again, so it never reruns.
                         if kind == ContainerKind::PreDeployHook
-                            && self.approvals.hook_made(&creation_key)?
+                            && self.approvals.hook_made(&creation_key).await?
                         {
                             return Err(Error::DeployRefused(
                                 ployz_core::authority::AuthorityRefusal::Mismatch {
@@ -2387,7 +2473,7 @@ impl LocalMachine {
                         // Taken last, under the turn that checked the caller, so neither an
                         // admission that never got here nor a create refused above keeps it.
                         if let Some(hook) = &hook {
-                            hook.take(&self.approvals)?;
+                            hook.take(&self.approvals).await?;
                         }
                         Ok(())
                     },

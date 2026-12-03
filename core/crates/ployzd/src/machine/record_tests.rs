@@ -103,7 +103,7 @@ const EDGE: &str = concat!(
     r#""id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"edge","subnet":"10.210.1.0/24","#,
     r#""public_key":[19,190,79,234,234,242,4,199,253,51,88,252,156,0,114,24,129,209,116,39,129,40,34,126,198,116,243,127,127,233,123,109],"#,
     r#""public_ip":null,"advertised_endpoints":["192.0.2.4:51820"],"#,
-    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
+    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
     r#""build_concurrency":null}"#,
 );
 
@@ -112,7 +112,7 @@ const PEER: &str = concat!(
     r#""id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"peer","subnet":"10.210.2.0/24","#,
     r#""public_key":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5],"#,
     r#""public_ip":null,"advertised_endpoints":["192.0.2.4:51820"],"#,
-    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
+    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
     r#""build_concurrency":null}"#,
 );
 

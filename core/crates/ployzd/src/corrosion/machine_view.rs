@@ -10,7 +10,7 @@
 //! moment they run, such as name checks under the publication guard, read the
 //! store directly rather than this view.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, ops::Deref, sync::Arc, time::Duration};
 
 use ployz_core::{Machine, MachineId};
 use tokio::sync::watch;
@@ -29,7 +29,41 @@ const DEBOUNCE: Duration = Duration::from_millis(200);
 const DEBOUNCE_LIMIT: Duration = Duration::from_secs(2);
 
 /// The latest Machines snapshot, or `None` until the first read succeeds.
-pub type MachinesSnapshot = Option<Arc<ReplicatedObservations<Machine, MachineId>>>;
+pub type MachinesSnapshot = Option<Arc<ViewedMachines>>;
+
+/// One read of the Machines table and where each Machine sits in it, indexed once per
+/// publication so a lookup by ID reads no other row.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ViewedMachines {
+    read: ReplicatedObservations<Machine, MachineId>,
+    positions: HashMap<MachineId, usize>,
+}
+
+impl ViewedMachines {
+    #[must_use]
+    pub fn new(read: ReplicatedObservations<Machine, MachineId>) -> Self {
+        let positions = read
+            .observations
+            .iter()
+            .enumerate()
+            .map(|(position, machine)| (machine.id, position))
+            .collect();
+        Self { read, positions }
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &MachineId) -> Option<&Machine> {
+        self.read.observations.get(*self.positions.get(id)?)
+    }
+}
+
+impl Deref for ViewedMachines {
+    type Target = ReplicatedObservations<Machine, MachineId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.read
+    }
+}
 
 /// Handle to the shared Machines view. Cloning shares the same task.
 #[derive(Clone)]
@@ -141,13 +175,16 @@ async fn refresh(
         Ok(snapshot) => {
             let mut topology_changed = false;
             publish.send_if_modified(|current| {
-                if current.as_deref() == Some(&snapshot) {
+                if current
+                    .as_ref()
+                    .is_some_and(|current| current.read == snapshot)
+                {
                     return false;
                 }
                 topology_changed = current
-                    .as_deref()
+                    .as_ref()
                     .is_none_or(|current| !same_topology(current, &snapshot));
-                *current = Some(Arc::new(snapshot));
+                *current = Some(Arc::new(ViewedMachines::new(snapshot)));
                 true
             });
             if topology_changed {
@@ -227,6 +264,8 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(updated.observations.contains(&second));
+        assert_eq!(updated.get(&second.id), Some(&second));
+        assert_eq!(initial.get(&second.id), None);
         assert_eq!(view.current().unwrap().observations.len(), 2);
 
         shutdown.cancel();

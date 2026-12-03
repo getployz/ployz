@@ -183,7 +183,7 @@ impl LocalMachine {
                 held.mutate(&local.owner, move |store, held| {
                     let record = store.record();
                     record.require_participating()?;
-                    let now = approvals.observed_now(Timestamp::now())?;
+                    let now = approvals.observed_now_blocking(store, Timestamp::now)?;
                     let trusted = record.trusted_keys();
                     let facts = KeyFacts {
                         trusted: &trusted,
@@ -427,7 +427,9 @@ mod tests {
 
     async fn participating(dir: &std::path::Path) -> LocalMachine {
         let store = LocalMachineStore::open(dir).unwrap();
-        let local = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+        let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
+            .with_empty_storage()
+            .await;
         local
             .enroll(ployz_core::EnrollRequest {
                 role: ployz_core::EnrollAs::Founder {

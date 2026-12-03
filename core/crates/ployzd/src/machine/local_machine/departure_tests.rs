@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{Error, LocalMachine};
 use crate::{
-    corrosion::{AdminClient, fake_cluster},
+    corrosion::{AdminClient, MachineView, ViewedMachines, fake_cluster},
     docker::test_support::{FakeDocker, fake_runtime_with, provisioned_source, spec_with_sources},
     machine::{LocalMachineStore, RecordOwner},
     storage::test_support::FakePlugin,
@@ -168,6 +168,32 @@ async fn a_failed_departure_keeps_the_machine_in_place() {
 }
 
 #[tokio::test]
+async fn a_leave_without_docker_refuses_and_keeps_the_machine_in_place() {
+    let test = harness(true).await;
+    let local = test.local.clone().with_containers(None);
+    let error = local.leave(LeaveRequest::default()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Cleanup(message) if message.contains("start Docker")),
+        "{error}"
+    );
+    assert!(test.plugin.routes_called().is_empty());
+    assert_eq!(local.record().phase(), LocalMachinePhase::Participating);
+}
+
+#[tokio::test]
+async fn an_enroll_without_docker_refuses_and_stays_uninitialized() {
+    let test = harness(false).await;
+    let local = test.local.clone().with_containers(None);
+    let error = local.enroll(initialize_request()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Cleanup(message) if message.contains("start Docker")),
+        "{error}"
+    );
+    assert!(test.plugin.routes_called().is_empty());
+    assert_eq!(local.record().phase(), LocalMachinePhase::Uninitialized);
+}
+
+#[tokio::test]
 async fn a_departure_with_a_stuck_copy_forgets_the_demoted_and_fails_naming_it() {
     let test = harness(true).await;
     test.plugin.reply(
@@ -254,7 +280,7 @@ fn held(machine_id: MachineId, role: &str) -> DockerVolume {
 
 /// A participating Machine whose Cluster knows `other` as a peer named `fsn-2`.
 async fn participating() -> (Harness, MachineId) {
-    let test = harness(true).await;
+    let mut test = harness(true).await;
     let replicated = test.local.replicated().unwrap().clone();
     let me = test.local.record().machine().unwrap().clone();
     replicated.publish_local_machine(&me).await.unwrap();
@@ -271,6 +297,12 @@ async fn participating() -> (Harness, MachineId) {
         .mutate(move |store| store.trust_members(vec![member]).unwrap())
         .await
         .unwrap();
+    test.local = test
+        .local
+        .clone()
+        .with_machine_view(Some(MachineView::fixed(Some(std::sync::Arc::new(
+            ViewedMachines::new(replicated.machines().await.unwrap()),
+        )))));
     test.plugin
         .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
     (test, other)
@@ -365,6 +397,89 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
                 assert!(!prepared, "{case}: a refused mount is never prepared");
             }
         }
+    }
+}
+
+fn held_logs(machine_id: MachineId, role: &str) -> DockerVolume {
+    let mut volume = held(machine_id, role);
+    volume.id.name = ployz_core::DockerVolumeName::parse("app_logs").unwrap();
+    volume
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_mount_is_inspected_before_the_copies_elsewhere_are_read() {
+    let spec = spec_with_sources(vec![
+        provisioned_source("data", 1_073_741_824),
+        provisioned_source("logs", 1_073_741_824),
+    ]);
+    let nothing = json!({"Ok": {"copy": null}});
+    let inspect_failed =
+        json!({"Err": {"code": "internal", "message": "zpool unreadable", "details": null}});
+    for (case, data_elsewhere, second_inspect, refusal) in [
+        (
+            "late copy of the last mount",
+            None,
+            None,
+            "Volume logs has no writer; fsn-2 holds its only copy",
+        ),
+        (
+            "earlier refusal before a later inspect error",
+            Some("writer"),
+            Some(inspect_failed.clone()),
+            "Volume data's writer is on fsn-2, so this Server cannot mount it",
+        ),
+        (
+            "later inspect error",
+            None,
+            Some(inspect_failed.clone()),
+            "zpool unreadable",
+        ),
+    ] {
+        let (test, other) = participating().await;
+        test.plugin.reply("Volume.Inspect", nothing.clone());
+        let replicated = test.local.replicated().unwrap().clone();
+        if let Some(role) = data_elsewhere {
+            replicated.publish_volume(&held(other, role)).await.unwrap();
+        }
+        let inspected = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        test.plugin.on("Volume.Inspect", {
+            let (inspected, plugin) = (std::sync::Arc::clone(&inspected), test.plugin.clone());
+            move || {
+                if inspected.fetch_add(1, std::sync::atomic::Ordering::SeqCst) != 1 {
+                    return;
+                }
+                match &second_inspect {
+                    Some(reply) => plugin.reply("Volume.Inspect", reply.clone()),
+                    None => tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current()
+                            .block_on(replicated.publish_volume(&held_logs(other, "slot")))
+                    })
+                    .unwrap(),
+                }
+            }
+        });
+        let result = test
+            .local
+            .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
+            .await;
+        let message = match result {
+            Err(Error::StoragePreparation(error)) => error.message,
+            Err(error) => ployz_core::error_chain::inline(&error).to_string(),
+            Ok(prepared) => panic!("{case}: {prepared:?}"),
+        };
+        assert!(message.contains(refusal), "{case}: {message}");
+        assert_eq!(
+            inspected.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "{case}"
+        );
+        assert!(
+            !test
+                .plugin
+                .routes_called()
+                .contains(&"Storage.Prepare".to_owned()),
+            "{case}: a refused preparation prepares nothing"
+        );
     }
 }
 
@@ -548,4 +663,56 @@ async fn a_leave_whose_row_removal_fails_says_so_and_leaves_its_row_leaving() {
     cluster.lock().unwrap().restart();
     let row = replicated.machine(me.id.as_str()).await.unwrap();
     assert_eq!(row.map(|row| row.runtime.leaving), Some(true));
+}
+
+#[tokio::test]
+async fn a_machine_that_left_registers_no_build_grant_and_says_it_is_leaving() {
+    use ployz_core::{MachineRpc as _, RpcResponseBody, op};
+    let test = harness(true).await;
+    test.local.leave(LeaveRequest::default()).await.unwrap();
+
+    let service = crate::machine_api::MachineService::over(test.local.clone());
+    let request = op::MintBuildGrant::into_request(ployz_core::MintBuildGrantRequest {
+        repository: ployz_core::BuildGrantRepository::parse("ployz-build/web").unwrap(),
+        holder: None,
+        sealed: None,
+        rule: None,
+    })
+    .encode()
+    .unwrap();
+    let response = service
+        .mint_build_grant(tonic::Request::new(request))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap();
+    let RpcResponseBody::Error(error) = response.body else {
+        panic!("a Machine that left mints nothing: {response:?}");
+    };
+    assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+    assert_eq!(
+        error.departure().map(|departure| departure.server),
+        Some(MachineName::parse("local").unwrap())
+    );
+}
+
+#[tokio::test]
+async fn a_grant_arriving_after_a_leave_began_registers_only_once_the_leave_failed() {
+    let test = harness(true).await;
+    let lifecycle = test.local.containers().unwrap().lifecycle();
+    let leave = test.local.claim_whole().await;
+
+    let registering = test.local.unless_departing();
+    tokio::pin!(registering);
+    assert!(futures_util::poll!(&mut registering).is_pending());
+    lifecycle.remove_all_managed().await.unwrap();
+    drop(leave);
+    let Err(Error::Departing { server, .. }) = registering.await else {
+        panic!("a grant registered while this Machine was leaving");
+    };
+    assert_eq!(server, MachineName::parse("local").unwrap());
+
+    lifecycle.departure_failed();
+    test.local.unless_departing().await.unwrap();
 }

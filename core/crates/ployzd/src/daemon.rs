@@ -319,6 +319,10 @@ impl Daemon {
             plugin.clone(),
             link.as_ref(),
         );
+        let serving_local = match config.containers {
+            ContainerMode::Absent => serving_local.without_docker_or_volume_plugin(),
+            ContainerMode::Auto => serving_local,
+        };
         let ingest = ImageIngest::new(
             config.containerd_socket.clone(),
             containers.as_ref().map(ContainerRuntime::local_docker),
@@ -337,7 +341,7 @@ impl Daemon {
         let grants = Arc::new(management::BuildGrants::default());
         let builds = crate::build::Runner::new(build_policy, shutdown.clone())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let running_builds = builds.running_builds();
+        let building = builds.building();
         // Stopping workers can outlast systemd's start timeout, so it never
         // holds back READY; Builds wait for it instead.
         builds.clean_up_abandoned();
@@ -370,35 +374,18 @@ impl Daemon {
             UnixListenerStream::new(UnixListener::from_std(socket.listener)?),
             shutdown.clone().cancelled_owned(),
         );
-        let (disk_sync, disk_syncs) = tokio::sync::watch::channel(None);
-        tokio::spawn(crate::host_facts::time_disk_syncs(
-            config.data_dir.clone(),
-            disk_sync,
-            shutdown.clone(),
-        ));
-        let (memory_available, memory_availables) = tokio::sync::watch::channel(None);
-        tokio::spawn(crate::host_facts::read_memory_available(
-            memory_available,
-            shutdown.clone(),
-        ));
         let publisher = run_machine_publisher(
             link.as_ref().map(ClusterLink::observed),
             local.clone(),
             LiveRuntime::new(
-                running_builds,
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::pool_committable_bytes,
-                ),
+                building,
                 containers.as_ref().map_or_else(
                     || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::storage_reading,
                 ),
-                disk_syncs,
-                memory_availables,
                 containers.as_ref().map_or_else(
                     || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::docker_disk_reading,
+                    ContainerRuntime::docker_disk_flags,
                 ),
             ),
             shutdown.clone(),
@@ -840,7 +827,7 @@ async fn finish_reset(
 ) -> Result<(), Error> {
     remove_network.await?;
     remove_corrosion.await?;
-    Ok(local.mutate(|store| store.complete_reset()).await??)
+    Ok(local.complete_reset().await??)
 }
 
 async fn start_corrosion(
@@ -1229,9 +1216,11 @@ exit 0
         let home = ployz_core::PreviewHome::of(&machine);
         let preview =
             ployz_core::Namespace::parse(format!("pv-0123456789abcdef-{home}-00c0ffee")).unwrap();
-        let approvals = crate::machine::local_machine::ConsumptionLog::new(&config.data_dir);
-        approvals.open_preview(&preview).unwrap().unwrap();
-        approvals.begin_close(&preview).unwrap().unwrap();
+        let approvals =
+            crate::machine::local_machine::ConsumptionLog::spawn(&config.data_dir).unwrap();
+        approvals.open_preview(&preview).await.unwrap().unwrap();
+        approvals.begin_close(&preview).await.unwrap().unwrap();
+        approvals.close();
         let (capture, _logging) = crate::diag::test_support::capture();
 
         let daemon = Daemon::start(config).await.unwrap();

@@ -210,7 +210,8 @@ impl LocalMachine {
         }
         // An ended generation still supersedes every one below it.
         self.approvals
-            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)?;
+            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
+            .await?;
         if rule.ended {
             return Err(refused(MismatchField::EndedRule));
         }
@@ -220,6 +221,7 @@ impl LocalMachine {
         let qualified =
             ployz_core::QualifiedService::new(rule.namespace.clone(), grant.service.clone());
         self.rule_floor(cluster, &qualified, &rule, now)
+            .await?
             .map_err(Error::RuleGrantRefused)?;
         let holder = holder.ok_or_else(|| refused(MismatchField::Holder))?;
         // A registry rule builds nothing, so it grants no push.
@@ -282,14 +284,16 @@ impl LocalMachine {
         if digest != service.secrets {
             return Err(refused(MismatchField::SealedValues));
         }
-        self.approvals.consume_rule_proof(
-            &rule,
-            &super::consumption::floor_key(cluster, &qualified),
-            Error::RuleGrantRefused,
-            &claims.jti,
-            claims.exp,
-            now,
-        )?;
+        self.approvals
+            .consume_rule_proof(
+                &rule,
+                &super::consumption::floor_key(cluster, &qualified),
+                Error::RuleGrantRefused,
+                &claims.jti,
+                claims.exp,
+                now,
+            )
+            .await?;
         tracing::info!(
             rule = %rule.rule,
             generation = rule.generation,

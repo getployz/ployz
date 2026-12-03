@@ -884,7 +884,7 @@ fn server_ls_lists_an_organization_without_servers_as_empty() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout.unwrap(),
-        "SERVER\tREGION\tPOOL\tMEMBERSHIP\tSTORAGE\tDISK\tPUBLIC IP\tSUBNET\tDAEMON\tOS\n"
+        "SERVER\tREGION\tPOOL\tMEMBERSHIP\tSTORAGE\tPUBLIC IP\tSUBNET\tDAEMON\tOS\n"
     );
     assert!(stderr.contains("No Servers yet."), "{stderr}");
 }
@@ -1528,6 +1528,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     (
         "BuildCommandError::Sealed.0",
         "text the build runner composes from the Build Grant Cloud signed",
+    ),
+    (
+        "CapabilityCheckError::Blocked.message",
+        "text a Server's daemon sent",
     ),
     (
         "CapabilityCheckError::RefusedByEnforcement.0",

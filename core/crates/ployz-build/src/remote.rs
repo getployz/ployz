@@ -139,12 +139,51 @@ pub enum Outcome {
         stage: Stage,
         message: String,
         work: crate::WorkEvidence,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocker: Option<BuildBlocker>,
     },
     Unknown {
         stage: Stage,
         message: String,
         work: crate::WorkEvidence,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocker: Option<BuildBlocker>,
     },
+}
+
+/// Shown to anyone, so never Docker's own words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildBlocker {
+    Quarantined,
+    Busy,
+    DockerUnavailable,
+    ContainerdStore,
+    CgroupV2,
+    Platform,
+}
+
+impl BuildBlocker {
+    /// Why, and what to do, after `Server NAME (ID): `.
+    #[must_use]
+    pub const fn public(self) -> &'static str {
+        match self {
+            Self::Quarantined => {
+                "an earlier build left its builder unrecovered. Check Docker is running on it, then run ployz server build-cache-clear there"
+            }
+            Self::Busy => "it's busy with another build. Deploy again once that finishes",
+            Self::DockerUnavailable => "Docker isn't answering. Check Docker is running on it",
+            Self::ContainerdStore => {
+                "Docker doesn't use the containerd image store. Turn it on, then deploy again"
+            }
+            Self::CgroupV2 => {
+                "it doesn't run cgroup v2, which builds need. Turn it on, or build on another server"
+            }
+            Self::Platform => {
+                "it can't build for this service's platform. Build on a server that can"
+            }
+        }
+    }
 }
 
 /// One image a Free Build loaded, and the receipt its Server gave for it.
@@ -177,6 +216,18 @@ pub fn encode<T: Serialize>(value: &T) -> Result<OpaquePayload, InputError> {
 }
 
 impl Outcome {
+    #[must_use]
+    pub const fn blocker(&self) -> Option<BuildBlocker> {
+        match self {
+            Self::Failed { blocker, .. } | Self::Unknown { blocker, .. } => *blocker,
+            Self::CapabilitiesChecked { .. }
+            | Self::Images { .. }
+            | Self::FreeImages { .. }
+            | Self::Validated { .. }
+            | Self::Published { .. } => None,
+        }
+    }
+
     /// Attach observed work without changing the terminal diagnosis.
     #[must_use]
     pub fn with_work(mut self, evidence: crate::WorkEvidence) -> Self {

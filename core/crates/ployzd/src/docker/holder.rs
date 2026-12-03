@@ -4,6 +4,7 @@
 //! included. Only Docker's own restarts bypass it.
 
 use bollard::Docker;
+use bollard::models::{ContainerUpdateBody, RestartPolicy, RestartPolicyNameEnum};
 use bollard::query_parameters::ListContainersOptionsBuilder;
 use ployz_core::labels::{self, LabelMap, ServiceLabels};
 use ployz_core::{ContainerKind, PROVISIONED_VOLUME_DRIVER, QualifiedService, ResolvedServiceSpec};
@@ -67,7 +68,49 @@ pub(crate) async fn start_inspected(
         reason = "the one Docker start of a Container, which checks its Volume's holders"
     )]
     crate::trace::docker("start", client.start_container(id, None)).await?;
+    let Some((spec, kind)) = spec.zip(
+        me.labels()
+            .and_then(|labels| ServiceLabels::parse(labels).ok())
+            .map(|service| service.kind),
+    ) else {
+        return Ok(());
+    };
+    let policy = super::create::docker_restart(kind, spec);
+    if me
+        .restart_policy()
+        .is_some_and(|held| Some(held) != policy.name)
+        && let Err(error) = set_restart(client, id, policy).await
+    {
+        eprintln!(
+            "container {id} runs without its restart policy until its next start: {error}",
+            error = ployz_core::error_chain::inline(&error),
+        );
+    }
     Ok(())
+}
+
+/// When dockerd restarts, Docker starts a stopped Container under `always`, or under
+/// `on-failure` after a nonzero exit.
+pub(crate) async fn keep_down(client: &Docker, id: &str) -> Result<(), bollard::errors::Error> {
+    let policy = RestartPolicy {
+        name: Some(RestartPolicyNameEnum::NO),
+        maximum_retry_count: None,
+    };
+    set_restart(client, id, policy).await
+}
+
+async fn set_restart(
+    client: &Docker,
+    id: &str,
+    policy: RestartPolicy,
+) -> Result<(), bollard::errors::Error> {
+    let body = ContainerUpdateBody {
+        restart_policy: Some(policy),
+        ..ContainerUpdateBody::default()
+    };
+    crate::trace::docker("update", client.update_container(id, body))
+        .await
+        .map(drop)
 }
 
 /// Refuse a Service Container on Docker Volume `volume` while a Container other than `me`

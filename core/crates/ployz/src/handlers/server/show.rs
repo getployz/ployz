@@ -30,14 +30,13 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
             }
             None => (Vec::new(), None),
         };
-        let now = chrono::Utc::now();
         if let Some(warning) = daemon_skew_warning(&machines, env!("CARGO_PKG_VERSION")) {
             ui::warn(warning);
         }
         if let Some(warning) = power_cut_warning(&machines) {
             ui::warn(warning);
         }
-        for warning in disk_warnings(&machines, now) {
+        for warning in disk_warnings(&machines) {
             ui::warn(warning.to_string());
         }
         for observed in machines
@@ -52,22 +51,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
         }
-        let slow = ployz_core::slow_disks(&machines);
-        let listed = machines
-            .iter()
-            .map(|observed| {
-                let mut value = observation_json(observed);
-                if observed.machine.runtime.disk_sync.is_some()
-                    && let Value::Object(fields) = &mut value
-                {
-                    fields.insert(
-                        "slow_disk".into(),
-                        json!(slow.contains(&observed.machine.id)),
-                    );
-                }
-                value
-            })
-            .collect::<Vec<_>>();
+        let listed = machines.iter().map(observation_json).collect::<Vec<_>>();
         let gaps = Gaps::default()
             .observed(&machines)
             .explained(crate::deploy::dead_links(&machines, entry));
@@ -78,7 +62,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                 "POOL",
                 "MEMBERSHIP",
                 "STORAGE",
-                "DISK",
                 "PUBLIC IP",
                 "SUBNET",
                 "DAEMON",
@@ -106,8 +89,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                     observed.membership.as_str(),
                     membership_tone(&observed.membership),
                 ),
-                Cell::from(storage_as_of(observed, now)),
-                disk_sync_as_of(observed, &slow, now),
+                Cell::from(published_storage(observed.storage)),
                 Cell::from(
                     machine
                         .public_ip
@@ -237,45 +219,12 @@ fn prose_list<'item>(items: impl IntoIterator<Item = &'item str>, conjunction: &
     }
 }
 
-fn storage_as_of(observed: &MachineObservation, now: chrono::DateTime<chrono::Utc>) -> String {
-    let shown = format_storage(observed.storage);
-    let Some(reading) = observed.machine.runtime.storage else {
-        return shown;
-    };
-    let Some(at) = i64::try_from(reading.observed_at_unix_seconds)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-    else {
-        return shown;
-    };
-    format!("{shown}, as of {}", ui::ago(at, now))
-}
-
-/// The disk column: how long the Server's synced write took, whether that is slow next to
-/// the rest, and how long ago the Server published it. A dash when it published none.
-fn disk_sync_as_of(
-    observed: &MachineObservation,
-    slow: &std::collections::BTreeSet<ployz_core::MachineId>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Cell {
-    let Some(reading) = observed.machine.runtime.disk_sync else {
-        return Cell::from("-");
-    };
-    let is_slow = slow.contains(&observed.machine.id);
-    let mut shown = ployz_core::sync_millis(reading.write_micros);
-    if is_slow {
-        shown.push_str(" slow");
-    }
-    if let Some(at) = i64::try_from(reading.observed_at_unix_seconds)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-    {
-        shown = format!("{shown}, as of {}", ui::ago(at, now));
-    }
-    if is_slow {
-        Cell::status(shown, Tone::Bad)
-    } else {
-        Cell::from(shown)
+fn published_storage(storage: Option<MachineStorageObservation>) -> String {
+    match storage {
+        Some(MachineStorageObservation::Pool { size_bytes, .. }) => {
+            format!("Managed volumes available ({})", size(size_bytes.get()))
+        }
+        storage => format_storage(storage),
     }
 }
 
@@ -379,9 +328,11 @@ async fn inspect(
         (&details.machine, &details.telemetry)
         && let Some(warning) = disk_warning(
             &machine.name,
-            host.docker_root().available(),
-            host.build_cache_floor_bytes,
-            None,
+            ployz_core::DockerDiskFlags::read(
+                None,
+                host.docker_root().available(),
+                host.build_cache_floor_bytes,
+            ),
         )
     {
         ui::warn(warning.reason());
@@ -786,6 +737,7 @@ fn observation_json(observation: &MachineObservation) -> Value {
             json!(observation.machine.subnet.gateway().0),
         );
     }
+    crate::enrollment::output::omit_published_pool_usage(value.get_mut("storage"));
     value
 }
 
@@ -829,6 +781,18 @@ mod tests {
                 free_bytes: 429_496_730,
             })),
             "Managed volumes available (4.3 GB, 3.9 GB used, 429.5 MB free)"
+        );
+    }
+
+    #[test]
+    fn a_listed_server_shows_its_published_pool_size_without_stale_usage() {
+        assert_eq!(
+            published_storage(Some(MachineStorageObservation::Pool {
+                size_bytes: std::num::NonZeroU64::new(4_294_967_296).unwrap(),
+                used_bytes: 3_865_470_566,
+                free_bytes: 429_496_730,
+            })),
+            "Managed volumes available (4.3 GB)"
         );
     }
 

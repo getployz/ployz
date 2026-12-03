@@ -206,26 +206,34 @@ impl HookPlace {
     /// # Errors
     /// Returns [`Error::RuleDeployRefused`] for a place another slot took, and
     /// [`Error::ApprovalRecord`] when the record cannot be read or written.
-    pub(crate) fn take(&self, approvals: &super::ConsumptionLog) -> Result<(), Error> {
+    pub(crate) async fn take(&self, approvals: &super::ConsumptionLog) -> Result<(), Error> {
         let refused = |refusal| Error::RuleDeployRefused(RuleDeployRefusal::Rule(refusal));
         match &self.push {
-            HookPush::Build { service, claim } => approvals.consume_rule_hook(
-                (self.rule, self.preview.as_ref()),
-                (service, claim),
-                &self.slot,
-                refused,
-            ),
+            HookPush::Build { service, claim } => {
+                approvals
+                    .consume_rule_hook(
+                        (self.rule, self.preview.as_ref()),
+                        (service, claim),
+                        &self.slot,
+                        refused,
+                    )
+                    .await
+            }
             HookPush::Image {
                 service,
                 generation,
                 pin,
-            } => approvals.consume_registry_hook(
-                (self.rule, *generation),
-                service,
-                pin,
-                &self.slot,
-                refused,
-            ),
+            } => {
+                approvals
+                    .consume_registry_hook(
+                        (self.rule, *generation),
+                        service,
+                        pin,
+                        &self.slot,
+                        refused,
+                    )
+                    .await
+            }
         }
     }
 }
@@ -282,18 +290,20 @@ impl LocalMachine {
         let attest = key.attest().attest();
         record.machine().ok_or(Error::NotParticipating)?;
         let machine = record.id();
-        let superseded = |refusal| {
+        let (id, generation) = (rule.rule, rule.generation);
+        let superseded = move |refusal| {
             tracing::warn!(
-                rule = %rule.rule,
-                generation = rule.generation,
+                rule = %id,
+                generation,
                 "refused a deploy under a rule: {refusal}"
             );
             refused(refusal)
         };
         // An ended generation still supersedes every one below it.
-        self.approvals.mark_rule(&rule, admit, superseded)?;
+        self.approvals.mark_rule(&rule, admit, superseded).await?;
         let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
         self.rule_floor(cluster, &service, &rule, now)
+            .await?
             .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
         let by = AdmittedBy::Rule {
             service,
@@ -349,7 +359,7 @@ impl LocalMachine {
                     })?;
                 // Checked again: a newer generation may have landed while the registry
                 // answered.
-                self.approvals.mark_rule(&rule, admit, superseded)?;
+                self.approvals.mark_rule(&rule, admit, superseded).await?;
                 // The caller's pin counts for nothing beside the Server's own pull, and
                 // one that names other content is refused rather than overridden.
                 if new
@@ -442,7 +452,7 @@ impl LocalMachine {
             RuleEvidence::Pinned => None,
             RuleEvidence::Online(_) => {
                 // Checked again: a newer generation may have landed while GitHub answered.
-                self.approvals.mark_rule(&rule, admit, superseded)?;
+                self.approvals.mark_rule(&rule, admit, superseded).await?;
                 issue(
                     &CheckedOnline {
                         rule: &proof.rule,
@@ -487,20 +497,30 @@ impl LocalMachine {
     /// # Errors
     /// Returns the refusal, and [`AuthorityRefusal::Mismatch`] naming the record when it
     /// cannot be read.
-    pub(super) fn rule_floor(
+    pub(super) async fn rule_floor(
         &self,
         cluster: ployz_core::SealingPublicKey,
         service: &QualifiedService,
         rule: &AutoDeployRule,
         now: Timestamp,
-    ) -> Result<(), AuthorityRefusal> {
-        let (floor, now) =
-            self.approvals
-                .floor(cluster, service, now, |_| AuthorityRefusal::Mismatch {
+    ) -> Result<Result<(), AuthorityRefusal>, Error> {
+        let (floor, now) = match self
+            .approvals
+            .floor(cluster, service, now, Error::ApprovalRecord)
+            .await
+        {
+            Ok(read) => read,
+            Err(Error::ApprovalRecord(_)) => {
+                return Ok(Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::ApprovalRecord,
-                })?;
-        ployz_decide::service_floor::admits(rule.issued_at, floor, now)
-            .map_err(super::admission::floor_refusal)
+                }));
+            }
+            Err(unavailable) => return Err(unavailable),
+        };
+        Ok(
+            ployz_decide::service_floor::admits(rule.issued_at, floor, now)
+                .map_err(super::admission::floor_refusal),
+        )
     }
 
     /// Admit `want` on the rule proof Cloud attached, reading GitHub through the daemon's

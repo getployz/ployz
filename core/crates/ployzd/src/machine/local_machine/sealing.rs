@@ -142,7 +142,7 @@ impl LocalMachine {
     /// The floors to seal beside `key` for a recipient that `opens_floors`. `None` for one
     /// that doesn't, since an older ployzd refuses a payload that carries them; it then
     /// misses them, as it would miss a forget sent before it joined.
-    pub(super) fn floors_for(
+    pub(super) async fn floors_for(
         &self,
         key: &SealingKey,
         opens_floors: bool,
@@ -150,7 +150,7 @@ impl LocalMachine {
         if !opens_floors {
             return Ok(None);
         }
-        self.approvals.floors_in(key.public_key()).map(Some)
+        self.approvals.floors_in(key.public_key()).await.map(Some)
     }
 
     pub(crate) async fn share_sealing_key(
@@ -191,7 +191,7 @@ impl LocalMachine {
                     purpose: ployz_core::authority::Purpose::Join,
                 }),
             )?;
-            let sealed = self.seal_to(&key, &recipient)?;
+            let sealed = self.seal_to(&key, &recipient).await?;
             tracing::info!(
                 machine = %record.id(),
                 recipient = %request.machine,
@@ -210,7 +210,8 @@ impl LocalMachine {
             ));
         }
         let fresh = match self
-            .enter_join(request.machine, |stored| Ok(stored.approval == *approval))?
+            .enter_join(request.machine, |stored| Ok(stored.approval == *approval))
+            .await?
         {
             Entered::Fresh(fresh) => fresh,
             Entered::Replayed(stored) => {
@@ -227,8 +228,9 @@ impl LocalMachine {
             approval,
             &ployz_core::authority::join::JoinAllocation::from(&recipient),
             network,
-        )?;
-        let sealed = self.seal_to(&key, &recipient)?;
+        )
+        .await?;
+        let sealed = self.seal_to(&key, &recipient).await?;
         self.consume_join(
             fresh,
             super::consumption::JoinResult {
@@ -236,7 +238,8 @@ impl LocalMachine {
                 reply: super::consumption::JoinReply::Share(sealed.clone()),
                 sealed_trust: false,
             },
-        )?;
+        )
+        .await?;
         tracing::info!(
             machine = %record.id(),
             recipient = %request.machine,
@@ -247,7 +250,7 @@ impl LocalMachine {
     }
 
     /// Seal `key` to `recipient`'s WireGuard key, with the floors its daemon opens.
-    fn seal_to(
+    async fn seal_to(
         &self,
         key: &SealingKey,
         recipient: &ployz_core::Machine,
@@ -257,7 +260,7 @@ impl LocalMachine {
             .runtime
             .claim(ployz_core::FORGET_VERSIONS_CAPABILITY)
             == ployz_core::Claim::Advertises;
-        let floors = self.floors_for(key, opens_floors)?;
+        let floors = self.floors_for(key, opens_floors).await?;
         // A recovery founder may already participate, so it takes the removals this Machine
         // holds, as a joiner takes them with its restrictions. An older ployzd refuses them.
         let record = self.record();
@@ -335,7 +338,7 @@ impl LocalMachine {
             }
             .into());
         }
-        self.approvals.install_floors(public_key, &floors)?;
+        self.approvals.install_floors(public_key, floors).await?;
         let data_dir = self.owner.data_dir();
         let file = SealingKey::read(data_dir).map_err(Error::Unreadable)?;
         match &file {

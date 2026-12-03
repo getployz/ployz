@@ -109,6 +109,9 @@ pub struct ApprovalRequired<Diff> {
     /// Set on a redeploy: its Deployment's number and the later ones it rolls back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redeploy: Option<ApprovalRedeploy>,
+    /// Set on a Deploy latest: every Service it ships, the named ones and those they take along.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
 }
 
 #[cfg(test)]

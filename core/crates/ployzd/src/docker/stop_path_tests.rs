@@ -4,7 +4,7 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
 };
 
 use ployz_core::{ContainerId, ContainerKind, Namespace};
@@ -66,6 +66,19 @@ impl Doors {
             .find(|container| container["Id"] == id.as_str())
             .unwrap();
         container["State"] = state;
+    }
+
+    fn restart_policy(&self, id: &ContainerId) -> String {
+        let containers = self.containers.lock().unwrap();
+        let container = containers
+            .values()
+            .find(|container| container["Id"] == id.as_str())
+            .unwrap();
+        container
+            .pointer("/HostConfig/RestartPolicy/Name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap()
+            .to_owned()
     }
 
     fn fail_start(&self, id: &ContainerId) {
@@ -151,7 +164,11 @@ async fn a_stop_inspects_the_container_then_stops_it() {
 
     assert_eq!(
         doors.calls(),
-        lines(&["GET /containers/caddy/json", "POST /containers/caddy/stop"]),
+        lines(&[
+            "GET /containers/caddy/json",
+            "POST /containers/caddy/update",
+            "POST /containers/caddy/stop",
+        ]),
     );
 }
 
@@ -244,8 +261,77 @@ async fn a_requested_stop_holds_the_door_and_a_requested_start_lifts_the_hold() 
     );
     assert_eq!(
         doors.calls(),
-        lines(&["GET /containers/caddy/json", "POST /containers/caddy/start",]),
+        lines(&[
+            "GET /containers/caddy/json",
+            "POST /containers/caddy/start",
+            "POST /containers/caddy/update",
+        ]),
     );
+}
+
+#[tokio::test]
+async fn a_stopped_container_holds_no_restart_policy_until_its_start_puts_the_spec_back() {
+    let doors = Doors::new().await;
+    let created = doors.restart_policy(&doors.caddy);
+    assert_ne!(created, "no");
+
+    doors
+        .runtime
+        .lifecycle()
+        .stop(&doors.caddy, None, None)
+        .await
+        .unwrap();
+    assert_eq!(doors.restart_policy(&doors.caddy), "no");
+
+    doors.runtime.lifecycle().start(&doors.caddy).await.unwrap();
+    assert_eq!(doors.restart_policy(&doors.caddy), created);
+}
+
+#[tokio::test]
+async fn a_stop_whose_restart_policy_docker_keeps_is_never_sent() {
+    let doors = Doors::new().await;
+    doors.fail_start(&doors.caddy);
+    doors.calls();
+    doors.fake.refuse_update.store(true, Ordering::SeqCst);
+
+    assert!(
+        doors
+            .runtime
+            .lifecycle()
+            .stop(&doors.caddy, None, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        doors.calls(),
+        lines(&[
+            "GET /containers/caddy/json",
+            "POST /containers/caddy/update"
+        ]),
+    );
+    assert!(
+        !doors
+            .runtime
+            .lifecycle()
+            .recovery
+            .is_held(&doors.caddy)
+            .await
+    );
+}
+
+#[tokio::test]
+async fn a_start_docker_refuses_leaves_the_container_without_its_restart_policy() {
+    let doors = Doors::new().await;
+    doors
+        .runtime
+        .lifecycle()
+        .stop(&doors.caddy, None, None)
+        .await
+        .unwrap();
+    doors.fake.refuse_start.store(true, Ordering::SeqCst);
+
+    assert!(doors.runtime.lifecycle().start(&doors.caddy).await.is_err());
+    assert_eq!(doors.restart_policy(&doors.caddy), "no");
 }
 
 #[tokio::test]

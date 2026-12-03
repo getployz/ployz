@@ -6,7 +6,7 @@ use super::inputs::BuildInputs;
 use crate::connect::Client;
 use ployz_build::{
     Access, Progress, Stage, TIMING,
-    remote::{self, Definition, Event, Input, Outcome},
+    remote::{self, BuildBlocker, Definition, Event, Input, Outcome},
 };
 use ployz_core::error_chain;
 use ployz_core::{MachineId, MachineTarget, op};
@@ -44,12 +44,13 @@ impl Client {
             Err(Refused {
                 failure,
                 by_enforcement,
+                blocker,
             }) => {
                 let message = failure.into_message();
                 return Err(if by_enforcement {
                     CapabilityCheckError::RefusedByEnforcement(message)
                 } else {
-                    remote::InputError::from(message).into()
+                    CapabilityCheckError::of(blocker, message)
                 });
             }
         };
@@ -66,7 +67,7 @@ impl Client {
                     .ok_or_else(|| unusable("Build capability response ended early"))?;
                 match remote::decode::<Event>(&payload)? {
                     Event::Finished(Outcome::CapabilitiesChecked { machine_id: actual }) if actual == machine_id => Ok(()),
-                    Event::Finished(Outcome::Failed { message, .. } | Outcome::Unknown { message, .. }) => Err(remote::InputError::from(message).into()),
+                    Event::Finished(Outcome::Failed { message, blocker, .. } | Outcome::Unknown { message, blocker, .. }) => Err(CapabilityCheckError::of(blocker, message)),
                     Event::Admitted { .. } | Event::Progress(_) | Event::Finished(_) => Err(unusable("invalid Build capability response")),
                 }
             }
@@ -143,6 +144,7 @@ struct Admitted {
 struct Refused {
     failure: RemoteBuildFailure,
     by_enforcement: bool,
+    blocker: Option<BuildBlocker>,
 }
 
 impl From<RemoteBuildFailure> for Refused {
@@ -150,6 +152,7 @@ impl From<RemoteBuildFailure> for Refused {
         Self {
             failure,
             by_enforcement: false,
+            blocker: None,
         }
     }
 }
@@ -158,11 +161,30 @@ impl From<RemoteBuildFailure> for Refused {
 pub(crate) enum CapabilityCheckError {
     #[error("{0}")]
     RefusedByEnforcement(String),
+    #[error("{message}")]
+    Blocked {
+        blocker: BuildBlocker,
+        message: String,
+    },
     #[error(transparent)]
     Failed(#[from] remote::InputError),
 }
 
 impl CapabilityCheckError {
+    fn of(blocker: Option<BuildBlocker>, message: String) -> Self {
+        match blocker {
+            Some(blocker) => Self::Blocked { blocker, message },
+            None => remote::InputError::from(message).into(),
+        }
+    }
+
+    pub(crate) const fn blocker(&self) -> Option<BuildBlocker> {
+        match self {
+            Self::Blocked { blocker, .. } => Some(*blocker),
+            Self::RefusedByEnforcement(_) | Self::Failed(_) => None,
+        }
+    }
+
     /// Whether the Machine refused by Device enforcement. A daemon from before refusals
     /// named their capability sent the sentence as a failure message, and reads by it.
     pub(crate) fn refused_by_enforcement(&self) -> bool {
@@ -215,6 +237,7 @@ async fn open_and_admit(
                 return Err(Refused {
                     failure: failed(Stage::Admission, refusal.message),
                     by_enforcement: true,
+                    blocker: None,
                 });
             }
             return Err(failed(
@@ -262,7 +285,11 @@ async fn open_and_admit(
                         admission_deadline = waiting_since + TIMING.queued_admission_wait();
                         progress(Progress::Stage(Stage::Queued));
                     }
-                    Ok(Event::Finished(outcome)) => return Err(RemoteBuildFailure::try_from(outcome).map(|failure| failure.with_work(evidence.clone())).unwrap_or_else(|_| invalid_response()).into()),
+                    Ok(Event::Finished(outcome)) => {
+                        let blocker = outcome.blocker();
+                        let failure = RemoteBuildFailure::try_from(outcome).map(|failure| failure.with_work(evidence.clone())).unwrap_or_else(|_| invalid_response());
+                        return Err(Refused { failure, by_enforcement: false, blocker });
+                    }
                     _ => return Err(invalid_response().into()),
                 },
                 Ok(None) => return Err(failed(Stage::Admission, "Build stream ended before admission; source was not uploaded").with_work(evidence.clone()).into()),
@@ -460,6 +487,7 @@ fn validate_outcome(
                     stage,
                     message,
                     work,
+                    ..
                 },
                 _,
             ) => {
@@ -474,6 +502,7 @@ fn validate_outcome(
                     stage,
                     message,
                     work,
+                    ..
                 },
                 _,
             ) => {

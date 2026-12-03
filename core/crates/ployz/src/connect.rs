@@ -884,7 +884,7 @@ pub(crate) fn target_request<T>(payload: T, target: Option<&MachineTarget>) -> t
 /// [`MANAGEMENT_DIAL_TIMEOUT`] through Cloud and the SSH timeout over SSH. A daemon that answers confirms
 /// well inside 1 s, but a cold SSH dial may take seconds while healthy, and racing
 /// it costs a second login.
-fn entry_stagger(transport: &Transport) -> Duration {
+pub(crate) fn entry_stagger(transport: &Transport) -> Duration {
     match transport {
         Transport::Ssh { .. } => Duration::from_secs(5),
         Transport::Management(_) | Transport::Tcp(_) | Transport::Unix(_) => Duration::from_secs(1),

@@ -343,6 +343,7 @@ impl CopyLifecycle for Client {
             .call::<op::ListContainers>(
                 ListContainersRequest {
                     environment: EnvironmentValues::Redacted,
+                    namespace: Some(service.namespace.clone()),
                 },
                 Call::target_read(&MachineTarget::from(machine_id)),
             )
@@ -1002,6 +1003,7 @@ impl Client {
             .call::<op::ListContainers>(
                 ListContainersRequest {
                     environment: EnvironmentValues::Included,
+                    namespace: Some(slot.namespace.clone()),
                 },
                 Call::target_read(&MachineTarget::from(machine_id)),
             )

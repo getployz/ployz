@@ -100,6 +100,20 @@ server was turned down, such as `Server m1 (…): builds are turned off`.
 
 - On **Servers**, check your servers are online.
 - Turn on **Run builds here** on at least one server.
+- When a server checked and can't build, its line says why and what to do:
+  - `an earlier build left its builder unrecovered`: see
+    [A build says its builder stays quarantined](#a-build-says-its-builder-stays-quarantined).
+  - `it's busy with another build`: deploy again once that build finishes.
+  - `Docker isn't answering`: check Docker is running on the server, with `sudo systemctl status docker`.
+  - `Docker doesn't use the containerd image store`: set `"features": {"containerd-snapshotter": true}`
+    in `/etc/docker/daemon.json` on the server, restart Docker, then deploy again.
+  - `it doesn't run cgroup v2, which builds need`: turn on cgroup v2, or build on another server
+    or on GitHub Actions.
+  - `it can't build for this service's platform`: builds need Linux on x86 or ARM, and a server
+    whose platform matches the service's.
+  - `its build capability check failed`: check Docker is running on the server, and
+    [upgrade Ployz](../servers/manage-servers.md#upgrade-ployz-on-a-server) there. Older
+    servers don't say why.
 - If your servers mix x86 and ARM, see
   [When your servers mix x86 and ARM](../builds/railpack-and-dockerfiles.md#when-your-servers-mix-x86-and-arm).
 - Or pick a [build order](../builds/where-builds-run.md#choose-the-build-order) that ends with
@@ -159,8 +173,8 @@ when that isn't enough:
 
 ## Builds may lose their cache
 
-`ployz server show` or `ployz status` says `Builds may lose their cache: 4.1 GB free, under the
-8.1 GB they keep free.` After a build or batch of builds, a server removes old images, then
+`ployz server show` or `ployz status` says `Builds may lose their cache: its disk is under the
+space they keep free.` After a build or batch of builds, a server removes old images, then
 frees build cache until a fifth of its Docker disk is free, or the `min_free_bytes` you
 [set for it](../builds/build-resources-and-cache.md#cap-cpu-memory-and-cache). With less free
 than that, Ployz may evict some or all of the cache, which slows later builds. The build log

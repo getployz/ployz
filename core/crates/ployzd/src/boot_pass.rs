@@ -516,8 +516,12 @@ impl BootHost for DaemonHost {
                 })
                 .ok();
         }
-        let machines = self.machines.current()?;
-        inspect_peer(&machines, machine, container, INSPECT_TIMEOUT)
+        let (name, address) = {
+            let machines = self.machines.current()?;
+            let peer = machines.get(&machine)?;
+            (peer.name.clone(), peer.management_address())
+        };
+        inspect_peer(&name, address, container, INSPECT_TIMEOUT)
             .await
             .map(|details| details.container)
     }

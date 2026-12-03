@@ -214,7 +214,7 @@ function WorkflowDialog({ adding, url, defaultBranch, template, ruleBranch, onOp
 
 function buildSummary({ machine }: ServerListItem) {
   if (!machine.acceptsBuilds) return "Doesn’t run builds";
-  if (machine.runningBuilds > 0) return `Building ${machine.runningBuilds} now`;
+  if (machine.building) return "Building now";
   return `Up to ${machine.effectiveBuildConcurrency} at once`;
 }
 

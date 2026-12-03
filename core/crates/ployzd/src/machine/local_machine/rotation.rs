@@ -336,7 +336,11 @@ impl LocalMachine {
     ) -> Result<GuardReads, Error> {
         Ok(match want {
             RotationWant::In { run } => {
-                let observed = self.replicated()?.containers().await?.observations;
+                let observed = self
+                    .replicated()?
+                    .service_containers(&copy.service)
+                    .await?
+                    .observations;
                 let confirmed = self.confirm_newer(copy, run.as_ref(), &observed).await;
                 GuardReads::NewerIn(observed, confirmed)
             }

@@ -13,7 +13,6 @@ mod stream;
 mod table;
 mod tone;
 mod tree;
-mod userinfo;
 
 pub use error::VALID_SHOWN;
 pub(crate) use error::{WaitNotices, warn_cause};
@@ -24,6 +23,7 @@ pub(crate) use exit::{after_result, plain};
 pub(crate) use mode::unattended;
 pub use mode::{Mode, Surroundings, mode};
 pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
+pub(crate) use ployz_core::userinfo::mask;
 pub(crate) use prompt::{
     CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm, input, secret, select,
 };
@@ -42,7 +42,6 @@ pub use table::{Cell, Fields, Table};
 pub(crate) use table::{ago, escaped, escaped_lines, pasteable, printable, short_id, unprintable};
 pub use tone::{Painted, Tone, clap_styles};
 pub(crate) use tree::Tree;
-pub(crate) use userinfo::mask;
 
 /// `--color`: when output carries color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -3885,7 +3885,7 @@ fn a_docker_volume_is_not_placed_while_a_silent_machine_may_hold_it() {
         assert_eq!(
             error.to_string(),
             "silent did not answer, so whether it holds Docker volume data is unknown. \
-             Bring silent back, or deploy the other services by name"
+             Bring silent back, or forget it with ployz server forget silent if it's gone for good. Until then, deploy the other services by name"
         );
     }
 }

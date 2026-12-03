@@ -53,7 +53,7 @@ use crate::machine::{
 use crate::{reach::Reach, route_acks::load_down};
 
 const SETTLE: Duration = Duration::from_secs(10);
-const CLUSTER_CONTAINERS: &str = "SELECT id, machine_id, container FROM containers ORDER BY id";
+const SERVICE_CONTAINERS: &str = "SELECT id, machine_id, container FROM containers WHERE namespace = ? AND service_name = ? ORDER BY id";
 const SERVICE_ROUTES: &str =
     "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id = ?";
 const CONTAINER_ROW: &str = "SELECT machine_id, container FROM containers WHERE id = ?";
@@ -1471,7 +1471,7 @@ async fn in_write_rechecks_that_the_copy_runs() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let a = fleet.pending(0, "a", "api", 1).await;
-    let before_turn = fleet.cluster.hold_query(CLUSTER_CONTAINERS, 2);
+    let before_turn = fleet.cluster.hold_query(SERVICE_CONTAINERS, 2);
 
     let (reply, ()) = tokio::join!(
         ensure(node, into(a, None, Some(CopyRotation::Pending))),
@@ -1694,7 +1694,7 @@ async fn older_than_in_relists_local_copies_under_the_turn() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let a = fleet.pending(0, "a", "api", 1).await;
-    let before_turn = fleet.cluster.hold_query(CLUSTER_CONTAINERS, 2);
+    let before_turn = fleet.cluster.hold_query(SERVICE_CONTAINERS, 2);
 
     let (reply, b) = tokio::join!(
         ensure(node, into(a, None, Some(CopyRotation::Pending))),
@@ -1757,7 +1757,7 @@ async fn in_write_probes_nothing_under_the_turn() {
     let a = present(&ensure(node, pending("a", checked)).await);
     let b = present(&ensure(node, pending("b", spec("worker"))).await);
     node.set_address(a, "127.0.0.1");
-    let before_turn = fleet.cluster.hold_query(CLUSTER_CONTAINERS, 2);
+    let before_turn = fleet.cluster.hold_query(SERVICE_CONTAINERS, 2);
 
     let (reply, ()) = tokio::join!(
         ensure(node, into(a, None, Some(CopyRotation::Pending))),
@@ -1800,7 +1800,7 @@ async fn refused_in_starts_nothing() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let a = fleet.pending(0, "a", "api", 1).await;
-    let reading = fleet.cluster.hold_query(CLUSTER_CONTAINERS, 1);
+    let reading = fleet.cluster.hold_query(SERVICE_CONTAINERS, 1);
 
     let (reply, ()) = tokio::join!(
         ensure(node, into(a, None, Some(CopyRotation::Pending))),

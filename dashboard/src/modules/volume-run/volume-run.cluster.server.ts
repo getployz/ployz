@@ -392,7 +392,7 @@ export type CopyAsker = Pick<RunContext, "organizationId" | "dockerVolume" | "vo
  * the SetVolumeCopy was never sent.
  *
  * Every SetVolumeCopy goes through here, so this is where a step that deletes or may replace a copy is checked: it is
- * sent only to a Server whose capabilities, read over the same session just before, keep a copy that may hold writes no
+ * sent only to a Server whose daemon, asked itself over the same session just before, keeps a copy that may hold writes no
  * other Server has. Otherwise it is refused `server_lacks` and never sent. A pull names `adds`, the Writer's snapshot it
  * adds to, to say it can't replace the slot.
  */
@@ -409,17 +409,13 @@ export const askCopy = Effect.fn("VolumeRun.askCopy")(function* (
   );
   const destroys = destroyedBy(expect, want, adds);
   if (destroys !== null) {
-    const frame = yield* session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(
+    const keeps = yield* session.machineSupports(machine.id, requirements.volumeKeepWritten.capability).pipe(
       clusterRead,
       Effect.mapError((error) => error instanceof ClusterOutOfTime
         ? new ClusterOutOfTime({ inFlight: false })
-        : new SwitchAttemptError(null, `reading what ${machine.name}'s Ployz keeps: ${error.message}`, "unreached")),
+        : new SwitchAttemptError(null, `asking what ${machine.name}'s Ployz keeps: ${sdkFailureMessage(error, [machine])}`, "unreached")),
     );
-    const listed = frame.machines.find((observed) => observed.machine.id === machine.id);
-    if (listed === undefined) {
-      return yield* Effect.fail(new SwitchAttemptError(null, `${machine.name} is missing from the Cluster's report, so it wasn't asked`, "unreached"));
-    }
-    if (!keepsWritten({ capabilities: listed.machine.runtime.capabilities ?? [] })) {
+    if (!keeps) {
       return { ok: false, reason: "server_lacks", copy: null, message: upgradeBeforeSend(asker.volumeName, machine.name, destroys) } satisfies CopyAnswer;
     }
   }

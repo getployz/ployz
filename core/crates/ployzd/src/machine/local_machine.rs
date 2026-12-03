@@ -38,6 +38,7 @@ pub struct LocalMachine {
     /// The daemon's shared Machines view, which route reads use instead of the store.
     machines: Option<crate::corrosion::MachineView>,
     containers: Option<ContainerRuntime>,
+    without_docker_or_volume_plugin: bool,
     plugin: crate::storage::Plugin,
     zpool: PathBuf,
     proc_root: PathBuf,
@@ -105,6 +106,7 @@ pub use bound::{Bound, Cause, Recheck, Seen, Tie, Work};
 pub use call::FullCaller;
 pub(crate) use call::{Call, Caller, Checked, Scope};
 pub(crate) use consumption::ConsumptionLog;
+pub use consumption::LogUnavailable;
 #[cfg(test)]
 pub(crate) use container::names_content;
 pub(crate) use container::{CutRefusal, PlacedHolder};
@@ -250,6 +252,8 @@ pub enum Error {
     #[error("could not keep the record of consumed approvals")]
     ApprovalRecord(#[source] std::io::Error),
     #[error(transparent)]
+    ApprovalRecordUnavailable(#[from] LogUnavailable),
+    #[error(transparent)]
     RecordOwner(#[from] RecordOwnerStopped),
     #[error(transparent)]
     Cluster(#[from] crate::corrosion::Error),
@@ -338,6 +342,7 @@ impl LocalMachine {
             cluster: None,
             machines: None,
             containers: None,
+            without_docker_or_volume_plugin: false,
             plugin: crate::storage::Plugin::default(),
             zpool: PathBuf::from("zpool"),
             proc_root: PathBuf::from("/proc"),
@@ -435,6 +440,28 @@ impl LocalMachine {
     pub(crate) fn with_containers(mut self, containers: Option<ContainerRuntime>) -> Self {
         self.containers = containers;
         self
+    }
+
+    #[must_use]
+    pub fn without_docker_or_volume_plugin(mut self) -> Self {
+        self.containers = None;
+        self.without_docker_or_volume_plugin = true;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn with_empty_storage(self) -> Self {
+        let plugin = crate::storage::test_support::FakePlugin::default();
+        for route in ["Storage.Demote", "Storage.Seal"] {
+            plugin.reply(
+                route,
+                serde_json::json!({"Ok": {"demoted": [], "stuck": [], "failed": []}}),
+            );
+        }
+        let (client, _server) = plugin.serve(&tempfile::tempdir().unwrap().keep());
+        let (runtime, _docker) =
+            crate::docker::test_support::fake_runtime_with(Default::default()).await;
+        self.with_containers(Some(runtime)).with_plugin(client)
     }
 
     /// Whether `other` keeps the creations that settled in the same place this one does.
@@ -580,9 +607,14 @@ impl LocalMachine {
             return peers(machine, container).await;
         }
         let inspected = async {
-            let machines = self.replicated().ok()?.machines().await.ok()?;
-            crate::mesh_peer::inspect_peer(&machines, machine, container, PEER_INSPECT_TIMEOUT)
-                .await
+            let peer = self.replicated().ok()?.peer(&machine).await.ok()??;
+            crate::mesh_peer::inspect_peer(
+                &peer.name,
+                peer.management_address(),
+                container,
+                PEER_INSPECT_TIMEOUT,
+            )
+            .await
         };
         tokio::time::timeout(PEER_INSPECT_TIMEOUT, inspected)
             .await

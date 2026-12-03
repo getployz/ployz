@@ -907,6 +907,8 @@ When a server's release can't serve a feature, the feature names that server:
   such a server waits at "Starting" until you upgrade it, then finishes.
 - **Drain** in Ployz Cloud names the servers to upgrade before it changes anything:
   "Drains need a newer Ployz on web-1".
+- **Deploy** through Ployz Cloud names the server to upgrade before it runs anything:
+  "Deploys need a newer Ployz on web-1. Upgrade it, then deploy again."
 - **Upgrade** off Ployz 0.2.4 that stops partway while the old Ployz keeps running looks like it's
   still going: Cloud waits until the upgrade times out, then shows its result as unknown rather
   than interrupted. Start the upgrade again.

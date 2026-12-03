@@ -93,7 +93,7 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
     );
     assert_eq!(replicated.machines().await.unwrap().observations.len(), 2);
 
-    let target = LocalMachine::new(target_store);
+    let target = LocalMachine::new(target_store).with_empty_storage().await;
     target
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -124,10 +124,13 @@ async fn register_does_not_reconstruct_membership_while_joining() {
     let mut identity = request("peer", public_key);
     identity.machine_id = joiner_store.record().id();
     let registered = register_approved(&entry, &identity).await.unwrap();
-    let joiner = LocalMachine::new(joiner_store).with_cluster(Some((
-        replicated.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
+    let joiner = LocalMachine::new(joiner_store)
+        .with_cluster(Some((
+            replicated.clone(),
+            AdminClient::new("/no/such/ployz-admin.sock"),
+        )))
+        .with_empty_storage()
+        .await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -171,10 +174,13 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
     );
     identity.machine_id = joiner_store.record().id();
     let registered = register_approved(&entry, &identity).await.unwrap();
-    let joiner = LocalMachine::new(joiner_store).with_cluster(Some((
-        replicated.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
+    let joiner = LocalMachine::new(joiner_store)
+        .with_cluster(Some((
+            replicated.clone(),
+            AdminClient::new("/no/such/ployz-admin.sock"),
+        )))
+        .with_empty_storage()
+        .await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -444,6 +450,106 @@ async fn a_member_is_removed_by_its_deleted_row_and_never_by_its_absence() {
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
+#[tokio::test]
+async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
+    use crate::corrosion::fake_cluster::{corrosion_db, held_identity_store};
+
+    let (store, hold, server) = held_identity_store(corrosion_db()).await;
+    store
+        .publish_cluster_network("10.210.0.0/16".parse().unwrap())
+        .await
+        .unwrap();
+    let (data_dir, owner, founder) = open_store("ployzd-member-alias");
+    store.publish_local_machine(&founder).await.unwrap();
+    let local = LocalMachine::new(owner).with_cluster(Some((
+        store.clone(),
+        AdminClient::new("/no/such/ployz-admin.sock"),
+    )));
+    let replicated = local.replicated().unwrap().clone();
+    let peer = |hex: char, octet: u8, key: u8| {
+        let mut peer = founder.clone();
+        peer.id = MachineId::parse(hex.to_string().repeat(32)).unwrap();
+        peer.name = ployz_core::MachineName::parse(format!("peer-{hex}")).unwrap();
+        peer.subnet = format!("10.210.{octet}.0/24").parse().unwrap();
+        peer.public_key = WireGuardPublicKey([key; 32]);
+        peer
+    };
+    let (rekeyed, alias, other) = (peer('b', 2, 9), peer('c', 3, 9), peer('d', 4, 4));
+    for machine in [&rekeyed, &alias, &other] {
+        store.publish_local_machine(machine).await.unwrap();
+    }
+    let members = vec![(&rekeyed).into(), (&alias).into(), (&other).into()];
+    local
+        .owner()
+        .mutate(move |record| record.trust_members(members).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        replicated.peer(&alias.id).await.unwrap(),
+        Some(alias.clone())
+    );
+    assert_eq!(
+        local.machine_at(&other.management_address()).await.unwrap(),
+        Some(other.id)
+    );
+    assert!(
+        local
+            .machine_at(&alias.management_address())
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let gate = hold.hold("SELECT info FROM machines WHERE id = ?", 1);
+    let read = tokio::spawn({
+        let replicated = replicated.clone();
+        let id = alias.id;
+        async move { replicated.peer(&id).await }
+    });
+    gate.wait().await;
+    store.forget_machine(&rekeyed.id).await.unwrap();
+    gate.wait().await;
+    assert_eq!(read.await.unwrap().unwrap(), None);
+    assert!(
+        local
+            .record()
+            .removes_member(alias.id, Some(alias.public_key))
+    );
+    assert_eq!(replicated.peer(&alias.id).await.unwrap(), None);
+    assert_eq!(
+        local.machine_at(&alias.management_address()).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        local.machine_at(&other.management_address()).await.unwrap(),
+        Some(other.id)
+    );
+
+    let gate = hold.hold(
+        "SELECT id FROM machines__crsql_pks WHERE id IN (?, ?) \
+         AND NOT EXISTS (SELECT 1 FROM machines WHERE machines.id = machines__crsql_pks.id)",
+        1,
+    );
+    let sending = tokio::spawn({
+        let local = local.clone();
+        let address = other.management_address();
+        async move { local.machine_at(&address).await }
+    });
+    gate.wait().await;
+    local
+        .forget(ployz_core::ForgetRequest {
+            machine_id: other.id,
+        })
+        .await
+        .unwrap();
+    gate.wait().await;
+    assert_eq!(sending.await.unwrap().unwrap(), None);
+    server.abort();
+    drop(local);
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
 /// An Entry over the SQLite schema Corrosion runs, so Register's SQL guards apply.
 async fn sqlite_entry(
     prefix: &str,
@@ -496,7 +602,7 @@ async fn register_keeps_a_row_its_machine_already_published() {
         Some(joined.clone())
     );
 
-    joined.runtime.running_builds += 1;
+    joined.runtime.building = Some(!joined.runtime.is_building());
     replicated.publish_local_machine(&joined).await.unwrap();
     assert_eq!(
         replicated.machine(joined.id.as_str()).await.unwrap(),
@@ -608,7 +714,10 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
         target_store.record().wireguard_private_key.public_key(),
     );
     identity.machine_id = target_store.record().id();
-    let target = LocalMachine::new(target_store).with_cluster(cluster());
+    let target = LocalMachine::new(target_store)
+        .with_cluster(cluster())
+        .with_empty_storage()
+        .await;
     let registered = register_published(&entry, &identity).await.unwrap();
     let restrictions = registered.restrictions.clone().unwrap();
     target
@@ -676,7 +785,10 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
         target_store.record().wireguard_private_key.public_key(),
     );
     identity.machine_id = target_store.record().id();
-    let target = LocalMachine::new(target_store.clone()).with_cluster(cluster());
+    let target = LocalMachine::new(target_store.clone())
+        .with_cluster(cluster())
+        .with_empty_storage()
+        .await;
     let enroll = |registration| ployz_core::EnrollRequest {
         role: ployz_core::EnrollAs::Member {
             pin: crate::machine::test_support::pin_of(&registration),
@@ -831,7 +943,10 @@ async fn sealing_entry(prefix: &str) -> (LocalMachine, std::path::PathBuf, Joine
     let store = RecordOwner::spawn(LocalMachineStore::open(&dir).unwrap()).unwrap();
     let mut identity = request("joiner", store.record().wireguard_private_key.public_key());
     identity.machine_id = store.record().id();
-    let machine = LocalMachine::new(store).with_cluster(cluster());
+    let machine = LocalMachine::new(store)
+        .with_cluster(cluster())
+        .with_empty_storage()
+        .await;
     (
         entry,
         entry_dir,

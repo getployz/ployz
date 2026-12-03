@@ -70,12 +70,9 @@ pub struct ReplicatedStore {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RuntimeOverlay {
-    pub(crate) running_builds: u32,
-    pub(crate) pool_committable_bytes: Option<u64>,
+    pub(crate) building: bool,
     pub(crate) storage: Option<ployz_core::StorageReading>,
-    pub(crate) disk_sync: Option<ployz_core::DiskSyncReading>,
-    pub(crate) memory_available_bytes: Option<u64>,
-    pub(crate) docker_disk: Option<ployz_core::DockerDiskReading>,
+    pub(crate) docker_disk: Option<ployz_core::DockerDiskFlags>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
 }
 
@@ -260,20 +257,13 @@ pub(crate) fn publishable_machine(
     match local.body() {
         LocalMachineBody::Participating { machine, .. } => {
             let mut machine = machine.clone();
-            machine.runtime.running_builds = overlay.running_builds;
-            machine.runtime.pool_committable_bytes = overlay.pool_committable_bytes;
+            machine.runtime.building = Some(overlay.building);
             machine.runtime.storage = overlay.storage;
-            machine.runtime.disk_sync = overlay.disk_sync;
-            machine.runtime.memory_available_bytes = overlay.memory_available_bytes;
-            machine.runtime.docker_disk =
-                overlay
-                    .docker_disk
-                    .map(|disk| ployz_core::DockerDiskReading {
-                        build_cache_floor_bytes: disk
-                            .build_cache_floor_bytes
-                            .filter(|_| machine.accepts_builds),
-                        ..disk
-                    });
+            machine.runtime.docker_disk_flags =
+                overlay.docker_disk.map(|disk| ployz_core::DockerDiskFlags {
+                    under_build_floor: disk.under_build_floor && machine.accepts_builds,
+                    ..disk
+                });
             machine.runtime.sealing = overlay.sealing;
             machine.runtime.device_enforcement = Some(true);
             machine.runtime.management_identity = Some(local.management_secret().public_key());
@@ -837,6 +827,38 @@ impl ReplicatedStore {
         Ok(snapshot)
     }
 
+    /// The Machine `id` as [`Self::machines`] accepts it, reading every row only when this
+    /// Machine's record doesn't already trust it as a Member.
+    pub(crate) async fn peer(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
+        if let Some(member) = self.pinned_row(id).await? {
+            self.refresh_removed_members().await?;
+            if self.trusts_member(&member) {
+                return Ok(Some(member));
+            }
+        }
+        Ok(self
+            .machines()
+            .await?
+            .observations
+            .into_iter()
+            .find(|machine| machine.id == *id))
+    }
+
+    /// `id`'s row when this Machine's record trusts it as a Member. Trust read before
+    /// [`Self::refresh_removed_members`] misses a deleted Member that shared its key.
+    pub(crate) async fn pinned_row(&self, id: &MachineId) -> Result<Option<Machine>, Error> {
+        Ok(self
+            .machine(id.as_str())
+            .await?
+            .filter(|machine| self.trusts_member(machine)))
+    }
+
+    pub(crate) fn trusts_member(&self, machine: &Machine) -> bool {
+        self.authority
+            .as_ref()
+            .is_some_and(|owner| owner.record().trusts_member(machine))
+    }
+
     pub async fn refresh_removed_members(&self) -> Result<(), Error> {
         if let Some(owner) = &self.authority {
             self.record_removed(owner, &[]).await?;
@@ -943,13 +965,30 @@ impl ReplicatedStore {
     pub async fn containers(
         &self,
     ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                format!("{CONTAINERS_QUERY} ORDER BY id"),
-                [],
-            ))
-            .await?;
+        self.container_rows(Statement::new(
+            format!("{CONTAINERS_QUERY} ORDER BY id"),
+            [],
+        ))
+        .await
+    }
+
+    /// [`Self::containers`] of the rows whose document names `service`.
+    pub(crate) async fn service_containers(
+        &self,
+        service: &QualifiedService,
+    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
+        self.container_rows(Statement::new(
+            format!("{CONTAINERS_QUERY} WHERE namespace = ? AND service_name = ? ORDER BY id"),
+            [json!(service.namespace), json!(service.name)],
+        ))
+        .await
+    }
+
+    async fn container_rows(
+        &self,
+        statement: Statement,
+    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
+        let query = self.api.query(statement).await?;
         let mut observations = Vec::new();
         let mut incomplete_ids = Vec::new();
         for [id, machine_id, encoded] in query.rows(["id", "machine_id", "container"])? {
@@ -1064,13 +1103,34 @@ impl ReplicatedStore {
     pub async fn volumes(
         &self,
     ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
-                [],
-            ))
-            .await?;
+        self.volume_rows(Statement::new(
+            format!("{VOLUMES_QUERY} ORDER BY machine_id, name"),
+            [],
+        ))
+        .await
+    }
+
+    pub(crate) async fn named_volumes(
+        &self,
+        names: &[&DockerVolumeName],
+    ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
+        let names = json!(serde_json::to_string(names)?);
+        self.volume_rows(Statement::new(
+            format!(
+                "{VOLUMES_QUERY} WHERE name IN (SELECT value FROM json_each(?)) \
+                 OR json_extract(volume, '$.id.name') IN (SELECT value FROM json_each(?)) \
+                 ORDER BY machine_id, name"
+            ),
+            [names.clone(), names],
+        ))
+        .await
+    }
+
+    async fn volume_rows(
+        &self,
+        statement: Statement,
+    ) -> Result<ReplicatedObservations<DockerVolume, DockerVolumeId>, Error> {
+        let query = self.api.query(statement).await?;
         let mut rows = Vec::new();
         for [machine_id, name, encoded] in query.rows(["machine_id", "name", "volume"])? {
             rows.push((

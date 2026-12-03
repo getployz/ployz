@@ -43,7 +43,8 @@ impl LocalMachine {
         };
         let mut raised = self
             .approvals
-            .raise_floors(cluster, &forgets, Timestamp::now())?
+            .raise_floors(cluster, forgets, Timestamp::now())
+            .await?
             .into_iter();
         let outcomes = opened
             .into_iter()
