@@ -96,7 +96,7 @@ export const findGithubPushRun = Effect.fn("Github.findPushRun")(function* (inpu
   const repository = yield* repositoryOf(input.access, input.repositoryId);
   const runs = yield* (yield* GithubAuthority).buildRuns({ ...repository, headSha: input.commit, event: "push" });
   const run = runs.find((found) => found.headSha === input.commit && found.event === "push");
-  return run === undefined ? null : { runId: run.id, runUrl: run.url, completed: run.status === "completed" };
+  return run === undefined ? null : { runId: run.id, runUrl: run.url, completed: run.status === "completed", attempt: run.attempt ?? null };
 });
 
 export type GithubRunRef = { access: GithubAccess; fullName: string; runId: number };
@@ -113,6 +113,13 @@ export const cancelGithubRun = Effect.fn("Github.cancelRun")(function* (input: G
 export const rerunGithubRun = Effect.fn("Github.rerunRun")(function* (input: { access: GithubAccess; repositoryId: number; runId: number }) {
   const repository = yield* repositoryOf(input.access, input.repositoryId);
   yield* (yield* GithubAuthority).rerunBuild({ ...repository, runId: input.runId });
+});
+
+/** Which attempt of a run GitHub runs now, when its answer names it, and whether that attempt completed. */
+export const githubRunAttempt = Effect.fn("Github.runAttempt")(function* (input: { access: GithubAccess; repositoryId: number; runId: number }) {
+  const repository = yield* repositoryOf(input.access, input.repositoryId);
+  const run = yield* (yield* GithubAuthority).buildRun({ ...repository, runId: input.runId });
+  return { attempt: run.attempt ?? null, completed: run.status === "completed" };
 });
 
 export const githubRunCompleted = Effect.fn("Github.runCompleted")(function* (input: GithubRunRef) {

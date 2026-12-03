@@ -493,16 +493,26 @@ pub async fn github_rule_check_in(
     })
 }
 
-/// What [`github_rule_check_ins`] answers: one check-in per build the run took.
+/// What [`github_rule_check_ins`] answers: one check-in per build the run took that
+/// can start, and why each other one failed.
 #[derive(Clone, Debug, Serialize)]
 pub struct RuleCheckIns {
     pub builds: Vec<RuleCheckIn>,
+    pub failed: Vec<Unstartable>,
+}
+
+/// A build the run took that failed before its runner could start it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Unstartable {
+    pub service: ServiceName,
+    pub message: String,
 }
 
 /// A rule build's runner checks in once for every build `ids` its run took
 /// ([`ConfigStore::github_close_cohort`]), all of one Organization, whose Servers
 /// `connections` reach: for each, what [`github_rule_check_in`] answers for one. A build
-/// whose rule or inputs no longer read fails at once, saying why, and is left out.
+/// whose rule or inputs no longer read fails at once, saying why, and is named in
+/// `failed`.
 ///
 /// # Errors
 /// As [`github_rule_check_in`] for the Cluster's keys.
@@ -531,6 +541,7 @@ pub async fn github_rule_check_ins(
         .parse()
         .map_err(|_| RpcError::unauthenticated("The token names no run".to_owned()))?;
     let mut checked_in = Vec::with_capacity(ids.len());
+    let mut failed = Vec::new();
     for id in ids {
         let taken = rule_build(&store, &claims, Some(id.clone()), &commit)
             .await
@@ -549,9 +560,12 @@ pub async fn github_rule_check_ins(
             Ok(build) => checked_in.push(build),
             Err(error) => {
                 tracing::warn!(%error, "a build of a run's check-in could not start");
-                let end = GithubEnd::Failed {
-                    message: format!("Ployz couldn't start this build: {}", error.message),
-                };
+                let message = format!("Ployz couldn't start this build: {}", error.message);
+                failed.push(Unstartable {
+                    service: id.service.clone(),
+                    message: message.clone(),
+                });
+                let end = GithubEnd::Failed { message };
                 let ended =
                     store_call(&store, move |store| store.github_run_end(&id, run_id, &end)).await;
                 if let Err(error) = ended {
@@ -561,7 +575,10 @@ pub async fn github_rule_check_ins(
         }
     }
     Ok(Dialed {
-        outcome: RuleCheckIns { builds: checked_in },
+        outcome: RuleCheckIns {
+            builds: checked_in,
+            failed,
+        },
         foreign,
     })
 }
@@ -2023,7 +2040,7 @@ mod tests {
             event_name: "push".into(),
         };
         store
-            .github_close_cohort(&claims, ployz_store::testing::shop::H1)
+            .github_close_cohort(&claims, ployz_store::testing::shop::H1, true)
             .unwrap();
         let (status, message) = finish(&store, &web).await;
         assert_eq!(
