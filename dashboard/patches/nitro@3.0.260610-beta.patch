@@ -10,7 +10,7 @@ index cb8ac534cfaa958ceaab2886063437b2aff2194f..90c6ec50e2fb2c229c62bbbbeb69c644
  }
  export function trapUnhandledErrors() {
 diff --git a/dist/runtime/internal/vite/dev-worker.mjs b/dist/runtime/internal/vite/dev-worker.mjs
-index bfc182bce14a25194c85538439ca9e7f7d55e25b..3432a95781c5ab8528034b1eda66481cf76876e4 100644
+index bfc182bce14a25194c85538439ca9e7f7d55e25b..79907d2334aaad8d3fa65d8bf3df1a294df5af64 100644
 --- a/dist/runtime/internal/vite/dev-worker.mjs
 +++ b/dist/runtime/internal/vite/dev-worker.mjs
 @@ -50,7 +50,7 @@ class ViteEnvRunner {
@@ -18,24 +18,22 @@ index bfc182bce14a25194c85538439ca9e7f7d55e25b..3432a95781c5ab8528034b1eda66481c
      this.runner = new ModuleRunner({ transport }, evaluator, debug);
  
 -    this.reload();
-+    this.loading = this.reload();
++    this.firstImport = this.reload();
    }
  
    async reload() {
-@@ -67,9 +67,9 @@ class ViteEnvRunner {
+@@ -67,9 +67,7 @@ class ViteEnvRunner {
    // they propagate to the caller (the nitro app's error handler or the
    // env-runner fetch boundary below).
    async fetch(req, init) {
 -    for (let i = 0; i < 5 && !(this.entry || this.entryError); i++) {
 -      await new Promise((r) => setTimeout(r, 100 * Math.pow(2, i)));
 -    }
-+    // A request that arrives while the entry's first import still runs waits for it, however long a cold
-+    // import takes, instead of failing with a 503 after a fixed 3.1 s of polling.
-+    await this.loading;
++    await this.firstImport;
      if (this.entryError) {
        throw this.entryError;
      }
-@@ -100,10 +100,18 @@ function rpc(name, data, timeout = 3000) {
+@@ -100,10 +98,18 @@ function rpc(name, data, timeout = 3000) {
    });
  }
  
