@@ -488,7 +488,10 @@ impl Remote {
         }
         let mut create = self.ssh();
         create.arg(command);
-        transfer_status(self.run(&mut tokio::process::Command::from(create)).await)
+        transfer_status(
+            self.run_hiding_user(&mut tokio::process::Command::from(create))
+                .await,
+        )
     }
 
     /// Have the host download `release`'s archive into `directory` itself and extract its
@@ -534,7 +537,10 @@ impl Remote {
             transfer.arg(bootstrap.archive());
         }
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
-        transfer_status(self.run(&mut tokio::process::Command::from(transfer)).await)
+        transfer_status(
+            self.run_hiding_user(&mut tokio::process::Command::from(transfer))
+                .await,
+        )
     }
 
     async fn verify(&self, daemon: &str) -> Result<(), ProvisionError> {
@@ -564,14 +570,17 @@ impl Remote {
         );
         let mut command = self.ssh();
         command.arg(remote_command(daemon, arguments, via_sudo, &environment));
-        installer_status(self.run(&mut tokio::process::Command::from(command)).await)
+        installer_status(
+            self.run_hiding_user(&mut tokio::process::Command::from(command))
+                .await,
+        )
     }
 
     async fn cleanup(&self, directory: &str) -> Result<(), ProvisionError> {
         let mut cleanup = self.ssh();
         cleanup.arg(format!("rm -rf -- {}", shell::quote(directory)));
         let status = self
-            .run(&mut tokio::process::Command::from(cleanup))
+            .run_hiding_user(&mut tokio::process::Command::from(cleanup))
             .await
             .map_err(ProvisionError::Cleanup)?;
         if status.success() {
@@ -627,13 +636,11 @@ impl Remote {
         format!(
             "ssh -o BatchMode=yes {port}-i {} {} true",
             shell::quote(&self.key.to_string_lossy()),
-            shell::quote(&self.without_user(self.destination.target()))
+            shell::quote(&format!("<USER>@{}", self.destination.host()))
         )
     }
 
-    /// Run ssh or scp to its end, passing on what it says itself, which repeats the
-    /// destination as typed, without the user.
-    async fn run(
+    async fn run_hiding_user(
         &self,
         command: &mut tokio::process::Command,
     ) -> io::Result<std::process::ExitStatus> {
@@ -643,7 +650,11 @@ impl Remote {
         if let Some(stderr) = child.stderr.take() {
             let mut reader = tokio::io::BufReader::new(stderr);
             let mut bytes = Vec::new();
-            while reader.read_until(b'\n', &mut bytes).await? != 0 {
+            while reader
+                .read_until(b'\n', &mut bytes)
+                .await
+                .is_ok_and(|read| read != 0)
+            {
                 crate::ui::note_inline(self.without_user(&String::from_utf8_lossy(&bytes)));
                 bytes.clear();
             }
@@ -651,9 +662,8 @@ impl Remote {
         child.wait().await
     }
 
-    /// `said` with the destination's user, which may be a session token, as `<USER>`.
     fn without_user(&self, said: &str) -> String {
-        said.replace(self.destination.user(), "<USER>")
+        said.replace(&format!("{}@", self.destination.user()), "<USER>@")
     }
 
     async fn log_in(&self) -> Result<RemoteHost, ProvisionError> {
@@ -691,7 +701,7 @@ impl Remote {
                 "sudo -n true"
             });
             let status = self
-                .run(tokio::process::Command::from(sudo).kill_on_drop(true))
+                .run_hiding_user(tokio::process::Command::from(sudo).kill_on_drop(true))
                 .await
                 .map_err(ProvisionError::Sudo)?;
             if !status.success() {
@@ -789,7 +799,7 @@ fn remove_command(destination: &SshDestination, key: &Path, directory: &str) -> 
     format!(
         "ssh {port}-i {} {} rm -rf -- {}",
         shell::quote(&key.to_string_lossy()),
-        destination.target(),
+        shell::quote(&format!("<USER>@{}", destination.host())),
         shell::quote(directory)
     )
 }
@@ -1265,7 +1275,7 @@ mod tests {
                 Path::new("/home/me/my keys/id"),
                 "/tmp/ployz-bootstrap-1"
             ),
-            "ssh -i '/home/me/my keys/id' root@host rm -rf -- '/tmp/ployz-bootstrap-1'"
+            "ssh -i '/home/me/my keys/id' '<USER>@host' rm -rf -- '/tmp/ployz-bootstrap-1'"
         );
     }
 

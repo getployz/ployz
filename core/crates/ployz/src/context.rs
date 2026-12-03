@@ -854,7 +854,6 @@ impl SshDestination {
         &self.target
     }
 
-    /// The user, which may be a session token.
     #[must_use]
     pub(crate) fn user(&self) -> &str {
         self.target

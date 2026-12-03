@@ -35,6 +35,7 @@ pub(in crate::handlers) fn add(
     let storage = super::provision::resolve_storage(root)?;
     let no_install = matches.get_flag("no-install");
     let runtime = runtime()?;
+    let shown = crate::context::redacted(destination).to_string();
     let assigned = runtime.block_on(async {
         let mut entry = connect_context_chosen(matches, Some(&context_name)).await?;
         let entry_id = match entry.entry_machine() {
@@ -52,7 +53,7 @@ pub(in crate::handlers) fn add(
         let own_device = crate::device::key::load(&crate::device::key::path(config.path()))?
             .map(|secret| crate::device::key::public(&secret));
         let entry_answers = entry.answers_for_itself(&entry_id);
-        require_a_pin(own_device.is_some() || entry_answers, destination)?;
+        require_a_pin(own_device.is_some() || entry_answers, &shown)?;
         if !no_install {
             super::provision::provision(root, &storage).await?;
         }
@@ -64,10 +65,10 @@ pub(in crate::handlers) fn add(
         };
         let (details, mut token) =
             machine::inspect_token(&mut target_client, token_request.clone()).await?;
-        require_another_entry(entry_id, token.id, destination)?;
+        require_another_entry(entry_id, token.id, &shown)?;
         // Before the reset, so a taken name leaves the Server as it was.
         let name = machine::machine_name(requested_name, &token);
-        require_free_name(&snapshot, token.id, &name, destination)?;
+        require_free_name(&snapshot, token.id, &name, &shown)?;
         let history = config.path().with_extension("enrollment");
         // A Server still joining under this identity resumes: an approved join stays unlisted
         // until its confirmation is relayed below.
