@@ -92,6 +92,14 @@ pub enum ContainerWant {
         drain: crate::Drain,
         #[serde(default)]
         stop: crate::StopOptions,
+        /// The Deploy run this stop is part of. A Machine advertising
+        /// [`crate::RESTORE_HANDOFF_CAPABILITY`] refuses it once a Restore refused that run,
+        /// and keeps the run's hand-off of the copy. A stop with no run is a person's: it
+        /// ends any hand-off of the copy, so no Restore starts it again. An older Machine
+        /// ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        run: Option<crate::DeploymentLogId>,
     },
     Gone {
         container: ContainerLocator,
@@ -116,7 +124,66 @@ pub enum ContainerWant {
         run: crate::DeploymentLogId,
         /// The rotation the caller read; `None` checks nothing.
         expect: Option<crate::CopyRotation>,
+        /// The slot of the copy that takes this one's place in a stop-first Deploy. A
+        /// Machine advertising [`crate::RESTORE_HANDOFF_CAPABILITY`] marks the hand-off
+        /// in the write of Held, so a Restore of `run` can put the copy back. A want the
+        /// copy already meets marks nothing. An older Machine ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        handoff: Option<SlotKey>,
     },
+}
+
+/// Restore the copies `run` handed off to a stop-first replacement of `service` on this
+/// Machine. The Machine first refuses, for good, every later create, start, Held, In and
+/// stop `run` asks of the Service here, then puts each handed-off copy back: it removes
+/// the replacement unless that serves, starts the old copy, and routes it once healthy. A
+/// Restore resent, or cut off by a restart, picks up where it stopped.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreHandoffRequest {
+    pub run: crate::DeploymentLogId,
+    pub service: crate::QualifiedService,
+}
+
+/// How a Restore ended for each copy `run` handed off. Empty when nothing was handed
+/// off, or an earlier Restore already ended each hand-off: its copies' rotations say how.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct HandoffsRestored {
+    pub copies: Vec<HandoffRestored>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct HandoffRestored {
+    /// The copy the run handed off.
+    pub old: ContainerId,
+    pub outcome: HandoffOutcome,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum HandoffOutcome {
+    /// The old copy runs, healthy and In.
+    Restored,
+    /// The replacement is In, so it stays, and the old copy is left as it is. In alone
+    /// doesn't say the replacement is healthy.
+    KeptReplacement { replacement: ContainerId },
+    /// A person's stop, an Out or a removal ended the hand-off first, so the copy is left
+    /// as that left it.
+    Released,
+    /// The step failed. The hand-off ends, and the run stays refused.
+    Failed { step: RestoreStep, message: String },
+}
+
+/// A step of a Restore.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreStep {
+    /// Taking the replacement out of routing and removing it.
+    RemoveReplacement,
+    /// Starting the old copy.
+    StartOld,
+    /// Waiting for the old copy's health and routing it.
+    BringOldIn,
 }
 
 /// The rotation a `Running` want asks for.
@@ -493,7 +560,8 @@ impl ContainerRefusal {
             | ContainerRefusalReason::RotationMismatch
             | ContainerRefusalReason::InRotation
             | ContainerRefusalReason::ImageDiffers
-            | ContainerRefusalReason::ForeignVolume => RpcErrorCode::Conflict,
+            | ContainerRefusalReason::ForeignVolume
+            | ContainerRefusalReason::RunRestored => RpcErrorCode::Conflict,
             ContainerRefusalReason::ImagePullFailed | ContainerRefusalReason::Unrecognized => {
                 RpcErrorCode::Internal
             }
@@ -534,6 +602,8 @@ pub enum ContainerRefusalReason {
     ImageDiffers,
     /// A Volume on this Machine carries data of another origin than the spec expects.
     ForeignVolume,
+    /// A Restore refused the want's Deploy run for the Service on this Machine.
+    RunRestored,
     #[serde(other)]
     Unrecognized,
 }

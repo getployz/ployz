@@ -69,6 +69,7 @@ pub async fn stop_routed(
             container: ContainerLocator::Id(container_id),
             run: held_for(),
             expect: None,
+            handoff: None,
         },
     )
     .await?;
@@ -79,6 +80,7 @@ pub async fn stop_routed(
             container: ContainerLocator::Id(container_id),
             drain: Drain::DEFAULT,
             stop,
+            run: None,
         },
     )
     .await
@@ -191,6 +193,7 @@ pub async fn stop(
             container: ContainerLocator::Id(container_id),
             drain: Drain::DEFAULT,
             stop: StopOptions::default(),
+            run: None,
         },
     )
     .await

@@ -1373,9 +1373,9 @@ async fn execute_operation<C: MachineOperations>(
         } => match inspect(client, machine_id, container_id).await {
             Ok(details) => stop_old_copy(
                 client,
-                index,
-                progress,
+                (index, progress),
                 &details.container,
+                None,
                 shared,
                 cancellation,
             )
@@ -1433,7 +1433,7 @@ async fn execute_operation<C: MachineOperations>(
             if replacement.spec.update.order.stops_first() {
                 let old = shared
                     .stop_first
-                    .inspect(client, progress, shared, index, cancellation)
+                    .inspect(client, (progress, slots), shared, index, cancellation)
                     .await?;
                 let run = SlotRun {
                     machine_id: &replacement.machine_id,
@@ -1502,7 +1502,7 @@ async fn execute_operation<C: MachineOperations>(
         DeployOperation::StopHook {
             machine_id,
             container_id,
-        } => stop(client, machine_id, container_id, Drain::NONE, None)
+        } => stop(client, machine_id, container_id, Drain::NONE, None, None)
             .await
             .map(|()| Ran::default())
             .map_err(Into::into),
@@ -1530,13 +1530,15 @@ async fn execute_operation<C: MachineOperations>(
     }
 }
 
-/// Stop a Container; one already gone counts as stopped.
+/// Stop a Container for `run`, when the stop is part of this Deploy's run; one already
+/// gone counts as stopped.
 async fn stop<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
     container_id: &ContainerId,
     drain: Drain,
     grace_period_seconds: Option<u16>,
+    run: Option<&DeploymentLogId>,
 ) -> Result<(), ExecutionError> {
     ignore_not_found(
         client
@@ -1549,6 +1551,7 @@ async fn stop<C: MachineOperations>(
                         signal: None,
                         grace_period_seconds,
                     },
+                    run: run.cloned(),
                 },
             )
             .await

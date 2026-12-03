@@ -5,8 +5,8 @@ use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
     CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, StopOptions,
-    Unacked,
+    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
+    StopOptions, Unacked,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -398,16 +398,20 @@ impl From<Waited> for Rotated {
     }
 }
 
+/// Holds `copy` for `run`. A stop-first Deploy names the `handoff` slot of the copy that
+/// takes this one's place, so the owner can put this one back if the run never ends.
 pub(crate) async fn hold<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     run: DeploymentLogId,
+    handoff: Option<SlotKey>,
     cancellation: &CancellationToken,
 ) -> Result<Rotated, RpcError> {
     let want = ContainerWant::Held {
         container: copy.locator(),
         run: run.clone(),
         expect: Some(copy.rotation.clone()),
+        handoff,
     };
     let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
@@ -734,7 +738,7 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
             CopyRotation::Pending => observed.deploy_label().unwrap_or_else(fresh_run),
             CopyRotation::In | CopyRotation::Out => fresh_run(),
         };
-        let step = hold(client, &copy, run.clone(), cancellation).await;
+        let step = hold(client, &copy, run.clone(), None, cancellation).await;
         if copy.rotation == CopyRotation::In {
             let failed = match step {
                 Ok(Rotated::Cancelled) => Some(RpcError::unavailable(
@@ -810,7 +814,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let stopped = match hold(client, &copy, run.clone(), cancellation).await {
+    let stopped = match hold(client, &copy, run.clone(), None, cancellation).await {
         Ok(rotated) => match rotated.failure() {
             Ok(()) => stopped(client, &held, stop).await,
             // Answered before the Machine acted, so there is nothing to put back.
@@ -937,6 +941,7 @@ async fn stopped<C: CopyLifecycle>(
         container: copy.locator(),
         drain: Drain::DEFAULT,
         stop,
+        run: None,
     };
     client
         .ensure_unsettled(&copy.machine_id, want)

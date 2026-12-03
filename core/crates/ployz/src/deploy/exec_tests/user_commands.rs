@@ -225,6 +225,7 @@ fn held(run: &DeploymentLogId, expect: CopyRotation) -> ContainerWant {
         container: id(),
         run: run.clone(),
         expect: Some(expect),
+        handoff: None,
     }
 }
 
@@ -236,6 +237,7 @@ fn stopped() -> ContainerWant {
             signal: None,
             grace_period_seconds: None,
         },
+        run: None,
     }
 }
 

@@ -3283,6 +3283,43 @@ async fn a_cancelled_stop_first_stops_the_new_copy_before_the_old_copy_returns()
     client.assert_done();
 }
 
+/// The owner marks only the old copy as handed off, so a Restore of the run never takes
+/// the run's own copy for one, and every stop names the run a Restore refuses.
+#[tokio::test(start_paused = true)]
+async fn a_stop_first_hold_hands_the_old_copy_to_the_new_slot_and_its_stops_name_the_run() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
+    let cancellation = CancellationToken::new();
+    let client = Scripted {
+        read_latency: true,
+        cancel_on_move: Some((Move::To(new, CopyRotation::In), cancellation.clone())),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Stop(machine, old)),
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            ok(Call::Stop(machine, new)),
+            ok(Call::Restart(machine, old)),
+            ok(Call::Remove(machine, new)),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    execute_reported(&plan, &[machine], &client, &cancellation).await;
+
+    let slot = client.slots.lock().unwrap().first().cloned();
+    assert!(slot.is_some(), "the new copy was made in a slot");
+    assert_eq!(
+        *client.hand_offs.lock().unwrap(),
+        [(old, slot), (new, None)]
+    );
+    assert_eq!(
+        *client.stop_runs.lock().unwrap(),
+        [(old, Some(run_id())), (new, Some(run_id()))]
+    );
+    client.assert_done();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_restored_old_copy_whose_listing_is_unconfirmed_keeps_the_new_copy_stopped() {
     let machine = machine('1');

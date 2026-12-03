@@ -378,6 +378,33 @@ impl Lifecycle {
         Ok(self.specs.set_stopped(container_id, run).await?)
     }
 
+    /// Refuse `run` for `service` for good, and answer the hand-offs it left open, in one
+    /// write. The caller holds the Service's claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the Machine database cannot be written.
+    pub async fn refuse_run(
+        &self,
+        run: &ployz_core::DeploymentLogId,
+        service: &ployz_core::QualifiedService,
+    ) -> Result<Vec<super::Handoff>, Error> {
+        Ok(self.specs.refuse_run(run, service).await?)
+    }
+
+    /// End the copy's hand-off, only `run`'s when one is named.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the Machine database cannot be written.
+    pub async fn release_handoff(
+        &self,
+        container_id: &ContainerId,
+        run: Option<&ployz_core::DeploymentLogId>,
+    ) -> Result<(), Error> {
+        Ok(self.specs.release_handoff(container_id, run).await?)
+    }
+
     /// Report this Container as `stopping` until the returned Withdrawal drops,
     /// so the Ingress Proxies stop routing to it before it stops. Each operation
     /// holds its own; the Container returns to ingress once none is held.

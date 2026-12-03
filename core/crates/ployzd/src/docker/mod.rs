@@ -90,7 +90,7 @@ pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService, ProcessIdentity};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
-pub use spec_store::{Error as SpecStoreError, FloorTurn, MachineSpecStore};
+pub use spec_store::{Error as SpecStoreError, FloorTurn, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
@@ -343,17 +343,23 @@ impl RotationTurn<'_> {
         &self.rotation
     }
 
-    /// Record `rotation` and republish observations at once, without a Docker event.
+    /// Record `rotation` and republish observations at once, without a Docker event. A
+    /// rotation that ends the copy's hand-off ends it in the same write, and `handoff`
+    /// marks one.
     ///
     /// # Errors
     ///
     /// Returns [`Error::RotationMoved`] when the rotation changed since the read, and an
     /// error when the Machine database cannot be written.
-    pub async fn write(self, rotation: &ployz_core::CopyRotation) -> Result<(), Error> {
+    pub async fn write(
+        self,
+        rotation: &ployz_core::CopyRotation,
+        handoff: Option<&Handoff>,
+    ) -> Result<(), Error> {
         if self
             .runtime
             .specs
-            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation)
+            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation, handoff)
             .await?
         {
             Ok(())
@@ -664,6 +670,72 @@ impl Observation {
         container_ids: Vec<ContainerId>,
     ) -> Result<BTreeMap<ContainerId, ployz_core::CopyRotation>, Error> {
         Ok(self.specs.rotations(container_ids).await?)
+    }
+
+    /// The copy's open hand-off, if a stop-first run marked one.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the Machine database cannot be read.
+    pub async fn handoff(&self, container_id: &ContainerId) -> Result<Option<Handoff>, Error> {
+        Ok(self.specs.handoff(container_id).await?)
+    }
+
+    /// Whether a Restore refused `run` for `service` on this Machine.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the Machine database cannot be read.
+    pub async fn run_refused(
+        &self,
+        run: &ployz_core::DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<bool, Error> {
+        Ok(self.specs.run_refused(run, service).await?)
+    }
+
+    /// The run a start of `container_id`, a copy of `service`, is refused for: a Restore
+    /// refused the run its `ployz.deployment.id` label names, and the copy never left
+    /// Pending. Reads Docker only while the Service has a refused run.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker or the Machine database cannot be read.
+    pub async fn restored_start(
+        &self,
+        container_id: &ContainerId,
+        service: &QualifiedService,
+    ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
+        if !self.specs.refuses_any(service).await? {
+            return Ok(None);
+        }
+        let inspected = self.docker.inspect(container_id).await?;
+        let label = inspected
+            .labels()
+            .and_then(|labels| labels.get(labels::DEPLOYMENT_ID))
+            .and_then(|label| ployz_core::DeploymentLogId::parse(label).ok());
+        let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
+        let effect = ployz_decide::handoff::RunEffect::Start {
+            label: label.as_ref(),
+            rotation: &rotation,
+        };
+        let Some(run) = effect.fenced_run() else {
+            return Ok(None);
+        };
+        Ok(self
+            .specs
+            .run_refused(run, service)
+            .await?
+            .then(|| run.clone()))
+    }
+
+    /// The hand-offs whose Restore a restart cut off.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the Machine database cannot be read.
+    pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {
+        Ok(self.specs.restoring().await?)
     }
 
     /// Every managed Container's ID. A Container a container-level restore recreated

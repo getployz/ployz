@@ -501,7 +501,7 @@ impl Node {
             .rotation_turn(&container)
             .await
             .unwrap()
-            .write(&rotation)
+            .write(&rotation, None)
             .await
             .unwrap();
     }
@@ -818,6 +818,7 @@ fn held(container: ContainerId, run: &str, expect: Option<CopyRotation>) -> Cont
         container: id(container),
         run: self::run(run),
         expect,
+        handoff: None,
     }
 }
 
@@ -2869,3 +2870,6 @@ async fn a_resend_during_a_leave_re_observes_its_copy() {
     node.fake.refuse_stop.store(false, Ordering::SeqCst);
     takes_creations_again(node, "a failed Leave").await;
 }
+
+#[path = "restore_fleet_tests.rs"]
+mod restore;

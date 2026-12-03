@@ -140,6 +140,7 @@ pub(super) async fn interrupt_hook<C: MachineOperations>(
                     signal: None,
                     grace_period_seconds: Some(0),
                 },
+                run: None,
             },
         )
         .await

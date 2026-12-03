@@ -6,8 +6,8 @@ use super::{
     cleanup,
 };
 use super::{
-    GroupRecord, OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at,
-    remove_by_id, stop,
+    GroupRecord, OperationFailure, Ran, Shared, Slots, health_error, inspect, machine_error,
+    operation_at, remove_by_id, stop,
 };
 use crate::deploy::cleanup::{EmptyPolicy, NotIn, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
@@ -16,10 +16,11 @@ use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerLocator, ContainerObservation, ContainerRefusalReason,
-    ContainerRuntimeObservation, ContainerWant, CopyRotation, Drain, ExecutionError, MachineAction,
-    MachineId, OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec,
-    RpcError, RpcErrorCode, RunRotation, RunTarget,
+    AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerObservation,
+    ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
+    DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId, OperationPhase,
+    QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode,
+    RunRotation, RunTarget, SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -209,8 +210,15 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
                 | ContainerRuntimeObservation::Restarting
                 | ContainerRuntimeObservation::Unknown { .. } => true,
             };
-            let stopped =
-                stop_old_copy(client, index, progress, &old, shared, cancellation).await?;
+            let stopped = stop_old_copy(
+                client,
+                (index, progress),
+                &old,
+                Some(&run.slot),
+                shared,
+                cancellation,
+            )
+            .await?;
             // A copy that was neither serving nor running has nothing to restore.
             (was_running || stopped.rotation != CopyRotation::Pending)
                 .then(|| (old.resolved_spec.clone(), stopped))
@@ -246,24 +254,27 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
 }
 
 /// An In copy is Held for this run so a failed Service can bring it back; a
-/// copy another run holds goes Out, since Held never passes between runs.
+/// copy another run holds goes Out, since Held never passes between runs. A
+/// replacement names its new copy's `handoff` slot, which the owner marks.
 /// Returns the copy as it now is, or `None` when it needs no withdrawal.
 pub(super) async fn withdraw<C: MachineOperations>(
     client: &C,
     old: &ContainerObservation,
+    handoff: Option<&SlotKey>,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Option<(cleanup::Copy, Result<cleanup::Rotated, RpcError>)> {
     let mut copy = cleanup::Copy::observed(old);
+    let run = shared.plan.run();
     let (step, now) = match &copy.rotation {
         CopyRotation::Pending | CopyRotation::Out => return None,
         _ if !shared.plan.routed(&old.identity()) => return None,
         CopyRotation::In => (
-            cleanup::hold(client, &copy, shared.plan.run().clone(), cancellation).await,
-            CopyRotation::Held(shared.plan.run().clone()),
+            cleanup::hold(client, &copy, run.clone(), handoff.cloned(), cancellation).await,
+            CopyRotation::Held(run.clone()),
         ),
-        CopyRotation::Held(run) if run == shared.plan.run() => (
-            cleanup::hold(client, &copy, shared.plan.run().clone(), cancellation).await,
+        CopyRotation::Held(held) if held == run => (
+            cleanup::hold(client, &copy, run.clone(), handoff.cloned(), cancellation).await,
             copy.rotation.clone(),
         ),
         CopyRotation::Held(_) => (
@@ -436,14 +447,22 @@ pub(super) async fn remove_container<C: MachineOperations>(
 
 pub(super) async fn stop_old_copy<C: MachineOperations>(
     client: &C,
-    index: usize,
-    progress: &Progress,
+    (index, progress): (usize, &Progress),
     old: &ContainerObservation,
+    handoff: Option<&SlotKey>,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Result<cleanup::Copy, ExecutionError> {
     let stopping = progress.step(StepName::StoppingOld, Some(&old.resolved_spec.name));
-    let stopped = stop_old_copy_now(client, index, progress, old, shared, cancellation).await;
+    let stopped = stop_old_copy_now(
+        client,
+        (index, progress),
+        old,
+        handoff,
+        shared,
+        cancellation,
+    )
+    .await;
     if stopped.is_ok() {
         stopping.done();
     }
@@ -452,9 +471,9 @@ pub(super) async fn stop_old_copy<C: MachineOperations>(
 
 async fn stop_old_copy_now<C: MachineOperations>(
     client: &C,
-    index: usize,
-    progress: &Progress,
+    (index, progress): (usize, &Progress),
     old: &ContainerObservation,
+    handoff: Option<&SlotKey>,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Result<cleanup::Copy, ExecutionError> {
@@ -466,7 +485,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
         Claim::Own => {}
     }
     let mut copy = cleanup::Copy::observed(old);
-    if let Some((withdrawn, step)) = withdraw(client, old, shared, cancellation).await {
+    if let Some((withdrawn, step)) = withdraw(client, old, handoff, shared, cancellation).await {
         let now = withdrawn.rotation;
         progress.set_running(
             index,
@@ -497,7 +516,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
         leave_unstopped(client, progress, &copy, shared, left).await;
         return Err(error);
     }
-    stop_withdrawn(client, index, progress, &copy).await?;
+    stop_withdrawn(client, index, progress, &copy, shared.plan.run()).await?;
     Ok(copy)
 }
 
@@ -508,7 +527,7 @@ pub(super) async fn stop_held<C: MachineOperations>(
     shared: &Shared<'_>,
     copy: cleanup::Copy,
 ) -> Result<cleanup::Copy, ExecutionError> {
-    match stop_withdrawn(client, index, progress, &copy).await {
+    match stop_withdrawn(client, index, progress, &copy, shared.plan.run()).await {
         Ok(()) => Ok(copy),
         Err(error) => {
             let left = left_by(error.clone());
@@ -523,6 +542,7 @@ pub(super) async fn stop_withdrawn<C: MachineOperations>(
     index: usize,
     progress: &Progress,
     copy: &cleanup::Copy,
+    run: &DeploymentLogId,
 ) -> Result<(), ExecutionError> {
     progress.set_running(index, OperationPhase::StoppingContainer);
     Row { progress, index }
@@ -532,6 +552,7 @@ pub(super) async fn stop_withdrawn<C: MachineOperations>(
             &copy.container_id,
             Drain::DEFAULT,
             None,
+            Some(run),
         ))
         .await
 }
@@ -799,7 +820,7 @@ impl<'a> StopFirstSteps<'a> {
     pub(super) async fn inspect<C: MachineOperations>(
         &self,
         client: &C,
-        progress: &Progress,
+        (progress, slots): (&Progress, &Slots<'_>),
         shared: &Shared<'_>,
         index: usize,
         cancellation: &CancellationToken,
@@ -811,7 +832,17 @@ impl<'a> StopFirstSteps<'a> {
             .ready
             .get_or_init(|| async {
                 let mut old = BTreeMap::new();
+                let mut handoffs = BTreeMap::new();
                 for (task, operation) in &step.tasks {
+                    handoffs.insert(
+                        *task,
+                        slots.slot(
+                            ContainerKind::ServiceContainer,
+                            &operation.spec,
+                            *task,
+                            Some(operation.old_container_id),
+                        ),
+                    );
                     let observed =
                         match inspect(client, &operation.machine_id, &operation.old_container_id)
                             .await
@@ -826,7 +857,7 @@ impl<'a> StopFirstSteps<'a> {
                         };
                     old.insert(*task, observed);
                 }
-                withdraw_step(client, progress, shared, old, cancellation).await
+                withdraw_step(client, progress, shared, old, &handoffs, cancellation).await
             })
             .await;
         if let Some(error) = &inspected.failed {
@@ -893,6 +924,7 @@ async fn withdraw_step<C: MachineOperations>(
     progress: &Progress,
     shared: &Shared<'_>,
     mut old: BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>,
+    handoffs: &BTreeMap<usize, SlotKey>,
     cancellation: &CancellationToken,
 ) -> Inspected {
     // A dead run's Pending copies were never routed, so when the step
@@ -942,7 +974,8 @@ async fn withdraw_step<C: MachineOperations>(
     let withdrawals = join_all(old.iter().filter_map(|(task, observed)| {
         let observed = observed.as_ref().ok()?.as_ref()?;
         Some(async move {
-            let (copy, step) = withdraw(client, observed, shared, cancellation).await?;
+            let (copy, step) =
+                withdraw(client, observed, handoffs.get(task), shared, cancellation).await?;
             Some((*task, observed, copy, step))
         })
     }))

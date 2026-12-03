@@ -1260,7 +1260,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&CopyRotation::In)
+            .write(&CopyRotation::In, None)
             .await
             .unwrap();
         wait_for(CopyRotation::In).await;

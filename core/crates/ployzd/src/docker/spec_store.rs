@@ -12,8 +12,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use hex::encode as hex_encode;
 use ployz_core::{
     AddressPart, Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun,
-    CopyRotation, DockerVolumeName, KeptVolume, Namespace, QualifiedService, ResolvedServiceSpec,
-    VolumeGen,
+    CopyRotation, DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, QualifiedService,
+    ResolvedServiceSpec, SlotKey, VolumeGen,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -59,6 +59,17 @@ CREATE TABLE IF NOT EXISTS replacements (
     id       TEXT NOT NULL PRIMARY KEY,
     replaces TEXT NOT NULL UNIQUE
 );
+CREATE TABLE IF NOT EXISTS handoffs (
+    id      TEXT NOT NULL PRIMARY KEY,
+    run     TEXT NOT NULL CHECK (json_valid(run)),
+    service TEXT NOT NULL CHECK (json_valid(service)),
+    slot    TEXT NOT NULL CHECK (json_valid(slot))
+);
+CREATE TABLE IF NOT EXISTS refused_runs (
+    run     TEXT NOT NULL CHECK (json_valid(run)),
+    service TEXT NOT NULL CHECK (json_valid(service)),
+    PRIMARY KEY (run, service)
+);
 CREATE TABLE IF NOT EXISTS kept_volumes (
     name      TEXT NOT NULL PRIMARY KEY,
     namespace TEXT NOT NULL,
@@ -70,7 +81,14 @@ CREATE TABLE IF NOT EXISTS kept_volumes (
 );
 ";
 /// The tables keyed by a Container's Docker ID, which move and are dropped with it.
-const ID_TABLES: [&str; 5] = [SPEC_TABLE, "rotations", "stops", "admitted", "replacements"];
+const ID_TABLES: [&str; 6] = [
+    SPEC_TABLE,
+    "rotations",
+    "stops",
+    "admitted",
+    "replacements",
+    "handoffs",
+];
 const SPEC_TABLE: &str = "containers";
 static TEMPORARY_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -131,6 +149,45 @@ impl KeptRow {
                 .with_timezone(&Utc),
         })
     }
+}
+
+/// A copy a stop-first Deploy run held for the replacement it creates in `slot`, which a
+/// Restore of that run puts back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handoff {
+    pub old: ContainerId,
+    pub run: DeploymentLogId,
+    pub service: QualifiedService,
+    pub slot: SlotKey,
+}
+
+impl Handoff {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, String, String)> {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    }
+
+    /// The row as a record; `None` when a column this store wrote no longer parses.
+    fn parse((old, run, service, slot): (String, String, String, String)) -> Option<Self> {
+        Some(Self {
+            old: ContainerId::parse(old).ok()?,
+            run: serde_json::from_str(&run).ok()?,
+            service: serde_json::from_str(&service).ok()?,
+            slot: serde_json::from_str(&slot).ok()?,
+        })
+    }
+}
+
+/// Every hand-off `query` selects with `params`, oldest copy ID first.
+fn handoffs(
+    connection: &Connection,
+    query: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Handoff>, Error> {
+    let mut statement = connection.prepare(query)?;
+    let rows = statement
+        .query_map(params, Handoff::read)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows.into_iter().filter_map(Handoff::parse).collect())
 }
 
 /// The namespace, kind and creation key a keyed create reserved. A container-level
@@ -660,15 +717,27 @@ impl MachineSpecStore {
     /// observations at once, without a Docker event. The caller holds the copy's Service
     /// claim, which every other rotation write of the copy takes; only a listing's
     /// adoption of a copy from before rotation writes beside it, and then this refuses.
+    /// The same write ends the copy's hand-off when `rotation` does, and marks `handoff`.
     pub(super) async fn set_rotation_from(
         &self,
         container_id: &ContainerId,
         read: Option<&CopyRotation>,
         rotation: &CopyRotation,
+        handoff: Option<&Handoff>,
     ) -> Result<bool, Error> {
+        let ends = ployz_decide::handoff::ends_handoff(rotation);
         let container_id = container_id.to_string();
         let read = read.map(serde_json::to_string).transpose()?;
         let rotation = serde_json::to_string(rotation)?;
+        let handoff = handoff
+            .map(|handoff| {
+                Ok::<_, Error>((
+                    serde_json::to_string(&handoff.run)?,
+                    serde_json::to_string(&handoff.service)?,
+                    serde_json::to_string(&handoff.slot)?,
+                ))
+            })
+            .transpose()?;
         let written = self
             .write(move |connection| {
                 let transaction =
@@ -687,6 +756,15 @@ impl MachineSpecStore {
                     "INSERT INTO rotations (id, rotation) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET rotation = excluded.rotation",
                     params![container_id, rotation],
                 )?;
+                if ends {
+                    transaction.execute("DELETE FROM handoffs WHERE id = ?1", [&container_id])?;
+                }
+                if let Some((run, service, slot)) = handoff {
+                    transaction.execute(
+                        "INSERT OR REPLACE INTO handoffs (id, run, service, slot) VALUES (?1, ?2, ?3, ?4)",
+                        params![container_id, run, service, slot],
+                    )?;
+                }
                 transaction.commit()?;
                 Ok(true)
             })
@@ -695,6 +773,106 @@ impl MachineSpecStore {
             self.rotations.send_replace(());
         }
         Ok(written)
+    }
+
+    /// The copy's hand-off, if a run marked one that hasn't ended.
+    pub async fn handoff(&self, container_id: &ContainerId) -> Result<Option<Handoff>, Error> {
+        let container_id = container_id.to_string();
+        self.run(move |connection| {
+            Ok(handoffs(
+                connection,
+                "SELECT id, run, service, slot FROM handoffs WHERE id = ?1",
+                [container_id],
+            )?
+            .pop())
+        })
+        .await
+    }
+
+    /// Whether a Restore refused `run` for `service`.
+    pub async fn run_refused(
+        &self,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<bool, Error> {
+        let (run, service) = (serde_json::to_string(run)?, serde_json::to_string(service)?);
+        self.run(move |connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM refused_runs WHERE run = ?1 AND service = ?2)",
+                params![run, service],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+        .await
+    }
+
+    /// Whether a Restore refused any run for `service`.
+    pub async fn refuses_any(&self, service: &QualifiedService) -> Result<bool, Error> {
+        let service = serde_json::to_string(service)?;
+        self.run(move |connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM refused_runs WHERE service = ?1)",
+                [service],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+        .await
+    }
+
+    /// Refuse `run` for `service` for good, and answer the hand-offs it left open, in one
+    /// write. The caller holds the Service's claim.
+    pub async fn refuse_run(
+        &self,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<Vec<Handoff>, Error> {
+        let (run, service) = (serde_json::to_string(run)?, serde_json::to_string(service)?);
+        self.write(move |connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            transaction.execute(
+                "INSERT OR IGNORE INTO refused_runs (run, service) VALUES (?1, ?2)",
+                params![run, service],
+            )?;
+            let open = handoffs(
+                &transaction,
+                "SELECT id, run, service, slot FROM handoffs WHERE run = ?1 AND service = ?2 ORDER BY id",
+                params![run, service],
+            )?;
+            transaction.commit()?;
+            Ok(open)
+        })
+        .await
+    }
+
+    /// The hand-offs a Restore refused the run of and has not ended: the Restores a restart
+    /// cut off.
+    pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {
+        self.run(|connection| {
+            handoffs(
+                connection,
+                "SELECT id, run, service, slot FROM handoffs WHERE EXISTS (SELECT 1 FROM refused_runs WHERE refused_runs.run = handoffs.run AND refused_runs.service = handoffs.service) ORDER BY id",
+                [],
+            )
+        })
+        .await
+    }
+
+    /// End the copy's hand-off, only `run`'s when one is named.
+    pub async fn release_handoff(
+        &self,
+        container_id: &ContainerId,
+        run: Option<&DeploymentLogId>,
+    ) -> Result<(), Error> {
+        let container_id = container_id.to_string();
+        let run = run.map(serde_json::to_string).transpose()?;
+        self.write(move |connection| {
+            connection.execute(
+                "DELETE FROM handoffs WHERE id = ?1 AND (?2 IS NULL OR run = ?2)",
+                params![container_id, run],
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn get(
@@ -1718,7 +1896,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&held)
+            .write(&held, None)
             .await
             .unwrap();
         let restarted = ContainerRuntime::new(
@@ -1780,7 +1958,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&CopyRotation::Out)
+            .write(&CopyRotation::Out, None)
             .await
             .unwrap();
         assert_eq!(rotation().await, CopyRotation::Out);
@@ -2055,7 +2233,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&rotation)
+            .write(&rotation, None)
             .await
             .unwrap();
         Restorable {
@@ -2377,7 +2555,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&CopyRotation::Out)
+            .write(&CopyRotation::Out, None)
             .await
             .unwrap();
         runtime
@@ -2407,7 +2585,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&CopyRotation::Out)
+            .write(&CopyRotation::Out, None)
             .await
             .unwrap();
         let (spec, rotation, _) = store.spec_and_rotation(&id).await.unwrap().unwrap();

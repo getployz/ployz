@@ -537,6 +537,7 @@ mod plan {
             container: ContainerLocator::Id(id('a')),
             drain: Drain::DEFAULT,
             stop: StopOptions::default(),
+            run: None,
         }
     }
 
@@ -2444,6 +2445,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(self.id),
                 drain: Drain::NONE,
                 stop: StopOptions::default(),
+                run: None,
             }
         }
 
@@ -2482,6 +2484,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(self.id),
                 drain: Drain::try_from(500).unwrap(),
                 stop: StopOptions::default(),
+                run: None,
             };
             let ensuring = tokio::spawn(async move { ensure(&local, want).await });
             tokio::time::timeout(
@@ -2523,6 +2526,7 @@ mod stopped_on_request {
                     container: ContainerLocator::Id(self.id),
                     drain,
                     stop: StopOptions::default(),
+                    run: None,
                 },
             )
             .await;
@@ -3249,6 +3253,7 @@ mod reserved_lifecycle {
             container: ContainerLocator::Id(id),
             drain: Drain::NONE,
             stop: StopOptions::default(),
+            run: None,
         }
     }
 
@@ -3484,7 +3489,7 @@ mod anonymous_volumes {
         async fn rotate(&self, id: ContainerId, rotation: CopyRotation) {
             let lifecycle = self.local.docker().unwrap().lifecycle();
             let turn = lifecycle.rotation_turn(&id).await.unwrap();
-            turn.write(&rotation).await.unwrap();
+            turn.write(&rotation, None).await.unwrap();
         }
 
         async fn stop(&self, id: ContainerId) {
@@ -3493,6 +3498,7 @@ mod anonymous_volumes {
                     container: ContainerLocator::Id(id),
                     drain: Drain::NONE,
                     stop: StopOptions::default(),
+                    run: None,
                 })
                 .await
                 .unwrap();

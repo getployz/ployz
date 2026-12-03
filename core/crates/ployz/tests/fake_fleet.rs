@@ -75,6 +75,7 @@ fn stop(container: &str) -> EnsureContainerRequest {
             container: ContainerLocator::Id(container_id(container)),
             drain: Drain::NONE,
             stop: StopOptions::default(),
+            run: None,
         },
     }
 }
@@ -374,6 +375,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
             container: ContainerLocator::Id(copy),
             run: run.clone(),
             expect: Some(CopyRotation::In),
+            handoff: None,
         },
     )
     .await;

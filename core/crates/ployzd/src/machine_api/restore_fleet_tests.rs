@@ -1,0 +1,316 @@
+//! The owner's Restore of a stop-first hand-off, through the Machine API: what it puts
+//! back, what it leaves, and what the restored run may still do on the Service.
+
+use super::*;
+use futures_util::future::LocalBoxFuture;
+use ployz_core::{
+    Drain, HandoffOutcome, HandoffRestored, RestoreHandoffRequest, SlotKey, StopOptions,
+};
+
+const RUN: &str = "deploy-r";
+
+/// A copy of `name` in slot `key` that `run` makes.
+fn made_by(key: &str, name: &str, run: &str) -> ContainerWant {
+    let mut new = new_copy(key, spec(name), 2);
+    new.deployment_id = Some(self::run(run));
+    ContainerWant::Running {
+        container: RunTarget::New(new),
+        rotation: RunRotation::Pending,
+    }
+}
+
+fn slot(key: &str, name: &str) -> SlotKey {
+    new_copy(key, spec(name), 2).slot
+}
+
+/// The Held a stop-first replacement asks of the copy it replaces with slot `to`.
+fn handed_off(container: ContainerId, run: &str, to: SlotKey) -> ContainerWant {
+    ContainerWant::Held {
+        container: id(container),
+        run: self::run(run),
+        expect: Some(CopyRotation::In),
+        handoff: Some(to),
+    }
+}
+
+fn stopped_for(container: ContainerId, run: &str) -> ContainerWant {
+    ContainerWant::Stopped {
+        container: id(container),
+        drain: Drain::NONE,
+        stop: StopOptions::default(),
+        run: Some(self::run(run)),
+    }
+}
+
+/// The Machine API's answer to `want`. Each call this file awaits is boxed out of the test's
+/// frame: a debug build polls an ensure close to the test thread's 2 MiB stack.
+fn ask(node: &Node, want: ContainerWant) -> LocalBoxFuture<'_, EnsuredContainer> {
+    Box::pin(ensure(node, want))
+}
+
+fn routed<'a>(fleet: &'a Fleet, key: &'a str, name: &'a str) -> LocalBoxFuture<'a, ContainerId> {
+    Box::pin(fleet.routed(0, key, name, 1))
+}
+
+/// The boot pass's resume of the Restores a restart cut off.
+fn resume(node: &Node) -> LocalBoxFuture<'_, ()> {
+    Box::pin(node.service.local.resume_restores())
+}
+
+fn restore<'a>(node: &'a Node, run: &str, name: &str) -> LocalBoxFuture<'a, Vec<HandoffRestored>> {
+    let request = op::RestoreHandoff::into_request(RestoreHandoffRequest {
+        run: self::run(run),
+        service: service(name),
+    })
+    .encode()
+    .unwrap();
+    Box::pin(async move {
+        node.service
+            .restore_handoff(Request::new(request))
+            .answered()
+            .await
+            .unwrap()
+            .into_inner()
+            .decode_response()
+            .unwrap()
+            .decode::<op::RestoreHandoff>()
+            .unwrap()
+            .copies
+    })
+}
+
+fn restored(old: ContainerId, outcome: HandoffOutcome) -> Vec<HandoffRestored> {
+    vec![HandoffRestored { old, outcome }]
+}
+
+/// A routed copy of `name` that [`RUN`] handed off to slot `{name}-new` and stopped, as a
+/// run that died before its create leaves it.
+fn handed_off_and_stopped<'a>(fleet: &'a Fleet, name: &'a str) -> LocalBoxFuture<'a, ContainerId> {
+    Box::pin(async move {
+        let node = fleet.node(0);
+        let (old_key, new_key) = (format!("{name}-old"), format!("{name}-new"));
+        let old = routed(fleet, &old_key, name).await;
+        ensured(&ask(node, handed_off(old, RUN, slot(&new_key, name))).await);
+        ensured(&ask(node, stopped_for(old, RUN)).await);
+        assert!(!node.running(old));
+        old
+    })
+}
+
+#[tokio::test]
+async fn a_restore_routes_the_copy_a_dead_run_stopped() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::Restored)
+    );
+    assert!(node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::In);
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+}
+
+#[tokio::test]
+async fn a_restore_removes_the_runs_copy_before_it_starts_the_old_one() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
+    assert!(node.running(new));
+    let before = node.requests().len();
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::Restored)
+    );
+    assert!(node.container(new).is_none());
+    assert!(node.running(old));
+    let requests = node.requests().split_off(before);
+    let at = |method: axum::http::Method, copy: ContainerId, tail: &str| {
+        requests
+            .iter()
+            .position(|(sent, path)| {
+                *sent == method && path.contains(&copy.to_string()) && path.ends_with(tail)
+            })
+            .unwrap_or_else(|| panic!("no {method} {tail} of {copy} in {requests:?}"))
+    };
+    let removed = at(axum::http::Method::DELETE, new, "");
+    let started = at(axum::http::Method::POST, old, "/start");
+    assert!(
+        removed < started,
+        "the old copy started before the run's copy was removed: {requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_restore_keeps_a_replacement_that_is_in() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
+    let routed = ask(node, into(new, None, Some(CopyRotation::Pending))).await;
+    assert_eq!(rotation_of(&routed), CopyRotation::In);
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::KeptReplacement { replacement: new })
+    );
+    assert!(node.running(new));
+    assert!(!node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::Held(run(RUN)));
+}
+
+#[tokio::test]
+async fn a_restore_takes_out_a_replacement_the_rollback_held() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
+    ask(node, into(new, None, Some(CopyRotation::Pending))).await;
+    ensured(&ask(node, held(new, RUN, Some(CopyRotation::In))).await);
+    ensured(&ask(node, stopped_for(new, RUN)).await);
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::Restored)
+    );
+    assert!(node.container(new).is_none());
+    assert!(node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::In);
+}
+
+#[tokio::test]
+async fn a_restored_run_is_refused_its_late_steps_on_the_service() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let unstarted = present(&ask(node, made_by("api-unstarted", "api", RUN)).await);
+    ensured(&ask(node, stopped(unstarted)).await);
+    let routed = routed(&fleet, "api-old", "api").await;
+    let other = present(&ask(node, made_by("api-other", "api", "deploy-other")).await);
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+    let copies = || {
+        node.fake
+            .named_containers
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .len()
+    };
+    let made = copies();
+
+    for (step, want) in [
+        ("create", made_by("api-late", "api", RUN)),
+        (
+            "start",
+            ContainerWant::Running {
+                container: RunTarget::Existing(id(unstarted)),
+                rotation: RunRotation::Pending,
+            },
+        ),
+        ("In", into(unstarted, None, Some(CopyRotation::Pending))),
+        ("Held", handed_off(routed, RUN, slot("api-late", "api"))),
+        ("stop", stopped_for(other, RUN)),
+    ] {
+        let reply = ask(node, want).await;
+        assert!(
+            matches!(
+                &reply,
+                EnsuredContainer::Refused { refusal, .. }
+                    if refusal.reason == ContainerRefusalReason::RunRestored
+            ),
+            "the restored run's {step} landed: {reply:?}"
+        );
+    }
+    assert!(!node.running(unstarted));
+    assert_eq!(node.rotation(routed).await, CopyRotation::In);
+    assert!(node.running(other));
+    assert_eq!(copies(), made, "the restored run made a copy");
+
+    ensured(&ask(node, stopped(other)).await);
+    assert!(!node.running(other));
+    present(&ask(node, made_by("web-new", "web", RUN)).await);
+}
+
+#[tokio::test]
+async fn a_persons_stop_ends_the_hand_off_whether_or_not_the_copy_still_ran() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let running = routed(&fleet, "api-old", "api").await;
+    ensured(&ask(node, handed_off(running, RUN, slot("api-new", "api"))).await);
+    let already = handed_off_and_stopped(&fleet, "web").await;
+
+    for copy in [running, already] {
+        ensured(&ask(node, stopped(copy)).await);
+    }
+
+    for (copy, name) in [(running, "api"), (already, "web")] {
+        assert_eq!(restore(node, RUN, name).await, Vec::new());
+        assert!(
+            !node.running(copy),
+            "a Restore started {name} after a person stopped it"
+        );
+        assert_eq!(node.rotation(copy).await, CopyRotation::Held(run(RUN)));
+    }
+}
+
+#[tokio::test]
+async fn a_hold_that_names_no_slot_or_is_already_met_marks_nothing() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = routed(&fleet, "api-old", "api").await;
+    ensured(&ask(node, held(old, RUN, Some(CopyRotation::In))).await);
+    ensured(
+        &ask(
+            node,
+            ContainerWant::Held {
+                container: id(old),
+                run: run(RUN),
+                expect: Some(CopyRotation::Held(run(RUN))),
+                handoff: Some(slot("api-new", "api")),
+            },
+        )
+        .await,
+    );
+    ensured(&ask(node, stopped_for(old, RUN)).await);
+
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+    assert!(!node.running(old));
+}
+
+#[tokio::test]
+async fn the_boot_pass_finishes_a_restore_a_restart_cut_off_and_no_other_hand_off() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let live = routed(&fleet, "web-old", "web").await;
+    ensured(
+        &ask(
+            node,
+            handed_off(live, "deploy-live", slot("web-new", "web")),
+        )
+        .await,
+    );
+    ensured(&ask(node, stopped_for(live, "deploy-live")).await);
+    node.runtime
+        .lifecycle()
+        .refuse_run(&run(RUN), &service("api"))
+        .await
+        .unwrap();
+
+    resume(node).await;
+
+    assert!(node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::In);
+    assert!(
+        !node.running(live),
+        "the boot pass restored a live run's hand-off"
+    );
+    assert_eq!(
+        node.rotation(live).await,
+        CopyRotation::Held(run("deploy-live"))
+    );
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+}

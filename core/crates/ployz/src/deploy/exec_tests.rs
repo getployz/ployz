@@ -254,6 +254,10 @@ struct Scripted {
     deploys: Mutex<Vec<Option<ployz_core::DeploymentLogId>>>,
     /// The run each In ask carried, by copy.
     in_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
+    /// The slot each Held ask handed the copy off to, by copy.
+    hand_offs: Mutex<Vec<(ContainerId, Option<SlotKey>)>>,
+    /// The run each stop carried, by copy.
+    stop_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
     cancel_on_prepare: Option<CancellationToken>,
     /// This call cancels the Deploy once it is made.
     cancel_on: Option<(Call, CancellationToken)>,
@@ -352,6 +356,8 @@ impl Scripted {
             answers: Mutex::new(Vec::new()),
             deploys: Mutex::new(Vec::new()),
             in_runs: Mutex::new(Vec::new()),
+            hand_offs: Mutex::new(Vec::new()),
+            stop_runs: Mutex::new(Vec::new()),
             cancel_on_prepare: None,
             cancel_on: None,
             cancel_on_move: None,
@@ -1094,8 +1100,10 @@ impl Scripted {
                 container,
                 drain,
                 stop,
+                run,
             } => {
                 let id = id_of(&container);
+                self.stop_runs.lock().unwrap().push((id, run));
                 let call = match (drain, stop.grace_period_seconds) {
                     (Drain::DEFAULT, None) => Call::Stop(machine, id),
                     (Drain::NONE, None) => Call::StopNow(machine, id),
@@ -1395,7 +1403,12 @@ impl CopyLifecycle for Scripted {
                 container,
                 run,
                 expect,
+                handoff,
             } => {
+                self.hand_offs
+                    .lock()
+                    .unwrap()
+                    .push((id_of(&container), handoff));
                 self.rotate(
                     machine_id,
                     id_of(&container),

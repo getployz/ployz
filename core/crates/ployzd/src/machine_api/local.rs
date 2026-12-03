@@ -332,6 +332,7 @@ impl MachineRpc for MachineService {
     type PullImageStream = ProgressStream;
     type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
+    type RestoreHandoffStream = ProgressStream;
 
     pass_through! {
         enroll,
@@ -532,6 +533,15 @@ impl MachineRpc for MachineService {
                 Some(refusal) => respond(refusal),
                 None => service.ensure(local, request).await,
             }
+        }))
+    }
+
+    async fn restore_handoff(&self, request: Request<OpaquePayload>) -> Progressed {
+        let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
+        let request = expect::<op::RestoreHandoff>(request)?;
+        Ok(served(&local.clone(), asked, async move {
+            finish(local.restore_handoff(request).await)
         }))
     }
 
@@ -1358,7 +1368,8 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         | LocalMachineError::DeviceIsPasskey(_)
         | LocalMachineError::KeyHeld { .. }
         | LocalMachineError::KeyIsClient(_)
-        | LocalMachineError::CredentialHeld { .. } => {
+        | LocalMachineError::CredentialHeld { .. }
+        | LocalMachineError::RunRestored(_) => {
             Ok(RpcError::caused(RpcErrorCode::Conflict, &error))
         }
         LocalMachineError::JoinerCannotFollowDoors { ref joiner } => Ok(RpcError::unsupported(

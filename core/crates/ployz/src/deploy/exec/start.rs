@@ -57,7 +57,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
     };
     let mut copy = cleanup::Copy::observed(observed);
     let step = match hold {
-        Some(run) => cleanup::hold(client, &copy, run.clone(), cancellation).await,
+        Some(run) => cleanup::hold(client, &copy, run.clone(), None, cancellation).await,
         None => {
             cleanup::retire(
                 client,
@@ -78,7 +78,16 @@ pub(super) async fn discard_new<C: MachineOperations>(
         (None, None) => Withdrawn::Gone,
         (Some(run), None) => {
             copy.rotation = CopyRotation::Held(run.clone());
-            match stop(client, machine_id, &container_id, Drain::DEFAULT, None).await {
+            match stop(
+                client,
+                machine_id,
+                &container_id,
+                Drain::DEFAULT,
+                None,
+                Some(run),
+            )
+            .await
+            {
                 Ok(()) => Withdrawn::Held(copy),
                 Err(error) => {
                     leave_unstopped(client, progress, &copy, shared, left_by(error)).await;

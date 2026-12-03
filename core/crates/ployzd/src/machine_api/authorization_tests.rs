@@ -547,6 +547,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 json!({"container_id": id, "spec": spec("api", "nginx:1.29-alpine")}),
             )
         }
+        (ployz_core::RESTORE_HANDOFF_CAPABILITY, _) => unary::<op::RestoreHandoff>(json!({
+            "run": "b".repeat(32), "service": "default/api",
+        })),
         (ployz_core::PREPARE_VOLUMES_CAPABILITY, _) => {
             unary::<op::PrepareVolumes>(json!({"specs": []}))
         }
