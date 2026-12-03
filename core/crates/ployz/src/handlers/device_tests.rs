@@ -756,7 +756,7 @@ async fn rm_reaches_a_server_admitted_by_one_that_joined_while_it_ran() {
 }
 
 /// A change scoped to one Server with `--connect` reaches that Server only, and the
-/// Members it lists that were there all along are no gap.
+/// Members it lists that were there all along are no gap, but are named as unchanged.
 #[tokio::test]
 async fn a_change_scoped_to_one_server_reports_no_other_member_as_missed() {
     let (client, sent, server) = removal_fleet(|_| (vec![key(1)], Vec::new())).await;
@@ -775,6 +775,7 @@ async fn a_change_scoped_to_one_server_reports_no_other_member_as_missed() {
         [id('1')]
     );
     assert!(settled.gaps.is_complete(), "{:?}", settled.gaps);
+    assert_eq!(settled.unasked, ["machine-2", "machine-3"]);
     server.abort();
 }
 
