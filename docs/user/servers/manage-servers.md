@@ -852,6 +852,9 @@ A server that already runs the newest release on the channel you name, or a newe
 reinstalled or restarted. An exact version it already runs says `Server machine-1 already runs 0.3.1.`
 A downgrade says `Downgraded Server machine-1 from 0.3.1 to 0.3.0.` The Ingress Proxy follow-up
 reports whether any Service changes are needed without claiming that every Server is current.
+Without Ployz Cloud, a server on a release that can't move the Ingress Proxy, such as one rolled
+back to 0.3.19, keeps the Ingress Proxy it runs: the command says so in a note and doesn't fail
+for it.
 Ctrl-C stops the command, not the upgrade: the server finishes it on its own, and
 `ployz server show` says how it ended.
 With `--json`, each entry in `attempts` names its server's id under `server`, and `unattempted`
