@@ -23,7 +23,7 @@ overrides:
 
 patchedDependencies:
   '@better-auth/core@1.7.16': 94b828b759dff5828bd47817618e9935ea87d0f9a25c623f2286ae0838b9fd44
-  nitro@3.0.260610-beta: 1f2cbdf8bc3d7387697d6ee84a2d8d6d6628d762c16a0c8a2e94fd749ae8fe42
+  nitro@3.0.260610-beta: 289e2cf3fbe9f41ab45579fa7340da17f5877ce79595096a059cbb9009288554
 
 importers:
 
@@ -341,7 +341,7 @@ importers:
         version: 1.5.4
       nitro:
         specifier: 3.0.260610-beta
-        version: 3.0.260610-beta(patch_hash=1f2cbdf8bc3d7387697d6ee84a2d8d6d6628d762c16a0c8a2e94fd749ae8fe42)(@azure/identity@4.14.1)(aws4fetch@1.0.20)(chokidar@5.0.0)(dotenv@17.4.2)(drizzle-orm@1.0.0-rc.5-169397b(@effect/sql-pg@4.0.0-rc.112(effect@4.0.0-rc.112))(@opentelemetry/api@1.9.1)(@types/mssql@9.1.10)(@types/pg@8.20.0)(effect@4.0.0-rc.112)(mssql@11.0.1)(pg@8.20.0)(zod@4.6.7))(jiti@2.7.0)(lru-cache@11.2.7)(mongodb@7.1.0(socks@2.8.10))(vite@8.2.6(@types/node@26.0.1)(esbuild@0.28.0)(jiti@2.7.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
+        version: 3.0.260610-beta(patch_hash=289e2cf3fbe9f41ab45579fa7340da17f5877ce79595096a059cbb9009288554)(@azure/identity@4.14.1)(aws4fetch@1.0.20)(chokidar@5.0.0)(dotenv@17.4.2)(drizzle-orm@1.0.0-rc.5-169397b(@effect/sql-pg@4.0.0-rc.112(effect@4.0.0-rc.112))(@opentelemetry/api@1.9.1)(@types/mssql@9.1.10)(@types/pg@8.20.0)(effect@4.0.0-rc.112)(mssql@11.0.1)(pg@8.20.0)(zod@4.6.7))(jiti@2.7.0)(lru-cache@11.2.7)(mongodb@7.1.0(socks@2.8.10))(vite@8.2.6(@types/node@26.0.1)(esbuild@0.28.0)(jiti@2.7.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
       oxc-parser:
         specifier: 0.120.0
         version: 0.120.0(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)
@@ -15109,7 +15109,7 @@ snapshots:
 
   nf3@0.3.17: {}
 
-  nitro@3.0.260610-beta(patch_hash=1f2cbdf8bc3d7387697d6ee84a2d8d6d6628d762c16a0c8a2e94fd749ae8fe42)(@azure/identity@4.14.1)(aws4fetch@1.0.20)(chokidar@5.0.0)(dotenv@17.4.2)(drizzle-orm@1.0.0-rc.5-169397b(@effect/sql-pg@4.0.0-rc.112(effect@4.0.0-rc.112))(@opentelemetry/api@1.9.1)(@types/mssql@9.1.10)(@types/pg@8.20.0)(effect@4.0.0-rc.112)(mssql@11.0.1)(pg@8.20.0)(zod@4.6.7))(jiti@2.7.0)(lru-cache@11.2.7)(mongodb@7.1.0(socks@2.8.10))(vite@8.2.6(@types/node@26.0.1)(esbuild@0.28.0)(jiti@2.7.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3)):
+  nitro@3.0.260610-beta(patch_hash=289e2cf3fbe9f41ab45579fa7340da17f5877ce79595096a059cbb9009288554)(@azure/identity@4.14.1)(aws4fetch@1.0.20)(chokidar@5.0.0)(dotenv@17.4.2)(drizzle-orm@1.0.0-rc.5-169397b(@effect/sql-pg@4.0.0-rc.112(effect@4.0.0-rc.112))(@opentelemetry/api@1.9.1)(@types/mssql@9.1.10)(@types/pg@8.20.0)(effect@4.0.0-rc.112)(mssql@11.0.1)(pg@8.20.0)(zod@4.6.7))(jiti@2.7.0)(lru-cache@11.2.7)(mongodb@7.1.0(socks@2.8.10))(vite@8.2.6(@types/node@26.0.1)(esbuild@0.28.0)(jiti@2.7.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3)):
     dependencies:
       consola: 3.4.2
       crossws: 0.4.7(srvx@0.11.18)
