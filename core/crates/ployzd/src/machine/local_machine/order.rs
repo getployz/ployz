@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use ployz_core::QualifiedService;
-use tokio::sync::{Mutex, Notify, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
+use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
 /// How many Docker stops of copies run at once on one Machine.
 const STOPS_AT_ONCE: usize = 4;
@@ -19,7 +19,6 @@ pub(crate) struct Claims {
     pub(crate) creates_line: Arc<crate::progress::Line>,
     pub(crate) pulse: crate::progress::Pulse,
     pub(crate) liveness: crate::progress::Liveness,
-    pub(super) restores_ended: Notify,
 }
 
 impl Default for Claims {
@@ -32,7 +31,6 @@ impl Default for Claims {
             creates_line: Arc::default(),
             pulse: crate::progress::Pulse::default(),
             liveness: crate::progress::Liveness::default(),
-            restores_ended: Notify::new(),
         }
     }
 }

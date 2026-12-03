@@ -73,7 +73,7 @@ pub fn restoring(run: &DeploymentLogId) -> ContainerRefusal {
     ContainerRefusal {
         reason: ContainerRefusalReason::RunRestored,
         message: format!(
-            "a Restore of Deploy run {run} is putting this copy back; start it again once it ends"
+            "a Restore of Deploy run {run} is bringing this Container back; try again once it ends"
         ),
         capability: None,
     }

@@ -36,7 +36,7 @@ use super::{
     turns::{ExclusiveTurn, Installed, ServiceTurn},
 };
 use crate::docker::{
-    ClusterServices, ContainerCreated, ContainerRequest, ContainerRuntime, ImageIngest,
+    ClusterServices, ContainerCreated, ContainerRequest, ContainerRuntime, Handoff, ImageIngest,
     RotationTurn, SweepPressure, Withdrawal, same_creation,
 };
 use crate::docker_image::{Credential, ImagePull};
@@ -1587,7 +1587,7 @@ impl LocalMachine {
                 ..
             }
             | ContainerWant::Stopped { .. }
-            | ContainerWant::Gone { .. }) => self.ensure_docker(want, admitted).await,
+            | ContainerWant::Gone { .. }) => self.ensure_docker(want, admitted, None).await,
         };
         if runs
             && self
@@ -1742,10 +1742,11 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         if !self.wants_reserved(&want).await? {
             // Boxed so the reserved check keeps every ensure's future the size it was.
-            return Box::pin(self.ensure_unlocked(want, admitted)).await;
+            return Box::pin(self.ensure_unlocked(want, admitted, replaced)).await;
         }
         // A stop or remove of a door or the router waits for its route under way, so the
         // route never finds the Container it just started gone under it. The work is detached
@@ -1757,7 +1758,7 @@ impl LocalMachine {
         tokio::spawn(
             crate::progress::carried(async move {
                 let _doors = doors;
-                local.ensure_unlocked(want, admitted).await
+                local.ensure_unlocked(want, admitted, replaced).await
             })
             .in_current_span(),
         )
@@ -1768,6 +1769,7 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         let settled_spec = if let ContainerWant::Running {
             container: RunTarget::New(new),
@@ -1779,7 +1781,7 @@ impl LocalMachine {
         } else {
             None
         };
-        let ensured = self.converge_container(want, admitted).await?;
+        let ensured = self.converge_container(want, admitted, replaced).await?;
         let Some((spec, deploy)) = settled_spec else {
             return Ok(ensured);
         };
@@ -1970,6 +1972,7 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         if matches!(
             want,
@@ -1984,13 +1987,13 @@ impl LocalMachine {
             return tokio::spawn(
                 crate::progress::carried(async move {
                     local.wait_for_creates().await;
-                    local.converge_now(want, admitted).await
+                    local.converge_now(want, admitted, replaced).await
                 })
                 .in_current_span(),
             )
             .await?;
         }
-        self.converge_now(want, admitted).await
+        self.converge_now(want, admitted, replaced).await
     }
 
     /// The one image `want` may run. A pin and a receipt that name different images are
@@ -2092,6 +2095,7 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         let locator = want_locator(&want);
         let fence = start_fence(&want);
@@ -2217,7 +2221,9 @@ impl LocalMachine {
                         .stop_out_of_rotation(
                             &service,
                             &id,
-                            Departure::Removal,
+                            replaced
+                                .as_ref()
+                                .map_or(Departure::Removal, Departure::Replaced),
                             drain,
                             &StopOptions::default(),
                         )
@@ -2232,8 +2238,14 @@ impl LocalMachine {
                     let turn = local.service_turn(&service).await?;
                     let containers = local.docker()?;
                     removed(
-                        remove_out_of_rotation(&turn, containers, &id, anonymous_volumes.into())
-                            .await,
+                        remove_out_of_rotation(
+                            &turn,
+                            containers,
+                            &id,
+                            anonymous_volumes.into(),
+                            replaced.as_ref(),
+                        )
+                        .await,
                     )
                 })
                 .await?
@@ -2254,8 +2266,14 @@ impl LocalMachine {
                     };
                     let containers = local.docker()?;
                     removed(
-                        remove_out_of_rotation(&turn, containers, &id, anonymous_volumes.into())
-                            .await,
+                        remove_out_of_rotation(
+                            &turn,
+                            containers,
+                            &id,
+                            anonymous_volumes.into(),
+                            replaced.as_ref(),
+                        )
+                        .await,
                     )
                 })
                 .await?
@@ -2362,6 +2380,15 @@ impl LocalMachine {
             .finish_create(&service.clone(), move |local| async move {
                 crate::progress::phase(ServerPhase::Creating);
                 let _switch = switch;
+                if let Some(run) = &acting
+                    && local
+                        .docker()?
+                        .observation()
+                        .run_refused(run, &service)
+                        .await?
+                {
+                    return Ok(Made::Refused(handoff::refusal(run)));
+                }
                 let sealing = local.docker()?.sealing().clone();
                 let created = local
                     .create_container_admitted(CreationFacts {
@@ -2678,13 +2705,14 @@ struct Leaving<'a> {
 enum Departure<'a> {
     Stop(&'a StopBy),
     Removal,
+    Replaced(&'a Handoff),
 }
 
 impl Departure<'_> {
     fn target(self) -> RotationTarget {
         match self {
             Self::Stop(_) => RotationTarget::Stopped,
-            Self::Removal => RotationTarget::Gone,
+            Self::Removal | Self::Replaced(_) => RotationTarget::Gone,
         }
     }
 }
@@ -2700,6 +2728,11 @@ impl<'a> Leaving<'a> {
                 .await?
         {
             return Ok(Err(handoff::refusal(run)));
+        }
+        if let Departure::Replaced(handoff) = self.departure
+            && let Some(refusal) = handoff_ended(self.containers, handoff).await?
+        {
+            return Ok(Err(refusal));
         }
         leave_rotation(self.containers, self.container, &self.departure.target()).await
     }
@@ -3071,7 +3104,13 @@ async fn remove_out_of_rotation(
     containers: &crate::docker::ContainerRuntime,
     container: &ContainerId,
     volumes: crate::docker::VolumeDisposal,
+    replaced: Option<&Handoff>,
 ) -> Result<Option<ContainerRefusal>, Error> {
+    if let Some(handoff) = replaced
+        && let Some(refusal) = handoff_ended(containers, handoff).await?
+    {
+        return Ok(Some(refusal));
+    }
     match leave_rotation(containers, container, &RotationTarget::Gone).await {
         Ok(Ok(turn)) => turn.remove(volumes, false).await?,
         Ok(Err(refusal)) => return Ok(Some(refusal)),
@@ -3084,6 +3123,19 @@ async fn remove_out_of_rotation(
         Err(error) => return Err(error),
     }
     Ok(None)
+}
+
+async fn handoff_ended(
+    containers: &crate::docker::ContainerRuntime,
+    handoff: &Handoff,
+) -> Result<Option<ContainerRefusal>, Error> {
+    let now = containers.observation().handoff(&handoff.old).await?;
+    Ok((now.as_ref() != Some(handoff)).then(|| {
+        refuse(
+            ContainerRefusalReason::RotationMismatch,
+            "the hand-off ended before the Restore removed the replacement",
+        )
+    }))
 }
 
 fn removed(

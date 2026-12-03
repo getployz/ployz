@@ -150,12 +150,13 @@ impl LocalMachine {
             RunTarget::New(new) => ContainerLocator::Key(new.slot.clone()),
             RunTarget::Existing(locator) => locator.clone(),
         };
+        let now = self.container_now(&locator).await?;
         if acting.is_none()
             && let ContainerLocator::Id(id) = &locator
+            && let Some(run) = self.docker()?.observation().open_restore(id).await?
         {
-            self.wait_out_restore(id).await?;
+            return Ok(refused(now, handoff::restoring(&run)));
         }
-        let now = self.container_now(&locator).await?;
         let copy = match (&now, &container) {
             (ContainerNow::Present(observed), _) => CopyState::of(observed),
             (ContainerNow::Absent { .. }, RunTarget::New(new)) => CopyState {
@@ -197,6 +198,7 @@ impl LocalMachine {
                     run: tagged,
                 },
                 admitted,
+                None,
             )
             .await?;
         if met {
@@ -251,19 +253,6 @@ impl LocalMachine {
             HandoffWrite::None,
         )
         .await
-    }
-
-    async fn wait_out_restore(&self, id: &ContainerId) -> Result<(), Error> {
-        let containers = self.docker()?;
-        loop {
-            let ended = self.owner.claims().restores_ended.notified();
-            let mut ended = std::pin::pin!(ended);
-            ended.as_mut().enable();
-            if containers.observation().open_restore(id).await?.is_none() {
-                return Ok(());
-            }
-            ended.await;
-        }
     }
 
     pub(super) async fn restore_in(

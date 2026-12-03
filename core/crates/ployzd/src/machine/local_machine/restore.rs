@@ -136,7 +136,6 @@ impl LocalMachine {
             .lifecycle()
             .end_handoff(&handoff.old, &handoff.run)
             .await?;
-        self.owner.claims().restores_ended.notify_waiters();
         Ok(outcome)
     }
 
@@ -159,6 +158,7 @@ impl LocalMachine {
                     anonymous_volumes: AnonymousVolumes::keep(),
                 },
                 None,
+                Some(handoff.clone()),
             )),
             Act::Start => Box::pin(self.start_handed_off(handoff)),
             Act::BringIn => Box::pin(self.restore_in(handoff.old, handoff.run.clone())),

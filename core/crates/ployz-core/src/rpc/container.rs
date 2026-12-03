@@ -89,8 +89,8 @@ pub enum ContainerWant {
         /// The Deploy run this start is part of, or a `New` copy's `deployment_id` when
         /// unset. A Machine advertising [`crate::RESTORE_HANDOFF_CAPABILITY`] refuses it
         /// once a Restore refused that run. A start with no run is a person's: `In`'s `run`
-        /// then only names the run holding the copy, and the start waits out an open
-        /// Restore of it. An older Machine ignores it.
+        /// then only names the run holding the copy, and the start is refused while a
+        /// Restore of the copy is open. An older Machine ignores it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         run: Option<crate::DeploymentLogId>,

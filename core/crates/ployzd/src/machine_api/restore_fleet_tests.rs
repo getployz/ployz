@@ -521,7 +521,7 @@ async fn a_restored_runs_restart_of_a_pending_copy_it_stopped_is_refused() {
 }
 
 #[tokio::test]
-async fn a_persons_start_waits_out_an_open_restore() {
+async fn a_persons_start_is_refused_while_a_restore_is_open() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let old = handed_off_and_stopped(&fleet, "api").await;
@@ -543,25 +543,106 @@ async fn a_persons_start_waits_out_an_open_restore() {
         copies = &mut restoring => panic!("the Restore ended under the create lock: {copies:?}"),
         () = committed => {}
     }
-    let mut starting = ask(
+
+    let start = ask(
         node,
         into(old, Some(run(RUN)), Some(CopyRotation::Held(run(RUN)))),
     );
-    let turns = Box::pin(async {
-        for _ in 0..200 {
+    let started = tokio::select! {
+        copies = &mut restoring => panic!("the Restore ended under the create lock: {copies:?}"),
+        started = start => started,
+    };
+    refused(&started, ContainerRefusalReason::RunRestored);
+    assert!(!node.running(old));
+    drop(creates);
+
+    assert_eq!(restoring.await, restored(old, HandoffOutcome::Restored));
+    assert!(node.container(new).is_none());
+    assert!(node.running(old));
+}
+
+#[tokio::test]
+async fn a_restore_leaves_the_replacement_once_a_newer_run_took_the_old_copy_out() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
+    let (claims, api) = (node.service.local.owner().claims(), &service("api"));
+    let creates = claims.creates_for_test().await;
+    let mut restoring = restore(node, RUN, "api");
+    let committed = Box::pin(async {
+        while !node
+            .runtime
+            .observation()
+            .run_refused(&run(RUN), api)
+            .await
+            .unwrap()
+        {
             tokio::task::yield_now().await;
         }
     });
     tokio::select! {
-        started = &mut starting => panic!("a person's start ended while a Restore held the copy: {started:?}"),
-        () = turns => {}
+        copies = &mut restoring => panic!("the Restore ended under the create lock: {copies:?}"),
+        () = committed => {}
     }
-    assert!(!node.running(old));
-    drop(creates);
 
-    let (copies, started) = tokio::join!(restoring, starting);
-    assert_eq!(copies, restored(old, HandoffOutcome::Restored));
-    assert_eq!(rotation_of(&started), CopyRotation::In, "{started:?}");
-    assert!(node.container(new).is_none());
-    assert!(node.running(old));
+    let claim = claims.service_for_test(api).await;
+    let alone = claims.service_holders_for_test(api);
+    let mut taking = ask(node, out(old, true, Some(CopyRotation::Held(run(RUN)))));
+    let queued = |behind| {
+        Box::pin(async move {
+            while claims.service_holders_for_test(api) < alone + behind {
+                tokio::task::yield_now().await;
+            }
+        })
+    };
+    tokio::select! {
+        biased;
+        copies = &mut restoring => panic!("the Restore ended under the Service's claim: {copies:?}"),
+        taken = &mut taking => panic!("the Out ended under the Service's claim: {taken:?}"),
+        () = queued(1) => {}
+    }
+    drop(creates);
+    tokio::select! {
+        biased;
+        copies = &mut restoring => panic!("the Restore ended under the Service's claim: {copies:?}"),
+        taken = &mut taking => panic!("the Out ended under the Service's claim: {taken:?}"),
+        () = queued(2) => {}
+    }
+    drop(claim);
+
+    let (copies, taken) = tokio::join!(restoring, taking);
+    assert_eq!(rotation_of(&taken), CopyRotation::Out, "{taken:?}");
+    assert_eq!(copies, restored(old, HandoffOutcome::Released));
+    assert!(node.running(new));
+    assert_eq!(node.rotation(new).await, CopyRotation::Pending);
+}
+
+#[tokio::test]
+async fn a_restored_runs_create_is_refused_whichever_run_labels_the_copy() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+
+    for label in [Some(run("deploy-s")), None] {
+        let mut new = new_copy("api-new", spec("api"), 2);
+        new.deployment_id = label;
+        let create = ContainerWant::Running {
+            container: RunTarget::New(new),
+            rotation: RunRotation::Pending,
+            run: Some(run(RUN)),
+        };
+        let answer = ask(node, create).await;
+        refused(&answer, ContainerRefusalReason::RunRestored);
+        assert!(
+            matches!(
+                answer,
+                EnsuredContainer::Refused {
+                    now: ContainerNow::Absent { .. },
+                    ..
+                }
+            ),
+            "{answer:?}"
+        );
+    }
 }
