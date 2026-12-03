@@ -151,6 +151,11 @@ export function versionSteps(asked: {
   seed: readonly number[];
   against: Against;
   source?: SourceAsked;
+  /**
+   * The commits a person picks, one per Service that builds them, each signed after the rule's step under the rule
+   * `source` drafts, else the live rule `source.rule` keeps. Throws an Error when no live rule builds one.
+   */
+  selected?: readonly { commit: string; builder_service: string; run_services: readonly string[] }[];
 }): VersionsDraft | null;
 
 /**

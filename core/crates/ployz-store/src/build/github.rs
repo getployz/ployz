@@ -1,7 +1,7 @@
 //! Builds handed to a GitHub Actions run, from its dispatch through its check-in and reports to its end.
 
 use ployz_core::authority::{
-    AutoDeployRule, BuiltImageDigest, CommitApproval, CommitAuthority, Signed,
+    AutoDeployRule, BuiltImageDigest, CommitApproval, SelectedCommit, Signed,
 };
 use ployz_core::{MachineId, RpcError, RpcErrorCode, ServiceName};
 use ployz_decide::github_build::{
@@ -1471,6 +1471,11 @@ pub struct GithubInput {
     pub image_token: Option<ImageToken>,
     /// A person's approval of `commit` for a preview, which the check-in relays.
     pub approval: Option<Signed<CommitApproval>>,
+    /// A person's pick of `commit` under the rule, which the check-in relays.
+    pub selected: Option<Signed<SelectedCommit>>,
+    /// Whether it only reuses the image `receipt` names, which a Server verified for a
+    /// pick: with that image gone it fails with [`crate::IMAGE_GONE`], and never builds.
+    pub reuses_only: bool,
 }
 
 /// What GitHub build `id` builds. In-process only.
@@ -1515,6 +1520,8 @@ pub(crate) fn github_input(tx: &mut dyn Tx, id: &GithubBuildId) -> Result<Github
         receipt,
         image_token: row.image_token,
         approval: row.approval,
+        selected: row.selected,
+        reuses_only: row.reuses_only,
     })
 }
 
@@ -1752,10 +1759,7 @@ fn built_token(
         token: token.clone(),
         image: image.to_owned(),
         generation: rule.generation,
-        authority: row
-            .approval
-            .clone()
-            .map_or(CommitAuthority::Head, CommitAuthority::Approved),
+        authority: row.authority(),
     }))
 }
 

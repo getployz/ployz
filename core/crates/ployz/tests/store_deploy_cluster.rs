@@ -474,6 +474,8 @@ async fn builds_git_services_then_retries() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &ployz_store::Trusted::default(),
                 )
@@ -752,6 +754,8 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &Trusted::default(),
                 )
@@ -1103,11 +1107,11 @@ async fn builds_an_upload_then_reuses_it() {
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
-                        upload: upload.then_some(UploadedSource {
+                        upload: upload.then_some(Box::new(UploadedSource {
                             digest,
                             base: None,
                             uploader: None,
-                        }),
+                        })),
                         accept_volume_loss: Vec::new(),
                         message: None,
                         prune: false,
@@ -1116,6 +1120,8 @@ async fn builds_an_upload_then_reuses_it() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &ployz_store::Trusted::default(),
                 )

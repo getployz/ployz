@@ -4,7 +4,8 @@ import { Context, Effect, Layer } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import { accessFor } from "#/modules/github/github-access";
 import {
-  GithubApi, isGithubObservationNotFound, listGithubRepositoryBranches, readGithubRepositoryContents,
+  GithubApi, isGithubObservationNotFound, listGithubBranchCommits, listGithubRepositoryBranches, PICKER_COMMITS, readGithubRepositoryContents,
+  resolveGithubCommit,
 } from "#/modules/github/github-observation.api";
 import {
   listCachedGithubRepositoriesForOrganization,
@@ -83,6 +84,25 @@ export const githubBranches = Effect.fn("GithubCli.branches")(function* (caller:
     default_branch: readable.defaultBranch,
     branches: branches.map((branch) => branch.name),
   };
+});
+
+export const githubCommits = Effect.fn("GithubCli.commits")(function* (caller: Caller, repository: string, branch: string | null) {
+  const readable = yield* readableBy(caller, repository);
+  const at = branch ?? readable.defaultBranch;
+  const commits = yield* listGithubBranchCommits(accessFor(readable.organizationId, readable.installationId), readable.fullName, at, PICKER_COMMITS).pipe(
+    Effect.catchIf(isGithubObservationNotFound, () => Effect.fail(new StoreRefused({
+      code: "not_found", message: `No branch ${at} in ${readable.fullName}.`, details: null,
+    }))));
+  return { commits };
+});
+
+export const githubCommit = Effect.fn("GithubCli.commit")(function* (caller: Caller, repository: string, ref: string) {
+  const readable = yield* readableBy(caller, repository);
+  const commit = yield* resolveGithubCommit(accessFor(readable.organizationId, readable.installationId), readable.fullName, ref).pipe(
+    Effect.catchIf(isGithubObservationNotFound, () => Effect.fail(new StoreRefused({
+      code: "not_found", message: `No commit ${ref} in ${readable.fullName}.`, details: null,
+    }))));
+  return { sha: commit.sha };
 });
 
 /** The most paths `github tree` lists; name a directory or a narrower glob for the rest. */

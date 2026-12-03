@@ -9,6 +9,7 @@ const PrepareInput = Schema.Struct({
   environment: EnvironmentRef,
   services: Schema.Array(Schema.String.check(Schema.isMaxLength(256))).check(Schema.isMaxLength(256)),
   rule: Schema.optional(Schema.Literal(true)),
+  at: Schema.optional(Schema.Record(Schema.String.check(Schema.isMaxLength(256)), Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)))),
 });
 
 /** A Deploy's plan as Cloud reads it, with which passkeys the Servers trust, and each signed tag's digest. */

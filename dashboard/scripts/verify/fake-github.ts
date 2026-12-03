@@ -114,6 +114,8 @@ function loadFixture(): Fixture {
   return fixture;
 }
 
+const FAKE_EPOCH = Date.UTC(2026, 11, 1, 12);
+const HISTORY = ["Ship the search page", "Fix the cart total rounding", "Add the orders export\n\nCSV for finance.", "Bump dependencies", "Cache product images"];
 const sha1 = (...parts: string[]) => createHash("sha1").update(parts.join("\0")).digest("hex");
 const token = (prefix: string) => `${prefix}_${randomBytes(18).toString("hex")}`;
 
@@ -189,6 +191,15 @@ export async function run() {
     const branch = r.branches.find((b) => b === ref);
     return branch === undefined ? undefined : commitSha(i, r, branch);
   };
+
+  const history = (i: Installation, r: Repository, branch: string) => {
+    const head = commitSha(i, r, branch);
+    return HISTORY.map((message, k) => ({ sha: k === 0 ? head : sha1("history", head, String(k)), message, at: FAKE_EPOCH - k * 3_600_000 }));
+  };
+  const commitJson = ({ sha, message, at }: { sha: string; message: string; at: number }) => ({
+    sha, commit: { tree: { sha: treeSha(sha) }, message, author: { name: "Ada Lovelace" }, committer: { date: new Date(at).toISOString() } },
+    author: { login: "ada" },
+  });
 
   const pullKey = (r: Repository, number: number) => `${r.id}#${number}`;
   const pullRequest = (i: Installation, r: Repository, seed: PullRequestSeed): PullRequest => ({
@@ -606,10 +617,20 @@ export async function run() {
       if (!branch) return notFound;
       return { status: 200, json: { ref: `refs/heads/${branch}`, object: { type: "commit", sha: commitSha(i, r, branch) } } };
     }
+    if (rest === "/commits") {
+      const branch = url.searchParams.get("sha") ?? r.default_branch;
+      if (!shaOrBranchHead(i, r, branch)) return notFound;
+      return { status: 200, json: history(i, r, branch).map(commitJson) };
+    }
     if ((n = /^\/commits\/(.+)$/.exec(rest))) {
-      const sha = shaOrBranchHead(i, r, n[1] ?? "");
+      const ref = n[1] ?? "";
+      // A short SHA names a commit of some branch's history, as GitHub resolves one; several or none is a 422.
+      const matches = /^[0-9a-f]{4,39}$/.test(ref) ? [...new Set(r.branches.flatMap((b) => history(i, r, b)).filter((c) => c.sha.startsWith(ref)).map((c) => c.sha))] : [];
+      if (/^[0-9a-f]{4,39}$/.test(ref) && matches.length !== 1) return { status: 422, json: { message: `No commit found for SHA: ${ref}` } };
+      const sha = matches[0] ?? shaOrBranchHead(i, r, ref);
       if (!sha) return notFound;
-      return { status: 200, json: { sha, commit: { tree: { sha: treeSha(sha) }, message: "Fake commit" } } };
+      const listed = r.branches.flatMap((b) => history(i, r, b)).find((c) => c.sha === sha);
+      return { status: 200, json: commitJson(listed ?? { sha, message: "Fake commit", at: FAKE_EPOCH }) };
     }
     if ((n = /^\/git\/trees\/([0-9a-f]{40})$/.exec(rest))) {
       const directories = new Set(Object.keys(r.files).flatMap((p) => p.split("/").slice(0, -1).map((_, k, parts) => parts.slice(0, k + 1).join("/"))));

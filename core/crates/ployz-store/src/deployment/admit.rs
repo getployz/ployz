@@ -3,11 +3,11 @@
 //! an ended Deployment froze. Starting hands a queued one to a runner again, and
 //! cancelling stops one.
 
-use ployz_core::authority::{CopyStep, Signed};
-use ployz_core::config::canonicalize_environment_intent;
-use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent, ServiceSource};
 use std::collections::BTreeMap;
 
+use ployz_core::authority::{CopyStep, SelectedCommit, Signed};
+use ployz_core::config::canonicalize_environment_intent;
+use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent, ServiceSource};
 use ployz_core::{Namespace, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,7 +17,7 @@ use crate::deployment::{self, DeploymentSummary, PostedVersion, TargetNode, Uplo
 use crate::domain;
 use crate::error;
 use crate::followup::{FollowUp, Place};
-use crate::id::{DeploymentId, EnvironmentId, Hostname, Revision, VolumeName};
+use crate::id::{CommitSha, DeploymentId, EnvironmentId, Hostname, Revision, VolumeName};
 use crate::review;
 use crate::scope::{self, EnvironmentRef};
 use crate::storage::Tx;
@@ -77,8 +77,8 @@ pub struct Deploy {
     /// A new upload for the target Services without a source of their own; without
     /// one, each builds from the upload it last built from.
     #[serde(default)]
-    #[ts(optional = nullable)]
-    pub upload: Option<UploadedSource>,
+    #[ts(optional = nullable, as = "Option<UploadedSource>")]
+    pub upload: Option<Box<UploadedSource>>,
     /// Deployed Volumes whose data this Deploy may delete, by name. A Deploy that
     /// deletes data, or publishes a removal that will, refuses with
     /// `confirmation_required` unless it names each one and passes the `version`
@@ -126,6 +126,15 @@ pub struct Deploy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, as = "Option<crate::auto_rule::SavedRule>")]
     pub rule: Option<Box<crate::auto_rule::SavedRule>>,
+    /// The commit a person picked for each Git Service they named, which builds that
+    /// commit instead of its branch's head. Auto-deploy stays as it is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, CommitSha>>")]
+    pub at: BTreeMap<ServiceName, CommitSha>,
+    /// The person's signed pick of each commit of `at` that the plan says a tap signs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Signed<SelectedCommit>>>")]
+    pub selected: Vec<Signed<SelectedCommit>>,
 }
 
 /// Redeploy an ended Deployment: its Saved revision, targets, Namespace,
@@ -546,7 +555,7 @@ fn deploy(
     };
     let upload = admit.upload.clone().map(|upload| UploadedSource {
         uploader: who.principal.clone(),
-        ..upload
+        ..*upload
     });
     let summary = deployment::admit(
         tx,
@@ -570,6 +579,9 @@ fn deploy(
     }
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
     deployment::versions::recreate(tx, &summary.id, &admit.recreate)?;
+    if !admit.at.is_empty() {
+        pick(tx, who, (&environment, &summary), (&services, admit))?;
+    }
     Ok(summary)
 }
 
@@ -733,6 +745,42 @@ fn latest(
     deployment::versions::record_picks(tx, &summary.id, picks)?;
     deployment::versions::pin_latest(tx, &summary.id, latest)?;
     Ok(summary)
+}
+
+fn pick(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    (environment, summary): (&scope::Environment, &DeploymentSummary),
+    (shipped, admit): (&[ServiceName], &Deploy),
+) -> Result<(), RpcError> {
+    if !admit.services.is_empty()
+        && let Some(named) = admit.at.keys().find(|named| !shipped.contains(named))
+    {
+        return Err(error::invalid(
+            format!("Name {named} to deploy the version you picked for it"),
+            json!({ "service": named }),
+        ));
+    }
+    let stored = deployment::load(tx, &summary.id)?;
+    let saved = deployment::held_revision(tx, &stored)?;
+    let lowered = deployment::lowered(tx, &stored, &saved)?;
+    let picked = deployment::pick::picks(
+        tx,
+        (
+            &environment.summary.id,
+            who.organization.as_str(),
+            stored.namespace(),
+        ),
+        &saved,
+        (&stored.nodes, &lowered.intent.target),
+        &admit.at,
+    )?;
+    deployment::pick::pin(
+        tx,
+        (&environment.summary.id, &summary.id),
+        &picked,
+        &admit.selected,
+    )
 }
 
 /// Queue a Deployment of `admit`'s Services as Applied State holds them, with their

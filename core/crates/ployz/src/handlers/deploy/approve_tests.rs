@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 
 use ployz_core::authority::{ApprovedChange, PayloadDigest};
 use ployz_core::{Hint, Namespace, RequestedServiceSpec, ServiceName};
+use ployz_store::CommitSha;
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Probe, Ruled, admit, consent, enforced, outdated, pin_tags, signable,
-    unclaimed, unpinnable,
+    Behind, Enforcing, Probe, Ruled, admit, asked_for, commit_prefix, consent, enforced, outdated,
+    picked, pin_tags, signable, unclaimed, unpinnable,
 };
 use crate::image::PinError;
 
@@ -573,7 +574,7 @@ fn deploying() -> crate::cli::Rerun {
 fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
-        (&Namespace::parse("app").unwrap(), &approved, None),
+        (&Namespace::parse("app").unwrap(), &approved, None, &[]),
         deploying(),
         |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
@@ -595,7 +596,7 @@ fn declining_signs_nothing_and_fails() {
     let approved = [approved(&spec(PINNED))];
     let mut asked = None;
     let error = consent(
-        (&Namespace::parse("app").unwrap(), &approved, None),
+        (&Namespace::parse("app").unwrap(), &approved, None, &[]),
         deploying(),
         |question, _, declined| {
             asked = Some((question.to_owned(), declined));
@@ -620,7 +621,7 @@ fn a_no_to_the_marked_data_signs_nothing() {
     let mut change = approved(&spec(PINNED));
     change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
     let error = consent(
-        (&Namespace::parse("app").unwrap(), &[change], None),
+        (&Namespace::parse("app").unwrap(), &[change], None, &[]),
         deploying(),
         |question, _, _| match question {
             "Use the data marked above?" => Err(crate::handlers::Error::cancelled()),
@@ -670,4 +671,105 @@ fn a_service_running_anothers_build_is_refused_once_its_own_settings_changed() {
 
     let error = changed.building(web_and_worker()).unwrap_err();
     assert!(error.report().message.contains("covers worker"));
+}
+
+fn pick(
+    commit: &str,
+    running: Option<&str>,
+    run_services: &[&str],
+    auto_deploy: bool,
+) -> ployz_store::Pick {
+    serde_json::from_value(json!({
+        "builder_service": "web",
+        "commit": commit.repeat(40 / commit.len()),
+        "running": running.map(|running| running.repeat(40 / running.len())),
+        "run_services": run_services,
+        "signs": true,
+        "refresh": false,
+        "auto_deploy": auto_deploy,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_pick_shows_a_row_per_service_that_runs_it_and_what_it_replaces() {
+    assert_eq!(
+        picked(&[pick("3f2a91c0", Some("9c1d0e40"), &["web", "worker"], true)]),
+        [
+            "web  Commit 9c1d0e4 → 3f2a91c",
+            "worker  Commit 9c1d0e4 → 3f2a91c",
+            "  Next push replaces it",
+        ]
+    );
+}
+
+#[test]
+fn a_first_deploy_or_the_running_commit_shows_only_the_pick() {
+    assert_eq!(
+        picked(&[pick("3f2a91c0", None, &["web"], false)]),
+        ["web  Commit 3f2a91c"]
+    );
+    assert_eq!(
+        picked(&[pick("3f2a91c0", Some("3f2a91c0"), &["web"], false)]),
+        ["web  Commit 3f2a91c"]
+    );
+}
+
+#[test]
+fn at_takes_a_commit_or_its_first_digits_in_either_case() {
+    assert_eq!(commit_prefix("3F2A91C").unwrap(), "3f2a91c");
+    assert_eq!(commit_prefix(&"a".repeat(40)).unwrap(), "a".repeat(40));
+    for refused in ["3f2", "main", "3f2a91c!", "a".repeat(41).as_str()] {
+        let error = commit_prefix(refused).unwrap_err();
+        assert_eq!(
+            error.report().code,
+            ployz_core::RpcErrorCode::InvalidArgument,
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn at_names_one_service_and_never_rides_with_an_image_or_a_plan() {
+    let parse = |args: &[&str]| {
+        crate::handlers::deploy::deploy_command(clap::Command::new("deploy"))
+            .try_get_matches_from(std::iter::once("deploy").chain(args.iter().copied()))
+    };
+    assert!(parse(&["web", "--at", "3f2a91c"]).is_ok());
+    assert!(parse(&["--at", "3f2a91c"]).is_err());
+    assert!(parse(&["web", "--at", "3f2a91c", "--plan"]).is_err());
+    assert!(parse(&["web", "--at", "3f2a91c", "--image", "web=nginx"]).is_err());
+}
+
+#[test]
+fn a_server_that_doesnt_check_picks_is_named() {
+    let signed = ployz_core::SIGNED_VERSION_CAPABILITY;
+    let picks = ployz_core::SELECTED_COMMIT_CAPABILITY;
+    let Probe::Signing(enforcing) = enforced(
+        &[
+            serving(server(1, Some(true), Some(9)), &[signed, picks]),
+            serving(server(2, Some(true), Some(9)), &[signed]),
+            server(3, None, None),
+        ],
+        &BTreeMap::new(),
+    ) else {
+        panic!("expected signing");
+    };
+    assert_eq!(enforcing.cannot_check_picks, ["machine-2", "machine-3"]);
+}
+
+#[test]
+fn only_a_pick_this_device_asked_for_is_signed() {
+    let asked = |service: &str, commit: &str| {
+        BTreeMap::from([(
+            ServiceName::parse(service).unwrap(),
+            CommitSha::parse(commit.repeat(40 / commit.len())).unwrap(),
+        )])
+    };
+    let web_and_worker = pick("3f2a91c0", None, &["web", "worker"], true);
+    assert!(asked_for(&web_and_worker, &asked("web", "3f2a91c0")));
+    assert!(asked_for(&web_and_worker, &asked("worker", "3f2a91c0")));
+    assert!(!asked_for(&web_and_worker, &BTreeMap::new()));
+    assert!(!asked_for(&web_and_worker, &asked("web", "9c1d0e40")));
+    assert!(!asked_for(&web_and_worker, &asked("api", "3f2a91c0")));
 }

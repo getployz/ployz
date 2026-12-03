@@ -77,6 +77,9 @@ Otherwise the agent gets a link to the deploy and passes it to you.
 2. Read what the deploy does, and approve it with your passkey, or deny it.
 3. The agent picks up where the deploy stands and carries on.
 
+To deploy a specific commit, the agent names one service and the commit's full SHA. You approve
+it the same way. See [Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
+
 A service stop or restart waits on a link the same way. Anything else that removes something,
 such as a save that removes a service, a redeploy, removing or draining a server, removing a
 project or environment, or releasing a volume, is refused. The agent tells you it needs a person

@@ -245,6 +245,7 @@ pub(in crate::handlers) fn sign(
         version: plan.version,
         approved,
         rule: None,
+        selected: Vec::new(),
     })
 }
 

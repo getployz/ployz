@@ -17,6 +17,7 @@ mod lowering;
 mod node_tests;
 mod opening;
 mod outcomes;
+pub(crate) mod pick;
 pub(crate) mod query;
 mod record;
 #[cfg(test)]

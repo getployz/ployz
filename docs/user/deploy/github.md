@@ -306,6 +306,40 @@ deploy of another environment from it builds on your servers.
   branch can, so protect it with a branch ruleset that requires a review. The **Ployz · ready to
   merge** check isn't a review: don't let it alone allow a merge.
 
+## Deploy a specific commit
+
+To go back to an older commit, or deploy one that isn't the newest, open the service's
+**Source** menu and choose **Deploy a version…**. Pick one of the branch's recent commits, or
+paste a SHA. The review shows each service that runs it, with the commit it replaces:
+
+```text
+web     Commit 9c1d0e4 → 3f2a91c
+worker  Commit 9c1d0e4 → 3f2a91c
+```
+
+Click **Deploy** and tap once. A service that runs another's image deploys the same commit.
+
+From the CLI, name one service and the commit, by its SHA or first digits:
+
+```sh
+ployz deploy web --at 3f2a91c
+```
+
+It prints the same rows, and your yes signs the version with this device. A version that needs
+signing always asks, even with `--yes`. A CI or agent key can't pick a version.
+
+An agent asks with its `deploy` tool's `at`: one service and a full commit SHA. You approve it
+like [any deploy the agent asks for](../account/connect-an-agent.md#approve-a-deploy).
+
+- **Auto-deploy stays as it is.** With it on, the review says **Next push replaces it**: your
+  next push deploys the branch's newest commit again. Turn **Auto-deploy** off first to stay on
+  the version.
+- **Every server needs a recent Ployz.** If one can't check a picked version, the deploy stops
+  before it asks, with `Upgrade {name} first.` [Upgrade the server](../servers/manage-servers.md#upgrade-ployz-on-a-server),
+  then deploy again.
+- **A picked version builds from scratch,** without the build cache. Deploying it again later
+  reuses that build, until you approve the automatic deploy rule again.
+
 ## Wait for CI
 
 Turn on **Wait for CI** under **Settings → Source** to hold a push's deploy until its GitHub
@@ -419,7 +453,8 @@ instead of printing it. Pass `--ref` to read a branch, tag or commit other than 
 ## Good to know
 
 - **Every deploy ships the newest commit.** Clicking **Deploy** to apply a setting also picks up
-  whatever is on the service's Git branch now.
+  whatever is on the service's Git branch now. To ship another, see
+  [Deploy a specific commit](#deploy-a-specific-commit).
 - **Your servers build from GitHub only under a rule.** A push or a dashboard **Deploy** of a
   service no rule covers fails at its build, and nothing changes. `ployz deploy` stops before it
   signs and creates no deployment. See
