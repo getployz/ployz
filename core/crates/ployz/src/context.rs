@@ -854,6 +854,13 @@ impl SshDestination {
         &self.target
     }
 
+    #[must_use]
+    pub(crate) fn user(&self) -> &str {
+        self.target
+            .split_once('@')
+            .map_or(self.target.as_str(), |(user, _)| user)
+    }
+
     /// The host, without the user.
     #[must_use]
     pub(crate) fn host(&self) -> &str {
