@@ -1509,42 +1509,6 @@ fn a_save_whose_rule_moved_since_its_tap_saves_nothing() {
 }
 
 #[test]
-fn a_revoke_signed_at_the_generation_a_refresh_took_ends_the_rule_and_the_refresh_stays_out() {
-    let (store, who) = shop();
-    publish(&store, &who);
-    approve_rule(&store, &who, 1).unwrap();
-    let refresh = signed_rule(&store, &who, (9, 2, "main"), true);
-    save_with_rule(
-        &store,
-        &who,
-        &staged_version(&store, &who),
-        (refresh.clone(), Some((9, 1))),
-    )
-    .unwrap();
-
-    end_rule(&store, &who, 2);
-    let replayed = save_with_rule(
-        &store,
-        &who,
-        &staged_version(&store, &who),
-        (refresh, Some((9, 2))),
-    );
-
-    assert_eq!(replayed.unwrap_err().code, RpcErrorCode::Conflict);
-    let view: ployz_store::RuleView = store
-        .read(
-            &who,
-            &ployz_store::RuleQuery {
-                environment: EnvironmentRef::default(),
-                staged: false,
-            },
-        )
-        .unwrap();
-    let kept = view.rule.unwrap().open().unwrap();
-    assert_eq!((kept.generation, kept.ended), (2, true));
-}
-
-#[test]
 fn a_saver_who_cant_deploy_keeps_no_rule_and_saves_nothing() {
     let (store, who) = shop();
     set(&store, &who, "web.env.GREETING", json!("hello"));

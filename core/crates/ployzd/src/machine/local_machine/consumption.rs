@@ -219,7 +219,7 @@ fn check_mark(kept: Option<&RuleMark>, proposed: &RuleMark) -> Result<(), Author
 }
 
 fn switched_registry(kept: &RuleMark, proposed: &RuleMark) -> bool {
-    proposed.at.generation > kept.at.generation
+    (proposed.at.generation > kept.at.generation || proposed.at.ended)
         && proposed.registry.is_some()
         && kept.registry.is_some()
 }
