@@ -1074,8 +1074,16 @@ pub(super) enum Widen {
     RowsUndecoded,
     #[error("Server {0} holds part of the Deploy but isn't in its membership read")]
     OffRoster(MachineId),
+    #[error("reading the Servers it touches failed: {0}")]
+    Unread(Box<super::DeployError>),
     #[error("planning the Servers it touches refused: {0}")]
     Refused(Box<super::DeployError>),
+    #[error("{service} adds a copy, and the census hasn't heard from Server {machine}: {why}")]
+    Unheard {
+        service: ServiceName,
+        machine: MachineId,
+        why: Box<RpcError>,
+    },
     #[error("a Service waits or is blocked")]
     Waits,
     #[error("it creates Docker Volumes")]
@@ -1160,6 +1168,29 @@ pub(super) fn scope(
         Some(off) => Err(Widen::OffRoster(*off)),
         None => Ok(holders),
     }
+}
+
+/// The Services `plan` starts more copies of than it moves between Servers: a scale-up,
+/// a new Service, or a start beside no running copy it takes out.
+pub(super) fn adding(plan: &DeployPlan) -> BTreeSet<&ServiceName> {
+    let started = plan.operations().iter().filter_map(|operation| {
+        let DeployOperation::RunContainer { spec, .. } = operation else {
+            return None;
+        };
+        Some(&spec.name)
+    });
+    started
+        .clone()
+        .filter(|service| {
+            let moved = plan
+                .preview()
+                .moves
+                .iter()
+                .filter(|moved| moved.service == **service)
+                .count();
+            started.clone().filter(|other| other == service).count() > moved
+        })
+        .collect()
 }
 
 /// The Servers `snapshot` left unasked that planning `intent` weighs as if empty. Each

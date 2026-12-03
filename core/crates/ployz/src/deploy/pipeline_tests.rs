@@ -420,6 +420,35 @@ mod scoped {
     }
 
     #[tokio::test]
+    async fn a_first_deploy_on_256_servers_reads_only_the_servers_it_picks() {
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(
+            fleet(256, &BTreeMap::new()),
+            Scenario::default(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let first = adding(&[
+            kept("web", 3, None),
+            kept("api", 2, None),
+            kept("worker", 1, None),
+        ]);
+
+        let plan = plan(&fleet, &first).await;
+
+        let picks = started(&plan)
+            .into_iter()
+            .map(|(_, pick)| server(pick))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(started(&plan).len(), 6);
+        let ledger = fleet.ledger().unwrap();
+        assert_eq!(asked(&ledger, "list_containers", false), picks);
+        assert!(asked(&ledger, "list_volumes", false).is_empty());
+        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
+    }
+
+    #[tokio::test]
     async fn a_new_service_whose_pick_holds_its_port_reads_the_next_one() {
         let homes = homes(256).await;
         let mut specs = vec![
@@ -461,6 +490,65 @@ mod scoped {
         assert_ne!(next, first);
         assert_eq!(listed(&ledger).len(), 6);
         assert!(listed(&ledger).is_superset(&[first, next].map(server).into()));
+    }
+
+    #[tokio::test]
+    async fn a_scale_up_while_a_server_is_silent_to_the_census_reads_every_server_but_a_new_service_does_not()
+     {
+        let homes = homes(8).await;
+        let grown = adding(&[
+            kept("web", 2, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ]);
+        let (plan, _, _) = plan_on(fleet(8, &homes), json!({}), &grown).await;
+        let [(_, pick)] = started(&plan)[..] else {
+            panic!("{:?}", plan.operations());
+        };
+        let read = homes
+            .values()
+            .copied()
+            .chain([pick])
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        let silent = (0..8)
+            .map(|index| format!("m{index}"))
+            .find(|name| !read.contains(name))
+            .unwrap();
+        let sockets = tempfile::tempdir().unwrap();
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": silent, "command": "list_containers"},
+        ]});
+        let fleet = FakeFleet::start(
+            fleet(8, &homes),
+            serde_json::from_value(stalled).unwrap(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let mut client = entry(&fleet).await;
+        let machines = client.machines().await.unwrap();
+        let mut scoped = async |intent: &DeployIntent| {
+            let census = super::CensusLane::start(&client, &machines, &intent.namespace);
+            let rows = super::read_rows(&client).await;
+            super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
+        };
+
+        let widen = scoped(&grown).await.unwrap_err();
+        assert!(
+            matches!(&widen, super::planning::Widen::Unheard { machine, .. } if server(*machine) == silent),
+            "{widen}"
+        );
+
+        let arrives = adding(&[
+            kept("web", 1, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+            kept("cart", 1, None),
+        ]);
+        let (plan, _) = scoped(&arrives).await.unwrap();
+        assert_eq!(started(&plan).len(), 1);
     }
 
     fn names(plan: &DeployPlan, server: &str) -> bool {

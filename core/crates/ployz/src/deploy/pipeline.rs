@@ -704,6 +704,23 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
+    // A copy of a Service the rows or a read show anywhere may hide on a Server the
+    // census hasn't heard from, so adding one rests on every Server's answer. One shown
+    // nowhere has no copy to hide.
+    let shown = |service: &&ployz_core::ServiceName| {
+        view.containers()
+            .chain(&snapshot.containers)
+            .any(|copy| copy.namespace == intent.namespace && copy.resolved_spec.name == **service)
+    };
+    if let Some(service) = planning::adding(&plan).into_iter().find(shown)
+        && let Some((machine, why)) = snapshot.census_misses().next()
+    {
+        return Err(planning::Widen::Unheard {
+            service: service.clone(),
+            machine,
+            why: Box::new(why.clone()),
+        });
+    }
     let plan = finish_preview(client, &snapshot, intent, plan)
         .await
         .map_err(refused)?;
@@ -742,7 +759,7 @@ async fn read_scope(
         .collect();
     let mut snapshot = read_live(client, asked, intent)
         .await
-        .map_err(|error| planning::Widen::Refused(Box::new(error)))?;
+        .map_err(|error| planning::Widen::Unread(Box::new(error)))?;
     snapshot.machines = machines
         .iter()
         .map(|machine| {
@@ -789,7 +806,7 @@ where
             .collect();
         let picked = read(machines)
             .await
-            .map_err(|error| planning::Widen::Refused(Box::new(error.into())))?;
+            .map_err(|error| planning::Widen::Unread(Box::new(error.into())))?;
         snapshot.take_in(picked);
     }
     match planning::picks(intent, snapshot).first() {
