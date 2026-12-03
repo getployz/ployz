@@ -215,15 +215,21 @@ export const stageRestore = Effect.fn("VolumePlacement.stageRestore")(function* 
       staged: { primary: primary.id, mirrors: [], deletes: [], seed },
     }).returning();
     if (row === undefined) return yield* Effect.die("the restore's row was not written");
-    if (yield* held.pipe(Effect.as(false), Effect.catchTag("LockLost", () => Effect.succeed(true)))) {
-      yield* drizzle.delete(volumePlacement).where(eq(volumePlacement.volumeId, id));
+    const discard = drizzle.delete(volumePlacement).where(eq(volumePlacement.volumeId, id));
+    const lost = yield* held.pipe(
+      Effect.as(false),
+      Effect.catchTag("LockLost", () => Effect.succeed(true)),
+      Effect.onError(() => Effect.ignore(discard)),
+    );
+    if (lost) {
+      yield* discard;
       return { ok: false, refusal: STARTING } satisfies PlacementWrite;
     }
     const written = yield* callStoreBy(organizationId, by, {
       operation: "write", command: { command: "batch", environment: input.environment, commands, expect: environment.revision },
     });
     if (!written.ok) {
-      yield* drizzle.delete(volumePlacement).where(eq(volumePlacement.volumeId, id));
+      yield* discard;
       return { ok: false, refusal: written.refusal } satisfies PlacementWrite;
     }
     return { ok: true, placement: view(row) } satisfies PlacementWrite;
