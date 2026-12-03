@@ -36,4 +36,4 @@ A counterexample is a lead. Check each step of the printed story against `route_
 
 ## Bounds and blind spots
 
-Three waiters, two observers, two Services, two drops, `ACK_POLL` as two clock ticks. Four waiters run out of memory in the checker. Out of scope: what a read returns (the answer is the read's number), read errors (one answer reaches every waiter alike; `wait_routes` in deploy/cleanup.rs reads again after one that went unanswered, until `READ_PATIENCE`), and the `Notify` wiring and the `yield_now` before a send, which `route_watch_tests.rs` covers on the tokio clock.
+Three waiters, two observers, two Services, two drops, `ACK_POLL` as two clock ticks. Four waiters run out of memory in the checker. Out of scope: what a read returns (the answer is the read's number), read errors (one answer reaches every waiter alike; `wait_routes` in deploy/cleanup.rs reads again after one that went unanswered, until `UNANSWERED_READS_FOR`), and the `Notify` wiring and the `yield_now` before a send, which `route_watch_tests.rs` covers on the tokio clock.

@@ -32,11 +32,9 @@ pub(crate) struct RestartTolerant<'a, C> {
     sessions: tokio::sync::Mutex<u64>,
     /// The run's route-ack reads, shared by every Service waiting on them.
     routes: RouteWatch,
-    /// Where the run warns of an observer whose route reads went unanswered.
     unanswered_reads: Option<UnansweredReads<'a>>,
 }
 
-/// The run's warning that an observer left a route read unanswered, given once per observer.
 struct UnansweredReads<'a> {
     progress: &'a Progress,
     names: &'a BTreeMap<MachineId, MachineName>,
@@ -54,8 +52,6 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
         }
     }
 
-    /// Warn the run's `progress` the first time each observer leaves a route read
-    /// unanswered, naming it by `names`.
     pub(in crate::deploy) fn warning_of_unanswered_reads(
         self,
         progress: &'a Progress,
@@ -182,15 +178,12 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
         let machine = observer
             .copied()
             .or_else(|| self.inner.entry())
-            .map_or_else(
-                || String::from("this Entry"),
-                |machine| {
-                    reads
-                        .names
-                        .get(&machine)
-                        .map_or_else(|| machine.to_string(), ToString::to_string)
-                },
-            );
+            .map(|machine| {
+                reads
+                    .names
+                    .get(&machine)
+                    .map_or_else(|| machine.to_string(), ToString::to_string)
+            });
         reads
             .progress
             .warn(DeployWarning::RouteReadUnanswered { machine });

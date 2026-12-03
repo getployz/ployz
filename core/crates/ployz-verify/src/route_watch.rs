@@ -7,7 +7,7 @@
 //!
 //! - Join (`RouteWatch::read` entering): the waiter joins its observer's open round.
 //! - Step (a wake: `Rounds::step`): it takes its round's answer, leads its round from the
-//!   start the step names once no earlier read of its observer is out, or keeps waiting. A step that changes nothing is not offered,
+//!   start the step names, or keeps waiting. A step that changes nothing is not offered,
 //!   since `Notify` wakes a waiter only when the rounds change and the step that answers
 //!   `Wait` changed nothing.
 //! - Send (the leader's `sleep_until(start)` ending, then `Rounds::send`): the round closes
@@ -51,8 +51,6 @@ pub(crate) enum Mutation {
     SendAtOnce,
     /// A dropped waiter leaves nothing, as a future without `Place`'s `Drop` would.
     NoLeave,
-    /// A waiter leads the round open now while an earlier round is still out
-    /// (`Rounds::step_beside_out`).
     LeadBesideOut,
 }
 
@@ -447,7 +445,6 @@ mod tests {
         breaks(mutated(Mutation::SendAtOnce), SPACED);
     }
 
-    /// A waiter that leads while its observer's earlier read is out puts a second read out.
     #[test]
     fn a_waiter_leads_only_once_the_read_out_is_answered() {
         breaks(mutated(Mutation::LeadBesideOut), ONE_OUT);

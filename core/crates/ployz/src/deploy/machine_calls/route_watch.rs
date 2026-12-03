@@ -5,8 +5,8 @@
 //! round sends one `ReadRoutesBatch` naming each joined Service, and answers every
 //! waiter from it. So calls per poll grow with the observers waited on, not the Services.
 //!
-//! A round is sent no sooner than [`ACK_POLL`] after the observer's previous one, never
-//! while that one is still out, and never before every waiter in it joined, so each answer is a read sent after its waiter
+//! A round is sent no sooner than [`ACK_POLL`] after the observer's previous one, and
+//! never before every waiter in it joined, so each answer is a read sent after its waiter
 //! asked: as fresh as the waiter's own read would have been. The waiter that opens a
 //! round leads it, sending it from its own future, so nothing reads once no waiter is
 //! left. A leader that is dropped before its round is answered hands the round on: the

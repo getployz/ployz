@@ -1961,8 +1961,11 @@ pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> S
     )
 }
 
-fn unanswered_read(machine: &str) -> String {
-    format!("{machine} didn't answer a route check in time, so the deploy checked again.")
+fn unanswered_read(machine: Option<&str>) -> String {
+    format!(
+        "{} didn't answer a route check in time, so the deploy checked again.",
+        machine.unwrap_or("The Machine this Deploy connects to")
+    )
 }
 
 fn mixed_after_return(machine: &str) -> String {
@@ -3434,7 +3437,7 @@ async fn a_restored_old_copy_whose_listing_is_unconfirmed_keeps_the_new_copy_sto
     assert_eq!(
         warnings,
         [
-            unanswered_read("machine-1"),
+            unanswered_read(Some("machine-1")),
             left_running(
                 &old,
                 "machine-1",
@@ -3832,7 +3835,7 @@ async fn a_failed_route_read_after_the_outs_leaves_every_old_copy_of_the_group_r
     assert_eq!(
         warnings,
         [
-            unanswered_read("this Entry"),
+            unanswered_read(None),
             left_running(
                 &one,
                 "machine-1",
@@ -3935,7 +3938,6 @@ async fn a_brief_unanswered_route_read_does_not_end_the_group_wait() {
     client.assert_done();
 }
 
-/// Three new Services, each in its own group, on one Machine.
 fn three_new_services(
     machine: &MachineId,
 ) -> (
@@ -4000,7 +4002,7 @@ async fn an_entry_read_that_times_out_once_costs_its_waiters_a_round_not_their_s
             ("db", ServiceResult::New),
         ])
     );
-    assert_eq!(warnings, [unanswered_read("machine-1")]);
+    assert_eq!(warnings, [unanswered_read(Some("machine-1"))]);
     client.assert_done();
 }
 
@@ -4037,11 +4039,11 @@ async fn entry_reads_that_keep_timing_out_fail_the_wait_with_the_read_error() {
     assert_eq!(*action, MachineAction::ReadRoutes);
     assert_eq!(error.message, "target Machine RPC timed out");
     assert!(
-        started.elapsed() >= crate::deploy::cleanup::READ_PATIENCE,
+        started.elapsed() >= crate::deploy::cleanup::UNANSWERED_READS_FOR,
         "{:?}",
         started.elapsed()
     );
-    assert_eq!(warnings, [unanswered_read("this Entry")]);
+    assert_eq!(warnings, [unanswered_read(None)]);
     client.assert_done();
 }
 
@@ -4134,7 +4136,7 @@ async fn only_the_machine_that_did_not_answer_is_named_away() {
         [
             left_running(&olds[2], "machine-3", "machine-3 did not answer"),
             mixed_after_return("machine-3"),
-            unanswered_read("this Entry"),
+            unanswered_read(None),
             left_running(
                 &olds[0],
                 "machine-1",
@@ -4464,7 +4466,7 @@ async fn an_owner_whose_calls_time_out_on_this_client_is_named_away() {
         [
             left_running(&olds[2], "machine-3", "machine-3 did not answer"),
             mixed_after_return("machine-3"),
-            unanswered_read("this Entry"),
+            unanswered_read(None),
             left_running(
                 &olds[0],
                 "machine-1",

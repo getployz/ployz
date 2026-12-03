@@ -78,7 +78,6 @@ pub(crate) trait Session {
         None
     }
 
-    /// The entry Machine, when this client knows it.
     fn entry(&self) -> Option<MachineId> {
         None
     }

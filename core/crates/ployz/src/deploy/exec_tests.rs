@@ -324,10 +324,7 @@ struct Scripted {
     cut_off_after: Option<(Move, MachineId)>,
     /// This many entry route reads go unanswered before the next one answers.
     blipped_entry_reads: Mutex<usize>,
-    /// This many entry route reads run out the client's deadline before the next one
-    /// answers.
     timed_out_entry_reads: Mutex<usize>,
-    /// The entry Machine, as the client knows it.
     entry: Option<MachineId>,
     /// What each proxy last routed, kept by the real rule.
     served: Mutex<BTreeMap<MachineId, ployz_core::ProxyRoutes>>,
@@ -1821,7 +1818,6 @@ fn serving(
     observation
 }
 
-/// Takes one from `left`, when any are left.
 fn take_one(left: &Mutex<usize>) -> bool {
     let mut left = left.lock().unwrap();
     let taken = *left > 0;

@@ -8,7 +8,6 @@ publish = false
 description = "Decision cores the model checks call, pure over plain facts"
 
 [features]
-# The rules the verify models' mutation tests put back, to show a property breaks without the shipped one.
 verify-mutations = []
 
 [dependencies]

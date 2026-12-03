@@ -22,12 +22,8 @@ pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 /// nobody. A gap keeps every old copy the silent proxy may still route.
 pub(crate) const STRAGGLER_WAIT: Duration = Duration::from_secs(60);
 pub(crate) use ployz_core::ACK_WAIT;
-/// How long an observer's route reads may go unanswered in a row before a wait ends on the
-/// last one's error. A read nobody answered is no evidence either way, so the wait reads
-/// again, and one silent read costs its waiters a round rather than their wait.
-pub(crate) const READ_PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const UNANSWERED_READS_FOR: Duration = Duration::from_secs(30);
 
-/// Whether a route read failed for want of an answer, which a later read may still get.
 pub(crate) fn unanswered_read(error: &RpcError) -> bool {
     error.code == RpcErrorCode::Unavailable || error.target_unanswered() || error.timed_out()
 }
@@ -306,10 +302,6 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     .await
 }
 
-/// Polls `read`, `observer`'s view, until `satisfied` holds for every proxy that must
-/// confirm. A read that went unanswered ends the wait only once reads have gone unanswered
-/// for [`READ_PATIENCE`], or at `deadline` before any read answered; any other read error
-/// ends it at once.
 async fn wait_routes<Read>(
     read: impl Fn() -> Read,
     observer: Option<&MachineId>,
@@ -324,77 +316,119 @@ where
 {
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
-    let mut answered: Option<Unconfirmed> = None;
-    let mut unanswered: Option<(Instant, u32)> = None;
+    let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
         let read = tokio::select! {
             read = read() => read,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         };
-        match read {
-            Ok(read) => {
-                unanswered = None;
-                let waiting = still_waiting(&read, &satisfied);
-                for machine in read.routes.keys() {
-                    if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
-                        acked(machine);
-                        progressed = Instant::now();
-                    }
-                }
-                if read.complete && waiting.machines.is_empty() {
-                    return Ok(Waited::Done);
-                }
-                // Some proxy took the change, so it replicated: the ones still silent past
-                // their bound are stopped or wedged, not slow.
-                let stragglers = !confirmed.is_empty() && progressed.elapsed() >= STRAGGLER_WAIT;
-                if read.complete
-                    && (stragglers
-                        || waiting
-                            .machines
-                            .iter()
-                            .all(|machine| gaps.contains(machine)))
-                {
-                    // A gap Server is away even when its stale row arrived.
-                    let away = waiting.machines;
-                    return Ok(Waited::Gapped(Unconfirmed {
-                        machines: away.clone(),
-                        unanswered: away,
-                    }));
-                }
-                if Instant::now() >= deadline {
-                    return Ok(Waited::TimedOut(waiting));
-                }
-                answered = Some(waiting);
-            }
+        let read = match read {
+            Ok(read) => read,
             Err(error) if !unanswered_read(&error) => return Err(error),
             Err(error) => {
-                let (since, failures) = unanswered.get_or_insert((asked, 0));
-                *failures += 1;
-                tracing::warn!(
-                    target: crate::trace::TARGET,
-                    observer = observer
-                        .map_or_else(|| String::from("entry"), ToString::to_string)
-                        .as_str(),
-                    code = error.code.as_str(),
-                    error = error.message.as_str(),
-                    failures = *failures,
-                    "a route read went unanswered"
-                );
-                if since.elapsed() >= READ_PATIENCE {
-                    return Err(error);
+                if let Some(end) = heard.unanswered(error, asked, observer, deadline) {
+                    return end;
                 }
-                if Instant::now() >= deadline {
-                    return answered.map(Waited::TimedOut).ok_or(error);
+                tokio::select! {
+                    () = tokio::time::sleep_until(asked + ACK_POLL) => {}
+                    () = cancellation.cancelled() => return Ok(Waited::Cancelled),
                 }
+                continue;
+            }
+        };
+        let waiting = still_waiting(&read, &satisfied);
+        for machine in read.routes.keys() {
+            if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
+                acked(machine);
+                progressed = Instant::now();
             }
         }
+        if read.complete && waiting.machines.is_empty() {
+            return Ok(Waited::Done);
+        }
+        // Some proxy took the change, so it replicated: the ones still silent past
+        // their bound are stopped or wedged, not slow.
+        let stragglers = !confirmed.is_empty() && progressed.elapsed() >= STRAGGLER_WAIT;
+        if read.complete
+            && (stragglers
+                || waiting
+                    .machines
+                    .iter()
+                    .all(|machine| gaps.contains(machine)))
+        {
+            // A gap Server is away even when its stale row arrived.
+            let away = waiting.machines.clone();
+            return Ok(Waited::Gapped(Unconfirmed {
+                machines: away.clone(),
+                unanswered: away,
+            }));
+        }
+        if Instant::now() >= deadline {
+            return Ok(Waited::TimedOut(waiting));
+        }
+        heard.answered(waiting);
         // From when this read was asked, so waiters on one shared round ask for the
         // next together.
         tokio::select! {
             () = tokio::time::sleep_until(asked + ACK_POLL) => {}
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         }
+    }
+}
+
+/// What a wait's reads showed so far.
+#[derive(Default)]
+struct Heard {
+    /// The proxies the last read that answered left unconfirmed.
+    last_waiting: Option<Unconfirmed>,
+    silence: Option<Silence>,
+}
+
+/// Reads that went unanswered in a row, from when the first was asked.
+struct Silence {
+    since: Instant,
+    reads: u32,
+}
+
+impl Heard {
+    fn answered(&mut self, waiting: Unconfirmed) {
+        self.last_waiting = Some(waiting);
+        self.silence = None;
+    }
+
+    /// The wait's end once another read, asked at `asked`, went unanswered with `error`:
+    /// `error` after [`UNANSWERED_READS_FOR`] of such reads, and at `deadline` the last
+    /// answered read's unconfirmed proxies, else `error`. `None` to read again.
+    fn unanswered(
+        &mut self,
+        error: RpcError,
+        asked: Instant,
+        observer: Option<&MachineId>,
+        deadline: Instant,
+    ) -> Option<Result<Waited, RpcError>> {
+        let silence = self.silence.get_or_insert(Silence {
+            since: asked,
+            reads: 0,
+        });
+        silence.reads += 1;
+        tracing::warn!(
+            target: crate::trace::TARGET,
+            observer = observer
+                .map_or_else(|| String::from("entry"), ToString::to_string)
+                .as_str(),
+            code = error.code.as_str(),
+            error = error.message.as_str(),
+            reads = silence.reads,
+            "a route read went unanswered"
+        );
+        if silence.since.elapsed() >= UNANSWERED_READS_FOR {
+            return Some(Err(error));
+        }
+        if Instant::now() < deadline {
+            return None;
+        }
+        Some(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
 }
 

@@ -1289,9 +1289,11 @@ pub enum DeployWarning {
     /// `machine` left a read of the proxies' route acks unanswered, and the Deploy read
     /// again.
     RouteReadUnanswered {
-        /// The Machine's name when the plan knows it, else its id, or `this Entry` when
-        /// the client doesn't know which Machine it enters.
-        machine: String,
+        /// The Machine's name when the plan knows it, else its id. `None` is the entry
+        /// when the client doesn't know which Machine it enters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        machine: Option<String>,
     },
     /// `machine` was skipped, so `service`'s new copies started on `started_on`
     /// instead. A copy `machine` already ran keeps running and answering beside them
@@ -1476,7 +1478,8 @@ impl Display for DeployWarning {
             ),
             Self::RouteReadUnanswered { machine } => write!(
                 f,
-                "{machine} didn't answer a route check in time, so the deploy checked again."
+                "{} didn't answer a route check in time, so the deploy checked again.",
+                machine.as_deref().unwrap_or("The Machine this Deploy connects to")
             ),
             Self::NotInStore { service } => write!(
                 f,
