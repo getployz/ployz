@@ -1,9 +1,9 @@
 // The fake GitHub a FAKE_GITHUB=1 verify lab points every GitHub URL at: the App's API, its install and OAuth pages,
 // tarballs, and a control route that signs and posts webhooks to Cloud. up.sh runs it with runner.mjs until down.sh
 // stops it. Prints `VERIFY_FAKE_GITHUB <url>` once listening, then one line per request.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -38,7 +38,8 @@ type Run = {
   repository: string; head_sha: string; event: string; status: "in_progress" | "completed"; conclusion: string | null;
   head_branch?: string; run_attempt?: number;
 };
-type RuleRun = { installation: Installation; repository: Repository; commit: string; actor: User; secret: string; runner?: ChildProcess };
+type Attempt = { number: number; secret: string; runner?: ChildProcess };
+type RuleRun = { installation: Installation; repository: Repository; commit: string; actor: User; attempt?: Attempt };
 /** `users` reach the installation; on an Organization only `admins` own it, the rest collaborate on a repository. */
 type Installation = {
   id: number;
@@ -159,6 +160,8 @@ export async function run() {
       GIT_AUTHOR_NAME: "Ada Lovelace", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada Lovelace", GIT_COMMITTER_EMAIL: "ada@example.com",
     },
   }).trim();
+  mkdirSync(STATE, { recursive: true, mode: 0o700 });
+  chmodSync(STATE, 0o700);
   rmSync(resolve(STATE, "git"), { recursive: true, force: true });
   for (const { repository: r } of located.filter(({ repository: r }) => r.cloneableCommits)) {
     for (const [path, content] of Object.entries(r.files)) {
@@ -332,7 +335,7 @@ export async function run() {
   function startRun(i: Installation, r: Repository, input: { branch: string; head: string; commit: string; event: string; actor: User }) {
     const id = runId++;
     runs.set(id, { repository: fullName(i, r), head_sha: input.head, head_branch: input.branch, event: input.event, status: "in_progress", conclusion: null, run_attempt: 1 });
-    ruleRuns.set(id, { installation: i, repository: r, commit: input.commit, actor: input.actor, secret: token("oidc") });
+    ruleRuns.set(id, { installation: i, repository: r, commit: input.commit, actor: input.actor });
     runJob(id);
     return id;
   }
@@ -341,38 +344,67 @@ export async function run() {
     const run = runs.get(id);
     const rule = ruleRuns.get(id);
     if (!ployz || !run || !rule) return;
-    const work = resolve(STATE, "runs", `${id}-${run.run_attempt ?? 1}`);
+    const attempt: Attempt = { number: run.run_attempt ?? 1, secret: token("oidc") };
+    rule.attempt = attempt;
+    const work = resolve(STATE, "runs", `${id}-${attempt.number}`);
+    const logPath = resolve(STATE, "logs", `${id}-${attempt.number}.log`);
     rmSync(work, { recursive: true, force: true });
-    mkdirSync(`${work}/tmp`, { recursive: true });
-    const log = createWriteStream(`${work}/runner.log`);
+    mkdirSync(`${work}/tmp`, { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+    const log = createWriteStream(logPath, { mode: 0o600 });
+    let finished = false;
+    const complete = (code: number, result = "") => {
+      if (finished) return;
+      finished = true;
+      log.end(result.replace(/("imageToken"\s*:\s*")[^"]*"/g, '$1[redacted]"'));
+      rmSync(work, { recursive: true, force: true });
+      removeOwnImage(result);
+      if (rule.attempt !== attempt) {
+        console.log(`${new Date().toISOString()} run ${id} attempt ${attempt.number} exited ${code} after a rerun replaced it`);
+        return;
+      }
+      finishJob(id, code);
+    };
     const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(PLOYZ_|GITHUB_|ACTIONS_|FAKE_GITHUB)/.test(name)));
     try {
       execFileSync("git", ["clone", "-q", bare(rule.repository), `${work}/source`]);
       execFileSync("git", ["-C", `${work}/source`, "checkout", "-q", "--detach", rule.commit]);
     } catch (error) {
-      log.end(`checkout failed: ${String(error)}\n`);
-      finishJob(id, 1);
+      log.write(`checkout failed: ${String(error)}\n`);
+      complete(1);
       return;
     }
     const child = spawn(ployz, ["build", "--cloud", cloud, "--commit", rule.commit, "--source", `${work}/source`, "--events", `${work}/events.jsonl`], {
       env: {
         ...environment, TMPDIR: `${work}/tmp`, PLOYZ_CONFIG: `${work}/config.yaml`,
-        ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/_fake/actions/token?run_id=${id}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: rule.secret,
+        ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/_fake/actions/token?run_id=${id}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: attempt.secret,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    rule.runner = child;
+    attempt.runner = child;
     let result = "";
     child.stdout.on("data", (chunk: Buffer) => { result += chunk.toString(); });
     child.stderr.pipe(log, { end: false });
-    console.log(`${new Date().toISOString()} run ${id} attempt ${run.run_attempt ?? 1}: ployz build --cloud ${cloud} --commit ${rule.commit} (log ${work}/runner.log)`);
-    child.on("close", (code) => {
-      log.end(result);
-      // A runner's Docker is gone with its VM. This host's keeps the image, whose layers Docker would then try to
-      // mount from this Service's repository into the next push through a grant, which the grant refuses.
-      const digest = /"digest":"(sha256:[0-9a-f]{64})"/.exec(result)?.[1];
-      if (digest) spawn("docker", ["image", "rm", "--force", digest], { stdio: "ignore" });
-      finishJob(id, code ?? 1);
+    console.log(`${new Date().toISOString()} run ${id} attempt ${attempt.number}: ployz build --cloud ${cloud} --commit ${rule.commit} (log ${logPath})`);
+    child.on("error", (error) => {
+      if (child.pid !== undefined) return;
+      log.write(`spawn failed: ${String(error)}\n`);
+      complete(1);
+    });
+    child.on("close", (code) => complete(code ?? 1, result));
+  }
+
+  // A runner's Docker is gone with its VM. This host's keeps the image the job loaded as its Service's pending tag, whose
+  // layers Docker would then try to mount from that Service's repository into the next push through a grant, which the
+  // grant refuses. Only that tag goes, and only while it still names this job's image.
+  function removeOwnImage(result: string) {
+    const pushed = /"digest":"(sha256:[0-9a-f]{64})","tag":"(ployz-build\/[^":]+):/.exec(result);
+    if (!pushed) return;
+    const [, digest, repository] = pushed;
+    const own = `${repository}:pending`;
+    execFile("docker", ["image", "inspect", "--format", "{{.Id}}", own, digest!], (error, stdout) => {
+      const [tagged, built] = stdout.trim().split("\n");
+      if (!error && tagged === built) execFile("docker", ["image", "rm", own], () => {});
     });
   }
 
@@ -380,7 +412,7 @@ export async function run() {
     const run = runs.get(id);
     const rule = ruleRuns.get(id);
     if (!run || !rule) return;
-    rule.runner = undefined;
+    rule.attempt = undefined;
     if (run.status !== "completed") Object.assign(run, { status: "completed", conclusion: code === 0 ? "success" : "failure" });
     console.log(`${new Date().toISOString()} run ${id} ${run.conclusion} (exit ${code})`);
     void webhook("workflow_run", {
@@ -660,7 +692,7 @@ export async function run() {
       }
       if (recorded.status === "completed") return { status: 409, json: { message: "Cannot cancel a workflow run that is completed." } };
       Object.assign(recorded, { status: "completed", conclusion: "cancelled" });
-      ruleRuns.get(id)?.runner?.kill("SIGTERM");
+      ruleRuns.get(id)?.attempt?.runner?.kill("SIGTERM");
       return { status: 202, json: {} };
     }
     if ((n = /^\/tarball\/([0-9a-f]{40})$/.exec(rest))) {
@@ -694,7 +726,8 @@ export async function run() {
       const id = Number(url.searchParams.get("run_id"));
       const audience = url.searchParams.get("audience");
       const bearer = /^(?:Bearer|bearer) (.+)$/.exec(request.headers.authorization ?? "")?.[1];
-      const value = bearer !== undefined && bearer === ruleRuns.get(id)?.secret && audience ? jobToken(id, audience) : undefined;
+      const live = runs.get(id)?.status === "in_progress" && bearer !== undefined && bearer === ruleRuns.get(id)?.attempt?.secret;
+      const value = live && audience ? jobToken(id, audience) : undefined;
       return value === undefined ? { status: 401, json: { message: "Bad credentials" } } : { status: 200, json: { value } };
     }
     if (method === "POST" && path === "/_fake/run") {
