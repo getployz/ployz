@@ -298,8 +298,7 @@ struct Scripted {
     /// A Held ask on this copy is refused before the Machine acts, as under Device
     /// enforcement.
     refused_held: BTreeSet<ContainerId>,
-    /// A Held ask naming one of these runs is refused, as after a Restore refused it.
-    restored_runs: BTreeSet<DeploymentLogId>,
+    runs_refused_by_restore: BTreeSet<DeploymentLogId>,
     /// The reason an unanswered In or Held ask fails with.
     unanswered_reason: &'static str,
     /// This many route reads fail before the next one answers.
@@ -381,7 +380,7 @@ impl Scripted {
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
             refused_held: BTreeSet::new(),
-            restored_runs: BTreeSet::new(),
+            runs_refused_by_restore: BTreeSet::new(),
             unanswered_reason: "no answer before the deadline",
             failed_route_reads: Mutex::new(0),
             read_latency: false,
@@ -916,7 +915,7 @@ impl Scripted {
         allow_empty: bool,
     ) -> Result<EnsuredContainer, RpcError> {
         if let RotationTarget::Held(run) = &target
-            && self.restored_runs.contains(run)
+            && self.runs_refused_by_restore.contains(run)
         {
             return Ok(EnsuredContainer::Refused {
                 now: self.now(machine_id, &container_id),
