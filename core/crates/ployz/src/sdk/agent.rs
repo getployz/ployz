@@ -25,7 +25,7 @@ pub use crate::cloud::account::CloudCall;
 
 use super::Session;
 use crate::cluster::HealthWaitError;
-use crate::deploy::cleanup::{self, UserStarted};
+use crate::deploy::cleanup::{self, HandedBack, UserStarted};
 
 /// The Namespaces whose Services an answer may describe. A Server answer keeps its host
 /// totals either way; `Only` drops every Service event outside the set before counting.
@@ -624,10 +624,12 @@ pub async fn start_one(
         .until_closed(async {
             Ok(
                 match cleanup::user_start(&client, &machine, &container).await? {
-                    UserStarted::In | UserStarted::Restored => Started::Serving,
-                    UserStarted::KeptReplacement(replacement) => {
+                    UserStarted::In | UserStarted::HandedBack(HandedBack::Restored) => {
+                        Started::Serving
+                    }
+                    UserStarted::HandedBack(HandedBack::KeptReplacement) => {
                         return Err(RpcError::conflict(format!(
-                            "Container {container} stays stopped: the deploy's new copy {replacement} is serving."
+                            "Container {container} stays stopped: the deploy's new copy is serving."
                         )));
                     }
                     UserStarted::NotIn(Some(verdict)) if verdict != HealthVerdict::Healthy => {

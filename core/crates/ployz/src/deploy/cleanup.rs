@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ployz_core::{
@@ -8,6 +8,7 @@ use ployz_core::{
     HealthVerdict, MachineId, QualifiedService, RestoreStep, RoutesRead, RpcError, RpcErrorCode,
     RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
 };
+use serde::Serialize;
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -721,8 +722,17 @@ pub(crate) enum UserStarted {
     /// Started outside rotation; its health is the caller's to wait for.
     Running,
     NotIn(Option<HealthVerdict>),
+    HandedBack(HandedBack),
+}
+
+/// How a start of a copy a deploy stopped partway ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandedBack {
+    /// The old copy runs and is routed again.
     Restored,
-    KeptReplacement(ContainerId),
+    /// The deploy's new copy was already serving, so the old copy stays stopped.
+    KeptReplacement,
 }
 
 pub(crate) async fn user_stop<C: CopyLifecycle>(
@@ -781,7 +791,7 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
         return start_observed(client, &observed).await;
     };
     let restored = client
-        .restore_handoff(machine_id, &run, &observed.identity())
+        .restore_and_fence_handoff(machine_id, &run, &observed.identity())
         .await;
     after_restore(client, machine_id, container_id, &restored).await
 }
@@ -801,9 +811,9 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
         .find(|copy| copy.old == *old)
         .map(|copy| &copy.outcome);
     match outcome {
-        Some(HandoffOutcome::Restored) => Ok(UserStarted::Restored),
-        Some(HandoffOutcome::KeptReplacement { replacement }) => {
-            Ok(UserStarted::KeptReplacement(*replacement))
+        Some(HandoffOutcome::Restored) => Ok(UserStarted::HandedBack(HandedBack::Restored)),
+        Some(HandoffOutcome::KeptReplacement { .. }) => {
+            Ok(UserStarted::HandedBack(HandedBack::KeptReplacement))
         }
         Some(HandoffOutcome::Failed { step, message }) => {
             let error = match step {
@@ -823,15 +833,64 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
     }
 }
 
-pub(crate) fn restore_owns(
-    copy: &ContainerObservation,
-    marked: &BTreeSet<(MachineId, DeploymentLogId)>,
-) -> bool {
-    copy.handed_off.is_none()
-        && *copy.rotation() != CopyRotation::In
-        && copy
-            .deploy_label()
-            .is_some_and(|run| marked.contains(&(copy.machine_id, run)))
+/// The copies each run stopped partway, by the Machine it stopped them on.
+#[derive(Default)]
+pub(crate) struct Handoffs(BTreeMap<(MachineId, DeploymentLogId), Vec<ContainerId>>);
+
+impl Handoffs {
+    pub(crate) fn of<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
+        let mut handoffs = Self::default();
+        for copy in copies {
+            if let Some(run) = &copy.handed_off {
+                handoffs
+                    .0
+                    .entry((copy.machine_id, run.clone()))
+                    .or_default()
+                    .push(copy.container_id);
+            }
+        }
+        handoffs
+    }
+
+    /// Leaves out each run whose new copy is In on the Machine it stopped copies on.
+    pub(crate) fn open<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
+        let copies = copies.into_iter().collect::<Vec<_>>();
+        let taken_over = copies
+            .iter()
+            .filter(|copy| *copy.rotation() == CopyRotation::In)
+            .filter_map(|copy| Some((copy.machine_id, copy.deploy_label()?)))
+            .collect::<BTreeSet<_>>();
+        let mut handoffs = Self::of(copies);
+        handoffs.0.retain(|run, _| !taken_over.contains(run));
+        handoffs
+    }
+
+    /// `copy` is one of the copies a run here stopped partway.
+    pub(crate) fn holds(&self, copy: &ContainerObservation) -> bool {
+        copy.handed_off
+            .as_ref()
+            .is_some_and(|run| self.0.contains_key(&(copy.machine_id, run.clone())))
+    }
+
+    /// `copy` is a run's own copy not yet In beside the copies it stopped partway, which
+    /// that run's Restore removes or keeps, so nothing else starts it.
+    pub(crate) fn owns(&self, copy: &ContainerObservation) -> bool {
+        copy.handed_off.is_none()
+            && *copy.rotation() != CopyRotation::In
+            && copy
+                .deploy_label()
+                .is_some_and(|run| self.0.contains_key(&(copy.machine_id, run)))
+    }
+}
+
+impl IntoIterator for Handoffs {
+    type Item = ((MachineId, DeploymentLogId), Vec<ContainerId>);
+    type IntoIter =
+        std::collections::btree_map::IntoIter<(MachineId, DeploymentLogId), Vec<ContainerId>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }
 
 fn not_brought_back(container_id: &ContainerId, error: RpcError) -> RpcError {

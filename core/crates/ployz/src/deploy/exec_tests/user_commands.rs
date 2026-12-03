@@ -8,7 +8,7 @@ use ployz_core::{
 };
 
 use super::*;
-use crate::deploy::cleanup::{self, UserStarted};
+use crate::deploy::cleanup::{self, HandedBack, UserStarted};
 
 struct Recording {
     fake: Scripted,
@@ -77,13 +77,15 @@ impl CopyLifecycle for Recording {
         self.fake.inspect_container(machine_id, container_id).await
     }
 
-    async fn restore_handoff(
+    async fn restore_and_fence_handoff(
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
         service: &QualifiedService,
     ) -> Result<ployz_core::HandoffsRestored, RpcError> {
-        self.fake.restore_handoff(machine_id, run, service).await
+        self.fake
+            .restore_and_fence_handoff(machine_id, run, service)
+            .await
     }
 
     async fn read_routes_batch(
@@ -1208,7 +1210,10 @@ async fn start_restores_a_copy_a_deploy_stopped_partway_rather_than_start_it_bes
     )
     .await;
 
-    assert_eq!(ran.answer.unwrap(), Some(UserStarted::Restored));
+    assert_eq!(
+        ran.answer.unwrap(),
+        Some(UserStarted::HandedBack(HandedBack::Restored))
+    );
     assert!(
         ran.wants.is_empty(),
         "nothing starts it beside the new copy: {:?}",
@@ -1234,7 +1239,7 @@ async fn start_keeps_a_copy_stopped_once_the_deploy_that_stopped_it_routes_its_n
 
     assert_eq!(
         ran.answer.unwrap(),
-        Some(UserStarted::KeptReplacement(container('2')))
+        Some(UserStarted::HandedBack(HandedBack::KeptReplacement))
     );
     assert!(ran.wants.is_empty(), "{:?}", ran.wants);
     assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));

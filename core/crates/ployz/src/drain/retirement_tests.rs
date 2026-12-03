@@ -219,7 +219,7 @@ impl CopyLifecycle for Cluster {
         unreachable!("retirement inspects nothing")
     }
 
-    async fn restore_handoff(
+    async fn restore_and_fence_handoff(
         &self,
         _machine_id: &MachineId,
         run: &ployz_core::DeploymentLogId,

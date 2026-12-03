@@ -54,6 +54,7 @@ mod routes;
 mod routing_tests;
 mod session;
 
+pub use crate::deploy::cleanup::HandedBack;
 pub(crate) use call::setup_outcome;
 pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replay, Wait, Waiting};
 pub(crate) use container_health::HealthWaitError;
@@ -1146,24 +1147,16 @@ impl Client {
             .containers_for(action)
             .map(|container| container.as_observation())
             .collect::<Vec<_>>();
-        let mut marked = BTreeMap::<_, Vec<ContainerId>>::new();
-        if action == ContainerAction::Start {
-            for copy in &copies {
-                if let Some(run) = &copy.handed_off {
-                    marked
-                        .entry((copy.machine_id, run.clone()))
-                        .or_default()
-                        .push(copy.container_id);
-                }
+        let handoffs = match action {
+            ContainerAction::Start => cleanup::Handoffs::of(copies.iter().copied()),
+            ContainerAction::Stop | ContainerAction::Restart | ContainerAction::Remove => {
+                cleanup::Handoffs::default()
             }
-        }
-        let runs = marked.keys().cloned().collect::<BTreeSet<_>>();
+        };
         let mut tasks = JoinSet::new();
         let mut task_targets = HashMap::new();
         for copy in copies {
-            if action == ContainerAction::Start
-                && (copy.handed_off.is_some() || cleanup::restore_owns(copy, &runs))
-            {
+            if handoffs.holds(copy) || handoffs.owns(copy) {
                 continue;
             }
             let (machine_id, container_id) = (copy.machine_id, copy.container_id);
@@ -1180,7 +1173,7 @@ impl Client {
             ));
             task_targets.insert(handle.id(), vec![(machine_id, container_id)]);
         }
-        for ((machine_id, run), olds) in marked {
+        for ((machine_id, run), olds) in handoffs {
             let targets = olds.iter().map(|old| (machine_id, *old)).collect();
             let handle = tasks.spawn(hand_back(
                 self.clone(),
@@ -1200,8 +1193,13 @@ impl Client {
             match joined {
                 Ok((id, changed)) => {
                     task_targets.remove(&id);
-                    for (machine_id, container_id, changed) in changed {
-                        match changed {
+                    for Changed {
+                        machine_id,
+                        container_id,
+                        handed_back,
+                    } in changed
+                    {
+                        match handed_back {
                             Ok(handed_back) => outcomes.successes.push(MachineSuccess {
                                 machine_id,
                                 value: ChangedCopy {
@@ -1981,7 +1979,11 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     }
 }
 
-type Changed = (MachineId, ContainerId, Result<Option<HandedBack>, RpcError>);
+struct Changed {
+    machine_id: MachineId,
+    container_id: ContainerId,
+    handed_back: Result<Option<HandedBack>, RpcError>,
+}
 
 async fn change_on_machine(
     client: Client,
@@ -2000,7 +2002,11 @@ async fn change_on_machine(
         &cancellation,
     )
     .await;
-    vec![(machine_id, container_id, changed)]
+    vec![Changed {
+        machine_id,
+        container_id,
+        handed_back: changed,
+    }]
 }
 
 async fn hand_back(
@@ -2010,14 +2016,19 @@ async fn hand_back(
     service: QualifiedService,
     olds: Vec<ContainerId>,
 ) -> Vec<Changed> {
-    let restored = client.restore_handoff(&machine_id, &run, &service).await;
+    let restored = client
+        .restore_and_fence_handoff(&machine_id, &run, &service)
+        .await;
     join_all(olds.into_iter().map(|old| {
         let (client, restored) = (&client, &restored);
         async move {
-            let started = cleanup::after_restore(client, &machine_id, &old, restored)
-                .await
-                .and_then(admitted);
-            (machine_id, old, started)
+            Changed {
+                machine_id,
+                container_id: old,
+                handed_back: cleanup::after_restore(client, &machine_id, &old, restored)
+                    .await
+                    .and_then(admitted),
+            }
         }
     }))
     .await
@@ -2056,8 +2067,7 @@ async fn change_container_rpc(
 fn admitted(started: UserStarted) -> Result<Option<HandedBack>, RpcError> {
     match started {
         UserStarted::In | UserStarted::Running => Ok(None),
-        UserStarted::Restored => Ok(Some(HandedBack::Restored)),
-        UserStarted::KeptReplacement(_) => Ok(Some(HandedBack::KeptReplacement)),
+        UserStarted::HandedBack(handed_back) => Ok(Some(handed_back)),
         UserStarted::NotIn(health) => Err(RpcError::unavailable("The Container started but did not pass its healthcheck, so proxies do not route to it.").with_details(health
                 .and_then(ployz_core::HealthVerdict::into_failure)
                 .map_or(Value::Null, |failure| json!(failure)))),
@@ -2072,13 +2082,6 @@ mod tests;
 pub struct ChangedCopy {
     pub container_id: ContainerId,
     pub handed_back: Option<HandedBack>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HandedBack {
-    Restored,
-    KeptReplacement,
 }
 
 #[derive(Clone, Debug)]

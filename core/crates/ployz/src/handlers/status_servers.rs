@@ -5,6 +5,7 @@
 //! all-clear.
 
 use crate::cluster::{Call, Deadline};
+use crate::deploy::cleanup::Handoffs;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
@@ -12,11 +13,11 @@ use clap::ArgMatches;
 use futures_util::{StreamExt, stream};
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, DeploymentLogId,
-    LiveServices, MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation,
-    Namespace, QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses,
-    RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName,
-    ServiceObservation, ServingContainer, Unacked, op, serving_containers,
+    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices, MachineId,
+    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
+    RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
+    ServingContainer, Unacked, op, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -883,7 +884,7 @@ impl Check {
         &self,
         service: &ServiceObservation,
         down: &BTreeSet<MachineId>,
-        complete: bool,
+        all_seen: bool,
         now: SystemTime,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
@@ -893,18 +894,9 @@ impl Check {
                 .iter()
                 .map(ServiceContainer::as_observation)
         };
-        let replaced: BTreeSet<(MachineId, DeploymentLogId)> = copies()
-            .filter(|copy| *copy.rotation() == CopyRotation::In)
-            .filter_map(|copy| Some((copy.machine_id, copy.deploy_label()?)))
-            .collect();
+        let open = Handoffs::open(copies());
         let mut stopped: Vec<&ContainerObservation> = copies()
-            .filter(|copy| {
-                !down.contains(&copy.machine_id)
-                    && copy
-                        .handed_off
-                        .as_ref()
-                        .is_some_and(|run| !replaced.contains(&(copy.machine_id, run.clone())))
-            })
+            .filter(|copy| !down.contains(&copy.machine_id) && open.holds(copy))
             .collect();
         if stopped.is_empty() {
             return None;
@@ -914,7 +906,7 @@ impl Check {
             .iter()
             .map(ServingContainer::as_observation)
             .any(|copy| !down.contains(&copy.machine_id) && just_restarted(copy, now).is_none());
-        let is_down = complete && !serving && copies().all(|copy| !down.contains(&copy.machine_id));
+        let is_down = all_seen && !serving && copies().all(|copy| !down.contains(&copy.machine_id));
         let name = self.services.authored_of(&service.identity.name);
         let hint = next(&["service", "start", name.as_str()]);
         let start = crate::ui::pasteable(&hint);
@@ -953,12 +945,12 @@ impl Check {
         down: &BTreeSet<MachineId>,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
-        let stopped: BTreeSet<(MachineId, DeploymentLogId)> = service
-            .containers
-            .iter()
-            .map(ServiceContainer::as_observation)
-            .filter_map(|copy| Some((copy.machine_id, copy.handed_off.clone()?)))
-            .collect();
+        let handoffs = Handoffs::of(
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation),
+        );
         let mut left: Vec<&ContainerObservation> = service
             .containers
             .iter()
@@ -967,7 +959,7 @@ impl Check {
                 // A copy with no recorded rotation predates rotations, and deploys keep it.
                 copy.rotation == Some(CopyRotation::Pending)
                     && !down.contains(&copy.machine_id)
-                    && !crate::deploy::cleanup::restore_owns(copy, &stopped)
+                    && !handoffs.owns(copy)
             })
             .collect();
         if left.is_empty() {

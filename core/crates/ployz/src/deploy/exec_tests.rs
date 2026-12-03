@@ -1553,7 +1553,7 @@ impl CopyLifecycle for Scripted {
         }
     }
 
-    async fn restore_handoff(
+    async fn restore_and_fence_handoff(
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,

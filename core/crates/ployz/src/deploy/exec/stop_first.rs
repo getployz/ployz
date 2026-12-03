@@ -981,10 +981,9 @@ async fn restore_handed_off<C: MachineOperations>(
     if runs.is_empty() {
         return old;
     }
-    let answers = join_all(
-        runs.iter()
-            .map(|((machine_id, service), run)| client.restore_handoff(machine_id, run, service)),
-    )
+    let answers = join_all(runs.iter().map(|((machine_id, service), run)| {
+        client.restore_and_fence_handoff(machine_id, run, service)
+    }))
     .await;
     let mut back = runs
         .iter()

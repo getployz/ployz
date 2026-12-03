@@ -149,7 +149,9 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         container_id: &ContainerId,
     ) -> Result<ContainerDetails, RpcError>;
-    async fn restore_handoff(
+    /// Bring back the copies of `service` that `run` stopped partway on `machine_id`, and
+    /// refuse `run` there from then on.
+    async fn restore_and_fence_handoff(
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
@@ -433,7 +435,7 @@ impl CopyLifecycle for Client {
         .map_err(crate::connect::rpc_error)
     }
 
-    async fn restore_handoff(
+    async fn restore_and_fence_handoff(
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
@@ -831,13 +833,15 @@ impl CopyLifecycle for Approved {
             .await
     }
 
-    async fn restore_handoff(
+    async fn restore_and_fence_handoff(
         &self,
         machine_id: &MachineId,
         run: &DeploymentLogId,
         service: &QualifiedService,
     ) -> Result<HandoffsRestored, RpcError> {
-        self.client.restore_handoff(machine_id, run, service).await
+        self.client
+            .restore_and_fence_handoff(machine_id, run, service)
+            .await
     }
 
     async fn read_routes_batch(
