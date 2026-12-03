@@ -3,7 +3,7 @@
 //! pins, through SetIngressDoors. Nothing here builds a spec or names an image.
 
 use ployz_core::error_chain;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     Claim, ContainerId, ContainerObservation, ContainerRuntimeObservation, DescribeContractRequest,
@@ -490,6 +490,54 @@ pub(crate) async fn follow_roles(client: &mut Client) -> Result<Vec<Followed>, N
     let doors = observe_doors(client).await?;
     let cluster = doors.cluster.clone();
     set_roles(client, doors, &cluster).await
+}
+
+pub(crate) async fn follow_moved_roles(
+    client: &mut Client,
+    just_upgraded: &BTreeSet<MachineId>,
+) -> Result<Vec<Followed>, NotFollowed> {
+    let doors = observe_doors(client).await?;
+    let answers = set_doors(
+        client,
+        &doors.machines,
+        doors.proxy,
+        &doors.cluster,
+        FOLLOW_AT_ONCE,
+        &CancellationToken::new(),
+    )
+    .await;
+    let (kept, predating) = split_predating(doors.machines, answers, just_upgraded);
+    for machine in predating {
+        crate::ui::note(format!(
+            "Server {}'s Ployz release predates moving the Ingress Proxy, so it keeps the one \
+             it runs.",
+            machine.name
+        ));
+    }
+    let (machines, answers) = kept.into_iter().unzip();
+    followed(machines, answers)
+}
+
+fn split_predating(
+    machines: Vec<DoorMachine>,
+    answers: Vec<Answer>,
+    just_upgraded: &BTreeSet<MachineId>,
+) -> (Vec<(DoorMachine, Answer)>, Vec<DoorMachine>) {
+    let (predating, kept): (Vec<_>, Vec<_>) = machines.into_iter().zip(answers).partition(
+        |(machine, answer)| {
+            !just_upgraded.contains(&machine.id)
+                && matches!(
+                    answer,
+                    Answer::Refused(error) if error
+                        .refusal()
+                        .is_some_and(|refusal| refusal.capability == SET_INGRESS_DOORS_CAPABILITY)
+                )
+        },
+    );
+    (
+        kept,
+        predating.into_iter().map(|(machine, _)| machine).collect(),
+    )
 }
 
 /// Declare the Cluster closed when it declares nothing yet, as a Cluster founded closed

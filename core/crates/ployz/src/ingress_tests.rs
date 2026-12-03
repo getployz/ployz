@@ -1487,3 +1487,65 @@ fn a_door_machine_is_asked_unless_its_row_claims_capabilities_without_the_one_ne
         "others only"
     );
 }
+
+#[test]
+fn a_server_whose_release_predates_setting_the_doors_keeps_its_proxy_after_a_move() {
+    let back = door('a', "back");
+    let current = door('b', "current");
+    let old_tunnel = door('c', "old-tunnel");
+    let (kept, predating) = split_predating(
+        vec![back.clone(), current.clone(), old_tunnel.clone()],
+        vec![
+            Answer::Refused(unsupported(&back.name, SET_INGRESS_DOORS_CAPABILITY)),
+            answered(both(DoorChange::Unchanged, DoorChange::Unchanged)),
+            Answer::Refused(unsupported(&old_tunnel.name, SET_INGRESS_TUNNEL_CAPABILITY)),
+        ],
+        &BTreeSet::new(),
+    );
+    assert_eq!(predating, std::slice::from_ref(&back));
+    let (machines, answers): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
+    assert_eq!(machines, [current.clone(), old_tunnel.clone()]);
+    let failure = followed(machines, answers).unwrap_err();
+    assert_eq!(
+        failure.failure.diagnostic().unwrap().failed_machine,
+        Some(old_tunnel.id)
+    );
+
+    let (kept, _) = split_predating(
+        vec![back.clone(), current.clone()],
+        vec![
+            Answer::Refused(unsupported(&back.name, SET_INGRESS_DOORS_CAPABILITY)),
+            answered(both(DoorChange::Unchanged, DoorChange::Unchanged)),
+        ],
+        &BTreeSet::new(),
+    );
+    let (machines, answers) = kept.into_iter().unzip();
+    let moved = followed(machines, answers).unwrap();
+    assert_eq!(
+        moved
+            .iter()
+            .map(|moved| moved.server.to_string())
+            .collect::<Vec<_>>(),
+        ["current"]
+    );
+
+    let (kept, predating) = split_predating(
+        vec![back.clone(), current],
+        vec![
+            Answer::Refused(unsupported(&back.name, SET_INGRESS_DOORS_CAPABILITY)),
+            answered(both(DoorChange::Unchanged, DoorChange::Unchanged)),
+        ],
+        &BTreeSet::from([back.id]),
+    );
+    assert!(predating.is_empty(), "a row from before this run's upgrade");
+    let (machines, answers) = kept.into_iter().unzip();
+    assert_eq!(
+        followed(machines, answers)
+            .unwrap_err()
+            .failure
+            .diagnostic()
+            .unwrap()
+            .failed_machine,
+        Some(back.id)
+    );
+}
