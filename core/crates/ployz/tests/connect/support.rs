@@ -579,6 +579,7 @@ impl FakeMachine for DiscoveryService {
                         stage: ployz_build::Stage::Building,
                         message: "cancelled with cleanup complete".into(),
                         work: ployz_build::WorkEvidence::new(&definition.targets),
+                        blocker: None,
                     }))
                     .unwrap()))
                     .await

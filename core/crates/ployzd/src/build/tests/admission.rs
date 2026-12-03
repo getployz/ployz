@@ -116,6 +116,43 @@ async fn capability_check_verifies_every_target_without_uploading_or_executing()
 }
 
 #[tokio::test]
+async fn capability_check_names_what_the_host_lacks() {
+    let fixture = Fixture::new().await;
+    fs::write(fixture.root.join("no-containerd"), "").unwrap();
+    let (_sender, mut response) = fixture
+        .request_frame(Input::Check(vec![ployz_build::Target {
+            name: "api".into(),
+            platforms: vec!["linux/amd64".into()],
+        }]))
+        .await;
+    assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
+    let outcome = terminal(&mut response).await;
+    assert_eq!(
+        outcome.blocker(),
+        Some(ployz_build::remote::BuildBlocker::ContainerdStore),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn capability_check_says_docker_is_not_answering() {
+    let fixture = Fixture::new().await;
+    fs::write(fixture.root.join("docker-down"), "").unwrap();
+    let (_sender, mut response) = fixture
+        .request_frame(Input::Check(vec![ployz_build::Target {
+            name: "api".into(),
+            platforms: vec!["linux/amd64".into()],
+        }]))
+        .await;
+    let outcome = terminal(&mut response).await;
+    assert_eq!(
+        outcome.blocker(),
+        Some(ployz_build::remote::BuildBlocker::DockerUnavailable),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
 async fn capability_check_waits_for_active_build_and_rechecks_acceptance() {
     for revoke in [false, true] {
         let fixture = Fixture::new().await;

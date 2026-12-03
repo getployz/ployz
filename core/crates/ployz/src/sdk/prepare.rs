@@ -109,6 +109,9 @@ fn rank(
         .collect()
 }
 
+const UNEXPLAINED_CHECK: &str =
+    "its build capability check failed. Check Docker is running on it, and upgrade Ployz there";
+
 /// Select the first capable observed Machine in [`rank`] order.
 /// # Errors
 /// Returns exhausted eligibility evidence.
@@ -191,8 +194,10 @@ pub async fn select_build_machine(
                         // A refusal by device enforcement is no failed check: it says what it is.
                         if error.refused_by_enforcement() {
                             ployz_core::BUILD_REFUSED_BY_ENFORCEMENT
+                        } else if let Some(blocker) = error.blocker() {
+                            blocker.public()
                         } else {
-                            "its build capability check failed"
+                            UNEXPLAINED_CHECK
                         },
                     ),
                 },
@@ -204,7 +209,7 @@ pub async fn select_build_machine(
                     if error.code == RpcErrorCode::Unavailable {
                         "did not answer"
                     } else {
-                        "its build capability check failed"
+                        UNEXPLAINED_CHECK
                     },
                 ),
             }

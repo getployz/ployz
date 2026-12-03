@@ -386,12 +386,14 @@ async fn failed_unknown_and_cancelled_builds_leave_the_deploy_unattempted() {
                 stage: Stage::Building,
                 message: "termination unconfirmed".into(),
                 work,
+                blocker: None,
             }
         } else {
             Outcome::Failed {
                 stage: Stage::Building,
                 message: format!("Build {failure}"),
                 work,
+                blocker: None,
             }
         });
         let error = deploy(service, input(&root, vec![git("one", "dockerfile")]))
@@ -1049,6 +1051,52 @@ async fn failed_builder_selection_records_why_each_machine_was_rejected_without_
     ] {
         assert!(cause.contains(reason), "{cause}");
     }
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_server_that_cant_build_says_why_and_what_to_do_without_dockers_words() {
+    let (root, service, builds) = fixture();
+    let checker = machine('a', "checker");
+    builds.check_failures.lock().unwrap().insert(
+        checker.machine.id,
+        "Ployz Builds require Docker's containerd image store; docker info: hunter2".into(),
+    );
+    builds.check_blockers.lock().unwrap().insert(
+        checker.machine.id,
+        ployz_build::remote::BuildBlocker::ContainerdStore,
+    );
+    let (mut client, server) = connected(service.with_machines(vec![checker])).await;
+    let visible = client.machines().await.unwrap();
+    let selection = crate::sdk::prepare::select_build_machine(
+        &mut client,
+        (&build_targets(&["linux/amd64"]), ployz_build::Access::Full),
+        &visible,
+        Default::default(),
+        &Default::default(),
+    )
+    .await
+    .err()
+    .unwrap();
+    let error = crate::sdk::preparation_error(
+        crate::sdk::prepare::PreparationError::Selection(selection),
+        false,
+    );
+    let cause = ployz_store::Failure::from(&error)
+        .cause
+        .last()
+        .cloned()
+        .expect("a cause names the rejections");
+    assert!(
+        cause.contains(&format!(
+            "Server checker ({}): {}",
+            machine('a', "checker").machine.id,
+            ployz_build::remote::BuildBlocker::ContainerdStore.public()
+        )),
+        "{cause}"
+    );
+    assert!(!cause.contains("hunter2"), "{cause}");
     server.abort();
     fs::remove_dir_all(root).unwrap();
 }
