@@ -65,7 +65,10 @@ pub enum Unvouched {
     /// A mount never drops the birth it had.
     #[error("the version you approved mounts it with a birth.")]
     Unbirthed,
-    #[error("{UNASKED}. Add --connect ssh://<server> to every deploy that mounts it.")]
+    #[error(
+        "{UNASKED}. Add --connect ssh://<server> or a direct context to every deploy that \
+         mounts it."
+    )]
     Unasked,
     /// With the Servers that failed or didn't answer, by name.
     #[error(
