@@ -25,8 +25,7 @@ const DomainCall = Schema.Union([
   Schema.Struct({ command: Schema.Literals(["add_domain", "remove_domain", "set_generated_domain"]) }),
   // A Copy's name lengthens the generated domains it copies: the Store checks them under the Cluster Domain.
   Schema.Struct({ command: Schema.Literals(["create_environment", "sync"]) }),
-  // Only a Deploy or a reapply expands domains: a removal expands none, a retry inherits what its source froze.
-  Schema.Struct({ command: Schema.Literal("admit"), admit: Schema.Literals(["deploy", "reapply"]), environment: Schema.optional(EnvironmentRef) }),
+  Schema.Struct({ command: Schema.Literal("admit"), admit: Schema.Literals(["deploy", "latest", "reapply"]), environment: Schema.optional(EnvironmentRef) }),
   Schema.Struct({ query: Schema.Literals(CLUSTER_QUERIES) }),
   // A change's views name the generated domains it stages under the Cluster Domain. A rule's and a review's views
   // lower the specs a person signs, which Servers compare with the specs a Deploy lowers, generated domains included.

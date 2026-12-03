@@ -491,7 +491,18 @@ export async function run() {
     }
     if ((n = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest))) {
       const identical = n[1] === n[2];
-      return { status: 200, json: { status: identical ? "identical" : "ahead", base_commit: { sha: n[1] }, files: identical ? [] : Object.keys(r.files).map((filename) => ({ filename })) } };
+      const commit = (sha: string, message: string, hoursAgo: number) =>
+        ({ sha, commit: { message, committer: { date: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() } } });
+      const ahead = identical ? [] : [
+        commit(sha1("between", `${n[1]}1`), "Bump dependencies", 5),
+        commit(sha1("between", `${n[1]}2`), "Fix flaky test", 3),
+        commit(n[2] ?? "", "Add rate limits", 2),
+      ];
+      return { status: 200, json: {
+        status: identical ? "identical" : "ahead", ahead_by: ahead.length, behind_by: 0,
+        base_commit: commit(n[1] ?? "", "Fix login redirect", 26), commits: ahead,
+        files: identical ? [] : Object.keys(r.files).map((filename) => ({ filename })),
+      } };
     }
     if ((n = /^\/pulls\/(\d+)$/.exec(rest))) return pullReply(i, r, Number(n[1]));
     if ((n = /^\/check-suites\/(\d+)$/.exec(rest))) {

@@ -85,6 +85,7 @@ pub(crate) fn admit(
         Admit::ShutDown(shut_down) => &shut_down.environment,
         Admit::Remove(removal) => &removal.environment,
         Admit::Reapply(reapply) => &reapply.environment,
+        Admit::Latest(latest) => &latest.environment,
         Admit::Retry(_) => return Ok(()),
     };
     environment(tx, who, at, Some(&first.environment_id), id)
