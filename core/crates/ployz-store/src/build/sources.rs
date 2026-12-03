@@ -256,8 +256,6 @@ pub(crate) fn sources_of(tx: &mut dyn Tx, stored: &Stored) -> Result<Vec<GitSour
     routed(tx, stored, &saved)
 }
 
-/// The Git Services `stored` builds from `saved`, each with the Builders it tries: only
-/// GitHub for one that builds under the automatic deploy rule.
 pub(crate) fn routed(
     tx: &mut dyn Tx,
     stored: &Stored,

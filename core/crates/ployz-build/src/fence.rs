@@ -1,7 +1,3 @@
-//! BuildKit itself runs on the host network, so a Dockerfile `ADD` of a URL is
-//! fetched from the host. The daemon fences BuildKit's sockets by cgroup, so
-//! those fetches reach the internet and the mesh image servers, never the host.
-
 /// What the daemon fences for one build slot's BuildKit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Fence {

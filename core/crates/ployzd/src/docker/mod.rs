@@ -1700,7 +1700,6 @@ pub enum Error {
     /// A sealed registry login this Machine won't pull with.
     #[error("this Server won't pull the image with its registry login")]
     RegistryLogin(#[from] crate::docker_image::LoginRefused),
-    /// A Container was about to be made from a spec nothing signed.
     #[error("nothing signed this Service")]
     Unsigned,
     /// A Container was about to be made from a spec nothing admitted.

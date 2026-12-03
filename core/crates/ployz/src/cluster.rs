@@ -64,8 +64,6 @@ pub(crate) use routes::FullRoutes;
 pub(crate) use session::Refusal;
 use session::Session;
 
-/// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
-/// and the rule's proof that approve it.
 #[derive(Default)]
 pub struct Carried {
     /// A rule's proof, with the login of what's applied for a registry rule: one value, so
@@ -1098,8 +1096,6 @@ impl Client {
             .map_err(|error| answered_by(machine_id, error))
     }
 
-    /// The one place an `EnsureContainer` is built: it asks `carry` for what goes with
-    /// `want`.
     async fn ensure_request(
         &self,
         mut want: ContainerWant,

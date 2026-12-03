@@ -660,9 +660,6 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
     assert!(floor().await.is_some(), "the start itself keeps the forget");
 }
 
-/// An Operator's unsigned create is refused, and a create through this Server's own socket
-/// runs until its name has run signed: then it is refused too, with no signed copy left
-/// running. The socket's copy would answer for nothing.
 #[tokio::test]
 async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
     let fixture = fixture().await;
@@ -889,4 +886,10 @@ async fn an_operators_trash_empty_takes_only_an_approval_of_those_entries_here()
         .await
         .unwrap();
     assert_eq!(emptied.emptied, vec![picked]);
+}
+
+#[test]
+fn a_container_admitted_free_before_every_create_was_signed_still_reads() {
+    let by: AdmittedBy = serde_json::from_value(json!({"by": "free"})).unwrap();
+    assert_eq!(by, AdmittedBy::Legacy);
 }

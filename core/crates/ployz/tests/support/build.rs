@@ -23,7 +23,6 @@ pub struct BuildFixture {
     pub check_failures: Mutex<BTreeMap<MachineId, String>>,
     pub check_blockers: Mutex<BTreeMap<MachineId, ployz_build::remote::BuildBlocker>>,
     pub definitions: Mutex<Vec<remote::Definition>>,
-    /// Every Build call the Machine received, capability checks included.
     pub calls: std::sync::atomic::AtomicUsize,
     pub stores: Mutex<BTreeMap<MachineId, MachineImages>>,
     pub listed: Mutex<Vec<MachineId>>,

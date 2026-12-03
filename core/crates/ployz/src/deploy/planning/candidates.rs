@@ -42,7 +42,6 @@ pub(super) enum Candidacy {
 pub(super) struct Candidates<'snapshot>(Vec<(&'snapshot MachineObservation, Candidacy)>);
 
 impl DeploySnapshot {
-    /// Classify each Machine for `requested` in `namespace`.
     pub(super) fn candidates(
         &self,
         requested: &RequestedServiceSpec,

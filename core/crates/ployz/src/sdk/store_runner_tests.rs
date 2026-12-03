@@ -1778,7 +1778,6 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
     )
     .await
     .unwrap();
-    // The image an earlier Deployment built for `api`, as its receipt names it.
     let built = session
         .prepare(PreparationInput {
             deployment: claimed.input.clone(),
@@ -1999,8 +1998,6 @@ async fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_builds_nothing(
             .collect(),
         ..Sources::default()
     };
-    // Every Build call the Server gets while the Deployment builds and then
-    // prepares: a rebuild that lands on the same digest still counts.
     let sent = |commit: String, id: u128| {
         let (store, actor, services, session, checkouts, builds) =
             (&store, &actor, &services, &session, &checkouts, &builds);

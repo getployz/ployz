@@ -515,9 +515,6 @@ impl CapturedBuild {
     }
 }
 
-/// Use each Service's completed content for Containers and hooks. A tag
-/// overwritten by another Service or client cannot substitute its image.
-///
 /// # Errors
 /// Rejects a completed image whose reference cannot name its content.
 pub(crate) fn bind(intent: &mut DeployIntent, builds: &[BuiltService]) -> Result<(), Error> {

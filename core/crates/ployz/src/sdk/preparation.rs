@@ -70,19 +70,15 @@ pub struct BuildReceipt {
     pub variables: BuildVariables,
     pub image: ployz_build::BuiltImage,
     pub machine_id: ployz_core::MachineId,
-    /// Present on a receipt a retired Free Build gave: its image was loaded under no name,
-    /// so it serves no Service.
     #[serde(default, rename = "free", skip_serializing)]
-    pub(crate) free_build: Option<serde::de::IgnoredAny>,
+    pub(crate) retired_free: Option<serde::de::IgnoredAny>,
 }
 
 impl BuildReceipt {
-    /// Whether this receipt's image may run a Service now: the build read the inputs that
-    /// give `fingerprint`, its image holds a platform, and no Free Build made it.
     pub(crate) fn serves(&self, fingerprint: &str) -> bool {
         !self.image.platforms.is_empty()
             && self.fingerprint == fingerprint
-            && self.free_build.is_none()
+            && self.retired_free.is_none()
     }
 }
 
@@ -161,7 +157,7 @@ pub(crate) fn receipts(
                         variables: variables.clone(),
                         image: build.built.clone(),
                         machine_id: build.machine_id,
-                        free_build: None,
+                        retired_free: None,
                     }
                 }
             };

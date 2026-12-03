@@ -809,8 +809,6 @@ fn the_build_order_and_preferred_builder_apply_at_once_and_shape_each_walk() {
     );
 }
 
-/// A Git Service that reaches no data walks its Builders like any other, and nothing
-/// builds it free.
 #[test]
 fn a_service_that_reaches_no_data_walks_its_builders() {
     let (store, who, _url, _dir) = own_git_shop();

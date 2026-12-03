@@ -305,7 +305,6 @@ fn docker_root_stat(docker: &Docker<'_>) -> Option<rustix::fs::StatVfs> {
 /// did not create holds (after clearing the rest), and
 /// reports upstream launch/prune errors or unconfirmed cleanup.
 pub fn clear_cache(policy: &HostPolicy) -> Result<(), BuildError> {
-    // Every build slot keeps a cache; stop at the first refusal.
     let environment: BTreeMap<String, String> = std::env::vars().collect();
     let (slots, listed) = crate::builder::Lock::slots(policy, &environment, true);
     let mut foreign = Vec::new();
@@ -345,8 +344,7 @@ fn clear_slot_cache(policy: &HostPolicy, slot: usize) -> Result<Vec<String>, Bui
     let result = (|| {
         docker.require_local()?;
         let mut foreign = Vec::new();
-        let builders = crate::slot_builders(slot);
-        for name in builders
+        for name in crate::slot_builders(slot)
             .iter()
             .flat_map(|builder| crate::builder::slot_names(builder))
         {
@@ -355,7 +353,7 @@ fn clear_slot_cache(policy: &HostPolicy, slot: usize) -> Result<Vec<String>, Bui
             }
         }
         // The worker's name comes first: its holder would be started in.
-        if foreign.first() == Some(&crate::builder::container(&builders[0])) {
+        if foreign.first() == Some(&crate::builder::container(&crate::slot_builder(slot))) {
             return Ok(foreign);
         }
         let builder = Builder::acquire(

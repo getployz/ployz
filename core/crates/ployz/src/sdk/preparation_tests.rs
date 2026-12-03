@@ -2141,8 +2141,6 @@ async fn an_outside_build_refuses_an_invalid_deployment_and_an_unbuildable_place
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A receipt a retired Free Build gave names an image loaded under no name, so it serves
-/// no Service, though it still reads.
 #[test]
 #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn a_retired_free_builds_receipt_serves_no_service() {

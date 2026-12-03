@@ -569,7 +569,6 @@ pub(crate) fn owner() -> String {
     rustix::process::getuid().as_raw().to_string()
 }
 
-/// Every container name `builder` uses: its worker, then its helpers.
 pub(crate) fn slot_names(builder: &str) -> Vec<String> {
     std::iter::once(container(builder))
         .chain(HELPERS.iter().map(|helper| format!("{builder}-{helper}")))
@@ -724,15 +723,26 @@ fn label_cache(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
         .map(drop)
 }
 
-/// Remove a slot's workers that this host user's Ployz made, whichever
-/// builder each ran. Another container with a worker's name is left.
 fn discard(docker: &Docker<'_>, slot: usize) -> Result<(), BuildError> {
     crate::slot_builders(slot).iter().try_for_each(|builder| {
         match owned(docker, &container(builder))? {
             Some(id) => tear_down(docker, &id),
             None => Ok(()),
         }
-    })
+    })?;
+    let retired = format!("{}_state", container(&crate::retired_builder(slot)));
+    match docker.run(
+        "remove a retired build cache",
+        &["volume", "rm", &retired],
+        Streams::Captured,
+    ) {
+        Err(BuildError::Docker { diagnostic, .. })
+            if diagnostic.to_ascii_lowercase().contains("no such") =>
+        {
+            Ok(())
+        }
+        removed => removed.map(drop),
+    }
 }
 
 /// How long BuildKit gets to shut down, deleting its bridge, before Docker
@@ -1205,7 +1215,7 @@ impl Lock {
     }
 
     pub(crate) fn name(&self) -> String {
-        slot_name(self.slot)
+        crate::slot_builder(self.slot)
     }
 
     pub(crate) fn slot(&self) -> usize {
@@ -1326,7 +1336,6 @@ impl Lock {
     ) -> Result<(), BuildError> {
         let path = self.directory.join(lock_file(self.slot));
         let name = self.name();
-        // Either builder may have run in this slot last.
         let builders = crate::slot_builders(self.slot);
         let quarantined = |observed: String| {
             BuildError::Quarantined(format!(
@@ -1690,12 +1699,6 @@ fn bridge_error(error: std::io::Error) -> BuildError {
     BuildError::Prerequisite(format!("claim a build bridge: {error}"))
 }
 
-/// A slot is named after its builder: slot 0 keeps the historical name, and the
-/// others are numbered after it.
-fn slot_name(slot: usize) -> String {
-    crate::slot_builder(slot)
-}
-
 /// Open `name` in the state directory, creating both, once the directory is
 /// shown to be this user's alone.
 fn open_state(directory: &std::path::Path, name: &str) -> Result<fs::File, BuildError> {
@@ -1775,7 +1778,7 @@ impl Drop for Gate {
 }
 
 fn lock_file(slot: usize) -> String {
-    format!("{}.lock", slot_name(slot))
+    format!("{}.lock", crate::slot_builder(slot))
 }
 
 /// Stable across HOME, captures, and Docker configuration directories: a local
@@ -2151,7 +2154,7 @@ esac
         let lock = Lock::try_acquire_slot(directory.path(), slot, &docker).unwrap();
         assert!(!lock.marked().unwrap());
         let calls = fs::read_to_string(directory.path().join("calls")).unwrap();
-        let name = slot_name(slot);
+        let name = crate::slot_builder(slot);
         for removed in [
             format!("rm --force id-buildx_buildkit_{name}0"),
             format!("rm --force id-{name}-railpack"),
@@ -2199,8 +2202,6 @@ esac
         );
         drop(Lock::try_acquire_slot(directory.path(), slot, &docker).unwrap());
         let calls = fs::read_to_string(directory.path().join("calls")).unwrap();
-        // The slot ran a Build or a retired Free Build: recovery can't tell which, so it
-        // removes both.
         for builder in crate::slot_builders(slot) {
             assert!(
                 calls.lines().any(|call| call
@@ -2290,7 +2291,7 @@ esac
                 calls.lines().any(|call| call
                     == format!(
                         "{endpoint} rm --force id-buildx_buildkit_{}0",
-                        slot_name(slot)
+                        crate::slot_builder(slot)
                     )),
                 "the retry forgot where the builder lives: {calls}"
             );
@@ -2301,7 +2302,7 @@ esac
     fn a_mark_that_names_no_processes_waits_for_buildx_using_its_builder() {
         let slot = 8;
         let (directory, docker) = quarantined_slot(slot, "termination unconfirmed\n");
-        let mut buildx = sleeper(&["buildx", &slot_name(slot)]);
+        let mut buildx = sleeper(&["buildx", &crate::slot_builder(slot)]);
 
         let refused = Lock::try_acquire_slot(directory.path(), slot, &docker)
             .err()
@@ -2492,7 +2493,8 @@ exit 0
     }
 
     /// What an attempt runs before creating its worker, when it starts in
-    /// none: it removes those of the slot's workers in `owned`.
+    /// none: it removes those of the slot's workers in `owned`, and the retired
+    /// Free Build's cache.
     fn fresh_calls(directory: &std::path::Path, slot: usize, owned: &[String]) -> Vec<String> {
         let name = crate::slot_builder(slot);
         let mut calls = vec![inspect_owner(&container(&name))];
@@ -2504,6 +2506,10 @@ exit 0
                 calls.push(format!("rm --force id-{worker}"));
             }
         }
+        calls.push(format!(
+            "volume rm {}_state",
+            container(&crate::retired_builder(slot))
+        ));
         calls.push(format!("buildx rm --keep-state --keep-daemon {name}"));
         calls.push(format!(
             "volume create --label {OWNER_LABEL}={} {}_state",
@@ -2958,9 +2964,8 @@ exit 0
     fn a_cache_clear_names_every_container_that_holds_a_slot_name_ployz_did_not_create() {
         let directory = host_slot();
         let directory = directory.path();
-        // A slot Ployz never recorded, and a retired Free worker whose builder has no cache.
         let unrecorded = container(&crate::slot_builder(9));
-        let free = container(&crate::slot_builders(0)[1]);
+        let free = container(&crate::retired_builder(0));
         fs::write(directory.join("names"), format!("{unrecorded}\n{free}")).unwrap();
         fs::write(directory.join("foreign"), format!("{unrecorded}\n{free}")).unwrap();
         let policy = crate::HostPolicy {
@@ -2984,7 +2989,7 @@ exit 0
         let workers = [
             container(&crate::slot_builder(0)),
             container(&crate::slot_builder(1)),
-            container(&crate::slot_builders(3)[1]),
+            container(&crate::retired_builder(3)),
         ];
         fs::write(directory.join("names"), workers.join("\n")).unwrap();
         fs::write(directory.join("owned"), workers.join("\n")).unwrap();
@@ -4025,15 +4030,13 @@ exit 0
                 reuse,
             )
         };
-        // A Build keeps its worker.
-        let full = container(&crate::slot_builder(0));
+        let worker = container(&crate::slot_builder(0));
         let kept = attempt(Reuse::WhenClean).unwrap();
-        fs::write(directory.join("owned"), &full).unwrap();
-        fs::write(directory.join("worker"), format!("id-{full} true\n")).unwrap();
+        fs::write(directory.join("owned"), &worker).unwrap();
+        fs::write(directory.join("worker"), format!("id-{worker} true\n")).unwrap();
         kept.take_worker().unwrap();
         kept.finish(Ok(())).unwrap();
 
-        // A Build that reuses none replaces it, and the kept worker will not stop.
         fs::write(directory.join("fail-stop"), "").unwrap();
         fs::write(directory.join("running"), "true").unwrap();
         let error = attempt(Reuse::Never).err().expect("the replacement failed");
@@ -4048,14 +4051,13 @@ exit 0
             "the slot stays owned by a Build that returned: {mark:?}"
         );
 
-        // Docker can stop the kept worker now: the next admission recovers.
         fs::remove_file(directory.join("fail-stop")).unwrap();
         let mut seen = 0;
         calls_since(directory, &mut seen);
         let retried = Lock::try_acquire_slot(directory, 0, &program);
         assert!(retried.is_ok(), "{:?}", retried.err());
         assert!(
-            calls_since(directory, &mut seen).contains(&format!("rm --force id-{full}")),
+            calls_since(directory, &mut seen).contains(&format!("rm --force id-{worker}")),
             "the retry did not remove the kept worker"
         );
         assert!(fs::read(directory.join(lock_file(0))).unwrap().is_empty());

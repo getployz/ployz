@@ -42,8 +42,6 @@ pub(crate) enum ImagePull<'auth> {
     Policy(Credential<'auth>),
     /// A deploy's pull phase already placed the image; creation uses it as is.
     Prepared,
-    /// A drain copied this image, by its content, here; creation runs exactly it, whatever
-    /// the spec's tag names now.
     Pinned(&'auth ployz_core::ImageDigest),
     /// The image a Volume start placed here before its promote, by the ID it read then:
     /// creation runs that ID and reaches no registry, wherever the tag points since.
@@ -455,10 +453,8 @@ fn last_part(image: &str) -> &str {
     image.rsplit('/').next().unwrap_or(image)
 }
 
-/// Why this Machine does not run an image under a spec nothing signed, or under a
-/// registry rule.
 #[derive(Debug, thiserror::Error)]
-pub enum UnsignedImage {
+pub enum PrivateRegistry {
     #[error("the image's registry {0} could not be found")]
     Unresolved(String, #[source] std::io::Error),
     #[error("the image's registry {0} answers on a local or private address")]
@@ -469,7 +465,7 @@ pub enum UnsignedImage {
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryPull {
     #[error(transparent)]
-    Registry(UnsignedImage),
+    Registry(PrivateRegistry),
     #[error("the Service's registry login doesn't open for this image")]
     Login(#[source] Box<crate::docker::Error>),
     #[error("this Server couldn't ask the registry for the image")]
@@ -644,17 +640,17 @@ fn registry_target(registry: &str) -> String {
 
 /// Refuse a registry on this Machine or its private networks: reaching one proves
 /// nothing about who else can.
-async fn require_public_registry(image: &str) -> Result<(), UnsignedImage> {
+async fn require_public_registry(image: &str) -> Result<(), PrivateRegistry> {
     let Some(registry) = ployz_core::image_registry(image) else {
         return Ok(());
     };
     let target = registry_target(registry);
     let mut addresses = tokio::net::lookup_host(&target)
         .await
-        .map_err(|error| UnsignedImage::Unresolved(registry.to_owned(), error))?
+        .map_err(|error| PrivateRegistry::Unresolved(registry.to_owned(), error))?
         .peekable();
     if addresses.peek().is_none() || addresses.any(|address| !public(address.ip())) {
-        return Err(UnsignedImage::Private(registry.to_owned()));
+        return Err(PrivateRegistry::Private(registry.to_owned()));
     }
     Ok(())
 }
@@ -867,7 +863,7 @@ mod tests {
             assert!(
                 matches!(
                     require_public_registry(image).await,
-                    Err(UnsignedImage::Private(_))
+                    Err(PrivateRegistry::Private(_))
                 ),
                 "{image}"
             );

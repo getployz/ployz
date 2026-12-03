@@ -314,8 +314,8 @@ pub struct ContainerObservationParts {
 pub enum Admission {
     /// A key or an automatic deploy rule vouched for its spec.
     Signed,
-    /// Admitted because its spec reaches no data, or the Machine kept no record of how it
-    /// was admitted.
+    /// No key or rule vouched for its spec, or the Machine kept no record of how it was
+    /// admitted.
     Free,
 }
 

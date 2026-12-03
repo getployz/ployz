@@ -64,7 +64,6 @@ impl<'a> Prepared<'a> {
         )
     }
 
-    /// [`Self::capture`], staging into `staging`, which its owner can revoke.
     pub(crate) fn staged_in(
         staging: &SealedStaging,
         root: &'a Path,

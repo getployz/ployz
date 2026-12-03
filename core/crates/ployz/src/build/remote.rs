@@ -432,7 +432,6 @@ async fn send_cancellation(
         .map_err(|_| "Build request stream closed before cancellation".into())
 }
 
-/// The images a finished Build made, each named by its tags.
 fn validate_outcome(
     outcome: Outcome,
     expected: MachineId,

@@ -1,9 +1,3 @@
-//! Which specs this Machine makes a Container from. Every spec needs a signature this
-//! Machine checks itself: a signed version a trusted key signed, an automatic deploy
-//! rule's proof of its build, or a caller at Full access. Who admitted a Container, and
-//! when, is kept with it, and an Operator's start of it is checked against the keys
-//! trusted then and its Service's floor. A hook runs once, when it is created.
-
 use std::{io, sync::Arc};
 
 use ployz_core::{
@@ -57,20 +51,19 @@ pub(crate) enum AdmittedBy {
         service: QualifiedService,
         at: Timestamp,
     },
-    /// A Container from before every creation needed a signature. It still stops, starts
-    /// and goes.
-    Free,
+    #[serde(rename = "free")]
+    Legacy,
 }
 
 impl AdmittedBy {
     /// What the Container's address part counts. A key, a rule or this Machine's own
-    /// caller vouched for every admission but [`Self::Free`].
+    /// caller vouched for every admission but [`Self::Legacy`].
     pub(crate) fn admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } | Self::Local { .. } => {
                 ployz_core::Admission::Signed
             }
-            Self::Free => ployz_core::Admission::Free,
+            Self::Legacy => ployz_core::Admission::Free,
         }
     }
 
@@ -80,7 +73,7 @@ impl AdmittedBy {
     pub(crate) fn name_admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } => ployz_core::Admission::Signed,
-            Self::Local { .. } | Self::Free => ployz_core::Admission::Free,
+            Self::Local { .. } | Self::Legacy => ployz_core::Admission::Free,
         }
     }
 }
@@ -162,7 +155,7 @@ impl Standing {
         by: &AdmittedBy,
         unread: fn(io::Error) -> E,
     ) -> Result<Result<(), AuthorityRefusal>, E> {
-        if *by == AdmittedBy::Free {
+        if *by == AdmittedBy::Legacy {
             return Ok(Ok(()));
         }
         let record = self.owner.record();
@@ -242,7 +235,7 @@ impl Standing {
                 }),
             },
             AdmittedBy::Local { service, at } => stands(*at, floor(service).await?),
-            AdmittedBy::Free => Ok(()),
+            AdmittedBy::Legacy => Ok(()),
         })
     }
 }
@@ -358,7 +351,7 @@ impl AdmittedSpec {
 
     /// Whether a signature or Full access stands behind the spec.
     pub(crate) fn signed(&self) -> bool {
-        self.by != AdmittedBy::Free
+        self.by != AdmittedBy::Legacy
     }
 
     pub(crate) fn by(&self) -> &AdmittedBy {
@@ -398,7 +391,7 @@ impl AdmittedSpec {
                 .as_ref()
                 .is_some_and(|reach| reach.values.contains(value)),
             AdmittedBy::Rule { .. } | AdmittedBy::Local { .. } => true,
-            AdmittedBy::Free => false,
+            AdmittedBy::Legacy => false,
         }
     }
 
@@ -487,7 +480,7 @@ impl AdmittedSpec {
                     at: Timestamp::now(),
                 }
             } else {
-                AdmittedBy::Free
+                AdmittedBy::Legacy
             },
             standing: None,
             verified: None,
@@ -638,7 +631,7 @@ impl LocalMachine {
         }
         let replicated = match by {
             AdmittedBy::Keys { .. } | AdmittedBy::Rule { .. } => return Ok(false),
-            AdmittedBy::Free => self.replicated()?,
+            AdmittedBy::Legacy => self.replicated()?,
             AdmittedBy::Local { .. } if service.namespace == Namespace::system() => {
                 return Ok(false);
             }

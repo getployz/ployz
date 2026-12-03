@@ -461,18 +461,6 @@ impl LocalMachine {
             .identity())
     }
 
-    /// Place the image a Writer start's Create runs, under shared admission like
-    /// [`Self::pull_image`], and read its ID, so that Create, after the promote, runs that
-    /// ID and reaches no registry. The ID the admission resolved, as a registry rule's
-    /// pull does, comes first, and a promote's `recorded` ID must agree with it. A start
-    /// the admission resolved no ID for takes the `recorded` one, or else pulls `spec`'s
-    /// image with the Service's sealed `login`. An unsigned start places nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, the start is unsigned, the
-    /// login or pull is refused or fails, Docker no longer holds the image chosen, or the
-    /// `recorded` ID is not the one the admission resolved.
     pub(crate) async fn place_holder_image(
         &self,
         spec: ResolvedServiceSpec,
@@ -2048,7 +2036,6 @@ impl LocalMachine {
         Box::pin(self.converge_now(want, admitted, replaced)).await
     }
 
-    /// The one image `want` may run.
     fn runs(want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Runs {
         let ContainerWant::Running {
             container: RunTarget::New(new),
@@ -2140,8 +2127,6 @@ impl LocalMachine {
         };
         let replan = (!self.in_switch.held()).then(|| want.clone());
         let mut now = self.container_now(&locator).await?;
-        // The one image this request may run, settled before any Container serves it:
-        // every branch below reads it, never the pin.
         let runs = Self::runs(&want, admitted.as_ref());
         let admission = admitted
             .as_ref()
@@ -2530,10 +2515,6 @@ impl LocalMachine {
                 .await?
                 .map_err(Error::PreviewRefused)?;
         }
-        // Only a key or a rule keeps a name: Cloud never learns of a deploy through this
-        // Server's own socket, so a name it kept would refuse every later Cloud deploy of a
-        // Service that reaches no data. System Containers are skipped: the replica may be
-        // one of them.
         let keeps_name = admitted.admission() == ployz_core::Admission::Signed
             && kind == ContainerKind::ServiceContainer
             && *namespace != Namespace::system();
@@ -3220,8 +3201,6 @@ fn refuse(reason: ContainerRefusalReason, message: impl Into<String>) -> Contain
     }
 }
 
-/// The one image a request may run: what its spec names, or an image ID it is pinned to.
-/// Every Container the request names runs it.
 #[derive(Debug)]
 enum Runs {
     Spec,

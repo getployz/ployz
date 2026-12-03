@@ -470,8 +470,6 @@ pub(super) fn upload_and_ship(
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
-    // An upload builds an image no Device can name before it exists, so only the local
-    // Store takes one.
     let device = match &listing {
         Some(_) => None,
         None => match approve::sign(matches, store, (&environment, &services), edits, &at) {

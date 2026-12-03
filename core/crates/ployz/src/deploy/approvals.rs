@@ -86,9 +86,6 @@ impl KeptVersions {
         }
     }
 
-    /// Every version kept for the spec `new` asks for, by the digest its Server checks,
-    /// and the newest verified build of its image when a rule built it. A Store that
-    /// doesn't answer gives none, and a Server that needs one refuses.
     async fn of(&self, new: &NewContainer) -> Carried {
         self.read(&new.slot.namespace, &new.resolved_spec).await
     }

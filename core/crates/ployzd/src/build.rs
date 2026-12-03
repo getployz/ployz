@@ -44,7 +44,6 @@ struct ExecutionAdmission {
     installation: crate::mutation::MutationGuard,
 }
 
-/// Run one Full caller's Build.
 pub(crate) fn start(
     local: crate::machine::LocalMachine,
     requests: impl Stream<Item = Result<OpaquePayload, Status>> + Send + Unpin + 'static,
@@ -188,8 +187,6 @@ async fn attempt(
         return failed(Stage::Admission, reason.to_string()).with_work(work);
     }
     let full = matches!(request, Input::Start(_)).then(|| runner.full_build());
-    // Bound before it queues, so a key change that leaves the key short of Full ends it
-    // queued or running, and returns only once it stopped.
     let bound = match local.bind_full(crate::machine::Work::Build) {
         Ok(bound) => bound,
         Err(error) => {

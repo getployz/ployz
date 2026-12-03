@@ -1248,9 +1248,8 @@ fn the_builder_cache_is_not_user_data() {
     assert!(super::is_builder_cache(
         "buildx_buildkit_ployz-0-2550_state"
     ));
-    // A retired Free Build's builder kept its own cache, also Ployz's.
     for slot in [0, 3] {
-        let free = format!("buildx_buildkit_{}0_state", super::slot_builders(slot)[1]);
+        let free = format!("buildx_buildkit_{}0_state", super::retired_builder(slot));
         assert!(super::is_builder_cache(&free), "{free}");
     }
     for data in [

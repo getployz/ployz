@@ -449,10 +449,6 @@ async fn registry_pull(
         .or_else(|error| pulls_on_create(answered_by(dest, error).pulling(image, policy)))
 }
 
-/// A daemon older than [`PULL_IMAGE_CAPABILITY`] pulls when it creates the Container,
-/// with the same policy and credentials, so its refusal is not a failure. It reports
-/// no exposed ports. A newer one refuses an Operator's tag the same way, and its creation
-/// pulls the image itself.
 fn pulls_on_create(error: RpcError) -> Result<ImagePulled, RpcError> {
     match error.refusal() {
         Some(refusal) if refusal.capability == PULL_IMAGE_CAPABILITY => Ok(ImagePulled::default()),

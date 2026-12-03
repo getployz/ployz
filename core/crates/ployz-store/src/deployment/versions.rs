@@ -1249,9 +1249,6 @@ fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanServ
         .map(|digest| RanService { digest, pin: None })
 }
 
-/// Each Service of `target` that no signed version kept for what a claim would run covers,
-/// with what it needs before a person's Deploy can run it.
-///
 /// A built Service is left to its automatic deploy rule while the rule is live, tracks
 /// the Service's branch and approves its spec. So is an image Service a live registry rule
 /// approves, once its spec names the image by digest. Its first Deploy still needs a build under

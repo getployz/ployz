@@ -1948,8 +1948,6 @@ fn mount(store: &ConfigStore, who: &Actor, service: &str, id: u8) {
         .unwrap();
 }
 
-/// A Git Service builds only under the automatic deploy rule, so a Deploy of one that
-/// reaches no data still needs the rule and its Source step.
 #[test]
 fn a_git_service_that_reaches_no_data_needs_the_rule() {
     use ployz_store::Needs;

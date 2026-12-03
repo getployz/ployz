@@ -106,7 +106,6 @@ pub fn builder_name() -> String {
     format!("ployz-{}", rustix::process::getuid().as_raw())
 }
 
-/// The builder a Build uses in build `slot`. Slot 0 keeps the historical name.
 pub(crate) fn slot_builder(slot: usize) -> String {
     match slot {
         0 => builder_name(),
@@ -114,17 +113,16 @@ pub(crate) fn slot_builder(slot: usize) -> String {
     }
 }
 
-/// Every builder that may hold `slot`: its own, and the one a retired Free Build used,
-/// which a host that ran one keeps until a recovery or a cache clear removes it.
-pub(crate) fn slot_builders(slot: usize) -> [String; 2] {
+pub(crate) fn retired_builder(slot: usize) -> String {
     let retired = format!("ployz-free-{}", rustix::process::getuid().as_raw());
-    [
-        slot_builder(slot),
-        match slot {
-            0 => retired,
-            slot => format!("{retired}-{slot}"),
-        },
-    ]
+    match slot {
+        0 => retired,
+        slot => format!("{retired}-{slot}"),
+    }
+}
+
+pub(crate) fn slot_builders(slot: usize) -> [String; 2] {
+    [slot_builder(slot), retired_builder(slot)]
 }
 
 /// Whether `volume` is the build cache of a Ployz builder, any user's and any slot's, a
@@ -133,7 +131,7 @@ pub(crate) fn slot_builders(slot: usize) -> [String; 2] {
 #[must_use]
 pub fn is_builder_cache(volume: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    // Exactly as `builder_name` and `slot_name` write them: no leading zero, a uid's range,
+    // Exactly as `builder_name` and `slot_builder` write them: no leading zero, a uid's range,
     // and a slot within `Lock::slots`.
     let uid = |part: &str| {
         part.parse::<u32>()
@@ -909,8 +907,6 @@ fn bake_arguments<'a>(
     arguments
 }
 
-/// The image one Bake run loaded, as its metadata names it and the image store holds it,
-/// under at least one tag.
 fn built_image(
     docker: &Docker<'_>,
     metadata: &Path,
