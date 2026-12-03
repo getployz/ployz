@@ -1526,6 +1526,14 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "text the build runner composes from the Build Grant Cloud signed",
     ),
     (
+        "BuildCommandError::Unbuilt.0",
+        "Service names Ployz Cloud's check-in gave this run",
+    ),
+    (
+        "BuildCommandError::Unreported.0",
+        "Ployz Cloud's answer to the build's report",
+    ),
+    (
         "BuildCommandError::Sealed.0",
         "text the build runner composes from the Build Grant Cloud signed",
     ),
