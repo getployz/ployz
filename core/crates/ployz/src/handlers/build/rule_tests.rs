@@ -71,6 +71,7 @@ fn opened_for(rule: &AutoDeployRule, service: &ServiceName) -> Opened {
     open(
         &Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap(),
         service,
+        &CommitAuthority::Head,
     )
     .unwrap()
 }

@@ -47,6 +47,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
             unanswered: Vec::new(),
         },
         source: None,
+        selected: Vec::new(),
     }
 }
 
@@ -625,4 +626,89 @@ fn a_branch_rule_and_a_registry_rule_stand_side_by_side() {
     let next: AutoDeployRule = from_canonical(&draft.source.unwrap().body).unwrap();
     assert_eq!((next.rule, next.generation), (registry_rule.rule, 2));
     assert_eq!(draft.withdrawals, Vec::new());
+}
+
+fn picking(kept: &AutoDeployRule) -> VersionsAsked {
+    let mut asked = saving(Some(kept), view_json()["sources"].clone());
+    asked.selected = vec![SelectedAsked {
+        commit: crate::authority::CommitSha::from_bytes([0x3f; 20]),
+        builder_service: kept.services[0].name.clone(),
+        run_services: BTreeSet::from([kept.services[0].name.clone()]),
+    }];
+    asked
+}
+
+#[test]
+fn a_pick_signs_a_step_under_the_exact_kept_rule_the_servers_accept() {
+    use crate::authority::rule::{CommitAuthority, SelectedFacts, SelectedRole};
+    let (_, kept) = first_rule();
+    let draft = picking(&kept).draft().unwrap().unwrap();
+    assert!(draft.source.is_none(), "the kept rule still builds it");
+    let [step] = draft.selected.as_slice() else {
+        panic!("one pick: {:?}", draft.selected);
+    };
+    let passkey = Authenticator::es256(4);
+    let plan: ProposalApproval = serde_json::from_str(&draft.bundle).unwrap();
+    let bundle = Signed::unsigned(&plan).unwrap();
+    let bundle = bundle.clone().answered(passkey.answer(&Answer {
+        challenge: &bundle.challenge(),
+        ..HONEST
+    }));
+    let body: SelectedCommit = serde_json::from_str(&step.body).unwrap();
+    let authority = CommitAuthority::Selected(Signed::proposed(&body, bundle).unwrap());
+    let trusted = trusting(&passkey);
+    let Ok(crate::authority::ChargedAuthority::Selected(charged)) =
+        authority.charge(&mut Budget::default(), &trusted)
+    else {
+        panic!("a pick charges as one");
+    };
+    let signed = Signed::sign(&kept, &Signer::from_seed(&[7; 32])).unwrap();
+    let facts = SelectedFacts {
+        cluster: SealingPublicKey::from_bytes(CLUSTER),
+        rule_body: RuleBodyDigest::of(&signed),
+        commit: step.commit,
+        producer: &step.builder_service,
+        role: SelectedRole::Producer,
+    };
+    assert!(kept.verify_selected(&charged, &facts).is_ok());
+    assert!(
+        draft
+            .lines
+            .iter()
+            .any(|line| line.contains(&step.commit.to_string())),
+        "the person reads the whole commit Cloud picked: {:?}",
+        draft.lines
+    );
+}
+
+#[test]
+fn a_pick_under_an_ended_rule_needs_its_source_step() {
+    let (_, mut kept) = first_rule();
+    kept.ended = true;
+    assert!(matches!(picking(&kept).draft(), Err(DraftError::NoRule)));
+    let mut reopened = picking(&kept);
+    reopened.source.as_mut().unwrap().on = Some(SourceOn::Branch(PushBranch {
+        repository_id: 1_450_985_696,
+        branch: "main".to_owned(),
+    }));
+    let draft = reopened.draft().unwrap().unwrap();
+    let rule = draft.source.as_ref().unwrap();
+    let body: SelectedCommit = serde_json::from_str(&draft.selected[0].body).unwrap();
+    assert_eq!(body.rule_body_sha256, RuleBodyDigest::of_body(&rule.body));
+    let plan: ProposalApproval = serde_json::from_str(&draft.bundle).unwrap();
+    assert_eq!(
+        plan.steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
+        [StepKind::Source, StepKind::Source],
+        "the rule's step, then the pick's"
+    );
+}
+
+#[test]
+fn a_pick_for_a_service_its_producer_doesnt_build_signs_nothing() {
+    let (_, kept) = first_rule();
+    let mut asked = picking(&kept);
+    asked.selected[0]
+        .run_services
+        .insert(ServiceName::parse("elsewhere").unwrap());
+    assert!(matches!(asked.draft(), Err(DraftError::Unbuilt(_))));
 }

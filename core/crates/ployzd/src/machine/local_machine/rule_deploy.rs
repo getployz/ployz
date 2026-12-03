@@ -425,6 +425,9 @@ impl LocalMachine {
                 match claim.authority {
                     // The approval names the commit: Cloud's dispatch ran on another.
                     CommitAuthority::Approved(_) => None,
+                    CommitAuthority::Selected(_) => {
+                        return Err(held(MismatchField::SelectedCommit));
+                    }
                     CommitAuthority::Head => {
                         // GitHub's `sha` is the commit the push built.
                         if claims.sha != claim.commit {

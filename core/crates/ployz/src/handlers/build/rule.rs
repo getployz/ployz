@@ -88,6 +88,7 @@ pub(super) struct Opened {
 pub(super) fn open(
     signed: &Signed<AutoDeployRule>,
     service: &ServiceName,
+    authority: &CommitAuthority,
 ) -> Result<Opened, Error> {
     let rule = signed
         .open()
@@ -97,7 +98,7 @@ pub(super) fn open(
         generation: rule.generation,
         namespace: rule.namespace.clone(),
         secrets: rule.service(service).and_then(|named| named.secrets),
-        policy: rule.build_policy(service),
+        policy: rule.build_policy(service, authority),
     })
 }
 
@@ -219,7 +220,10 @@ pub(super) fn cache_scope(
     attest: &AttestKey,
 ) -> Result<Option<String>, Error> {
     match (policy.cache, authority) {
-        (PolicyCache::Off, _) | (PolicyCache::Actions, CommitAuthority::Approved(_)) => Ok(None),
+        (PolicyCache::Off, _)
+        | (PolicyCache::Actions, CommitAuthority::Approved(_) | CommitAuthority::Selected(_)) => {
+            Ok(None)
+        }
         (PolicyCache::Actions, CommitAuthority::Head) => {
             let policy = PolicyDigest::of(policy).map_err(Error::command)?;
             let secrets = opened

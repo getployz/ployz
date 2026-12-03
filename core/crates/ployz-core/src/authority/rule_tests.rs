@@ -1135,7 +1135,12 @@ fn create_in(
     } else {
         // A preview rule's build runs with its cache off, so its claim digests that policy.
         let claim = BuildClaim {
-            policy: PolicyDigest::of(&rule.build_policy(&spec.name).unwrap()).unwrap(),
+            policy: PolicyDigest::of(
+                &rule
+                    .build_policy(&spec.name, &CommitAuthority::Head)
+                    .unwrap(),
+            )
+            .unwrap(),
             ..built()
         };
         rule.verify_creation(&claim, &facts, creation).map(|_| ())
@@ -1596,5 +1601,310 @@ fn a_service_runs_the_build_of_the_one_the_rule_says_it_runs_the_image_of() {
         Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Service
         })
+    );
+}
+
+fn worker() -> ServiceName {
+    ServiceName::parse("worker").unwrap()
+}
+
+fn api() -> ServiceName {
+    ServiceName::parse("api").unwrap()
+}
+
+fn picked_rule() -> Signed<AutoDeployRule> {
+    let mut rule = rule();
+    let consumer = RuleService {
+        name: worker(),
+        policy: None,
+        image_from: Some(web()),
+        ..rule.services[0].clone()
+    };
+    let other = RuleService {
+        name: api(),
+        ..rule.services[0].clone()
+    };
+    rule.services = vec![other, rule.services[0].clone(), consumer];
+    assert_eq!(rule.well_formed(), Ok(()));
+    Signed::sign(&rule, &signer()).unwrap()
+}
+
+fn pick(rule: &Signed<AutoDeployRule>) -> SelectedCommit {
+    let body = rule.open().unwrap();
+    SelectedCommit {
+        cluster: body.cluster,
+        namespace: body.namespace.clone(),
+        rule: body.rule,
+        generation: body.generation,
+        rule_body_sha256: RuleBodyDigest::of(rule),
+        repository_id: body.source.github().unwrap().repository_id,
+        commit: head(),
+        builder_service: web(),
+        run_services: vec![web(), worker()],
+        issued_at: Timestamp::from_millis(2_000).unwrap(),
+        signer: SignerKey::Device(DeviceKey::from_bytes(*signer().public().as_bytes())),
+        proposal: None,
+    }
+}
+
+fn device_trust() -> TrustedKeys {
+    TrustedKeys::new(
+        vec![DeviceKey::from_bytes(*signer().public().as_bytes())],
+        Vec::new(),
+        [],
+    )
+}
+
+fn check_pick(
+    rule: &Signed<AutoDeployRule>,
+    pick: &SelectedCommit,
+    producer: &ServiceName,
+    role: SelectedRole<'_>,
+) -> Result<(), AuthorityRefusal> {
+    let trusted = device_trust();
+    let authority = CommitAuthority::Selected(Signed::sign(pick, &signer()).unwrap());
+    let ChargedAuthority::Selected(charged) = authority.charge(&mut Budget::default(), &trusted)?
+    else {
+        unreachable!("a pick charges as one");
+    };
+    let body = rule.open().unwrap();
+    body.verify_selected(
+        &charged,
+        &SelectedFacts {
+            cluster: body.cluster,
+            rule_body: RuleBodyDigest::of(rule),
+            commit: head(),
+            producer,
+            role,
+        },
+    )
+    .map(|_| ())
+}
+
+const PICK_REFUSED: Result<(), AuthorityRefusal> = Err(AuthorityRefusal::Mismatch {
+    field: MismatchField::SelectedCommit,
+});
+
+#[test]
+fn a_pick_admits_its_producer_and_each_service_it_names() {
+    let rule = picked_rule();
+    let pick = pick(&rule);
+    assert_eq!(
+        check_pick(&rule, &pick, &web(), SelectedRole::Producer),
+        Ok(())
+    );
+    for service in [web(), worker()] {
+        assert_eq!(
+            check_pick(&rule, &pick, &web(), SelectedRole::Runner(&service)),
+            Ok(()),
+            "{service}"
+        );
+    }
+}
+
+#[test]
+fn a_pick_presented_for_another_service_is_refused() {
+    let rule = picked_rule();
+    let pick = pick(&rule);
+    assert_eq!(
+        check_pick(&rule, &pick, &api(), SelectedRole::Producer),
+        PICK_REFUSED,
+        "web's pick opens no build secrets of api"
+    );
+    assert_eq!(
+        check_pick(&rule, &pick, &web(), SelectedRole::Runner(&api())),
+        PICK_REFUSED,
+        "a Service the pick doesn't name doesn't run it"
+    );
+    let only_web = SelectedCommit {
+        run_services: vec![web()],
+        ..pick.clone()
+    };
+    assert_eq!(
+        check_pick(&rule, &only_web, &web(), SelectedRole::Runner(&worker())),
+        PICK_REFUSED,
+        "a consumer the person left out doesn't run it"
+    );
+    let spans = SelectedCommit {
+        run_services: vec![api(), web()],
+        ..pick.clone()
+    };
+    assert_eq!(
+        check_pick(&rule, &spans, &web(), SelectedRole::Producer),
+        PICK_REFUSED,
+        "one pick covers only Services its producer builds"
+    );
+    let consumer_builds = SelectedCommit {
+        builder_service: worker(),
+        run_services: vec![worker()],
+        ..pick
+    };
+    assert_eq!(
+        check_pick(&rule, &consumer_builds, &worker(), SelectedRole::Producer),
+        PICK_REFUSED,
+        "a Service that runs another's image builds nothing"
+    );
+}
+
+#[test]
+fn a_pick_holds_only_for_its_commit_rule_body_and_generation() {
+    let rule = picked_rule();
+    let pick = pick(&rule);
+    let mut same_generation = rule.open().unwrap();
+    same_generation.services[0].template = PayloadDigest::parse(&"cd".repeat(32)).unwrap();
+    let other_body = Signed::sign(&same_generation, &signer()).unwrap();
+    assert_eq!(
+        check_pick(&other_body, &pick, &web(), SelectedRole::Producer),
+        PICK_REFUSED,
+        "another body at the same generation"
+    );
+    let mut next = rule.open().unwrap();
+    next.generation += 1;
+    let next = Signed::sign(&next, &signer()).unwrap();
+    let repicked = SelectedCommit {
+        rule_body_sha256: RuleBodyDigest::of(&next),
+        ..pick.clone()
+    };
+    assert_eq!(
+        check_pick(&next, &repicked, &web(), SelectedRole::Producer),
+        PICK_REFUSED,
+        "a pick under generation g stands under no other"
+    );
+    let other_commit = SelectedCommit {
+        commit: CommitSha::from_bytes([0x77; 20]),
+        ..pick.clone()
+    };
+    assert_eq!(
+        check_pick(&rule, &other_commit, &web(), SelectedRole::Producer),
+        PICK_REFUSED
+    );
+    for edit in [
+        |pick: &mut SelectedCommit| pick.namespace = Namespace::parse("staging").unwrap(),
+        |pick: &mut SelectedCommit| pick.repository_id += 1,
+        |pick: &mut SelectedCommit| pick.rule = RuleId::from_bytes([0x12; 16]),
+    ] {
+        let mut changed = pick.clone();
+        edit(&mut changed);
+        assert_eq!(
+            check_pick(&rule, &changed, &web(), SelectedRole::Producer),
+            PICK_REFUSED
+        );
+    }
+}
+
+#[test]
+fn a_preview_rule_takes_no_pick() {
+    let mut body = picked_rule().open().unwrap();
+    body.preview = preview_rule(Vec::new()).preview;
+    let rule = Signed::sign(&body, &signer()).unwrap();
+    assert_eq!(
+        check_pick(&rule, &pick(&rule), &web(), SelectedRole::Producer),
+        PICK_REFUSED
+    );
+}
+
+#[test]
+fn only_a_person_or_a_full_device_picks_a_commit() {
+    use crate::authority::{
+        Cap, CapSet, Grant, GrantKind, KeyKind, KeyPlaces, KeyScope, TrustedGrant,
+    };
+    let rule = picked_rule();
+    let ci = Signer::from_seed(&[2; 32]);
+    let by_ci = SelectedCommit {
+        signer: SignerKey::Device(ci.public().into()),
+        ..pick(&rule)
+    };
+    let trusted = TrustedKeys::new(
+        [],
+        [],
+        [TrustedGrant {
+            grant: Grant {
+                key: ci.public(),
+                kind: GrantKind::Agent,
+                scope: KeyScope {
+                    caps: CapSet::of(&[Cap::Spec]),
+                    places: KeyPlaces::Only(vec![crate::authority::KeyPlace {
+                        environment: uuid::Uuid::nil(),
+                        namespace: Namespace::parse("app").unwrap(),
+                        service: None,
+                    }]),
+                },
+                volumes: Vec::new(),
+                issued_at: Timestamp::from_millis(1).unwrap(),
+                name: None,
+            },
+            approved_by: crate::authority::PasskeyApprover::Server,
+        }],
+    );
+    let authority = CommitAuthority::Selected(Signed::sign(&by_ci, &ci).unwrap());
+    let ChargedAuthority::Selected(charged) =
+        authority.charge(&mut Budget::default(), &trusted).unwrap()
+    else {
+        unreachable!("a pick charges as one");
+    };
+    let body = rule.open().unwrap();
+    assert_eq!(
+        body.verify_selected(
+            &charged,
+            &SelectedFacts {
+                cluster: body.cluster,
+                rule_body: RuleBodyDigest::of(&rule),
+                commit: head(),
+                producer: &web(),
+                role: SelectedRole::Producer,
+            },
+        )
+        .map(|_| ()),
+        Err(AuthorityRefusal::OutOfScope {
+            code: ci.public().code(),
+            kind: KeyKind::Agent,
+            what: "a picked commit",
+        }),
+    );
+}
+
+#[test]
+fn a_pick_and_a_preview_approval_never_read_as_each_other() {
+    let rule = picked_rule();
+    let picked = serde_json::to_value(pick(&rule)).unwrap();
+    assert!(serde_json::from_value::<CommitApproval>(picked.clone()).is_err());
+    let approval = serde_json::to_value(approval(&preview_rule(Vec::new()))).unwrap();
+    assert!(serde_json::from_value::<SelectedCommit>(approval).is_err());
+    let mut empty = picked;
+    empty["run_services"] = json!([]);
+    assert!(serde_json::from_value::<SelectedCommit>(empty).is_err());
+}
+
+#[test]
+fn a_picked_commit_builds_with_the_cache_off() {
+    let rule = picked_rule();
+    let selected = CommitAuthority::Selected(Signed::sign(&pick(&rule), &signer()).unwrap());
+    let body = rule.open().unwrap();
+    assert_eq!(
+        body.build_policy(&web(), &CommitAuthority::Head)
+            .unwrap()
+            .cache,
+        PolicyCache::Actions
+    );
+    assert_eq!(
+        body.build_policy(&web(), &selected).unwrap().cache,
+        PolicyCache::Off
+    );
+}
+
+#[test]
+fn the_preview_check_refuses_a_pick() {
+    let rule = picked_rule();
+    let trusted = device_trust();
+    let authority = CommitAuthority::Selected(Signed::sign(&pick(&rule), &signer()).unwrap());
+    let body = rule.open().unwrap();
+    assert_eq!(
+        body.verify_authority(
+            authority.charge(&mut Budget::default(), &trusted).unwrap(),
+            body.cluster,
+            head(),
+            None,
+        ),
+        PICK_REFUSED
     );
 }

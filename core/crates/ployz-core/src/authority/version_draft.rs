@@ -14,7 +14,9 @@ use super::{
     deploy::{content_addressed, placement_signed},
     keys::Signed,
     proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind},
-    rule::{Builder, RegistrySource, RuleId, RuleSource},
+    rule::{
+        Builder, CommitSha, RegistrySource, RuleBodyDigest, RuleId, RuleSource, SelectedCommit,
+    },
     rule_draft::{RuleImageView, RuleSourceView, SourceSummary},
 };
 use crate::{
@@ -47,6 +49,19 @@ pub struct VersionsAsked {
     /// signer's tap may sign one.
     #[serde(default)]
     pub source: Option<SourceAsked>,
+    /// The commits a person picks, one per producer, each signed under the rule the
+    /// Source step drafts, or else the live rule `source` keeps.
+    #[serde(default)]
+    pub selected: Vec<SelectedAsked>,
+}
+
+/// One commit a person picks for a producer and the Services that run its build.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedAsked {
+    pub commit: CommitSha,
+    pub builder_service: ServiceName,
+    pub run_services: BTreeSet<ServiceName>,
 }
 
 /// What a Source step drafts its rule from, as the Store relays it for the revision the
@@ -471,6 +486,19 @@ pub struct VersionsDraft {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<RuleDraft>>")]
     pub withdrawals: Vec<RuleDraft>,
+    /// The picked commits its Source steps sign, after the rule's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<SelectedStep>>")]
+    pub selected: Vec<SelectedStep>,
+}
+
+/// One picked commit's step: what it signs, and the body a Server is handed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct SelectedStep {
+    pub commit: CommitSha,
+    pub builder_service: ServiceName,
+    pub run_services: Vec<ServiceName>,
+    pub body: String,
 }
 
 /// One Service's step, with what the Store records beside it.
@@ -503,6 +531,10 @@ pub enum DraftError {
     Canonical(#[from] CanonicalError),
     #[error(transparent)]
     Rule(#[from] RuleDraftError),
+    #[error("No live automatic deploy rule builds this commit. Nothing signed.")]
+    NoRule,
+    #[error("{0} doesn't build every service picked with it. Nothing signed.")]
+    Unbuilt(ServiceName),
 }
 
 impl VersionsAsked {
@@ -516,7 +548,7 @@ impl VersionsAsked {
     /// pin, a pin that isn't the tag itself `@sha256:` and 64 hex digits, a Volume from
     /// another Environment, a rule that can't be drafted, or a body with no canonical form.
     pub fn draft(self) -> Result<Option<VersionsDraft>, DraftError> {
-        if self.services.is_empty() && self.source.is_none() {
+        if self.services.is_empty() && self.source.is_none() && self.selected.is_empty() {
             return Err(DraftError::Empty);
         }
         let mut pins = BTreeMap::new();
@@ -545,8 +577,12 @@ impl VersionsAsked {
             mut services,
             against,
             source,
+            selected,
             ..
         } = self;
+        let kept = source
+            .as_ref()
+            .map_or_else(Vec::new, |source| source.rules.clone());
         let namespace = &self.namespace;
         let minted = birth::mint(
             &mut services,
@@ -629,6 +665,65 @@ impl VersionsAsked {
                 digest: StepDigest::of(&rule.body),
             });
         }
+        let selected = if selected.is_empty() {
+            Vec::new()
+        } else {
+            let mut under: Vec<(String, AutoDeployRule)> = Vec::new();
+            if let Some(rule) = &source
+                && let Ok(opened) = serde_json::from_str::<AutoDeployRule>(&rule.body)
+            {
+                under.push((rule.body.clone(), opened));
+            }
+            under.extend((kept.iter()).filter_map(|kept| {
+                let opened = kept.open().ok().filter(|opened| !opened.ended)?;
+                Some((kept.body.to_string(), opened))
+            }));
+            let mut steps = Vec::new();
+            for asked in selected {
+                let run_services: Vec<ServiceName> = asked.run_services.into_iter().collect();
+                let (signed, rule) = (under.iter())
+                    .find(|(_, rule)| rule.service(&asked.builder_service).is_some())
+                    .ok_or(DraftError::NoRule)?;
+                let github = (rule.source.github())
+                    .filter(|_| rule.preview.is_none())
+                    .ok_or(DraftError::NoRule)?;
+                if run_services.is_empty()
+                    || !rule.builds_for(&asked.builder_service, &run_services)
+                {
+                    return Err(DraftError::Unbuilt(asked.builder_service));
+                }
+                let index = u32::try_from(listed.len()).unwrap_or(u32::MAX);
+                let body = to_canonical(&SelectedCommit {
+                    cluster: self.cluster,
+                    namespace: rule.namespace.clone(),
+                    rule: rule.rule,
+                    generation: rule.generation,
+                    rule_body_sha256: RuleBodyDigest::of_body(signed),
+                    repository_id: github.repository_id,
+                    commit: asked.commit,
+                    builder_service: asked.builder_service.clone(),
+                    run_services: run_services.clone(),
+                    issued_at: self.issued_at,
+                    signer,
+                    proposal: Some(ProposalRef {
+                        operation: self.operation,
+                        index,
+                    }),
+                })?;
+                listed.push(ProposalStep {
+                    index,
+                    kind: StepKind::Source,
+                    digest: StepDigest::of(&body),
+                });
+                steps.push(SelectedStep {
+                    commit: asked.commit,
+                    builder_service: asked.builder_service,
+                    run_services,
+                    body,
+                });
+            }
+            steps
+        };
         if listed.is_empty() {
             return Ok(None);
         }
@@ -677,6 +772,20 @@ impl VersionsAsked {
                 }
                 .lines()
             })
+            .collect::<Vec<String>>();
+        let lines = lines
+            .into_iter()
+            .chain(selected.iter().map(|step| {
+                format!(
+                    "{}: commit {}",
+                    step.run_services
+                        .iter()
+                        .map(ServiceName::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    step.commit
+                )
+            }))
             .collect();
         Ok(Some(VersionsDraft {
             bundle,
@@ -686,6 +795,7 @@ impl VersionsAsked {
             confirm,
             source,
             withdrawals,
+            selected,
         }))
     }
 }

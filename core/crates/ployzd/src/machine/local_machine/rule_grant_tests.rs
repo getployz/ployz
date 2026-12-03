@@ -718,7 +718,9 @@ async fn a_preview_rules_grant_binds_its_cache_off() {
     fixture
         .admit_changed("off", |rule, claim, _| {
             cached(rule);
-            claim.policy = PolicyDigest::of(&rule.build_policy(&web()).unwrap()).unwrap();
+            claim.policy =
+                PolicyDigest::of(&rule.build_policy(&web(), &CommitAuthority::Head).unwrap())
+                    .unwrap();
         })
         .await
         .unwrap();

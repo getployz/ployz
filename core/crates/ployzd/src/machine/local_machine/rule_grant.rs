@@ -246,7 +246,7 @@ impl LocalMachine {
             .github()
             .ok_or_else(|| refused(MismatchField::RuleSource))?;
         let policy = rule
-            .build_policy(&grant.service)
+            .build_policy(&grant.service, &grant.authority)
             .ok_or_else(|| refused(MismatchField::Policy))?;
         let claims = github
             .claims(&rule, grant.proof.as_str(), &grant.authority, now)
@@ -276,6 +276,7 @@ impl LocalMachine {
             approved @ ChargedAuthority::Approved(_) => rule
                 .verify_authority(approved, cluster, grant.commit, None)
                 .map_err(Error::RuleGrantRefused)?,
+            ChargedAuthority::Selected(_) => return Err(refused(MismatchField::SelectedCommit)),
             ChargedAuthority::Head => {
                 if grant.commit != claims.sha {
                     return Err(refused(MismatchField::Commit));
