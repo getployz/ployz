@@ -79,6 +79,12 @@ requests once it's healthy. That stops the deploy on those servers, even if it's
 Where the deploy already switched to its new replica, the new replica stays. `ployz service
 restart` never does this.
 
+A deploy that was still running ends with:
+
+```text
+web's old version was brought back while this deploy ran. This deploy stopped.
+```
+
 Your next deploy of `web` brings the old version back the same way, then stops before it changes
 anything else:
 
@@ -87,7 +93,7 @@ web's last deploy stopped partway. Its old version is back. Deploy again.
 ```
 
 Deploy again to replace it. If a server couldn't bring the old version back, the message names it
-and says why.
+and says why. When several services stopped partway, it names each one.
 
 ## When a server is cut off during a deploy
 
