@@ -10,6 +10,7 @@ import type { CallStep, ProposalStep, ServiceStep } from "#/modules/proposals/pr
 import { operationProposals } from "#/modules/proposals/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
+import { shortDigest } from "#/modules/config-store/store-freshness";
 
 /** Where a person approves a presented proposal. */
 export const approvalUrl = (appUrl: URL, organizationSlug: string, proposalId: string) =>
@@ -100,10 +101,16 @@ const storeWriteTitle = (command: ConfigCommand, place: string, shipped: readonl
       return `Cancel the deploy in ${place}`;
     case "admit":
       return command.admit === "shut_down" ? `Shut down ${place}` : command.admit === "retry" ? `Deploy ${place} again`
-        : command.admit === "latest" ? `Deploy the latest ${(shipped ?? command.services).join(", ")} to ${place}` : `Change ${place}`;
+        : command.admit === "latest" ? latestTitle(command.at, shipped ?? command.services, place) : `Change ${place}`;
     default:
       return `Change ${place}`;
   }
+};
+
+const latestTitle = (at: Readonly<Record<string, string>> | undefined, services: readonly string[], place: string) => {
+  const picked = Object.entries(at ?? {});
+  return picked.length === 0 ? `Deploy the latest ${services.join(", ")} to ${place}`
+    : `Deploy ${picked.map(([service, digest]) => `${service} at ${shortDigest(digest)}`).join(", ")} to ${place}`;
 };
 
 /**

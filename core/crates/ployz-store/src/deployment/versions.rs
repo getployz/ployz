@@ -88,6 +88,8 @@ struct Record {
     recreate: BTreeSet<ServiceName>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     picked: BTreeMap<ServiceName, TagPin>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    fresh: BTreeSet<ServiceName>,
 }
 
 /// Where a Service a Deployment names no pin for takes one from when it is claimed.
@@ -284,6 +286,7 @@ pub(super) fn replaying(
         services: Ran::new(),
         recreate,
         picked,
+        fresh: BTreeSet::new(),
     })
 }
 
@@ -892,6 +895,7 @@ pub(super) fn pinned(
         }
         let ran = match (record.picked.get(&spec.name), &record.origin) {
             (Some(picked), _) => Some(runs_picked(spec, picked, namespace)?),
+            (None, Origin::Own) if record.fresh.contains(&spec.name) => written(spec, namespace),
             (None, Origin::Own) => deployed(
                 tx,
                 (environment, organization.as_str()),
@@ -1149,6 +1153,41 @@ pub(crate) fn pick(
     let mut record = record_of(tx, id)?;
     record.picked.extend(picked);
     write_record(tx, id, &record)
+}
+
+/// Record that Deployment `id` runs each of `fresh` as its Saved image is written, so its
+/// runner pins a public tag to what it points to now, never a pin an earlier Deployment
+/// ran.
+///
+/// # Errors
+/// Returns a storage error, or `corrupt` for a record that doesn't read.
+pub(crate) fn resolve_fresh(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    fresh: BTreeSet<ServiceName>,
+) -> Result<(), RpcError> {
+    if fresh.is_empty() {
+        return Ok(());
+    }
+    let mut record = record_of(tx, id)?;
+    record.fresh.extend(fresh);
+    write_record(tx, id, &record)
+}
+
+/// The Services, by the name they run under, the Environment's live automatic deploy rule
+/// covers.
+///
+/// # Errors
+/// Returns a storage error.
+pub(crate) fn ruled_now(
+    tx: &mut dyn Tx,
+    environment: &crate::id::EnvironmentId,
+) -> Result<Vec<ServiceName>, RpcError> {
+    let rule = crate::auto_rule::stored(tx, environment)?
+        .as_ref()
+        .and_then(crate::auto_rule::opened)
+        .filter(|rule| !rule.ended);
+    Ok(ruled(rule.as_ref()))
 }
 
 /// The image a Service of `id` last ran when it pinned a tag, by the Service node its

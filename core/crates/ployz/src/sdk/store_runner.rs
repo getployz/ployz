@@ -149,19 +149,19 @@ pub async fn run_deployment(
     connections: Vec<Connection>,
     checkouts: Checkouts,
 ) -> Result<DeploymentSummary, RpcError> {
-    run_deployment_expecting(
+    let run = Run::new(store, deployment, runner, RunLease::default(), &checkouts);
+    Box::pin(run_deployment_in(
+        run,
         operator,
-        store,
-        deployment,
-        runner,
         connections,
-        None,
+        (None, false),
         checkouts,
-    )
+    ))
     .await
 }
 
-/// [`run_deployment`] through an entry of `expect`'s Cluster only, when given.
+/// [`run_deployment`] as Cloud runs it: through an entry of `expect`'s Cluster only, when
+/// given, with each public tag pinned to its digest before any Server is asked.
 ///
 /// # Errors
 /// As [`run_deployment`].
@@ -179,7 +179,7 @@ pub async fn run_deployment_expecting(
         run,
         operator,
         connections,
-        expect,
+        (expect, true),
         checkouts,
     ))
     .await
@@ -189,20 +189,15 @@ async fn run_deployment_in(
     run: Run,
     operator: Operator,
     connections: Vec<Connection>,
-    expect: Option<crate::connect::ClusterExpectation>,
+    (expect, pins): (Option<crate::connect::ClusterExpectation>, bool),
     checkouts: Checkouts,
 ) -> Result<DeploymentSummary, RpcError> {
     let root = crate::trace::run(&run.deployment.trace_id(), run.deployment.as_str());
     let span = root.span.clone();
     async move {
-        let pins = matches!(operator, Operator::Cloud);
-        let claimed = run.claim(operator).await?;
-        let claimed = match pins {
-            true => match run.pin_tags(claimed).await? {
-                Ok(claimed) => claimed,
-                Err(failure) => return run.not_executed(failure).await,
-            },
-            false => claimed,
+        let claimed = match Box::pin(run.claim_pinned(operator, pins)).await? {
+            Ok(claimed) => claimed,
+            Err(failure) => return run.not_executed(failure).await,
         };
         let builder_of = match super::preparation::image_builders(&claimed.input) {
             Ok(builder_of) => builder_of,
@@ -245,9 +240,7 @@ async fn run_deployment_in(
                     .await;
             }
         };
-        let recorded = run
-            .execute(&session, claimed, targets, built, &builder_of)
-            .await;
+        let recorded = Box::pin(run.execute(&session, claimed, targets, built, &builder_of)).await;
         session.close().await;
         recorded
     }
@@ -323,7 +316,14 @@ impl RunLease {
         checkouts: Checkouts,
     ) -> Result<DeploymentSummary, RpcError> {
         let run = Run::new(store, deployment, runner, self, &checkouts);
-        run_deployment_in(run, Operator::Cli, connections, None, checkouts).await
+        Box::pin(run_deployment_in(
+            run,
+            Operator::Cli,
+            connections,
+            (None, false),
+            checkouts,
+        ))
+        .await
     }
 
     pub(crate) fn expired(&self) -> bool {
@@ -495,8 +495,13 @@ impl Run {
         Ok(claimed)
     }
 
-    async fn pin_tags(&self, mut claimed: Claimed) -> Result<Result<Claimed, Failure>, RpcError> {
-        if claimed.tags.is_empty() {
+    async fn claim_pinned(
+        &self,
+        operator: Operator,
+        pins: bool,
+    ) -> Result<Result<Claimed, Failure>, RpcError> {
+        let mut claimed = self.claim(operator).await?;
+        if !pins || claimed.tags.is_empty() {
             return Ok(Ok(claimed));
         }
         let lookups = claimed

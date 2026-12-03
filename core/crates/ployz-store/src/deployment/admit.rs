@@ -665,8 +665,10 @@ fn latest(
         &saved.intent,
         (&frozen.nodes, &lowered),
     )?;
+    let ruled = deployment::versions::ruled_now(tx, id)?;
     if let Some(service) = saved.intent.services.iter().find(|service| {
         matches!(service.config.source, ServiceSource::Image { .. })
+            && !ruled.contains(&service.config.private_dns)
             && unsigned.iter().any(|unsigned| {
                 unsigned.service == service.config.private_dns
                     && unsigned.needs == crate::Needs::Version
@@ -705,7 +707,21 @@ fn latest(
         &frozen,
     )?;
     deployment::admitted_by_user(tx, &summary.id, trusted)?;
+    let fresh = saved
+        .intent
+        .services
+        .iter()
+        .filter(|service| {
+            matches!(service.config.source, ServiceSource::Image { .. })
+                && services
+                    .iter()
+                    .any(|name| name.as_str() == service.slug.as_str())
+                && !picks.contains_key(&service.config.private_dns)
+        })
+        .map(|service| service.config.private_dns.clone())
+        .collect();
     deployment::versions::pick(tx, &summary.id, picks)?;
+    deployment::versions::resolve_fresh(tx, &summary.id, fresh)?;
     Ok(summary)
 }
 

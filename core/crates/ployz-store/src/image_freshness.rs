@@ -92,6 +92,7 @@ pub(crate) fn images(
     (organization, environment): (&str, &crate::id::EnvironmentId),
     saved: &ployz_core::config::SavedEnvironmentIntent,
 ) -> Result<Vec<ImageFreshness>, RpcError> {
+    let ruled = crate::deployment::versions::ruled_now(tx, environment)?;
     let mut images = Vec::new();
     for service in &saved.services {
         let ServiceSource::Image { image, .. } = &service.config.source else {
@@ -118,7 +119,7 @@ pub(crate) fn images(
         images.push(ImageFreshness {
             service: crate::scope::service_name(service)?,
             id: service.id.clone(),
-            auto_deploy: crate::policy::load(tx, environment, &service.id)?.auto_deploy,
+            auto_deploy: ruled.contains(&service.config.private_dns),
             tag: image.clone(),
             running,
             stale: latest
