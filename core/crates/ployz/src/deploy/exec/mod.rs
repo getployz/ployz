@@ -1516,7 +1516,7 @@ async fn execute_operation<C: MachineOperations>(
                 client,
                 row,
                 (machine_id, slot),
-                (spec, shared.plan.run()),
+                (spec, &shared.plan),
                 old_hook_containers,
                 cancellation,
             )

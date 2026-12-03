@@ -10,9 +10,9 @@ use crate::memory_size::memory_size;
 use crate::scrub::excerpt::{LogText, Withheld};
 use crate::{
     ContainerId, ContainerRuntimeObservation, DependencyHealthFailure, DeployOperation,
-    ExecutionError, HealthFailure, HookFailure, LimitsRefusal, MachineAction, MachineId,
-    OperationPhase, OperationRow, OperationStatus, OutOfMemory, PlacementRefusal, PullPolicy,
-    RpcError, ServerStep, ServerWork, ServiceName,
+    ExecutionError, HealthFailure, HookFailure, HookNotRun, LimitsRefusal, MachineAction,
+    MachineId, OperationPhase, OperationRow, OperationStatus, OutOfMemory, PlacementRefusal,
+    PullPolicy, RpcError, ServerStep, ServerWork, ServiceName,
 };
 
 /// What one Service's work on one Server is doing.
@@ -198,7 +198,7 @@ impl FailedAt {
             ExecutionError::Health { .. } | ExecutionError::DependencyHealth { .. } => {
                 Some(Self::Health)
             }
-            ExecutionError::Hook { .. } => Some(Self::Hook),
+            ExecutionError::Hook { .. } | ExecutionError::HookNotRun { .. } => Some(Self::Hook),
             ExecutionError::NewerServing { .. } | ExecutionError::Unrecognized => None,
             ExecutionError::Cancelled => from_phase(),
         }
@@ -832,6 +832,20 @@ impl Failure {
                 format!("A newer deploy is already serving {service}"),
                 Vec::new(),
             ),
+            ExecutionError::HookNotRun { service, reason } => {
+                let name = &service.name;
+                (
+                    match reason {
+                        HookNotRun::Superseded { .. } => format!(
+                            "Pre-deploy command not run. Another deploy changed {name} after this one was planned. Nothing of {name} changed. Deploy again"
+                        ),
+                        HookNotRun::Unconfirmed { machine } => format!(
+                            "Pre-deploy command not run. Server {machine} can't confirm {name}'s last pre-deploy run. Upgrade {machine} or deploy again"
+                        ),
+                    },
+                    Vec::new(),
+                )
+            }
             ExecutionError::Cancelled => ("Cancelled".to_owned(), Vec::new()),
             ExecutionError::Unrecognized => (
                 "It failed in a way this version of Ployz can't show. Upgrade Ployz to see why"
@@ -982,6 +996,7 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             },
             ExecutionError::DependencyHealth { .. }
             | ExecutionError::NewerServing { .. }
+            | ExecutionError::HookNotRun { .. }
             | ExecutionError::Cancelled
             | ExecutionError::Unrecognized => None,
         },
@@ -1044,6 +1059,7 @@ fn state(
                 ExecutionError::Machine { .. }
                 | ExecutionError::DependencyHealth { .. }
                 | ExecutionError::Hook { .. }
+                | ExecutionError::HookNotRun { .. }
                 | ExecutionError::NewerServing { .. }
                 | ExecutionError::Cancelled
                 | ExecutionError::Unrecognized => None,

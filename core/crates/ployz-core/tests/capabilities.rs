@@ -333,6 +333,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: the runner asks it beside each peer pull it lends a holder slot for; an older daemon ignores the pull's `id` and refuses the question, and the runner keeps the slot until the pull ends, as before",
     ),
     (
+        "ployz.container.hook.take.v1",
+        "falls back: a Deploy asks it only of a Server whose row advertises it or claims nothing; a Server that refuses it while its row claimed nothing gets the plain removal of the old hook as before, and one that refuses it after advertising it fails the Service's hook step, naming the Server",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),

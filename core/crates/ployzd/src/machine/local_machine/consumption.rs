@@ -9,13 +9,15 @@ use std::{
 };
 
 use ployz_core::{
-    MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey, ServiceName,
+    ContainerId, DeploymentLogId, MachineId, Namespace, PreviewRefusal, QualifiedService,
+    SealingPublicKey, ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, JoinApproval,
         ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, version::Forget,
     },
     first_key::FirstKeyHint,
 };
+use ployz_decide::hook_take::Recorded;
 use ployz_decide::service_floor::{self, Raise, Refused, Signature};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -94,6 +96,11 @@ CREATE TABLE IF NOT EXISTS copies (
 CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hook_takes (
+    service TEXT PRIMARY KEY,
+    hook TEXT NOT NULL,
+    run TEXT NOT NULL
 );
 ";
 
@@ -807,6 +814,59 @@ impl ConsumptionLog {
                 tx.execute(
                     "UPDATE registry_hooks SET made = 1 WHERE NOT made AND slot = ?1",
                     [&key],
+                )?;
+                Ok(Commit(()))
+            })
+        })
+        .await?
+    }
+
+    /// The last take of `service`'s pre-deploy hook this Machine recorded.
+    ///
+    /// # Errors
+    /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
+    pub(in crate::machine::local_machine) async fn hook_take(
+        &self,
+        service: &QualifiedService,
+    ) -> Result<Option<Recorded>, Error> {
+        let key = service.to_string();
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                tx.query_row(
+                    "SELECT hook, run FROM hook_takes WHERE service = ?1",
+                    [&key],
+                    |row| {
+                        let hook: String = row.get(0)?;
+                        let run: String = row.get(1)?;
+                        Ok(ContainerId::parse(hook)
+                            .ok()
+                            .zip(DeploymentLogId::parse(run).ok()))
+                    },
+                )
+                .optional()
+                .map(|taken| taken.flatten().map(|(hook, run)| Recorded { hook, run }))
+            })
+        })
+        .await?
+    }
+
+    /// Record that `taken.run` took `service`'s pre-deploy hook `taken.hook`, in place of
+    /// any earlier take of the Service.
+    ///
+    /// # Errors
+    /// Returns [`Error::ApprovalRecord`] when the record cannot be written.
+    pub(in crate::machine::local_machine) async fn record_hook_take(
+        &self,
+        service: &QualifiedService,
+        taken: Recorded,
+    ) -> Result<(), Error> {
+        let key = service.to_string();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                tx.execute(
+                    "INSERT INTO hook_takes (service, hook, run) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (service) DO UPDATE SET hook = excluded.hook, run = excluded.run",
+                    params![key, taken.hook.to_string(), taken.run.to_string()],
                 )?;
                 Ok(Commit(()))
             })

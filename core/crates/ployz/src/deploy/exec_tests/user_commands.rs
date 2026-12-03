@@ -121,6 +121,14 @@ impl DeployOperations for Recording {
             .await
     }
 
+    async fn take_hook(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::TakeHookRequest,
+    ) -> Result<ployz_core::HookTaken, RpcError> {
+        self.fake.take_hook(machine_id, request).await
+    }
+
     async fn runs_global(
         &self,
         machine_id: &MachineId,

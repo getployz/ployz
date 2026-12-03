@@ -790,6 +790,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     other @ (RpcRequestBody::DescribeContract(_)
                     | RpcRequestBody::UpdateContainerLimits(_)
                     | RpcRequestBody::UpdateContainerPlacement(_)
+                    | RpcRequestBody::TakeHook(_)
                     | RpcRequestBody::Inspect(_)
                     | RpcRequestBody::Enroll(_)
                     | RpcRequestBody::Register(_)

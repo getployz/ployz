@@ -94,6 +94,7 @@ pub(crate) use order::Claims;
 mod consumption;
 mod container;
 mod forget;
+mod hook_take;
 mod ingress_doors;
 mod preview_close;
 mod private_access;
@@ -184,6 +185,13 @@ pub enum Error {
     /// new identity.
     #[error("Server {0} was removed from this Cluster. It can only join again as a new Server.")]
     MemberRemoved(MachineId),
+    #[error("Container {hook} is not a pre-deploy hook of {service}")]
+    NotAHook {
+        hook: ContainerId,
+        service: ployz_core::QualifiedService,
+    },
+    #[error("pre-deploy hook {0} is still running")]
+    HookRunning(ContainerId),
     #[error("Machine is not participating")]
     NotParticipating,
     #[error("Cluster store is not available")]

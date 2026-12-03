@@ -547,6 +547,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 json!({"container_id": id, "spec": spec("api", "nginx:1.29-alpine")}),
             )
         }
+        (ployz_core::TAKE_HOOK_CAPABILITY, _) => unary::<op::TakeHook>(json!({
+            "hook": "c".repeat(64), "service": "app/api", "run": "deploy-1",
+        })),
         (ployz_core::PREPARE_VOLUMES_CAPABILITY, _) => {
             unary::<op::PrepareVolumes>(json!({"specs": []}))
         }

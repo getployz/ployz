@@ -1681,6 +1681,35 @@ impl Display for HookFailure {
     }
 }
 
+/// Why a Deploy did not start a Service's pre-deploy command.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HookNotRun {
+    /// Another Deploy changed the Service after this one was planned.
+    Superseded {
+        /// That Deploy's run, when the Server holding the last hook recorded it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "string")]
+        by: Option<crate::DeploymentLogId>,
+    },
+    /// The Server holding the Service's last hook went back to a release that can't hand
+    /// it over since this Deploy was planned.
+    Unconfirmed { machine: MachineName },
+}
+
+impl Display for HookNotRun {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Superseded { .. } => {
+                f.write_str("another deploy changed it after this one was planned")
+            }
+            Self::Unconfirmed { machine } => {
+                write!(f, "Server {machine} can't confirm its last pre-deploy run")
+            }
+        }
+    }
+}
+
 /// Error from preflighting or executing one Deploy Operation.
 #[derive(Clone, Debug, Error, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1721,6 +1750,12 @@ pub enum ExecutionError {
     },
     #[error("a newer deploy is already serving {service}")]
     NewerServing { service: QualifiedService },
+    /// The Service's pre-deploy command did not start, and nothing of the Service changed.
+    #[error("the pre-deploy command of {service} did not run: {reason}")]
+    HookNotRun {
+        service: QualifiedService,
+        reason: HookNotRun,
+    },
     #[error("deploy cancelled")]
     Cancelled,
     /// Sent by a newer Ployz than this one.

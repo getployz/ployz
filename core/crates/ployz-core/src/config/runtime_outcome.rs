@@ -197,7 +197,9 @@ pub fn project_runtime_outcome(
                 ExecutionError::Machine { .. } => RuntimeFailureKind::Machine,
                 ExecutionError::Health { .. } => RuntimeFailureKind::Health,
                 ExecutionError::DependencyHealth { .. } => RuntimeFailureKind::DependencyHealth,
-                ExecutionError::Hook { .. } => RuntimeFailureKind::Hook,
+                ExecutionError::Hook { .. } | ExecutionError::HookNotRun { .. } => {
+                    RuntimeFailureKind::Hook
+                }
                 ExecutionError::NewerServing { .. } => RuntimeFailureKind::NewerServing,
                 ExecutionError::Cancelled => RuntimeFailureKind::Cancelled,
                 ExecutionError::Unrecognized => RuntimeFailureKind::Unrecognized,

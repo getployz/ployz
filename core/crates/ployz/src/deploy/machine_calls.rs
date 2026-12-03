@@ -6,13 +6,13 @@ use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
-    DockerVolumeId, EnsuredContainer, EnvironmentValues, HealthVerdict, ImagePulled,
+    DockerVolumeId, EnsuredContainer, EnvironmentValues, HealthVerdict, HookTaken, ImagePulled,
     IngressDoorsSet, InspectContainerRequest, ListContainersRequest, MachineFailure, MachineId,
     MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     ObservationGap, ObservationGapReason, ObservationKind, PartialResult, PrivateAccessSet,
     QualifiedService, ReadRoutesBatchRequest, RemoveVolumeRequest, ResolvedServiceSpec,
     RoutesBatch, RoutesRead, RpcError, RunTarget, SealedLogin, SetIngressDoorsRequest,
-    SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
+    SetPrivateAccessRequest, SlotKey, TakeHookRequest, UpdateContainerLimitsRequest,
     UpdateContainerPlacementRequest, op,
 };
 
@@ -206,6 +206,13 @@ pub(crate) trait DeployOperations: Session {
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
     ) -> Result<ContainerPlacementUpdated, RpcError>;
+    /// Ask `machine_id`, which holds a Service's last pre-deploy hook, to hand it over
+    /// to this run.
+    async fn take_hook(
+        &self,
+        machine_id: &MachineId,
+        request: TakeHookRequest,
+    ) -> Result<HookTaken, RpcError>;
     /// Whether `machine_id` already runs a Container of this Global spec, which a
     /// start into `slot` adopts instead of creating.
     async fn runs_global(
@@ -506,6 +513,21 @@ impl DeployOperations for Client {
                 container_id: *container_id,
                 spec: spec.clone(),
             },
+            Call::once()
+                .to(&MachineTarget::from(machine_id))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+    }
+
+    async fn take_hook(
+        &self,
+        machine_id: &MachineId,
+        request: TakeHookRequest,
+    ) -> Result<HookTaken, RpcError> {
+        self.call_shared::<op::TakeHook>(
+            request,
             Call::once()
                 .to(&MachineTarget::from(machine_id))
                 .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
@@ -851,6 +873,14 @@ impl DeployOperations for Approved {
         self.client
             .update_container_placement(machine_id, container_id, spec)
             .await
+    }
+
+    async fn take_hook(
+        &self,
+        machine_id: &MachineId,
+        request: TakeHookRequest,
+    ) -> Result<HookTaken, RpcError> {
+        self.client.take_hook(machine_id, request).await
     }
 
     async fn runs_global(

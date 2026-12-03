@@ -548,6 +548,12 @@ impl MachineRpc for MachineService {
         )
     }
 
+    async fn take_hook(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::TakeHook>(request)?;
+        finish(local.take_hook(request).await)
+    }
+
     async fn update_container_placement(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::UpdateContainerPlacement>(request)?;
@@ -1392,6 +1398,10 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::Enrollment(error) => {
             Ok(RpcError::caused(RpcErrorCode::Conflict, &error))
         }
+        LocalMachineError::NotAHook { .. } => {
+            Ok(RpcError::caused(RpcErrorCode::InvalidArgument, &error))
+        }
+        LocalMachineError::HookRunning(_) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
         LocalMachineError::EmptyUpdate => Ok(RpcError::invalid_argument(
             "at least one Machine update is required",
         )),

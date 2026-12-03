@@ -456,7 +456,7 @@ impl StorageReading {
 /// What a Machine's row says about one capability. An empty list is a row that predates
 /// the field, or a newer peer's record relayed by an older entry, so it claims nothing:
 /// it is never read as a list that lacks the capability.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Claim {
     /// The list names the capability.
     Advertises,

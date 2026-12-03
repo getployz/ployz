@@ -6,7 +6,7 @@
 //! `ployz_decide::bound_work` in `bound_work`,
 //! `ployz_decide::bridge` and `RestartPolicy` in `bridge_notes`, `ployz_decide::github_build` in
 //! `build_handoff`, `ployz_decide::caddy_load` in `caddy_load`, `ployz_decide::copy_gen` in
-//! `copy_order`, `ployz_decide::order` (`Work::admit` and `Work::commit`) and
+//! `copy_order`, `ployz_decide::hook_take` in `hook_interlock`, `ployz_decide::order` (`Work::admit` and `Work::commit`) and
 //! `CopyRotation::edge` in `machine_order`,
 //! `ployz_decide::standing` in `runner_standing`, `ployz_decide::route_rounds` in `route_watch`, `ployz_decide::volume_root`
 //! and `volume_floor` in `volume_marks`, `plan`, `ployz_decide::volume_size` and
@@ -36,6 +36,8 @@ mod drain_copy;
 mod first_placement;
 #[cfg(test)]
 mod harness;
+#[cfg(test)]
+mod hook_interlock;
 #[cfg(test)]
 mod join_consumption;
 #[cfg(test)]

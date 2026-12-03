@@ -299,6 +299,24 @@ starts, Ployz runs its pre-deploy command, and when it fails the deploy stops.
   ployz exec api npm run migrate
   ```
 
+## My pre-deploy command didn't run
+
+`Pre-deploy command not run. Another deploy changed api after this one was planned. Nothing of
+api changed. Deploy again.`
+
+Another deploy started api's pre-deploy command between when this deploy read your servers and
+when it reached api, so this one skips the command instead of running it a second time for the
+same change. Nothing of api changed, other services carry on, and services that depend on api
+wait as after any failure. Deploy again: the next deploy plans from what runs now.
+
+`Pre-deploy command not run. Server web-1 can't confirm api's last pre-deploy run. Upgrade web-1
+or deploy again.`
+
+web-1 holds api's last pre-deploy run and went back to an older Ployz after this deploy read it, so
+it can't say whether another deploy ran the command since. Upgrade web-1, or deploy again. A
+server that was already on an older Ployz when the deploy read it doesn't stop the deploy: its
+old pre-deploy container is removed and the command runs, as before.
+
 ## My service shows Crashed or Stopped
 
 None of the service's replicas is running. **Crashed** means one exited with an error or keeps

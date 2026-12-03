@@ -695,3 +695,30 @@ pub enum ContainerNotFoundReason {
 impl Evidence for ContainerNotFoundReason {
     const KEY: Option<&'static str> = Some("reason");
 }
+
+/// Ask the Machine holding `hook`, the last pre-deploy hook of `service` a Deploy's plan
+/// saw, to hand it over to `run`, which starts the next one. The Machine takes it under
+/// the Service's claim: it records the take for `run`, then removes the hook. It refuses a
+/// `hook` that is not a pre-deploy hook of `service`, or one still running.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TakeHookRequest {
+    pub hook: ContainerId,
+    pub service: crate::QualifiedService,
+    pub run: crate::DeploymentLogId,
+}
+
+/// Whether a take handed the hook over.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "snake_case")]
+pub enum HookTaken {
+    /// The hook is the asking run's: this take removed it, or an earlier one of the same
+    /// run did.
+    Taken,
+    /// The hook is gone, and the asking run must not start its own: another Deploy took
+    /// it, or something else removed it.
+    Superseded {
+        /// The run that took it, when this Machine recorded that take.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<crate::DeploymentLogId>,
+    },
+}

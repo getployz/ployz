@@ -149,6 +149,9 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    /// Each pre-deploy hook the snapshot listed ended on a Machine it read, with what that
+    /// Machine's row claims of [`ployz_core::TAKE_HOOK_CAPABILITY`] and its name.
+    pub(super) ended_hooks: BTreeMap<ContainerId, (ployz_core::Claim, ployz_core::MachineName)>,
 }
 
 impl DeployPlan {
@@ -274,6 +277,19 @@ impl DeployPlan {
     pub(super) fn with_acks_unwritten(mut self, machines: &[MachineId]) -> Self {
         self.facts.unobserved_containers.extend(machines);
         self.facts.acks_unwritten.extend(machines);
+        self
+    }
+
+    /// The plan's snapshot listed `hook` ended on `machine`, whose row claims `claim` of the
+    /// take.
+    #[cfg(test)]
+    pub(super) fn with_ended_hook(
+        mut self,
+        hook: ContainerId,
+        claim: ployz_core::Claim,
+        machine: ployz_core::MachineName,
+    ) -> Self {
+        self.facts.ended_hooks.insert(hook, (claim, machine));
         self
     }
 
@@ -879,6 +895,24 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             strays: planned.strays,
+            ended_hooks: snapshot
+                .containers
+                .iter()
+                .filter(|hook| {
+                    hook.kind == ContainerKind::PreDeployHook
+                        && !super::is_active_runtime(&hook.runtime)
+                })
+                .filter_map(|hook| {
+                    let holder = &snapshot.machine(hook.machine_id)?.machine;
+                    Some((
+                        hook.container_id,
+                        (
+                            holder.runtime.claim(ployz_core::TAKE_HOOK_CAPABILITY),
+                            holder.name.clone(),
+                        ),
+                    ))
+                })
+                .collect(),
         },
     }
 }

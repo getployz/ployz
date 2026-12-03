@@ -497,6 +497,7 @@ define_responses! {
     ImageIngestOpened(ImageIngestOpened) => "image_ingest_opened";
     ImagePulled(ImagePulled) => "image_pulled";
     PeerPullSent(PeerPullSent) => "peer_pull_sent";
+    HookTaken(HookTaken) => "hook_taken";
     ImagesRemoved(ImagesRemoved) => "images_removed";
     BuildGrantMinted(BuildGrantMinted) => "build_grant_minted";
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";

@@ -54,6 +54,7 @@ pub(super) fn left_by(error: ExecutionError) -> Left {
         error @ (ExecutionError::Health { .. }
         | ExecutionError::DependencyHealth { .. }
         | ExecutionError::Hook { .. }
+        | ExecutionError::HookNotRun { .. }
         | ExecutionError::NewerServing { .. }
         | ExecutionError::Cancelled
         | ExecutionError::Unrecognized) => {

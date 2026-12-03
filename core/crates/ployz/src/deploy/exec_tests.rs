@@ -100,6 +100,8 @@ enum Call {
     /// Limits of a running Container changed in place.
     UpdateLimits(MachineId, ContainerId),
     UpdatePlacement(MachineId, ContainerId),
+    /// A take of the hook from its Machine.
+    Take(MachineId, ContainerId),
 }
 
 #[derive(Clone)]
@@ -125,6 +127,8 @@ enum Reply {
     Error(RpcError),
     /// A typed refusal, naming the Container in the slot when there is one.
     Refused(ContainerRefusalReason, Option<ContainerId>),
+    /// A take's answer.
+    Took(ployz_core::HookTaken),
 }
 
 struct Step(Call, Reply);
@@ -975,7 +979,8 @@ impl Scripted {
                     | Reply::CreatedLost(..)
                     | Reply::Observed(..)
                     | Reply::ObservedDoor(..)
-                    | Reply::Refused(..) => {
+                    | Reply::Refused(..)
+                    | Reply::Took(_) => {
                         panic!("scripted restart requires Ok, Settled or Error")
                     }
                 }
@@ -1144,7 +1149,8 @@ impl Scripted {
             | Reply::ObservedDoor(..)
             | Reply::Pending
             | Reply::Error(_)
-            | Reply::Refused(..) => None,
+            | Reply::Refused(..)
+            | Reply::Took(_) => None,
         };
         if let (Some((service, kind, r#gen, deploy, key, replaces)), Some(id)) =
             (created, container_id)
@@ -1207,7 +1213,7 @@ impl Scripted {
                 refusal: refusal(reason, "refused"),
             }),
             Reply::Pending => std::future::pending().await,
-            Reply::Listed(_) | Reply::Observed(..) | Reply::ObservedDoor(..) => {
+            Reply::Listed(_) | Reply::Observed(..) | Reply::ObservedDoor(..) | Reply::Took(_) => {
                 panic!("scripted ensure requires Created, Ok or Error")
             }
         };
@@ -1239,7 +1245,8 @@ impl Scripted {
                 | Call::Inspect(..)
                 | Call::RemoveVolume(_)
                 | Call::UpdateLimits(..)
-                | Call::UpdatePlacement(..) => {}
+                | Call::UpdatePlacement(..)
+                | Call::Take(..) => {}
             }
         }
         answer
@@ -1296,7 +1303,8 @@ impl CopyLifecycle for Scripted {
             | Reply::Observed(..)
             | Reply::ObservedDoor(..)
             | Reply::Pending
-            | Reply::Refused(..) => {
+            | Reply::Refused(..)
+            | Reply::Took(_) => {
                 panic!("scripted list requires Listed or Error")
             }
         }
@@ -1491,7 +1499,8 @@ impl CopyLifecycle for Scripted {
             | Reply::CreatedAfter(..)
             | Reply::CreatedLost(..)
             | Reply::OkAfter(_)
-            | Reply::Refused(..) => {
+            | Reply::Refused(..)
+            | Reply::Took(_) => {
                 panic!("scripted inspect requires Observed or Error")
             }
         }
@@ -1560,6 +1569,28 @@ impl DeployOperations for Scripted {
         })
     }
 
+    async fn take_hook(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::TakeHookRequest,
+    ) -> Result<ployz_core::HookTaken, RpcError> {
+        match self.next(Call::Take(*machine_id, request.hook)) {
+            Reply::Took(answer) => Ok(answer),
+            Reply::Error(error) => Err(error),
+            Reply::Ok
+            | Reply::Listed(_)
+            | Reply::Created(_)
+            | Reply::Settled(..)
+            | Reply::CreatedAfter(..)
+            | Reply::OkAfter(_)
+            | Reply::CreatedLost(..)
+            | Reply::Observed(..)
+            | Reply::ObservedDoor(..)
+            | Reply::Pending
+            | Reply::Refused(..) => panic!("scripted take requires Took or Error"),
+        }
+    }
+
     async fn runs_global(
         &self,
         _machine_id: &MachineId,
@@ -1606,7 +1637,8 @@ fn unit(reply: Reply) -> Result<(), RpcError> {
         | Reply::Observed(..)
         | Reply::ObservedDoor(..)
         | Reply::Pending
-        | Reply::Refused(..) => {
+        | Reply::Refused(..)
+        | Reply::Took(_) => {
             panic!("scripted mutation requires Ok or Error")
         }
     }

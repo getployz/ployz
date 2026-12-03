@@ -34,7 +34,7 @@ use crate::{
     SET_MANAGEMENT_CLIENT_CAPABILITY, SET_PRIVATE_ACCESS_CAPABILITY, SET_PUSH_TARGET_CAPABILITY,
     SET_VOLUME_COPY_CAPABILITY, SET_VOLUME_SIZE_CAPABILITY, SHARE_SEALING_KEY_CAPABILITY,
     SIGNED_VERSION_CAPABILITY, SIGNED_VERSION_PROPOSAL_CAPABILITY, TAIL_LOGS_CAPABILITY,
-    TRASH_APPROVAL_CAPABILITY, UPDATE_CONTAINER_LIMITS_CAPABILITY,
+    TAKE_HOOK_CAPABILITY, TRASH_APPROVAL_CAPABILITY, UPDATE_CONTAINER_LIMITS_CAPABILITY,
     UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY,
     WRAP_SEALING_KEY_CAPABILITY,
 };
@@ -173,6 +173,12 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
         UPDATE_CONTAINER_PLACEMENT_CAPABILITY,
         Bound(
             "residual: rewrites a recorded placement to any this Machine satisfies, or clears it, so a later approved Drain may place outside the region; nothing starts or stops at the call",
+        ),
+    ),
+    (
+        TAKE_HOOK_CAPABILITY,
+        Bound(
+            "residual: a drop; removes only an ended pre-deploy hook of the Service it names, as an EnsureContainer removal may",
         ),
     ),
     (INSPECT_STORAGE_CAPABILITY, Read),
@@ -582,6 +588,12 @@ pub const CASES: &[Case] = &[
         UPDATE_CONTAINER_PLACEMENT_CAPABILITY,
         "any placement",
         "an UpdateContainerPlacement on a running Container",
+        Expected::Served,
+    ),
+    case(
+        TAKE_HOOK_CAPABILITY,
+        "any hook",
+        "a TakeHook of a Service's ended pre-deploy hook",
         Expected::Served,
     ),
     case(

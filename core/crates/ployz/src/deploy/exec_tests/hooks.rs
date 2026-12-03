@@ -126,3 +126,101 @@ async fn executing_the_same_plan_twice_runs_a_fresh_hook_each_time() {
     ));
     client.assert_done();
 }
+
+async fn execute_after(
+    operations: Vec<DeployOperation>,
+    last: ContainerId,
+    claim: ployz_core::Claim,
+    client: &Scripted,
+) -> DeployOutcome<ExecutionError> {
+    super::execute_operation_sequence(
+        &crate::deploy::DeployPlan::for_execution_test(operations, test_namespace())
+            .with_ended_hook(
+                last,
+                claim,
+                ployz_core::MachineName::parse("holder").unwrap(),
+            ),
+        &run_id(),
+        client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await
+}
+
+fn hook_after(machine_id: &MachineId, last: &ContainerId) -> DeployOperation {
+    DeployOperation::RunHook {
+        machine_id: *machine_id,
+        spec: spec(None, None, Some(5_000)),
+        old_hook_containers: vec![(*machine_id, *last)],
+    }
+}
+
+/// The hook starts only once the Machine holding the last one hands it over, or removes
+/// it as before when that Machine predates the take and its row claimed nothing.
+#[tokio::test]
+async fn a_hook_starts_only_after_its_last_run_is_handed_over() {
+    let machine = machine('1');
+    let (last, next) = (container('a'), container('b'));
+    let unsupported = || RpcError::new(ployz_core::RpcErrorCode::Unsupported, "unknown route");
+    for (claim, reply, hook_runs) in [
+        (
+            ployz_core::Claim::Advertises,
+            Reply::Took(ployz_core::HookTaken::Taken),
+            true,
+        ),
+        (
+            ployz_core::Claim::Unclaimed,
+            Reply::Error(unsupported()),
+            true,
+        ),
+        (
+            ployz_core::Claim::Advertises,
+            Reply::Took(ployz_core::HookTaken::Superseded {
+                by: Some(DeploymentLogId::parse("other-run").unwrap()),
+            }),
+            false,
+        ),
+        (
+            ployz_core::Claim::Advertises,
+            Reply::Error(unsupported()),
+            false,
+        ),
+    ] {
+        let removes = matches!(reply, Reply::Error(_)) && hook_runs;
+        let mut steps = vec![Step(Call::Take(machine, last), reply)];
+        if removes {
+            steps.push(ok(Call::Discard(machine, last)));
+        }
+        if hook_runs {
+            steps.push(created(
+                Call::Run(machine, ContainerKind::PreDeployHook),
+                &next,
+            ));
+            steps.push(observed(Call::Inspect(machine, next), exited(0)));
+        }
+        let client = Scripted::new(steps);
+        let outcome = execute_after(vec![hook_after(&machine, &last)], last, claim, &client).await;
+        if hook_runs {
+            assert!(
+                matches!(outcome, DeployOutcome::Success { .. }),
+                "{outcome:?}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    outcome,
+                    DeployOutcome::Failed {
+                        failed: FailedOperation::Operation {
+                            error: ExecutionError::HookNotRun { .. },
+                            ..
+                        },
+                        ..
+                    }
+                ),
+                "{outcome:?}"
+            );
+        }
+        client.assert_done();
+    }
+}

@@ -2640,7 +2640,7 @@ pub(super) struct CreationFacts<'a> {
 
 /// Whether Docker still runs the Container's process. Paused and restarting count as
 /// running: both can write the Volume again without a start.
-fn is_running(runtime: &ContainerRuntimeObservation) -> bool {
+pub(super) fn is_running(runtime: &ContainerRuntimeObservation) -> bool {
     matches!(
         runtime,
         ContainerRuntimeObservation::Running { .. }
