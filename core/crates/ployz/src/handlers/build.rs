@@ -221,6 +221,7 @@ fn build_under_rule(
         };
         if let Err(error) = ended {
             if (builds.len() == 1 && failed.is_empty()) || cancellation.is_cancelled() {
+                isolation.warn_left();
                 return Err(error);
             }
             crate::ui::warn_cause(format!("{} was not built", checked_in.service), &error);
@@ -228,7 +229,11 @@ fn build_under_rule(
         }
     }
     if !unbuilt.is_empty() {
+        isolation.warn_left();
         return Err(BuildCommandError::Unbuilt(unbuilt.join(", ")).into());
+    }
+    if let Some(left) = isolation.left {
+        return Err(BuildCommandError::StateLeft(left).into());
     }
     Ok(out.end())
 }
@@ -255,6 +260,14 @@ impl Isolation {
         };
         self.clear(&ployz_build::Cancellation::default());
         built
+    }
+
+    /// Name build state a removal left behind, when the job already fails for another
+    /// reason.
+    fn warn_left(&self) {
+        if let Some(left) = &self.left {
+            crate::ui::warn(BuildCommandError::StateLeft(left.clone()).to_string());
+        }
     }
 
     fn clear(&mut self, cancellation: &ployz_build::Cancellation) {
