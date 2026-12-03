@@ -1199,11 +1199,12 @@ impl ConsumptionLog {
     /// the Service whose floor [`floor_key`] names `floor`. Refuses a token already spent,
     /// a generation lower than the highest this Machine has seen of the rule, a generation
     /// that moves the rule to another repository, branch or Namespace, and a rule the
-    /// floor refuses. Raises the rule's mark. Written before the grant is minted, so a
-    /// crash after it costs the builder a new token, never a second grant.
+    /// floor refuses at its own or the pick's `picked_at` issue time. Raises the rule's
+    /// mark. Written before the grant is minted, so a crash after it costs the builder a
+    /// new token, never a second grant.
     pub(crate) async fn consume_rule_proof(
         &self,
-        rule: &AutoDeployRule,
+        (rule, picked_at): (&AutoDeployRule, Option<Timestamp>),
         floor: &str,
         refused: impl FnOnce(AuthorityRefusal) -> Error + Send + 'static,
         jti: &str,
@@ -1211,7 +1212,8 @@ impl ConsumptionLog {
         now: Timestamp,
     ) -> Result<(), Error> {
         let identity = rule.identity();
-        let (id, proposed, issued_at) = (identity.rule, RuleMark::of(&identity), rule.issued_at);
+        let (id, proposed) = (identity.rule, RuleMark::of(&identity));
+        let issued = [Some(rule.issued_at), picked_at];
         let floor = floor.to_owned();
         let spent = hex::encode(Sha256::digest(jti.as_bytes()));
         self.run(move |log| {
@@ -1223,10 +1225,11 @@ impl ConsumptionLog {
                 }
                 // Read after GitHub answered, so a forget acknowledged during that wait
                 // refuses the grant.
-                if let Err(below) =
-                    service_floor::admits(issued_at, service_floor_of(tx, &floor)?, now)
-                {
-                    return Ok(Refuse(refused(super::admission::floor_refusal(below))));
+                let kept = service_floor_of(tx, &floor)?;
+                for issued_at in issued.into_iter().flatten() {
+                    if let Err(below) = service_floor::admits(issued_at, kept, now) {
+                        return Ok(Refuse(refused(super::admission::floor_refusal(below))));
+                    }
                 }
                 let replayed: bool = tx.query_row(
                     "SELECT EXISTS (SELECT 1 FROM proofs WHERE spent = ?1)",

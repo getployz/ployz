@@ -13,8 +13,8 @@ use ployz_core::{
     BuildGrantId, GithubToken, RuleGrant, SealedRecord,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, BuildStage, ChargedAuthority,
-        CommitAuthority, CommitSha, GithubClaims, PolicyDigest, RecipientKey, SealedDigest,
-        Timestamp, rule::verify_signature,
+        CommitAuthority, CommitSha, GithubClaims, PolicyDigest, RecipientKey, RuleBodyDigest,
+        SealedDigest, SelectedFacts, SelectedRole, Timestamp, rule::verify_signature,
     },
 };
 
@@ -271,12 +271,35 @@ impl LocalMachine {
         if claims.aud != audience {
             return Err(refused(MismatchField::Audience));
         }
+        let mut picked = None;
         match authority {
             // The builder checked out the approved commit; Cloud's dispatch ran on another.
             approved @ ChargedAuthority::Approved(_) => rule
                 .verify_authority(approved, cluster, grant.commit, None)
                 .map_err(Error::RuleGrantRefused)?,
-            ChargedAuthority::Selected(_) => return Err(refused(MismatchField::SelectedCommit)),
+            // A pick names its commit and producer under this exact body: the builder checked
+            // out that commit, and the run's own `sha` is the branch head it was dispatched on.
+            ChargedAuthority::Selected(selected) => {
+                if rule.preview.is_some() {
+                    return Err(refused(MismatchField::SelectedCommit));
+                }
+                let (selected, by) = rule
+                    .verify_selected(
+                        &selected,
+                        &SelectedFacts {
+                            cluster,
+                            rule_body: RuleBodyDigest::of(&grant.rule),
+                            commit: grant.commit,
+                            producer: &grant.service,
+                            role: SelectedRole::Producer,
+                        },
+                    )
+                    .map_err(|refusal| {
+                        tracing::warn!(rule = %rule.rule, %refusal, "refused a picked commit's grant");
+                        Error::RuleGrantRefused(refusal)
+                    })?;
+                picked = Some((by, selected.issued_at));
+            }
             ChargedAuthority::Head => {
                 if grant.commit != claims.sha {
                     return Err(refused(MismatchField::Commit));
@@ -301,9 +324,17 @@ impl LocalMachine {
         if digest != service.secrets {
             return Err(refused(MismatchField::SealedValues));
         }
+        // The keys as they stand now, after GitHub answered: a removal acknowledged
+        // during that wait retires the pick.
+        if let Some((by, _)) = &picked {
+            self.record()
+                .trusted_keys()
+                .covers(by, ployz_core::authority::Ask::Selected)
+                .map_err(Error::RuleGrantRefused)?;
+        }
         self.approvals
             .consume_rule_proof(
-                &rule,
+                (&rule, picked.map(|(_, at)| at)),
                 &super::consumption::floor_key(cluster, &qualified),
                 Error::RuleGrantRefused,
                 &claims.jti,

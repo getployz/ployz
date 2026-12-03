@@ -50,6 +50,8 @@ pub(crate) enum AdmittedBy {
         rule: RuleId,
         generation: u64,
         issued_at: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<KeptSelected>,
     },
     /// This Server's own socket, or the daemon itself, at the time it asked.
     Local {
@@ -97,6 +99,13 @@ pub(crate) enum Admit {
 pub(crate) enum KeptKey {
     Device(SigningPublicKey),
     Passkey(DeviceCode),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeptSelected {
+    pub(crate) signer: KeptKey,
+    pub(crate) issued_at: Timestamp,
 }
 
 impl KeptKey {
@@ -211,10 +220,19 @@ impl Standing {
                 rule,
                 generation,
                 issued_at,
+                selected,
             } => match self.rules.newest_rule_mark(*rule, unread).await? {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
+                _ if selected.is_some_and(|selected| !selected.signer.trusted(&trusted)) => Err(
+                    selected.map_or(AuthorityRefusal::UnknownPasskey, |selected| {
+                        gone_key(selected.signer.untrusted())
+                    }),
+                ),
                 Some(newest) if newest.admits(*generation) => {
-                    stands(*issued_at, floor(service).await?)
+                    let floor = floor(service).await?;
+                    stands(*issued_at, floor).and_then(|()| {
+                        selected.map_or(Ok(()), |selected| stands(selected.issued_at, floor))
+                    })
                 }
                 Some(_) => Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::Generation,
