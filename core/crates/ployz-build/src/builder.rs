@@ -228,7 +228,6 @@ impl<'a> Builder<'a> {
         &self.name
     }
 
-    /// The fenced worker's cgroup, once a fence named it.
     pub(crate) fn cgroup(&self) -> Option<&crate::CgroupPath> {
         self.cgroup.get()
     }

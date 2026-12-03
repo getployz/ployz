@@ -375,6 +375,7 @@ async fn attempt(
     let observed = state.clone();
     let cancellation = admission.cancellation();
     let staged = admission.sealed_staging();
+    let unconfirmed_staging = staged.clone();
     let slot = admission.slot();
     let remaining = admission.remaining();
     let deadline = tokio::time::Instant::now() + remaining;
@@ -425,25 +426,32 @@ async fn attempt(
         // The execution returned, so every process it started was reaped, unless it says
         // Unknown: then the build slot it leaves quarantined says when they are gone.
         match &outcome {
-            Outcome::Unknown { message, .. } => bound.unconfirmed(
-                Unconfirmed(message.clone()),
-                Some(Arc::new(move || {
-                    let policy = policy.clone();
-                    Box::pin(async move {
-                        let confirmed =
-                            tokio::task::spawn_blocking(move || policy.confirm_ended(slot))
-                                .await
-                                .map_err(|_| Unconfirmed("the Build slot's check failed".into()))?;
-                        match confirmed {
-                            Ok(()) => Ok(crate::machine::Seen::Reaped),
-                            // Another admission holds the slot, perhaps recovering it in
-                            // vain while the Build's processes still run.
-                            Err(ployz_build::BuildError::Busy) => Ok(crate::machine::Seen::Busy),
-                            Err(error) => Err(error.into()),
-                        }
-                    })
-                })),
-            ),
+            Outcome::Unknown { message, .. } => {
+                take_back(&unconfirmed_staging);
+                bound.unconfirmed(
+                    Unconfirmed(message.clone()),
+                    Some(Arc::new(move || {
+                        let policy = policy.clone();
+                        Box::pin(async move {
+                            let confirmed =
+                                tokio::task::spawn_blocking(move || policy.confirm_ended(slot))
+                                    .await
+                                    .map_err(|_| {
+                                        Unconfirmed("the Build slot's check failed".into())
+                                    })?;
+                            match confirmed {
+                                Ok(()) => Ok(crate::machine::Seen::Reaped),
+                                // Another admission holds the slot, perhaps recovering it in
+                                // vain while the Build's processes still run.
+                                Err(ployz_build::BuildError::Busy) => {
+                                    Ok(crate::machine::Seen::Busy)
+                                }
+                                Err(error) => Err(error.into()),
+                            }
+                        })
+                    })),
+                );
+            }
             Outcome::Failed { .. }
             | Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
@@ -503,19 +511,19 @@ async fn attempt(
             ),
         },
     };
-    // Unknown holds no opened value: one a builder still running staged is taken back,
-    // and a step that already read one is killed with its worker.
-    if matches!(outcome, Outcome::Unknown { .. }) {
-        revoke(&staged);
-        if let Err(error) = tokio::task::spawn_blocking(move || staged.kill_worker())
-            .await
-            .map_err(std::io::Error::other)
-            .and_then(|killed| killed)
-        {
-            tracing::warn!(error = %error, "could not kill the worker of a Build that did not confirm it stopped");
-        }
+    if matches!(outcome, Outcome::Unknown { .. })
+        && let Err(error) = tokio::task::spawn_blocking(move || take_back(&staged)).await
+    {
+        tracing::warn!(error = %error, "could not take back an unconfirmed Build's opened values");
     }
     outcome.with_work(state.evidence.lock().expect("Build evidence lock").clone())
+}
+
+fn take_back(staged: &ployz_build::SealedStaging) {
+    revoke(staged);
+    if let Err(error) = staged.kill_worker() {
+        tracing::warn!(error = %error, "could not kill the worker of a Build that did not confirm it stopped");
+    }
 }
 
 fn revoke(staged: &ployz_build::SealedStaging) {

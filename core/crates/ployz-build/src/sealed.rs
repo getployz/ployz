@@ -51,7 +51,6 @@ impl SealedStaging {
         }))
     }
 
-    /// Name the cgroup of the BuildKit worker that solves with these values.
     pub(crate) fn solved_in(&self, worker: crate::CgroupPath) {
         let _ = self.0.worker.set(worker);
     }
