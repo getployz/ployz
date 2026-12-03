@@ -312,7 +312,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
 
     let shared = Shared::new(plan, run, start);
     if let Some(partway::StopAt { operation, error }) =
-        partway::restore_stopped_partway(&client, &progress, &shared).await
+        partway::restore_stopped_partway(&client, &progress, &shared, cancellation).await
     {
         progress.fail(operation, error.clone());
         progress.settle_unexecuted();

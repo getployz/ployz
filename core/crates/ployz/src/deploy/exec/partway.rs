@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use futures_util::future::join_all;
 use ployz_core::{ExecutionError, HandoffOutcome, PartwayService, ServiceName};
+use tokio_util::sync::CancellationToken;
 
 use super::{MachineOperations, Progress, Shared};
 
@@ -14,6 +15,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
     client: &C,
     progress: &Progress,
     shared: &Shared<'_>,
+    cancellation: &CancellationToken,
 ) -> Option<StopAt> {
     let mut first: BTreeMap<ServiceName, usize> = BTreeMap::new();
     for index in 0..shared.plan.operations.len() {
@@ -36,6 +38,12 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         .iter()
         .filter_map(|(_, service, _)| first.get(&service.name).copied())
         .min()?;
+    if cancellation.is_cancelled() {
+        return Some(StopAt {
+            operation,
+            error: ExecutionError::Cancelled,
+        });
+    }
     let answers = join_all(held.iter().map(|(machine_id, service, run)| {
         client.restore_and_fence_handoff(machine_id, run, service)
     }))

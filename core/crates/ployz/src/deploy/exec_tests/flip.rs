@@ -3330,7 +3330,7 @@ fn stopped_partway(dead: &DeploymentLogId, steps: Vec<Step>) -> Scripted {
     client
 }
 
-async fn deploy_new_image(client: &Scripted) -> DeployOutcome<ExecutionError> {
+fn new_image_plan(client: &Scripted) -> crate::deploy::DeployPlan {
     let mut requested = spec(None, None, None);
     requested.container.image = "alpine:new".into();
     let intent = crate::deploy::DeployIntent::apply_one(
@@ -3338,9 +3338,12 @@ async fn deploy_new_image(client: &Scripted) -> DeployOutcome<ExecutionError> {
         serde_json::from_value(serde_json::to_value(&requested).unwrap()).unwrap(),
         crate::deploy::PlanOptions::default(),
     );
-    let plan = crate::deploy::plan_deploy(&intent, &client.snapshot()).unwrap();
+    crate::deploy::plan_deploy(&intent, &client.snapshot()).unwrap()
+}
+
+async fn deploy_new_image(client: &Scripted) -> DeployOutcome<ExecutionError> {
     super::super::execute_operation_sequence(
-        &plan,
+        &new_image_plan(client),
         &run_id(),
         client,
         &CancellationToken::new(),
@@ -3435,6 +3438,33 @@ async fn removing_a_service_first_brings_back_what_its_stopped_deploy_left() {
     assert_eq!(
         stopped_with(&outcome),
         "api's last deploy stopped partway. Its old version is back. Deploy again."
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_deploy_cancelled_before_it_runs_restores_nothing() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(&dead, Vec::new());
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+
+    let outcome = super::super::execute_operation_sequence(
+        &new_image_plan(&client),
+        &run_id(),
+        &client,
+        &cancelled,
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        ExecutionError::Cancelled.to_string()
+    );
+    assert_eq!(
+        client.rotation(&container('a')),
+        Some(CopyRotation::Held(dead))
     );
     client.assert_done();
 }
