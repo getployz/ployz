@@ -948,8 +948,8 @@ pub(crate) async fn arm_first_key(
         "{sudo}{INSTALLED_DAEMON} arm-first-key {}",
         shell::quote(&line.to_string())
     ));
-    let status = tokio::process::Command::from(command)
-        .status()
+    let status = remote
+        .run_hiding_user(&mut tokio::process::Command::from(command))
         .await
         .map_err(ProvisionError::Install)?;
     if status.success() {

@@ -307,7 +307,8 @@ fn require_free_name(
         holder.id
     ))
     .hint(Hint::Next(format!(
-        "ployz server add {destination} --name NAME"
+        "ployz server add {} --name NAME",
+        ployz_core::shell::quote(destination)
     ))))
 }
 
