@@ -99,12 +99,19 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     ({ command: bound, review } = reviewed);
   }
   const presented = yield* presentDeployProposal(caller, { ...place.environment, namespace: place.namespace }, { asked: command, bound, review });
-  return presented.refused === undefined ? yield* linked(caller, presented) : { refused: presented.refused };
+  const waits = guarded ? protectedWait(caller, `${place.environment.project}/${place.environment.name}`) : undefined;
+  return presented.refused === undefined ? yield* linked(caller, presented, waits) : { refused: presented.refused };
 });
 
-const linked = Effect.fn("DeployLink.linked")(function* (caller: Caller, proposal: { readonly id: string; readonly status: DeployLinked["status"] }) {
+/** Why a deploy into a Protected Environment its caller can't protect waits: a CI key's never runs there alone. */
+const protectedWait = (caller: Caller, environment: string) =>
+  caller.credential.kind === "token" && caller.credential.made === "cli"
+    ? `${environment} is Protected, so a CI key's deploys there wait for an owner or admin to approve them. Approve this one`
+    : `${environment} is Protected, so this deploy waits for an owner or admin to approve it`;
+
+const linked = Effect.fn("DeployLink.linked")(function* (caller: Caller, proposal: { readonly id: string; readonly status: DeployLinked["status"] }, waits = "Waiting for approval") {
   const { app } = yield* AppConfig;
   const url = approvalUrl(app.url, caller.organization.slug, proposal.id);
-  const message = proposal.status === "approved" ? `Approved at ${url}. Follow proposal ${proposal.id} for the deploy.` : `Waiting for approval at ${url}. Nothing deployed yet.`;
+  const message = proposal.status === "approved" ? `Approved at ${url}. Follow proposal ${proposal.id} for the deploy.` : `${waits} at ${url}. Nothing deployed yet.`;
   return { linked: { proposal_id: proposal.id, status: proposal.status, url, message } } satisfies DeployLink;
 });

@@ -24,8 +24,8 @@ const WAIT: Duration = Duration::from_secs(10 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Approval {
     Waits,
-    /// Under `--no-wait`; or under `--json` or `--detach`, or with nobody there to wait
-    /// (an agent), without `--approve link`: the link, at once.
+    /// Under `--no-wait`; or under `--json` or `--detach`, or with nobody at a terminal to
+    /// wait (CI, a pipe, an agent), without `--approve link`: the link, at once.
     AtOnce,
 }
 
