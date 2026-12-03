@@ -18,6 +18,8 @@ pub struct ImageFreshness {
     /// Its name in Saved State.
     pub service: ServiceName,
     pub id: String,
+    /// The Environment's live registry rule deploys each new image of its tag.
+    pub auto_deploy: bool,
     /// Its Saved image, a tag.
     pub tag: String,
     /// The digest its last applied Deployment pinned the tag to, `sha256:…`. None when it
@@ -91,6 +93,10 @@ pub(crate) fn images(
     (organization, environment): (&str, &crate::id::EnvironmentId),
     saved: &ployz_core::config::SavedEnvironmentIntent,
 ) -> Result<Vec<ImageFreshness>, RpcError> {
+    let rule = crate::auto_rule::stored(tx, environment)?
+        .as_ref()
+        .and_then(crate::auto_rule::opened)
+        .filter(|rule| !rule.ended && rule.source.registry().is_some());
     let mut images = Vec::new();
     for service in &saved.services {
         let ServiceSource::Image { image, .. } = &service.config.source else {
@@ -117,6 +123,9 @@ pub(crate) fn images(
         images.push(ImageFreshness {
             service: crate::scope::service_name(service)?,
             id: service.id.clone(),
+            auto_deploy: rule
+                .as_ref()
+                .is_some_and(|rule| rule.service(&service.config.private_dns).is_some()),
             tag: image.clone(),
             running,
             stale: latest
