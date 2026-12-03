@@ -13,7 +13,11 @@ use crate::ingress::{
 };
 
 fn input(projection: IngressProjection, caddy: Option<ContainerId>) -> CaddyInput {
-    CaddyInput { projection, caddy }
+    CaddyInput {
+        projection,
+        caddy,
+        marker: crate::ingress::caddy::Marker::fresh(),
+    }
 }
 
 fn clear_traces(projection: &mut IngressProjection) {

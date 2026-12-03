@@ -107,8 +107,6 @@ mod rule_f {
     };
     use serde_json::json;
 
-    use crate::ingress::route_acks;
-
     fn machine(id: char) -> MachineId {
         MachineId::parse(id.to_string().repeat(32)).unwrap()
     }
@@ -424,33 +422,6 @@ mod rule_f {
         let routes = next([], &[], &current);
 
         assert_eq!(ids(&routes), None);
-        assert!(route_acks(&routes).is_empty());
-    }
-
-    #[test]
-    fn ack_lists_routed_container_set() {
-        let current = routed([
-            copy(1, machine('a'), CopyRotation::In),
-            copy(2, machine('b'), CopyRotation::In),
-        ]);
-        let routes = next(
-            [
-                copy(1, machine('a'), CopyRotation::In),
-                copy(2, machine('b'), CopyRotation::In),
-                copy(3, machine('c'), CopyRotation::Pending),
-            ],
-            &[machine('a')],
-            &current,
-        );
-
-        let acks = route_acks(&routes);
-
-        let ack = acks.get(&api()).expect("api has an ack");
-        assert_eq!(
-            ack.containers,
-            BTreeSet::from([ContainerId::parse("2".repeat(64)).unwrap()])
-        );
-        assert_eq!(acks.len(), 1);
     }
 }
 
