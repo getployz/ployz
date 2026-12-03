@@ -1358,9 +1358,10 @@ pub(crate) fn github_close_cohort(
         if !late {
             return Ok(GithubCohort::Waiting);
         }
-        return Err(RpcError::not_found(
-            "No build holds this run yet".to_owned(),
-        ));
+        return Err(
+            RpcError::not_found("No build holds this run yet".to_owned())
+                .with_details(json!({ "reason": "no_build" })),
+        );
     }
     ranked::take(Lock::GithubRun(run_id));
     tx.execute(
