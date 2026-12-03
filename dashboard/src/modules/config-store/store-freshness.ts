@@ -64,12 +64,12 @@ export function withCommitRows(
   if (moved.length === 0) return [...groups];
   const shown = groups.map((group) => {
     const state = moved.find((candidate) => candidate.id === group.nodeId);
-    return state && group.lifecycle === "update" ? { ...group, rows: [state.row, ...group.rows] } : group;
+    return state && group.lifecycle === "update" ? { ...group, rows: [state.row, ...group.rows], changeCount: group.changeCount + 1 } : group;
   });
   const alone = moved.filter((state) => !groups.some((group) => group.nodeId === state.id));
   return [...shown, ...alone.map((state): ChangeGroup => ({
     owner: "store", nodeType: "service", nodeId: state.id, nodeName: state.service, discardPath: state.service, row: null,
-    lifecycle: "update", rows: [state.row], changeCount: 0, restarts: [], canDiscard: false,
+    lifecycle: "update", rows: [state.row], changeCount: 1, restarts: [], canDiscard: false,
   }))];
 }
 

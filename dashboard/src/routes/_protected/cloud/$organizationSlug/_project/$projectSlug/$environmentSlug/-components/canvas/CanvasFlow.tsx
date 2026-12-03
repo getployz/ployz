@@ -237,10 +237,11 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   });
   const sources = useSourceStates(params.organizationSlug, ref);
   const images = useImageStates(params.organizationSlug, ref);
-  const groups = withCommitRows(mergeRestoreGroups(storeGroups, placements.groups), sources, images);
-  const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
+  const staged = mergeRestoreGroups(storeGroups, placements.groups);
+  const groups = hasSomethingToSave || staged.some((group) => group.changeCount > 0) ? withCommitRows(staged, sources, images) : staged;
+  const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
   const asks = useProtectedAsk(params.organizationSlug, ref);

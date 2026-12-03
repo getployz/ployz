@@ -108,8 +108,6 @@ the data changed since, the push keeps it and your next deploy asks; see
 **Deploy latest** builds and deploys the newest commit, using the service's last saved settings.
 Staged changes stay staged.
 
-With **Auto-deploy** off, the service's card on the canvas shows `3 behind` until you deploy.
-
 **Deploy** builds the newest commit of every service it deploys, so **Environment changes** lists a
 `Commit 3f2a91c → 9c1d0e4` row for each one it moves, with how many commits that is. When a deploy
 takes a service back to an older commit and **Auto-deploy** is on, the row says

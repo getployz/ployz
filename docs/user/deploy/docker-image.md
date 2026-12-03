@@ -74,8 +74,7 @@ next: ployz deploy web --latest
 ```
 
 **Deploy latest** in the panel, or `ployz deploy web --latest`, deploys the service's last saved
-settings with the image the tag points to now. Changes you staged stay staged. With Auto-deploy off,
-the service's card on the canvas shows **New image** too.
+settings with the image the tag points to now. Changes you staged stay staged.
 
 To run an older image of the same repository, deploy the service at its digest. It ships the last
 saved settings too, and its settings keep the tag, so the next deploy runs the tag's latest image
