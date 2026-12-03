@@ -183,7 +183,18 @@ impl LocalMachine {
         };
         let met = match checked {
             Checked::Refused(refusal) => return Ok(refused(now, refusal)),
-            Checked::Met => true,
+            Checked::Met => {
+                if let Some(run) = &acting
+                    && self
+                        .docker()?
+                        .observation()
+                        .run_refused(run, &copy.service)
+                        .await?
+                {
+                    return Ok(refused(now, handoff::refusal(run)));
+                }
+                true
+            }
             Checked::Allowed(_) => false,
         };
         // A copy already In still runs: Met only skips the rotation write.
@@ -395,7 +406,17 @@ impl LocalMachine {
                         ..copy
                     };
                     let to = match local.check(&copy, &want, expect.as_ref(), reads).await? {
-                        Checked::Met => return Ok(Written::Done),
+                        Checked::Met => {
+                            if let Some(run) = &acting
+                                && containers
+                                    .observation()
+                                    .run_refused(run, &copy.service)
+                                    .await?
+                            {
+                                return Ok(Written::Refused(handoff::refusal(run)));
+                            }
+                            return Ok(Written::Done);
+                        }
                         Checked::Refused(refusal) => return Ok(Written::Refused(refusal)),
                         Checked::Allowed(to) => to,
                     };

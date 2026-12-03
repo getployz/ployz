@@ -336,6 +336,32 @@ async fn a_restored_run_cannot_bring_back_a_copy_a_person_stopped_but_the_person
 }
 
 #[tokio::test]
+async fn a_restored_runs_in_of_a_copy_the_restore_routed_is_refused() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::Restored)
+    );
+    let before = node.requests().len();
+
+    let late = sent_by(
+        into(old, Some(run(RUN)), Some(CopyRotation::Held(run(RUN)))),
+        RUN,
+    );
+    refused(&ask(node, late).await, ContainerRefusalReason::RunRestored);
+    assert!(node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::In);
+    let sent = node.requests().split_off(before);
+    assert!(
+        sent.iter()
+            .all(|(method, _)| *method == axum::http::Method::GET),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_later_run_brings_in_a_replacement_a_restore_kept() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
