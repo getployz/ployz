@@ -79,6 +79,7 @@ fn container_and_log_dtos_keep_their_wire_text() {
     wire! {
         EnvironmentValues => json!("included");
         ListContainersRequest => json!({ "environment": "redacted" });
+        ListContainersRequest => json!({ "environment": "redacted", "namespace": "shop" });
         InspectContainerRequest => json!({ "container_id": CONTAINER_ID });
         ContainerWant => json!({
             "state": "out",
