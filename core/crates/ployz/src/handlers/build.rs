@@ -57,7 +57,7 @@ enum BuildCommandError {
     Cancelled,
     #[error("{0}")]
     Rule(&'static str),
-    #[error("GitHub didn't build {0}")]
+    #[error("not every Service built: {0}")]
     Unbuilt(String),
     #[error("the local build state could not be cleared, so no Service builds here: {0}")]
     StateLeft(String),
@@ -150,6 +150,12 @@ fn build_under_rule(
     check_out(&source, &commit.to_string())?;
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let runtime = runtime()?;
+    // Cloud's budget for the run starts once it takes the check-in, after this.
+    let stop = until_budget(
+        &runtime,
+        &cancellation,
+        std::time::Instant::now() + RUN_BUDGET,
+    );
     let checked_in: rule::CheckIns = runtime.block_on(until_cancelled(
         &cancellation,
         cloud.post(
@@ -162,17 +168,16 @@ fn build_under_rule(
     if builds.is_empty() {
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
-    let mut unbuilt = Vec::new();
     // Each Service builds on a worker and build state of its own, removed after it
     // whatever it did: BuildKit keeps no secret in its cache keys. A state not confirmed
     // gone fails this build and every one after it.
     let mut fresh = Ok(());
-    for checked_in in &builds {
+    let ended = each_until(&stop, &builds, |checked_in| {
         let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
         if fresh.is_ok() {
             fresh = ployz_build::forget_local_state(
                 Path::new("docker"),
-                &ployz_build::Cancellation::from(cancellation.clone()),
+                &ployz_build::Cancellation::from(stop.clone()),
             );
         }
         let built = fresh
@@ -187,7 +192,7 @@ fn build_under_rule(
                     &cloud,
                     &events,
                     &runtime,
-                    &cancellation,
+                    &stop,
                 )
             });
         if fresh.is_ok() {
@@ -197,7 +202,8 @@ fn build_under_rule(
             );
         }
         // The build's one report, its end: Cloud reads the image token from it. A failure
-        // before the grant ends the build too, with the log saying why.
+        // before the grant ends the build too, with the log saying why. Sent even once
+        // the run is stopping; one that doesn't land leaves the build to Cloud.
         let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
             let body = FinalReport {
                 from: 0,
@@ -214,7 +220,7 @@ fn build_under_rule(
                 .map(drop)
         };
         let service = (builds.len() > 1).then_some(&checked_in.service);
-        let ended = match built {
+        match built {
             Ok((pushed, token)) => {
                 let reported = report(&pushed.platforms, Some(&token));
                 pushed.print(Some(&token), service)?;
@@ -232,19 +238,97 @@ fn build_under_rule(
                 }
                 Err(error)
             }
-        };
-        if let Err(error) = ended {
-            if builds.len() == 1 || cancellation.is_cancelled() {
-                return Err(error);
+        }
+    });
+    let services: Vec<&ServiceName> = builds.iter().map(|build| &build.service).collect();
+    let stopped = if cancellation.is_cancelled() {
+        "the build was cancelled"
+    } else {
+        "the run used its two-hour build budget"
+    };
+    unbuilt(&services, ended, stopped)?;
+    Ok(out.end())
+}
+
+/// How long one run may build, from its check-in: Cloud's own budget for it.
+const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+
+/// A token that stops at `cancellation` or at `deadline`, whichever comes first.
+fn until_budget(
+    runtime: &tokio::runtime::Runtime,
+    cancellation: &CancellationToken,
+    deadline: std::time::Instant,
+) -> CancellationToken {
+    let stop = cancellation.child_token();
+    let budget = stop.clone();
+    runtime.spawn(async move {
+        tokio::select! {
+            () = budget.cancelled() => {}
+            () = tokio::time::sleep_until(deadline.into()) => budget.cancel(),
+        }
+    });
+    stop
+}
+
+/// What became of one build the run checked in.
+#[derive(Debug)]
+enum Ended {
+    Built,
+    Failed(Error),
+    /// The run stopped before it began.
+    Unstarted,
+}
+
+/// Run `build` for each of `builds` in turn, starting none once `stop` is cancelled.
+fn each_until<T>(
+    stop: &CancellationToken,
+    builds: &[T],
+    mut build: impl FnMut(&T) -> Result<(), Error>,
+) -> Vec<Ended> {
+    builds
+        .iter()
+        .map(|each| {
+            if stop.is_cancelled() {
+                return Ended::Unstarted;
             }
-            crate::ui::warn_cause(format!("{} was not built", checked_in.service), &error);
-            unbuilt.push(checked_in.service.to_string());
+            match build(each) {
+                Ok(()) => Ended::Built,
+                Err(error) => Ended::Failed(error),
+            }
+        })
+        .collect()
+}
+
+/// Fail when any of `services` did not build, naming each that failed and each the run
+/// stopped before, because `stopped`. A lone build fails with its own error.
+fn unbuilt(services: &[&ServiceName], ended: Vec<Ended>, stopped: &str) -> Result<(), Error> {
+    let mut failed = Vec::new();
+    let mut unstarted = Vec::new();
+    for (service, ended) in services.iter().zip(ended) {
+        match ended {
+            Ended::Built => {}
+            Ended::Failed(error) if services.len() == 1 => return Err(error),
+            Ended::Failed(error) => {
+                crate::ui::warn_cause(format!("{service} was not built"), &error);
+                failed.push(service.to_string());
+            }
+            Ended::Unstarted => unstarted.push(service.to_string()),
         }
     }
-    if !unbuilt.is_empty() {
-        return Err(BuildCommandError::Unbuilt(unbuilt.join(", ")).into());
+    let mut why = Vec::new();
+    if !failed.is_empty() {
+        why.push(format!("{} failed", failed.join(", ")));
     }
-    Ok(out.end())
+    if !unstarted.is_empty() {
+        why.push(format!(
+            "{} never started, since {stopped}",
+            unstarted.join(", ")
+        ));
+    }
+    if why.is_empty() {
+        return Ok(());
+    }
+    Err(BuildCommandError::Unbuilt(why.join("; ")).into())
 }
 
 /// A rule build's last Build Steps report, which carries its image token.
@@ -945,6 +1029,65 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn named(names: &[&str]) -> Vec<ServiceName> {
+        names
+            .iter()
+            .map(|name| ServiceName::parse(*name).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_run_stopped_mid_build_starts_no_later_build_and_fails_naming_each() {
+        let services = named(&["api", "web", "worker"]);
+        let stop = CancellationToken::new();
+        let mut started = Vec::new();
+        let ended = each_until(&stop, &services, |service| {
+            started.push(service.to_string());
+            if service.as_str() == "web" {
+                stop.cancel();
+                return Err(BuildCommandError::Cancelled.into());
+            }
+            Ok(())
+        });
+        assert_eq!(started, ["api", "web"]);
+        let services: Vec<&ServiceName> = services.iter().collect();
+        let error = unbuilt(&services, ended, "the build was cancelled").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "not every Service built: web failed; worker never started, since the build was cancelled"
+        );
+    }
+
+    #[test]
+    fn a_run_that_builds_every_service_succeeds() {
+        let services = named(&["api", "web"]);
+        let ended = each_until(&CancellationToken::new(), &services, |_| Ok(()));
+        let services: Vec<&ServiceName> = services.iter().collect();
+        unbuilt(&services, ended, "unused").unwrap();
+    }
+
+    #[test]
+    fn the_run_stops_at_its_budget_without_a_signal() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        let cancellation = CancellationToken::new();
+        let started = runtime.block_on(async { tokio::time::Instant::now() });
+        let stop = until_budget(&runtime, &cancellation, started.into_std() + RUN_BUDGET);
+        assert!(!stop.is_cancelled());
+        let stopped = runtime.block_on(async {
+            stop.cancelled().await;
+            tokio::time::Instant::now()
+        });
+        assert!(stopped >= started + RUN_BUDGET);
+        assert!(
+            !cancellation.is_cancelled(),
+            "the budget signals nothing else"
+        );
+    }
+
     mod terminated {
         use std::time::Duration;
 
