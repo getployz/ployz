@@ -412,6 +412,20 @@ impl Client {
         )
     }
 
+    /// Whether `machine`'s own daemon promises `capability` now, asked through this
+    /// session's entry.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed Machine ID, or transport or describe
+    /// errors.
+    #[napi]
+    pub async fn machine_supports(&self, machine: String, capability: String) -> Result<bool> {
+        self.inner
+            .machine_supports(&machine, &capability)
+            .await
+            .map_err(rpc_to_napi)
+    }
+
     /// Read enrollment facts from this confirmed Entry Machine.
     ///
     /// # Errors
