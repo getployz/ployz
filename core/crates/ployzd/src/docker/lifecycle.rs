@@ -19,7 +19,7 @@ use ployz_core::MachineGateway;
 use ployz_decide::retired_fence::{self, Remove};
 
 use crate::{
-    docker_image::{ImagePull, UnsignedImage},
+    docker_image::ImagePull,
     machine::AdmittedSpec,
     network::{DOCKER_NETWORK_NAME, TUNNEL_NETWORK_NAME, bridge},
 };
@@ -604,23 +604,9 @@ impl Lifecycle {
             body.image = Some(id.to_string());
         }
         if !creating.admitted.signed() {
-            // Never pulled: only a Free Build of this Cluster made what its ID names.
-            let ImagePull::Free(free) = creating.image else {
-                return Err(Error::FreeImage(
-                    crate::docker_image::FreeImageRefusal::NoReceipt,
-                ));
-            };
-            match self.docker.client.inspect_image(free.id().as_str()).await {
-                Ok(_) => {}
-                Err(error) if crate::docker_image::is_not_found(&error) => {
-                    return Err(Error::FreeImage(
-                        crate::docker_image::FreeImageRefusal::Absent(free.id().clone()),
-                    ));
-                }
-                Err(error) => return Err(Error::Docker(error)),
-            }
-            body.image = Some(free.id().to_string());
-        } else if let ImagePull::Placed(id) = creating.image {
+            return Err(Error::Unsigned);
+        }
+        if let ImagePull::Placed(id) = creating.image {
             body.image = Some(id.to_owned());
         } else if let ImagePull::Policy(credential) = creating.image
             && let Err(error) = crate::docker_image::prepare(
@@ -893,13 +879,6 @@ impl Lifecycle {
                 field: "container ID",
                 source,
             })?;
-        if let ImagePull::Free(free) = creating.image
-            && !creating.admitted.signed()
-            && !self.runs_free_image(&container_id, free).await?
-        {
-            self.remove_if_present(&container_id).await?;
-            return Err(Error::UnsignedImage(UnsignedImage::Moved));
-        }
         // A daemon killed here leaves a Container no spec describes.
         crate::faults::kill_inside(
             crate::faults::Point::Verb("CreateContainer.BeforeSpec"),
@@ -956,20 +935,6 @@ impl Lifecycle {
         container_id: &ContainerId,
     ) -> Result<Option<String>, Error> {
         Ok(self.docker.inspect(container_id).await?.image)
-    }
-
-    /// Whether the Container just made runs the image its Free receipt named. Its image
-    /// was resolved when Docker made it, so an image ID another caller moved in between
-    /// is caught here, before the Container starts.
-    async fn runs_free_image(
-        &self,
-        container_id: &ContainerId,
-        free: &crate::docker_image::FreeImage,
-    ) -> Result<bool, Error> {
-        Ok(self
-            .image_of(container_id)
-            .await?
-            .is_some_and(|image| image == free.id().as_str()))
     }
 
     /// The Container an earlier create under `key` left behind, so a resend adopts it

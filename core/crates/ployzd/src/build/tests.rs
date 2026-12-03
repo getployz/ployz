@@ -2,7 +2,6 @@
 //! termination evidence; the informing test proves a real remote image.
 
 mod admission;
-mod free;
 
 use super::*;
 use crate::{
@@ -32,7 +31,6 @@ struct Fixture {
     address: String,
     server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     building: tokio::sync::watch::Receiver<bool>,
-    docker: crate::docker::test_support::FakeDocker,
 }
 
 impl Fixture {
@@ -69,8 +67,7 @@ impl Fixture {
             })
             .unwrap();
         let machine = store.record().machine().unwrap().clone();
-        let (runtime, docker) =
-            crate::docker::test_support::fake_runtime_with(Default::default()).await;
+        let (runtime, _) = crate::docker::test_support::fake_runtime_with(Default::default()).await;
         let runtime = match sealing_key_dir {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
@@ -117,7 +114,6 @@ impl Fixture {
             address,
             server,
             building,
-            docker,
         }
     }
     /// Trust a Device whose key also holds Cloud's slot, and serve this Machine to it as its
@@ -1038,7 +1034,6 @@ async fn upload_timeout_stops_before_execution_and_releases_admission() {
         ReceiverStream::new(receiver),
         Runner::new(policy, Default::default()).unwrap(),
         crate::sealed_env::SealingKeyStore::default(),
-        ployz_build::Access::Full,
     );
     assert!(matches!(
         remote::decode::<Event>(&responses.next().await.unwrap().unwrap()).unwrap(),

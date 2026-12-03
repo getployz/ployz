@@ -23,7 +23,7 @@ pub struct BuildFixture {
     pub check_failures: Mutex<BTreeMap<MachineId, String>>,
     pub check_blockers: Mutex<BTreeMap<MachineId, ployz_build::remote::BuildBlocker>>,
     pub definitions: Mutex<Vec<remote::Definition>>,
-    /// Every Build and BuildFree call the Machine received, capability checks included.
+    /// Every Build call the Machine received, capability checks included.
     pub calls: std::sync::atomic::AtomicUsize,
     pub stores: Mutex<BTreeMap<MachineId, MachineImages>>,
     pub listed: Mutex<Vec<MachineId>>,
@@ -123,19 +123,7 @@ impl BuildFixture {
         self: Arc<Self>,
         request: Request<tonic::Streaming<OpaquePayload>>,
     ) -> Result<Response<ReceiverStream<Result<OpaquePayload, Status>>>, Status> {
-        self.serve(request, false)
-    }
-
-    /// A Free Build's stream: its images load under no name, each with a receipt.
-    #[expect(
-        clippy::result_large_err,
-        reason = "tonic::Status is the RPC error type"
-    )]
-    pub fn stream_free(
-        self: Arc<Self>,
-        request: Request<tonic::Streaming<OpaquePayload>>,
-    ) -> Result<Response<ReceiverStream<Result<OpaquePayload, Status>>>, Status> {
-        self.serve(request, true)
+        self.serve(request)
     }
 
     #[expect(
@@ -145,7 +133,6 @@ impl BuildFixture {
     fn serve(
         self: Arc<Self>,
         request: Request<tonic::Streaming<OpaquePayload>>,
-        free: bool,
     ) -> Result<Response<ReceiverStream<Result<OpaquePayload, Status>>>, Status> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let machine_id =
@@ -237,12 +224,7 @@ impl BuildFixture {
                 .unwrap()))
                 .await
                 .unwrap();
-            let mut upload = if free {
-                remote::Upload::free()
-            } else {
-                remote::Upload::new()
-            }
-            .unwrap();
+            let mut upload = remote::Upload::new().unwrap();
             loop {
                 let payload = request.message().await.unwrap().unwrap();
                 let frame: Input = remote::decode(&payload).unwrap();
@@ -277,11 +259,7 @@ impl BuildFixture {
                                 digit @ 1..=9 => format!("sha256:{}", digit.to_string().repeat(64)),
                                 count => format!("sha256:{count:064x}"),
                             },
-                            tags: if free {
-                                Vec::new()
-                            } else {
-                                vec!["registry.invalid/shared:latest".into()]
-                            },
+                            tags: vec!["registry.invalid/shared:latest".into()],
                             platforms: self
                                 .platforms
                                 .lock()
@@ -312,23 +290,7 @@ impl BuildFixture {
                             platforms: image.platforms.clone(),
                             last_tagged: None,
                         }));
-                    if free {
-                        let images = images
-                            .into_iter()
-                            .map(|image| remote::FreeImage {
-                                receipt: ployz_core::FreeReceipt {
-                                    image: ployz_core::ImageDigest::parse(&image.reference)
-                                        .unwrap(),
-                                    mac: serde_json::from_value(serde_json::json!("0".repeat(64)))
-                                        .unwrap(),
-                                },
-                                image,
-                            })
-                            .collect();
-                        Outcome::FreeImages { machine_id, images }
-                    } else {
-                        Outcome::Images { machine_id, images }
-                    }
+                    Outcome::Images { machine_id, images }
                 }
             });
             let _ = sender

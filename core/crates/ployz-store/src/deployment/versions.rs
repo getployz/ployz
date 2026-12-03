@@ -708,10 +708,6 @@ pub struct VersionsView {
     /// it is a registry rule: its Server pulls the image itself.
     #[serde(default, flatten)]
     pub rule: Option<ployz_core::authority::KeptRule>,
-    /// The Free receipt a free Build's Server gave for `image`, which an unsigned
-    /// creation of it carries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub free: Option<ployz_core::FreeReceipt>,
 }
 
 /// [`VersionsView`] as TypeScript reads it: ts-rs flattens no `Option`, so the kept
@@ -724,10 +720,6 @@ pub struct VersionsFields {
     pub rule: Option<Box<ployz_core::authority::RuleProof>>,
     #[ts(optional)]
     pub registry_login: Option<ployz_core::SealedLogin>,
-    /// The Free receipt a free Build's Server gave for `image`, which an unsigned
-    /// creation of it carries.
-    #[ts(optional)]
-    pub free: Option<ployz_core::FreeReceipt>,
 }
 
 /// What `organization` keeps for the spec `query` names: its signed versions and, for an
@@ -755,15 +747,7 @@ pub(crate) fn versions(
         },
         None => None,
     };
-    let free = match query.image {
-        Some(image) => free_receipt(tx, organization, service, image)?,
-        None => None,
-    };
-    Ok(VersionsView {
-        versions,
-        rule,
-        free,
-    })
+    Ok(VersionsView { versions, rule })
 }
 
 /// The sealed login of what's applied for `service` in `namespace`: the one the Deployment
@@ -827,62 +811,6 @@ fn registry_proof(
         }
     }
     Ok(None)
-}
-
-/// Keep the Free receipt each of `receipts` carries under `namespace` and its Service, so
-/// a later copy of a Container running its image carries it too.
-///
-/// # Errors
-/// Returns `invalid_argument` for a Free receipt that doesn't read, or a storage error.
-pub(crate) fn keep_free_receipts(
-    tx: &mut dyn Tx,
-    (organization, namespace): (&str, &Namespace),
-    receipts: &BTreeMap<ServiceName, serde_json::Value>,
-) -> Result<(), RpcError> {
-    for (service, receipt) in receipts {
-        let Some(free) = receipt.get("free") else {
-            continue;
-        };
-        let free: ployz_core::FreeReceipt = serde_json::from_value(free.clone())
-            .map_err(|_| error::invalid("A build's Free receipt doesn't read", json!({})))?;
-        tx.execute(
-            "INSERT INTO config_free_receipt (organization_id, namespace, service, image, receipt) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT (organization_id, namespace, service, image) \
-             DO UPDATE SET receipt = excluded.receipt",
-            &[
-                organization.into(),
-                namespace.as_str().into(),
-                service.as_str().into(),
-                free.image.as_str().into(),
-                json_text(&free)?.as_str().into(),
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-/// The Free receipt kept for `image` of `service` in `namespace`.
-fn free_receipt(
-    tx: &mut dyn Tx,
-    organization: &str,
-    (namespace, service): (&Namespace, &ServiceName),
-    image: BuiltImageDigest,
-) -> Result<Option<ployz_core::FreeReceipt>, RpcError> {
-    let image = image.to_string();
-    let rows = tx.query(
-        "SELECT receipt FROM config_free_receipt \
-         WHERE organization_id = ?1 AND namespace = ?2 AND service = ?3 AND image = ?4",
-        &[
-            organization.into(),
-            namespace.as_str().into(),
-            service.as_str().into(),
-            image.as_str().into(),
-        ],
-    )?;
-    rows.first()
-        .map(|row| row.json(0, "Free receipt"))
-        .transpose()
 }
 
 /// What each Service of `target` runs in Deployment `id`, written back so a retry of `id`
@@ -1322,8 +1250,7 @@ fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanServ
 }
 
 /// Each Service of `target` that no signed version kept for what a claim would run covers,
-/// with what it needs before a person's Deploy can run it. An upload's Free Build is the
-/// one Service that runs with no signature.
+/// with what it needs before a person's Deploy can run it.
 ///
 /// A built Service is left to its automatic deploy rule while the rule is live, tracks
 /// the Service's branch and approves its spec. So is an image Service a live registry rule
@@ -1343,22 +1270,11 @@ pub(crate) fn unsigned(
     use crate::Needs;
     use ployz_core::config::ServiceSource;
     let rules = crate::auto_rule::kept(tx, environment)?;
-    let ruled = ruled(&rules);
     let approved = crate::auto_rule::approved_by(&rules, namespace, saved, target);
     let mut unsigned = Vec::new();
     for spec in target {
         let service = saved_service(saved, nodes, spec);
         let login = service.is_some_and(crate::registry::uses_login);
-        if service.is_some_and(uploaded)
-            && runs_unsigned(
-                tx,
-                (environment, organization, namespace),
-                &ruled,
-                (spec, login),
-            )?
-        {
-            continue;
-        }
         let reused = reused(tx, environment.as_str(), (nodes, spec), namespace)?;
         if let Some(ran) = reused.clone().or_else(|| written(spec, namespace))
             && !versions_for(tx, organization, (namespace, &spec.name), ran.digest)?.is_empty()
@@ -1395,68 +1311,6 @@ pub(crate) fn unsigned(
         });
     }
     Ok(unsigned)
-}
-
-fn ruled(rules: &[ployz_core::authority::AutoDeployRule]) -> Vec<ServiceName> {
-    let pinned = (rules.iter())
-        .filter_map(|rule| rule.preview.as_ref())
-        .flat_map(|preview| &preview.pinned)
-        .map(|pinned| &pinned.name);
-    rules
-        .iter()
-        .flat_map(|rule| &rule.services)
-        .map(|service| &service.name)
-        .chain(pinned)
-        .cloned()
-        .collect()
-}
-
-/// Whether `spec` runs unsigned: it reaches no data, no rule in `ruled` names it, and it
-/// never ran signed. A Service that ran signed keeps its name on every Server for a signed
-/// Container, which then refuses it unsigned.
-fn runs_unsigned(
-    tx: &mut dyn Tx,
-    keys: (&crate::id::EnvironmentId, &str, &Namespace),
-    ruled: &[ServiceName],
-    (spec, login): (&RequestedServiceSpec, bool),
-) -> Result<bool, RpcError> {
-    Ok(ployz_core::authority::reach(spec, login).is_none()
-        && !ruled.contains(&spec.name)
-        && !signed_before(tx, keys, &spec.name)?)
-}
-
-/// Each Service of `target`, by the name it runs under, that a Server builds from an
-/// upload, and that runs unsigned: its build is a free Build, whose image an unsigned
-/// creation runs by its receipt, and needs nobody's approval.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a row that doesn't read.
-pub(crate) fn free_builds(
-    tx: &mut dyn Tx,
-    keys: (&crate::id::EnvironmentId, &str, &Namespace),
-    saved: &ployz_core::config::SavedEnvironmentIntent,
-    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
-) -> Result<BTreeSet<ServiceName>, RpcError> {
-    let ruled = ruled(&crate::auto_rule::kept(tx, keys.0)?);
-    let mut free = BTreeSet::new();
-    for spec in target {
-        let Some(service) = saved_service(saved, nodes, spec) else {
-            continue;
-        };
-        let login = crate::registry::uses_login(service);
-        if uploaded(service) && runs_unsigned(tx, keys, &ruled, (spec, login))? {
-            free.insert(spec.name.clone());
-        }
-    }
-    Ok(free)
-}
-
-/// Whether `service` builds from an upload.
-fn uploaded(service: &ployz_core::config::SavedServiceIntent) -> bool {
-    matches!(
-        service.config.source,
-        ployz_core::config::ServiceSource::Empty { .. }
-    )
 }
 
 /// The Saved Service `nodes` lowered into `spec`.
@@ -1500,34 +1354,6 @@ pub(crate) fn unsourced(
         })
         .map(|spec| spec.name.clone())
         .collect())
-}
-
-/// Whether a person signed a version of `service`, or a Server verified a build of it a
-/// rule deployed in this Environment.
-pub(crate) fn signed_before(
-    tx: &mut dyn Tx,
-    (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
-    service: &ServiceName,
-) -> Result<bool, RpcError> {
-    let versions = tx.query(
-        "SELECT 1 AS signed FROM config_service_version \
-         WHERE organization_id = ?1 AND namespace = ?2 AND service = ?3 LIMIT 1",
-        &[
-            organization.into(),
-            namespace.as_str().into(),
-            service.as_str().into(),
-        ],
-    )?;
-    if !versions.is_empty() {
-        return Ok(true);
-    }
-    let verified = tx.query(
-        "SELECT 1 AS signed FROM config_build b \
-         JOIN config_deployment d ON d.id = b.deployment_id \
-         WHERE d.environment_id = ?1 AND b.service = ?2 AND b.verified IS NOT NULL LIMIT 1",
-        &[environment.as_str().into(), service.as_str().into()],
-    )?;
-    Ok(!verified.is_empty())
 }
 
 /// Whether a Server verified, under the rule and generation `environment` keeps now, the

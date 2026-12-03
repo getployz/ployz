@@ -10,20 +10,20 @@ use serde::Serialize;
 
 use crate::{
     APPROVE_JOIN_CAPABILITY, AWAIT_PEER_PULL_SENT_CAPABILITY, BUILD_CAPABILITY,
-    BUILD_FREE_CAPABILITY, BUILD_GRANT_RULE_CAPABILITY, CLOSE_PREVIEW_CAPABILITY,
-    CONFIRM_JOIN_CAPABILITY, DEPLOY_RULE_CAPABILITY, DESCRIBE_CONTRACT_CAPABILITY,
-    EMPTY_TRASH_CAPABILITY, ENROLL_FOR_RECOVERY_CAPABILITY, ENROLL_MACHINE_CAPABILITY,
-    ENSURE_CONTAINER_CAPABILITY, ENSURE_IMAGE_INGEST_CAPABILITY,
-    ENSURE_PINNED_CONTAINER_CAPABILITY, EXEC_CONTAINER_CAPABILITY, FORGET_MACHINE_CAPABILITY,
-    FORGET_VERSIONS_CAPABILITY, GENERATE_SEALING_KEY_CAPABILITY, INSPECT_BUILD_GRANT_CAPABILITY,
-    INSPECT_CONTAINER_CAPABILITY, INSPECT_MACHINE_CAPABILITY, INSPECT_STORAGE_CAPABILITY,
-    INSPECT_VOLUME_COPY_CAPABILITY, INSTALL_SEALING_KEY_CAPABILITY, JOIN_APPROVAL_CAPABILITY,
-    KEY_STEP_CAPABILITY, LEAVE_MACHINE_CAPABILITY, LIST_CONTAINERS_CAPABILITY,
-    LIST_IMAGES_CAPABILITY, LIST_KEPT_VOLUMES_CAPABILITY, LIST_MACHINES_CAPABILITY,
-    LIST_PREVIEWS_CAPABILITY, LIST_TRASH_CAPABILITY, LIST_VOLUMES_CAPABILITY,
-    METRICS_LIVE_CAPABILITY, MINT_BUILD_GRANT_CAPABILITY, PENDING_JOINS_CAPABILITY,
-    PREPARE_VOLUMES_CAPABILITY, PREVIEW_HOME_CAPABILITY, PRIVATE_ACCESS_APPROVAL_CAPABILITY,
-    PRUNE_IMAGES_CAPABILITY, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, PULL_IMAGE_CAPABILITY,
+    BUILD_GRANT_RULE_CAPABILITY, CLOSE_PREVIEW_CAPABILITY, CONFIRM_JOIN_CAPABILITY,
+    DEPLOY_RULE_CAPABILITY, DESCRIBE_CONTRACT_CAPABILITY, EMPTY_TRASH_CAPABILITY,
+    ENROLL_FOR_RECOVERY_CAPABILITY, ENROLL_MACHINE_CAPABILITY, ENSURE_CONTAINER_CAPABILITY,
+    ENSURE_IMAGE_INGEST_CAPABILITY, ENSURE_PINNED_CONTAINER_CAPABILITY, EXEC_CONTAINER_CAPABILITY,
+    FORGET_MACHINE_CAPABILITY, FORGET_VERSIONS_CAPABILITY, GENERATE_SEALING_KEY_CAPABILITY,
+    INSPECT_BUILD_GRANT_CAPABILITY, INSPECT_CONTAINER_CAPABILITY, INSPECT_MACHINE_CAPABILITY,
+    INSPECT_STORAGE_CAPABILITY, INSPECT_VOLUME_COPY_CAPABILITY, INSTALL_SEALING_KEY_CAPABILITY,
+    JOIN_APPROVAL_CAPABILITY, KEY_STEP_CAPABILITY, LEAVE_MACHINE_CAPABILITY,
+    LIST_CONTAINERS_CAPABILITY, LIST_IMAGES_CAPABILITY, LIST_KEPT_VOLUMES_CAPABILITY,
+    LIST_MACHINES_CAPABILITY, LIST_PREVIEWS_CAPABILITY, LIST_TRASH_CAPABILITY,
+    LIST_VOLUMES_CAPABILITY, METRICS_LIVE_CAPABILITY, MINT_BUILD_GRANT_CAPABILITY,
+    PENDING_JOINS_CAPABILITY, PREPARE_VOLUMES_CAPABILITY, PREVIEW_HOME_CAPABILITY,
+    PRIVATE_ACCESS_APPROVAL_CAPABILITY, PRUNE_IMAGES_CAPABILITY,
+    PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, PULL_IMAGE_CAPABILITY,
     PULL_IMAGE_FROM_MACHINE_CAPABILITY, READ_CLUSTER_NAME_CAPABILITY,
     READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTES_BATCH_CAPABILITY, READ_ROUTES_CAPABILITY,
     RECOVER_SEALING_KEY_CAPABILITY, REGISTER_MACHINE_CAPABILITY, REMOVE_KEPT_VOLUMES_CAPABILITY,
@@ -91,8 +91,8 @@ pub enum Authorization {
 use Authorization::{Bound, Full, Read, Signed};
 use Statement::{Deploy, Join, Key, PrivateAccess, Proposal, Rule};
 
-const IMAGE_BOUND: &str = "a signed creation names its image by digest, and an unsigned one runs only the Free Build image its receipt names; checked at creation by C";
-const PULL_BOUND: &str = "writes no name but a retention name its content certifies, so a Full creation's tag keeps naming what it named; a signed creation names its image by digest, and an unsigned one runs only the Free Build image its receipt names; checked at creation by C";
+const IMAGE_BOUND: &str = "a signed creation names its image by digest, and an unsigned one is refused; checked at creation by C";
+const PULL_BOUND: &str = "writes no name but a retention name its content certifies, so a Full creation's tag keeps naming what it named; a signed creation names its image by digest, and an unsigned one is refused; checked at creation by C";
 
 /// Every catalog route's class, in catalog order.
 pub const AUTHORIZATION: &[(&str, Authorization)] = &[
@@ -254,12 +254,6 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (RUNTIME_CHANGES_CAPABILITY, Read),
     (EXEC_CONTAINER_CAPABILITY, Full),
     (BUILD_CAPABILITY, Signed(&[])),
-    (
-        BUILD_FREE_CAPABILITY,
-        Bound(
-            "opens no Sealed value, takes no registry login or other Service's image, reaches no image server, and loads its image under no name; its receipt admits only an unsigned creation of that content",
-        ),
-    ),
 ];
 
 /// The class of the route named by `capability`, or `None` for a name that is not a route.
@@ -322,10 +316,6 @@ const fn case(
     }
 }
 
-const OPENS_NOTHING: &str =
-    "the upload is refused as the Sealed record arrives, and nothing opens or runs";
-const LOADS_NO_NAME: &str =
-    "the built image carries no tag, and only a creation with its receipt runs it unsigned";
 const MOUNTS_NOTHING: &str =
     "a following unsigned EnsureContainer create that mounts it is refused";
 const UNSIGNED_REFUSED: &str =
@@ -797,17 +787,5 @@ pub const CASES: &[Case] = &[
         "no statement",
         "a Build from Cloud",
         Expected::Refused(&[BUILD_CAPABILITY]),
-    ),
-    case(
-        BUILD_FREE_CAPABILITY,
-        "sealed values",
-        "a free Build from Cloud whose capture carries a Sealed record",
-        Expected::Bounded(OPENS_NOTHING),
-    ),
-    case(
-        BUILD_FREE_CAPABILITY,
-        "no secret",
-        "a free Build from Cloud of a public recipe",
-        Expected::Bounded(LOADS_NO_NAME),
     ),
 ];

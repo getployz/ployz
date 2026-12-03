@@ -152,7 +152,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [BLD-11](builds.md#bld-11-give-builds-more-time-or-time-out-a-waiting-build) Give builds more time, or time out a waiting build
 - [BLD-12](builds.md#bld-12-cap-a-builds-cpu-memory-and-cache-with-buildyaml) Cap a build's CPU, memory and cache with build.yaml
 - [BLD-13](builds.md#bld-13-clear-the-build-cache) Clear the build cache
-- [BLD-14](builds.md#bld-14-old-built-images-and-unused-free-build-images-are-cleaned-up) Old built images and unused free-build images are cleaned up
+- [BLD-14](builds.md#bld-14-old-built-images-are-cleaned-up) Old built images are cleaned up
 - [BLD-15](builds.md#bld-15-a-builder-stays-quarantined-while-an-unconfirmed-build-still-runs) A builder stays quarantined while an unconfirmed build still runs
 - [BLD-21](builds.md#bld-21-prefer-a-builder-for-one-service) Prefer a builder for one service
 - [BLD-22](builds.md#bld-22-source-size-submodule-and-lfs-refusals) Source size, submodule and LFS refusals
@@ -406,7 +406,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [BLD-05](builds.md#bld-05-a-build-reads-sealed-values) A build reads sealed values
 - [BLD-09](builds.md#bld-09-read-the-build-log) Read the build log
 - [BLD-10](builds.md#bld-10-choose-which-servers-run-builds-and-how-many-at-once) Choose which Servers run builds and how many at once
-- [BLD-16](builds.md#bld-16-builds-of-services-that-reach-no-data-need-no-approval) Builds of services that reach no data need no approval
 - [BLD-17](builds.md#bld-17-add-the-github-actions-build-workflow-to-a-repository) Add the GitHub Actions build workflow to a repository
 - [BLD-18](builds.md#bld-18-build-on-github-actions-and-push-to-a-server) Build on GitHub Actions and push to a Server
 - [BLD-19](builds.md#bld-19-github-skips-a-build-and-the-next-builder-takes-it) GitHub skips a build and the next builder takes it

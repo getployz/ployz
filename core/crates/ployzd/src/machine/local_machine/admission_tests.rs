@@ -660,9 +660,9 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
     assert!(floor().await.is_some(), "the start itself keeps the forget");
 }
 
-/// An Operator's unsigned create runs only a Free Build's image, and a create through
-/// this Server's own socket runs too, until its name has run signed: then both are
-/// refused, with no signed copy left running. The socket's copy would answer for nothing.
+/// An Operator's unsigned create is refused, and a create through this Server's own socket
+/// runs until its name has run signed: then it is refused too, with no signed copy left
+/// running. The socket's copy would answer for nothing.
 #[tokio::test]
 async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
     let fixture = fixture().await;
@@ -678,31 +678,10 @@ async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
     });
     let operator = machine.clone().at_operator_scope();
     let socket = machine.clone().on_local_socket();
-    let mut want = want(&plain);
+    let want = want(&plain);
     assert!(matches!(
         operator.admit_spec(&want, None, &[], Admit::Check).await,
         Err(Error::DeployRefused(AuthorityRefusal::NeedsSignature))
-    ));
-    if let ContainerWant::Running {
-        container: RunTarget::New(new),
-        ..
-    } = &mut want
-    {
-        new.free_receipt = Some(
-            serde_json::from_value(json!({
-                "image": format!("sha256:{}", "a".repeat(64)),
-                "mac": "0".repeat(64),
-            }))
-            .unwrap(),
-        );
-    }
-    assert!(matches!(
-        operator
-            .admit_spec(&want, None, &[], Admit::Check)
-            .await
-            .unwrap()
-            .map(|admitted| admitted.by().clone()),
-        Some(AdmittedBy::Free)
     ));
     assert!(matches!(
         socket
@@ -714,15 +693,10 @@ async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
     ));
 
     replicated.keep_signed_service(&api()).await.unwrap();
-    for (caller, machine) in [("an Operator", &operator), ("the socket", &socket)] {
-        assert!(
-            matches!(
-                machine.admit_spec(&want, None, &[], Admit::Check).await,
-                Err(Error::DeployRefused(AuthorityRefusal::SignedName { ref service })) if *service == api()
-            ),
-            "a name kept signed takes no Container {caller} admits unsigned"
-        );
-    }
+    assert!(matches!(
+        socket.admit_spec(&want, None, &[], Admit::Check).await,
+        Err(Error::DeployRefused(AuthorityRefusal::SignedName { ref service })) if *service == api()
+    ));
 }
 
 /// Cloud asks the Server a Move would start a Writer on before it cuts. A preview's

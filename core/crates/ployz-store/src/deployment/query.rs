@@ -425,13 +425,9 @@ pub(crate) fn plan(
             )?;
             let picks = deployment::pick::picks(
                 tx,
-                (
-                    &environment.summary.id,
-                    who.organization.as_str(),
-                    &namespace,
-                ),
+                (&environment.summary.id, &namespace),
                 &target,
-                (&frozen.nodes, &lowered),
+                &lowered,
                 &query.at,
             )?
             .into_iter()

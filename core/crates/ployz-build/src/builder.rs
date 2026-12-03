@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
 };
 
-use crate::{Access, BUILDKIT_IMAGE, BuildError, Docker, Streams, remote::BuildBlocker};
+use crate::{BUILDKIT_IMAGE, BuildError, Docker, Streams, remote::BuildBlocker};
 
 /// Longest a command waits for another local build to release the builder.
 const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -21,7 +21,6 @@ const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 6
 pub(crate) struct Builder<'a> {
     docker: &'a Docker<'a>,
     name: String,
-    access: Access,
     lock: Option<Lock>,
     // Released only after Drop removes the container that uses the bridge.
     bridge: Option<Bridge>,
@@ -74,16 +73,14 @@ impl<'a> Builder<'a> {
     pub(crate) fn acquire(
         docker: &'a Docker<'a>,
         lock: Lock,
-        access: Access,
         resources: &crate::policy::Resources,
         fence: Option<(crate::FenceInstaller, Vec<u16>)>,
         reuse: Reuse,
     ) -> Result<Self, BuildError> {
-        let name = access.builder(lock.slot);
+        let name = crate::slot_builder(lock.slot);
         let mut builder = Self {
             docker,
             name,
-            access,
             lock: Some(lock),
             bridge: None,
             fence,
@@ -432,7 +429,6 @@ impl<'a> Builder<'a> {
             slot: self.slot(),
             cgroup,
             image_ports: image_ports.clone(),
-            mesh_images: self.access == Access::Full,
         })
         .map_err(refuse)
     }
@@ -573,11 +569,9 @@ pub(crate) fn owner() -> String {
     rustix::process::getuid().as_raw().to_string()
 }
 
-/// Every container name a build slot's `access` builder uses: its worker,
-/// then its helpers.
-pub(crate) fn slot_names(access: Access, slot: usize) -> Vec<String> {
-    let builder = access.builder(slot);
-    std::iter::once(container(&builder))
+/// Every container name `builder` uses: its worker, then its helpers.
+pub(crate) fn slot_names(builder: &str) -> Vec<String> {
+    std::iter::once(container(builder))
         .chain(HELPERS.iter().map(|helper| format!("{builder}-{helper}")))
         .collect()
 }
@@ -731,10 +725,10 @@ fn label_cache(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
 }
 
 /// Remove a slot's workers that this host user's Ployz made, whichever
-/// access each ran with. Another container with a worker's name is left.
+/// builder each ran. Another container with a worker's name is left.
 fn discard(docker: &Docker<'_>, slot: usize) -> Result<(), BuildError> {
-    [Access::Full, Access::Free].iter().try_for_each(|access| {
-        match owned(docker, &container(&access.builder(slot)))? {
+    crate::slot_builders(slot).iter().try_for_each(|builder| {
+        match owned(docker, &container(builder))? {
             Some(id) => tear_down(docker, &id),
             None => Ok(()),
         }
@@ -865,7 +859,7 @@ fn forget_state_in(
         progress: None,
         recorder: Some(&recorder),
     };
-    let name = Access::Full.builder(lock.slot);
+    let name = crate::slot_builder(lock.slot);
     let parked = lock.take_parked();
     let forgotten = runner.require_local().and_then(|()| {
         if holder(&runner, &container(&name))? == Holder::Other {
@@ -1137,8 +1131,7 @@ impl Lock {
                 .collect::<std::collections::BTreeSet<_>>()
         };
         let named = |slot: usize, suffix: &str| {
-            [Access::Full, Access::Free]
-                .map(|access| format!("{}{suffix}", container(&access.builder(slot))))
+            crate::slot_builders(slot).map(|builder| format!("{}{suffix}", container(&builder)))
         };
         let mut found = Self::known_slots(&policy.state_directory);
         // A cache clear runs in the caller's environment, and another
@@ -1164,9 +1157,9 @@ impl Lock {
                     // A cache clear also names a container another made under
                     // any of a slot's names, so it visits that slot too.
                     if caches
-                        && [Access::Full, Access::Free]
-                            .into_iter()
-                            .flat_map(|access| slot_names(access, slot))
+                        && crate::slot_builders(slot)
+                            .iter()
+                            .flat_map(|builder| slot_names(builder))
                             .any(|name| listed.contains(&name))
                     {
                         found.push(slot);
@@ -1278,7 +1271,7 @@ impl Lock {
         };
         // This environment names no other Docker. Docker failing to answer is
         // reported by the attempt itself. One listing finds which names exist.
-        let builders = [Access::Full, Access::Free].map(|access| access.builder(self.slot));
+        let builders = crate::slot_builders(self.slot);
         let mut listing = vec!["ps", "--all", "--format", "{{.Names}}"];
         let filters = builders
             .iter()
@@ -1291,9 +1284,9 @@ impl Lock {
             .run("list build containers", &listing, Streams::Captured)
             .ok()?;
         let listed = listed.lines().map(str::trim).collect::<Vec<_>>();
-        [Access::Full, Access::Free]
-            .into_iter()
-            .flat_map(|access| slot_names(access, self.slot))
+        builders
+            .iter()
+            .flat_map(|builder| slot_names(builder))
             .filter(|name| listed.contains(&name.as_str()))
             .find(|name| holder(&docker, name).is_ok_and(|holder| holder == Holder::Other))
     }
@@ -1333,8 +1326,8 @@ impl Lock {
     ) -> Result<(), BuildError> {
         let path = self.directory.join(lock_file(self.slot));
         let name = self.name();
-        // Either access's builder may have run in this slot last.
-        let builders = [Access::Full, Access::Free].map(|access| access.builder(self.slot));
+        // Either builder may have run in this slot last.
+        let builders = crate::slot_builders(self.slot);
         let quarantined = |observed: String| {
             BuildError::Quarantined(format!(
                 "builder {name} stays quarantined: the Build that last used it never confirmed its end, and {observed}. A later Build, daemon start or cache clear recovers it once that changes; its mark is {}",
@@ -1503,16 +1496,15 @@ impl Lock {
         };
         let mark = crate::owner::Mark::parse(&text);
         !text.is_empty()
-            && [Access::Full, Access::Free].iter().all(|access| {
-                mark.survivors(&access.builder(slot))
-                    .is_ok_and(|survivors| {
-                        !survivors.iter().any(|survivor| {
-                            matches!(
-                                survivor,
-                                crate::owner::Survivor::Recorded(crate::owner::Role::Owner, _)
-                            )
-                        })
+            && crate::slot_builders(slot).iter().all(|builder| {
+                mark.survivors(builder).is_ok_and(|survivors| {
+                    !survivors.iter().any(|survivor| {
+                        matches!(
+                            survivor,
+                            crate::owner::Survivor::Recorded(crate::owner::Role::Owner, _)
+                        )
                     })
+                })
             })
     }
 
@@ -1698,10 +1690,10 @@ fn bridge_error(error: std::io::Error) -> BuildError {
     BuildError::Prerequisite(format!("claim a build bridge: {error}"))
 }
 
-/// A slot is named after its Full builder: slot 0 keeps the historical name, and the
+/// A slot is named after its builder: slot 0 keeps the historical name, and the
 /// others are numbered after it.
 fn slot_name(slot: usize) -> String {
-    Access::Full.builder(slot)
+    crate::slot_builder(slot)
 }
 
 /// Open `name` in the state directory, creating both, once the directory is
@@ -1889,7 +1881,6 @@ esac
         let builder = Builder::acquire(
             &docker,
             Lock::try_acquire_in(&directory).unwrap(),
-            Access::Full,
             &resources,
             None,
             Reuse::Never,
@@ -1940,7 +1931,6 @@ esac
             let mut builder = Builder::acquire(
                 &docker,
                 lock,
-                Access::Full,
                 &crate::policy::Resources::default(),
                 None,
                 Reuse::Never,
@@ -2209,13 +2199,13 @@ esac
         );
         drop(Lock::try_acquire_slot(directory.path(), slot, &docker).unwrap());
         let calls = fs::read_to_string(directory.path().join("calls")).unwrap();
-        // The slot ran a Build or a Free Build: recovery can't tell which, so it removes both.
-        for access in [Access::Full, Access::Free] {
+        // The slot ran a Build or a retired Free Build: recovery can't tell which, so it
+        // removes both.
+        for builder in crate::slot_builders(slot) {
             assert!(
                 calls.lines().any(|call| call
                     == format!(
-                        "unix:///run/user/7/docker.sock rm --force id-buildx_buildkit_{}0",
-                        access.builder(slot)
+                        "unix:///run/user/7/docker.sock rm --force id-buildx_buildkit_{builder}0"
                     )),
                 "{calls}"
             );
@@ -2457,7 +2447,7 @@ exit 0
         let index = bridge.index;
         lock.park(Parked {
             kept: Some(Kept {
-                builder: Access::Full.builder(lock.slot),
+                builder: crate::slot_builder(lock.slot),
                 container: "c0ffee".into(),
                 spec: older.map_or_else(
                     || spec(&crate::policy::Resources::default(), index),
@@ -2504,10 +2494,10 @@ exit 0
     /// What an attempt runs before creating its worker, when it starts in
     /// none: it removes those of the slot's workers in `owned`.
     fn fresh_calls(directory: &std::path::Path, slot: usize, owned: &[String]) -> Vec<String> {
-        let name = Access::Full.builder(slot);
+        let name = crate::slot_builder(slot);
         let mut calls = vec![inspect_owner(&container(&name))];
-        for access in [Access::Full, Access::Free] {
-            let worker = container(&access.builder(slot));
+        for builder in crate::slot_builders(slot) {
+            let worker = container(&builder);
             calls.push(inspect_owner(&worker));
             if owned.contains(&worker) {
                 calls.push(format!("stop --time {WORKER_STOP_SECONDS} id-{worker}"));
@@ -2562,7 +2552,6 @@ exit 0
             Builder::acquire(
                 &docker,
                 Lock::try_acquire_in(directory).unwrap(),
-                Access::Full,
                 &resources,
                 None,
                 Reuse::WhenClean,
@@ -2672,8 +2661,7 @@ exit 0
                 progress: None,
                 recorder: None,
             };
-            let builder =
-                Builder::acquire(&docker, lock, Access::Full, &resources, None, reuse).unwrap();
+            let builder = Builder::acquire(&docker, lock, &resources, None, reuse).unwrap();
             let calls = calls_since(directory, &mut 0);
             assert!(
                 calls.ends_with(&fresh_calls(directory, 0, &owned)),
@@ -2709,7 +2697,6 @@ exit 0
         let refused = Builder::acquire(
             &docker,
             lock,
-            Access::Full,
             &crate::policy::Resources::default(),
             None,
             Reuse::WhenClean,
@@ -2730,8 +2717,8 @@ exit 0
     fn a_cache_clear_skips_and_names_a_slot_whose_worker_name_another_container_holds() {
         let directory = host_slot();
         let directory = directory.path();
-        let foreign = container(&Access::Full.builder(0));
-        let worker = container(&Access::Full.builder(1));
+        let foreign = container(&crate::slot_builder(0));
+        let worker = container(&crate::slot_builder(1));
         fs::write(directory.join("names"), format!("{foreign}\n{worker}")).unwrap();
         fs::write(directory.join("foreign"), &foreign).unwrap();
         fs::write(directory.join("owned"), &worker).unwrap();
@@ -2756,12 +2743,12 @@ exit 0
         );
         assert!(
             !calls.iter().any(|call| call.starts_with("buildx")
-                && call.split(' ').any(|word| word == Access::Full.builder(0))),
+                && call.split(' ').any(|word| word == crate::slot_builder(0))),
             "the clear started a builder in {foreign}: {calls:?}"
         );
         assert!(
             calls.iter().any(|call| call.starts_with("buildx prune")
-                && call.contains(&format!("--builder {} ", Access::Full.builder(1)))),
+                && call.contains(&format!("--builder {} ", crate::slot_builder(1)))),
             "the other slot was not cleared: {calls:?}"
         );
     }
@@ -2772,7 +2759,7 @@ exit 0
     fn a_worker_an_earlier_ployz_left_mid_attempt_is_recovered_and_the_slot_builds() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(0));
+        let worker = container(&crate::slot_builder(0));
         fs::write(directory.join("earlier"), &worker).unwrap();
         fs::write(directory.join("worker"), "c0ffee true").unwrap();
         let mut gone = sleeper(&[]);
@@ -2812,7 +2799,6 @@ exit 0
         let builder = Builder::acquire(
             &docker,
             admission.lock,
-            Access::Full,
             &crate::policy::Resources::default(),
             None,
             Reuse::WhenClean,
@@ -2836,7 +2822,7 @@ exit 0
     fn a_build_passes_over_a_slot_whose_worker_name_another_container_holds() {
         let directory = host_slot();
         let directory = directory.path();
-        let foreign = container(&Access::Full.builder(0));
+        let foreign = container(&crate::slot_builder(0));
         fs::write(directory.join("names"), &foreign).unwrap();
         fs::write(directory.join("foreign"), &foreign).unwrap();
         let policy = crate::HostPolicy {
@@ -2879,8 +2865,8 @@ exit 0
     fn recovery_leaves_a_container_that_only_shares_a_helpers_name() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(0));
-        let helper = format!("{}-railpack", Access::Full.builder(0));
+        let worker = container(&crate::slot_builder(0));
+        let helper = format!("{}-railpack", crate::slot_builder(0));
         fs::write(directory.join("earlier"), &worker).unwrap();
         fs::write(directory.join("foreign"), &helper).unwrap();
         fs::write(directory.join("names"), format!("{worker}\n{helper}")).unwrap();
@@ -2905,8 +2891,8 @@ exit 0
     fn recovery_leaves_containers_running_an_image_ployz_never_pinned() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(0));
-        let helper = format!("{}-prepare", Access::Full.builder(0));
+        let worker = container(&crate::slot_builder(0));
+        let helper = format!("{}-prepare", crate::slot_builder(0));
         fs::write(directory.join("unpinned"), format!("{worker}\n{helper}")).unwrap();
         fs::write(directory.join("names"), format!("{worker}\n{helper}")).unwrap();
         let policy = crashed_slot(directory);
@@ -2928,8 +2914,8 @@ exit 0
     fn recovery_leaves_a_container_whose_own_image_is_not_the_one_ployz_pinned() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(0));
-        let helper = format!("{}-railpack", Access::Full.builder(0));
+        let worker = container(&crate::slot_builder(0));
+        let helper = format!("{}-railpack", crate::slot_builder(0));
         fs::write(directory.join("borrowed"), format!("{worker}\n{helper}")).unwrap();
         fs::write(directory.join("names"), format!("{worker}\n{helper}")).unwrap();
         let policy = crashed_slot(directory);
@@ -2951,8 +2937,8 @@ exit 0
     fn recovery_leaves_a_container_whose_markers_are_only_inside_another_variable() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(0));
-        let helper = format!("{}-railpack", Access::Full.builder(0));
+        let worker = container(&crate::slot_builder(0));
+        let helper = format!("{}-railpack", crate::slot_builder(0));
         fs::write(directory.join("forged"), format!("{worker}\n{helper}")).unwrap();
         fs::write(directory.join("names"), format!("{worker}\n{helper}")).unwrap();
         let policy = crashed_slot(directory);
@@ -2972,9 +2958,9 @@ exit 0
     fn a_cache_clear_names_every_container_that_holds_a_slot_name_ployz_did_not_create() {
         let directory = host_slot();
         let directory = directory.path();
-        // A slot Ployz never recorded, and a Free worker whose builder has no cache.
-        let unrecorded = container(&Access::Full.builder(9));
-        let free = container(&Access::Free.builder(0));
+        // A slot Ployz never recorded, and a retired Free worker whose builder has no cache.
+        let unrecorded = container(&crate::slot_builder(9));
+        let free = container(&crate::slot_builders(0)[1]);
         fs::write(directory.join("names"), format!("{unrecorded}\n{free}")).unwrap();
         fs::write(directory.join("foreign"), format!("{unrecorded}\n{free}")).unwrap();
         let policy = crate::HostPolicy {
@@ -2996,9 +2982,9 @@ exit 0
         let directory = host_slot();
         let directory = directory.path();
         let workers = [
-            container(&Access::Full.builder(0)),
-            container(&Access::Full.builder(1)),
-            container(&Access::Free.builder(3)),
+            container(&crate::slot_builder(0)),
+            container(&crate::slot_builder(1)),
+            container(&crate::slot_builders(3)[1]),
         ];
         fs::write(directory.join("names"), workers.join("\n")).unwrap();
         fs::write(directory.join("owned"), workers.join("\n")).unwrap();
@@ -3029,7 +3015,7 @@ exit 0
     fn a_cache_clear_reaches_slots_only_docker_knows() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(2));
+        let worker = container(&crate::slot_builder(2));
         fs::write(directory.join("names"), &worker).unwrap();
         fs::write(directory.join("owned"), &worker).unwrap();
         let policy = crate::HostPolicy {
@@ -3050,12 +3036,12 @@ exit 0
     fn a_container_that_only_shares_a_worker_name_is_left_alone() {
         let directory = host_slot();
         let directory = directory.path();
-        let foreign = container(&Access::Full.builder(77));
+        let foreign = container(&crate::slot_builder(77));
         fs::write(directory.join("names"), &foreign).unwrap();
         fs::write(directory.join("foreign"), &foreign).unwrap();
         fs::write(
             directory.join("volumes"),
-            format!("{}_state", container(&Access::Full.builder(78))),
+            format!("{}_state", container(&crate::slot_builder(78))),
         )
         .unwrap();
         let policy = crate::HostPolicy {
@@ -3077,11 +3063,10 @@ exit 0
                 .any(|call| call.ends_with(&foreign) && !call.starts_with("inspect")),
             "{calls:?}"
         );
-        let unlabelled = [Access::Full, Access::Free]
+        let unlabelled = crate::slot_builders(78)
             .into_iter()
-            .flat_map(|access| {
-                let builder = access.builder(78);
-                let mut names = slot_names(access, 78);
+            .flat_map(|builder| {
+                let mut names = slot_names(&builder);
                 names.push(format!("{}_state", container(&builder)));
                 names.push(builder);
                 names
@@ -3099,7 +3084,7 @@ exit 0
     fn a_cache_clear_acts_on_the_workers_docker_listed_when_volumes_cannot_be_listed() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(2));
+        let worker = container(&crate::slot_builder(2));
         fs::write(directory.join("names"), &worker).unwrap();
         fs::write(directory.join("owned"), &worker).unwrap();
         fs::write(directory.join("fail-volumes"), "").unwrap();
@@ -3127,7 +3112,7 @@ exit 0
         let directory = directory.path();
         let state = directory.join("state");
         fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
-        let worker = container(&Access::Full.builder(1));
+        let worker = container(&crate::slot_builder(1));
         fs::write(directory.join("names"), &worker).unwrap();
         fs::write(directory.join("owned"), &worker).unwrap();
         // A CLI's Build runs in slot 1; the daemon wrote nothing there.
@@ -3179,7 +3164,6 @@ exit 0
         let builder = Builder::acquire(
             &docker,
             Lock::try_acquire_in(directory).unwrap(),
-            Access::Full,
             &crate::policy::Resources::default(),
             None,
             Reuse::WhenClean,
@@ -3208,7 +3192,7 @@ exit 0
     fn an_attempt_that_never_confirmed_its_end_leaves_its_kept_builder_to_recovery() {
         let slot = 0;
         let (directory, docker) = quarantined_slot(slot, &crate::owner::named(&[]));
-        let name = Access::Full.builder(slot);
+        let name = crate::slot_builder(slot);
         {
             let gate = Gate::enter(directory.path()).unwrap();
             park_kept(
@@ -3240,14 +3224,13 @@ exit 0
         let builder = Builder::acquire(
             &docker,
             lock,
-            Access::Full,
             &crate::policy::Resources::default(),
             None,
             Reuse::WhenClean,
         )
         .unwrap();
         // This Docker reports every worker as one Ployz made.
-        let workers = [Access::Full, Access::Free].map(|access| container(&access.builder(slot)));
+        let workers = crate::slot_builders(slot).map(|builder| container(&builder));
         assert_eq!(
             calls_since(directory.path(), &mut 0),
             fresh_calls(directory.path(), slot, &workers)
@@ -3276,7 +3259,6 @@ exit 0
         let builder = Builder::acquire(
             &docker,
             Lock::try_acquire_in(directory).unwrap(),
-            Access::Full,
             &crate::policy::Resources::default(),
             None,
             Reuse::WhenClean,
@@ -3485,7 +3467,7 @@ exit 0
             <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
         )
         .unwrap();
-        let [first, second] = [20, 21].map(|slot| container(&Access::Full.builder(slot)));
+        let [first, second] = [20, 21].map(|slot| container(&crate::slot_builder(slot)));
         // The two recoveries meet: the first slot's worker look prints, then
         // waits until the second slot's look has printed too, and notes that
         // they ran at once.
@@ -3556,8 +3538,8 @@ exit 0
     fn a_free_lower_slot_never_hides_a_quarantined_one() {
         let directory = host_slot();
         let directory = directory.path();
-        let foreign = container(&Access::Full.builder(0));
-        let worker = container(&Access::Full.builder(1));
+        let foreign = container(&crate::slot_builder(0));
+        let worker = container(&crate::slot_builder(1));
         fs::write(directory.join("names"), &foreign).unwrap();
         fs::write(directory.join("foreign"), &foreign).unwrap();
         let policy = crate::HostPolicy {
@@ -3630,11 +3612,11 @@ exit 0
             policy.state_directory.join(lock_file(3)),
         )
         .unwrap();
-        fs::write(directory.join("owned"), container(&Access::Full.builder(3))).unwrap();
+        fs::write(directory.join("owned"), container(&crate::slot_builder(3))).unwrap();
         fs::write(directory.join("fail-stop"), "").unwrap();
         fs::write(directory.join("running"), "true").unwrap();
         // Containers Ployz did not create hold slots 0 and 1's worker names.
-        let foreign = [0, 1].map(|slot| container(&Access::Full.builder(slot)));
+        let foreign = [0, 1].map(|slot| container(&crate::slot_builder(slot)));
         fs::write(directory.join("foreign"), foreign.join("\n")).unwrap();
         fs::write(directory.join("names"), foreign.join("\n")).unwrap();
 
@@ -3782,7 +3764,7 @@ exit 0
         let directory = directory.path();
         // Slot 0's Build died with its mark; slots 1 and 2 have workers only.
         let policy = crashed_slot(directory);
-        let workers = [0, 1, 2].map(|slot| container(&Access::Full.builder(slot)));
+        let workers = [0, 1, 2].map(|slot| container(&crate::slot_builder(slot)));
         fs::write(directory.join("owned"), workers.join("\n")).unwrap();
         fs::write(directory.join("names"), workers.join("\n")).unwrap();
         // The first stop records every slot lock still without a mark.
@@ -3825,12 +3807,12 @@ exit 0
         let two = "2".parse::<ployz_core::BuildConcurrency>().unwrap();
         // Slot 0's Build died, leaving its worker running, and it won't stop.
         let policy = crashed_slot(directory);
-        fs::write(directory.join("owned"), container(&Access::Full.builder(0))).unwrap();
+        fs::write(directory.join("owned"), container(&crate::slot_builder(0))).unwrap();
         fs::write(directory.join("fail-stop"), "").unwrap();
         fs::write(directory.join("running"), "true").unwrap();
         // Containers Ployz did not create hold slots 1 and 2's worker names,
         // and both slots were used before.
-        let foreign = [1, 2].map(|slot| container(&Access::Full.builder(slot)));
+        let foreign = [1, 2].map(|slot| container(&crate::slot_builder(slot)));
         fs::write(directory.join("foreign"), foreign.join("\n")).unwrap();
         fs::write(directory.join("names"), foreign.join("\n")).unwrap();
         for slot in [1, 2] {
@@ -3899,7 +3881,7 @@ exit 0
     fn recovery_stops_a_worker_before_removing_it_and_leaves_one_that_will_not_stop() {
         let directory = host_slot();
         let directory = directory.path();
-        let worker = container(&Access::Full.builder(0));
+        let worker = container(&crate::slot_builder(0));
         fs::write(directory.join("owned"), &worker).unwrap();
         fs::write(directory.join("fail-stop"), "").unwrap();
         fs::write(directory.join("running"), "true").unwrap();
@@ -3949,7 +3931,7 @@ exit 0
         for (state, removed) in [(Some("false"), true), (None, false)] {
             let directory = host_slot();
             let directory = directory.path();
-            let worker = container(&Access::Full.builder(0));
+            let worker = container(&crate::slot_builder(0));
             fs::write(directory.join("owned"), &worker).unwrap();
             fs::write(directory.join("fail-stop"), "").unwrap();
             if let Some(state) = state {
@@ -3987,7 +3969,6 @@ exit 0
         let builder = Builder::acquire(
             &docker,
             Lock::try_acquire_in(directory).unwrap(),
-            Access::Full,
             &crate::policy::Resources::default(),
             None,
             Reuse::WhenClean,
@@ -4035,28 +4016,27 @@ exit 0
             progress: None,
             recorder: None,
         };
-        let attempt = |access| {
+        let attempt = |reuse| {
             Builder::acquire(
                 &docker,
                 Lock::try_acquire_in(directory).unwrap(),
-                access,
                 &crate::policy::Resources::default(),
                 None,
-                Reuse::WhenClean,
+                reuse,
             )
         };
-        // A Full Build keeps its worker.
-        let full = container(&Access::Full.builder(0));
-        let kept = attempt(Access::Full).unwrap();
+        // A Build keeps its worker.
+        let full = container(&crate::slot_builder(0));
+        let kept = attempt(Reuse::WhenClean).unwrap();
         fs::write(directory.join("owned"), &full).unwrap();
         fs::write(directory.join("worker"), format!("id-{full} true\n")).unwrap();
         kept.take_worker().unwrap();
         kept.finish(Ok(())).unwrap();
 
-        // A Free Build replaces it, and the Full worker will not stop.
+        // A Build that reuses none replaces it, and the kept worker will not stop.
         fs::write(directory.join("fail-stop"), "").unwrap();
         fs::write(directory.join("running"), "true").unwrap();
-        let error = attempt(Access::Free).err().expect("the replacement failed");
+        let error = attempt(Reuse::Never).err().expect("the replacement failed");
         assert!(error.is_unknown(), "{error}");
         let mark = fs::read_to_string(directory.join(lock_file(0))).unwrap();
         assert!(
@@ -4068,7 +4048,7 @@ exit 0
             "the slot stays owned by a Build that returned: {mark:?}"
         );
 
-        // Docker can stop the Full worker now: the next admission recovers.
+        // Docker can stop the kept worker now: the next admission recovers.
         fs::remove_file(directory.join("fail-stop")).unwrap();
         let mut seen = 0;
         calls_since(directory, &mut seen);
@@ -4076,7 +4056,7 @@ exit 0
         assert!(retried.is_ok(), "{:?}", retried.err());
         assert!(
             calls_since(directory, &mut seen).contains(&format!("rm --force id-{full}")),
-            "the retry did not remove the Full worker"
+            "the retry did not remove the kept worker"
         );
         assert!(fs::read(directory.join(lock_file(0))).unwrap().is_empty());
     }
@@ -4108,7 +4088,6 @@ exit 1
             recorder: None,
         };
         let builder = Builder {
-            access: Access::Full,
             docker: &docker,
             name: crate::builder_name(),
             lock: None,

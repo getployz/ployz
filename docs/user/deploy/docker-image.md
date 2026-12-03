@@ -86,8 +86,8 @@ again:
 ployz deploy web --at sha256:…
 ```
 
-Both run only services that don't reach your data, or that a registry rule covers. For one that
-reaches your data, change **Container image** and deploy it as usual, so you approve the image.
+Both run only services that a registry rule covers. For any other, change **Container image** and
+deploy it as usual, so you approve the image.
 
 To keep a record of each release, give it its own tag, like `1.5.0` or the Git commit, and change
 **Container image** to it. For a private image, write the new digest. Doing that from your CI after it pushes the image is CLI-only:

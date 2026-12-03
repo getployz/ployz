@@ -840,7 +840,6 @@ fn a_service_that_reaches_no_data_walks_its_builders() {
         claimed.sources[0].builders,
         [Builder::Github, Builder::Servers]
     );
-    assert!(claimed.free.is_empty());
 }
 
 /// A stored Preferred Builder that names neither GitHub nor a Server fails only the

@@ -481,10 +481,7 @@ impl LocalMachine {
         login: Option<ployz_core::SealedLogin>,
     ) -> Result<PlacedHolder, Error> {
         if !admitted.signed() {
-            return Err(crate::docker::Error::FreeImage(
-                crate::docker_image::FreeImageRefusal::NoReceipt,
-            )
-            .into());
+            return Err(crate::docker::Error::Unsigned.into());
         }
         self.finish_shared(move |local| async move {
             let docker = local.docker()?;
@@ -1307,20 +1304,6 @@ impl LocalMachine {
         }
     }
 
-    /// Remove the Free Builds' images that went idle, as each Free Build ends, so a
-    /// Server only Cloud deploys to never keeps them all.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, or Docker cannot list
-    /// images or Containers.
-    pub(crate) async fn prune_free_images(&self) -> Result<ImagesRemoved, Error> {
-        self.finish_mutation(move |local| async move {
-            Ok(local.docker()?.images().prune_free_images().await?)
-        })
-        .await
-    }
-
     /// This Machine's Kept Volumes, each measured if there is time.
     ///
     /// # Errors
@@ -2065,41 +2048,21 @@ impl LocalMachine {
         Box::pin(self.converge_now(want, admitted, replaced)).await
     }
 
-    /// The one image `want` may run. A pin and a receipt that name different images are
-    /// refused. An unsigned creation's receipt must hold under this Machine's key; a signed
-    /// creation ignores the receipt.
-    fn runs(&self, want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Result<Runs, Error> {
+    /// The one image `want` may run.
+    fn runs(want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Runs {
         let ContainerWant::Running {
             container: RunTarget::New(new),
             ..
         } = want
         else {
-            return Ok(Runs::Spec);
+            return Runs::Spec;
         };
-        if let (Some(pinned), Some(receipt)) = (&new.image_id, &new.free_receipt)
-            && *pinned != receipt.image
-        {
-            return Err(crate::docker::Error::FreeImage(
-                crate::docker_image::FreeImageRefusal::Conflicts {
-                    pinned: pinned.clone(),
-                    receipt: receipt.image.clone(),
-                },
-            )
-            .into());
-        }
-        let unsigned = admitted.is_some_and(|admitted| !admitted.signed());
         // A registry rule's pull, admitted already, governs over the caller's pin, which
         // admission refused when it named other content.
-        let pinned = admitted
+        admitted
             .and_then(AdmittedSpec::pin)
-            .or(new.image_id.as_ref());
-        match (&new.free_receipt, pinned) {
-            (Some(receipt), _) if unsigned => Ok(Runs::Free(
-                crate::docker_image::FreeImage::check(receipt, self.docker()?.sealing())?,
-            )),
-            (_, Some(pinned)) => Ok(Runs::Pinned(pinned.clone())),
-            (_, None) => Ok(Runs::Spec),
-        }
+            .or(new.image_id.as_ref())
+            .map_or(Runs::Spec, |pinned| Runs::Pinned(pinned.clone()))
     }
 
     fn stop_copy(
@@ -2178,16 +2141,8 @@ impl LocalMachine {
         let replan = (!self.in_switch.held()).then(|| want.clone());
         let mut now = self.container_now(&locator).await?;
         // The one image this request may run, settled before any Container serves it:
-        // every branch below reads it, never the pin or the receipt.
-        let runs = match self.runs(&want, admitted.as_ref()) {
-            Ok(runs) => runs,
-            Err(error) => {
-                return Ok(EnsuredContainer::Refused {
-                    now: redacted(now),
-                    refusal: create_refusal(error)?,
-                });
-            }
-        };
+        // every branch below reads it, never the pin.
+        let runs = Self::runs(&want, admitted.as_ref());
         let admission = admitted
             .as_ref()
             .map_or(ployz_core::Admission::Free, AdmittedSpec::admission);
@@ -2470,7 +2425,6 @@ impl LocalMachine {
                         deployment_id: new.deployment_id,
                         r#gen: new.r#gen,
                         image: match (&runs, new.image_prepared) {
-                            (Runs::Free(free), _) => ImagePull::Free(free),
                             (Runs::Pinned(pin), _) => ImagePull::Pinned(pin),
                             (Runs::Spec, true) => ImagePull::Prepared,
                             // A sealed login opens only if this pull reaches a registry.
@@ -3266,13 +3220,12 @@ fn refuse(reason: ContainerRefusalReason, message: impl Into<String>) -> Contain
     }
 }
 
-/// The one image a request may run: what its spec names, an image ID it is pinned to,
-/// or a Free Build's image whose receipt held. Every Container the request names runs it.
+/// The one image a request may run: what its spec names, or an image ID it is pinned to.
+/// Every Container the request names runs it.
 #[derive(Debug)]
 enum Runs {
     Spec,
     Pinned(ployz_core::ImageDigest),
-    Free(crate::docker_image::FreeImage),
 }
 
 impl Runs {
@@ -3280,7 +3233,6 @@ impl Runs {
         match self {
             Self::Spec => None,
             Self::Pinned(id) => Some(id),
-            Self::Free(free) => Some(free.id()),
         }
     }
 }
@@ -3349,8 +3301,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             | Docker::ImageAbsent { .. }
             | Docker::PlacedImageGone { .. }
             | Docker::PlacedImageDisagrees { .. }
-            | Docker::UnsignedImage(_)
-            | Docker::FreeImage(_)
+            | Docker::Unsigned
             | Docker::DiskFull { .. }
             | Docker::RegistryLogin(
                 LoginRefused::Uppercase(_)

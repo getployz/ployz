@@ -334,14 +334,7 @@ mod tests {
                     proof: Box::new(rule_omitting_every_machine()),
                     login: None,
                 });
-                (
-                    spec,
-                    VersionsView {
-                        versions,
-                        rule,
-                        free: None,
-                    },
-                )
+                (spec, VersionsView { versions, rule })
             })
             .collect();
 

@@ -119,10 +119,10 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Compat:** none
 - **Docs:** builds/build-resources-and-cache.md#free-up-disk-space
 
-### BLD-14 Old built images and unused free-build images are cleaned up
+### BLD-14 Old built images are cleaned up
 - **Surface:** daemon
-- **Reach:** deploy a Git or upload service several times; deploy a service that reaches no data, then fill the Docker disk to nearly full and build again
-- **Proof:** after each deploy only the images in use remain among those Ployz built (`docker image ls`), while pulled images stay; unnamed free-build images unused for over an hour are removed when the disk is nearly full; without `cache_bytes`/`min_free_bytes` a fifth of the Docker disk stays free
+- **Reach:** deploy a Git service several times, then fill the Docker disk to nearly full and build again
+- **Proof:** after each deploy only the images in use remain among those Ployz built (`docker image ls`), while pulled images stay; without `cache_bytes`/`min_free_bytes` a fifth of the Docker disk stays free
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
@@ -136,15 +136,6 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Drive:** verify-server
 - **Compat:** none
 - **Docs:** troubleshooting/builds.md#a-build-says-its-builder-stays-quarantined
-
-### BLD-16 Builds of services that reach no data need no approval
-- **Surface:** daemon
-- **Reach:** on enforcing 0.4 Servers, dashboard **Deploy** (unsigned) of a Git service with no volume, sealed value or login; then add a sealed variable and deploy unsigned again; then a Cluster with one beta.2 Server
-- **Proof:** the free build runs on a Server whatever the build order says and the service deploys; the data-reaching build fails with `No eligible Build Machine was selected; no build was started: Server web-1 (…): This server runs only builds an approved device starts.`; with the old Server it stops with `web-2 can't run web, which builds without approval. Upgrade web-2, then deploy again.`; once signed, the service keeps needing a signature
-- **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
-- **Drive:** verify-dashboard SERVERS=2 FAKE_GITHUB=1; verify-approval-binding
-- **Compat:** Cloud→Server: Servers before this release can't run a build without approval and are named
-- **Docs:** builds/where-builds-run.md#which-builds-need-an-approved-device-or-a-rule
 
 ### BLD-17 Add the GitHub Actions build workflow to a repository
 - **Surface:** dashboard

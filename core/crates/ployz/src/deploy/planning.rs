@@ -2080,13 +2080,7 @@ fn assemble_plan(
             continue;
         }
         waiting.extend(waits);
-        warnings.extend(moved_off(
-            spec,
-            &intent.namespace,
-            snapshot,
-            &intent.options,
-            &operations,
-        ));
+        warnings.extend(moved_off(spec, &intent.namespace, snapshot, &operations));
         if let Some(machine_id) = operations.iter().find_map(|operation| match operation {
             DeployOperation::RunContainer { machine_id, .. }
             | DeployOperation::ReplaceContainer(ReplacementOperation { machine_id, .. }) => {
@@ -2230,7 +2224,6 @@ fn moved_off(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
-    options: &PlanOptions,
     operations: &[DeployOperation],
 ) -> Vec<DeployWarning> {
     if !matches!(requested.mode, ServiceMode::Replicated { .. }) {
@@ -2257,8 +2250,7 @@ fn moved_off(
     if started_on.is_empty() {
         return Vec::new();
     }
-    let candidates =
-        snapshot.candidates(requested, namespace, options.free.contains(&requested.name));
+    let candidates = snapshot.candidates(requested, namespace);
     [Exclusion::Down, Exclusion::Silent, Exclusion::Unreached]
         .into_iter()
         .flat_map(|why| candidates.excluded(why))
@@ -2935,14 +2927,14 @@ fn spread_machines<'snapshot>(
     order: Order,
 ) -> Result<(Vec<&'snapshot MachineObservation>, Vec<RegionAway>), PlanError> {
     if spread.regions().is_empty() {
-        let mut machines = eligible_machines(spread.requested(), namespace, snapshot, options)?;
+        let mut machines = eligible_machines(spread.requested(), namespace, snapshot)?;
         order.apply(&mut machines, namespace, spread.requested(), options);
         return Ok((machines, Vec::new()));
     }
     let mut machines = Vec::new();
     let mut unmatched = Vec::new();
     for share in spread.regions() {
-        match eligible_machines(&share.spec, namespace, snapshot, options) {
+        match eligible_machines(&share.spec, namespace, snapshot) {
             Ok(mut eligible) => {
                 if order == Order::Legacy {
                     order.apply(&mut eligible, namespace, &share.spec, options);
@@ -2974,9 +2966,8 @@ fn eligible_machines<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
-    options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let candidates = placement_candidates(requested, namespace, snapshot, options)?;
+    let candidates = placement_candidates(requested, namespace, snapshot)?;
     let mut unknown = Vec::new();
     let mut machines = Vec::new();
     for (machine, eligibility) in &candidates {
@@ -3216,7 +3207,7 @@ pub(crate) fn destinations<'snapshot>(
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let mut machines = eligible_machines(requested, namespace, snapshot, options)?;
+    let mut machines = eligible_machines(requested, namespace, snapshot)?;
     Order::Weighted.apply(&mut machines, namespace, requested, options);
     let free = |id: &MachineId| {
         snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
@@ -3261,7 +3252,7 @@ pub(crate) fn share_waits(
     snapshot: &DeploySnapshot,
 ) -> bool {
     matches!(
-        eligible_machines(held, namespace, snapshot, &PlanOptions::default()),
+        eligible_machines(held, namespace, snapshot),
         Err(PlanError::RegionUnmatched { .. })
     )
 }
@@ -3271,10 +3262,8 @@ fn placement_candidates<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
-    options: &PlanOptions,
 ) -> Result<Vec<(&'snapshot MachineObservation, ServicePlacementEligibility)>, PlanError> {
-    let candidates =
-        snapshot.candidates(requested, namespace, options.free.contains(&requested.name));
+    let candidates = snapshot.candidates(requested, namespace);
     let placeable = candidates.placeable();
     if placeable.is_empty() {
         return Err(placement_error(requested, &candidates));
@@ -3388,13 +3377,6 @@ fn placement_error(spec: &RequestedServiceSpec, candidates: &Candidates<'_>) -> 
         return PlanError::VolumeOriginsUnchecked {
             service: spec.name.clone(),
             names: unchecked,
-        };
-    }
-    let behind = names(Exclusion::TakesNoFreeReceipt);
-    if !behind.is_empty() {
-        return PlanError::FreeReceiptsUntaken {
-            service: spec.name.clone(),
-            names: behind,
         };
     }
     let mut constraints = Vec::new();

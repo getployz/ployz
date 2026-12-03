@@ -349,10 +349,7 @@ impl Images {
             }),
         };
         let mut references = swept(&store.images, pressure, now);
-        // Before a Build frees cache, a Server whose Builds are all Free has only these.
-        if matches!(threshold, SweepPressure::BuildFloor(_)) {
-            references.extend(self.idle_free(now).await?);
-        }
+        references.extend(self.idle_free(now).await?);
         if let ClusterServices::Known(services) = services {
             references.extend(orphaned(&store.images, services, now));
             references.sort();
@@ -361,24 +358,10 @@ impl Images {
         self.remove_unheld(references).await
     }
 
-    /// Remove the Free Builds' images that went idle.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker cannot list images or Containers; per-reference failures
-    /// are results.
-    pub async fn prune_free_images(&self) -> Result<ImagesRemoved, Error> {
-        let references = self.idle_free(chrono::Utc::now().timestamp()).await?;
-        if references.is_empty() {
-            return Ok(ImagesRemoved::default());
-        }
-        self.remove_images(&references).await
-    }
-
-    /// The Free Builds' images [`idle_untagged`] removes. Only an image a Free Build
-    /// labelled counts, so an untagged image of the host's own stays.
+    /// The retired Free Builds' images [`idle_untagged`] removes. Only an image a Free
+    /// Build labelled counts, so an untagged image of the host's own stays.
     async fn idle_free(&self, now: i64) -> Result<Vec<String>, Error> {
-        let label = format!("{}=true", ployz_build::FREE_IMAGE_LABEL);
+        let label = format!("{RETIRED_FREE_IMAGE_LABEL}=true");
         let untagged = self
             .listed(
                 &HashMap::from([("dangling", vec!["true"]), ("label", vec![label.as_str()])]),
@@ -518,9 +501,11 @@ fn orphaned(images: &[ImageSummary], services: &BTreeSet<String>, now: i64) -> V
         .collect()
 }
 
-/// Untagged images to remove: a Free Build's, which no Container uses and no Build
-/// loaded again for a week, or for an hour when the Docker root is nearly full. The
-/// hour leaves a Free Build's image on the Server until its creation arrives.
+/// The label a retired Free Build put on each image it loaded.
+const RETIRED_FREE_IMAGE_LABEL: &str = "ployz.build.free";
+
+/// Untagged images to remove: a retired Free Build's, which no Container uses and no
+/// Build loaded again for a week, or for an hour when the Docker root is nearly full.
 fn idle_untagged(images: &[ImageSummary], pressure: bool, now: i64) -> Vec<String> {
     let idle = if pressure {
         FRESH_SECONDS

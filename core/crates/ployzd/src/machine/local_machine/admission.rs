@@ -1,9 +1,8 @@
 //! Which specs this Machine makes a Container from. Every spec needs a signature this
 //! Machine checks itself: a signed version a trusted key signed, an automatic deploy
-//! rule's proof of its build, or a caller at Full access. Short of one, only a Free
-//! Build's image whose receipt holds, in a spec that reaches no data, runs. Who admitted a
-//! Container, and when, is kept with it, and an Operator's start of it is checked against
-//! the keys trusted then and its Service's floor. A hook runs once, when it is created.
+//! rule's proof of its build, or a caller at Full access. Who admitted a Container, and
+//! when, is kept with it, and an Operator's start of it is checked against the keys
+//! trusted then and its Service's floor. A hook runs once, when it is created.
 
 use std::{io, sync::Arc};
 
@@ -14,7 +13,7 @@ use ployz_core::{
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionFacts, deploy::Creation, needs_signature, version,
+        VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
 };
 use ployz_decide::service_floor::{self, Refused, Signature};
@@ -58,8 +57,8 @@ pub(crate) enum AdmittedBy {
         service: QualifiedService,
         at: Timestamp,
     },
-    /// A spec that reaches no data, created with no signature: a Free Build's image, or
-    /// a Container from before every creation needed one. It still stops, starts and goes.
+    /// A Container from before every creation needed a signature. It still stops, starts
+    /// and goes.
     Free,
 }
 
@@ -600,26 +599,17 @@ impl LocalMachine {
                 Err(error) => return Err(error),
             }
         }
-        let by = if let Scope::Full(full) = scope {
-            let reach = Reach::of(new.slot.kind, &new.resolved_spec).map_err(|_| {
-                refused(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Payload,
-                })
-            })?;
-            self.full_access(full, service.clone(), reach).await?
-        } else if new.free_receipt.is_some()
-            && needs_signature(
-                creation(new),
-                new.registry_auth.is_some() || new.registry_login.is_some(),
-            )
-            .is_none()
-        {
-            AdmittedBy::Free
-        } else {
+        let Scope::Full(full) = scope else {
             return Err(refused(
                 unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
             ));
         };
+        let reach = Reach::of(new.slot.kind, &new.resolved_spec).map_err(|_| {
+            refused(AuthorityRefusal::Mismatch {
+                field: MismatchField::Payload,
+            })
+        })?;
+        let by = self.full_access(full, service.clone(), reach).await?;
         if self.name_refuses(&by, new.slot.kind, &service).await? {
             return Err(refused(
                 unapproved.unwrap_or(AuthorityRefusal::SignedName { service }),
@@ -846,7 +836,6 @@ impl LocalMachine {
                 answer: AnswerWhen::default(),
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
             }),
             rotation: rotation.clone(),
             run: None,

@@ -544,14 +544,11 @@ fn refusal(
             .iter()
             .find(|container| promoted(snapshot, service, container).is_none())?
     };
-    // Whether the copy carries a Free receipt is the Config Store's to say, which this
-    // plan doesn't read; the move asks before it picks a Server.
     destination_in(
         spec,
         &shares(spec, snapshot, placed),
         &service.namespace,
         snapshot,
-        false,
     )
     .err()
 }
@@ -593,37 +590,17 @@ fn serves_healthy(runtime: &ContainerRuntimeObservation) -> bool {
 
 /// The Server for one more Container of `spec`. A spec whose image is a tag moves only
 /// to a Server that copies its image by ID, so a Server whose row lacks the pinned route
-/// is left out; when only such Servers fit, they need upgrading. A copy that carries a
-/// Free receipt (`free`) moves only to a Server that takes one, by the same rule.
+/// is left out; when only such Servers fit, they need upgrading.
 pub(crate) fn destination(
     spec: &ResolvedServiceSpec,
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
-    free: bool,
 ) -> Result<MachineId, StayReason> {
-    let options = PlanOptions {
-        free: if free {
-            BTreeSet::from([requested.name.clone()])
-        } else {
-            BTreeSet::new()
-        },
-        ..PlanOptions::default()
-    };
-    let no_destination = |error: PlanError| {
-        if let PlanError::FreeReceiptsUntaken { names, .. } = &error {
-            return StayReason::needs_upgrade(
-                names
-                    .iter()
-                    .filter_map(|name| snapshot.machine_named(name))
-                    .map(|observed| MachineRef::from(&observed.machine))
-                    .collect(),
-            );
-        }
-        StayReason::NoDestination {
-            detail: error_chain::row(&error),
-            upgrade: Vec::new(),
-        }
+    let options = PlanOptions::default();
+    let no_destination = |error: PlanError| StayReason::NoDestination {
+        detail: error_chain::row(&error),
+        upgrade: Vec::new(),
     };
     if content_addressed(&spec.container.image) {
         return place_one(requested, namespace, snapshot, &options).map_err(no_destination);
@@ -752,14 +729,13 @@ fn destination_in(
     shares: &[RequestedServiceSpec],
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
-    free: bool,
 ) -> Result<MachineId, StayReason> {
     let mut refused = StayReason::NoDestination {
         detail: "every row of its replicas has its copies".to_owned(),
         upgrade: Vec::new(),
     };
     for held in shares {
-        match destination(spec, held, namespace, snapshot, free) {
+        match destination(spec, held, namespace, snapshot) {
             Ok(id) => return Ok(id),
             Err(reason) => refused = reason,
         }
@@ -1118,13 +1094,11 @@ async fn move_one(
     let source = machine(snapshot, &container.machine_id);
     let from = MachineRef::from(source);
     let spec = &container.resolved_spec;
-    let free = client.carries_free(&container.namespace, spec).await;
     let dest = destination_in(
         spec,
         &shares(spec, snapshot, container),
         &container.namespace,
         snapshot,
-        free,
     )
     .map_err(|reason| match reason {
         StayReason::NoDestination { detail, upgrade } if upgrade.is_empty() => {

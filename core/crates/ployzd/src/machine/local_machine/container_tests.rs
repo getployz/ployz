@@ -540,7 +540,6 @@ mod plan {
             answer: ployz_core::AnswerWhen::Started,
             image_id: None,
             replaces: None,
-            free_receipt: None,
         }
     }
 
@@ -1726,72 +1725,6 @@ esac
             .count()
     }
 
-    /// A free create whose request read the name before a signed create kept it, then
-    /// waited for its turn: it reads the name again in that turn, and makes nothing.
-    #[tokio::test]
-    async fn a_free_create_reads_the_kept_name_again_in_its_turn() {
-        let cluster = crate::sealed_env::test_support::Cluster::new();
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling_with(
-            FakeDocker {
-                named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
-                ..Default::default()
-            },
-            Some(cluster.dir.0.clone()),
-        )
-        .await;
-        let (local, _replica) = with_replica(local).await;
-        let image = ployz_core::ImageDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap();
-        let mut new = new_container("settled");
-        new.free_receipt = Some(
-            local
-                .docker()
-                .unwrap()
-                .sealing()
-                .free_receipt(&image)
-                .unwrap(),
-        );
-        let want = run(new);
-        let admitted = local
-            .clone()
-            .at_operator_scope()
-            .admit_spec(&want, None, &[], crate::machine::Admit::Record)
-            .await
-            .unwrap();
-        assert!(admitted.as_ref().is_some_and(|spec| !spec.signed()));
-        let api = ployz_core::QualifiedService::parse("app/api").unwrap();
-        local
-            .replicated()
-            .unwrap()
-            .keep_signed_service(&api)
-            .await
-            .unwrap();
-
-        let reply = local.ensure_container(want, admitted).await;
-
-        assert!(
-            matches!(
-                reply,
-                Err(super::super::Error::DeployRefused(
-                    ployz_core::authority::AuthorityRefusal::SignedName { ref service }
-                )) if *service == api
-            ),
-            "{reply:?}"
-        );
-        assert!(
-            fake.named_containers
-                .as_ref()
-                .unwrap()
-                .lock()
-                .unwrap()
-                .is_empty()
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
     /// Ployz Cloud never learns of a create this Server's own socket admitted, so it keeps
     /// no name a later Cloud deploy of the Service would be refused under, and reports
     /// free like one.
@@ -2163,71 +2096,6 @@ esac
             assert_eq!(starts(&fake), started, "{state:?}: nothing else started");
             std::fs::remove_dir_all(data_dir).unwrap();
         }
-    }
-
-    /// An unsigned create that adopts a Container another request made in its slot, from
-    /// another Free Build's image, never starts it.
-    #[tokio::test]
-    async fn an_adopted_container_serves_a_receipt_only_for_its_image() {
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        let image = |hex: &str| {
-            crate::docker_image::FreeImage::for_test(
-                ployz_core::ImageDigest::parse(format!("sha256:{}", hex.repeat(64))).unwrap(),
-            )
-        };
-        let mut new = new_container("settled");
-        new.free_receipt = Some(
-            serde_json::from_value(serde_json::json!({
-                "image": format!("sha256:{}", "a".repeat(64)),
-                "mac": "0".repeat(64),
-            }))
-            .unwrap(),
-        );
-        let admitted = local
-            .clone()
-            .at_operator_scope()
-            .admit_spec(&run(new.clone()), None, &[], crate::machine::Admit::Record)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(!admitted.signed());
-        let first = local
-            .create_and_start(
-                new.clone(),
-                Runs::Free(image("a")),
-                (None, None),
-                admitted.clone(),
-                None,
-            )
-            .await
-            .unwrap();
-        assert!(
-            matches!(first, super::super::Made::Acted(_, None)),
-            "{first:?}"
-        );
-        let started = starts(&fake);
-
-        // A second request read the slot empty, then its create adopted the first one's.
-        let adopted = local
-            .create_and_start(new, Runs::Free(image("b")), (None, None), admitted, None)
-            .await
-            .unwrap();
-
-        assert!(
-            matches!(
-                &adopted,
-                super::super::Made::Acted(_, Some(refusal))
-                    if refusal.reason == ployz_core::ContainerRefusalReason::ImageDiffers
-            ),
-            "{adopted:?}"
-        );
-        assert_eq!(starts(&fake), started, "nothing else started");
-        std::fs::remove_dir_all(data_dir).unwrap();
     }
 
     // Catches a preview Writer's start pulling its image with no login, which a private
@@ -3524,7 +3392,6 @@ mod anonymous_volumes {
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces,
-                free_receipt: None,
             };
             let reply = self
                 .local
