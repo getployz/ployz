@@ -60,6 +60,7 @@ pub mod shell;
 pub mod startup_refusal;
 mod storage_capacity;
 pub mod stream;
+pub mod userinfo;
 pub mod value;
 mod volume_copy;
 mod volume_size;

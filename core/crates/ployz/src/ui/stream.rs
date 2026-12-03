@@ -20,7 +20,7 @@ use serde::Serialize;
 use tokio::io::AsyncWrite;
 use tokio_util::sync::CancellationToken;
 
-use super::userinfo;
+use ployz_core::userinfo::{self, Masked};
 
 thread_local! {
     /// The first stdout write error other than a gone reader. Results are
@@ -30,63 +30,6 @@ thread_local! {
 
 /// A stdout writer that dies of SIGPIPE when the reader is gone.
 pub(crate) struct Stdout<W>(pub(super) W);
-
-/// Text for a person, masked token by token before it is passed on. The token after the
-/// last space, tab or line break may still become a URL with user info, so it waits,
-/// through any flush, for the next one or for the drop. A line ending in `\r` goes out
-/// whole.
-pub(crate) struct Masked<W: Write> {
-    inner: W,
-    token: Vec<u8>,
-}
-
-impl<W: Write> Masked<W> {
-    pub(super) fn new(inner: W) -> Self {
-        Self {
-            inner,
-            token: Vec::new(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn written(&self) -> &[u8]
-    where
-        W: AsRef<[u8]>,
-    {
-        self.inner.as_ref()
-    }
-
-    fn pass(&mut self, through: usize) -> io::Result<()> {
-        let rest = self.token.split_off(through);
-        let tokens = std::mem::replace(&mut self.token, rest);
-        self.inner.write_all(&userinfo::mask_bytes(&tokens))
-    }
-}
-
-impl<W: Write> Write for Masked<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.token.extend_from_slice(buf);
-        if let Some(end) = self
-            .token
-            .iter()
-            .rposition(|&byte| userinfo::ends_token(byte))
-        {
-            self.pass(end + 1)?;
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-impl<W: Write> Drop for Masked<W> {
-    fn drop(&mut self) {
-        let _ = self.pass(self.token.len());
-        let _ = self.inner.flush();
-    }
-}
 
 /// stdout through `anstream`, which strips color `--color` turns off.
 #[expect(clippy::disallowed_methods, reason = "this is the stdout accessor")]
