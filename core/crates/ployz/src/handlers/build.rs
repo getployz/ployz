@@ -131,7 +131,7 @@ pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
     ))?;
     runtime.block_on(pushed.untag(&CancellationToken::new()));
     pushed.print(None, None)?;
-    export_cache(&runtime, build, &cancellation);
+    export_cache(&runtime, build, (&cancellation, &CancellationToken::new()));
     Ok(out.end())
 }
 
@@ -209,7 +209,7 @@ fn build_under_rule(
             let reported = report(&pushed.platforms, Some(&token));
             let printed = pushed.print(Some(&token), service);
             runtime.block_on(pushed.untag(&grace.ended));
-            export_cache(&runtime, build, &stop);
+            export_cache(&runtime, build, (&stop, &grace.ended));
             Ok(printed.and(
                 reported
                     .map(drop)
@@ -579,7 +579,7 @@ async fn run(
     wanted: impl Future<Output = Result<(), Error>>,
     (cancellation, grace): (&CancellationToken, &CancellationToken),
 ) -> Result<(Pushed, CapturedBuild), Error> {
-    let token = ployz_build::Cancellation::from(cancellation.clone());
+    let token = ployz_build::Cancellation::from(cancellation.clone()).cleaning_until(grace.clone());
     let building = Arc::clone(&events);
     let (build, built) = tokio::task::spawn_blocking(move || {
         let built = build.execute_local(&token, &|event| building.write(event));
@@ -595,8 +595,12 @@ async fn run(
 
 /// Upload `build`'s cache, which only speeds up the next Build: its failure is a warning
 /// and never reaches the events file.
-fn export_cache(runtime: &tokio::runtime::Runtime, build: CapturedBuild, stop: &CancellationToken) {
-    let export = ployz_build::Cancellation::from(stop.clone());
+fn export_cache(
+    runtime: &tokio::runtime::Runtime,
+    build: CapturedBuild,
+    (stop, grace): (&CancellationToken, &CancellationToken),
+) {
+    let export = ployz_build::Cancellation::from(stop.clone()).cleaning_until(grace.clone());
     let exported = runtime
         .block_on(tokio::task::spawn_blocking(move || {
             build.export_local_cache(&export)

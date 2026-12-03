@@ -137,6 +137,8 @@ pub struct Cancellation {
     spawning: std::sync::Arc<std::sync::Mutex<()>>,
     /// Cleanup stops at it too, so a removal it interrupts leaves the slot marked.
     binding: bool,
+    /// What cleanup stops at instead, when it does not stop at this.
+    cleanup: Option<std::sync::Arc<Cancellation>>,
 }
 
 impl Cancellation {
@@ -171,9 +173,22 @@ impl Cancellation {
         }
     }
 
-    /// `self`, when cleanup obeys it.
+    /// `self`, with the work it stops ending its cleanup at `ended`.
+    #[must_use]
+    pub fn cleaning_until(self, ended: tokio_util::sync::CancellationToken) -> Self {
+        Self {
+            cleanup: Some(std::sync::Arc::new(Self::binding(ended))),
+            ..self
+        }
+    }
+
+    /// What cleanup obeys: `self` when binding, else the one it ends cleanup at.
     pub(crate) fn binds(&self) -> Option<&Self> {
-        self.binding.then_some(self)
+        if self.binding {
+            Some(self)
+        } else {
+            self.cleanup.as_deref()
+        }
     }
 
     pub(crate) fn spawn<T>(&self, spawn: impl FnOnce() -> T) -> Option<T> {
@@ -190,6 +205,7 @@ impl From<tokio_util::sync::CancellationToken> for Cancellation {
             token,
             spawning: std::sync::Arc::default(),
             binding: false,
+            cleanup: None,
         }
     }
 }
