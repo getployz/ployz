@@ -353,6 +353,116 @@ mod scoped {
         );
     }
 
+    fn kept(service: &str, replicas: u32, port: Option<u16>) -> RequestedServiceSpec {
+        serde_json::from_value(json!({
+            "name": service,
+            "mode": { "mode": "replicated", "replicas": replicas },
+            "container": { "image": format!("{service}:1"), "pull_policy": "missing" },
+            "ports": port.map(|port| vec![json!({
+                "mode": "host", "bind": {"kind": "all"}, "published_port": port,
+                "container_port": port, "transport_protocol": "tcp",
+            })]).unwrap_or_default(),
+        }))
+        .unwrap()
+    }
+
+    fn adding(specs: &[RequestedServiceSpec]) -> DeployIntent {
+        let mut intent = DeployIntent::apply_all(
+            Namespace::parse("shop").unwrap(),
+            specs,
+            PlanOptions::default(),
+        );
+        intent.options.admitted_prune = AdmittedPrune::Unbound;
+        intent
+    }
+
+    fn server(id: MachineId) -> String {
+        format!("m{}", u64::from_str_radix(&id.to_string(), 16).unwrap() - 1)
+    }
+
+    fn started(plan: &DeployPlan) -> Vec<(String, MachineId)> {
+        plan.operations()
+            .iter()
+            .filter_map(|operation| {
+                let DeployOperation::RunContainer {
+                    machine_id, spec, ..
+                } = operation
+                else {
+                    return None;
+                };
+                Some((spec.name.to_string(), *machine_id))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_scale_up_on_256_servers_reads_only_the_server_it_picks() {
+        let homes = homes(256).await;
+        let grown = adding(&[
+            kept("web", 2, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ]);
+
+        let (plan, ledger, _) = plan_on(fleet(256, &homes), json!({}), &grown).await;
+
+        let [(ref service, pick)] = started(&plan)[..] else {
+            panic!("{:?}", plan.operations());
+        };
+        assert_eq!(service, "web");
+        assert_eq!(retired(&plan), [container_id("m1-old")]);
+        let mut read = homes.values().copied().map(server).collect::<BTreeSet<_>>();
+        read.insert("m1".to_owned());
+        assert_eq!(asked(&ledger, "list_volumes", false), read);
+        read.insert(server(pick));
+        assert_eq!(asked(&ledger, "list_containers", false), read);
+        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
+    }
+
+    #[tokio::test]
+    async fn a_new_service_whose_pick_holds_its_port_reads_the_next_one() {
+        let homes = homes(256).await;
+        let mut specs = vec![
+            kept("web", 1, None),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ];
+        specs.push(kept("cart", 1, Some(8080)));
+        let arrives = adding(&specs);
+        let listed = |ledger: &[LedgerEntry]| asked(ledger, "list_containers", false);
+
+        let (plan, ledger, _) = plan_on(fleet(256, &homes), json!({}), &arrives).await;
+        let [(_, first)] = started(&plan)[..] else {
+            panic!("{:?}", plan.operations());
+        };
+        assert_eq!(listed(&ledger).len(), 5);
+        assert!(listed(&ledger).contains(&server(first)));
+
+        let mut taken = fleet(256, &homes);
+        taken
+            .machines
+            .iter_mut()
+            .find(|machine| machine.id == first)
+            .unwrap()
+            .containers
+            .first_mut()
+            .unwrap()
+            .ports = vec![
+            serde_json::from_value(json!({
+                "mode": "host", "bind": {"kind": "all"}, "published_port": 8080,
+                "container_port": 8080, "transport_protocol": "tcp",
+            }))
+            .unwrap(),
+        ];
+        let (plan, ledger, _) = plan_on(taken, json!({}), &arrives).await;
+        let [(_, next)] = started(&plan)[..] else {
+            panic!("{:?}", plan.operations());
+        };
+        assert_ne!(next, first);
+        assert_eq!(listed(&ledger).len(), 6);
+        assert!(listed(&ledger).is_superset(&[first, next].map(server).into()));
+    }
+
     fn names(plan: &DeployPlan, server: &str) -> bool {
         plan.preview()
             .warnings
@@ -517,5 +627,285 @@ mod scoped {
         fleet.release_stalls();
 
         assert!(census.late_gaps().await.is_empty());
+    }
+}
+
+mod picks {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::num::{NonZeroU16, NonZeroU32};
+
+    use ployz_core::{
+        BridgeEndpointCapacity, ContainerId, ContainerObservation, DeployIntent, HostBind,
+        MachineId, MachineObservation, MembershipObservation, Namespace, PlacementConstraint,
+        PlanOptions, PortPublication, Region, RequestedServiceSpec, ResolvedUpdateConfig,
+        ServiceMode, ServiceName, TransportProtocol,
+    };
+
+    use crate::deploy::{DeployPlan, DeploySnapshot, plan_deploy};
+    use crate::global_fixtures::{machine, requested, running_on, service_id};
+
+    struct Draw(u64);
+
+    impl Draw {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+
+        fn one_in(&mut self, n: u64) -> bool {
+            self.below(n) == 0
+        }
+    }
+
+    fn service(name: &str, replicas: u32, port: bool) -> RequestedServiceSpec {
+        let mut spec = requested(ServiceMode::Replicated {
+            replicas: NonZeroU32::new(replicas).unwrap(),
+        });
+        spec.name = ServiceName::parse(name).unwrap();
+        spec.container.image = format!("{name}:1");
+        if port {
+            spec.ports = vec![PortPublication::Host {
+                bind: HostBind::All,
+                published_port: NonZeroU16::new(8080).unwrap(),
+                container_port: NonZeroU16::new(8080).unwrap(),
+                transport_protocol: TransportProtocol::Tcp,
+            }];
+        }
+        spec
+    }
+
+    fn by_region(mut spec: RequestedServiceSpec, counts: &[(&str, u32)]) -> RequestedServiceSpec {
+        spec.regions = counts
+            .iter()
+            .map(|(region, count)| {
+                (
+                    Region::parse(*region).unwrap(),
+                    NonZeroU32::new(*count).unwrap(),
+                )
+            })
+            .collect();
+        spec.mode = ServiceMode::Replicated {
+            replicas: NonZeroU32::new(counts.iter().map(|(_, count)| count).sum()).unwrap(),
+        };
+        spec
+    }
+
+    fn copy(
+        id: u64,
+        on: &MachineObservation,
+        namespace: &str,
+        spec: &RequestedServiceSpec,
+    ) -> ContainerObservation {
+        let mut copy = running_on(&on.machine, 'a');
+        copy.try_update(|parts| {
+            parts.container_id = ContainerId::parse(format!("{id:064x}")).unwrap();
+            parts.namespace = Namespace::parse(namespace).unwrap();
+            parts.resolved_spec = spec
+                .to_resolved(service_id('b'), ResolvedUpdateConfig::default())
+                .unwrap();
+        })
+        .unwrap();
+        copy
+    }
+
+    /// A Cluster of 3 to 8 Servers in two regions and none, some taking no services or
+    /// labelled apart, with full bridges and another Namespace's host port about, where
+    /// `web` scales up and `cart` arrives.
+    fn world(seed: u64) -> (DeploySnapshot, DeployIntent) {
+        let mut draw = Draw(seed);
+        let machines = (1..=3 + draw.below(6))
+            .map(|n| {
+                let hex = char::from_digit(u32::try_from(n).unwrap(), 16).unwrap();
+                let mut server = machine(hex, &format!("server-{hex}"));
+                if let Some(region) = ["fsn", "syd"].get(usize::try_from(draw.below(3)).unwrap()) {
+                    server
+                        .labels
+                        .insert("region".parse().unwrap(), region.parse().unwrap());
+                }
+                if draw.one_in(3) {
+                    server
+                        .labels
+                        .insert("tier".parse().unwrap(), "edge".parse().unwrap());
+                }
+                server.accepts_services = !draw.one_in(5);
+                server.runtime.memory_total_bytes = Some((1 + draw.below(8)) << 30);
+                MachineObservation::new(server, MembershipObservation::Up)
+            })
+            .collect::<Vec<_>>();
+        let held = 1 + draw.below(2);
+        let mut web = service("web", u32::try_from(held).unwrap(), draw.one_in(2));
+        let mut containers = Vec::new();
+        for (index, server) in machines.iter().enumerate() {
+            if (index as u64) < held {
+                containers.push(copy(index as u64 + 1, server, "app", &web));
+            }
+            if draw.one_in(3) {
+                containers.push(copy(
+                    100 + index as u64,
+                    server,
+                    "other",
+                    &service("other", 1, true),
+                ));
+            }
+        }
+        let capacity = machines
+            .iter()
+            .map(|server| {
+                let free = [0, 1, 2, 8, 8]
+                    .get(usize::try_from(draw.below(5)).unwrap())
+                    .copied()
+                    .unwrap();
+                (
+                    server.machine.id,
+                    BridgeEndpointCapacity::new(free, 0, ployz_core::FreeAddresses::each(free)),
+                )
+            })
+            .collect();
+        web = match draw.below(3) {
+            0 => by_region(web, &[("fsn", 1 + u32::from(draw.one_in(2))), ("syd", 1)]),
+            _ => {
+                web.mode = ServiceMode::Replicated {
+                    replicas: NonZeroU32::new(u32::try_from(held + 1 + draw.below(2)).unwrap())
+                        .unwrap(),
+                };
+                web
+            }
+        };
+        let mut cart = service(
+            "cart",
+            u32::try_from(1 + draw.below(2)).unwrap(),
+            draw.one_in(2),
+        );
+        match draw.below(3) {
+            0 => {
+                cart.placement.constraints =
+                    [PlacementConstraint::parse("node.labels.tier == edge").unwrap()].into();
+            }
+            1 => cart = by_region(cart, &[("syd", 1)]),
+            _ => {}
+        }
+        let snapshot = DeploySnapshot {
+            machines,
+            containers,
+            capacity: Some(capacity),
+            ..DeploySnapshot::default()
+        };
+        let intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            &[web, cart],
+            PlanOptions::default(),
+        );
+        (snapshot, intent)
+    }
+
+    /// `full` as a scoped plan first reads it: only the Servers holding the Namespace.
+    fn scoped(full: &DeploySnapshot) -> DeploySnapshot {
+        let asked = full
+            .containers
+            .iter()
+            .filter(|copy| copy.namespace.as_str() == "app")
+            .map(|copy| copy.machine_id)
+            .collect::<BTreeSet<_>>();
+        let mut snapshot = read(full, &asked);
+        snapshot.machines.clone_from(&full.machines);
+        snapshot.unasked = full
+            .machines
+            .iter()
+            .map(|server| server.machine.id)
+            .filter(|id| !asked.contains(id))
+            .collect();
+        snapshot
+    }
+
+    fn read(full: &DeploySnapshot, servers: &BTreeSet<MachineId>) -> DeploySnapshot {
+        DeploySnapshot {
+            machines: full
+                .machines
+                .iter()
+                .filter(|server| servers.contains(&server.machine.id))
+                .cloned()
+                .collect(),
+            containers: full
+                .containers
+                .iter()
+                .filter(|copy| servers.contains(&copy.machine_id))
+                .cloned()
+                .collect(),
+            capacity: full.capacity.as_ref().map(|capacity| {
+                capacity
+                    .iter()
+                    .filter(|(id, _)| servers.contains(id))
+                    .map(|(id, free)| (*id, free.clone()))
+                    .collect()
+            }),
+            ..DeploySnapshot::default()
+        }
+    }
+
+    fn placed(plan: &DeployPlan) -> Vec<(String, MachineId, Option<ServiceName>)> {
+        plan.operations()
+            .iter()
+            .map(|operation| {
+                let kind = format!("{operation:?}");
+                (
+                    kind.split(|c: char| !c.is_alphanumeric())
+                        .next()
+                        .unwrap()
+                        .to_owned(),
+                    operation.machine_id(),
+                    operation.service_name().cloned(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn picks_read_live_place_copies_where_reading_every_server_would() {
+        let (mut picked, mut alternates, mut moved) = (0, 0, 0);
+        let mut differ = BTreeMap::new();
+        for seed in 0..600 {
+            let (full, intent) = world(seed);
+            let whole = plan_deploy(&intent, &full);
+            let mut snapshot = scoped(&full);
+            let mut rounds = 0;
+            let reading = |servers: Vec<MachineObservation>| {
+                rounds += 1;
+                let ids = servers.iter().map(|server| server.machine.id).collect();
+                std::future::ready(Ok(read(&full, &ids)))
+            };
+            let picks = super::read_picks(&mut snapshot, &intent, reading).await;
+            let (Ok(()), Ok(plan)) = (picks, plan_deploy(&intent, &snapshot)) else {
+                continue;
+            };
+            picked += usize::from(rounds > 0);
+            alternates += usize::from(rounds > 1);
+            if let Err(widen) = super::planning::witnessed(&plan, &snapshot, &intent) {
+                panic!("seed {seed}: {widen}");
+            }
+            moved += usize::from(!plan.preview().moves.is_empty());
+            let same = whole.as_ref().is_ok_and(|whole| {
+                placed(whole) == placed(&plan)
+                    && whole.preview().waiting == plan.preview().waiting
+                    && whole.preview().blocked.len() == plan.preview().blocked.len()
+            });
+            if !same {
+                differ.insert(
+                    seed,
+                    (
+                        whole
+                            .map(|whole| placed(&whole))
+                            .map_err(|error| error.to_string()),
+                        placed(&plan),
+                    ),
+                );
+            }
+        }
+        assert!(differ.is_empty(), "{differ:#?}");
+        assert!(picked > 150, "{picked} read picks");
+        assert!(alternates > 30, "{alternates} read alternates");
+        assert!(moved > 30, "{moved} moved a copy");
     }
 }

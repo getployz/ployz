@@ -6,7 +6,12 @@
 //! address for the whole Deploy just as a new copy does. Removals free nothing a later
 //! Service of the same Deploy can use.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 use ployz_core::{AddressPart, ContainerAddress, MachineId, ServiceName};
 
@@ -60,22 +65,29 @@ pub(super) type Parts = Arc<BTreeMap<ServiceName, AddressPart>>;
 pub(super) struct CapacityBudget {
     free: Option<BTreeMap<MachineId, Free>>,
     parts: Parts,
+    /// The Servers the snapshot left unasked that any trial of this plan weighed, kept
+    /// across every trial's copy of the budget, whether the plan keeps that trial or not.
+    weighed: Rc<RefCell<BTreeSet<MachineId>>>,
 }
 
 #[derive(Clone)]
 struct Free {
     bridge: i64,
     parts: BTreeMap<AddressPart, i64>,
+    unasked: bool,
 }
 
 impl Free {
-    fn unbounded() -> Self {
+    /// A Server the snapshot left unasked: nothing read there limits it, so placement
+    /// that weighs it leans on room nobody saw.
+    fn unasked() -> Self {
         Self {
             bridge: i64::MAX,
             parts: AddressPart::ALL
                 .into_iter()
                 .map(|part| (part, i64::MAX))
                 .collect(),
+            unasked: true,
         }
     }
 
@@ -87,6 +99,7 @@ impl Free {
                 .into_iter()
                 .map(|part| (part, count(capacity.free_in(part))))
                 .collect(),
+            unasked: false,
         }
     }
 
@@ -108,11 +121,29 @@ impl CapacityBudget {
                 capacity
                     .iter()
                     .map(|(id, capacity)| (*id, Free::of(capacity)))
-                    .chain(snapshot.unasked.iter().map(|id| (*id, Free::unbounded())))
+                    .chain(snapshot.unasked.iter().map(|id| (*id, Free::unasked())))
                     .collect()
             }),
             parts,
+            weighed: Rc::default(),
         }
+    }
+
+    /// Note that placement weighed `machine` for a copy.
+    pub(super) fn weigh(&self, machine_id: &MachineId) {
+        if self
+            .free
+            .as_ref()
+            .and_then(|free| free.get(machine_id))
+            .is_some_and(|free| free.unasked)
+        {
+            self.weighed.borrow_mut().insert(*machine_id);
+        }
+    }
+
+    /// The Servers the snapshot left unasked that placement weighed in any trial.
+    pub(super) fn weighed(&self) -> BTreeSet<MachineId> {
+        self.weighed.borrow().clone()
     }
 
     /// The part `service` takes its new addresses in.
@@ -159,6 +190,7 @@ impl CapacityBudget {
         service: &ServiceName,
         demand: EndpointDemand,
     ) -> bool {
+        self.weigh(machine_id);
         if !self.fits_demand(machine_id, service, demand) {
             return false;
         }

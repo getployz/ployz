@@ -560,6 +560,19 @@ impl DeploySnapshot {
             .map(|(machine, error)| (*machine, error))
     }
 
+    /// Take in `read`, a live read of Servers this snapshot left unasked.
+    pub(crate) fn take_in(&mut self, read: Self) {
+        for machine in &read.machines {
+            self.unasked.remove(&machine.machine.id);
+        }
+        self.containers.extend(read.containers);
+        self.container_failures.extend(read.container_failures);
+        self.container_omissions.extend(read.container_omissions);
+        if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
+            capacity.extend(read);
+        }
+    }
+
     pub(crate) fn machine(&self, id: MachineId) -> Option<&MachineObservation> {
         self.machines
             .iter()

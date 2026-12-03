@@ -264,6 +264,10 @@ impl PlacementState {
     pub(super) fn shared(&self) -> impl Iterator<Item = &ployz_core::DeployWarning> {
         self.shared.values().flatten()
     }
+
+    pub(super) fn weighed(&self) -> BTreeSet<MachineId> {
+        self.capacity.weighed()
+    }
 }
 
 /// Snapshot-local claims, retained per owner so releasing one Container never
@@ -1393,6 +1397,7 @@ fn select_replicated(
                     .get(cursor % machines.len())
                     .expect("eligible Machines are non-empty");
                 cursor += 1;
+                capacity.weigh(&machine_id);
                 if !quota.open(&machine_id) {
                     continue;
                 }

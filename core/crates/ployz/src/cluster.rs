@@ -1211,6 +1211,21 @@ impl Client {
         snapshot_from_partial(machines, live?.containers, volumes, capacity)
             .map_err(ConnectError::Remote)
     }
+
+    /// A Deploy snapshot of Servers placement picked: every Container each holds, for
+    /// its host ports, and its bridge's free addresses. Their Docker Volumes go unread,
+    /// since a pick takes no copy that mounts one.
+    pub(crate) async fn pick_snapshot(
+        &self,
+        machines: Vec<MachineObservation>,
+    ) -> Result<DeploySnapshot, ConnectError> {
+        let (live, capacity) = tokio::join!(
+            self.live_services_from(&machines, EnvironmentValues::Included),
+            capacity::observe(self, &machines),
+        );
+        snapshot_from_partial(machines, live?.containers, PartialResult::empty(), capacity)
+            .map_err(ConnectError::Remote)
+    }
 }
 
 /// A call the router or this client's own deadline shows went unanswered names the

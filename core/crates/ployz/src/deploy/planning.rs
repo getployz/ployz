@@ -97,6 +97,7 @@ struct Planned {
     blocked: Vec<BlockedService>,
     waiting: Vec<WaitingReplicas>,
     strays: BTreeMap<usize, ServiceName>,
+    weighed: BTreeSet<MachineId>,
 }
 
 /// An admitted, immutable sequence of Deploy operations and its informational preview.
@@ -122,6 +123,9 @@ pub struct DeployPlan {
     /// The intent's sealed pull logins, for execution only; never in the preview.
     registry_logins: std::collections::BTreeMap<ployz_core::ServiceName, ployz_core::SealedLogin>,
     facts: Facts,
+    /// The Servers its snapshot left unasked that placement weighed as if empty, so a
+    /// plan holding any rests on room nobody read.
+    weighed: BTreeSet<MachineId>,
 }
 
 /// What the executor reads of the plan's snapshot and removals, never in the preview.
@@ -227,6 +231,7 @@ impl DeployPlan {
             preview: DeployPreview::new(rows, Vec::new(), namespace),
             registry_logins: std::collections::BTreeMap::new(),
             facts: Facts::default(),
+            weighed: BTreeSet::new(),
         }
     }
 
@@ -790,6 +795,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 }
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
+    let weighed = planned.weighed.clone();
     let placed_on = placed_on(&planned, snapshot, namespace);
     let moves = moves(&planned, snapshot, namespace);
     let preview = DeployPreview {
@@ -884,6 +890,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .cloned(),
             strays: planned.strays,
         },
+        weighed,
     }
 }
 
@@ -1073,8 +1080,6 @@ pub(super) enum Widen {
     Waits,
     #[error("it creates Docker Volumes")]
     CreatesVolumes,
-    #[error("it moves a copy")]
-    Moves,
     #[error("it places work on Server {0}, which it didn't list")]
     OffScope(MachineId),
     #[error("Server {0} lists the Namespace, but the entry's runtime rows don't show it yet")]
@@ -1157,6 +1162,14 @@ pub(super) fn scope(
     }
 }
 
+/// The Servers `snapshot` left unasked that planning `intent` weighs as if empty. Each
+/// is a pick to read before planning again. A plan that fails names none.
+pub(super) fn picks(intent: &DeployIntent, snapshot: &DeploySnapshot) -> BTreeSet<MachineId> {
+    plan_operations(intent, snapshot)
+        .map(|planned| planned.weighed)
+        .unwrap_or_default()
+}
+
 pub(super) fn witnessed(
     plan: &DeployPlan,
     snapshot: &DeploySnapshot,
@@ -1169,8 +1182,8 @@ pub(super) fn witnessed(
     if !preview.volumes_to_create.is_empty() {
         return Err(Widen::CreatesVolumes);
     }
-    if !preview.moves.is_empty() {
-        return Err(Widen::Moves);
+    if let Some(machine_id) = plan.weighed.first() {
+        return Err(Widen::OffScope(*machine_id));
     }
     let mounts = intent
         .target
@@ -1190,19 +1203,18 @@ pub(super) fn witnessed(
             .service_name()
             .is_some_and(|name| mounts.contains(name));
         let because = if mounts_a_volume {
-            "it mounts a Volume"
+            Some("it mounts a Volume")
         } else if claims_a_hostname_anew(operation, snapshot, intent) {
-            "it claims a hostname its running copy doesn't publish"
-        } else if replaces_a_serving_copy_there(operation, snapshot) || changes_in_place(operation)
-        {
-            continue;
+            Some("it claims a hostname no running copy of its Service publishes")
         } else {
-            unwitnessed_because(operation)
+            unwitnessed(operation, snapshot, &preview.moves)
         };
-        return Err(Widen::Unwitnessed {
-            service: operation.service_name().cloned(),
-            operation: because,
-        });
+        if let Some(because) = because {
+            return Err(Widen::Unwitnessed {
+                service: operation.service_name().cloned(),
+                operation: because,
+            });
+        }
     }
     Ok(())
 }
@@ -1217,10 +1229,47 @@ fn retires_by_name(operation: &DeployOperation) -> bool {
     )
 }
 
-fn replaces_a_serving_copy_there(operation: &DeployOperation, snapshot: &DeploySnapshot) -> bool {
-    let DeployOperation::ReplaceContainer(replacement) = operation else {
-        return false;
-    };
+/// Why `operation` needs more than the Servers the plan read, if it does. A copy may
+/// start on a Server read live, and a running copy may leave one for another.
+fn unwitnessed(
+    operation: &DeployOperation,
+    snapshot: &DeploySnapshot,
+    moves: &[ployz_core::CopyMove],
+) -> Option<&'static str> {
+    match operation {
+        DeployOperation::ReplaceContainer(replacement) => {
+            (!replaces_a_serving_copy_there(replacement, snapshot))
+                .then_some("it replaces a copy that isn't running")
+        }
+        DeployOperation::RemoveContainer {
+            machine_id,
+            container_id,
+            purpose: ployz_core::RemoveContainerPurpose::Rollout,
+            ..
+        } => (!moves_a_running_copy_off(*machine_id, *container_id, snapshot, moves))
+            .then_some("it takes a copy out"),
+        DeployOperation::RemoveContainer { .. } => Some("it takes a copy out"),
+        DeployOperation::RunContainer { .. }
+        | DeployOperation::UpdateContainer(_)
+        | DeployOperation::WaitHealthy { .. }
+        | DeployOperation::StopContainer {
+            purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
+            ..
+        } => None,
+        DeployOperation::StopContainer { .. } => Some("it takes a copy out"),
+        DeployOperation::RunHook { .. } | DeployOperation::StopHook { .. } => {
+            Some("it runs a hook")
+        }
+        DeployOperation::PrepareVolumes { .. } | DeployOperation::RemoveVolume { .. } => {
+            Some("it prepares or removes Volumes")
+        }
+    }
+}
+
+fn replaces_a_serving_copy_there(
+    replacement: &ReplacementOperation,
+    snapshot: &DeploySnapshot,
+) -> bool {
     snapshot.containers.iter().any(|copy| {
         copy.machine_id == replacement.machine_id
             && copy.container_id == replacement.old_container_id
@@ -1229,6 +1278,25 @@ fn replaces_a_serving_copy_there(operation: &DeployOperation, snapshot: &DeployS
     })
 }
 
+fn moves_a_running_copy_off(
+    machine_id: MachineId,
+    container_id: ContainerId,
+    snapshot: &DeploySnapshot,
+    moves: &[ployz_core::CopyMove],
+) -> bool {
+    snapshot.containers.iter().any(|copy| {
+        copy.machine_id == machine_id
+            && copy.container_id == container_id
+            && super::is_active_runtime(&copy.runtime)
+            && moves
+                .iter()
+                .any(|moved| moved.from == machine_id && moved.service == *copy.service_name())
+    })
+}
+
+/// Whether `operation` publishes a hostname that no serving copy of its Service in the
+/// snapshot publishes. A replacement is vouched for by the copy it replaces, and a new
+/// copy by any serving copy of its Service.
 fn claims_a_hostname_anew(
     operation: &DeployOperation,
     snapshot: &DeploySnapshot,
@@ -1237,47 +1305,24 @@ fn claims_a_hostname_anew(
     let Some(spec) = operation.spec() else {
         return false;
     };
-    let vouching_copy = snapshot.containers.iter().find(|copy| {
-        Some(copy.container_id) == operation.container_id()
-            && copy.machine_id == operation.machine_id()
-            && copy.namespace == intent.namespace
+    let vouching = snapshot.containers.iter().filter(|copy| {
+        copy.namespace == intent.namespace
             && copy.resolved_spec.name == spec.name
             && copy.signed() == intent.options.signs(&spec.name)
+            && match operation.container_id() {
+                Some(container_id) => {
+                    copy.container_id == container_id && copy.machine_id == operation.machine_id()
+                }
+                None => {
+                    super::is_active_runtime(&copy.runtime) && placement::serving_rotation(copy)
+                }
+            }
     });
     explicit_ingress_hosts(&spec.ports).any(|hostname| {
-        !vouching_copy.is_some_and(|copy| {
+        !vouching.clone().any(|copy| {
             explicit_ingress_hosts(&copy.resolved_spec.ports).any(|held| held == hostname)
         })
     })
-}
-
-fn changes_in_place(operation: &DeployOperation) -> bool {
-    matches!(
-        operation,
-        DeployOperation::UpdateContainer(_)
-            | DeployOperation::WaitHealthy { .. }
-            | DeployOperation::StopContainer {
-                purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
-                ..
-            }
-    )
-}
-
-fn unwitnessed_because(operation: &DeployOperation) -> &'static str {
-    match operation {
-        DeployOperation::ReplaceContainer(_) => "it replaces a copy that isn't running",
-        DeployOperation::RunContainer { .. } => "it starts a copy no running copy precedes",
-        DeployOperation::RemoveContainer { .. } | DeployOperation::StopContainer { .. } => {
-            "it takes a copy out"
-        }
-        DeployOperation::RunHook { .. } | DeployOperation::StopHook { .. } => "it runs a hook",
-        DeployOperation::PrepareVolumes { .. } | DeployOperation::RemoveVolume { .. } => {
-            "it prepares or removes Volumes"
-        }
-        DeployOperation::UpdateContainer(_) | DeployOperation::WaitHealthy { .. } => {
-            "it changes a copy in place"
-        }
-    }
 }
 
 fn retirable_services(intent: &DeployIntent, snapshot: &DeploySnapshot) -> Vec<ServiceObservation> {
@@ -1926,6 +1971,7 @@ fn assemble_plan(
         blocked,
         waiting,
         strays: BTreeMap::new(),
+        weighed: budget.placement.weighed(),
     })
 }
 
