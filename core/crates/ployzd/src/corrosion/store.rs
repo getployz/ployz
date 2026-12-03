@@ -73,7 +73,6 @@ pub(crate) struct RuntimeOverlay {
     pub(crate) running_builds: u32,
     pub(crate) pool_committable_bytes: Option<u64>,
     pub(crate) storage: Option<ployz_core::StorageReading>,
-    pub(crate) disk_sync: Option<ployz_core::DiskSyncReading>,
     pub(crate) memory_available_bytes: Option<u64>,
     pub(crate) docker_disk: Option<ployz_core::DockerDiskReading>,
     pub(crate) sealing: Option<ployz_core::Sealing>,
@@ -263,7 +262,6 @@ pub(crate) fn publishable_machine(
             machine.runtime.running_builds = overlay.running_builds;
             machine.runtime.pool_committable_bytes = overlay.pool_committable_bytes;
             machine.runtime.storage = overlay.storage;
-            machine.runtime.disk_sync = overlay.disk_sync;
             machine.runtime.memory_available_bytes = overlay.memory_available_bytes;
             machine.runtime.docker_disk =
                 overlay

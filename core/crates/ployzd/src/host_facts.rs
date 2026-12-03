@@ -2,19 +2,16 @@
 //! under the store, the Machine Pool `zpool list` shows, and how long a synced write takes.
 
 use std::{
-    collections::VecDeque,
     fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
     os::unix::fs::{FileExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
 };
 
-use ployz_core::{
-    DiskSyncReading, MachineId, MachineLayout, MachineRuntime, MachineStorageObservation,
-};
+use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation};
 use tokio_util::sync::CancellationToken;
 
 use crate::machine_pool::{self, DevicePoolFiles};
@@ -74,7 +71,6 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         management_identity: None,
         leaving: false,
         storage: None,
-        disk_sync: None,
         memory_available_bytes: None,
         docker_disk: None,
     }
@@ -112,68 +108,6 @@ fn memory_available_republishes(published: Option<u64>, read: Option<u64>) -> bo
     match (published, read) {
         (Some(published), Some(read)) => published.abs_diff(read) >= MEMORY_AVAILABLE_DRIFT_BYTES,
         (published, read) => published != read,
-    }
-}
-
-const DISK_SYNC_EVERY: Duration = Duration::from_secs(60);
-/// How many of the latest timings the published median covers.
-const DISK_SYNC_TIMINGS: usize = 5;
-const DISK_SYNC_PROBE: &str = "disk-sync-probe";
-
-/// Time one synced 4 KiB write to a probe file in `data_dir` now and every minute, and
-/// send the median of the last five timings on `published` whenever it moves past
-/// [`DiskSyncReading::republishes`]; a write that fails clears it. A Machine-local loop
-/// that only observes: one write at a time, on a blocking thread so a stalled disk holds
-/// no async worker, until `shutdown`.
-pub(crate) async fn time_disk_syncs(
-    data_dir: PathBuf,
-    published: tokio::sync::watch::Sender<Option<DiskSyncReading>>,
-    shutdown: CancellationToken,
-) {
-    let probe = data_dir.join(DISK_SYNC_PROBE);
-    let mut timings = VecDeque::with_capacity(DISK_SYNC_TIMINGS);
-    let mut ticks = tokio::time::interval(DISK_SYNC_EVERY);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            () = shutdown.cancelled() => return,
-            _ = ticks.tick() => {}
-        }
-        let path = probe.clone();
-        let timed = tokio::select! {
-            () = shutdown.cancelled() => return,
-            timed = tokio::task::spawn_blocking(move || time_one_sync(&path)) => timed,
-        };
-        let elapsed = match timed {
-            Ok(Ok(elapsed)) => elapsed,
-            Ok(Err(error)) => {
-                tracing::warn!(probe = %probe.display(), %error, "could not time a synced write");
-                timings.clear();
-                published.send_if_modified(|current| current.take().is_some());
-                continue;
-            }
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
-        };
-        if timings.len() == DISK_SYNC_TIMINGS {
-            timings.pop_front();
-        }
-        timings.push_back(u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX));
-        let Some(median) = ployz_core::median_micros(timings.iter().copied()) else {
-            continue;
-        };
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        published.send_if_modified(|current| {
-            if current.is_some_and(|current| !current.republishes(median, now)) {
-                return false;
-            }
-            *current = Some(DiskSyncReading {
-                write_micros: median,
-                observed_at_unix_seconds: now,
-            });
-            true
-        });
     }
 }
 

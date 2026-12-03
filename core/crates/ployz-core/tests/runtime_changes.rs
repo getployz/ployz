@@ -331,7 +331,6 @@ fn machine() -> Machine {
             management_identity: None,
             leaving: false,
             storage: None,
-            disk_sync: None,
             memory_available_bytes: None,
             docker_disk: None,
         },
