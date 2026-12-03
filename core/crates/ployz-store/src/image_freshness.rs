@@ -12,9 +12,7 @@ use ts_rs::TS;
 use crate::scope::EnvironmentRef;
 use crate::storage::{Tx, now};
 
-/// How long Cloud's last answer for a tag stands before a read asks its registry again,
-/// in seconds.
-const STALE_AFTER: i64 = 5 * 60;
+const STALE_AFTER_SECS: i64 = 5 * 60;
 
 /// Each image Service of an Environment's Saved State that runs a tag on a public
 /// registry, with what it runs and what the tag points to now.
@@ -32,7 +30,6 @@ pub struct ImagesView {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ImageFreshness {
-    /// By the name it runs under.
     pub service: ServiceName,
     /// Its Saved image, a tag.
     pub tag: String,
@@ -142,7 +139,7 @@ pub(crate) fn images(
             running,
             stale: latest
                 .as_ref()
-                .is_none_or(|latest| now() - latest.checked_at > STALE_AFTER),
+                .is_none_or(|latest| now() - latest.checked_at > STALE_AFTER_SECS),
             latest,
         });
     }

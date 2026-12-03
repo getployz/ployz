@@ -1,6 +1,3 @@
-//! A public tag runs as the one digest its Deployment pinned first: every attempt, retry
-//! and rollback of it runs that digest, a new Deploy pins the tag again, and a picked
-//! digest runs whatever the tag points to while Saved State keeps the tag.
 #![expect(
     clippy::indexing_slicing,
     reason = "Fixed results use indexing; missing entries must fail the test."
@@ -103,11 +100,9 @@ fn runs(claimed: &Claimed) -> Option<String> {
         .map(|pin| pin.image.clone())
 }
 
-#[test]
-fn every_attempt_and_retry_runs_the_digest_its_deployment_pinned_first() {
-    let store = backend::open();
-    shop(&store);
-    let first = deploy(&store, 1, BTreeMap::new());
+fn pinned_first(store: &ConfigStore) -> (DeploymentId, String) {
+    shop(store);
+    let first = deploy(store, 1, BTreeMap::new());
     let claimed = store.claim(&first, &runner("a")).unwrap();
     assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
     assert_eq!(runs(&claimed), None);
@@ -120,9 +115,13 @@ fn every_attempt_and_retry_runs_the_digest_its_deployment_pinned_first() {
         )
         .unwrap();
     assert_eq!(ran[&web()].pin.as_ref().unwrap().image, pinned);
+    (first, pinned)
+}
 
-    // The same runner claiming again, and a later lookup that found another digest, run
-    // the first pin.
+#[test]
+fn a_reclaim_runs_the_first_pin_even_when_the_tag_moved() {
+    let store = backend::open();
+    let (first, pinned) = pinned_first(&store);
     let again = store.claim(&first, &runner("a")).unwrap();
     assert!(again.tags.is_empty());
     assert_eq!(runs(&again).as_deref(), Some(pinned.as_str()));
@@ -131,15 +130,24 @@ fn every_attempt_and_retry_runs_the_digest_its_deployment_pinned_first() {
         .pin_tags(&first, &runner("a"), &BTreeMap::from([(web(), moved)]))
         .unwrap();
     assert_eq!(ran[&web()].pin.as_ref().unwrap().image, pinned);
+}
 
-    // Another tag's digest is never taken for this one.
+#[test]
+fn a_pin_of_another_tag_is_refused() {
+    let store = backend::open();
+    let (first, _) = pinned_first(&store);
     let other = format!("ghcr.io/acme/web:2@{}", digest('c'));
     assert!(
         store
             .pin_tags(&first, &runner("a"), &BTreeMap::from([(web(), other)]))
             .is_err()
     );
+}
 
+#[test]
+fn a_retry_runs_the_pin_of_the_deployment_it_retries() {
+    let store = backend::open();
+    let (first, pinned) = pinned_first(&store);
     store
         .record(&first, &runner("a"), RunEvidence::Abandoned)
         .unwrap();
@@ -162,11 +170,15 @@ fn every_attempt_and_retry_runs_the_digest_its_deployment_pinned_first() {
     let retried = store.claim(&retry, &runner("b")).unwrap();
     assert!(retried.tags.is_empty());
     assert_eq!(runs(&retried).as_deref(), Some(pinned.as_str()));
-    store
-        .record(&retry, &runner("b"), RunEvidence::Abandoned)
-        .unwrap();
+}
 
-    // A new Deploy asks the registry again.
+#[test]
+fn a_new_deploy_pins_the_tag_again() {
+    let store = backend::open();
+    let (first, _) = pinned_first(&store);
+    store
+        .record(&first, &runner("a"), RunEvidence::Abandoned)
+        .unwrap();
     let next = deploy(&store, 2, BTreeMap::new());
     let claimed = store.claim(&next, &runner("c")).unwrap();
     assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));

@@ -8,8 +8,8 @@ import { pinImageDigests } from "#/modules/runtime/ployz.server";
  * `view` with each stale tag asked of its registry again first, then read again through `reread`. A registry that
  * doesn't answer leaves its tag as Cloud last saw it.
  */
-export const freshImages = Effect.fn("ConfigStore.freshImages")(function* <E, R>(
-  store: ConfigStore, organizationId: string, view: ImagesView, reread: Effect.Effect<ImagesView, E, R>,
+export const freshImages = Effect.fn("ConfigStore.freshImages")(function* <V extends ImagesView, E, R>(
+  store: ConfigStore, organizationId: string, view: V, reread: Effect.Effect<V, E, R>,
 ) {
   const stale = [...new Set(view.images.filter((image) => image.stale).map((image) => image.tag))];
   if (stale.length === 0) return view;

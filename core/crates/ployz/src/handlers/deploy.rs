@@ -290,7 +290,6 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
     upload_and_ship(matches, &store, request, events, &out)?.finish(out.answer())
 }
 
-/// `deploy SERVICE --at DIGEST`: the one Service it names, at that digest.
 fn picked(
     matches: &ArgMatches,
     services: &[ServiceName],

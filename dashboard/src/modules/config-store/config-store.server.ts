@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigCommand, ConfigCommitted, ConfigQuery, ConfigTrusted, ConfigWritten, DeploymentSummary, EnvironmentRef as StoreEnvironmentRef, ImagesView, PullRequestRef, SystemEvent } from "@ployz/sdk";
+import type { ConfigCommand, ConfigCommitted, ConfigQuery, ConfigTrusted, ConfigWritten, DeploymentSummary, EnvironmentRef as StoreEnvironmentRef, PullRequestRef, SystemEvent } from "@ployz/sdk";
 import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { gatherDomainEvidence, systemDomainEvidence } from "#/modules/config-store/domain-evidence.server";
@@ -234,12 +234,10 @@ export const callStore = <C extends StoreCall>(
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
     if (userId !== null) trusted.user = userId;
     if (call.operation === "read") {
-      const value = yield* storeTry(() => store.read(organizationId, call.query, trusted));
-      // A tag's last answer from its registry goes stale: Cloud asks it again before it answers.
-      if (call.query.query !== "images") return { ok: true, value };
-      const reread = storeTry(() => store.read(organizationId, call.query, trusted));
-      // SAFETY: an `images` query answers with the images view, read again by the same query.
-      return { ok: true, value: yield* freshImages(store, organizationId, value as ImagesView, reread as Effect.Effect<ImagesView, StoreRefused>) };
+      const query = call.query;
+      if (query.query !== "images") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
+      const reread = storeTry(() => store.read(organizationId, query, trusted));
+      return { ok: true, value: yield* freshImages(store, organizationId, yield* reread, reread) };
     }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");

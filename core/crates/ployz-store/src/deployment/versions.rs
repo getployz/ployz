@@ -86,10 +86,8 @@ struct Record {
     /// unchanged.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     recreate: BTreeSet<ServiceName>,
-    /// Services a person picked an image of their Saved repository for, by digest, and
-    /// that image: each runs it, whatever its tag points to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    at: BTreeMap<ServiceName, TagPin>,
+    picked: BTreeMap<ServiceName, TagPin>,
 }
 
 /// Where a Service a Deployment names no pin for takes one from when it is claimed.
@@ -210,7 +208,7 @@ pub(crate) fn post(
                 json!({ "service": body.service, "image": pin.image }),
             ));
         }
-        let pin = match (pin, record.at.get(&body.service)) {
+        let pin = match (pin, record.picked.get(&body.service)) {
             (Some(pin), Some(picked)) if pin != picked => {
                 return Err(error::invalid(
                     format!(
@@ -287,8 +285,8 @@ pub(super) fn replaying(
         .into_iter()
         .filter(|service| ships.contains(service))
         .collect();
-    let at = replayed
-        .at
+    let picked = replayed
+        .picked
         .into_iter()
         .filter(|(service, _)| ships.contains(service))
         .collect();
@@ -298,7 +296,7 @@ pub(super) fn replaying(
         },
         services: Ran::new(),
         recreate,
-        at,
+        picked,
     })
 }
 
@@ -905,7 +903,7 @@ pub(super) fn pinned(
         if record.services.contains_key(&spec.name) {
             continue;
         }
-        let ran = match (record.at.get(&spec.name), &record.origin) {
+        let ran = match (record.picked.get(&spec.name), &record.origin) {
             (Some(picked), _) => Some(runs_picked(spec, picked, namespace)?),
             (None, Origin::Own) => deployed(
                 tx,
@@ -938,7 +936,6 @@ pub(super) fn pinned(
         .collect()
 }
 
-/// What `spec` runs with `picked`, the image a person picked for its tag.
 fn runs_picked(
     spec: &RequestedServiceSpec,
     picked: &TagPin,
@@ -962,9 +959,6 @@ fn runs_picked(
     })
 }
 
-/// What a Deploy of its own Saved revision runs for `spec`: as [`would_run`] says, unless
-/// the pin it would reuse is one no signed version covers, which Cloud resolved: then
-/// `spec` as written, so the tag is pinned again to what it points to now.
 fn deployed(
     tx: &mut dyn Tx,
     (environment, organization): (&str, &str),
@@ -974,32 +968,34 @@ fn deployed(
     let Some(ran) = would_run(tx, environment, (nodes, spec), namespace)? else {
         return Ok(None);
     };
-    if ran.pin.is_none() {
+    if ran.pin.is_none()
+        || last_pin_is_signed(tx, (environment, organization), (nodes, spec), namespace)?
+    {
         return Ok(Some(ran));
     }
-    let last = nodes
-        .iter()
-        .find_map(|node| match node {
-            TargetNode::Service { id, runtime, .. } if *runtime == spec.name => Some(id),
-            TargetNode::Service { .. }
-            | TargetNode::Retire { .. }
-            | TargetNode::Volume { .. }
-            | TargetNode::Config { .. } => None,
-        })
-        .map(|node| last_applied(tx, environment, node.as_str(), &spec.name))
-        .transpose()?
-        .flatten();
-    let signed = match last {
-        Some((_, last)) => {
-            !versions_for(tx, organization, (namespace, &spec.name), last.digest)?.is_empty()
-        }
-        None => true,
+    Ok(written(spec, namespace))
+}
+
+fn last_pin_is_signed(
+    tx: &mut dyn Tx,
+    (environment, organization): (&str, &str),
+    (nodes, spec): (&[TargetNode], &RequestedServiceSpec),
+    namespace: &Namespace,
+) -> Result<bool, RpcError> {
+    let node = nodes.iter().find_map(|node| match node {
+        TargetNode::Service { id, runtime, .. } if *runtime == spec.name => Some(id),
+        TargetNode::Service { .. }
+        | TargetNode::Retire { .. }
+        | TargetNode::Volume { .. }
+        | TargetNode::Config { .. } => None,
+    });
+    let Some(node) = node else {
+        return Ok(true);
     };
-    Ok(if signed {
-        Some(ran)
-    } else {
-        written(spec, namespace)
-    })
+    let Some((_, last)) = last_applied(tx, environment, node.as_str(), &spec.name)? else {
+        return Ok(true);
+    };
+    Ok(!versions_for(tx, organization, (namespace, &spec.name), last.digest)?.is_empty())
 }
 
 /// Each Service of `ran` that runs its Saved image as written, a tag on a public registry
@@ -1164,7 +1160,7 @@ pub(crate) fn pick(
         return Ok(());
     }
     let mut record = record_of(tx, id)?;
-    record.at.extend(picked);
+    record.picked.extend(picked);
     write_record(tx, id, &record)
 }
 

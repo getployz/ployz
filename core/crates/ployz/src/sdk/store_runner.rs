@@ -491,9 +491,6 @@ impl Run {
         Ok(claimed)
     }
 
-    /// Pin each tag `claimed` left unpinned to the digest its registry serves now, and
-    /// record it before any Server is asked: every Server, retry, rollback and drain then
-    /// runs that one image. A registry that can't say fails the Deploy, which runs nothing.
     async fn pin_tags(&self, mut claimed: Claimed) -> Result<Result<Claimed, Failure>, RpcError> {
         if claimed.tags.is_empty() {
             return Ok(Ok(claimed));

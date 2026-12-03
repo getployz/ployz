@@ -221,8 +221,6 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     Ok(done)
 }
 
-/// What `status` says of `image` when its tag points to another digest than the one it
-/// runs, and since when.
 fn new_image(matches: &ArgMatches, image: &ImageFreshness) -> Option<Attention> {
     let latest = image.latest.as_ref()?;
     if image.running.as_deref()? == latest.digest {

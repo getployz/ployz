@@ -70,7 +70,6 @@ type TapInput = {
   readonly classify?: true;
   /** Read whether the Deploy's own tap signs the automatic deploy rule with it. */
   readonly rule?: boolean;
-  /** The digest each named Service runs at, as the Deploy picked it. */
   readonly at?: Readonly<Record<string, string>>;
 };
 
