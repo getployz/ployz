@@ -124,7 +124,7 @@ impl Client {
             match self
                 .destroy_namespace(
                     &namespace.name,
-                    &loss.confirmed_by_name(confirm_data_loss),
+                    &loss.confirmed_for_teardown(confirm_data_loss),
                     VolumeFate::Destroy,
                     cancellation,
                     None,

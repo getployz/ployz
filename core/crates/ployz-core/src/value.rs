@@ -830,7 +830,7 @@ impl fmt::Display for VolumeIncarnation {
 }
 
 /// Which copy of a Docker Volume a delete takes. On the wire `incarnation` is absent for
-/// [`Self::ByName`]: the observer read the Volume from a Machine that can't remove by copy.
+/// [`Self::ByName`].
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(from = "Option<VolumeIncarnation>", into = "Option<VolumeIncarnation>")]
 pub enum VolumeMatch {

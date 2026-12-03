@@ -103,9 +103,12 @@ impl ObservedDataLoss {
     }
 
     /// What a yes to `confirmation`'s Volume names confirms of this observation, whichever
-    /// copy has each name now. Only a teardown of the whole Cluster takes a yes this way.
+    /// copy has each name now.
     #[must_use]
-    pub fn confirmed_by_name(&self, confirmation: &DataLossConfirmation) -> DataLossConfirmation {
+    pub fn confirmed_for_teardown(
+        &self,
+        confirmation: &DataLossConfirmation,
+    ) -> DataLossConfirmation {
         DataLossConfirmation {
             confirmed: self
                 .data_loss

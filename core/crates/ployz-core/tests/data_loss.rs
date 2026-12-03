@@ -121,7 +121,7 @@ fn a_yes_to_a_name_alone_needs_asking_again_once_its_copy_can_be_told() {
     assert_eq!(refused.remade, exact.data_loss);
     assert!(
         exact
-            .require(&exact.confirmed_by_name(&confirmation))
+            .require(&exact.confirmed_for_teardown(&confirmation))
             .is_ok()
     );
 }

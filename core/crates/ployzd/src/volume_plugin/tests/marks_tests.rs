@@ -120,8 +120,8 @@ async fn copy_writer_promotes_a_pulled_slot_in_this_order() {
         [
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
             "zfs receive -A tank/ployz-mirror/data/fs",
-            "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
+            "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
             "zfs get -H -o value ployz:seed tank/ployz-mirror/data/fs",
             "zfs inherit ployz:seed tank/ployz-mirror/data/fs",
@@ -158,8 +158,8 @@ async fn copy_writer_leaves_a_cut_slot_registered_and_drops_the_cut_after_the_re
         trace(&commands(&test)),
         [
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
-            "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
+            "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
             "zfs get -H -o value ployz:seed tank/ployz-mirror/data/fs",
             "zfs get -H -o value ployz:image tank/ployz-mirror/data/fs",
@@ -386,10 +386,10 @@ async fn a_landing_seed_marks_the_slot_before_it_renames_it_the_root() {
         trace(&commands(&test)).get(..8).unwrap(),
         [
             "zfs get -H -o value ployz:pull tank/ployz-mirror/seed",
+            "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/seed/fs",
             "zfs inherit ployz:pulled tank/ployz-mirror/seed/fs",
             "zfs set ployz:seed=77 tank/ployz-mirror/seed/fs",
             "zfs set ployz:promote=on tank/ployz-mirror/seed/fs",
-            "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/seed/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/seed/fs",
             "zfs rename tank/ployz-mirror/seed/fs tank/ployz/seed",
             "zfs get -H -s local -o value ployz:copy-step tank/ployz-mirror/seed",
