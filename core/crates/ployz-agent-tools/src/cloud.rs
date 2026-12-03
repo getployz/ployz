@@ -42,7 +42,6 @@ pub struct ServerReport {
     /// A newer release on its channel, if any.
     pub upgrade: Option<String>,
     pub draining: bool,
-    pub disk: Option<Disk>,
     /// Its `region` label's value, as the Server holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -72,11 +71,6 @@ pub enum ServerState {
     Online,
     Offline,
     Removing,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct Disk {
-    pub total_bytes: u64,
 }
 
 /// The answer to `CloudQuery::Containers`.

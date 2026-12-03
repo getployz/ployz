@@ -381,14 +381,17 @@ impl ContainerRuntime {
             .record()
             .machine()
             .is_some_and(|machine| machine.accepts_builds);
+        let root = root.map(|root| {
+            let floor = sink
+                .build_policy
+                .as_ref()
+                .filter(|_| builds)
+                .and_then(|policy| policy.cache_floor_bytes(root.total()));
+            (root.available(), floor)
+        });
         sink.docker_disk.send_if_modified(|published| {
-            let read = root.map(|root| {
-                let floor = sink
-                    .build_policy
-                    .as_ref()
-                    .filter(|_| builds)
-                    .and_then(|policy| policy.cache_floor_bytes(root.total()));
-                ployz_core::DockerDiskFlags::read(*published, root.available(), floor)
+            let read = root.map(|(free_bytes, floor)| {
+                ployz_core::DockerDiskFlags::read(*published, free_bytes, floor)
             });
             std::mem::replace(published, read) != read
         });
