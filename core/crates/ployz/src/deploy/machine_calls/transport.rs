@@ -26,12 +26,18 @@ pub(in crate::deploy) const RESTART_POLL: Duration = Duration::from_millis(250);
 pub(crate) struct RestartTolerant<'a, C> {
     inner: &'a C,
     cancellation: &'a CancellationToken,
-    /// How many times the entry was dialed again. Calls that met the same closed
-    /// session dial it once between them.
-    sessions: tokio::sync::Mutex<u64>,
+    /// Calls that met the same closed session dial the entry once between them, and
+    /// share what that dial answered.
+    redials: tokio::sync::Mutex<Redials>,
     /// The run's route-ack reads, shared by every Service waiting on them.
     routes: RouteWatch,
     unanswered_reads: Option<UnansweredReads<'a>>,
+}
+
+#[derive(Default)]
+struct Redials {
+    tried: u64,
+    last: Option<Result<(), RedialFailure>>,
 }
 
 struct UnansweredReads<'a> {
@@ -45,7 +51,7 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
         Self {
             inner,
             cancellation,
-            sessions: tokio::sync::Mutex::new(0),
+            redials: tokio::sync::Mutex::default(),
             routes: RouteWatch::default(),
             unanswered_reads: None,
         }
@@ -67,19 +73,19 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
     }
 
     async fn session(&self) -> u64 {
-        *self.sessions.lock().await
+        self.redials.lock().await.tried
     }
 
-    /// Dial the entry again, unless another call already has since `seen`.
+    /// Dial the entry again, unless another call already has since `seen`: then that
+    /// dial's answer.
     async fn redial_since(&self, seen: u64) -> Option<Result<(), RedialFailure>> {
-        let mut sessions = self.sessions.lock().await;
-        if *sessions != seen {
-            return Some(Ok(()));
+        let mut redials = self.redials.lock().await;
+        if redials.tried != seen {
+            return redials.last.clone();
         }
         let answer = self.inner.redial().await;
-        if matches!(answer, Some(Ok(()))) {
-            *sessions += 1;
-        }
+        redials.tried += 1;
+        redials.last.clone_from(&answer);
         answer
     }
 }
