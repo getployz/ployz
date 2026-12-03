@@ -284,9 +284,6 @@ enum Mint {
     /// Any other `Err`: the Machine refused or couldn't be reached
     /// (`ployz::sdk::github_build::github_check_in`).
     Fails,
-    /// An answered refusal from a leaving Machine, which registered no grant: a rule
-    /// build's mint moves on once to another Server
-    /// (`ployz::sdk::github_build::mint_off_departing`).
     Departing,
 }
 
@@ -392,8 +389,6 @@ enum Start {
 enum CheckIn {
     /// The pre-check passed; `mint` is next (`ployz::sdk::github_build::github_check_in`).
     Minting,
-    /// A leaving Machine refused the mint; the one mint on another Server is next
-    /// (`ployz::sdk::github_build::mint_off_departing`).
     MovingOn,
     /// The check-in's own `github_end` Unstarted is next: `OldMint` once `mint` answered
     /// None (`ployz::sdk::github_build::github_check_in`), or `Refused` once an

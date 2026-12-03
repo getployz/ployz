@@ -1063,19 +1063,12 @@ impl LocalMachine {
         .await
     }
 
-    /// Refuse a Build Grant while a Leave removes this Machine or has reset it, naming the
-    /// Server the record still holds. The refusal says no grant was registered.
-    ///
-    /// # Errors
-    /// Returns [`Error::Departing`] while this Machine is leaving.
     pub(crate) fn refuse_departing(&self) -> Result<(), Error> {
-        let record = self.record();
-        let departing = record.phase() == LocalMachinePhase::Resetting
-            || self
-                .containers
-                .as_ref()
-                .is_some_and(|containers| containers.lifecycle().departing());
-        match record.machine() {
+        let departing = self
+            .containers
+            .as_ref()
+            .is_some_and(|containers| containers.lifecycle().departing());
+        match self.record().machine() {
             Some(machine) if departing => Err(Error::Departing {
                 server: machine.name.clone(),
                 source: Box::new(crate::docker::Error::WorkNotAccepted.into()),

@@ -906,7 +906,9 @@ impl MachineRpc for MachineService {
                 };
                 match admitted {
                     Ok(admitted) => Minter::Rule(admitted),
-                    Err(error) => return departed(&local).unwrap_or_else(|| local_error(error)),
+                    Err(error) => {
+                        return leave_refusal(&local).unwrap_or_else(|| local_error(error));
+                    }
                 }
             }
         };
@@ -920,8 +922,8 @@ impl MachineRpc for MachineService {
         .await
         {
             Ok(Ok(minted)) => respond(minted),
-            Ok(Err(refused)) => departed(&local).unwrap_or_else(|| respond(refused)),
-            Err(error) => departed(&local).unwrap_or_else(|| local_error(error)),
+            Ok(Err(refused)) => leave_refusal(&local).unwrap_or_else(|| respond(refused)),
+            Err(error) => leave_refusal(&local).unwrap_or_else(|| local_error(error)),
         }
     }
 
@@ -1624,9 +1626,7 @@ fn request_body(request: Request<OpaquePayload>) -> Result<RpcRequestBody, Statu
         .map_err(invalid_request)
 }
 
-/// A mint that failed while a Leave removes this Machine, answered as the Leave's refusal so
-/// the caller knows no grant was registered here.
-fn departed(local: &LocalMachine) -> Option<Answer> {
+fn leave_refusal(local: &LocalMachine) -> Option<Answer> {
     local.refuse_departing().err().map(local_error)
 }
 

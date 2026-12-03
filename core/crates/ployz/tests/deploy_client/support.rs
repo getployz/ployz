@@ -141,7 +141,6 @@ pub(super) struct DeployService {
     sealing: Option<ployz_core::Sealing>,
     /// It mints and reads Build Grants, as a Machine a GitHub build pushes to.
     grants: bool,
-    /// What a mint answers instead of a grant, once set.
     mint_refusal: Option<RpcError>,
     /// It checks a rule's builds: the first creation proved by a token gets this verified
     /// build back, and the token has expired by the next, so only the verified build
@@ -368,7 +367,6 @@ impl DeployService {
         self
     }
 
-    /// It refuses every mint with `refusal`, registering no grant.
     pub(super) fn refusing_mints(mut self, refusal: RpcError) -> Self {
         self.mint_refusal = Some(refusal);
         self

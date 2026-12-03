@@ -581,3 +581,23 @@ async fn a_machine_that_left_registers_no_build_grant_and_says_it_is_leaving() {
         Some(MachineName::parse("local").unwrap())
     );
 }
+
+#[tokio::test]
+async fn a_grant_arriving_after_a_leave_began_registers_only_once_the_leave_failed() {
+    let test = harness(true).await;
+    let lifecycle = test.local.containers().unwrap().lifecycle();
+    let leave = test.local.claim_whole().await;
+
+    let registering = test.local.unless_departing();
+    tokio::pin!(registering);
+    assert!(futures_util::poll!(&mut registering).is_pending());
+    lifecycle.remove_all_managed().await.unwrap();
+    drop(leave);
+    let Err(Error::Departing { server, .. }) = registering.await else {
+        panic!("a grant registered while this Machine was leaving");
+    };
+    assert_eq!(server, MachineName::parse("local").unwrap());
+
+    lifecycle.departure_failed();
+    test.local.unless_departing().await.unwrap();
+}

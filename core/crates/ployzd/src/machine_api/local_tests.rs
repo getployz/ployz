@@ -6627,6 +6627,7 @@ mod ensure_container {
                 panic!("the open must fail: {response:?}");
             };
             assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+            assert!(error.departure().is_none(), "{error:?}");
         }
 
         #[track_caller]
@@ -6712,7 +6713,6 @@ mod ensure_container {
                 assert!(error.departure().is_some(), "{error:?}");
             }
 
-            // The Leave failed, and the same proof still passes every check.
             fixture.runtime.lifecycle().departure_failed();
             opened_and_failed(&mint_under_rule(&fixture, &record, "leaving").await.unwrap());
             std::fs::remove_dir_all(&fixture.data_dir).unwrap();

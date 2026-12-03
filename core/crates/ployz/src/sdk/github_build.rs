@@ -668,11 +668,7 @@ async fn rule_grant_session(
     };
     let named: Vec<Connection> = connections
         .into_iter()
-        .filter(|connection| {
-            connection
-                .machine_id()
-                .is_some_and(|id| rule.machines.binary_search(id).is_ok())
-        })
+        .filter(|connection| signed_in(rule, connection))
         .collect();
     let Some(first) = rendezvous_pick(service, &named).cloned() else {
         return Err(RpcError::conflict(
@@ -716,12 +712,24 @@ async fn mint_off_departing(
         session.close().await;
         match minted {
             Err(error) if !moved_on && registered_none_while_leaving(&error) => {
-                moved_on = true;
                 connections.retain(|connection| connection.machine_id() != Some(&machine));
+                if !connections
+                    .iter()
+                    .any(|connection| signed_in(rule, connection))
+                {
+                    return Err(error);
+                }
+                moved_on = true;
             }
             minted => return Ok((machine, minted?, foreign)),
         }
     }
+}
+
+fn signed_in(rule: &AutoDeployRule, connection: &Connection) -> bool {
+    connection
+        .machine_id()
+        .is_some_and(|id| rule.machines.binary_search(id).is_ok())
 }
 
 fn registered_none_while_leaving(error: &RpcError) -> bool {
@@ -1282,17 +1290,17 @@ mod tests {
         }
     }
 
-    /// Mints across Servers whose mint answers `refusals` in [`HEXES`] order, and what
-    /// each Server received.
+    struct MintedAcross {
+        minted: Result<(MachineId, ployz_core::BuildGrantMinted, Vec<MachineId>), RpcError>,
+        mints: Vec<usize>,
+    }
+
     async fn mint_across(
         service: &QualifiedService,
-        refusals: [Option<RpcError>; 3],
-    ) -> (
-        Result<(MachineId, ployz_core::BuildGrantMinted, Vec<MachineId>), RpcError>,
-        Vec<usize>,
-    ) {
+        refusals: &[Option<RpcError>],
+    ) -> MintedAcross {
         let mut servers = Vec::new();
-        for (hex, refusal) in HEXES.into_iter().zip(refusals) {
+        for (hex, refusal) in HEXES.into_iter().zip(refusals.iter().cloned()) {
             let (id, service) = grant_service(hex, cluster(), |_| {});
             let service = match refusal {
                 Some(refusal) => service.refusing_mints(refusal),
@@ -1316,29 +1324,39 @@ mod tests {
                 mutations.load(Ordering::SeqCst)
             })
             .collect();
-        (minted, mints)
+        MintedAcross { minted, mints }
     }
 
     #[tokio::test]
     async fn a_rule_grant_moves_on_once_from_a_server_that_is_leaving() {
         let (service, first) = service_preferring_a_non_entry_server();
         let refusals = ids().map(|id| (id == first).then(|| leaving("sa")));
-        let (minted, mints) = mint_across(&service, refusals).await;
+        let MintedAcross { minted, mints } = mint_across(&service, &refusals).await;
         let (machine, ..) = minted.unwrap();
         assert_ne!(machine, first, "the leaving Server registered nothing");
         assert_eq!(mints.iter().sum::<usize>(), 2, "{mints:?}");
 
-        let (minted, mints) = mint_across(&service, ids().map(|_| Some(leaving("sa")))).await;
+        let MintedAcross { minted, mints } =
+            mint_across(&service, &ids().map(|_| Some(leaving("sa")))).await;
         let error = minted.expect_err("every Server is leaving");
         assert!(error.departure().is_some(), "{error:?}");
         assert_eq!(mints.iter().sum::<usize>(), 2, "one move only: {mints:?}");
     }
 
     #[tokio::test]
+    async fn a_rule_grant_whose_only_server_is_leaving_says_so() {
+        let (service, _) = service_preferring_a_non_entry_server();
+        let MintedAcross { minted, mints } = mint_across(&service, &[Some(leaving("sa"))]).await;
+        let error = minted.expect_err("the only Server is leaving");
+        assert!(error.departure().is_some(), "{error:?}");
+        assert_eq!(mints, [1]);
+    }
+
+    #[tokio::test]
     async fn a_rule_grant_refused_for_any_other_reason_tries_no_other_server() {
         let (service, first) = service_preferring_a_non_entry_server();
         let refusals = ids().map(|id| (id == first).then(|| RpcError::conflict("refused")));
-        let (minted, mints) = mint_across(&service, refusals).await;
+        let MintedAcross { minted, mints } = mint_across(&service, &refusals).await;
         assert_eq!(minted.expect_err("refused").code, RpcErrorCode::Conflict);
         assert_eq!(mints.iter().sum::<usize>(), 1, "{mints:?}");
     }
