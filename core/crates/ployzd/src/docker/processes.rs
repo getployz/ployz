@@ -5,11 +5,13 @@
 
 use std::{collections::HashSet, io};
 
+use rustix::fd::OwnedFd;
+
 /// One process, told apart from a later one the kernel gives the same PID.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Process {
     pid: i32,
-    start: u64,
+    start: BootTicks,
 }
 
 /// What `/proc/<pid>/stat` says of a running process.
@@ -21,6 +23,10 @@ struct Stat {
 impl Stat {
     /// The process at `pid`, `None` once it exited.
     fn read(pid: i32) -> io::Result<Option<Self>> {
+        Ok(Self::read_entry(pid)?.and_then(|(exited, stat)| (!exited).then_some(stat)))
+    }
+
+    fn read_entry(pid: i32) -> io::Result<Option<(bool, Self)>> {
         let Some(stat) = read_live(pid, "stat")? else {
             return Ok(None);
         };
@@ -35,16 +41,16 @@ impl Stat {
         else {
             return Err(unreadable());
         };
-        if matches!(*state, "Z" | "X") {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            process: Process {
-                pid,
-                start: start.parse().map_err(|_| unreadable())?,
+        Ok(Some((
+            matches!(*state, "Z" | "X"),
+            Self {
+                process: Process {
+                    pid,
+                    start: BootTicks(start.parse().map_err(|_| unreadable())?),
+                },
+                parent: parent.parse().map_err(|_| unreadable())?,
             },
-            parent: parent.parse().map_err(|_| unreadable())?,
-        }))
+        )))
     }
 }
 
@@ -61,6 +67,45 @@ fn read_live(pid: i32, file: &str) -> io::Result<Option<String>> {
         }
         Err(error) => Err(error),
     }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct BootTicks(u64);
+
+/// CLOCK_BOOTTIME in the clock ticks `/proc/<pid>/stat` counts a process's start in, rounded
+/// down as the kernel rounds that start.
+pub(super) fn boot_ticks() -> BootTicks {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    let hz = rustix::param::clock_ticks_per_second();
+    BootTicks(
+        u64::try_from(now.tv_sec).unwrap_or_default() * hz
+            + u64::try_from(now.tv_nsec).unwrap_or_default() * hz / 1_000_000_000,
+    )
+}
+
+/// Whether the process a pidfd holds still runs: the pidfd reads readable once it exited.
+fn runs(process: &OwnedFd) -> io::Result<bool> {
+    let mut fds = [rustix::event::PollFd::new(
+        process,
+        rustix::event::PollFlags::IN,
+    )];
+    let now = rustix::event::Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    Ok(rustix::event::poll(&mut fds, Some(&now))? == 0)
+}
+
+pub(super) enum AtPid {
+    Exec,
+    OutsideCgroup,
+    ExecGone,
+}
+
+struct Held {
+    start: BootTicks,
+    inside: bool,
+    from_outside: bool,
 }
 
 /// A Container's cgroup, read before an exec in it starts, with the processes started into it
@@ -98,6 +143,51 @@ impl Cgroup {
     /// Its `/proc` entry can't be read.
     pub(super) fn holds(&self, pid: i32) -> io::Result<Option<bool>> {
         Ok(read_live(pid, "cgroup")?.map(|read| read == self.path))
+    }
+
+    pub(super) fn exec_at(
+        &self,
+        pid: i32,
+        process: &OwnedFd,
+        first_seen: BootTicks,
+    ) -> io::Result<AtPid> {
+        let Some(held) = self.read_held(pid, process)? else {
+            return Ok(AtPid::ExecGone);
+        };
+        Ok(
+            if held.start > first_seen || (held.inside && !held.from_outside) {
+                AtPid::ExecGone
+            } else if held.inside {
+                AtPid::Exec
+            } else {
+                AtPid::OutsideCgroup
+            },
+        )
+    }
+
+    fn read_held(&self, pid: i32, process: &OwnedFd) -> io::Result<Option<Held>> {
+        loop {
+            let Some((_, stat)) = Stat::read_entry(pid)? else {
+                return Ok(None);
+            };
+            let Some(inside) = self.holds(pid)? else {
+                return Ok(None);
+            };
+            let from_outside = stat.parent == self.shim || self.holds(stat.parent)? != Some(true);
+            let Some((_, again)) = Stat::read_entry(pid)? else {
+                return Ok(None);
+            };
+            if !runs(process)? {
+                return Ok(None);
+            }
+            if again.parent == stat.parent {
+                return Ok(Some(Held {
+                    start: stat.process.start,
+                    inside,
+                    from_outside,
+                }));
+            }
+        }
     }
 
     /// Whether a process in the cgroup may be an exec Docker started since [`Self::read`]: one
@@ -139,5 +229,27 @@ impl Cgroup {
             }
         }
         Ok(members)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_of_the_containers_process_is_no_exec() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .unwrap();
+        let pid = rustix::process::Pid::from_child(&child);
+        let process =
+            rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).unwrap();
+        let cgroup = Cgroup::read(std::process::id()).unwrap();
+
+        let at_pid = cgroup.exec_at(pid.as_raw_nonzero().get(), &process, boot_ticks());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(matches!(at_pid, Ok(AtPid::ExecGone)));
     }
 }

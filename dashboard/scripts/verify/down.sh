@@ -16,6 +16,7 @@ for process in idle seed-uptime worker vite inngest hosted-dns fake-github fake-
   for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
   kill -KILL -- "-$pid" 2>/dev/null || true
 done
+rm -rf "${TMPDIR:-/tmp}/ployz-fake-github-$(printf %s "$dash" | sha1sum | cut -c1-12)"
 docker rm --force "$name" "$name-mailpit" >/dev/null 2>&1 || true
 if [ "${KEEP_BROWSER:-0}" != 1 ]; then
   for session in "$name" "$name-bob"; do agent-browser --session "$session" close >/dev/null 2>&1 || true; done

@@ -362,6 +362,17 @@ impl LocalMachine {
         self.commit_turn(&Work::Service(service.clone())).await
     }
 
+    pub(crate) async fn unless_departing(&self) -> Result<ServiceTurn, Error> {
+        let turn = self.commit_turn(&Work::Free).await?;
+        self.refuse_departing()?;
+        Ok(turn)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn claim_whole(&self) -> Claimed {
+        self.claim_all(&Work::Whole).await
+    }
+
     /// `work`'s commit claims, with the caller's access checked under them.
     async fn commit_turn(&self, work: &Work<QualifiedService>) -> Result<ServiceTurn, Error> {
         let claims = self.claim(work.commit()).await;

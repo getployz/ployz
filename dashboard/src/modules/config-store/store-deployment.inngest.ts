@@ -31,6 +31,8 @@ export const RUN_STORE_DEPLOYMENT_FUNCTION_ID = "run-store-deployment";
 /** A step's tries past its first. Each step gets them anew. */
 const STORE_DEPLOYMENT_RETRIES = 2;
 const SERVERS_UNCHECKED = "Couldn't check whether your servers can deploy this. Nothing was deployed. Try again.";
+const upgradeFirst = (lacking: readonly string[]) =>
+  `Deploys need a newer Ployz on ${lacking.join(", ")}. Upgrade ${lacking.length === 1 ? "it" : "them"}, then deploy again.`;
 
 /**
  * Cloud's worker runs each admitted Config Store Deployment: one step claims, prepares, confirms and records it in
@@ -69,7 +71,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       )));
       const servers = Array.isArray(read) ? { checked: true as const, lacking: read } : read;
       if (!servers.checked || servers.lacking.length > 0) {
-        const failure = servers.checked ? `Deploys need a newer Ployz on ${servers.lacking.join(", ")}` : SERVERS_UNCHECKED;
+        const failure = servers.checked ? upgradeFirst(servers.lacking) : SERVERS_UNCHECKED;
         const failed = await step.run("servers-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, failure)));
         await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
         return failed;

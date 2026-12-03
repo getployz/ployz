@@ -13,7 +13,7 @@ pub use crate::config_item::{
     DeleteConfig, DetachConfig, PutConfigFile, RemoveConfigFile, RenameConfig,
 };
 pub use crate::deployment::admit::{
-    Admit, AdmitRemoval, Cancel, Deploy, Reapply, Retry, ShutDown, Start,
+    Admit, AdmitRemoval, Cancel, Deploy, Latest, Reapply, Retry, ShutDown, Start,
 };
 pub use crate::project::{
     CreateEnvironment, CreateProject, EnvironmentCreated, ProjectCreated, ProjectSummary,

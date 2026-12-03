@@ -1230,6 +1230,20 @@ impl LocalMachine {
         .await
     }
 
+    pub(crate) fn refuse_departing(&self) -> Result<(), Error> {
+        let departing = self
+            .containers
+            .as_ref()
+            .is_some_and(|containers| containers.lifecycle().departing());
+        match self.record().machine() {
+            Some(machine) if departing => Err(Error::Departing {
+                server: machine.name.clone(),
+                source: Box::new(crate::docker::Error::WorkNotAccepted.into()),
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Start or reconcile image ingest without taking a turn in Machine admission:
     /// a Build Grant mint answers while a Deploy or image transfer runs. The ingest
     /// serializes its own reconciliation, and daemon shutdown removes its helper, so a

@@ -109,11 +109,6 @@ impl Withheld {
 
 impl LogExcerpt {
     /// Scrub raw log `frames`, chunks of one stream in order, into text that can be shown.
-    ///
-    /// Order matters: frames are joined first so a value split across two is still matched;
-    /// then each Sealed value's exact, base64 and url-encoded forms become `[secret NAME]`,
-    /// longest first; then secret-shaped patterns become `[redacted]`; caps apply last, so a
-    /// cut never exposes the prefix of a value it would otherwise have matched.
     #[must_use]
     pub fn scrub(
         frames: impl IntoIterator<Item = String>,
@@ -124,6 +119,7 @@ impl LogExcerpt {
         let mut redacted = 0;
         let text = SealedForms::compile(sealed).scrub(&text, &mut redacted);
         let text = scrub_patterns(&text, &mut redacted);
+        let text = crate::userinfo::mask(&text);
         let (lines, cut) = capped(&text, cap);
         Self {
             lines,

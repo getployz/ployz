@@ -1,3 +1,4 @@
+import type { MachineRuntime } from "@ployz/sdk";
 import type { RuntimeLensStatus, RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 
 export type ServerStatus = "online" | "building" | "offline" | "unknown";
@@ -8,7 +9,10 @@ export function volumeSupportText(storage: RuntimeMachineRecord["storage"]) {
     : storage === "stateless" ? "Docker only" : "Managed volumes available";
 }
 
-type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "runningBuilds" | "unanswered">;
+export const isBuilding = (runtime: Pick<MachineRuntime, "building" | "running_builds">): boolean =>
+  runtime.building ?? (runtime.running_builds ?? 0) > 0;
+
+type StatusEvidence = Pick<RuntimeMachineRecord, "membership" | "building" | "unanswered">;
 
 /**
  * The one word a Server's status shows. A `suspect` Server still reads online: SWIM settles suspicion to up or
@@ -20,7 +24,7 @@ export function serverStatus(machine: StatusEvidence): ServerStatus {
   switch (machine.membership) {
     case "up":
     case "suspect":
-      return machine.runningBuilds > 0 ? "building" : "online";
+      return machine.building ? "building" : "online";
     case "down":
       return "offline";
     default:

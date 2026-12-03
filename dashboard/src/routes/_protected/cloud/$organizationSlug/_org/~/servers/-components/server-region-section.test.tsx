@@ -47,8 +47,8 @@ afterEach(() => {
 function machine(id: string, region: string | null): RuntimeMachineRecord {
   return {
     id: id.repeat(32), name: `server-${id}`, subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: false, acceptsServices: true,
-    storage: "pool", buildConcurrency: null, region, labels: {}, effectiveBuildConcurrency: 1, runningBuilds: 0, daemonVersion: "0.3.0-beta.2", capabilities: [],
-    poolCommittableBytes: null, sealing: null, membership: "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
+    storage: "pool", buildConcurrency: null, region, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0-beta.2", capabilities: [],
+    sealing: null, membership: "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
   };
 }
 

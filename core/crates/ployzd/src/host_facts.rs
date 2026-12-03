@@ -12,7 +12,6 @@ use std::{
 };
 
 use ployz_core::{MachineId, MachineLayout, MachineRuntime, MachineStorageObservation};
-use tokio_util::sync::CancellationToken;
 
 use crate::machine_pool::{self, DevicePoolFiles};
 
@@ -60,8 +59,8 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         memory_total_bytes: crate::host_capacity::memory_capacity()
             .ok()
             .map(|(total, _)| total),
-        running_builds: 0,
-        pool_committable_bytes: None,
+        building: None,
+        legacy_running_builds: 0,
         sealing: None,
         // Corrosion syncs each commit; on tmpfs a sync reaches only memory.
         store_syncs_commits: store_filesystem.as_deref().map(|name| name != "tmpfs"),
@@ -71,43 +70,8 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         management_identity: None,
         leaving: false,
         storage: None,
-        memory_available_bytes: None,
-        docker_disk: None,
-    }
-}
-
-const MEMORY_AVAILABLE_EVERY: Duration = Duration::from_secs(30);
-const MEMORY_AVAILABLE_DRIFT_BYTES: u64 = 256 << 20;
-
-pub(crate) async fn read_memory_available(
-    published: tokio::sync::watch::Sender<Option<u64>>,
-    shutdown: CancellationToken,
-) {
-    let mut ticks = tokio::time::interval(MEMORY_AVAILABLE_EVERY);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            () = shutdown.cancelled() => return,
-            _ = ticks.tick() => {}
-        }
-        let read = crate::host_capacity::memory_capacity()
-            .inspect_err(|error| tracing::warn!(%error, "could not read available memory"))
-            .ok()
-            .map(|(_, available)| available);
-        published.send_if_modified(|current| {
-            if !memory_available_republishes(*current, read) {
-                return false;
-            }
-            *current = read;
-            true
-        });
-    }
-}
-
-fn memory_available_republishes(published: Option<u64>, read: Option<u64>) -> bool {
-    match (published, read) {
-        (Some(published), Some(read)) => published.abs_diff(read) >= MEMORY_AVAILABLE_DRIFT_BYTES,
-        (published, read) => published != read,
+        docker_disk_flags: None,
+        legacy_docker_disk: None,
     }
 }
 
@@ -261,26 +225,6 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-
-    #[test]
-    fn available_memory_republishes_on_a_real_move_not_a_wobble_across_a_gibibyte() {
-        let gib = 1 << 30;
-        assert!(memory_available_republishes(None, Some(gib)));
-        assert!(!memory_available_republishes(
-            Some(gib + (10 << 20)),
-            Some(gib - (10 << 20))
-        ));
-        assert!(memory_available_republishes(
-            Some(gib),
-            Some(gib + (256 << 20))
-        ));
-        assert!(memory_available_republishes(
-            Some(gib),
-            Some(gib - (256 << 20))
-        ));
-        assert!(memory_available_republishes(Some(gib), None));
-        assert!(!memory_available_republishes(None, None));
-    }
 
     #[test]
     fn filesystem_names_cover_the_ones_that_refuse_synchronous_writes() {

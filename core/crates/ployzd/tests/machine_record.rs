@@ -396,8 +396,8 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
         os_pretty_name: "stale".into(),
         kernel_version: "stale".into(),
         memory_total_bytes: None,
-        running_builds: 0,
-        pool_committable_bytes: None,
+        building: None,
+        legacy_running_builds: 0,
         sealing: None,
         store_filesystem: None,
         store_syncs_commits: None,
@@ -406,8 +406,8 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
         management_identity: None,
         leaving: false,
         storage: None,
-        memory_available_bytes: None,
-        docker_disk: None,
+        docker_disk_flags: None,
+        legacy_docker_disk: None,
     })
     .unwrap();
     fs::write(&path, serde_json::to_vec_pretty(&stale).unwrap()).unwrap();

@@ -10,7 +10,7 @@ import { organizationPairing } from "#/modules/runtime/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { type ServerUpgradeRequestedEventData, createCliServerUpgradeRequestedEvent, serverUpgradeRequested } from "#/modules/server-upgrade/server-upgrade.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
-import { serverStatus, sortServers } from "#/modules/machines/server-status";
+import { isBuilding, serverStatus, sortServers } from "#/modules/machines/server-status";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { machineUpgradeAttemptId, rpcErrorCode, rpcErrorMessage } from "#/modules/runtime/ployz.server";
@@ -184,7 +184,7 @@ const observeOnlineServers = Effect.fn("ServerUpgrade.observeOnline")(function* 
   const session = yield* openSession(organizationId);
   const { machines } = yield* session.listMachines().pipe(Effect.timeout(RUNTIME_ROWS_TIMEOUT_MS));
   return machines.flatMap(({ machine, membership }) =>
-    serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: false }) === "online"
+    serverStatus({ membership, building: isBuilding(machine.runtime), unanswered: false }) === "online"
       ? [{ id: machine.id, name: machine.name, version: machine.runtime.daemon_version }]
       : []);
 }, Effect.scoped);

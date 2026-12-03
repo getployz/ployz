@@ -284,6 +284,7 @@ enum Mint {
     /// Any other `Err`: the Machine refused or couldn't be reached
     /// (`ployz::sdk::github_build::github_check_in`).
     Fails,
+    Departing,
 }
 
 /// A digest for what the grant's Machine received: the model tracks only that it did.
@@ -389,6 +390,7 @@ enum Start {
 enum CheckIn {
     /// The pre-check passed; `mint` is next (`ployz::sdk::github_build::github_check_in`).
     Minting,
+    MovingOn,
     /// The check-in's own `github_end` Unstarted is next: `OldMint` once `mint` answered
     /// None (`ployz::sdk::github_build::github_check_in`), or `Refused` once an
     /// enforcing Machine refused it.
@@ -1397,6 +1399,20 @@ const COVERAGE: &[Coverage] = &[
         },
     },
     Coverage {
+        name: "a leaving Machine refuses the mint, and it moves on to another Server",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            took(
+                state.took,
+                Branch::Minted {
+                    request: Request::Job,
+                    mint: Mint::Departing,
+                },
+            )
+        },
+    },
+    Coverage {
         name: "the mint fails, and the check-in fails",
         on: everywhere,
         omit: None,
@@ -2098,7 +2114,7 @@ impl BuildHandoff {
         pick: Pick,
     ) -> Result<Option<CheckIn>, ()> {
         match at {
-            CheckIn::Minting => {
+            CheckIn::Minting | CheckIn::MovingOn => {
                 let Pick::Mint(mint) = pick else {
                     unreachable!("a mint is offered only its answers")
                 };
@@ -2108,6 +2124,7 @@ impl BuildHandoff {
                     Mint::Old => Ok(Some(CheckIn::Unstarted(Why::OldMint))),
                     Mint::Enforced => Ok(Some(CheckIn::Unstarted(Why::Refused))),
                     Mint::Fails => Err(()),
+                    Mint::Departing => Ok(Some(CheckIn::MovingOn)),
                 }
             }
             CheckIn::Unstarted(why) => {
@@ -2297,13 +2314,17 @@ impl BuildHandoff {
                 Pick::Grant(GrantRead::Unreachable),
             ]
         };
-        let mints = || {
-            vec![
+        let mints = |at: CheckIn| {
+            let mut mints = vec![
                 Pick::Mint(Mint::Minted),
                 Pick::Mint(Mint::Old),
                 Pick::Mint(Mint::Enforced),
                 Pick::Mint(Mint::Fails),
-            ]
+            ];
+            if at == CheckIn::Minting {
+                mints.push(Pick::Mint(Mint::Departing));
+            }
+            mints
         };
         match who {
             Who::Walk => match state.walk {
@@ -2345,7 +2366,7 @@ impl BuildHandoff {
                 | Job::Reporting(_)
                 | Job::Finishing(Finish::Read | Finish::Settle(_))
                 | Job::Waking => vec![Pick::Go],
-                Job::CheckingIn(CheckIn::Minting) => mints(),
+                Job::CheckingIn(at @ (CheckIn::Minting | CheckIn::MovingOn)) => mints(at),
                 // A lost grant admits no push (`ployzd::management::build_grant::BuildGrants::admit`).
                 Job::Building if state.lost => vec![Pick::ReportFailed, Pick::Quit],
                 Job::Building => vec![Pick::Push, Pick::ReportFailed, Pick::Quit],
@@ -2355,7 +2376,7 @@ impl BuildHandoff {
             },
             Who::Again => match state.again {
                 Again::Unsent if !state.completed && state.job != Job::Exited => vec![Pick::Go],
-                Again::CheckingIn(CheckIn::Minting) => mints(),
+                Again::CheckingIn(at @ (CheckIn::Minting | CheckIn::MovingOn)) => mints(at),
                 Again::CheckingIn(CheckIn::Unstarted(_) | CheckIn::Committing) => vec![Pick::Go],
                 Again::Unsent | Again::Absent | Again::Returned => Vec::new(),
             },
@@ -2819,6 +2840,7 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         Branch::Minted { mint: Mint::Old, .. } => "check-in: mint answers None for an old Action or Machine and a sealed value (`ployz::sdk::github_build::github_check_in`, `minting`)".to_owned(),
         Branch::Minted { mint: Mint::Enforced, .. } => "check-in: an enforcing Machine refuses the mint of a build Cloud starts (`ployz::sdk::github_build::github_check_in`)".to_owned(),
         Branch::Minted { mint: Mint::Fails, .. } => "check-in: the mint fails, and the check-in returns the error (`ployz::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::Minted { mint: Mint::Departing, .. } => "check-in: a leaving Machine refuses the mint, which moves on once to another Server (`ployz::sdk::github_build::mint_off_departing`)".to_owned(),
         Branch::CheckInEnded { why, ok, .. } => format!(
             "check-in: {}'s github_end Unstarted {} (`ployz::sdk::github_build::github_check_in`)",
             if why == Why::OldMint {
