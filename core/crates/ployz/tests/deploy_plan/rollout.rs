@@ -79,9 +79,7 @@ fn replacement_requires_one_temporary_endpoint() {
 
     assert_eq!(
         plan_deploy([&requested], &snapshot(0), PlanOptions::default()),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
     assert!(plan_deploy([&requested], &snapshot(1), PlanOptions::default()).is_ok());
 }
@@ -97,7 +95,7 @@ fn a_server_recreating_many_copies_needs_a_free_address_for_each() {
         spec.name = ServiceName::parse(name).unwrap();
         spec
     });
-    let snapshot = |free| DeploySnapshot {
+    let snapshot = |free: u64| DeploySnapshot {
         machines: vec![machine('1', "founder")],
         containers: services
             .iter()
@@ -106,14 +104,7 @@ fn a_server_recreating_many_copies_needs_a_free_address_for_each() {
             .collect(),
         capacity: Some(BTreeMap::from([(
             machine_id('1'),
-            BridgeEndpointCapacity::new(
-                253,
-                3,
-                ployz_core::FreeAddresses {
-                    open: free,
-                    ..ployz_core::FreeAddresses::each(32)
-                },
-            ),
+            BridgeEndpointCapacity::new(3 + free, 3),
         )])),
         ..Default::default()
     };
@@ -132,7 +123,7 @@ fn a_server_recreating_many_copies_needs_a_free_address_for_each() {
                 &refused,
                 Err(PlanError::Service { service, source })
                     if service == "c"
-                        && matches!(**source, PlanError::InsufficientCapacity { .. })
+                        && matches!(**source, PlanError::InsufficientCapacity)
             ),
             "{order:?}: {refused:?}"
         );
@@ -163,9 +154,7 @@ fn hook_and_replacement_each_require_a_spare_endpoint() {
 
     assert_eq!(
         plan_deploy([&requested], &snapshot(1), PlanOptions::default()),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
     let plan = plan_deploy([&requested], &snapshot(2), PlanOptions::default()).unwrap();
     assert!(matches!(
@@ -196,14 +185,14 @@ fn replaced_hooks_credit_all_reclaimed_endpoints() {
     old_hook
         .try_update(|parts| {
             parts.kind = ContainerKind::PreDeployHook;
-            parts.address = Some(open_address(10));
+            parts.address = Some(container_address(10));
         })
         .unwrap();
     let mut other_old_hook = container('d', '1', &current, &current_service_id);
     other_old_hook
         .try_update(|parts| {
             parts.kind = ContainerKind::PreDeployHook;
-            parts.address = Some(open_address(11));
+            parts.address = Some(container_address(11));
         })
         .unwrap();
     let plan = plan_deploy(
@@ -309,14 +298,8 @@ fn global_hook_uses_a_changed_machine_with_an_extra_slot() {
         &DeploySnapshot {
             machines,
             capacity: Some(BTreeMap::from([
-                (
-                    *first,
-                    BridgeEndpointCapacity::new(1, 0, ployz_core::FreeAddresses::each(1)),
-                ),
-                (
-                    *hook,
-                    BridgeEndpointCapacity::new(2, 0, ployz_core::FreeAddresses::each(2)),
-                ),
+                (*first, BridgeEndpointCapacity::new(1, 0)),
+                (*hook, BridgeEndpointCapacity::new(2, 0)),
             ])),
             ..Default::default()
         },

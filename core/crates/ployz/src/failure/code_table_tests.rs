@@ -343,9 +343,7 @@ fn plain_rows() -> Vec<Row> {
         row("plan/capacity-unknown", PlanError::CapacityUnknown),
         row(
             "plan/insufficient-capacity",
-            PlanError::InsufficientCapacity {
-                part: ployz_core::AddressPart::Open,
-            },
+            PlanError::InsufficientCapacity,
         ),
         row(
             "plan/service-mode-cannot-change",

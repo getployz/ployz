@@ -2912,7 +2912,7 @@ fn a_blocked_service_keeps_the_endpoint_its_old_hook_was_credited_for() {
     old_hook
         .try_update(|parts| {
             parts.kind = ContainerKind::PreDeployHook;
-            parts.address = Some(free_address(200));
+            parts.address = Some(container_address(200));
         })
         .unwrap();
     // On first, 2 endpoints are free. api's reservation first credits its old hook, takes
@@ -2960,7 +2960,7 @@ fn a_blocked_service_keeps_the_endpoint_its_old_hook_was_credited_for() {
                 matches!(
                     preview,
                     Err(PlanError::Service { ref service, ref source })
-                        if service == "web" && matches!(**source, PlanError::InsufficientCapacity { .. })
+                        if service == "web" && matches!(**source, PlanError::InsufficientCapacity)
                 ),
                 "{replicas} replicas: {preview:?}"
             );
@@ -3000,7 +3000,7 @@ fn a_blocked_service_taking_back_its_credited_hook_keeps_the_machine_in_debt() {
     old_hook
         .try_update(|parts| {
             parts.kind = ContainerKind::PreDeployHook;
-            parts.address = Some(free_address(200));
+            parts.address = Some(container_address(200));
         })
         .unwrap();
     // second has one free endpoint. api's reservation credits its old hook there, and c and
@@ -3031,7 +3031,7 @@ fn a_blocked_service_taking_back_its_credited_hook_keeps_the_machine_in_debt() {
         matches!(
             preview,
             Err(PlanError::Service { ref service, ref source })
-                if service == "web" && matches!(**source, PlanError::InsufficientCapacity { .. })
+                if service == "web" && matches!(**source, PlanError::InsufficientCapacity)
         ),
         "{preview:?}"
     );

@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap},
     io,
     net::Ipv4Addr,
     path::Path,
@@ -12,9 +12,7 @@ use bollard::{
     },
     query_parameters::{ListContainersOptionsBuilder, StopContainerOptionsBuilder},
 };
-use ployz_core::{
-    AddressPart, ContainerId, DOCKER_NETWORK_CONFLICT_RECOVERY, MachineSubnet, Namespace, labels,
-};
+use ployz_core::{DOCKER_NETWORK_CONFLICT_RECOVERY, MachineSubnet, labels};
 use ployz_decide::bridge::{self, Settle};
 
 use crate::docker::Door;
@@ -23,10 +21,7 @@ use crate::docker_image::is_not_found;
 use crate::network::{
     NetworkError, WIREGUARD_INTERFACE_NAME, checked_command,
     docker_firewall::Ipv6Off,
-    firewall::{
-        BridgeFence, docker_ipv6_firewall, docker_user_chain, fence_container_ipv6,
-        write_fence_file,
-    },
+    firewall::{BridgeFence, docker_ipv6_firewall, docker_user_chain, fence_container_ipv6},
 };
 
 use super::NetworkPlane;
@@ -74,13 +69,11 @@ pub(crate) fn base_endpoint(ipv6: bool) -> Option<bollard::models::EndpointSetti
     })
 }
 
-/// The static address each member takes: the one it holds or is pinned to, whatever its
-/// part, or a new one in the part `part` names for it.
+/// The static address each member takes: the one it holds or is pinned to, or a new one.
 pub(super) fn addresses<'a>(
     members: impl IntoIterator<Item = &'a BridgeMember>,
     mut taken: BTreeSet<Ipv4Addr>,
     subnet: MachineSubnet,
-    part: impl Fn(&BridgeMember) -> Result<AddressPart, NoAddress>,
 ) -> Vec<(&'a BridgeMember, Result<Ipv4Addr, NoAddress>)> {
     let mut handed = Handed::default();
     members
@@ -88,46 +81,12 @@ pub(super) fn addresses<'a>(
         .map(|member| {
             let ipv4 = match member.ipv4 {
                 Some(ipv4) => Ok(ipv4),
-                None => part(member).and_then(|part| handed.take(subnet, part, &taken)),
+                None => handed.take(subnet, &taken),
             };
             taken.extend(ipv4.ok());
             (member, ipv4)
         })
         .collect()
-}
-
-/// Gives each member whose admission record puts it in another part a new address in its
-/// own, noted in `taken`, for the pin pass to move it to: a Container made before the parts,
-/// or before this split, holds one anywhere. A member with no record keeps its address, and
-/// so does one whose part is full. Returns the members it gave one.
-pub(super) fn unplace(
-    members: &mut [BridgeMember],
-    recorded: &BTreeMap<String, AddressPart>,
-    taken: &mut BTreeSet<Ipv4Addr>,
-    subnet: MachineSubnet,
-) -> BTreeSet<String> {
-    let mut handed = Handed::default();
-    let mut unplaced = BTreeSet::new();
-    for member in members {
-        let (Some(ipv4), Some(&part)) = (member.ipv4, recorded.get(&member.id)) else {
-            continue;
-        };
-        if AddressPart::of_last_octet(ipv4.octets()[3]) == part {
-            continue;
-        }
-        match handed.take(subnet, part, taken) {
-            Ok(address) => {
-                taken.insert(address);
-                member.ipv4 = Some(address);
-                unplaced.insert(member.id.clone());
-            }
-            Err(error) => eprintln!(
-                "container {container} stays at {ipv4} on the {DOCKER_NETWORK_NAME} network, outside its {part} addresses, until a later start finds one free: {error}",
-                container = member.id,
-            ),
-        }
-    }
-    unplaced
 }
 
 fn report_unjoined(id: &str, error: &NoAddress) {
@@ -192,8 +151,6 @@ pub(super) struct BridgeMember {
     pub(super) attached: bool,
     pub(super) pinned: bool,
     pub(super) ipv6: bool,
-    /// The Namespace its labels name, which with its kept spec says its part.
-    pub(super) namespace: Option<Namespace>,
 }
 
 impl BridgeMember {
@@ -226,11 +183,6 @@ pub(super) fn bridge_members(containers: &[ContainerSummary]) -> Vec<BridgeMembe
                 attached: endpoint.is_some(),
                 pinned: endpoint.and_then(address::pinned).is_some(),
                 ipv6: container.labels.as_ref().is_some_and(takes_ipv6),
-                namespace: container
-                    .labels
-                    .as_ref()
-                    .and_then(|labels| labels.get(labels::NAMESPACE))
-                    .and_then(|namespace| Namespace::parse(namespace).ok()),
             })
         })
         .filter(|member| !member.id.is_empty())
@@ -606,9 +558,6 @@ impl NetworkPlane {
         &self,
         data_dir: &Path,
     ) -> Result<(bool, BridgeFence), NetworkError> {
-        // Written before the bridge can first exist, so a boot never starts Docker with a
-        // bridge and no fence. A reset clears it with the data directory.
-        write_fence_file(data_dir)?;
         // The fence goes in before any container holds IPv6 that NAT66 could carry
         // into the mesh, including one an earlier start gave IPv6; without it the
         // bridge stays IPv4-only.
@@ -789,13 +738,7 @@ impl NetworkPlane {
             report_readdress(take_ipv6, error);
         }
         let taken = members.iter().filter_map(|member| member.ipv4).collect();
-        let parts = self.parts(&detached).await;
-        for (member, ipv4) in addresses(detached, taken, self.machine.subnet, |member| {
-            parts
-                .get(&member.id)
-                .copied()
-                .unwrap_or(Err(NoAddress::Unread))
-        }) {
+        for (member, ipv4) in addresses(detached, taken, self.machine.subnet) {
             match ipv4 {
                 Ok(ipv4) => {
                     self.rejoin(member, ipv4, stopped).await;
@@ -846,57 +789,6 @@ impl NetworkPlane {
         }
     }
 
-    /// The part each member's admission record puts it in, for those that have one.
-    async fn recorded_parts(&self, members: &[BridgeMember]) -> BTreeMap<String, AddressPart> {
-        let mut parts = BTreeMap::new();
-        let Some(records) = &self.records else {
-            return parts;
-        };
-        for member in members.iter().filter(|member| member.ipv4.is_some()) {
-            let Ok(id) = ContainerId::parse(member.id.clone()) else {
-                continue;
-            };
-            match records.recorded_part(&id, member.namespace.as_ref()).await {
-                Ok(Some(part)) => {
-                    parts.insert(member.id.clone(), part);
-                }
-                Ok(None) => {}
-                Err(error) => eprintln!(
-                    "container {id} keeps its {DOCKER_NETWORK_NAME} network address: its record could not be read: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                ),
-            }
-        }
-        parts
-    }
-
-    /// The part each member with no address takes a new one in, read from this Server's
-    /// Container records.
-    async fn parts(
-        &self,
-        members: &[&BridgeMember],
-    ) -> BTreeMap<String, Result<AddressPart, NoAddress>> {
-        let mut parts = BTreeMap::new();
-        for member in members {
-            let part = match (&self.records, ContainerId::parse(member.id.clone())) {
-                (None, _) => Err(NoAddress::NoRecords),
-                (Some(_), Err(_)) => Ok(AddressPart::Free),
-                (Some(records), Ok(id)) => records
-                    .address_part(&id, member.namespace.as_ref())
-                    .await
-                    .map_err(|error| {
-                        eprintln!(
-                            "could not read the record of container {id}: {error}",
-                            error = ployz_core::error_chain::inline(&error),
-                        );
-                        NoAddress::Unread
-                    }),
-            };
-            parts.insert(member.id.clone(), part);
-        }
-        parts
-    }
-
     async fn bridge_members(&self) -> Result<Vec<BridgeMember>, NetworkError> {
         let containers = self.bridge_containers().await?;
         Ok(bridge_members(&containers))
@@ -917,9 +809,7 @@ impl NetworkPlane {
     /// bridge that lost its endpoint, such as one a readdress detached, joins it again.
     /// One Ployz doesn't manage is pinned too, since a dynamic one could take a
     /// pinned address at boot, and it rejoins with its own aliases and options. A
-    /// detached member takes back the address `pins` holds for it, if any. A member whose
-    /// admission record puts it in another part moves to a new address in its own, noted
-    /// before its detach like any other.
+    /// detached member takes back the address `pins` holds for it, if any.
     async fn pin_members(&self, stopped: &mut Stopped, mut pins: Pins) {
         let containers = match self.bridge_containers().await {
             Ok(containers) => containers,
@@ -935,12 +825,9 @@ impl NetworkPlane {
         pins.restore(&mut members);
         let mut taken = address::taken(&containers);
         taken.extend(members.iter().filter_map(|member| member.ipv4));
-        let admitted = self.recorded_parts(&members).await;
-        let unplaced = unplace(&mut members, &admitted, &mut taken, self.machine.subnet);
-        let moves = |member: &BridgeMember| member.needs_pin() || unplaced.contains(&member.id);
         let detaches = members
             .iter()
-            .any(|member| member.attached && moves(member));
+            .any(|member| member.attached && member.needs_pin());
         let recorded = !detaches
             || pins
                 .record(&members)
@@ -952,16 +839,10 @@ impl NetworkPlane {
                 .is_ok();
         let unpinned = members
             .iter()
-            .filter(|member| moves(member))
+            .filter(|member| member.needs_pin())
             .collect::<Vec<_>>();
-        let parts = self.parts(&unpinned).await;
         let mut unjoined = BTreeSet::new();
-        for (member, ipv4) in addresses(unpinned, taken, self.machine.subnet, |member| {
-            parts
-                .get(&member.id)
-                .copied()
-                .unwrap_or(Err(NoAddress::Unread))
-        }) {
+        for (member, ipv4) in addresses(unpinned, taken, self.machine.subnet) {
             let ipv4 = match ipv4 {
                 Ok(ipv4) => ipv4,
                 Err(error) => {

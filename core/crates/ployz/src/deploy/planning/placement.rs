@@ -10,7 +10,7 @@ use ployz_core::{
     UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UpdateOrder, compare_observed,
 };
 
-use super::capacity::{CapacityBudget, EndpointDemand, EndpointOperation, Parts};
+use super::capacity::{CapacityBudget, EndpointDemand, EndpointOperation};
 use super::volumes::VolumePlacement;
 use super::{DeployOperation, PlanError, PlanOptions, ReplacementOperation};
 use ployz_core::{ContainerUpdateOperation, InPlaceChange, PlacementAdmission, admit_placement};
@@ -39,11 +39,10 @@ pub(super) struct PlacementReservations<'unasked> {
 impl<'unasked> PlacementReservations<'unasked> {
     pub(super) fn new(
         snapshot: &super::DeploySnapshot,
-        parts: Parts,
         unasked_weighed: &'unasked std::cell::RefCell<BTreeSet<MachineId>>,
     ) -> Self {
         Self {
-            capacity: CapacityBudget::from_snapshot(snapshot, parts, unasked_weighed),
+            capacity: CapacityBudget::from_snapshot(snapshot, unasked_weighed),
             sockets: HostSockets::from_snapshot(snapshot),
             reservations: BTreeMap::new(),
             updaters: InPlaceUpdaters::from_snapshot(snapshot),
@@ -202,13 +201,8 @@ impl PlacementState<'_> {
         container_fate(container, requested, options, landing) != ContainerFate::Replace
     }
 
-    pub(super) fn capacity_fits(
-        &self,
-        machine_id: &MachineId,
-        service: &ServiceName,
-        count: u64,
-    ) -> bool {
-        self.capacity.fits(machine_id, service, count)
+    pub(super) fn capacity_fits(&self, machine_id: &MachineId, count: u64) -> bool {
+        self.capacity.fits(machine_id, count)
     }
 
     pub(super) fn take_reservation(
@@ -230,27 +224,26 @@ impl PlacementState<'_> {
                 choice.action,
                 ReplicaAction::Create | ReplicaAction::Replace { .. }
             ) {
-                self.capacity.release(&choice.machine_id, service);
+                self.capacity.release(&choice.machine_id);
             }
         }
         if let Some(machine_id) = reservation.hook_machine {
-            self.capacity.release(&machine_id, service);
+            self.capacity.release(&machine_id);
         }
         for machine_id in &reservation.credited_hooks {
-            self.capacity.take(machine_id, service);
+            self.capacity.take(machine_id);
         }
     }
 
     pub(super) fn capacity_error_for<'a>(
         &self,
         machine_ids: impl IntoIterator<Item = &'a MachineId>,
-        service: &ServiceName,
     ) -> PlanError {
-        self.capacity.error_for(machine_ids, service)
+        self.capacity.error_for(machine_ids)
     }
 
-    pub(super) fn release_hooks(&mut self, service: &ServiceName, hooks: &[HookContainer]) {
-        release_hooks(&mut self.capacity, service, hooks);
+    pub(super) fn release_hooks(&mut self, hooks: &[HookContainer]) {
+        release_hooks(&mut self.capacity, hooks);
     }
 
     pub(super) fn steer(
@@ -417,15 +410,14 @@ pub(super) fn plan_global(
         .iter()
         .any(|machine| !endpoint_operation(machine.machine.id).keeps_container());
     if requested.pre_deploy.is_some() && has_changes {
-        release_hooks(&mut placement.capacity, &requested.name, hooks);
+        release_hooks(&mut placement.capacity, hooks);
     }
-    let capacity_error = placement.capacity.error_for(
-        machines.iter().filter_map(|machine| {
+    let capacity_error = placement
+        .capacity
+        .error_for(machines.iter().filter_map(|machine| {
             (!endpoint_operation(machine.machine.id).keeps_container())
                 .then_some(&machine.machine.id)
-        }),
-        &requested.name,
-    );
+        }));
     let emitter = ReplicaEmitter {
         service_id,
         requested,
@@ -437,11 +429,9 @@ pub(super) fn plan_global(
         machines.iter().find_map(|machine| {
             let operation = endpoint_operation(machine.machine.id);
             (!operation.keeps_container()
-                && placement.capacity.fits_demand(
-                    &machine.machine.id,
-                    &requested.name,
-                    endpoint_demand(operation, true),
-                ))
+                && placement
+                    .capacity
+                    .fits_demand(&machine.machine.id, endpoint_demand(operation, true)))
             .then_some(machine.machine.id)
         })
     });
@@ -495,10 +485,7 @@ pub(super) fn plan_global(
             let observation = container.as_observation();
             let demand =
                 endpoint_demand(EndpointOperation::Replace, hook_machine == Some(machine_id));
-            if !placement
-                .capacity
-                .reserve(&machine_id, &requested.name, demand)
-            {
+            if !placement.capacity.reserve(&machine_id, demand) {
                 return Err(capacity_error);
             }
             used.insert(observation.container_id);
@@ -521,10 +508,7 @@ pub(super) fn plan_global(
         } else {
             let demand =
                 endpoint_demand(EndpointOperation::Create, hook_machine == Some(machine_id));
-            if !placement
-                .capacity
-                .reserve(&machine_id, &requested.name, demand)
-            {
+            if !placement.capacity.reserve(&machine_id, demand) {
                 return Err(capacity_error);
             }
             emitter.emit(
@@ -1338,7 +1322,7 @@ fn select_replicated(
         .saturating_add(usize::from(
             requested.pre_deploy.is_some() && up_to_date < replicas,
         ));
-    if !capacity.can_supply_persistent(&machines, &requested.name, required) {
+    if !capacity.can_supply_persistent(&machines, required) {
         return Err(capacity_error);
     }
     let bound = stays_put(requested);
@@ -1419,7 +1403,7 @@ fn select_replicated(
                     continue;
                 }
                 let demand = EndpointDemand::for_operation(operation, hook_pending);
-                if capacity.reserve(&machine_id, &requested.name, demand) {
+                if capacity.reserve(&machine_id, demand) {
                     selected = Some((machine_id, operation, pre_stops, demand));
                     break 'machines;
                 }
@@ -1820,16 +1804,14 @@ fn reserve_replicated_service_demand(
                 observed
                     .into_iter()
                     .flat_map(|service| &service.hook_containers)
-                    .filter(|hook| {
-                        capacity.frees_for(&requested.name, hook.as_observation().address)
-                    })
+                    .filter(|hook| CapacityBudget::frees(hook.as_observation().address))
                     .map(|hook| hook.as_observation().machine_id),
             );
             for machine_id in &credited_hooks {
-                capacity.release(machine_id, &requested.name);
+                capacity.release(machine_id);
             }
         }
-        let error = capacity.error_for([&machine_id], &requested.name);
+        let error = capacity.error_for([&machine_id]);
         let mut reservation = select_replicated(
             &Spread::anywhere(requested, options),
             current,
@@ -1871,13 +1853,12 @@ fn reserve_replicated_service_demand(
 
 fn release_hooks<'a>(
     capacity: &mut CapacityBudget,
-    service: &ServiceName,
     hooks: impl IntoIterator<Item = &'a HookContainer>,
 ) {
     for hook in hooks {
         let hook = hook.as_observation();
-        if capacity.frees_for(service, hook.address) {
-            capacity.release(&hook.machine_id, service);
+        if CapacityBudget::frees(hook.address) {
+            capacity.release(&hook.machine_id);
         }
     }
 }

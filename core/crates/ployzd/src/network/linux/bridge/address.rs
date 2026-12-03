@@ -2,35 +2,21 @@
 //! gives dynamic addresses out anew each time it starts Containers, so after a restart
 //! a route to one Container would reach whichever came back at its address. With every
 //! address static, no Container takes another's at boot.
-//!
-//! Each new address lies in the [`AddressPart`] its Container belongs to, which the fence
-//! reads back from the address alone. A Container keeps the address it holds or is pinned
-//! to, unless its admission record puts it in another part.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::Ipv4Addr,
-};
+use std::{collections::BTreeSet, net::Ipv4Addr};
 
 use bollard::models::{ContainerSummary, EndpointIpamConfig, EndpointSettings};
-use ployz_core::{AddressPart, FreeAddresses, MachineSubnet};
+use ployz_core::MachineSubnet;
 
 use super::{DOCKER_NETWORK_NAME, retired::HandedOut};
 
 /// Why a Container got no new address on the bridge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum NoAddress {
-    #[error("every {0} address on this Server's {DOCKER_NETWORK_NAME} network is taken")]
-    Full(AddressPart),
+    #[error("every address on this Server's {DOCKER_NETWORK_NAME} network is taken")]
+    Full,
     #[error("this Server's {DOCKER_NETWORK_NAME} network has no Machine Subnet Ployz can read")]
     UnknownSubnet,
-    /// The daemon runs without its Container store, so it can't tell the part.
-    #[error(
-        "this Server keeps no Container records, so it can't tell which addresses a Container may take"
-    )]
-    NoRecords,
-    #[error("this Server's Container records could not be read")]
-    Unread,
 }
 
 /// The ployz endpoint of a Container, pinned at `ipv4`. Only a Container that
@@ -97,26 +83,23 @@ pub(crate) fn taken(containers: &[ContainerSummary]) -> BTreeSet<Ipv4Addr> {
         .collect()
 }
 
-/// The last address handed out in each part, so a freed address is reused last, once
-/// routes to the Container that held it are long gone, and the addresses handed to
-/// creates Docker hasn't answered yet, which no listing shows taken.
+/// The last address handed out, so a freed address is reused last, once routes to the
+/// Container that held it are long gone, and the addresses handed to creates Docker hasn't
+/// answered yet, which no listing shows taken.
 #[derive(Debug, Default)]
-pub(crate) struct Handed(BTreeMap<AddressPart, Ipv4Addr>, BTreeSet<Ipv4Addr>);
+pub(crate) struct Handed(Option<Ipv4Addr>, BTreeSet<Ipv4Addr>);
 
 impl Handed {
-    /// A free address in `part`, noted as handed out: the first after the last one handed
-    /// out there, wrapping. With none handed out yet the search starts past the highest
-    /// address taken in the part.
+    /// A free address, noted as handed out: the first after the last one handed out,
+    /// wrapping. With none handed out yet the search starts past the highest address taken.
     pub(crate) fn take(
         &mut self,
         subnet: MachineSubnet,
-        part: AddressPart,
         taken: &BTreeSet<Ipv4Addr>,
     ) -> Result<Ipv4Addr, NoAddress> {
         let taken = taken.union(&self.1).copied().collect();
-        let address =
-            next(subnet, part, &taken, self.0.get(&part).copied()).ok_or(NoAddress::Full(part))?;
-        self.0.insert(part, address);
+        let address = next(subnet, &taken, self.0).ok_or(NoAddress::Full)?;
+        self.0 = Some(address);
         self.1.insert(address);
         Ok(address)
     }
@@ -128,41 +111,16 @@ impl Handed {
     }
 }
 
-/// The addresses in each part that no Container holds or is pinned to. With no subnet
-/// to read, no part has room.
-pub(crate) fn free(subnet: Option<MachineSubnet>, taken: &BTreeSet<Ipv4Addr>) -> FreeAddresses {
-    let Some(subnet) = subnet else {
-        return FreeAddresses::default();
-    };
-    let count = |part| {
-        hosts(subnet, part)
-            .iter()
-            .filter(|address| !taken.contains(address))
-            .count() as u64
-    };
-    FreeAddresses {
-        open: count(AddressPart::Open),
-        preview: count(AddressPart::Preview),
-        signed_data: count(AddressPart::SignedData),
-        free: count(AddressPart::Free),
-    }
-}
-
-fn hosts(subnet: MachineSubnet, part: AddressPart) -> Vec<Ipv4Addr> {
-    // A Machine Subnet is a /24 whose first host is the gateway.
-    let network = u32::from(subnet.gateway().0) - 1;
-    part.hosts()
-        .map(|last| Ipv4Addr::from(network + u32::from(last)))
-        .collect()
-}
-
 fn next(
     subnet: MachineSubnet,
-    part: AddressPart,
     taken: &BTreeSet<Ipv4Addr>,
     after: Option<Ipv4Addr>,
 ) -> Option<Ipv4Addr> {
-    let hosts = hosts(subnet, part);
+    // A Machine Subnet is a /24 whose first host is the gateway.
+    let gateway = u32::from(subnet.gateway().0);
+    let hosts = (gateway + 1..gateway + 254)
+        .map(Ipv4Addr::from)
+        .collect::<Vec<_>>();
     let after = after.or_else(|| {
         taken
             .iter()
@@ -199,61 +157,31 @@ mod tests {
         .unwrap()
     }
 
-    fn open(taken: &BTreeSet<Ipv4Addr>, after: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
-        next(subnet(), AddressPart::Open, taken, after)
-    }
-
     #[test]
     fn a_new_container_takes_the_address_after_the_last_one_handed_out() {
         let taken = BTreeSet::from([address(2), address(3), address(5)]);
-        assert_eq!(open(&taken, Some(address(3))), Some(address(4)));
-        assert_eq!(open(&taken, Some(address(5))), Some(address(6)));
+        assert_eq!(next(subnet(), &taken, Some(address(3))), Some(address(4)));
+        assert_eq!(next(subnet(), &taken, Some(address(5))), Some(address(6)));
     }
 
     #[test]
-    fn a_freed_address_is_reused_only_after_the_rest_of_its_part() {
+    fn a_freed_address_is_reused_only_after_the_rest_of_the_subnet() {
         // .2 was just freed; the next Container takes .6, not .2.
-        let taken = BTreeSet::from([address(3), address(4), address(5), address(150)]);
-        assert_eq!(open(&taken, None), Some(address(6)));
-        assert_eq!(open(&taken, Some(address(127))), Some(address(2)));
+        let taken = BTreeSet::from([address(3), address(4), address(5)]);
+        assert_eq!(next(subnet(), &taken, None), Some(address(6)));
+        assert_eq!(next(subnet(), &taken, Some(address(254))), Some(address(2)));
     }
 
     #[test]
-    fn a_new_address_lies_in_its_part_and_a_full_part_is_refused() {
-        for part in AddressPart::ALL {
-            let mut handed = Handed::default();
-            let mut taken = BTreeSet::from([address(1)]);
-            let room = part.hosts().count();
-            for _ in 0..room {
-                let ipv4 = handed.take(subnet(), part, &taken).unwrap();
-                assert!(part.hosts().contains(&ipv4.octets()[3]), "{part}: {ipv4}");
-                taken.insert(ipv4);
-            }
-            assert_eq!(
-                handed.take(subnet(), part, &taken),
-                Err(NoAddress::Full(part))
-            );
+    fn every_host_but_the_gateway_is_handed_out_and_a_full_subnet_is_refused() {
+        let mut handed = Handed::default();
+        let mut taken = BTreeSet::from([address(1)]);
+        for last in 2..=254 {
+            let ipv4 = handed.take(subnet(), &taken).unwrap();
+            assert_eq!(ipv4, address(last));
+            taken.insert(ipv4);
         }
-        let full_free = AddressPart::Free.hosts().map(address).collect();
-        assert_eq!(
-            Handed::default().take(subnet(), AddressPart::Open, &full_free),
-            Ok(address(2))
-        );
-    }
-
-    #[test]
-    fn free_addresses_count_each_part_apart() {
-        let taken = BTreeSet::from([address(1), address(2), address(3), address(160)]);
-        assert_eq!(
-            free(Some(subnet()), &taken),
-            FreeAddresses {
-                open: 124,
-                preview: 32,
-                signed_data: 31,
-                free: 63,
-            }
-        );
-        assert_eq!(free(None, &taken), FreeAddresses::default());
+        assert_eq!(handed.take(subnet(), &taken), Err(NoAddress::Full));
     }
 
     #[test]

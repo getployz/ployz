@@ -3,8 +3,6 @@
 use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 
-use crate::AddressPart;
-
 /// Consistent usable, attached, and free endpoint counts for the Ployz bridge.
 ///
 /// Attached endpoints may exceed the currently usable IPAM range when live
@@ -17,66 +15,17 @@ pub struct BridgeEndpointCapacity {
     attached_endpoints: u64,
     #[serde(rename = "bridge_free_endpoints")]
     free_endpoints: u64,
-    #[serde(rename = "bridge_free_addresses")]
-    free_addresses: FreeAddresses,
-}
-
-/// Addresses no Container holds or is pinned to, in each part of the Machine Subnet. A
-/// new Container takes an address only in its own part, so a part fills before the
-/// bridge does.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-pub struct FreeAddresses {
-    pub open: u64,
-    pub preview: u64,
-    pub signed_data: u64,
-    pub free: u64,
-}
-
-impl FreeAddresses {
-    /// The same count in every part.
-    #[must_use]
-    pub const fn each(count: u64) -> Self {
-        Self {
-            open: count,
-            preview: count,
-            signed_data: count,
-            free: count,
-        }
-    }
-
-    #[must_use]
-    pub const fn get(self, part: AddressPart) -> u64 {
-        match part {
-            AddressPart::Open => self.open,
-            AddressPart::Preview => self.preview,
-            AddressPart::SignedData => self.signed_data,
-            AddressPart::Free => self.free,
-        }
-    }
 }
 
 impl BridgeEndpointCapacity {
-    /// Build counts from live usable and attached endpoints, and the free addresses in
-    /// each part.
+    /// Build counts from live usable and attached endpoints.
     #[must_use]
-    pub fn new(
-        usable_endpoints: u64,
-        attached_endpoints: u64,
-        free_addresses: FreeAddresses,
-    ) -> Self {
+    pub fn new(usable_endpoints: u64, attached_endpoints: u64) -> Self {
         Self {
             usable_endpoints,
             attached_endpoints,
             free_endpoints: usable_endpoints.saturating_sub(attached_endpoints),
-            free_addresses,
         }
-    }
-
-    /// Endpoints a new Container in `part` can still take: free on the bridge and free
-    /// in its part.
-    #[must_use]
-    pub fn free_in(&self, part: AddressPart) -> u64 {
-        self.free_endpoints.min(self.free_addresses.get(part))
     }
 
     /// Usable bridge endpoints not currently attached.
@@ -106,16 +55,10 @@ impl<'de> Deserialize<'de> for BridgeEndpointCapacity {
             bridge_usable_endpoints: u64,
             bridge_attached_endpoints: u64,
             bridge_free_endpoints: u64,
-            #[serde(default)]
-            bridge_free_addresses: FreeAddresses,
         }
 
         let wire = Wire::deserialize(deserializer)?;
-        let capacity = Self::new(
-            wire.bridge_usable_endpoints,
-            wire.bridge_attached_endpoints,
-            wire.bridge_free_addresses,
-        );
+        let capacity = Self::new(wire.bridge_usable_endpoints, wire.bridge_attached_endpoints);
         if capacity.free_endpoints != wire.bridge_free_endpoints {
             return Err(de::Error::custom("bridge endpoint counts are inconsistent"));
         }
@@ -301,44 +244,10 @@ mod tests {
     fn inconsistent_endpoint_counts_cannot_deserialize() {
         assert!(
             serde_json::from_str::<BridgeEndpointCapacity>(
-                r#"{"bridge_usable_endpoints":5,"bridge_attached_endpoints":2,"bridge_free_endpoints":4,"bridge_free_addresses":{"open":3,"preview":0,"signed_data":0,"free":0}}"#,
+                r#"{"bridge_usable_endpoints":5,"bridge_attached_endpoints":2,"bridge_free_endpoints":4}"#,
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn endpoint_counts_without_free_addresses_leave_no_room_in_any_part() {
-        let capacity = serde_json::from_str::<BridgeEndpointCapacity>(
-            r#"{"bridge_usable_endpoints":5,"bridge_attached_endpoints":2,"bridge_free_endpoints":3}"#,
-        )
-        .unwrap();
-        for part in [
-            AddressPart::Open,
-            AddressPart::Preview,
-            AddressPart::SignedData,
-            AddressPart::Free,
-        ] {
-            assert_eq!(capacity.free_in(part), 0);
-        }
-    }
-
-    #[test]
-    fn a_new_container_fits_only_where_its_part_and_the_bridge_both_have_room() {
-        let capacity = BridgeEndpointCapacity::new(
-            253,
-            124,
-            FreeAddresses {
-                open: 2,
-                preview: 32,
-                signed_data: 32,
-                free: 63,
-            },
-        );
-        assert_eq!(capacity.free_in(AddressPart::Open), 2);
-        assert_eq!(capacity.free_in(AddressPart::Free), 63);
-        let full = BridgeEndpointCapacity::new(10, 10, FreeAddresses::each(5));
-        assert_eq!(full.free_in(AddressPart::Preview), 0);
     }
 
     #[test]

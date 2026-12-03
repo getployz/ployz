@@ -30,7 +30,6 @@ mod peer_sent;
 mod placement;
 mod recovery;
 pub(crate) use peer_pull::ImageProxy;
-mod preview_fence;
 mod private_access;
 mod processes;
 mod spec_store;
@@ -107,8 +106,7 @@ pub const TUNNEL_NETWORK_NAME: &str = "ployz-tunnel";
 #[derive(Clone)]
 pub struct LocalDocker {
     client: Docker,
-    /// Serializes bridge endpoint creates, and holds the last bridge address handed out
-    /// in each part.
+    /// Serializes bridge endpoint creates, and holds the last bridge address handed out.
     endpoint_creates: Arc<Mutex<crate::network::bridge::address::Handed>>,
     /// Counts container creates, so a stranded ingress retry can tell a newer
     /// container may have appeared since its scan, or be appearing still.

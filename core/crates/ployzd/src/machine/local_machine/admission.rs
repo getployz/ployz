@@ -56,8 +56,8 @@ pub(crate) enum AdmittedBy {
 }
 
 impl AdmittedBy {
-    /// What the Container's address part counts. A key, a rule or this Machine's own
-    /// caller vouched for every admission but [`Self::Legacy`].
+    /// A key, a rule or this Machine's own caller vouched for every admission but
+    /// [`Self::Legacy`].
     pub(crate) fn admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } | Self::Local { .. } => {

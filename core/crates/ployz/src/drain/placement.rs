@@ -1451,11 +1451,7 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(
-                            1,
-                            1,
-                            ployz_core::FreeAddresses::each(1),
-                        ),
+                        ployz_core::BridgeEndpointCapacity::new(1, 1),
                     )]
                     .into(),
                 ),
@@ -1494,8 +1490,6 @@ mod tests {
         }]
     }
 
-    /// A drain can't tell whether the destination admits the copy Signed or Free, so it
-    /// counts the whole bridge: a Server with room in any part takes the move.
     #[test]
     fn a_drain_counts_the_whole_bridge() {
         let service = QualifiedService::parse("app/api").unwrap();
@@ -1504,14 +1498,7 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(
-                            253,
-                            253 - free_endpoints,
-                            ployz_core::FreeAddresses {
-                                open: 0,
-                                ..ployz_core::FreeAddresses::each(5)
-                            },
-                        ),
+                        ployz_core::BridgeEndpointCapacity::new(253, 253 - free_endpoints),
                     )]
                     .into(),
                 ),

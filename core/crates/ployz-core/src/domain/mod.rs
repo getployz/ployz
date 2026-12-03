@@ -1,4 +1,3 @@
-mod address_part;
 mod build_grant;
 mod certificate;
 mod certificate_policy;
@@ -30,7 +29,6 @@ mod tailscale;
 mod tunnel;
 mod volume;
 
-pub use address_part::*;
 pub use build_grant::*;
 pub use certificate::*;
 pub use certificate_policy::*;

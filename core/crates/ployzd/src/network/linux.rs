@@ -23,7 +23,6 @@ use super::{
 };
 use crate::{
     corrosion::{MachineView, ReplicatedStore},
-    docker::MachineSpecStore,
     machine::{LocalMachineBody, LocalMachineRecord, RecordOwner},
 };
 
@@ -44,9 +43,6 @@ pub struct NetworkPlane {
     probed: watch::Sender<Vec<ProbedPeer>>,
     /// `None` until start installs it, and on a plane built only to clean up.
     firewall: Option<Installed>,
-    /// This Server's Container records, which say the part of a member that needs a new
-    /// address. `None` when the daemon runs without Containers.
-    records: Option<MachineSpecStore>,
     retired: Arc<Retired>,
 }
 
@@ -54,7 +50,6 @@ impl NetworkPlane {
     pub async fn start(
         record: &LocalMachineRecord,
         data_dir: &Path,
-        records: Option<MachineSpecStore>,
     ) -> Result<Option<Self>, NetworkError> {
         let bootstrap = record.bootstrap();
         let machine = match record.body() {
@@ -103,7 +98,6 @@ impl NetworkPlane {
             paths: PathBook::default(),
             probed: watch::Sender::new(Vec::new()),
             firewall: None,
-            records,
             retired: Arc::new(Retired::kernel()),
         };
         // Boxed: settling the bridge is a large future, and inline it overflows the
@@ -133,7 +127,10 @@ impl NetworkPlane {
             fence,
             &plane.retired,
         ) {
-            Ok(installed) => plane.firewall = Some(installed),
+            Ok(installed) => {
+                plane.firewall = Some(installed);
+                remove_fence_file(data_dir);
+            }
             Err(error) => {
                 plane
                     .rollback_start(docker_created, wireguard_created)
@@ -257,7 +254,6 @@ impl NetworkPlane {
             paths: PathBook::default(),
             probed: watch::Sender::new(Vec::new()),
             firewall: None,
-            records: None,
             retired: Arc::new(Retired::off()),
         }
         .cleanup()
@@ -272,14 +268,8 @@ impl NetworkPlane {
         if let Err(error) = remove_firewall(self.machine.subnet).await {
             failures.push(ployz_core::error_chain::inline(&error));
         }
-        // The fence outlives the rest of the firewall until its bridge is gone.
-        match self.remove_docker_network().await {
-            Ok(()) => {
-                if let Err(error) = remove_bridge_fence().await {
-                    failures.push(ployz_core::error_chain::inline(&error));
-                }
-            }
-            Err(error) => failures.push(ployz_core::error_chain::inline(&error)),
+        if let Err(error) = self.remove_docker_network().await {
+            failures.push(ployz_core::error_chain::inline(&error));
         }
         if failures.is_empty() {
             Ok(())
@@ -302,21 +292,25 @@ impl NetworkPlane {
         Arc::clone(&self.retired)
     }
 
-    /// Undoes what this start created. The bridge fence stays while the bridge does: Docker
-    /// restored the bridge and its Containers before this start, and keeps them running.
+    /// Undoes what this start created.
     async fn rollback_start(&mut self, docker_created: bool, wireguard_created: bool) {
         if wireguard_created && self.wireguard.remove_interface().is_ok() {
             let _ = remove_firewall(self.machine.subnet).await;
         }
-        if docker_created
-            && self
-                .docker
-                .remove_network(DOCKER_NETWORK_NAME)
-                .await
-                .is_ok()
-        {
-            let _ = remove_bridge_fence().await;
+        if docker_created {
+            let _ = self.docker.remove_network(DOCKER_NETWORK_NAME).await;
         }
+    }
+}
+
+/// Where an earlier release kept the volume fence for the boot to restore. The first
+/// install takes the fence out of iptables, so the file goes with it.
+fn remove_fence_file(data_dir: &Path) {
+    match std::fs::remove_file(data_dir.join("fence.rules")) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            eprintln!("could not remove an earlier release's fence.rules: {error}");
+        }
+        _ => {}
     }
 }
 
@@ -408,7 +402,7 @@ mod tests;
 mod wireguard;
 
 use bridge::{FoundNetwork, found_network, required_docker_network_options};
-use firewall_keeper::{keep_firewall, remove_bridge_fence, remove_firewall};
+use firewall_keeper::{keep_firewall, remove_firewall};
 use routes::ManagedRoutes;
 use wireguard::{
     Lowered, PeerSet, peer_routes, read_device, read_retained_device, validate_retained_device,
