@@ -452,7 +452,7 @@ fn judge(
         }
     }
     for service in services {
-        let stopped = check.stopped_for_deploy(&service, &down, complete, &next);
+        let stopped = check.stopped_for_deploy(&service, &down, &next);
         let left = check.left_pending(&service, &down, &next);
         check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &down, complete, now, &next) {
@@ -884,7 +884,6 @@ impl Check {
         &self,
         service: &ServiceObservation,
         down: &BTreeSet<MachineId>,
-        all_seen: bool,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let copies = || {
@@ -901,30 +900,21 @@ impl Check {
             return None;
         }
         stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
-        let is_down =
-            all_seen && down.is_empty() && serving_containers(&service.containers).is_empty();
         let name = self.services.authored_of(&service.identity.name);
         let hint = next(&["service", "start", name.as_str()]);
-        let start = crate::ui::pasteable(&hint);
-        let message = if is_down {
-            format!(
-                "Down while a deploy replaces it. If no deploy is running, run `{start}` to bring the old version back."
-            )
-        } else {
-            let machines = stopped
-                .iter()
-                .map(|copy| copy.machine_id)
-                .collect::<BTreeSet<_>>();
-            format!(
-                "Stopped on {} while a deploy replaces it. If no deploy is running, run `{start}` to bring the old version back there.",
-                self.names(&machines)
-            )
-        };
+        let machines = stopped
+            .iter()
+            .map(|copy| copy.machine_id)
+            .collect::<BTreeSet<_>>();
+        let message = format!(
+            "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
+            self.names(&machines),
+            crate::ui::pasteable(&hint)
+        );
         Some(
             Attention::new(
                 Some(Subject::StoppedForDeploy {
                     service: service.identity.clone(),
-                    down: is_down,
                     copies: stopped.into_iter().map(|copy| self.copy(copy)).collect(),
                 }),
                 "stopped_for_deploy",

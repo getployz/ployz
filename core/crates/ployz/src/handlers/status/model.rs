@@ -86,7 +86,6 @@ pub(in crate::handlers) enum Subject {
     },
     StoppedForDeploy {
         service: QualifiedService,
-        down: bool,
         copies: Vec<NotServingCopy>,
     },
     Down {
