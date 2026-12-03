@@ -59,8 +59,8 @@ mod scoped {
     use std::collections::{BTreeMap, BTreeSet};
 
     use ployz_core::{
-        AdmittedPrune, DeployIntent, MachineId, MachineName, Namespace, PlanOptions, PruneRefusal,
-        PruneScope, RemoveContainerPurpose, RequestedServiceSpec,
+        AdmittedPrune, CopyRotation, DeployIntent, MachineId, MachineName, Namespace, PlanOptions,
+        PruneRefusal, PruneScope, RemoveContainerPurpose, RequestedServiceSpec,
     };
     use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
     use serde_json::{Value, json};
@@ -81,12 +81,14 @@ mod scoped {
                     containers.push(json!({
                         "id": format!("m{index}-{service}"), "namespace": "shop",
                         "service": service, "image": format!("{service}:1"), "state": "running",
+                        "rotation": "in",
                     }));
                 }
                 if index == 1 && !homes.is_empty() {
                     containers.push(json!({
                         "id": "m1-old", "namespace": "shop",
                         "service": "old", "image": "old:1", "state": "running",
+                        "rotation": "in",
                     }));
                 }
                 json!({
@@ -130,16 +132,24 @@ mod scoped {
     ) -> (DeployPlan, Vec<LedgerEntry>, std::time::Duration) {
         let homes = homes(servers).await;
         assert_eq!(homes.len(), 3);
+        plan_on(fleet(servers, &homes), scenario, &intent).await
+    }
+
+    async fn plan_on(
+        file: FleetFile,
+        scenario: Value,
+        intent: &DeployIntent,
+    ) -> (DeployPlan, Vec<LedgerEntry>, std::time::Duration) {
         let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
-            fleet(servers, &homes),
+            file,
             serde_json::from_value(scenario).unwrap(),
             sockets.path(),
             None,
         )
         .unwrap();
         let started = std::time::Instant::now();
-        let plan = plan(&fleet, &intent).await;
+        let plan = plan(&fleet, intent).await;
         (plan, fleet.ledger().unwrap(), started.elapsed())
     }
 
@@ -290,19 +300,45 @@ mod scoped {
     }
 
     #[tokio::test]
-    async fn a_replacement_that_claims_a_hostname_reads_every_server() {
+    async fn a_replacement_claims_a_hostname_only_as_its_running_copy_did() {
+        let hostname = json!({
+            "mode": "ingress", "hostname": "web.shop.invalid",
+            "load_balancer_port": 80, "container_port": 80, "http_protocol": "http",
+        });
         let mut claim = intent(AdmittedPrune::Unbound);
-        claim.target.first_mut().unwrap().ports = vec![
-            serde_json::from_value(json!({
-                "mode": "ingress", "hostname": "web.shop.invalid",
-                "load_balancer_port": 80, "container_port": 80, "http_protocol": "http",
-            }))
-            .unwrap(),
-        ];
-        let (plan, ledger, _) = redeploy(8, json!({}), claim).await;
+        let claimant = claim.target.first_mut().unwrap();
+        claimant.ports = vec![serde_json::from_value(hostname.clone()).unwrap()];
+        let claimant = claimant.name.clone();
+        let homes = homes(8).await;
+        let mut published = fleet(8, &homes);
+        published
+            .machines
+            .iter_mut()
+            .flat_map(|machine| &mut machine.containers)
+            .find(|container| {
+                container.namespace.as_str() == "shop" && container.service == claimant
+            })
+            .unwrap()
+            .ports = vec![serde_json::from_value(hostname).unwrap()];
+        let listed = |ledger: &[LedgerEntry]| asked(ledger, "list_containers", false).len();
 
+        let (_, ledger, _) = plan_on(fleet(8, &homes), json!({}), &claim).await;
+        assert_eq!(listed(&ledger), 8, "a copy that didn't publish it");
+
+        let (plan, ledger, _) = plan_on(published.clone(), json!({}), &claim).await;
         assert_eq!(replaced(&plan), 3);
-        assert_eq!(asked(&ledger, "list_containers", false).len(), 8);
+        assert!(
+            listed(&ledger) < 8,
+            "a Free copy publishing it, claimed Free"
+        );
+
+        claim.options.signed.insert(claimant);
+        let (_, ledger, _) = plan_on(published, json!({}), &claim).await;
+        assert_eq!(
+            listed(&ledger),
+            8,
+            "a Free copy publishing it, claimed signed"
+        );
     }
 
     #[tokio::test]
@@ -324,14 +360,28 @@ mod scoped {
             .unwrap(),
         );
         let hidden = hidden.name.to_string();
-        let sockets = tempfile::tempdir().unwrap();
-        let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
 
-        plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+        let (_, ledger, _) = plan_on(file, json!({}), &intent(AdmittedPrune::Unbound)).await;
 
-        let read = asked(&fleet.ledger().unwrap(), "list_containers", false);
+        let read = asked(&ledger, "list_containers", false);
         assert!(read.contains(&hidden), "{read:?}");
         assert_eq!(read.len(), 8);
+    }
+
+    #[tokio::test]
+    async fn a_copy_out_of_rotation_makes_the_plan_read_every_server() {
+        let homes = homes(8).await;
+        let mut file = fleet(8, &homes);
+        file.machines
+            .iter_mut()
+            .flat_map(|machine| &mut machine.containers)
+            .find(|container| container.name.ends_with("-web"))
+            .unwrap()
+            .rotation = CopyRotation::Out;
+
+        let (_, ledger, _) = plan_on(file, json!({}), &intent(AdmittedPrune::Unbound)).await;
+
+        assert_eq!(asked(&ledger, "list_containers", false).len(), 8);
     }
 
     #[tokio::test]

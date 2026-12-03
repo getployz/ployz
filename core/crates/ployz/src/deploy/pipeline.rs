@@ -6,7 +6,7 @@
 
 use crate::cluster::Call;
 use ployz_core::error_chain;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use ployz_core::{
@@ -613,27 +613,31 @@ async fn plan_gathered(
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
     };
-    let rows = match planning::scopable(intent) {
+    let entry = client.entry_machine();
+    let (rows, pruning_through) = match planning::scopable(intent)
+        .and(entry.ok_or(planning::Widen::NoEntry))
+    {
         Err(widen) => {
             widened(&widen);
-            None
+            (None, None)
         }
-        Ok(()) => {
+        Ok(entry) => {
             let census = CensusLane::start(client, &machines, &intent.namespace);
             let rows = read_rows(client).await;
-            match plan_scoped(client, &machines, intent, census, &rows).await {
+            let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
+            match plan_scoped(client, &machines, intent, census, pruning_through, &rows).await {
                 Ok(plan) => {
                     tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
                     return Ok(plan);
                 }
                 Err(widen) => {
                     widened(&widen);
-                    Some(rows)
+                    (Some(rows), pruning_through)
                 }
             }
         }
     };
-    let snapshot = gather_deploy_snapshot(client, machines, intent, rows).await?;
+    let snapshot = gather_deploy_snapshot(client, machines, intent, rows, pruning_through).await?;
     preview_gathered(client, &snapshot, intent).await
 }
 
@@ -642,6 +646,7 @@ async fn plan_scoped(
     machines: &[MachineObservation],
     intent: &DeployIntent,
     census: CensusLane,
+    pruning_through: Option<MachineId>,
     rows: &Result<ployz_core::RuntimeView, RpcError>,
 ) -> Result<DeployPlan, planning::Widen> {
     let view = rows
@@ -649,8 +654,16 @@ async fn plan_scoped(
         .map_err(|error| planning::Widen::RowsUnread(error.clone()))?;
     let scope = planning::scope(intent, view, machines)?;
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
-    let joined = roster_before_pruning(client, intent).await?;
-    snapshot.census = Some(vouch_for_unasked(census.cut(&joined), &scope)?);
+    let cut = vouch_for_unasked(census.cut(), &scope)?;
+    let unanswered = uncovered(
+        &snapshot,
+        &cut,
+        pruning_through.map(|entry| (entry, roster_in(rows))),
+    );
+    snapshot.census = Some(super::Census {
+        containers: cut.containers,
+        unanswered,
+    });
     let gaps = snapshot.listing_gaps().next().is_some()
         || snapshot.volume_snapshot.gaps().next().is_some();
     if gaps {
@@ -705,34 +718,109 @@ async fn read_scope(
     Ok(snapshot)
 }
 
-/// A Server that began inviting calls after the census started has no receipt in it,
-/// so a prune can't read what it holds.
-async fn roster_before_pruning(
-    client: &mut Client,
-    intent: &DeployIntent,
-) -> Result<Vec<MachineObservation>, planning::Widen> {
-    if intent.prune_refusal(true).is_some() {
-        return Ok(Vec::new());
-    }
-    client
-        .machines()
-        .await
-        .map_err(|error| planning::Widen::Refused(Box::new(error.into())))
-}
-
 fn vouch_for_unasked(
-    census: super::Census,
+    cut: CensusCut,
     scope: &BTreeSet<MachineId>,
-) -> Result<super::Census, planning::Widen> {
-    match census
+) -> Result<CensusCut, planning::Widen> {
+    match cut
         .containers
         .iter()
         .map(|container| container.machine_id)
         .find(|machine| !scope.contains(machine))
     {
         Some(holder) => Err(planning::Widen::Unrowed(holder)),
-        None => Ok(census),
+        None => Ok(cut),
     }
+}
+
+/// The roster as the entry's rows hold it. The rows are read after the census starts,
+/// so they show every Server that began taking calls before then.
+fn roster_in(
+    rows: &Result<ployz_core::RuntimeView, RpcError>,
+) -> Result<Vec<MachineObservation>, RpcError> {
+    let view = rows.as_ref().map_err(Clone::clone)?;
+    if view
+        .incomplete(ployz_core::RowKind::Machine)
+        .next()
+        .is_some()
+    {
+        return Err(RpcError::unavailable(
+            "the entry holds Server rows it can't decode",
+        ));
+    }
+    Ok(view
+        .machines()
+        .map(|row| {
+            let mut machine = MachineObservation::new(row.machine.clone(), row.membership.clone());
+            machine.membership_evidence = row.membership_evidence.clone();
+            machine
+        })
+        .collect())
+}
+
+/// Each Server a prune can't read: one `roster` says takes calls that has neither a full
+/// listing nor a census receipt and wasn't Down in the first roster, or the entry when
+/// `roster` is unread. Without a roster, the census's misses outside the listing.
+fn uncovered(
+    snapshot: &DeploySnapshot,
+    cut: &CensusCut,
+    roster: Option<(MachineId, Result<Vec<MachineObservation>, RpcError>)>,
+) -> BTreeMap<MachineId, RpcError> {
+    let named_gap = snapshot
+        .unobserved_required()
+        .into_iter()
+        .map(|machine| machine.machine.id)
+        .collect::<BTreeSet<_>>();
+    let read = |machine: &MachineId| {
+        cut.answered.contains(machine)
+            || named_gap.contains(machine)
+            || (snapshot.machine(*machine).is_some()
+                && !snapshot.unasked.contains(machine)
+                && !snapshot.listing_gaps().any(|gap| gap.machine == *machine))
+    };
+    let missed = || {
+        cut.missed
+            .iter()
+            .filter(|(machine, _)| !read(machine))
+            .map(|(machine, error)| (*machine, error.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let Some((entry, roster)) = roster else {
+        return missed();
+    };
+    let down_at_first = |machine: &MachineId| {
+        snapshot
+            .machine(*machine)
+            .is_some_and(|first| first.membership == ployz_core::MembershipObservation::Down)
+    };
+    match roster {
+        Ok(roster) => roster
+            .iter()
+            .filter(|machine| machine.invites_rpc())
+            .map(|machine| machine.machine.id)
+            .filter(|machine| !read(machine) && !down_at_first(machine))
+            .map(|machine| {
+                let why = cut.missed.get(&machine).cloned().unwrap_or_else(|| {
+                    RpcError::unavailable(
+                        "it began taking calls after the deploy listed its Servers",
+                    )
+                });
+                (machine, why)
+            })
+            .collect(),
+        Err(why) => {
+            let mut missed = missed();
+            missed.insert(entry, why);
+            missed
+        }
+    }
+}
+
+#[derive(Default)]
+struct CensusCut {
+    containers: Vec<ployz_core::ContainerObservation>,
+    answered: BTreeSet<MachineId>,
+    missed: BTreeMap<MachineId, RpcError>,
 }
 
 struct CensusLane {
@@ -761,45 +849,33 @@ impl CensusLane {
         Self { calls, required }
     }
 
-    fn cut(mut self, joined: &[MachineObservation]) -> super::Census {
-        let silent = || {
-            RpcError::unanswered_target(
-                ployz_core::RpcErrorCode::Unavailable,
-                "it didn't answer before the deploy was planned".into(),
-            )
-        };
-        let mut census = super::Census {
-            containers: Vec::new(),
-            unanswered: self
-                .required
-                .iter()
-                .map(|machine| (*machine, silent()))
-                .collect(),
-        };
-        for late in joined
-            .iter()
-            .filter(|machine| machine.invites_rpc() && !self.required.contains(&machine.machine.id))
-        {
-            census.unanswered.insert(
-                late.machine.id,
-                RpcError::unavailable("it joined after the deploy started listing its Servers"),
-            );
-        }
+    fn cut(mut self) -> CensusCut {
+        let mut cut = CensusCut::default();
         while let Some(joined) = self.calls.try_join_next() {
             let Ok((machine, listed)) = joined else {
                 continue;
             };
             match listed {
                 Ok(containers) => {
-                    census.unanswered.remove(&machine);
-                    census.containers.extend(containers);
+                    cut.answered.insert(machine);
+                    cut.containers.extend(containers);
                 }
                 Err(error) => {
-                    census.unanswered.insert(machine, error);
+                    cut.missed.insert(machine, error);
                 }
             }
         }
-        census
+        for machine in self.required {
+            if !cut.answered.contains(&machine) {
+                cut.missed.entry(machine).or_insert_with(|| {
+                    RpcError::unanswered_target(
+                        ployz_core::RpcErrorCode::Unavailable,
+                        "it didn't answer before the deploy was planned".into(),
+                    )
+                });
+            }
+        }
+        cut
     }
 }
 
@@ -837,8 +913,26 @@ async fn gather_deploy_snapshot(
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
     rows: Option<Result<ployz_core::RuntimeView, RpcError>>,
+    pruning_through: Option<MachineId>,
 ) -> Result<DeploySnapshot, DeployError> {
     let mut snapshot = read_live(client, machines, intent).await?;
+    // An entry that predates runtime rows has no roster beyond the one the listing used.
+    let carried = pruning_through.zip(rows.as_ref().filter(
+        |rows| !matches!(rows, Err(error) if error.code == ployz_core::RpcErrorCode::Unsupported),
+    ));
+    if let Some((entry, rows)) = carried {
+        let unanswered = uncovered(
+            &snapshot,
+            &CensusCut::default(),
+            Some((entry, roster_in(rows))),
+        );
+        if !unanswered.is_empty() {
+            snapshot.census = Some(super::Census {
+                containers: Vec::new(),
+                unanswered,
+            });
+        }
+    }
     let gaps = snapshot.listing_gaps().next().is_some()
         || snapshot.volume_snapshot.gaps().next().is_some();
     if gaps && intent.options.removals.is_empty() {

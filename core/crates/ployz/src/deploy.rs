@@ -512,31 +512,28 @@ pub struct DeploySnapshot {
     /// unknown, so only a [`Census`] can show a Service absent from them.
     pub unasked: BTreeSet<MachineId>,
     /// The read of the Namespace on every Server, taken beside a snapshot with Servers
-    /// unasked. `None` when the snapshot listed every Server.
+    /// unasked, or what a re-read roster shows a full snapshot couldn't read. `None`
+    /// when the snapshot listed every Server and nothing else needs reading.
     pub census: Option<Census>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
-/// listed only the Servers it touches. The plan doesn't wait for it: a Server that hadn't
-/// answered by the time the plan was made, or that answered for another Server, is
+/// listed only the Servers it touches. The plan doesn't wait for it: a Server with
+/// neither an answer by the time the plan was made nor a listing of its own is
 /// unanswered, and the prune is skipped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     /// The Namespace's Containers, as each Server that answered listed them, redacted.
     pub containers: Vec<ContainerObservation>,
-    /// Why each Server that didn't list by the cut is missing.
+    /// Each Server whose Namespace the plan couldn't read, and why. A prune skips on any.
     pub unanswered: BTreeMap<MachineId, RpcError>,
 }
 
 impl DeploySnapshot {
-    /// The Servers the census missed whose Containers this snapshot didn't list itself.
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
         self.census
             .iter()
             .flat_map(|census| &census.unanswered)
-            .filter(|(machine, _)| {
-                self.unasked.contains(machine) || self.machine(**machine).is_none()
-            })
             .map(|(machine, error)| (*machine, error))
     }
 

@@ -109,6 +109,8 @@ pub struct FleetContainer {
     pub rotation: CopyRotation,
     #[serde(default)]
     pub unrowed: bool,
+    #[serde(default)]
+    pub ports: Vec<ployz_core::PortPublication>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -1246,6 +1248,7 @@ impl Fleet {
                         logs: Vec::new(),
                         rotation: CopyRotation::default(),
                         unrowed: false,
+                        ports: Vec::new(),
                     },
                     id,
                 });
@@ -1456,6 +1459,7 @@ impl MachineState {
             "name": spec.service,
             "mode": {"mode": "replicated", "replicas": 1},
             "container": {"image": spec.image, "pull_policy": "missing"},
+            "ports": spec.ports,
         }))
         .map_err(internal)?;
         let mut labels = BTreeMap::from([
