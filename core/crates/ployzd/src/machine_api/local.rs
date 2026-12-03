@@ -330,6 +330,7 @@ impl MachineRpc for MachineService {
     type PrepareVolumesStream = ProgressStream;
     type RemoveVolumeStream = ProgressStream;
     type TakeHookStream = ProgressStream;
+    type RemoveVolumeExactStream = ProgressStream;
     type PullImageStream = ProgressStream;
     type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
@@ -612,6 +613,20 @@ impl MachineRpc for MachineService {
         Ok(served(&local.clone(), asked, async move {
             crate::progress::phase(ployz_core::ServerPhase::Removing);
             finish(local.remove_volume(request.name, request.force).await)
+        }))
+    }
+
+    async fn remove_volume_exact(&self, request: Request<OpaquePayload>) -> Progressed {
+        let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
+        let request = expect::<op::RemoveVolumeExact>(request)?;
+        Ok(served(&local.clone(), asked, async move {
+            crate::progress::phase(ployz_core::ServerPhase::Removing);
+            finish(
+                local
+                    .remove_volume_exact(request.name, request.incarnation, request.force)
+                    .await,
+            )
         }))
     }
 

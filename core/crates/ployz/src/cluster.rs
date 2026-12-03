@@ -16,11 +16,12 @@ use ployz_core::{
     ListedProjection, LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY,
     Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
     MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
-    NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
-    RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError,
-    RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
-    StopOptions, StorageCapacity, UnconfirmedDataLoss, VolumeInventory, VolumeRemoval,
-    VolumeRemovalOutcome, derive_live_services, op,
+    NameMatches, ObservedDataLoss, ObservedVolume, OpaquePayload, PartialResult, PrivateAccessSet,
+    REMOVE_VOLUME_EXACT_CAPABILITY, RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest,
+    RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
+    SetIngressDoorsRequest, SetPrivateAccessRequest, StopOptions, StorageCapacity,
+    UnconfirmedDataLoss, VolumeInventory, VolumeMatch, VolumeRemoval, VolumeRemovalOutcome,
+    derive_live_services, op,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1295,7 +1296,78 @@ pub(crate) fn snapshot_from_partial(
         container_omissions,
         capacity: Some(capacity),
         known_namespace_holders: None,
+        unasked: BTreeSet::new(),
+        census: None,
+        prune_unread: BTreeMap::new(),
     })
+}
+
+impl Client {
+    pub(crate) async fn remove_volume_on(
+        &self,
+        volume: &ObservedVolume,
+        force: bool,
+    ) -> Result<(), RpcError> {
+        let ObservedVolume { id, incarnation } = volume;
+        let target = MachineTarget::from(&id.machine_id);
+        let VolumeMatch::Exact(incarnation) = incarnation else {
+            if self
+                .supports(Some(&target), REMOVE_VOLUME_EXACT_CAPABILITY)
+                .await
+                .map_err(crate::connect::rpc_error)?
+            {
+                return Err(RpcError::conflict(format!(
+                    "{}: kept its data: Ployz couldn't tell which Volume has this name on its \
+                     Server, so it can't check this is the one you confirmed.",
+                    id.name
+                )));
+            }
+            return self
+                .call_shared::<op::RemoveVolume>(
+                    RemoveVolumeRequest {
+                        name: id.name.clone(),
+                        force,
+                    },
+                    Call::once().to(&target),
+                )
+                .await
+                .map(drop)
+                .map_err(crate::connect::rpc_error);
+        };
+        self.call_shared::<op::RemoveVolumeExact>(
+            ployz_core::RemoveVolumeExactRequest {
+                name: id.name.clone(),
+                incarnation: incarnation.clone(),
+                force,
+            },
+            Call::once().to(&target),
+        )
+        .await
+        .map(drop)
+        .map_err(crate::connect::rpc_error)
+        .map_err(|error| {
+            let reason = error
+                .details
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let kept = match (&error.code, reason.as_deref()) {
+                (RpcErrorCode::Conflict, Some("volume_changed")) => {
+                    "it was made again after this was checked."
+                }
+                (RpcErrorCode::Conflict, Some("volume_unreadable")) => {
+                    "its Server couldn't tell which Volume has this name now."
+                }
+                (RpcErrorCode::Unsupported, _) => {
+                    "its Server runs an older Ployz that can't check which Volume it deletes. \
+                     Upgrade the Server, then run this again."
+                }
+                _ => return error,
+            };
+            let message = format!("{}: kept its data: {kept}", id.name);
+            error.with_message(message)
+        })
+    }
 }
 
 async fn remove_volumes_on(
@@ -1810,7 +1882,7 @@ fn volumes_lost(inventory: VolumeInventory) -> Vec<DataLoss> {
         .map(|volume| volume.id)
         .chain(inventory.failures.into_iter().map(|failure| failure.id))
         .filter(|id| !ployz_build::is_builder_cache(id.name.as_str()))
-        .map(|id| DataLoss::DockerVolume { id })
+        .map(|id| DataLoss::DockerVolume { id: id.into() })
         .collect()
 }
 
@@ -1918,6 +1990,44 @@ pub(crate) async fn list_on_machine(
             machine_id,
             error: unanswered_kept(error),
         })
+}
+
+pub(crate) async fn list_namespace_on(
+    mut client: Client,
+    machine_id: MachineId,
+    namespace: ployz_core::Namespace,
+) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
+    let listed = client
+        .call::<op::ListContainers>(
+            ListContainersRequest {
+                environment: EnvironmentValues::Redacted,
+                namespace: Some(namespace.clone()),
+            },
+            Call::target_read(&MachineTarget::from(&machine_id)),
+        )
+        .await
+        .map_err(unanswered_kept)?;
+    only_this_namespace_from(machine_id, &namespace, listed.containers)
+}
+
+fn only_this_namespace_from(
+    machine_id: MachineId,
+    namespace: &ployz_core::Namespace,
+    listed: Vec<ployz_core::ContainerObservation>,
+) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
+    if let Some(stray) = listed
+        .iter()
+        .find(|container| container.machine_id != machine_id)
+    {
+        return Err(RpcError::internal(format!(
+            "Container listing from Machine {machine_id} named Container {} of Machine {}",
+            stray.container_id, stray.machine_id
+        )));
+    }
+    Ok(listed
+        .into_iter()
+        .filter(|container| container.namespace == *namespace)
+        .collect())
 }
 
 /// [`rpc_error`] in its own words, marked unanswered when the router or this client's

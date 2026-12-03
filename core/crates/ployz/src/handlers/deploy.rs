@@ -488,7 +488,7 @@ fn approval(matches: &ArgMatches) -> linked::Approval {
     linked::Approval::of(
         crate::cli::approves_by_link(matches),
         crate::cli::stops_at_link(matches),
-        !(ui::json() || ui::unattended() || detaches(matches)),
+        ui::mode() == ui::Mode::Interactive && !detaches(matches),
     )
 }
 

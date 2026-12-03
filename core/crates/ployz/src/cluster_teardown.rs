@@ -115,10 +115,16 @@ impl Client {
             if namespace.name.is_system() {
                 continue;
             }
+            let Ok(loss) = self
+                .data_loss_if_namespace_destroyed(&namespace.name, VolumeFate::Destroy)
+                .await
+            else {
+                continue;
+            };
             match self
                 .destroy_namespace(
                     &namespace.name,
-                    confirm_data_loss,
+                    &loss.confirmed_for_teardown(confirm_data_loss),
                     VolumeFate::Destroy,
                     cancellation,
                     None,
@@ -182,7 +188,7 @@ fn cluster_volume_loss(snapshot: &DeploySnapshot) -> ObservedDataLoss {
             .volume_snapshot
             .known_ids()
             .cloned()
-            .map(|id| DataLoss::DockerVolume { id })
+            .map(|id| DataLoss::DockerVolume { id: id.into() })
             .collect(),
     }
 }
@@ -218,7 +224,7 @@ mod tests {
 
         assert_eq!(
             cluster_volume_loss(&snapshot).data_loss,
-            [DataLoss::DockerVolume { id }]
+            [DataLoss::DockerVolume { id: id.into() }]
         );
     }
 }

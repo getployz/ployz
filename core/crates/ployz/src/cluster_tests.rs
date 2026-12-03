@@ -132,6 +132,7 @@ fn deploy_snapshot_keeps_successful_observations_and_query_gaps() {
                     },
                     error: unavailable("volume detail failed"),
                 }],
+                incarnations: Vec::new(),
             },
         }],
         failures: vec![MachineFailure {
@@ -211,6 +212,7 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                     RpcRequestBody::ListVolumes(_) => RpcResponse::from(VolumeInventory {
                         volumes: Vec::new(),
                         failures: Vec::new(),
+                        incarnations: Vec::new(),
                     }),
                     RpcRequestBody::Inspect(inspect) => {
                         assert_eq!(inspect.telemetry, InspectTelemetry::BridgeCapacity);
@@ -290,10 +292,12 @@ fn targeted_volume_inventory_rejects_unsafe_routing_evidence() {
         VolumeInventory {
             volumes: vec![docker_volume('b', "wrong-machine")],
             failures: Vec::new(),
+            incarnations: Vec::new(),
         },
         VolumeInventory {
             volumes: Vec::new(),
             failures: vec![failure('b', "wrong-machine")],
+            incarnations: Vec::new(),
         },
         VolumeInventory {
             volumes: vec![
@@ -301,10 +305,12 @@ fn targeted_volume_inventory_rejects_unsafe_routing_evidence() {
                 docker_volume('a', "duplicate"),
             ],
             failures: Vec::new(),
+            incarnations: Vec::new(),
         },
         VolumeInventory {
             volumes: vec![docker_volume('a', "contradiction")],
             failures: vec![failure('a', "contradiction")],
+            incarnations: Vec::new(),
         },
     ] {
         assert_eq!(
@@ -321,6 +327,7 @@ fn targeted_volume_inventory_rejects_unsafe_routing_evidence() {
             VolumeInventory {
                 volumes: vec![docker_volume('a', "observed")],
                 failures: vec![failure('a', "unavailable")],
+                incarnations: Vec::new()
             },
         )
         .is_ok()
@@ -392,6 +399,7 @@ fn volume_snapshot_rejects_duplicate_and_contradictory_evidence() {
             value: VolumeInventory {
                 volumes: vec![volume],
                 failures: Vec::new(),
+                incarnations: Vec::new(),
             },
         }],
         failures: vec![machine_failure()],
@@ -488,11 +496,12 @@ fn a_reset_does_not_report_the_builder_cache_as_lost() {
     let lost = volumes_lost(VolumeInventory {
         volumes: vec![docker_volume('a', &cache), docker_volume('a', "app_data")],
         failures: Vec::new(),
+        incarnations: Vec::new(),
     });
     assert_eq!(
         lost,
         [DataLoss::DockerVolume {
-            id: docker_volume('a', "app_data").id
+            id: docker_volume('a', "app_data").id.into()
         }]
     );
 }

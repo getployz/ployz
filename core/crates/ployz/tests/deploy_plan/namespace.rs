@@ -105,7 +105,9 @@ fn destroying_volumes_emits_remove_volume_only_when_complete() {
     assert_eq!(plan.prune_refusal, None);
     assert_eq!(
         operations(&plan),
-        [DeployOperation::RemoveVolume { id: volume.id }]
+        [DeployOperation::RemoveVolume {
+            id: volume.id.into()
+        }]
     );
     assert!(plan.preserved_volumes.is_empty());
 }
@@ -188,7 +190,7 @@ fn other_namespace_resources_are_left_alone() {
         DeployOperation::RemoveContainer { container_id, .. } => {
             *container_id == super::support::container_id('b')
         }
-        DeployOperation::RemoveVolume { id } => id.name.as_str() == "app_keep",
+        DeployOperation::RemoveVolume { id } => id.id.name.as_str() == "app_keep",
         other @ (DeployOperation::WaitHealthy { .. }
         | DeployOperation::RunContainer { .. }
         | DeployOperation::StopContainer { .. }
@@ -259,7 +261,7 @@ fn destroying_volumes_names_owned_docker_volumes_only() {
         )
         .data_loss,
         [DataLoss::DockerVolume {
-            id: owned_volume(machine_id('1'), "data").id
+            id: owned_volume(machine_id('1'), "data").id.into()
         }]
     );
 }

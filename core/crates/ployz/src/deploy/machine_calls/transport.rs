@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerLimitsUpdated, ContainerNow, ContainerObservation,
-    ContainerPlacementUpdated, ContainerWant, DockerVolumeId, EnsuredContainer, HealthVerdict,
-    HookTaken, ImagePulled, IngressDoorsSet, MachineId, PrivateAccessSet, QualifiedService,
+    ContainerPlacementUpdated, ContainerWant, EnsuredContainer, HealthVerdict, HookTaken,
+    ImagePulled, IngressDoorsSet, MachineId, PrivateAccessSet, QualifiedService,
     ResolvedServiceSpec, Retry, RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin,
     SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey, TakeHookRequest,
 };
@@ -176,7 +176,7 @@ restart_policy! {
     }
     DeployOperations {
         wait fn prepare_volumes(&self, machine_id: &MachineId, specs: &[ployz_core::ServiceStorageSpec]) -> Result<ployz_core::PreparedVolumes, RpcError>;
-        wait fn remove_volume(&self, id: &DockerVolumeId) -> Result<(), RpcError>;
+        wait fn remove_volume(&self, id: &ployz_core::ObservedVolume) -> Result<(), RpcError>;
         wait fn update_container_limits(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerLimitsUpdated, RpcError>;
         wait fn update_container_placement(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerPlacementUpdated, RpcError>;
         wait fn take_hook(&self, machine_id: &MachineId, request: TakeHookRequest) -> Result<HookTaken, RpcError>;

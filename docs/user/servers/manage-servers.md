@@ -1248,8 +1248,9 @@ server.
 From the CLI, `ployz server clean` lists the same, and
 `ployz server clean --namespace my-app-staging` removes one. It asks yes
 or no before it stops services or deletes volume data (see
-[Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)), and
-works only when you're signed in, without `--context` or `--connect`, because only Ployz Cloud
+[Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)). If a
+volume it listed is made again under the same name before it's deleted, the server keeps the new
+copy and says so; run it again to review what's left. It works only when you're signed in, without `--context` or `--connect`, because only Ployz Cloud
 knows which environments still exist.
 
 ## Forget servers you deleted
