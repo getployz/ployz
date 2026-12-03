@@ -1211,18 +1211,6 @@ impl Client {
         snapshot_from_partial(machines, live?.containers, volumes, capacity)
             .map_err(ConnectError::Remote)
     }
-
-    pub(crate) async fn pick_snapshot(
-        &self,
-        machines: Vec<MachineObservation>,
-    ) -> Result<DeploySnapshot, ConnectError> {
-        let (live, capacity) = tokio::join!(
-            self.live_services_from(&machines, EnvironmentValues::Included),
-            capacity::observe(self, &machines),
-        );
-        snapshot_from_partial(machines, live?.containers, PartialResult::empty(), capacity)
-            .map_err(ConnectError::Remote)
-    }
 }
 
 /// A call the router or this client's own deadline shows went unanswered names the

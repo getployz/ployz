@@ -685,7 +685,7 @@ async fn plan_scoped(
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
     let read = |machines| {
         let client = client.clone();
-        async move { client.pick_snapshot(machines).await }
+        async move { client.deploy_snapshot(machines).await }
     };
     Box::pin(read_picks(&mut snapshot, intent, read)).await?;
     let (cut, ends) = census.cut();

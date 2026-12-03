@@ -65,7 +65,7 @@ mod scoped {
     use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
     use serde_json::{Value, json};
 
-    use crate::deploy::{DeployOperation, DeployPlan, DeployWarning};
+    use crate::deploy::{DeployOperation, DeployPlan, DeployWarning, ObservationKind};
 
     const SERVICES: [&str; 3] = ["web", "api", "worker"];
 
@@ -411,10 +411,14 @@ mod scoped {
         };
         assert_eq!(service, "web");
         assert_eq!(retired(&plan), [container_id("m1-old")]);
-        let mut read = homes.values().copied().map(server).collect::<BTreeSet<_>>();
-        read.insert("m1".to_owned());
+        let read = homes
+            .values()
+            .copied()
+            .chain([pick])
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
         assert_eq!(asked(&ledger, "list_volumes", false), read);
-        read.insert(server(pick));
         assert_eq!(asked(&ledger, "list_containers", false), read);
         assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
     }
@@ -444,7 +448,21 @@ mod scoped {
         assert_eq!(started(&plan).len(), 6);
         let ledger = fleet.ledger().unwrap();
         assert_eq!(asked(&ledger, "list_containers", false), picks);
-        assert!(asked(&ledger, "list_volumes", false).is_empty());
+        assert_eq!(asked(&ledger, "list_volumes", false), picks);
+        assert!(
+            plan.preview().warnings.iter().all(|warning| !matches!(
+                warning,
+                DeployWarning::ObservationFailed {
+                    kind: ObservationKind::Volume,
+                    ..
+                } | DeployWarning::ObservationOmitted {
+                    kind: ObservationKind::Volume,
+                    ..
+                }
+            )),
+            "{:?}",
+            plan.preview().warnings
+        );
         assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
     }
 
