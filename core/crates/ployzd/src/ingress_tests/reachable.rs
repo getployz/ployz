@@ -197,6 +197,28 @@ fn a_volume_moves_sole_copy_leaves_caddy_and_its_ack_once_withdrawn_but_stays_ro
 }
 
 #[test]
+fn a_new_copy_without_the_hostname_acks_its_route_while_the_old_copy_still_publishes_it() {
+    let mut unpublished = copy(2, machine('b'), CopyRotation::In);
+    unpublished
+        .try_update(|parts| parts.resolved_spec.ports.clear())
+        .unwrap();
+    let next = pass(
+        [copy(1, machine('a'), CopyRotation::In), unpublished],
+        &[],
+        &first_routed(),
+    );
+
+    assert_eq!(next.dialed, Some(BTreeSet::from([1])));
+    assert_eq!(
+        next.acked
+            .iter()
+            .map(|id| id.as_str().chars().next().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(['1', '2'])
+    );
+}
+
+#[test]
 fn a_released_withdrawal_puts_the_copy_back_in_caddy() {
     let withdrawn = pass(
         [observed(

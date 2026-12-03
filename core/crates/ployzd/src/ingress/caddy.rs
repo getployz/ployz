@@ -142,27 +142,24 @@ impl AdminClient {
 }
 
 impl CaddyAdmin for AdminClient {
-    /// Posts to `/config/` with the marker's ETag in `If-Match`, which Caddy checks under its
+    /// Posts to `/config/` with the config's ETag in `If-Match`, which Caddy checks under its
     /// config lock. A load whose answer was lost and lands after a newer one is refused, where
     /// `/load` takes no precondition.
     async fn load(&self, json: &str) -> Result<(), Error> {
-        let marker = self
-            .client
-            .get(format!("http://localhost{MARKER_PATH}"))
-            .send()
-            .await?;
-        let etag = (marker.status() == StatusCode::OK)
-            .then(|| marker.headers().get(header::ETAG).cloned())
-            .flatten();
-        let mut request = self
+        let current = self.client.get("http://localhost/config/").send().await?;
+        let etag = current.headers().get(header::ETAG).cloned();
+        Self::body(current).await?;
+        let etag = etag.ok_or(Error::Unconfirmed(
+            "Caddy's admin gave no ETag for its config",
+        ))?;
+        let response = self
             .client
             .post("http://localhost/config/")
             .header(header::CONTENT_TYPE, "application/json")
-            .body(json.to_owned());
-        if let Some(etag) = etag {
-            request = request.header(header::IF_MATCH, etag);
-        }
-        let response = request.send().await?;
+            .header(header::IF_MATCH, etag)
+            .body(json.to_owned())
+            .send()
+            .await?;
         if response.status() == StatusCode::PRECONDITION_FAILED {
             return Err(Error::Superseded);
         }

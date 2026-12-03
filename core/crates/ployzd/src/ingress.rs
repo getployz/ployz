@@ -2,7 +2,8 @@
 
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, HttpProtocol, KeptNames, Machine, MachineId,
-    ProxyRoutes, QualifiedService, ServiceContainer, service_containers,
+    PortPublication, ProxyRoutes, QualifiedService, ServiceContainer, ServingContainer,
+    service_containers,
 };
 use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe, Through};
 use std::{
@@ -476,6 +477,8 @@ where
                 };
                 let through_admin = pass.through_admin();
                 let derives_again = pass.derives_again();
+                let no_caddy = no_caddy
+                    && !matches!(pass, PassOutcome::Unanswered | PassOutcome::CaddyStarted);
                 load = load.after(pass);
                 let addresses = load.claim(through_admin, no_caddy);
                 route_publishes.send_if_modified(|publishes| {
@@ -540,31 +543,31 @@ fn next_pass(
     (pass.routes, projection)
 }
 
+/// A copy Caddy would publish acks only once a listener dials it; any other copy acks its
+/// route, as Internal DNS reads it.
 fn route_acks(
     projection: &IngressProjection,
     routes: &ProxyRoutes,
 ) -> BTreeMap<QualifiedService, IngressRouteAck> {
-    let published: BTreeSet<_> = projection
-        .sites
-        .iter()
-        .filter_map(|site| Some(&site.publication.as_ref()?.owner))
-        .collect();
-    let mut dialed = dials(projection, routes, Listeners::WithDoor);
+    let dialed = dials(projection, routes, Listeners::WithDoor);
     routes
         .iter()
         .map(|(service, route)| {
-            let containers = if published.contains(service) {
-                dialed
-                    .remove(service)
-                    .unwrap_or_default()
-                    .into_keys()
-                    .collect()
-            } else {
-                route
-                    .iter()
-                    .map(|serving| serving.as_observation().container_id)
-                    .collect()
-            };
+            let containers = route
+                .iter()
+                .map(ServingContainer::as_observation)
+                .filter(|copy| {
+                    !copy
+                        .resolved_spec
+                        .ports
+                        .iter()
+                        .any(|port| matches!(port, PortPublication::Ingress { .. }))
+                        || dialed
+                            .get(service)
+                            .is_some_and(|dials| dials.contains_key(&copy.container_id))
+                })
+                .map(|copy| copy.container_id)
+                .collect();
             (service.clone(), IngressRouteAck { containers })
         })
         .collect()
