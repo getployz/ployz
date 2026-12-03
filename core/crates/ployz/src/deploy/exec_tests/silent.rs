@@ -15,7 +15,7 @@ enum Silent {
     NeverSettles,
 }
 
-fn holder(hex: char) -> Machine {
+pub(super) fn holder(hex: char) -> Machine {
     Machine {
         id: machine(hex),
         name: MachineName::parse(format!("machine-{hex}")).unwrap(),
@@ -551,6 +551,7 @@ async fn execute_named(
         &CancellationToken::new(),
         Some(tx),
         None,
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::Start {
             at: std::time::SystemTime::UNIX_EPOCH
                 + std::time::Duration::from_millis(RUN_STARTS_AT_MS),

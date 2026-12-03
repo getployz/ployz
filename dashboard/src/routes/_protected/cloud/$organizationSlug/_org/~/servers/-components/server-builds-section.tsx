@@ -29,7 +29,7 @@ export function ServerBuildsSection({ machine, organizationSlug, gate }: { machi
     </>}>
       <SettingsGroup
         label="Run builds here"
-        hint={machine.runningBuilds > 0 ? <>Building {machine.runningBuilds} now</> : undefined}
+        hint={machine.building ? "Building now" : undefined}
         commit="change"
         control={(
           <Switch

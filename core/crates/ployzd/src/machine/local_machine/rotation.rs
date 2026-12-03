@@ -29,7 +29,7 @@ use ployz_decide::rotation::{Checked, RotationWant, decide};
 use super::{AdmittedSpec, Error, LocalMachine, ServiceTurn, not_found_refusal, redacted, refuse};
 use crate::docker::{Handoff, published_spec};
 use crate::mesh_peer::{confirmed_row, supersedes};
-use crate::route_acks::{Membership, routed};
+use crate::route_acks::{Ackers, Membership, routed};
 
 /// A copy not created yet has no id.
 #[derive(Clone, Debug)]
@@ -655,7 +655,6 @@ impl LocalMachine {
         .collect()
     }
 
-    /// Only copies some ack row names can pass, so only those rows are read.
     async fn routed(&self, copy: &CopyState) -> Result<Routed, Error> {
         let replicated = self.replicated()?;
         let (rows, membership) = tokio::try_join!(
@@ -665,20 +664,32 @@ impl LocalMachine {
             self.route_membership()
         )?;
         let routes = routed(rows, &copy.service);
-        let named = routes
-            .values()
-            .flatten()
-            .filter(|routed| Some(**routed) != copy.id)
-            .collect::<BTreeSet<_>>();
-        let named = try_join_all(
-            named
+        let named = if membership.ackers == Ackers::NoneMustAck {
+            replicated
+                .service_containers(&copy.service)
+                .await?
+                .observations
                 .into_iter()
-                .map(|candidate| replicated.container(candidate)),
-        )
-        .await?
-        .into_iter()
-        .flatten()
-        .collect();
+                .filter(|candidate| {
+                    Some(candidate.container_id) != copy.id && candidate.runtime.may_serve()
+                })
+                .collect()
+        } else {
+            let named = routes
+                .values()
+                .flatten()
+                .filter(|routed| Some(**routed) != copy.id)
+                .collect::<BTreeSet<_>>();
+            try_join_all(
+                named
+                    .into_iter()
+                    .map(|candidate| replicated.container(candidate)),
+            )
+            .await?
+            .into_iter()
+            .flatten()
+            .collect()
+        };
         Ok(Routed {
             routes,
             membership,
@@ -701,6 +712,7 @@ impl LocalMachine {
         }: Routed,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
+        let none_must_ack = membership.ackers == Ackers::NoneMustAck;
         let live = self
             .in_siblings(copy, named)
             .await?
@@ -709,6 +721,9 @@ impl LocalMachine {
         let asked = join_all(live.map(|sibling| async move {
             let id = sibling.container_id;
             if sibling.machine_id == machine_id {
+                if none_must_ack && !self.serves_here(id).await {
+                    return Err(format!("copy {id} can't serve here"));
+                }
                 return Ok(id);
             }
             let Some(answer) = self.inspect_peer(sibling.machine_id, id).await else {
@@ -718,6 +733,9 @@ impl LocalMachine {
                 || *answer.container.rotation() != CopyRotation::In
             {
                 return Err(format!("copy {id} is no longer In on its owner"));
+            }
+            if none_must_ack && !answer.container.runtime.may_serve() {
+                return Err(format!("copy {id} can't serve on its owner"));
             }
             if answer.leaving {
                 return Err(format!("copy {id} is being taken out too"));
@@ -772,6 +790,17 @@ impl LocalMachine {
                 copy.service
             ),
         )))
+    }
+
+    async fn serves_here(&self, container: ContainerId) -> bool {
+        let Ok(docker) = self.docker() else {
+            return false;
+        };
+        docker
+            .observation()
+            .inspect_managed_details(&container, &self.record().id())
+            .await
+            .is_ok_and(|details| details.container.runtime.may_serve())
     }
 
     /// A local copy reads this Machine's own record, since its replicated row may lag.

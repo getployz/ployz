@@ -44,7 +44,9 @@ async fn registration_publishes_initial_policy_and_join_persists_it() {
         Some(assigned)
     );
     let expected = assigned.clone();
-    let joiner = LocalMachine::new(RecordOwner::spawn(joiner_store).unwrap());
+    let joiner = LocalMachine::new(RecordOwner::spawn(joiner_store).unwrap())
+        .with_empty_storage()
+        .await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {

@@ -841,6 +841,7 @@ async fn listed_containers_redact_values_unless_requested() {
     assert_eq!(
         list(ListContainersRequest {
             environment: EnvironmentValues::Included,
+            namespace: None,
         })
         .await,
         (
@@ -855,6 +856,51 @@ async fn listed_containers_redact_values_unless_requested() {
             }],
         )
     );
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
+#[tokio::test]
+async fn listed_containers_keep_only_the_asked_namespace() {
+    use ployz_core::ListContainersRequest;
+    use serde_json::json;
+    let (data_dir, _store, service, fake) = fake_docker_service("ployzd-list-namespace").await;
+    let created = create_service_container(
+        &service,
+        serde_json::from_value(json!({
+            "service_id": ServiceId::parse("a".repeat(32)).unwrap(), "name":"api",
+            "mode":{"mode":"replicated", "replicas":1},
+            "container":{"image":"example.test/api", "pull_policy":"missing"}
+        }))
+        .unwrap(),
+    )
+    .await;
+    *fake.existing_container.lock().unwrap() = Some(json!({"Id": created.container_id}));
+    let listed = |namespace: &str| {
+        let service = &service;
+        let request = ListContainersRequest {
+            namespace: Some(Namespace::parse(namespace).unwrap()),
+            ..ListContainersRequest::default()
+        };
+        async move {
+            service
+                .list_containers(Request::new(
+                    op::ListContainers::into_request(request).encode().unwrap(),
+                ))
+                .await
+                .unwrap()
+                .into_inner()
+                .decode_response()
+                .unwrap()
+                .decode::<op::ListContainers>()
+                .unwrap()
+                .containers
+                .into_iter()
+                .map(|observed| observed.container_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(listed("app").await, [created.container_id]);
+    assert_eq!(listed("shop").await, []);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
@@ -5980,10 +6026,9 @@ mod ensure_container {
         assert_eq!(again, reply);
         let held = requests_since(&fake, seen);
         assert_eq!(ends_with(&held, Method::POST, "/stop").count(), 1);
-        assert!(
-            held.iter()
-                .all(|(method, path)| *method == Method::GET || path.ends_with("/stop"))
-        );
+        assert!(held.iter().all(|(method, path)| *method == Method::GET
+            || path.ends_with("/stop")
+            || path.ends_with("/update")));
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -6645,6 +6690,7 @@ mod ensure_container {
                 panic!("the open must fail: {response:?}");
             };
             assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+            assert!(error.departure().is_none(), "{error:?}");
         }
 
         #[track_caller]
@@ -6704,6 +6750,35 @@ mod ensure_container {
                 .into_inner()
                 .decode_response()
                 .unwrap())
+        }
+
+        #[tokio::test]
+        async fn a_leaving_machine_refuses_every_mint_before_it_spends_the_proof() {
+            use crate::machine::local_machine::rule_grant::tests as rule;
+            let mut fixture = enforced_sealing("ployzd-leaving-mint").await;
+            fixture.service.github = Some(Arc::new(rule::github(rule::commit())));
+            let record = foreign_sealed();
+
+            fixture
+                .runtime
+                .lifecycle()
+                .remove_all_managed()
+                .await
+                .unwrap();
+            for response in [
+                mint(&fixture.service, false).await.unwrap(),
+                mint_under_rule(&fixture, &record, "leaving").await.unwrap(),
+            ] {
+                let RpcResponseBody::Error(error) = &response.body else {
+                    panic!("a leaving Machine mints nothing: {response:?}");
+                };
+                assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+                assert!(error.departure().is_some(), "{error:?}");
+            }
+
+            fixture.runtime.lifecycle().departure_failed();
+            opened_and_failed(&mint_under_rule(&fixture, &record, "leaving").await.unwrap());
+            std::fs::remove_dir_all(&fixture.data_dir).unwrap();
         }
 
         #[tokio::test]

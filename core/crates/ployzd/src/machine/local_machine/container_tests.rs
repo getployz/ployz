@@ -1376,7 +1376,7 @@ esac
                     .await
             }
         });
-        let_requests_land().await;
+        eventually(|| local.create_lock_handles_for_test() == 2).await;
         let new = new_container("started");
         let gone = tokio::spawn({
             let local = local.clone();
@@ -1445,7 +1445,7 @@ esac
                     .await
             }
         });
-        let_requests_land().await;
+        eventually(|| local.create_lock_handles_for_test() == 2).await;
         let new = new_container("started");
         let gone = tokio::spawn({
             let local = local.clone();
@@ -1459,8 +1459,7 @@ esac
                     .await
             }
         });
-        // One turn lets the removal detach from this caller.
-        tokio::task::yield_now().await;
+        eventually(|| local.create_lock_handles_for_test() == 3).await;
         gone.abort();
         assert!(gone.await.unwrap_err().is_cancelled());
 

@@ -11,10 +11,10 @@
 [1m[31merror:[0m Server nope was not found
 
 === server ls (gamma stopped) :: $ ployz server ls
-[1mSERVER   REGION    POOL   MEMBERSHIP   STORAGE                     DISK                   PUBLIC IP    SUBNET          DAEMON         OS[0m
-alpha    default   -      [32m✔ up[0m         Docker only, as of 6m ago   1.0 ms, as of 6m ago   203.0.113.10   10.210.0.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
-beta     default   -      [32m✔ up[0m         Docker only, as of 6m ago   2.7 ms, as of 6m ago   203.0.113.10   10.210.1.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
-gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.8 ms, as of 5m ago   203.0.113.10   10.210.2.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
+[1mSERVER   REGION    POOL   MEMBERSHIP   STORAGE                     PUBLIC IP    SUBNET          DAEMON         OS[0m
+alpha    default   -      [32m✔ up[0m         Docker only, as of 6m ago   203.0.113.10   10.210.0.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
+beta     default   -      [32m✔ up[0m         Docker only, as of 6m ago   203.0.113.10   10.210.1.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
+gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   203.0.113.10   10.210.2.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
 
 === server ls --json (gamma stopped) :: $ ployz server ls --json
 {
@@ -43,20 +43,14 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.
           "architecture": "x86_64",
           "daemon_version": "0.4.0-beta.5",
           "device_enforcement": true,
-          "disk_sync": {
-            "observed_at_unix_seconds": 1796197125,
-            "write_micros": 1010
-          },
           "docker_version": "29.1.3",
           "hostname": "9d5927147c30",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
           "management_identity": "0531cab1ea28058996cc044172c7cb627671796e75ad8cc9e2c6ccca1a915e97",
-          "memory_available_bytes": 55663161344,
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "pool_committable_bytes": 375809638400,
-          "running_builds": 0,
+          "building": false,
           "storage": {
             "observed_at_unix_seconds": 1796197125,
             "storage": {
@@ -71,7 +65,6 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.
       "membership": "up",
       "rtt": null,
       "selected_endpoint": null,
-      "slow_disk": false,
       "storage": {
         "state": "stateless"
       }
@@ -107,20 +100,14 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.
           "architecture": "x86_64",
           "daemon_version": "0.4.0-beta.5",
           "device_enforcement": true,
-          "disk_sync": {
-            "observed_at_unix_seconds": 1796197526,
-            "write_micros": 833
-          },
           "docker_version": "29.1.3",
           "hostname": "07fa87c44dbf",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
           "management_identity": "7fb3bcc91fb4d64b302620b8df183051a03b6570739fe66b3f247f51e399474c",
-          "memory_available_bytes": 54824075264,
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "pool_committable_bytes": 374735896576,
-          "running_builds": 0,
+          "building": false,
           "storage": {
             "observed_at_unix_seconds": 1796197166,
             "storage": {
@@ -145,7 +132,6 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.
         "population_stddev_ns": 79327
       },
       "selected_endpoint": null,
-      "slow_disk": false,
       "storage": {
         "state": "stateless"
       },
@@ -184,20 +170,14 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.
           "architecture": "x86_64",
           "daemon_version": "0.4.0-beta.5",
           "device_enforcement": true,
-          "disk_sync": {
-            "observed_at_unix_seconds": 1796197176,
-            "write_micros": 787
-          },
           "docker_version": "29.1.3",
           "hostname": "9dd9a3bbe264",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
           "management_identity": "b060af7ec589b8d14b3185ab1eb645d6b31421077b610520d11e6270042ba7d2",
-          "memory_available_bytes": 57014915072,
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "pool_committable_bytes": 375809638400,
-          "running_builds": 0,
+          "building": false,
           "storage": {
             "observed_at_unix_seconds": 1796197176,
             "storage": {
@@ -222,7 +202,6 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 5m ago   0.
         "population_stddev_ns": 40478
       },
       "selected_endpoint": null,
-      "slow_disk": false,
       "storage": {
         "state": "stateless"
       },

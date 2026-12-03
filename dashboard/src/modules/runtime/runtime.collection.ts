@@ -102,14 +102,11 @@ export const runtimeMachineRowSchema = Schema.Struct({
   labels: Schema.Record(Schema.String, Schema.String),
   /** The build concurrency the Server enforces: the explicit value or the automatic one. */
   effectiveBuildConcurrency: Schema.Number,
-  /** Builds the Server reports running now; display only. */
-  runningBuilds: NonnegativeInt,
+  building: Schema.Boolean,
   /** The Ployz release the Server runs, bare `X.Y.Z`; empty when its record predates the field. */
   daemonVersion: Schema.String,
   /** Every capability the Server's daemon serves; empty when its record predates the field, which claims nothing. */
   capabilities: Schema.Array(Schema.String),
-  /** Bytes of Volume bounds the Server's Pool could still take on, a hint below the edge; null when unobserved or from an older daemon. */
-  poolCommittableBytes: Schema.NullOr(Schema.Number),
   /** Whether the Server holds its Cluster's Sealing Key; null when unobserved or from an older daemon. */
   sealing: Schema.NullOr(runtimeSealingSchema),
   /** The storage the Server's record publishes; null while unknown, as from an older daemon. */

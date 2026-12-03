@@ -238,6 +238,16 @@ impl LocalMachine {
         self.finish_admitted(claims, work).await
     }
 
+    pub(super) async fn finish_volume_delete<T, F, Fut>(&self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Admission) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let claims = self.claim_all(&Work::VolumeDelete).await;
+        self.finish_admitted(claims, work).await
+    }
+
     /// Run `work` on one of `service`'s copies, beside work on other Services.
     pub(super) async fn finish_service<T, F, Fut>(
         &self,
@@ -376,6 +386,17 @@ impl LocalMachine {
         self.commit_turn(&Work::Service(service.clone())).await
     }
 
+    pub(crate) async fn unless_departing(&self) -> Result<ServiceTurn, Error> {
+        let turn = self.commit_turn(&Work::Free).await?;
+        self.refuse_departing()?;
+        Ok(turn)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn claim_whole(&self) -> Claimed {
+        self.claim_all(&Work::Whole).await
+    }
+
     /// `work`'s commit claims, with the caller's access checked under them.
     async fn commit_turn(&self, work: &Work<QualifiedService>) -> Result<ServiceTurn, Error> {
         let claims = self.claim(work.commit()).await;
@@ -493,6 +514,11 @@ impl LocalMachine {
     #[cfg(test)]
     pub(crate) async fn wait_for_admitted_work(&self) {
         drop(self.claim_all(&Work::Whole).await);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn create_lock_handles_for_test(&self) -> usize {
+        self.owner.claims().create_lock_handles_for_test()
     }
 
     #[cfg(test)]

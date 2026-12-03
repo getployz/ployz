@@ -63,14 +63,45 @@ pub fn serving_containers<'serving>(
 /// The copies one proxy routes, per Qualified Service.
 pub type ProxyRoutes = BTreeMap<QualifiedService, Vec<ServingContainer>>;
 
+/// The carried `routes` without the copies whose rows were deleted.
+///
+/// A copy neither in `containers` nor among the `incomplete` rows is gone from the
+/// replica. A copy's id is never reused, so it leaves the carried route for good and
+/// a proxy never dials it again. An incomplete row is still carried: its columns can
+/// surface one at a time.
+#[must_use]
+pub fn carried_in_view(
+    routes: &ProxyRoutes,
+    containers: &[ServiceContainer],
+    incomplete: &BTreeSet<ContainerId>,
+) -> ProxyRoutes {
+    let present: BTreeSet<ContainerId> = containers
+        .iter()
+        .map(|container| container.as_observation().container_id)
+        .chain(incomplete.iter().copied())
+        .collect();
+    routes
+        .iter()
+        .map(|(service, route)| {
+            let route = route
+                .iter()
+                .filter(|routed| present.contains(&routed.as_observation().container_id))
+                .cloned()
+                .collect();
+            (service.clone(), route)
+        })
+        .collect()
+}
+
 /// What a proxy routes next, for every Service it observes a copy of.
 ///
 /// A Service routes its Serving Containers on Machines that are not Down. With
 /// none, it keeps its `current` route while a copy that route lists is out of
-/// view or some copy is In or Pending, so lag, Down owners and health blips
-/// never empty it. Keeping it never keeps a copy its owner Held, so a
-/// stop-first stop withdraws its copy while new copies are still Pending. It
-/// empties once every copy in view is Held or Out. A Service
+/// view, as an incomplete row is, or some copy is In or Pending, so lag, Down
+/// owners and health blips never empty it. A caller drops deleted copies from
+/// `current` first, with [`carried_in_view`]. Keeping it never keeps a copy its
+/// owner Held, so a stop-first stop withdraws its copy while new copies are
+/// still Pending. It empties once every copy in view is Held or Out. A Service
 /// missing from `current` has never been routed by this proxy, as after a
 /// restart, and routes its Serving Containers on any Machine instead. A Service
 /// with no observed copy has no route, and neither the Ingress Proxy Service nor

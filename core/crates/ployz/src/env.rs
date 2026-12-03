@@ -17,6 +17,7 @@ pub const ENROLL_TOKEN: &str = "PLOYZ_ENROLL_TOKEN";
 /// derives. Or a Cloud token (`ployz_…`), such as an Agent sandbox's, which only acts in
 /// Cloud.
 pub const KEY: &str = "PLOYZ_KEY";
+pub const TOKEN: &str = "PLOYZ_TOKEN";
 /// `agent` acts as this computer's agent login, as `ployz mcp` does.
 pub const LOGIN: &str = "PLOYZ_LOGIN";
 /// The Environment authoring commands address, as `--env`.

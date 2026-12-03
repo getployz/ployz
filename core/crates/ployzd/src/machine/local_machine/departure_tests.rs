@@ -168,6 +168,32 @@ async fn a_failed_departure_keeps_the_machine_in_place() {
 }
 
 #[tokio::test]
+async fn a_leave_without_docker_refuses_and_keeps_the_machine_in_place() {
+    let test = harness(true).await;
+    let local = test.local.clone().with_containers(None);
+    let error = local.leave(LeaveRequest::default()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Cleanup(message) if message.contains("start Docker")),
+        "{error}"
+    );
+    assert!(test.plugin.routes_called().is_empty());
+    assert_eq!(local.record().phase(), LocalMachinePhase::Participating);
+}
+
+#[tokio::test]
+async fn an_enroll_without_docker_refuses_and_stays_uninitialized() {
+    let test = harness(false).await;
+    let local = test.local.clone().with_containers(None);
+    let error = local.enroll(initialize_request()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Cleanup(message) if message.contains("start Docker")),
+        "{error}"
+    );
+    assert!(test.plugin.routes_called().is_empty());
+    assert_eq!(local.record().phase(), LocalMachinePhase::Uninitialized);
+}
+
+#[tokio::test]
 async fn a_departure_with_a_stuck_copy_forgets_the_demoted_and_fails_naming_it() {
     let test = harness(true).await;
     test.plugin.reply(
@@ -637,4 +663,56 @@ async fn a_leave_whose_row_removal_fails_says_so_and_leaves_its_row_leaving() {
     cluster.lock().unwrap().restart();
     let row = replicated.machine(me.id.as_str()).await.unwrap();
     assert_eq!(row.map(|row| row.runtime.leaving), Some(true));
+}
+
+#[tokio::test]
+async fn a_machine_that_left_registers_no_build_grant_and_says_it_is_leaving() {
+    use ployz_core::{MachineRpc as _, RpcResponseBody, op};
+    let test = harness(true).await;
+    test.local.leave(LeaveRequest::default()).await.unwrap();
+
+    let service = crate::machine_api::MachineService::over(test.local.clone());
+    let request = op::MintBuildGrant::into_request(ployz_core::MintBuildGrantRequest {
+        repository: ployz_core::BuildGrantRepository::parse("ployz-build/web").unwrap(),
+        holder: None,
+        sealed: None,
+        rule: None,
+    })
+    .encode()
+    .unwrap();
+    let response = service
+        .mint_build_grant(tonic::Request::new(request))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap();
+    let RpcResponseBody::Error(error) = response.body else {
+        panic!("a Machine that left mints nothing: {response:?}");
+    };
+    assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+    assert_eq!(
+        error.departure().map(|departure| departure.server),
+        Some(MachineName::parse("local").unwrap())
+    );
+}
+
+#[tokio::test]
+async fn a_grant_arriving_after_a_leave_began_registers_only_once_the_leave_failed() {
+    let test = harness(true).await;
+    let lifecycle = test.local.containers().unwrap().lifecycle();
+    let leave = test.local.claim_whole().await;
+
+    let registering = test.local.unless_departing();
+    tokio::pin!(registering);
+    assert!(futures_util::poll!(&mut registering).is_pending());
+    lifecycle.remove_all_managed().await.unwrap();
+    drop(leave);
+    let Err(Error::Departing { server, .. }) = registering.await else {
+        panic!("a grant registered while this Machine was leaving");
+    };
+    assert_eq!(server, MachineName::parse("local").unwrap());
+
+    lifecycle.departure_failed();
+    test.local.unless_departing().await.unwrap();
 }

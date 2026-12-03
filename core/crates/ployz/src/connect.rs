@@ -168,7 +168,7 @@ impl SystemConnector {
         match connection.transport() {
             Transport::Management(capability) => tokio::time::timeout(
                 MANAGEMENT_DIAL_TIMEOUT,
-                connect_management(capability, &self.relay),
+                connect_management(capability, connection.address_hints(), &self.relay),
             )
             .await
             .map_err(|_| {
@@ -236,7 +236,7 @@ impl Connector for SystemConnector {
         match connection.transport() {
             Transport::Management(capability) => tokio::time::timeout(
                 MANAGEMENT_DIAL_TIMEOUT,
-                dial_tunnel(capability, &self.relay, address),
+                dial_tunnel(capability, connection.address_hints(), &self.relay, address),
             )
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "tunnel open timed out"))?,
@@ -884,7 +884,7 @@ pub(crate) fn target_request<T>(payload: T, target: Option<&MachineTarget>) -> t
 /// [`MANAGEMENT_DIAL_TIMEOUT`] through Cloud and the SSH timeout over SSH. A daemon that answers confirms
 /// well inside 1 s, but a cold SSH dial may take seconds while healthy, and racing
 /// it costs a second login.
-fn entry_stagger(transport: &Transport) -> Duration {
+pub(crate) fn entry_stagger(transport: &Transport) -> Duration {
     match transport {
         Transport::Ssh { .. } => Duration::from_secs(5),
         Transport::Management(_) | Transport::Tcp(_) | Transport::Unix(_) => Duration::from_secs(1),

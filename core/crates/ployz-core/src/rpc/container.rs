@@ -26,11 +26,15 @@ pub enum EnvironmentValues {
 }
 
 /// List this Machine's managed Containers; environment values stay redacted unless the caller requests them.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListContainersRequest {
     /// Real or redacted environment values; see [`EnvironmentValues`].
     #[serde(default)]
     pub environment: EnvironmentValues,
+    /// Only this Namespace's Containers. An older daemon ignores it and lists every
+    /// Namespace, so a caller filters the answer itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<Namespace>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

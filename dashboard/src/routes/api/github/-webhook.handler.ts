@@ -10,6 +10,7 @@ import {
 import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
 import {
   createGithubBuildRunCompletedEvent,
+  githubRunEndedId,
   createGithubCheckSuiteReceivedEvent,
   createGithubPullRequestReceivedEvent,
   createGithubPushReceivedEvent,
@@ -17,6 +18,7 @@ import {
   githubInstallationRepositoriesReceived,
 } from "#/modules/github/github.events";
 import { sendInngestEvent } from "#/modules/inngest/client";
+import { sendEventAtMostOnce } from "#/modules/inngest/outbox.server";
 import { readCappedBody } from "#/server/capped-body";
 import { AppConfig } from "#/server/config.server";
 
@@ -90,7 +92,8 @@ export const handleGithubWebhookRequest = Effect.fn(
   if (event === "workflow_run") {
     const run = Schema.decodeUnknownOption(workflowRunPayloadSchema)(payload.value);
     if (Option.isSome(run) && run.value.action === "completed" && run.value.workflow_run.path === GITHUB_BUILD_WORKFLOW_PATH) {
-      yield* sendInngestEvent(createGithubBuildRunCompletedEvent({ id: deliveryId, runId: run.value.workflow_run.id }));
+      const runId = run.value.workflow_run.id;
+      yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(runId), runId }));
     }
     return new Response("OK", { status: 200 });
   }

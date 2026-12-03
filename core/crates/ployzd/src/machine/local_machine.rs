@@ -38,6 +38,7 @@ pub struct LocalMachine {
     /// The daemon's shared Machines view, which route reads use instead of the store.
     machines: Option<crate::corrosion::MachineView>,
     containers: Option<ContainerRuntime>,
+    without_docker_or_volume_plugin: bool,
     plugin: crate::storage::Plugin,
     zpool: PathBuf,
     proc_root: PathBuf,
@@ -343,6 +344,7 @@ impl LocalMachine {
             cluster: None,
             machines: None,
             containers: None,
+            without_docker_or_volume_plugin: false,
             plugin: crate::storage::Plugin::default(),
             zpool: PathBuf::from("zpool"),
             proc_root: PathBuf::from("/proc"),
@@ -440,6 +442,28 @@ impl LocalMachine {
     pub(crate) fn with_containers(mut self, containers: Option<ContainerRuntime>) -> Self {
         self.containers = containers;
         self
+    }
+
+    #[must_use]
+    pub fn without_docker_or_volume_plugin(mut self) -> Self {
+        self.containers = None;
+        self.without_docker_or_volume_plugin = true;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn with_empty_storage(self) -> Self {
+        let plugin = crate::storage::test_support::FakePlugin::default();
+        for route in ["Storage.Demote", "Storage.Seal"] {
+            plugin.reply(
+                route,
+                serde_json::json!({"Ok": {"demoted": [], "stuck": [], "failed": []}}),
+            );
+        }
+        let (client, _server) = plugin.serve(&tempfile::tempdir().unwrap().keep());
+        let (runtime, _docker) =
+            crate::docker::test_support::fake_runtime_with(Default::default()).await;
+        self.with_containers(Some(runtime)).with_plugin(client)
     }
 
     /// Whether `other` keeps the creations that settled in the same place this one does.
@@ -545,8 +569,17 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        let machines = cluster.replicated.machines().await?;
-        Ok(crate::route_acks::sample_ackers(&machines, &self.record().id(), &cluster.admin).await)
+        let (machines, disabled) = tokio::try_join!(
+            cluster.replicated.machines(),
+            cluster.replicated.disabled_proxies()
+        )?;
+        Ok(crate::route_acks::sample_ackers(
+            &machines,
+            &disabled,
+            &self.record().id(),
+            &cluster.admin,
+        )
+        .await)
     }
 
     /// [`Self::route_membership`] from the daemon's shared Machines view, for the route
@@ -569,7 +602,14 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        Ok(crate::route_acks::sample_ackers(&viewed, &self.record().id(), &cluster.admin).await)
+        let disabled = cluster.replicated.disabled_proxies().await?;
+        Ok(crate::route_acks::sample_ackers(
+            &viewed,
+            &disabled,
+            &self.record().id(),
+            &cluster.admin,
+        )
+        .await)
     }
 
     /// `container` as `machine` observes it now, with the environment and Config content

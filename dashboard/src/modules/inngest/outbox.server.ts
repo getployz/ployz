@@ -48,6 +48,18 @@ export const enqueueEvent = Effect.fn("Outbox.enqueue")(function* (event: Outbox
   yield* afterDatabaseCommit(delivery === "detach" ? Effect.forkDetach(deliver(event.id)) : deliver(event.id));
 });
 
+export const sendEventAtMostOnce = Effect.fn("Outbox.sendAtMostOnce")(function* (event: OutboxEvent) {
+  const { drizzle } = yield* Database;
+  const written = yield* drizzle.insert(operationOutbox)
+    .values({ eventId: event.id, name: event.name, data: event.data, sentAt: sql`now()` })
+    .onConflictDoNothing().returning({ eventId: operationOutbox.eventId });
+  if (written.length === 0) return;
+  yield* afterDatabaseCommit(Effect.gen(function* () {
+    const inngest = yield* InngestClient;
+    yield* Effect.tryPromise({ try: () => inngest.send(event), catch: (cause) => new InngestEventSendError({ cause }) });
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning("An at-most-once event was not sent, and is lost.", cause))));
+});
+
 /** Sends the events whose own delivery failed; returns how many went. */
 export const sweepOutbox = Effect.fn("Outbox.sweep")(function* () {
   const { drizzle } = yield* Database;

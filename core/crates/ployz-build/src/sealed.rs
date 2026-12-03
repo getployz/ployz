@@ -8,7 +8,7 @@ use std::{
     fs, io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 pub(crate) const DIRECTORY: &str = "private/sealed";
@@ -38,6 +38,7 @@ pub struct SealedStaging(Arc<Staging>);
 struct Staging {
     root: PathBuf,
     revoked: Mutex<bool>,
+    worker: OnceLock<crate::CgroupPath>,
 }
 
 impl SealedStaging {
@@ -45,7 +46,18 @@ impl SealedStaging {
         Self(Arc::new(Staging {
             root: root.to_owned(),
             revoked: Mutex::new(false),
+            worker: OnceLock::new(),
         }))
+    }
+
+    pub(crate) fn solved_in(&self, worker: crate::CgroupPath) {
+        let _ = self.0.worker.set(worker);
+    }
+
+    /// The cgroup of the BuildKit worker that solved with these values, once one did.
+    #[must_use]
+    pub fn worker(&self) -> Option<&crate::CgroupPath> {
+        self.0.worker.get()
     }
 
     /// Remove every value staged here and stage none again, so a solve still running reads

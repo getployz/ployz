@@ -3,7 +3,7 @@ import type { ConfigStore, GithubBuild, GithubClaims, GithubOwed } from "@ployz/
 import { eq } from "drizzle-orm";
 import { Cause, Data, Effect, Exit, Schedule, Schema } from "effect";
 import { cloudStore, dialedStore, refusedWith, storeTry, withDeployDial } from "#/modules/config-store/store-sdk.server";
-import { runnerRefusal } from "#/modules/config-store/store-refusal";
+import { RUNNER_REASONS, runnerRefusal } from "#/modules/config-store/store-refusal";
 import { StoreRefused } from "#/lib/refusal";
 import { pinStoreSources, sourceIdentity } from "#/modules/config-store/store-sources.server";
 import { GithubSources } from "#/modules/github/github-sources.server";
@@ -16,8 +16,8 @@ import { deploymentOfBuild, githubBuildId } from "#/modules/github/github-build-
 import { verifyGithubOidcToken } from "#/modules/github/github-oidc.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { installationRefusal } from "#/modules/github/github-token.server";
-import { sendInngestEvent } from "#/modules/inngest/client";
-import { createGithubBuildRunCompletedEvent } from "#/modules/github/github.events";
+import { sendEventAtMostOnce } from "#/modules/inngest/outbox.server";
+import { createGithubBuildRunCompletedEvent, githubRunEndedId } from "#/modules/github/github.events";
 import type { ConfigDeploymentAdmittedEventData } from "#/modules/config-store/config-store.events";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
@@ -147,7 +147,7 @@ export const stopGithubInstallationBuilds = Effect.fn("ConfigStore.stopGithubIns
         const github = yield* heldGithubBuild(`${deploymentId}.${build.service}`).pipe(
           Effect.catchIf(refusedWith("not_found"), () => Effect.succeed(null)));
         if (github === null || github.status !== "building" || github.run.installation_id !== installationId) continue;
-        yield* sendInngestEvent(createGithubBuildRunCompletedEvent({ id: `stopped-${github.id}`, runId: github.run.run_id }));
+        yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(github.run.run_id), runId: github.run.run_id }));
         stopped.push(github.id);
       }
     }
@@ -546,7 +546,7 @@ const runEnded = (build: GithubBuild) => githubRunCompleted({
  * worker attempt `attempt`: the Store refuses any end from an attempt that no longer owns the Deployment.
  */
 export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
-  organizationId: string, target: StoreGithubTarget, seen: { ended: boolean; startLimit: boolean }, attempt: string, runId: number,
+  organizationId: string, target: StoreGithubTarget, seen: { startLimit: boolean }, attempt: string, runId: number,
 ) {
   const store = yield* cloudStore;
   const build = yield* heldGithubBuild(target.build);
@@ -573,11 +573,11 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   });
   if (build.checked_in_at !== null && Date.now() - build.checked_in_at * 1000 > GITHUB_RUN_BUDGET_MS) return yield* finish("budget");
   if (build.grant === null) {
-    if (seen.ended || (yield* runEnded(build))) return yield* finish("ended");
+    if (yield* runEnded(build)) return yield* finish("ended");
     if (!seen.startLimit) return "waiting" as const;
     return yield* finish("start_limit");
   }
-  if (seen.ended || build.ended !== null || (yield* runEnded(build))) return yield* finish("ended");
+  if (build.ended !== null || (yield* runEnded(build))) return yield* finish("ended");
   return "waiting" as const;
 });
 
@@ -595,7 +595,7 @@ const runnerClaims = Effect.fn("StoreGithub.claims")(function* (request: Request
   return { repository_id: claims.repository_id, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
 });
 
-const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder." });
+const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder.", reason: "passed_on", userFacing: true });
 
 /**
  * The build a runner's call is about, once GitHub still holds it (else the next Builder has it: `Conflict`) and its
@@ -662,7 +662,7 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
       );
     }
     if (reported.ended) {
-      yield* sendInngestEvent(createGithubBuildRunCompletedEvent({ id: `reported-${buildId}`, runId: build.run.run_id })).pipe(
+      yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id), runId: build.run.run_id })).pipe(
         Effect.catch((error) => Effect.logWarning("Could not wake the walk for a reported GitHub build.", error)),
       );
     }
@@ -688,7 +688,7 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
       const build = yield* heldGithubBuild(id);
       if (build !== null) return { id, build };
     }
-    if (Date.now() >= deadline) return yield* new NotFound({ message: "No build follows this run." });
+    if (Date.now() >= deadline) return yield* new NotFound({ message: RUNNER_REASONS.no_build, reason: "no_build", userFacing: true });
     yield* Effect.sleep(RULE_CHECK_IN_LOOK);
   }
 });

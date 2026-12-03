@@ -211,6 +211,9 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         })
     );
 
+    let device_key = dir.path().join("device.key");
+    assert!(!device_key.exists());
+
     // The browser approves; running login again (Cloud remembered) finishes it.
     *browser.lock().unwrap() = Browser::Approved;
     let finished = ployz(&config, &["login", "--json"]);
@@ -223,6 +226,11 @@ fn json_login_returns_the_code_at_once_and_finishes_on_the_next_run() {
         .unwrap();
     // An Organization with no Servers yet has nothing to approve the Device on.
     assert_eq!(device.pointer("/status").unwrap(), "no_servers");
+    let shown = url.as_str().unwrap().rsplit_once("device=").unwrap().1;
+    let filed = device.pointer("/code").unwrap().as_str().unwrap();
+    assert!(filed.starts_with(shown), "{filed} {shown}");
+    assert!(device_key.exists());
+    assert!(!dir.path().join("device-request.key").exists());
     assert_eq!(
         finished_json,
         json!({
@@ -312,6 +320,7 @@ fn a_denied_login_fails_with_the_command_to_start_over() {
         &["login", "--json", "--wait", "--cloud-url", &cloud],
     );
     assert_eq!(denied.status.code(), Some(1));
+    assert!(!dir.path().join("device.key").exists());
     assert_eq!(
         json_of(&denied),
         json!({ "error": {
@@ -682,4 +691,34 @@ fn help_never_prints_the_cloud_urls_value() {
         assert!(help.contains("PLOYZ_CLOUD_URL"), "{command:?}: {help}");
         assert!(!help.contains("EXAMPLE"), "{command:?}: {help}");
     }
+}
+
+#[test]
+fn a_pre_04_ci_token_alone_names_the_ci_key_that_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ployz"))
+        .args([
+            "--ployz-config",
+            dir.path().join("config.yaml").to_str().unwrap(),
+        ])
+        .args(["org", "ls", "--json"])
+        .env("PLOYZ_TOKEN", "ployz_0123456789")
+        .env_remove("PLOYZ_KEY")
+        .env_remove("PLOYZ_LOGIN")
+        .output()
+        .unwrap();
+
+    let json = json_of(&output);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        json.pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap()
+            .starts_with("PLOYZ_TOKEN no longer works."),
+        "{json}"
+    );
+    assert_eq!(
+        json.pointer("/error/details/next").unwrap(),
+        "ployz key add --ci --env ENV --project PROJECT"
+    );
 }

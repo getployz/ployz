@@ -706,6 +706,7 @@ fn login_rows() -> Vec<Row> {
         row("login/no-agent-login", LoginError::NoAgentLogin),
         row("login/token-malformed", LoginError::TokenMalformed),
         row("login/legacy-token", LoginError::LegacyToken),
+        row("login/retired-token", LoginError::RetiredToken),
         row("login/not-member", LoginError::NotMember("o".into())),
         row("login/token-bound", LoginError::TokenBound),
         row(

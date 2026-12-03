@@ -101,6 +101,7 @@ pub(super) enum Mark {
     /// epoch and the start's admitted spec digest ([`ployz_core::PlacedImage`]). Every
     /// promote writes it just before `ployz:epoch`, set or cleared.
     Image,
+    Generation,
 }
 
 impl Mark {
@@ -129,6 +130,7 @@ impl Mark {
             Self::TrashPin => "ployz:trash-pin",
             Self::TrashRestored => "ployz:trash-restored",
             Self::Image => "ployz:image",
+            Self::Generation => "ployz:generation",
         }
     }
 }
@@ -362,14 +364,45 @@ impl Marks<'_> {
             .collect()
     }
 
+    pub(super) async fn generation(&self) -> Result<u64> {
+        match self.local(Mark::Generation).await? {
+            None => Ok(0),
+            Some(value) => value.parse().map_err(|error| {
+                PluginError::from(format!(
+                    "{} carries an unreadable {} {value:?}: {error}",
+                    self.dataset,
+                    Mark::Generation
+                ))
+            }),
+        }
+    }
+
+    async fn next_generation(&self) -> Result<u64> {
+        self.generation().await?.checked_add(1).ok_or_else(|| {
+            PluginError::from(format!("{} ran out of {}", self.dataset, Mark::Generation))
+        })
+    }
+
     /// The marks a seed lands its slot's `fs` with, just before the rename makes it the
     /// root: the slot may be a mirror that pulled this point, so its pulled mark goes first.
-    pub(super) fn landed(guid: impl fmt::Display) -> Vec<Write> {
+    pub(super) fn landed(guid: impl fmt::Display, generation: u64) -> Vec<Write> {
         vec![
             Write::Inherit(Mark::Pulled),
             Write::Set(Mark::Seed, guid.to_string()),
             Write::on(Mark::Promote),
+            Write::Set(Mark::Generation, generation.to_string()),
         ]
+    }
+
+    pub(super) async fn land(
+        &self,
+        guid: impl fmt::Display,
+        step: Option<impl fmt::Display>,
+    ) -> Result<()> {
+        let landed = Self::landed(guid, self.next_generation().await?);
+        let step = step.map(|step| Write::Set(Mark::CopyStep, step.to_string()));
+        let writes: Vec<_> = step.into_iter().chain(landed).collect();
+        self.apply(&writes).await
     }
 
     /// The slot's `fs` takes a writer's marks before the rename that makes it the root:
@@ -382,7 +415,12 @@ impl Marks<'_> {
         epoch: impl fmt::Display,
         image: Option<&PlacedImage>,
     ) -> Result<()> {
-        self.apply(&[Write::Inherit(Mark::Pulled)]).await?;
+        let generation = self.next_generation().await?;
+        self.apply(&[
+            Write::Inherit(Mark::Pulled),
+            Write::Set(Mark::Generation, generation.to_string()),
+        ])
+        .await?;
         if self.is_set(Mark::Seed).await? {
             self.apply(&[Write::Inherit(Mark::Seed)]).await?;
         }

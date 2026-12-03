@@ -23,7 +23,7 @@ use ployz_core::{
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
     PruneImagesRequest, PullFreeImageRequest, PullImageFromMachineRequest, PullImageRequest,
     QualifiedService, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget,
-    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
+    RpcError, RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -44,6 +44,7 @@ use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
 use crate::images::DoorSpecs;
 use ployz_decide::handoff::{self, RunEffect, StopBy};
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
+use ployz_decide::volume_delete::{Designated, VolumeDelete, volume_delete};
 
 const IMAGE_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const IMAGE_SWEEP_LIMIT: Duration = Duration::from_secs(60);
@@ -1092,6 +1093,45 @@ impl LocalMachine {
         .await
     }
 
+    pub(crate) async fn remove_volume_exact(
+        &self,
+        name: DockerVolumeName,
+        expected: ployz_core::VolumeIncarnation,
+        force: bool,
+    ) -> Result<VolumeRemoved, Error> {
+        self.finish_volume_delete(move |local| async move {
+            let volumes = local.docker()?.volumes();
+            let found = volumes.designated(&name).await?;
+            match volume_delete(&expected, found.as_ref()) {
+                VolumeDelete::Gone => Err(RpcError::not_found(format!(
+                    "Docker Volume {name} does not exist"
+                ))
+                .into()),
+                VolumeDelete::Changed => Err(RpcError::conflict(format!(
+                    "Docker Volume {name} was made again after it was checked, so this Server kept it"
+                ))
+                .with_details(serde_json::json!({
+                    "reason": "volume_changed",
+                    "found": match found {
+                        Designated::Copy(found) => Some(found),
+                        Designated::Absent | Designated::Unreadable => None,
+                    },
+                }))
+                .into()),
+                VolumeDelete::Unreadable => Err(RpcError::conflict(format!(
+                    "This Server couldn't tell which copy Docker Volume {name} is, so it kept it"
+                ))
+                .with_details(serde_json::json!({ "reason": "volume_unreadable" }))
+                .into()),
+                VolumeDelete::Delete => {
+                    volumes.remove_volume(&name, force).await?;
+                    Ok(VolumeRemoved {})
+                }
+            }
+        })
+        .await
+    }
+
     /// Remove each repository's superseded build images while holding Machine mutation
     /// admission, so no Container is created from a reference as it is removed.
     ///
@@ -1256,6 +1296,20 @@ impl LocalMachine {
             })
         })
         .await
+    }
+
+    pub(crate) fn refuse_departing(&self) -> Result<(), Error> {
+        let departing = self
+            .containers
+            .as_ref()
+            .is_some_and(|containers| containers.lifecycle().departing());
+        match self.record().machine() {
+            Some(machine) if departing => Err(Error::Departing {
+                server: machine.name.clone(),
+                source: Box::new(crate::docker::Error::WorkNotAccepted.into()),
+            }),
+            _ => Ok(()),
+        }
     }
 
     /// Start or reconcile image ingest without taking a turn in Machine admission:
@@ -1803,7 +1857,7 @@ impl LocalMachine {
         })
     }
 
-    async fn settle_health(
+    pub(super) async fn settle_health(
         &self,
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
@@ -1993,7 +2047,7 @@ impl LocalMachine {
             )
             .await?;
         }
-        self.converge_now(want, admitted, replaced).await
+        Box::pin(self.converge_now(want, admitted, replaced)).await
     }
 
     /// The one image `want` may run. A pin and a receipt that name different images are

@@ -244,8 +244,12 @@ pub struct PreparedDeploy {
 
 /// Where a [`PreparedDeploy`] is in its life. Only an open one confirms.
 enum Prep {
-    /// Not yet confirmed or closed, holding the images it built on their Build Machines.
-    Open(Vec<crate::build::BuiltService>),
+    /// Not yet confirmed or closed, holding the images it built on their Build Machines
+    /// and its plan's census calls.
+    Open(
+        Vec<crate::build::BuiltService>,
+        crate::deploy::pipeline::CensusTail,
+    ),
     /// Confirmed: its images went to the Deploy that runs it.
     Confirmed,
     /// Closed unconfirmed, its images released.
@@ -254,12 +258,16 @@ enum Prep {
 
 impl PreparedDeploy {
     /// A Deploy planned without preparing: nothing built, nothing retained.
-    fn new(preview: DeployPlan, session: std::sync::Weak<SessionInner>) -> Self {
+    fn new(
+        preview: DeployPlan,
+        census: crate::deploy::pipeline::CensusTail,
+        session: std::sync::Weak<SessionInner>,
+    ) -> Self {
         Self {
             preview,
             build_receipts: Default::default(),
             session,
-            prep: std::sync::Mutex::new(Prep::Open(Vec::new())),
+            prep: std::sync::Mutex::new(Prep::Open(Vec::new(), census)),
             prune_targets: Vec::new(),
         }
     }
@@ -268,6 +276,7 @@ impl PreparedDeploy {
     /// confirmed or closed.
     fn prepared(
         preview: DeployPlan,
+        census: crate::deploy::pipeline::CensusTail,
         session: std::sync::Weak<SessionInner>,
         build_receipts: std::collections::BTreeMap<
             ployz_core::ServiceName,
@@ -280,7 +289,7 @@ impl PreparedDeploy {
             preview,
             build_receipts,
             session,
-            prep: std::sync::Mutex::new(Prep::Open(retained)),
+            prep: std::sync::Mutex::new(Prep::Open(retained, census)),
             prune_targets,
         }
     }
@@ -783,6 +792,34 @@ impl Session {
         .await
     }
 
+    /// Whether `machine` promises `capability` in the contract its own daemon describes now,
+    /// rather than in the Machine row the entry last replicated.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed Machine Target, cancellation, or the
+    /// describe's error, or the transport's when it did not answer.
+    pub async fn machine_supports(
+        &self,
+        machine: &str,
+        capability: &str,
+    ) -> Result<bool, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::DescribeContract>(
+                    DescribeContractRequest {},
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map(|description| description.supports(capability))
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
     /// Publish or clear Certificate Material for one hostname or single-level wildcard.
     /// Set and Clear are idempotent, so transport drops are retried.
     ///
@@ -953,12 +990,13 @@ impl Session {
             )
             .await
             .map_err(|error| E::from(unprepared(error, token.is_cancelled())))?;
-            let (preview, retained) = prepared.into_parts();
+            let (preview, census, retained) = prepared.into_parts();
             let build_receipts =
                 preparation::receipts(&captured.fingerprints, &captured.reused, &retained);
             let prune_targets = crate::image::prune_targets(&preview, &retained);
             Ok(PreparedDeploy::prepared(
                 preview,
+                census,
                 session,
                 build_receipts,
                 retained,
@@ -1020,12 +1058,16 @@ impl Session {
     /// [`Self::preview`], keeping whether a refusal would meet the same Deploy again.
     pub(crate) async fn plan(&self, intent: DeployIntent) -> Result<PreparedDeploy, Unprepared> {
         let mut client = self.client()?;
-        let preview = tokio::select! {
+        let (preview, census) = tokio::select! {
             biased;
             () = self.inner.cancel.cancelled() => return Err(closed().into()),
-            preview = client.preview(intent) => preview?,
+            planned = client.plan(intent) => planned?,
         };
-        Ok(PreparedDeploy::new(preview, Arc::downgrade(&self.inner)))
+        Ok(PreparedDeploy::new(
+            preview,
+            census,
+            Arc::downgrade(&self.inner),
+        ))
     }
 
     /// Calculate a Namespace-removal preview. Confirming executes these operations.
@@ -1045,7 +1087,11 @@ impl Session {
             () = self.inner.cancel.cancelled() => return Err(closed()),
             preview = client.preview_namespace_removal(&namespace, volumes) => preview?,
         };
-        Ok(PreparedDeploy::new(preview, Arc::downgrade(&self.inner)))
+        Ok(PreparedDeploy::new(
+            preview,
+            crate::deploy::pipeline::CensusTail::default(),
+            Arc::downgrade(&self.inner),
+        ))
     }
 
     /// Preview, auto-confirm, and return the Deploy Outcome.
@@ -1424,15 +1470,7 @@ impl Session {
         let cancel = &self.inner.cancel;
         self.until_closed(async {
             let id = visible_machine_id(&mut client, &target).await?;
-            crate::cluster::wait_for_role(
-                &mut client,
-                &id,
-                crate::cluster::RoleSetting::IngressOff,
-                cancel,
-            )
-            .await
-            .map_err(RpcError::from)?;
-            crate::global_slot::retire_ingress_proxy(&client, &id, cancel).await
+            crate::global_slot::retire_once_listed_off(&mut client, &id, cancel).await
         })
         .await
     }

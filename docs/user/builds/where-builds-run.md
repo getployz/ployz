@@ -31,6 +31,11 @@ repository's Actions minutes. Each repository needs one workflow file; you don't
 secrets. The **GitHub Actions** section appears once a service builds from a repository
 through the Ployz GitHub App.
 
+A build under an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push)
+sends its image to one of the servers the rule names, picked by the service. A service's builds
+usually land on the same server, and different services spread across your servers instead of
+all landing on one.
+
 > [!NOTE]
 > A GitHub build receives your service's variables, sealed values included, so it can build
 > your app the same way your servers would. Your server unlocks sealed values only for that

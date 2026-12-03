@@ -240,6 +240,48 @@ async fn a_destination_that_exits_after_start_fails_and_keeps_the_source() {
     assert_eq!(fleet.node(0).rotation(source).await, CopyRotation::In);
 }
 
+#[tokio::test]
+async fn a_resend_whose_routed_copy_exits_again_fails_and_keeps_the_source() {
+    let fleet = Fleet::start().await;
+    let source = fleet.routed(0, "a", "api", 2).await;
+    cut(&fleet, 0).await;
+
+    let destination = fleet.with_plugin(
+        1,
+        &plugin(
+            slot(Some(snapshot())),
+            WRITER_ROUTE,
+            writer_root(1, Some(snapshot())),
+        ),
+    );
+    let create = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
+        "want":{"kind":"writer", "at":"7", "epoch":1, "start":{
+            "kind":"create", "namespace":"app", "resolved_spec":spec("api"),
+            "creation_key":"move-1", "gen":2,
+            "rotation":{"in":{"run":null, "expect":"pending"}}}}});
+    set_copy(&destination, create.clone()).await;
+    let moved = only_container(fleet.node(1));
+    assert_eq!(fleet.node(1).rotation(moved).await, CopyRotation::In);
+
+    fleet.node(1).set_state(moved, json!({"Status": "exited"}));
+    fleet
+        .node(1)
+        .fake
+        .exit_on_start
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = try_set_copy(&destination, create)
+        .await
+        .expect_err("a resent copy that exited again is not routed");
+    assert!(failed.contains("stopped before it was routed"), "{failed}");
+
+    assert!(!fleet.node(1).running(moved));
+    assert!(
+        fleet.node(0).container(source).is_some(),
+        "the source is kept"
+    );
+    assert_eq!(fleet.node(0).rotation(source).await, CopyRotation::In);
+}
+
 /// The cut left its rotation alone, so it routes again; an Out written by the cut
 /// would be final.
 #[tokio::test]

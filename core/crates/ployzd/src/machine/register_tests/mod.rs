@@ -93,7 +93,7 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
     );
     assert_eq!(replicated.machines().await.unwrap().observations.len(), 2);
 
-    let target = LocalMachine::new(target_store);
+    let target = LocalMachine::new(target_store).with_empty_storage().await;
     target
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -124,10 +124,13 @@ async fn register_does_not_reconstruct_membership_while_joining() {
     let mut identity = request("peer", public_key);
     identity.machine_id = joiner_store.record().id();
     let registered = register_approved(&entry, &identity).await.unwrap();
-    let joiner = LocalMachine::new(joiner_store).with_cluster(Some((
-        replicated.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
+    let joiner = LocalMachine::new(joiner_store)
+        .with_cluster(Some((
+            replicated.clone(),
+            AdminClient::new("/no/such/ployz-admin.sock"),
+        )))
+        .with_empty_storage()
+        .await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -171,10 +174,13 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
     );
     identity.machine_id = joiner_store.record().id();
     let registered = register_approved(&entry, &identity).await.unwrap();
-    let joiner = LocalMachine::new(joiner_store).with_cluster(Some((
-        replicated.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
+    let joiner = LocalMachine::new(joiner_store)
+        .with_cluster(Some((
+            replicated.clone(),
+            AdminClient::new("/no/such/ployz-admin.sock"),
+        )))
+        .with_empty_storage()
+        .await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -596,7 +602,7 @@ async fn register_keeps_a_row_its_machine_already_published() {
         Some(joined.clone())
     );
 
-    joined.runtime.running_builds += 1;
+    joined.runtime.building = Some(!joined.runtime.is_building());
     replicated.publish_local_machine(&joined).await.unwrap();
     assert_eq!(
         replicated.machine(joined.id.as_str()).await.unwrap(),
@@ -708,7 +714,10 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
         target_store.record().wireguard_private_key.public_key(),
     );
     identity.machine_id = target_store.record().id();
-    let target = LocalMachine::new(target_store).with_cluster(cluster());
+    let target = LocalMachine::new(target_store)
+        .with_cluster(cluster())
+        .with_empty_storage()
+        .await;
     let registered = register_published(&entry, &identity).await.unwrap();
     let restrictions = registered.restrictions.clone().unwrap();
     target
@@ -776,7 +785,10 @@ async fn replayed_enroll_republishes_runtime_over_a_register_row() {
         target_store.record().wireguard_private_key.public_key(),
     );
     identity.machine_id = target_store.record().id();
-    let target = LocalMachine::new(target_store.clone()).with_cluster(cluster());
+    let target = LocalMachine::new(target_store.clone())
+        .with_cluster(cluster())
+        .with_empty_storage()
+        .await;
     let enroll = |registration| ployz_core::EnrollRequest {
         role: ployz_core::EnrollAs::Member {
             pin: crate::machine::test_support::pin_of(&registration),
@@ -931,7 +943,10 @@ async fn sealing_entry(prefix: &str) -> (LocalMachine, std::path::PathBuf, Joine
     let store = RecordOwner::spawn(LocalMachineStore::open(&dir).unwrap()).unwrap();
     let mut identity = request("joiner", store.record().wireguard_private_key.public_key());
     identity.machine_id = store.record().id();
-    let machine = LocalMachine::new(store).with_cluster(cluster());
+    let machine = LocalMachine::new(store)
+        .with_cluster(cluster())
+        .with_empty_storage()
+        .await;
     (
         entry,
         entry_dir,

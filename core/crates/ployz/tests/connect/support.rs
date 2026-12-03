@@ -579,6 +579,7 @@ impl FakeMachine for DiscoveryService {
                         stage: ployz_build::Stage::Building,
                         message: "cancelled with cleanup complete".into(),
                         work: ployz_build::WorkEvidence::new(&definition.targets),
+                        blocker: None,
                     }))
                     .unwrap()))
                     .await
@@ -966,6 +967,7 @@ impl FakeMachine for DiscoveryService {
                     .get(&machine_id)
                     .cloned()
                     .unwrap_or_default(),
+                incarnations: Vec::new(),
             });
         }
         let response = if machine_id.as_str().starts_with('b') {
@@ -984,6 +986,7 @@ impl FakeMachine for DiscoveryService {
                     },
                 }],
                 failures: Vec::new(),
+                incarnations: Vec::new(),
             })
         };
         reply(response)

@@ -1,6 +1,7 @@
 import type { CertificateObservation, ContainerObservation, DockerVolume, MachineRow, MachineRuntime, RowOp, RuntimeView, Sealing } from "@ployz/sdk";
 import { Schema } from "effect";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
+import { isBuilding } from "#/modules/machines/server-status";
 import { machineStorage } from "#/modules/runtime/runtime-view";
 import {
   runtimeCertificateRecordSchema,
@@ -38,10 +39,9 @@ function machineForBrowser({ machine, membership, heard }: MachineRow, derived: 
     region: regionOfLabels(machine.labels),
     labels: { ...machine.labels },
     effectiveBuildConcurrency: derived.effective_build_concurrency[machine.id] ?? 1,
-    runningBuilds: machine.runtime.running_builds,
+    building: isBuilding(machine.runtime),
     daemonVersion: machine.runtime.daemon_version,
     capabilities: [...(machine.runtime.capabilities ?? [])],
-    poolCommittableBytes: machine.runtime.pool_committable_bytes ?? null,
     sealing: runtimeSealing(machine.runtime),
     storage: machineStorage({ machine }),
     membership,

@@ -80,10 +80,11 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     if (link !== null) {
       return cliRefusalResponse("refused" in link ? link.refused : refusal("conflict", link.linked.message, { proposal_id: link.linked.proposal_id, status: link.linked.status, url: link.linked.url }));
     }
-    // An Organization rule's ask never turns into a yes because Ployz couldn't hold the Deploy for a person.
-    if (!byAgent && decision?.effect === "ask" && decision.rule.source === "organization") {
-      return cliRefusalResponse(refusal("conflict", "An Organization rule asks a person before this deploy, and Ployz couldn't hold it for one. Nothing deployed.", { rule: decision.rule }));
-    }
+  }
+  // An Organization rule's ask never turns into a yes because Ployz couldn't hold the Deploy for a person.
+  if (call.operation === "write" && call.command.command === "admit" && (call.command.admit === "deploy" || call.command.admit === "latest")
+    && !byAgent && decision?.effect === "ask" && decision.rule.source === "organization") {
+    return cliRefusalResponse(refusal("conflict", "An Organization rule asks a person before this deploy, and Ployz couldn't hold it for one. Nothing deployed.", { rule: decision.rule }));
   }
   const change = call.operation === "write" ? storeChange(call.command) : null;
   // A yes to deleting Volume data is a person's own: a token's carried one is refused before the Store weighs it.

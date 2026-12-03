@@ -109,6 +109,9 @@ fn rank(
         .collect()
 }
 
+const UNEXPLAINED_CHECK: &str =
+    "its build capability check failed. Check Docker is running on it, and upgrade Ployz there";
+
 /// Select the first capable observed Machine in [`rank`] order.
 /// # Errors
 /// Returns exhausted eligibility evidence.
@@ -191,8 +194,10 @@ pub async fn select_build_machine(
                         // A refusal by device enforcement is no failed check: it says what it is.
                         if error.refused_by_enforcement() {
                             ployz_core::BUILD_REFUSED_BY_ENFORCEMENT
+                        } else if let Some(blocker) = error.blocker() {
+                            blocker.public()
                         } else {
-                            "its build capability check failed"
+                            UNEXPLAINED_CHECK
                         },
                     ),
                 },
@@ -204,7 +209,7 @@ pub async fn select_build_machine(
                     if error.code == RpcErrorCode::Unavailable {
                         "did not answer"
                     } else {
-                        "its build capability check failed"
+                        UNEXPLAINED_CHECK
                     },
                 ),
             }
@@ -328,14 +333,22 @@ impl From<ImageDelivery> for Progress {
 /// Prepared plan with image response streams retained until its owner is dropped.
 pub struct Prepared {
     pub plan: DeployPlan,
+    census: crate::deploy::pipeline::CensusTail,
     builds: Vec<BuiltService>,
 }
 
 impl Prepared {
-    /// Move plan and retained image owners together into a prepared/running handle.
+    /// Move plan, census calls and retained image owners together into a prepared/running
+    /// handle.
     #[must_use]
-    pub fn into_parts(self) -> (DeployPlan, Vec<BuiltService>) {
-        (self.plan, self.builds)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        DeployPlan,
+        crate::deploy::pipeline::CensusTail,
+        Vec<BuiltService>,
+    ) {
+        (self.plan, self.census, self.builds)
     }
 }
 
@@ -364,7 +377,7 @@ pub async fn prepare(
     .await?;
     crate::build::bind(&mut intent, &builds)?;
     let machines = read(cancellation, async { Ok(client.machines().await?) }).await?;
-    let plan = read(cancellation, async {
+    let (plan, census) = read(cancellation, async {
         Ok(crate::deploy::pipeline::plan_namespace(client, &intent, machines.clone()).await?)
     })
     .await?;
@@ -389,7 +402,11 @@ pub async fn prepare(
             failures.join("; ")
         )));
     }
-    Ok(Prepared { plan, builds })
+    Ok(Prepared {
+        plan,
+        census,
+        builds,
+    })
 }
 
 /// Reuse still-available images, then build the remaining targets on one

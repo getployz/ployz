@@ -30,9 +30,8 @@ pub(super) struct ObservationSink {
     local: RecordOwner,
     plugin: crate::storage::Plugin,
     rescan_interval: Duration,
-    pool_committable_bytes: tokio::sync::watch::Sender<Option<u64>>,
     storage: tokio::sync::watch::Sender<Option<ployz_core::StorageReading>>,
-    docker_disk: tokio::sync::watch::Sender<Option<ployz_core::DockerDiskReading>>,
+    docker_disk: tokio::sync::watch::Sender<Option<ployz_core::DockerDiskFlags>>,
     build_policy: Option<std::sync::Arc<ployz_build::HostPolicy>>,
 }
 
@@ -50,7 +49,6 @@ impl ContainerRuntime {
                 local,
                 plugin,
                 rescan_interval: RESCAN_INTERVAL,
-                pool_committable_bytes: tokio::sync::watch::Sender::new(None),
                 storage: tokio::sync::watch::Sender::new(None),
                 docker_disk: tokio::sync::watch::Sender::new(None),
                 build_policy: None,
@@ -67,15 +65,6 @@ impl ContainerRuntime {
         })
     }
 
-    /// What this Machine's Pool could still commit, as of the last storage
-    /// observation.
-    pub(crate) fn pool_committable_bytes(&self) -> tokio::sync::watch::Receiver<Option<u64>> {
-        self.settings.sink.as_ref().map_or_else(
-            || tokio::sync::watch::channel(None).1,
-            |sink| sink.pool_committable_bytes.subscribe(),
-        )
-    }
-
     /// This Machine's storage as of the last reading that changed it past
     /// [`ployz_core::StorageReading::republishes`].
     pub(crate) fn storage_reading(
@@ -87,9 +76,9 @@ impl ContainerRuntime {
         )
     }
 
-    pub(crate) fn docker_disk_reading(
+    pub(crate) fn docker_disk_flags(
         &self,
-    ) -> tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>> {
+    ) -> tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>> {
         self.settings.sink.as_ref().map_or_else(
             || tokio::sync::watch::channel(None).1,
             |sink| sink.docker_disk.subscribe(),
@@ -387,66 +376,41 @@ impl ContainerRuntime {
                 );
             })
             .ok();
-        let free = root.map(|root| root.available());
-        let floor = root.and_then(|root| {
-            let builds = sink
-                .local
-                .record()
-                .machine()
-                .is_some_and(|machine| machine.accepts_builds);
-            sink.build_policy
+        let builds = sink
+            .local
+            .record()
+            .machine()
+            .is_some_and(|machine| machine.accepts_builds);
+        let root = root.map(|root| {
+            let floor = sink
+                .build_policy
                 .as_ref()
                 .filter(|_| builds)
-                .and_then(|policy| policy.cache_floor_bytes(root.total()))
+                .and_then(|policy| policy.cache_floor_bytes(root.total()));
+            (root.available(), floor)
         });
-        sink.docker_disk
-            .send_if_modified(|published| match (*published, free) {
-                (Some(reading), Some(free))
-                    if !reading.republishes(free) && reading.build_cache_floor_bytes == floor =>
-                {
-                    false
-                }
-                (None, None) => false,
-                (_, free) => {
-                    *published = free.map(|free_bytes| ployz_core::DockerDiskReading {
-                        free_bytes,
-                        observed_at_unix_seconds: SystemTime::now()
-                            .duration_since(SystemTime::UNIX_EPOCH)
-                            .map_or(0, |elapsed| elapsed.as_secs()),
-                        build_cache_floor_bytes: floor,
-                    });
-                    true
-                }
+        sink.docker_disk.send_if_modified(|published| {
+            let read = root.map(|(free_bytes, floor)| {
+                ployz_core::DockerDiskFlags::read(*published, free_bytes, floor)
             });
+            std::mem::replace(published, read) != read
+        });
         let machine_id = sink.local.record().id();
         let VolumeInventory {
             mut volumes,
             failures,
-        } = match self.volumes().list_volumes(&machine_id).await {
-            Ok(inventory) => inventory,
-            Err(error) => {
-                sink.pool_committable_bytes
-                    .send_if_modified(|current| current.take().is_some());
-                return Err(error);
-            }
-        };
-        let committable = match sink
+            ..
+        } = self.volumes().list_volumes(&machine_id).await?;
+        match sink
             .plugin
             .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
             .await
         {
-            Ok(capacity) => {
-                observe_copies(&machine_id, &mut volumes, &capacity.copies);
-                // Whole GiB: each Machine row change rebuilds every peer's mesh routes.
-                capacity.committable_hint_bytes().ok()
-            }
+            Ok(capacity) => observe_copies(&machine_id, &mut volumes, &capacity.copies),
             Err(error) => {
                 eprintln!("Volume copies unobserved, Docker Volumes stay writers: {error}");
-                None
             }
-        };
-        sink.pool_committable_bytes
-            .send_if_modified(|current| std::mem::replace(current, committable) != committable);
+        }
         let mut live = LocalVolumeSnapshot::from_inventory(
             failures.into_iter().map(|failure| failure.id.name),
         );
@@ -1078,98 +1042,6 @@ mod tests {
         corrosion: tokio::task::JoinHandle<()>,
         container_id: ContainerId,
         data_dir: std::path::PathBuf,
-    }
-
-    #[tokio::test]
-    async fn storage_inspect_sets_what_the_pool_could_still_commit() {
-        use std::time::Duration;
-
-        use ployz_core::{
-            AdvertisedEndpoint, MachineId, MachineName, StorageBacking, StorageCapacity,
-        };
-        use tokio_util::sync::CancellationToken;
-
-        use crate::corrosion::fake_cluster::{corrosion_db, identity_store};
-        use crate::docker::test_support::runtime_with_running_container;
-        use crate::machine::{LocalMachineStore, RecordOwner};
-        use crate::storage::test_support::FakePlugin;
-
-        let data_dir =
-            std::env::temp_dir().join(format!("ployzd-committable-{}", MachineId::random()));
-        let mut store = LocalMachineStore::open(&data_dir).unwrap();
-        store
-            .enroll(ployz_core::EnrollRequest {
-                role: ployz_core::EnrollAs::Founder {
-                    initial_policy: Default::default(),
-                    name: MachineName::parse("local").unwrap(),
-                    cluster_network: "10.210.0.0/16".parse().unwrap(),
-                    public_ip: None,
-                    advertised_endpoints: vec![AdvertisedEndpoint(
-                        "192.0.2.1:51820".parse().unwrap(),
-                    )],
-                    grant: None,
-                },
-                wireguard_mtu: None,
-                pinned: Default::default(),
-            })
-            .unwrap();
-        let owner = RecordOwner::spawn(store).unwrap();
-        let fake = FakePlugin::default();
-        let gib = ployz_core::STORAGE_GIB;
-        fake.reply(
-            "Storage.Inspect",
-            serde_json::json!({"Ok": StorageCapacity {
-                backing: StorageBacking::Fixed {
-                    pool_size_bytes: 10 * gib,
-                },
-                unmanaged_used_bytes: 1000,
-                slot_bound_bytes: 0,
-                volumes: BTreeMap::new(),
-                copies: BTreeMap::new(),
-            }}),
-        );
-        let (plugin, plugin_server) = fake.serve(&data_dir);
-        let (replicated, corrosion) = identity_store(corrosion_db()).await;
-        let (runtime, docker, _id) = runtime_with_running_container().await;
-        let runtime = runtime
-            .replicating(replicated, owner, plugin)
-            .with_rescan_interval(Duration::from_millis(50));
-        let committable = runtime.pool_committable_bytes();
-        let shutdown = CancellationToken::new();
-        let publisher = tokio::spawn({
-            let (runtime, shutdown) = (runtime.clone(), shutdown.clone());
-            async move { runtime.publish_observations(shutdown).await }
-        });
-        let observed = |expected: Option<u64>| {
-            let mut committable = committable.clone();
-            async move {
-                tokio::time::timeout(
-                    Duration::from_secs(5),
-                    committable.wait_for(|value| *value == expected),
-                )
-                .await
-                .unwrap_or_else(|_| panic!("{expected:?} was never observed"))
-                .unwrap();
-            }
-        };
-
-        observed(Some(8 * gib)).await;
-        docker
-            .reject_list
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        observed(None).await;
-        docker
-            .reject_list
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-        observed(Some(8 * gib)).await;
-        fake.replies.lock().unwrap().remove("Storage.Inspect");
-        observed(None).await;
-
-        shutdown.cancel();
-        publisher.await.unwrap().unwrap();
-        plugin_server.abort();
-        corrosion.abort();
-        let _ = std::fs::remove_dir_all(data_dir);
     }
 
     async fn wall_clock(duration: std::time::Duration) {

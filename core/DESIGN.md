@@ -192,10 +192,10 @@ Container on a Volume unless the one it starts carries the Volume's Shared
 Writes in its signed spec: the user's consent to several writers, frozen at its
 Deploy, so the Machine decides from that spec alone. A stale Create of a
 sharing Container may so run beside a Writer after sharing was turned off;
-that is accepted too. Docker's own restart of a stopped Container, by
-restart policy or when dockerd restarts, bypasses Ployz. A dockerd restart
-during a stop-first handoff can briefly run two on one Volume (#4467); that is
-accepted too.
+that is accepted too. Docker never restarts a Container Ployz stopped: the
+stop clears its restart policy, and only Ployz's own start puts it back. A
+dockerd restart during a stop-first handoff, before the stop lands, can
+briefly run two on one Volume (#4467); that is accepted too.
 
 **Why.** In an eventually consistent Cluster, a Machine knows only itself for
 certain. A single writer inside the Cluster needs the consensus bet 2 refuses.
