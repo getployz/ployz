@@ -65,7 +65,7 @@ mod scoped {
     use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
     use serde_json::{Value, json};
 
-    use crate::deploy::{DeployOperation, DeployPlan};
+    use crate::deploy::{DeployOperation, DeployPlan, DeployWarning};
 
     const SERVICES: [&str; 3] = ["web", "api", "worker"];
 
@@ -254,30 +254,55 @@ mod scoped {
         );
         assert!(retired(&plan).is_empty());
         assert!(asked(&ledger, "list_containers", true).contains("m7"));
-        let gap_on_m7 = |plan: &DeployPlan| {
+        let only_names_m7 = |plan: &DeployPlan| {
             let warnings = &plan.preview().warnings;
-            let named = warnings
-                .iter()
-                .find(|warning| warning.to_string().contains("on Server m7"));
-            assert!(named.is_some(), "{warnings:?}");
-            named
-                .and_then(|warning| warning.observation_gap())
-                .is_some()
+            assert!(
+                warnings
+                    .iter()
+                    .any(|warning| warning.to_string().contains("on Server m7")),
+                "{warnings:?}"
+            );
+            assert!(
+                warnings
+                    .iter()
+                    .all(|warning| warning.observation_gap().is_none()),
+                "the rollout isn't partial: {warnings:?}"
+            );
         };
-        assert!(
-            gap_on_m7(&plan),
-            "a prune it skipped may have had more to remove there"
-        );
+        only_names_m7(&plan);
 
         let mut keep = intent(AdmittedPrune::Unbound);
         keep.options.prune = PruneScope::Removals;
         let (plan, _, took) = redeploy(8, stalled, keep).await;
         assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
         assert_eq!(replaced(&plan), 3);
-        assert!(
-            !gap_on_m7(&plan),
-            "a Server the Deploy neither picked nor holds is only named"
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::RemovalsOnly)
         );
+        assert!(
+            plan.preview()
+                .warnings
+                .iter()
+                .any(|warning| matches!(warning, DeployWarning::NotInStore { service } if service.name.as_str() == "old"))
+        );
+        only_names_m7(&plan);
+    }
+
+    #[tokio::test]
+    async fn a_replacement_that_claims_a_hostname_reads_every_server() {
+        let mut claim = intent(AdmittedPrune::Unbound);
+        claim.target.first_mut().unwrap().ports = vec![
+            serde_json::from_value(json!({
+                "mode": "ingress", "hostname": "web.shop.invalid",
+                "load_balancer_port": 80, "container_port": 80, "http_protocol": "http",
+            }))
+            .unwrap(),
+        ];
+        let (plan, ledger, _) = redeploy(8, json!({}), claim).await;
+
+        assert_eq!(replaced(&plan), 3);
+        assert_eq!(asked(&ledger, "list_containers", false).len(), 8);
     }
 
     #[tokio::test]

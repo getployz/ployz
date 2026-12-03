@@ -1015,10 +1015,8 @@ fn prune_refusal(
     services: &[ServiceObservation],
     snapshot: &DeploySnapshot,
 ) -> Option<PruneRefusal> {
-    let complete = snapshot
-        .census
-        .as_ref()
-        .map_or_else(|| snapshot.is_observer_complete(), super::Census::complete);
+    let complete = snapshot.is_observer_complete()
+        && (intent.prune_refusal(true).is_some() || snapshot.census_misses().next().is_none());
     intent.prune_refusal(complete).or_else(|| {
         intent.options.admitted_prune.refusal(
             &obsolete_services(intent, services)
@@ -1056,6 +1054,8 @@ pub(super) enum Widen {
     Global(ServiceName),
     #[error("it deploys a reserved Namespace")]
     Reserved,
+    #[error("it removes Services by name")]
+    Removals,
     #[error("the entry's runtime rows didn't read: {0}")]
     RowsUnread(RpcError),
     #[error("the entry holds runtime rows it can't decode")]
@@ -1084,6 +1084,9 @@ pub(super) enum Widen {
 pub(super) fn scopable(intent: &DeployIntent) -> Result<(), Widen> {
     if intent.namespace.is_system() {
         return Err(Widen::Reserved);
+    }
+    if !intent.options.removals.is_empty() {
+        return Err(Widen::Removals);
     }
     match intent
         .target
@@ -1183,6 +1186,8 @@ pub(super) fn witnessed(
             .is_some_and(|name| mounts.contains(name));
         let because = if mounts_a_volume {
             "it mounts a Volume"
+        } else if claims_a_hostname_anew(operation, snapshot, &intent.namespace) {
+            "it claims a hostname its running copy doesn't publish"
         } else if replaces_a_running_copy_there(operation, snapshot) || changes_in_place(operation)
         {
             continue;
@@ -1218,6 +1223,29 @@ fn replaces_a_running_copy_there(operation: &DeployOperation, snapshot: &DeployS
         copy.machine_id == replacement.machine_id
             && copy.container_id == replacement.old_container_id
             && super::is_active_runtime(&copy.runtime)
+    })
+}
+
+/// Another Namespace's publisher of the hostname may not have reached the entry's rows,
+/// so only a copy that already publishes it as this Service vouches for the claim.
+fn claims_a_hostname_anew(
+    operation: &DeployOperation,
+    snapshot: &DeploySnapshot,
+    namespace: &Namespace,
+) -> bool {
+    let Some(spec) = operation.spec() else {
+        return false;
+    };
+    let predecessor = snapshot.containers.iter().find(|copy| {
+        Some(copy.container_id) == operation.container_id()
+            && copy.machine_id == operation.machine_id()
+            && copy.namespace == *namespace
+            && copy.resolved_spec.name == spec.name
+    });
+    explicit_ingress_hosts(&spec.ports).any(|hostname| {
+        !predecessor.is_some_and(|copy| {
+            explicit_ingress_hosts(&copy.resolved_spec.ports).any(|held| held == hostname)
+        })
     })
 }
 

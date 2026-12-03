@@ -528,14 +528,18 @@ pub struct Census {
     pub unanswered: BTreeMap<MachineId, RpcError>,
 }
 
-impl Census {
-    #[must_use]
-    pub fn complete(&self) -> bool {
-        self.unanswered.is_empty()
-    }
-}
-
 impl DeploySnapshot {
+    /// The Servers the census missed whose Containers this snapshot didn't list itself.
+    pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
+        self.census
+            .iter()
+            .flat_map(|census| &census.unanswered)
+            .filter(|(machine, _)| {
+                self.unasked.contains(machine) || self.machine(**machine).is_none()
+            })
+            .map(|(machine, error)| (*machine, error))
+    }
+
     pub(crate) fn machine(&self, id: MachineId) -> Option<&MachineObservation> {
         self.machines
             .iter()

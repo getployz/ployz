@@ -610,16 +610,30 @@ async fn plan_gathered(
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    match plan_scoped(client, &machines, intent).await {
-        Ok(plan) => {
-            tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
-            return Ok(plan);
-        }
+    let widened = |widen: &planning::Widen| {
+        tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
+    };
+    let rows = match planning::scopable(intent) {
         Err(widen) => {
-            tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
+            widened(&widen);
+            None
         }
-    }
-    let snapshot = gather_deploy_snapshot(client, machines, intent).await?;
+        Ok(()) => {
+            let census = CensusLane::start(client, &machines, &intent.namespace);
+            let rows = read_rows(client).await;
+            match plan_scoped(client, &machines, intent, census, &rows).await {
+                Ok(plan) => {
+                    tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
+                    return Ok(plan);
+                }
+                Err(widen) => {
+                    widened(&widen);
+                    Some(rows)
+                }
+            }
+        }
+    };
+    let snapshot = gather_deploy_snapshot(client, machines, intent, rows).await?;
     preview_gathered(client, &snapshot, intent).await
 }
 
@@ -627,19 +641,20 @@ async fn plan_scoped(
     client: &mut Client,
     machines: &[MachineObservation],
     intent: &DeployIntent,
+    census: CensusLane,
+    rows: &Result<ployz_core::RuntimeView, RpcError>,
 ) -> Result<DeployPlan, planning::Widen> {
-    planning::scopable(intent)?;
-    let census = CensusLane::start(client, machines, &intent.namespace);
-    let view = read_rows(client)
-        .await
-        .map_err(planning::Widen::RowsUnread)?;
-    let scope = planning::scope(intent, &view, machines)?;
+    let view = rows
+        .as_ref()
+        .map_err(|error| planning::Widen::RowsUnread(error.clone()))?;
+    let scope = planning::scope(intent, view, machines)?;
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
-    vouch_for_unasked(&mut snapshot, census.cut(), &scope)?;
+    let joined = roster_before_pruning(client, intent).await?;
+    snapshot.census = Some(vouch_for_unasked(census.cut(&joined), &scope)?);
     let gaps = snapshot.listing_gaps().next().is_some()
         || snapshot.volume_snapshot.gaps().next().is_some();
-    if gaps && intent.options.removals.is_empty() {
-        snapshot.known_namespace_holders = namespace_holders(&view, intent);
+    if gaps {
+        snapshot.known_namespace_holders = namespace_holders(view, intent);
     }
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
@@ -690,31 +705,34 @@ async fn read_scope(
     Ok(snapshot)
 }
 
+/// A Server that began inviting calls after the census started has no receipt in it,
+/// so a prune can't read what it holds.
+async fn roster_before_pruning(
+    client: &mut Client,
+    intent: &DeployIntent,
+) -> Result<Vec<MachineObservation>, planning::Widen> {
+    if intent.prune_refusal(true).is_some() {
+        return Ok(Vec::new());
+    }
+    client
+        .machines()
+        .await
+        .map_err(|error| planning::Widen::Refused(Box::new(error.into())))
+}
+
 fn vouch_for_unasked(
-    snapshot: &mut DeploySnapshot,
     census: super::Census,
     scope: &BTreeSet<MachineId>,
-) -> Result<(), planning::Widen> {
-    if let Some(holder) = census
+) -> Result<super::Census, planning::Widen> {
+    match census
         .containers
         .iter()
         .map(|container| container.machine_id)
         .find(|machine| !scope.contains(machine))
     {
-        return Err(planning::Widen::Unrowed(holder));
+        Some(holder) => Err(planning::Widen::Unrowed(holder)),
+        None => Ok(census),
     }
-    snapshot.container_failures.extend(
-        census
-            .unanswered
-            .iter()
-            .filter(|(machine, _)| !scope.contains(*machine))
-            .map(|(machine, error)| ployz_core::MachineFailure {
-                machine_id: *machine,
-                error: error.clone(),
-            }),
-    );
-    snapshot.census = Some(census);
-    Ok(())
 }
 
 struct CensusLane {
@@ -743,21 +761,30 @@ impl CensusLane {
         Self { calls, required }
     }
 
-    fn cut(mut self) -> super::Census {
+    fn cut(mut self, joined: &[MachineObservation]) -> super::Census {
+        let silent = || {
+            RpcError::unanswered_target(
+                ployz_core::RpcErrorCode::Unavailable,
+                "it didn't answer before the deploy was planned".into(),
+            )
+        };
         let mut census = super::Census {
             containers: Vec::new(),
             unanswered: self
                 .required
-                .into_iter()
-                .map(|machine| {
-                    let silent = RpcError::unanswered_target(
-                        ployz_core::RpcErrorCode::Unavailable,
-                        "it didn't answer before the deploy was planned".into(),
-                    );
-                    (machine, silent)
-                })
+                .iter()
+                .map(|machine| (*machine, silent()))
                 .collect(),
         };
+        for late in joined
+            .iter()
+            .filter(|machine| machine.invites_rpc() && !self.required.contains(&machine.machine.id))
+        {
+            census.unanswered.insert(
+                late.machine.id,
+                RpcError::unavailable("it joined after the deploy started listing its Servers"),
+            );
+        }
         while let Some(joined) = self.calls.try_join_next() {
             let Ok((machine, listed)) = joined else {
                 continue;
@@ -809,12 +836,18 @@ async fn gather_deploy_snapshot(
     client: &mut Client,
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
+    rows: Option<Result<ployz_core::RuntimeView, RpcError>>,
 ) -> Result<DeploySnapshot, DeployError> {
     let mut snapshot = read_live(client, machines, intent).await?;
     let gaps = snapshot.listing_gaps().next().is_some()
         || snapshot.volume_snapshot.gaps().next().is_some();
     if gaps && intent.options.removals.is_empty() {
-        snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
+        let rows = match rows {
+            Some(rows) => rows,
+            None => read_rows(client).await,
+        };
+        snapshot.known_namespace_holders =
+            rows.ok().and_then(|view| namespace_holders(&view, intent));
     }
     Ok(snapshot)
 }
@@ -855,13 +888,6 @@ async fn read_live(
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
     Ok(snapshot)
-}
-
-async fn stored_namespace_holders(
-    client: &Client,
-    intent: &DeployIntent,
-) -> Option<BTreeSet<MachineId>> {
-    namespace_holders(&read_rows(client).await.ok()?, intent)
 }
 
 fn namespace_holders(
