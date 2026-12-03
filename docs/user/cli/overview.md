@@ -357,8 +357,8 @@ Approved.
 Then it follows the deploy as usual. If no one approves within 10 minutes, it stops with
 `Nothing deployed yet` and the link, which still works. If someone approved but the deploy
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
-stops with the reason given. With `--json` or `--detach`, or when a coding agent runs it, it
-returns the link at once and exits 4, and `--json` also gives the
+stops with the reason given. With `--json` or `--detach`, or with no person at a terminal, as in
+CI or when a coding agent runs it, it returns the link at once and exits 4, and `--json` also gives the
 `proposal_id`. A denied deploy, or one nobody approved in time, exits 4. An upload from `ployz up` is kept for a day, so approving it after that deploys
 nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
