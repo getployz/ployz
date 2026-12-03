@@ -54,6 +54,8 @@ pub struct LocalMachine {
     /// The work management keys started that outlives its call, which each key change ends
     /// for a key it leaves short of Full scope.
     bound: bound::BoundWork,
+    /// What this daemon's own Ingress Proxy has published, which a Gone's drain waits on.
+    published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     /// How many calls have asked for the switch lock, which a test awaits to know a call
     /// queued behind it.
     #[cfg(test)]
@@ -350,6 +352,10 @@ impl LocalMachine {
             pacing: private_access::Pacing::default(),
             switch: Arc::default(),
             in_switch: switch::InSwitch::default(),
+            published_routes: tokio::sync::watch::channel(
+                crate::ingress::PublishedRoutes::default(),
+            )
+            .1,
             #[cfg(test)]
             switch_asked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
@@ -406,6 +412,15 @@ impl LocalMachine {
 
     pub(crate) fn plugin(&self) -> &crate::storage::Plugin {
         &self.plugin
+    }
+
+    #[must_use]
+    pub(crate) fn with_published_routes(
+        mut self,
+        published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
+    ) -> Self {
+        self.published_routes = published;
+        self
     }
 
     #[must_use]

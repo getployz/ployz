@@ -561,8 +561,9 @@ impl Model for RetiredFence {
         match action {
             Action::Arm(id) => {
                 let at = state.container(id).at;
-                let armed = retired_fence::arm(&state.set, &one(at));
-                state.write(armed);
+                if let Some(armed) = retired_fence::arm(&state.set, &one(at)) {
+                    state.write(armed);
+                }
                 match &mut state.retiring {
                     Some(retiring) => retiring.armed = true,
                     None => {

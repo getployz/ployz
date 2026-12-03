@@ -3,13 +3,21 @@
 //! so a proxy still dialing a removed copy fails at once and retries another. The fence only
 //! speeds that failure up: it never holds an address back from reuse.
 
-use std::{collections::BTreeSet, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
+};
+
+use ployz_core::{ContainerId, QualifiedService};
 
 /// What the fence holds after a Container holding `addresses` is armed, ahead of Docker's
-/// remove.
+/// remove, or `None` when it already fences all of them and nothing needs writing.
 #[must_use]
-pub fn arm(fenced: &BTreeSet<Ipv4Addr>, addresses: &BTreeSet<Ipv4Addr>) -> BTreeSet<Ipv4Addr> {
-    fenced.union(addresses).copied().collect()
+pub fn arm(
+    fenced: &BTreeSet<Ipv4Addr>,
+    addresses: &BTreeSet<Ipv4Addr>,
+) -> Option<BTreeSet<Ipv4Addr>> {
+    (!addresses.is_subset(fenced)).then(|| fenced.union(addresses).copied().collect())
 }
 
 /// What the fence holds once `addresses` belong to a Container again, or `None` when it
@@ -39,6 +47,38 @@ pub const fn disarms(remove: Remove) -> bool {
     matches!(remove, Remove::Failed)
 }
 
+/// What this daemon process's own Ingress Proxy has published since it started.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnRoutes<'a> {
+    /// How many publishes this process made; 0 until its first after a start.
+    pub count: u64,
+    /// The copies its last publish routed, by Service.
+    pub routes: &'a BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+    /// Whether this process has confirmed what Caddy serves.
+    pub confirmed: bool,
+}
+
+/// Whether this Machine's own Ingress Proxy has published a config without `copy`, so a
+/// Gone's drain may fence it: always when the Machine runs no Ingress Proxy (`None`). A
+/// proxy with nothing published since this process started, or whose Caddy is
+/// unconfirmed, may still route it.
+#[must_use]
+pub fn own_proxy_dropped(
+    own: Option<&OwnRoutes<'_>>,
+    service: &QualifiedService,
+    copy: &ContainerId,
+) -> bool {
+    let Some(own) = own else {
+        return true;
+    };
+    own.count > 0
+        && own.confirmed
+        && own
+            .routes
+            .get(service)
+            .is_none_or(|routed| !routed.contains(copy))
+}
+
 /// The fence at daemon start: what the kernel's chain still names, less every address a
 /// Container holds or is pinned to.
 #[must_use]
@@ -59,8 +99,9 @@ mod tests {
 
     #[test]
     fn an_address_is_fenced_from_its_removal_until_it_is_handed_out_again() {
-        let fenced = arm(&addresses(&[4]), &addresses(&[9]));
+        let fenced = arm(&addresses(&[4]), &addresses(&[9])).unwrap();
         assert_eq!(fenced, addresses(&[4, 9]));
+        assert_eq!(arm(&fenced, &addresses(&[9])), None);
         assert_eq!(clear(&fenced, &addresses(&[7])), None);
         assert_eq!(clear(&fenced, &addresses(&[9])), Some(addresses(&[4])));
     }
@@ -74,5 +115,57 @@ mod tests {
             rebuild(&addresses(&[4, 9, 12]), &addresses(&[9, 30])),
             addresses(&[4, 12])
         );
+    }
+}
+
+#[cfg(test)]
+mod own_proxy_tests {
+    use super::*;
+
+    fn api() -> QualifiedService {
+        QualifiedService::new(
+            ployz_core::Namespace::parse("app").unwrap(),
+            ployz_core::ServiceName::parse("api").unwrap(),
+        )
+    }
+
+    fn copy(hex: char) -> ContainerId {
+        ContainerId::parse(hex.to_string().repeat(64)).unwrap()
+    }
+
+    #[test]
+    fn a_drain_fences_a_copy_only_once_its_own_proxy_surely_dropped_it() {
+        let (old, new) = (copy('a'), copy('b'));
+        let listing = BTreeMap::from([(api(), BTreeSet::from([old, new]))]);
+        let dropped = BTreeMap::from([(api(), BTreeSet::from([new]))]);
+        let disabled = BTreeMap::new();
+        let routes = |count, routes, confirmed| OwnRoutes {
+            count,
+            routes,
+            confirmed,
+        };
+        let cases = [
+            ("no proxy", None, true),
+            (
+                "nothing published since start",
+                Some(routes(0, &dropped, true)),
+                false,
+            ),
+            ("Caddy unconfirmed", Some(routes(3, &dropped, false)), false),
+            ("still listed", Some(routes(3, &listing, true)), false),
+            ("unlisted", Some(routes(3, &dropped, true)), true),
+            (
+                "disabled, acks dropped",
+                Some(routes(3, &disabled, true)),
+                true,
+            ),
+        ];
+        for (case, own, expected) in cases {
+            assert_eq!(
+                own_proxy_dropped(own.as_ref(), &api(), &old),
+                expected,
+                "{case}"
+            );
+        }
     }
 }

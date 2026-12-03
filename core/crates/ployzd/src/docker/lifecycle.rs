@@ -1410,6 +1410,18 @@ impl Lifecycle {
         Ok(true)
     }
 
+    /// Fences `container_id`'s addresses on the ployz bridge, its pin among them, while it
+    /// may still run, so a proxy still dialing it is reset at once and retries another copy.
+    /// The fence holds until the allocator hands an address out again.
+    pub async fn fence(&self, container_id: &ContainerId) -> Result<(), Error> {
+        let inspected = self.observation.ensure_managed(container_id).await?;
+        self.docker
+            .retired
+            .arm(inspected.bridge_addresses())
+            .await
+            .map_err(|error| Error::AddressFence(Box::new(error)))
+    }
+
     /// Removes `container_id` and its records. Its anonymous volumes go only as
     /// [`Self::replaced`] decides from `volumes`.
     pub async fn remove(
