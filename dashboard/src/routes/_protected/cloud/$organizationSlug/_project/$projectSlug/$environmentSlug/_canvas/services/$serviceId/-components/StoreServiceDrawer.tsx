@@ -20,7 +20,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { FieldError } from "#/components/ui/field";
 import { Switch } from "#/components/ui/switch";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { sourceText } from "#/modules/config-store/store-branches";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -83,7 +83,7 @@ export type StoreService = {
   /** Setting `name`'s Store path: `SERVICE.name`. */
   path: (name: string) => string;
   /** Edits it at once, saved in the background; with `prepare`, `change` shows and `prepare`'s is sent. */
-  edit: (change: Change, prepare?: () => Promise<Change>) => Write;
+  edit: (change: Change | Change[], prepare?: () => Promise<Change>) => Write;
   set: (name: string, value: JsonValue | null) => Write;
 };
 
@@ -91,6 +91,7 @@ export type StoreService = {
 function sourceOf(service: ServiceListing, rows: Map<string, SettingRow>): ServiceListing["source"] {
   if (settingText(rows.get("repository")?.value)) return "git";
   if (settingText(rows.get("image")?.value)) return "image";
+  if (settingText(rows.get("imageFrom")?.value)) return "image_from";
   return service.source === "uploaded" ? "uploaded" : "empty";
 }
 
@@ -149,8 +150,8 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
 
   const rows = serviceSettingRows(settings, service.name);
   const path = (name: string) => `${service.name}.${name}`;
-  const edit = (change: Change, prepare?: () => Promise<Change>) =>
-    writer.edit({ environment: store, changes: [change], ...(prepare && { prepare: async () => [await prepare()] }) });
+  const edit = (change: Change | Change[], prepare?: () => Promise<Change>) =>
+    writer.edit({ environment: store, changes: [change].flat(), ...(prepare && { prepare: async () => [await prepare()] }) });
   const state: StoreService = {
     organizationSlug,
     environment: store,
@@ -182,7 +183,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     set: (value: JsonValue | null) => state.set("healthcheck", value),
   };
   const bodies = {
-    source: <StoreSourceSection state={state} />,
+    source: <StoreSourceSection state={state} services={services} />,
     networking: (
       <StoreNetworkingSection state={state} privateFirst={database}
         validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
@@ -581,12 +582,15 @@ function StoreListField({ state, name, setting, row }: { state: StoreService; na
   );
 }
 
-type SourceKind = "image" | "repository";
+type SourceKind = "image" | "repository" | "imageFrom";
 const SOURCES = {
   repository: { label: "GitHub repository", icon: serviceIcon("git") },
   image: { label: "Container image", icon: serviceIcon("image") },
+  imageFrom: { label: "Another service's image", icon: serviceIcon("image_from") },
 } satisfies Record<SourceKind, { label: string; icon: ReactNode }>;
-const other = (kind: SourceKind): SourceKind => kind === "image" ? "repository" : "image";
+const KINDS = ["repository", "image", "imageFrom"] as const;
+const kindOf = (source: ServiceListing["source"]): SourceKind =>
+  source === "git" ? "repository" : source === "image_from" ? "imageFrom" : "image";
 
 /** A source the next deploy drops: what was deployed, struck through. */
 function RemovedSource({ state, kind }: { state: StoreService; kind: SourceKind }) {
@@ -597,13 +601,18 @@ function RemovedSource({ state, kind }: { state: StoreService; kind: SourceKind 
   );
 }
 
-/** Where the image comes from: a container image, or a repository with its branch and root directory. */
-export function StoreSourceSection({ state }: { state: StoreService }) {
+function ImageFromItems({ services, onPick }: { services: readonly ServiceListing[]; onPick: (name: string) => void }) {
+  return services.map((service) => (
+    <DropdownMenuItem key={service.id} onClick={() => onPick(service.name)}>{service.name}</DropdownMenuItem>
+  ));
+}
+
+export function StoreSourceSection({ state, services = [] }: { state: StoreService; services?: readonly ServiceListing[] }) {
   const [picking, setPicking] = useState<{ kind: SourceKind; replacing: boolean } | null>(null);
   const githubWeb = useGithubWebOrigin();
   const set = (name: SourceKind | "branch", value: string | null) => state.set(name, value);
   const close = (open: boolean) => { if (!open) setPicking(null); };
-  const kind: SourceKind = state.source === "git" ? "repository" : "image";
+  const kind = kindOf(state.source);
   // Staged: the Service is empty again once deployed; its settings for this source stay until then.
   const disconnect = () => state.set(kind, null);
   const setting = serviceSetting(kind);
@@ -613,6 +622,7 @@ export function StoreSourceSection({ state }: { state: StoreService }) {
   const deployed = `Deployed: ${sourceText(state.changes.get("source")?.before ?? null) || "none"}`;
   const gitRef = useRepositoryRef(state.organizationSlug, state.environment, value);
   const locked = useSourceLock(state.organizationSlug, state.environment);
+  const builders = services.filter((service) => service.source === "git" && service.id !== state.service.id);
 
   if (state.source === "uploaded") {
     return (
@@ -622,12 +632,12 @@ export function StoreSourceSection({ state }: { state: StoreService }) {
   }
 
   // A pick replaces the source, so switching kinds drops the old one in the same breath.
-  const pick = (picked: SourceKind, next: string) => {
-    const replacing = picking?.replacing === true;
+  const pick = (picked: SourceKind, next: string, replacing = picking?.replacing === true) => {
     setPicking(null);
-    if (picked === kind || state.source === "empty") hold(next, set(picked, next));
-    else set(picked, next);
-    if (replacing) set(other(picked), null);
+    const write = replacing
+      ? state.edit([{ op: "unset", path: state.path(kind) }, { op: "set", path: state.path(picked), value: next }])
+      : set(picked, next);
+    if (picked === kind || state.source === "empty") hold(next, write);
   };
   const dialogs = <>
     <ImageSelectorDialog open={picking?.kind === "image"} initialImage={kind === "image" ? value : undefined} onOpenChange={close}
@@ -637,7 +647,7 @@ export function StoreSourceSection({ state }: { state: StoreService }) {
   </>;
 
   if (state.source === "empty") {
-    const removed = (["repository", "image"] as const).filter((candidate) => state.changes.get(candidate)?.before != null);
+    const removed = KINDS.filter((candidate) => state.changes.get(candidate)?.before != null);
     return <>
       {removed.length ? (
         <SettingsList label="Source">
@@ -650,37 +660,68 @@ export function StoreSourceSection({ state }: { state: StoreService }) {
           <SettingsAddButton key={candidate} disabled={candidate === "repository" && locked !== undefined}
             onClick={() => setPicking({ kind: candidate, replacing: false })}>{SOURCES[candidate].label}</SettingsAddButton>
         ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger disabled={builders.length === 0} render={<Button type="button" variant="outline" size="sm" />}>
+            <PlusIcon data-icon="inline-start" />{SOURCES.imageFrom.label}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <ImageFromItems services={builders} onPick={(name) => pick("imageFrom", name, false)} />
+          </DropdownMenuContent>
+        </DropdownMenu>
       </SettingsFoot>
       {dialogs}
     </>;
   }
 
   const connecting = change !== undefined && change.before === null;
+  const others = KINDS.filter((candidate) => candidate !== kind);
   return <>
     <SettingsList label="Source">
-      <RemovedSource state={state} kind={other(kind)} />
+      {others.map((candidate) => <RemovedSource key={candidate} state={state} kind={candidate} />)}
       <SettingsListItem media={SOURCES[kind].icon}
         label={kind === "repository"
           ? <a className="truncate hover:underline" href={`${githubWeb}/${value}`} target="_blank" rel="noreferrer" title={change ? deployed : undefined}>{value}</a>
-          : <span className="truncate font-mono" title={change ? deployed : undefined}>{value}</span>}
+          : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
         hint={kind === "repository" && locked ? locked : connecting ? "Connects on your next deploy." : state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined}
         tone={connecting ? "new" : change ? "changed" : undefined}
         commit="change"
         actions={<>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Change ${setting.title.toLowerCase()}`}
-            disabled={kind === "repository" && locked !== undefined} onClick={() => setPicking({ kind, replacing: false })}>
-            <PencilIcon />
-          </Button>
+          {kind === "imageFrom" ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`Change ${setting.title.toLowerCase()}`} />}>
+                <PencilIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <ImageFromItems services={builders} onPick={(name) => pick("imageFrom", name, false)} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Change ${setting.title.toLowerCase()}`}
+              disabled={kind === "repository" && locked !== undefined} onClick={() => setPicking({ kind, replacing: false })}>
+              <PencilIcon />
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Source actions" />}>
               <EllipsisIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuGroup>
-                {/* Switching either way connects or clears the repository. */}
-                <DropdownMenuItem disabled={locked !== undefined} onClick={() => setPicking({ kind: other(kind), replacing: true })}>
-                  Switch to {SOURCES[other(kind)].label.toLowerCase()}
-                </DropdownMenuItem>
+                {others.map((candidate) => candidate === "imageFrom" ? (
+                  <DropdownMenuSub key={candidate}>
+                    <DropdownMenuSubTrigger disabled={builders.length === 0 || (kind === "repository" && locked !== undefined)}>
+                      Switch to {SOURCES.imageFrom.label.toLowerCase()}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <ImageFromItems services={builders} onPick={(name) => pick("imageFrom", name, true)} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : (
+                  <DropdownMenuItem key={candidate} disabled={locked !== undefined && (candidate === "repository" || kind === "repository")}
+                    onClick={() => setPicking({ kind: candidate, replacing: true })}>
+                    Switch to {SOURCES[candidate].label.toLowerCase()}
+                  </DropdownMenuItem>
+                ))}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -702,7 +743,7 @@ export function StoreSourceSection({ state }: { state: StoreService }) {
         <StoreSettingField state={state} name="waitForCi" />
         <StoreOptionalField state={state} name="watchPaths" addLabel="Watch paths" />
       </>
-    ) : <StoreRegistryCredentials state={state} image={value} />}
+    ) : kind === "image" ? <StoreRegistryCredentials state={state} image={value} /> : null}
     {dialogs}
   </>;
 }

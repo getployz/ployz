@@ -499,6 +499,7 @@ fn ruled(first: &DeploymentId, then: &DeploymentId) -> (Arc<ConfigStore>, Github
             )),
             secrets: None,
             seeded: None,
+            image_from: None,
         }],
         issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
         ended: false,

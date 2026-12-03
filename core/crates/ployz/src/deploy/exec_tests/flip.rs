@@ -1115,11 +1115,11 @@ async fn a_scale_down_keeps_the_removed_copys_anonymous_volumes() {
     let (first, second) = (machine('1'), machine('2'));
     let (kept, removed) = (container('a'), container('b'));
     let client = Scripted::new(vec![
-        observed(Call::Inspect(second, removed), running()),
-        ok(Call::Remove(second, removed)),
+        observed(Call::Inspect(first, removed), running()),
+        ok(Call::Remove(first, removed)),
     ])
-    .with_copy(&first, &kept, CopyRotation::In)
-    .with_copy(&second, &removed, CopyRotation::In);
+    .with_copy(&first, &removed, CopyRotation::In)
+    .with_copy(&second, &kept, CopyRotation::In);
 
     let outcome = deploy_planned(&client, unchanged_api()).await;
 

@@ -22,7 +22,7 @@ import {
   startMachineRemove,
 } from "#/modules/machines/machine-removal.server";
 import { completeMachineRemoveAttempt, requestMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
-import { Conflict } from "#/server/public-error";
+import { Conflict, encodePublicError } from "#/server/public-error";
 import type { Inngest } from "inngest";
 
 const organizationId = "00000000-0000-4000-8000-000000000501";
@@ -105,7 +105,10 @@ describe("machine removal durable ownership", () => {
     expect(Result.isFailure(duplicate)).toBe(true);
     if (!Result.isFailure(duplicate)) return;
     expect(duplicate.failure).toBeInstanceOf(Conflict);
-    expect(duplicate.failure._tag).toBe("Conflict");
+    expect(encodePublicError(duplicate.failure)).toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("already being forgotten"),
+    });
   });
 
   it("binds replay, completion, failure, and cancellation to the exact run", async () => {

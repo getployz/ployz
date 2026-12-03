@@ -54,6 +54,7 @@ import { fakeGithubApi, fakeGithubAuthority } from "#/test/fake-github";
 import * as ids from "#/test/ids";
 import { postgresTestDatabase } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
+import { withRows } from "#/test/organization-runtime";
 
 const origin = "http://localhost:3000";
 
@@ -2213,7 +2214,7 @@ const leftBehind = { kind: "docker_volume" as const, id: { machine_id: fra1, nam
 
 type LeftBehind = { observesFra1: boolean; sessionsOpened: number };
 
-const leftBehindClusterOf = (cluster: LeftBehind) => Layer.succeed(OrganizationRuntime, {
+const leftBehindClusterOf = (cluster: LeftBehind) => Layer.succeed(OrganizationRuntime, withRows({
   cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.sync(() => ({
     status: "connected" as const,
@@ -2238,7 +2239,7 @@ const leftBehindClusterOf = (cluster: LeftBehind) => Layer.succeed(OrganizationR
       dataLossIfNamespaceDestroyed: () => Effect.succeed({ data_loss: [leftBehind] }),
     }),
   })).pipe(Effect.tap(() => Effect.sync(() => { cluster.sessionsOpened += 1; }))),
-});
+}));
 
 const leftBehindCluster = leftBehindClusterOf({ observesFra1: true, sessionsOpened: 0 });
 
@@ -2450,9 +2451,8 @@ it.live(
   60_000,
 );
 
-// Catches a reset that deletes a Volume's only copy nobody confirmed, or a resent forget removing the Server twice.
 it.live(
-  "a reset that confirms none of the only copies a Server holds removes nothing, and a forget resent under the same key removes once",
+  "a reset needs all only copies confirmed, and a second forget either replays its key or reports the active run",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-remove-test" });
@@ -2474,6 +2474,17 @@ it.live(
         const started = yield* answered("POST", `servers/${fra1}/forget`, keyed, {});
         const removalId = started.json.id ?? assert.fail(started.text);
         assert.strictEqual((yield* answered("POST", `servers/${fra1}/forget`, keyed, {})).json.id, removalId);
+
+        const duplicate = yield* cli("POST", `servers/${fra1}/forget`, { ...alice, key: "forget-fra-1-again" }, {});
+        const [status, message] = refusedWith(duplicate);
+        assert.strictEqual(status, 409, duplicate.text);
+        assert.include(message, "already being forgotten");
+        assert.include(message, "ployz server ls");
+
+        const token = yield* fullToken(alice, { name: "ci", expires_in_days: 30 });
+        const bearer = token.json.token?.secret ?? assert.fail(token.text);
+        const denied = yield* cli("POST", `servers/${fra1}/forget`, { bearer }, {});
+        assert.strictEqual(denied.status, 403, denied.text);
         assert.deepStrictEqual(sent.mock.calls.map(([event]) => (event as { id?: string }).id), [`machine-remove-${removalId}`]);
       }).pipe(Effect.provide(layer));
     }),
@@ -2552,7 +2563,7 @@ it.live(
 
 type FraRunsGlobal = { destroys: boolean; namespace: string; holdsOnlyCopy?: string; service?: string };
 
-const operationClusterOf = (plan: FraRunsGlobal) => Layer.succeed(OrganizationRuntime, {
+const operationClusterOf = (plan: FraRunsGlobal) => Layer.succeed(OrganizationRuntime, withRows({
   cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({
     status: "connected" as const,
@@ -2577,7 +2588,7 @@ const operationClusterOf = (plan: FraRunsGlobal) => Layer.succeed(OrganizationRu
       dataLossIfNamespaceDestroyed: () => Effect.succeed({ data_loss: [] }),
     }),
   }),
-});
+}));
 
 const operations = [
   { verb: "forget", name: "fra-1", method: "POST", path: `servers/${fra1}/forget`, body: {} },
@@ -2705,7 +2716,7 @@ it.live(
   60_000,
 );
 
-const renamedCluster = Layer.succeed(OrganizationRuntime, {
+const renamedCluster = Layer.succeed(OrganizationRuntime, withRows({
   cancel: () => Effect.void, attach: () => Effect.void,
   open: () => Effect.succeed({
     status: "connected" as const,
@@ -2720,7 +2731,7 @@ const renamedCluster = Layer.succeed(OrganizationRuntime, {
       dataLossIfNamespaceDestroyed: () => Effect.succeed({ data_loss: [] }),
     }),
   }),
-});
+}));
 
 const shownServerRuns: readonly { verb: string; run: string; method: string; path: string; body: CliBody }[] = [
   { verb: "drain", run: "drain", method: "POST", path: `servers/${fra1}/drain`, body: {} },

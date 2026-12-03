@@ -23,13 +23,14 @@ import { advancePlacement, type PlacementAdvance, type PlacementWait } from "#/m
 import { syncUptimeChecks } from "#/modules/uptime/uptime-sync.server";
 import { fenceDeployVolume, finishDeployVolumes, placeDeployVolumes, releaseFollowed } from "#/modules/volume-run/volume-run.deploy.server";
 import { finishedVolumeRun } from "#/modules/volume-run/volume-run.inngest";
-import { cleanOrphans } from "#/modules/volume-run/volume-run.orphans.server";
+import { cleanOrphans, scansForOrphansNow } from "#/modules/volume-run/volume-run.orphans.server";
 import { closeVolumeRun } from "#/modules/volume-run/volume-run.rows.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 
 export const RUN_STORE_DEPLOYMENT_FUNCTION_ID = "run-store-deployment";
 /** A step's tries past its first. Each step gets them anew. */
 const STORE_DEPLOYMENT_RETRIES = 2;
+const SERVERS_UNCHECKED = "Couldn't check whether your servers can deploy this. Nothing was deployed. Try again.";
 
 /**
  * Cloud's worker runs each admitted Config Store Deployment: one step claims, prepares, confirms and records it in
@@ -62,15 +63,19 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         return { outranked: event.data.deploymentId };
       }
       const runner = storeDeploymentRunner(runId);
-      const lacking = await step.run("servers-lacking", () => runEffect(serversLackingWhilePrefetching(event.data, runner)));
-      if (lacking.length > 0) {
-        const failure = `Deploys need a newer Ployz on ${lacking.join(", ")}`;
+      const lastTry = attempt + 1 >= (maxAttempts ?? STORE_DEPLOYMENT_RETRIES + 1);
+      const read = await step.run("servers-lacking", () => runEffect(serversLackingWhilePrefetching(event.data, runner).pipe(
+        Effect.filterOrFail((servers) => servers.checked || lastTry, () => new Error(SERVERS_UNCHECKED)),
+      )));
+      const servers = Array.isArray(read) ? { checked: true as const, lacking: read } : read;
+      if (!servers.checked || servers.lacking.length > 0) {
+        const failure = servers.checked ? `Deploys need a newer Ployz on ${servers.lacking.join(", ")}` : SERVERS_UNCHECKED;
         const failed = await step.run("servers-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, failure)));
         await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
         return failed;
       }
       const github = await step.run("plan-builds", () => runEffect(planStoreGithubBuilds(event.data, runner)));
-      const started = await startGithubBuilds(step, runEffect, event.data, github, runner, attempt + 1 >= (maxAttempts ?? STORE_DEPLOYMENT_RETRIES + 1));
+      const started = await startGithubBuilds(step, runEffect, event.data, github, runner, lastTry);
       const walked = await Promise.all(github.map((target, index) => walkGithub(event.data.organizationId, target, started[index], runner, step, runEffect)));
       const disconnected = walked.find((failed) => failed !== null);
       if (disconnected !== undefined) {
@@ -112,10 +117,11 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       if (applied && ran.ran.remove) {
         await followUp(step, await step.run("sweep", () => runEffect(sweepStore(event.data.organizationId, new Date()))), runEffect);
       }
-      // An applied Deployment can drop a Volume or an Environment, leaving its mirrors orphaned. A removed Environment
-      // holds its Volumes' names until the sweep deletes it, so the scan comes after.
       if (applied) {
-        await step.run("delete-orphan-mirrors", () => runEffect(cleanOrphans(event.data.organizationId)));
+        const removed = ran.ran.remove;
+        await step.run("delete-orphan-mirrors", () => runEffect(Effect.gen(function* () {
+          return (yield* scansForOrphansNow(organizationId, deploymentId, removed)) ? yield* cleanOrphans(organizationId) : [];
+        })));
       }
       if ("ran" in ran && deploymentTrouble(ran.ran) !== null) {
         await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));

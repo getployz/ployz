@@ -4,7 +4,7 @@ use crate::cluster::{Call, Deadline};
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineTarget, RowKind, RpcErrorCode, RpcRequest, RpcRequestBody, RpcResponseBody,
-    RuntimeChange, RuntimeRows, RuntimeView,
+    RuntimeChange, RuntimeChangesRequest, RuntimeRows, RuntimeView,
 };
 use serde_json::json;
 
@@ -43,11 +43,15 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
     with_client(root, |client| {
         Box::pin(async move {
             if !follow {
-                return out
-                    .one_object()
-                    .show(&rows_json(&client.runtime_rows().await?));
+                return out.one_object().show(&rows_json(
+                    &client
+                        .runtime_view(RuntimeChangesRequest::default())
+                        .await?,
+                ));
             }
-            let mut stream = client.runtime_changes().await?;
+            let mut stream = client
+                .runtime_changes(RuntimeChangesRequest::default())
+                .await?;
             let mut rows = RuntimeRows::new();
             loop {
                 let Some(payload) = stream.message().await.map_err(|status| {

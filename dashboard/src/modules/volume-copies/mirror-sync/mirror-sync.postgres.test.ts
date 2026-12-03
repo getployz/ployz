@@ -15,6 +15,7 @@ import { answeringWith, COPIES, member } from "#/modules/volume-run/volume-run.t
 import type { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import type { SecretEncryption } from "#/utils/encrypted-secret.server";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000f06";
 const volumeId = "vol1";
@@ -35,12 +36,12 @@ type Ask = (typeof VolumeCluster.Service)["ask"];
 
 /** The real askCopy, over a session whose SetVolumeCopy rejects with `rejection` as the SDK does. */
 const askRejected = (rejection: InstanceType<typeof RpcError>): Ask => (asker, machine, expected, want, adds) => askCopy(asker, machine, expected, want, adds).pipe(
-  Effect.provideService(OrganizationRuntime, {
+  Effect.provideService(OrganizationRuntime, withRows({
     cancel: () => Effect.void, attach: () => Effect.void,
     open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
       volumeSwitch: () => Effect.fail(new PloyzProviderError({ operation: "volume switch", cause: rejection })),
     }) }),
-  }),
+  })),
 );
 
 describe("the mirror sync", () => {
@@ -57,7 +58,7 @@ describe("the mirror sync", () => {
   ) => harness.runEffect(operation.pipe(
     answeringWith(cluster),
     Effect.provideService(InngestClient, inngest),
-    Effect.provideService(OrganizationRuntime, { cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) }),
+    Effect.provideService(OrganizationRuntime, withRows({ cancel: () => Effect.void, attach: () => Effect.void, open: () => Effect.succeed({ status: "no_connection" as const }) })),
     Effect.provideService(CloudStore, {
       open: Effect.succeed(asTestDouble<ConfigStore>()({
         read: async (_: string, query: { query: string }) => {

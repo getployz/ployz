@@ -556,6 +556,16 @@
                 "title": "Container image",
                 "type": "string"
               },
+              "imageFrom": {
+                "description": "The Service whose image it runs, by name. That Service builds from a repository, once for both.",
+                "examples": [
+                  "web"
+                ],
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+                "title": "Image from",
+                "type": "string"
+              },
               "maxRetries": {
                 "default": 10,
                 "description": "How often an on-failure restart policy restarts a replica.",
@@ -953,6 +963,7 @@
                     "dockerfilePath",
                     "healthcheck",
                     "image",
+                    "imageFrom",
                     "maxRetries",
                     "memLimit",
                     "placement",

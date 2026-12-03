@@ -21,7 +21,7 @@ use ployz_core::{
     ExecutionError, MachineTarget, Namespace, ObservedDataLoss, OpaquePayload,
     PublishCertificateMaterialRequest, RUNTIME_CHANGES_CAPABILITY, Registered,
     RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponseBody,
-    VolumeRemoval, op,
+    RuntimeChangesRequest, VolumeRemoval, op,
 };
 
 pub use payloads::generated_files;
@@ -866,17 +866,13 @@ impl Session {
     ///
     /// Returns a generated [`RpcError`] when the session is closed or `ListMachines` fails.
     pub async fn list_machines(&self) -> Result<Vec<ployz_core::MachineObservation>, RpcError> {
-        self.unary::<op::ListMachines>(
-            ployz_core::ListMachinesRequest {
-                enrollment: ployz_core::ListedJoinRecords::Omitted,
-            },
-            Call::read(),
-        )
-        .await
-        .map(|list| list.machines)
+        self.unary::<op::ListMachines>(ployz_core::ListMachinesRequest::OMITTED, Call::read())
+            .await
+            .map(|list| list.machines)
     }
 
-    /// Open the entry's runtime changes: one snapshot, then keyed row changes.
+    /// Open the entry's runtime changes: one snapshot, then keyed row changes. Machine rows
+    /// carry their join date in place of their join approval.
     ///
     /// # Errors
     ///
@@ -888,10 +884,13 @@ impl Session {
             .await?;
         let client = self.client()?;
         let entry = MachineTarget::from(&description.machine_id);
+        let request = RuntimeChangesRequest {
+            compact_machines: true,
+        };
         let stream = tokio::select! {
             biased;
             () = self.inner.cancel.cancelled() => return Err(closed()),
-            stream = client.runtime_changes() => stream
+            stream = client.runtime_changes(request) => stream
                 .map_err(|error| name_refusal(error, op::RuntimeChanges::PATH, &entry))?,
         };
         Ok(RuntimeChanges {
@@ -1300,7 +1299,7 @@ impl Session {
             )
             .await
             .map_err(RpcError::from)?;
-            crate::ingress::fill_slots(&mut client, cancel)
+            crate::ingress::fill_slots(&mut client, &[id], cancel)
                 .await
                 .map_err(|failure| failure.report())
         })

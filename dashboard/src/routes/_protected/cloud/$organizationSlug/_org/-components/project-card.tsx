@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Background, BackgroundVariant, ReactFlowProvider } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
+import type { ServiceListing } from "@ployz/sdk";
 import type { RuntimeLensStatus, RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import { serviceIcon } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/service-icon";
 import { cn } from "#/lib/utils";
@@ -19,7 +20,7 @@ export function ProjectCard({
 }: {
   name: string;
   /** Its Services by name; `slug` is how runtime evidence names each in the Namespace. */
-  environment: { name: string; namespace: string; services: { id: string; name: string; slug: string; config: { source: { type: "empty" | "uploaded" | "git" | "image" } } }[] } | null;
+  environment: { name: string; namespace: string; services: { id: string; name: string; slug: string; config: { source: { type: ServiceListing["source"] } } }[] } | null;
   runtimeServices: readonly RuntimeServiceRecord[];
   runtimeStatus: RuntimeLensStatus;
   /** The Servers that read Offline; what they last reported doesn't count as online. */

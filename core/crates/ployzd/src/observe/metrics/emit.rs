@@ -28,13 +28,14 @@ const INTERVAL: Duration = Duration::from_secs(10);
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const ENDPOINT: &str = "http://127.0.0.1:4320/v1/metrics";
 
-pub(crate) async fn run(store: StoreRoot) {
+pub(crate) async fn run(store: StoreRoot, docker: bollard::Docker) {
     let (latest, slow) = watch::channel(SlowReading::default());
     let zfs = ZfsUsageReader::new(PathBuf::from("zfs"), ZFS_LIST_TIMEOUT);
     tokio::join!(
         disk::run(
             store.clone(),
             zfs,
+            docker,
             MachineLayout::production().machine_pool_file(),
             latest,
         ),
@@ -157,7 +158,11 @@ fn body(at: i64, volumes: &[VolumeIo], disk: Option<DiskBreakdown>) -> Value {
             ("volumes", disk.volumes),
             ("mirror_slots", disk.mirror_slots),
             ("observe_store", disk.observe_store),
-            ("other", disk.other),
+            ("images", disk.images),
+            ("build_cache", disk.build_cache),
+            ("system_logs", disk.system_logs),
+            ("other", disk.unsplit_other),
+            ("split_other", disk.split_other),
         ]
         .into_iter()
         .filter_map(|(kind, bytes)| Some(point(vec![attribute("kind", kind)], None, bytes?)))

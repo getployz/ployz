@@ -236,6 +236,121 @@ async fn client_assignment_publishes_through_entry_and_a_rekeyed_register_is_ref
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
+#[tokio::test]
+async fn a_joiner_that_does_not_learn_peers_gets_every_members_approval() {
+    let (entry, _replicated, _founder, data_dir, server) = participating().await;
+    let mut earlier = request("earlier", WireGuardPublicKey([2; 32]));
+    earlier.assigned_subnet = Some("10.210.2.0/24".parse().unwrap());
+    let earlier = register_published(&entry, &earlier)
+        .await
+        .unwrap()
+        .assigned_machine;
+    let mut plain = request("plain", WireGuardPublicKey([3; 32]));
+    plain.assigned_subnet = Some("10.210.3.0/24".parse().unwrap());
+    let full = register_approved(&entry, &plain).await.unwrap();
+    assert!(earlier.join_approval.is_some());
+    assert!(
+        full.visible_peers
+            .iter()
+            .any(|peer| peer.id == earlier.id && peer.join_approval == earlier.join_approval)
+    );
+    server.abort();
+    drop(entry);
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
+#[tokio::test]
+async fn a_slim_reply_drops_only_pinned_approvals_and_a_resend_learns_only_valid_members() {
+    let (entry, replicated, founder, data_dir, server) = participating().await;
+    let member = |name: &str, octet: u8| {
+        let mut member = request(name, WireGuardPublicKey([octet; 32]));
+        member.assigned_subnet = Some(format!("10.210.{octet}.0/24").parse().unwrap());
+        member
+    };
+    let published = |name: &'static str, octet: u8| {
+        let entry = &entry;
+        let request = member(name, octet);
+        async move {
+            register_published(entry, &request)
+                .await
+                .unwrap()
+                .assigned_machine
+        }
+    };
+    let sorted = |mut peers: Vec<ployz_core::Machine>| {
+        peers.sort_by_key(|peer| peer.id);
+        peers
+    };
+    let earlier = published("earlier", 2).await;
+    let gone = published("gone", 5).await;
+    replicated.forget_machine(&gone.id).await.unwrap();
+    entry.replicated().unwrap().machines().await.unwrap();
+    assert!(entry.record().removes_member(gone.id, None));
+
+    let join_dir = tempfile::tempdir().unwrap();
+    let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+    let mut identity = member("joiner", 3);
+    identity.public_key = joiner.record().wireguard_private_key.public_key();
+    identity.machine_id = joiner.record().id();
+    identity
+        .capabilities
+        .push(ployz_core::JOIN_PEERS_CAPABILITY.to_owned());
+    let first = register_approved(&entry, &identity).await.unwrap();
+    let pinned = ployz_core::Machine {
+        join_approval: None,
+        ..earlier.clone()
+    };
+    assert_eq!(
+        sorted(first.visible_peers.clone()),
+        sorted(vec![founder.clone(), pinned.clone()])
+    );
+    let enroll = |registration: ployz_core::Registered| ployz_core::EnrollRequest {
+        role: ployz_core::EnrollAs::Member {
+            pin: crate::machine::test_support::pin_of(&registration),
+            registration,
+        },
+        wireguard_mtu: None,
+        pinned: Default::default(),
+    };
+    assert_eq!(joiner.enroll(enroll(first)).unwrap(), EnrollPlan::Fresh(()));
+
+    let later = published("later", 4).await;
+    let mut resent = entry.register(identity).await.unwrap();
+    assert!(later.join_approval.is_some());
+    assert_eq!(
+        sorted(resent.visible_peers.clone()),
+        sorted(vec![founder.clone(), pinned, later.clone()])
+    );
+    let forged = ployz_core::Machine {
+        id: MachineId::random(),
+        public_key: WireGuardPublicKey([9; 32]),
+        subnet: "10.210.9.0/24".parse().unwrap(),
+        ..later.clone()
+    };
+    resent.visible_peers.extend([gone.clone(), forged.clone()]);
+    assert!(matches!(
+        joiner.enroll(enroll(resent.clone())).unwrap(),
+        EnrollPlan::Replay(_)
+    ));
+    assert!(joiner.learn_peers(resent.visible_peers).unwrap());
+    let ids = |peers: Vec<ployz_core::Machine>| {
+        sorted(peers)
+            .into_iter()
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(joiner.record().bootstrap()),
+        ids(vec![founder, earlier, later])
+    );
+    assert!(!joiner.record().accepts_machine(&gone));
+    assert!(!joiner.record().accepts_machine(&forged));
+
+    server.abort();
+    drop(entry);
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
 /// A forgotten Server never comes back under its old ID: a rerun of its add while it was
 /// still joining, a plain add once it had joined, and a replayed Register are all refused,
 /// and the Entry keeps the removal across restarts.

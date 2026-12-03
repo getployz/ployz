@@ -157,6 +157,19 @@ when that isn't enough:
 - [Cap the build cache](../builds/build-resources-and-cache.md#cap-cpu-memory-and-cache), or
   build on a server with more disk, or on GitHub Actions.
 
+## Builds may lose their cache
+
+`ployz server show` or `ployz status` says `Builds may lose their cache: 4.1 GB free, under the
+8.1 GB they keep free.` After a build or batch of builds, a server removes old images, then
+frees build cache until a fifth of its Docker disk is free, or the `min_free_bytes` you
+[set for it](../builds/build-resources-and-cache.md#cap-cpu-memory-and-cache). With less free
+than that, Ployz may evict some or all of the cache, which slows later builds. The build log
+says `Freed 1.2 GB of build cache.` when a build freed some.
+
+- Free disk space on the server. Ployz removes old images it built every hour, so check
+  `sudo docker system df` for what else is there.
+- Lower `min_free_bytes`, or give the server a bigger disk.
+
 ## A build says its builder stays quarantined
 
 You'll see `builder ployz-1000 stays quarantined: the Build that last used it never confirmed

@@ -20,7 +20,7 @@ pub(crate) mod store_tests;
 pub(crate) use admin::MembershipStates;
 pub use admin::{AdminClient, MembershipState};
 use api::Statement;
-pub(crate) use api::{ApiClient, Subscription};
+pub(crate) use api::{ApiClient, RowEvent, Subscription};
 pub use certificate::{
     CertificateChallenge, CertificateChallengeError, CertificateMaterial, CertificateMaterialError,
     CertificateRow, published_cover,
@@ -35,7 +35,7 @@ pub use service::{
 pub(crate) use store::{
     AcmeWrite, ClusterSealing, DeclaredDoors, IngressRouteAck, IngressRouteChange, IngressRouteRow,
     LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard, RowTable, TableChange,
-    TableRows,
+    TableRows, decode_machine_row,
 };
 pub use store::{ReplicatedObservations, ReplicatedStore};
 pub(crate) use watch::{ChangeWatch, Debounce, Wake, WatchPolicy};

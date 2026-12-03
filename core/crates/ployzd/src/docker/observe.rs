@@ -33,6 +33,7 @@ pub(super) struct ObservationSink {
     pool_committable_bytes: tokio::sync::watch::Sender<Option<u64>>,
     storage: tokio::sync::watch::Sender<Option<ployz_core::StorageReading>>,
     docker_disk: tokio::sync::watch::Sender<Option<ployz_core::DockerDiskReading>>,
+    build_policy: Option<std::sync::Arc<ployz_build::HostPolicy>>,
 }
 
 impl ContainerRuntime {
@@ -52,7 +53,17 @@ impl ContainerRuntime {
                 pool_committable_bytes: tokio::sync::watch::Sender::new(None),
                 storage: tokio::sync::watch::Sender::new(None),
                 docker_disk: tokio::sync::watch::Sender::new(None),
+                build_policy: None,
             });
+        })
+    }
+
+    #[must_use]
+    pub(crate) fn with_build_policy(self, policy: ployz_build::HostPolicy) -> Self {
+        self.configured(|settings| {
+            if let Some(sink) = &mut settings.sink {
+                sink.build_policy = Some(std::sync::Arc::new(policy));
+            }
         })
     }
 
@@ -365,7 +376,7 @@ impl ContainerRuntime {
             });
             true
         });
-        let free = self
+        let root = self
             .docker
             .docker_root_space()
             .await
@@ -375,11 +386,26 @@ impl ContainerRuntime {
                     "could not read Docker root space"
                 );
             })
-            .ok()
-            .map(|root| root.available());
+            .ok();
+        let free = root.map(|root| root.available());
+        let floor = root.and_then(|root| {
+            let builds = sink
+                .local
+                .record()
+                .machine()
+                .is_some_and(|machine| machine.accepts_builds);
+            sink.build_policy
+                .as_ref()
+                .filter(|_| builds)
+                .and_then(|policy| policy.cache_floor_bytes(root.total()))
+        });
         sink.docker_disk
             .send_if_modified(|published| match (*published, free) {
-                (Some(reading), Some(free)) if !reading.republishes(free) => false,
+                (Some(reading), Some(free))
+                    if !reading.republishes(free) && reading.build_cache_floor_bytes == floor =>
+                {
+                    false
+                }
                 (None, None) => false,
                 (_, free) => {
                     *published = free.map(|free_bytes| ployz_core::DockerDiskReading {
@@ -387,6 +413,7 @@ impl ContainerRuntime {
                         observed_at_unix_seconds: SystemTime::now()
                             .duration_since(SystemTime::UNIX_EPOCH)
                             .map_or(0, |elapsed| elapsed.as_secs()),
+                        build_cache_floor_bytes: floor,
                     });
                     true
                 }

@@ -32,7 +32,9 @@ A server that can hold [managed volumes](../services/volumes.md) shows nothing a
 **Docker only** means it was added with **Docker only** storage, or fell back to it because it
 can't run ZFS, and holds plain Docker volumes only. See
 [Start without ZFS](add-a-server.md#start-without-zfs).
-**Volume support unknown** means Ployz couldn't tell what it can store.
+**Volume support unknown** means Ployz couldn't confirm that managed volumes are available.
+If it appears after a restart, run `sudo zpool status` on that server to check whether its
+storage pool came back before replacing or removing any volumes.
 
 If the page shows **Can't reach your servers right now**, see
 [Troubleshooting servers](../troubleshooting/servers.md#cant-reach-your-servers-right-now).
@@ -1158,6 +1160,10 @@ What Ployz Cloud shows before you say yes names the server and each volume whose
 it, as those are lost with it. A volume with a mirror or a writer on another server isn't listed.
 Without Ployz Cloud, `ployz` lists them itself, as `ployz server rm` does.
 
+If Ployz Cloud is still forgetting a server and you run `ployz server forget` for it again, Ployz
+Cloud says the server is already being forgotten instead of asking again. The server disappears from
+`ployz server ls` when the forget succeeds.
+
 Once you say yes, forgetting a server that doesn't answer takes seconds, whether it shows as
 offline or still up. `ployz server forget` says `Forgot Server web-2.` once it's done.
 
@@ -1177,6 +1183,8 @@ To add a forgotten server back, run `ployz server add --reset` for it with a new
 `ployz server add` is refused, and the token that add used can't add it again; see
 [A forgotten server is refused when you add it again](../troubleshooting/servers.md#a-forgotten-server-is-refused-when-you-add-it-again).
 `--reset` resets the server first and asks before it does; `--yes` skips the question.
+A reset empties `/var/lib/ployz`, apart from host preparation's `prepare/`. That folder belongs to
+Ployz, so keep nothing of your own in it.
 That reset can delete the server's mirrors, so don't use it while a mirror there may be the last copy
 of a volume.
 

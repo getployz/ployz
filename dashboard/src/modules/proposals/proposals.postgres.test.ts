@@ -48,6 +48,7 @@ import { Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
 import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b301";
 const PROJECT = "00000000-0000-4000-8000-00000000b303";
@@ -102,11 +103,11 @@ const shop = Effect.fn(function* () {
   });
   const cluster = <A, E, R>(effect: Effect.Effect<A, E, R>) => provided(effect.pipe(Effect.provideService(
     OrganizationRuntime,
-    asTestDouble<OrganizationRuntimeService>()({
+    withRows(asTestDouble<OrganizationRuntimeService>()({
       open: () => readable
         ? Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({ runtimeRows: () => Effect.succeed(frame()) }) })
         : Effect.succeed({ status: "unreachable" as const }),
-    }),
+    })),
   ), Effect.provideService(RunningObserver, { observe: async () => ({ services: running, unanswered: [] }) })));
   const acts = provided(Effect.gen(function* () {
     const { drizzle } = yield* Database;

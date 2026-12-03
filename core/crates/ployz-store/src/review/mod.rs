@@ -754,11 +754,10 @@ fn sources(view: &mut DiffView, working: &SavedEnvironmentIntent) {
         else {
             continue;
         };
-        let rows: Vec<_> =
-            introduced_source(&service.slug, &service.lineage_id, &service.config.source)
-                .into_iter()
-                .filter(|row| !change.settings.iter().any(|shown| shown.row == row.row))
-                .collect();
+        let rows: Vec<_> = introduced_source(working, service)
+            .into_iter()
+            .filter(|row| !change.settings.iter().any(|shown| shown.row == row.row))
+            .collect();
         view.total_count += rows.len();
         change.settings.splice(0..0, rows);
     }
@@ -768,11 +767,16 @@ fn sources(view: &mut DiffView, working: &SavedEnvironmentIntent) {
 /// `set` names it: `web.image`, or `web.repository` and `web.branch`.
 #[must_use]
 pub fn introduced_source(
-    slug: &str,
-    lineage: &str,
-    source: &ServiceSource,
+    working: &SavedEnvironmentIntent,
+    service: &SavedServiceIntent,
 ) -> Vec<ServiceSettingChange> {
-    let parts = match source {
+    let (slug, lineage) = (&service.slug, &service.lineage_id);
+    let parts = match &service.config.source {
+        ServiceSource::ImageFrom { lineage_id, .. } => vec![(
+            ServiceSetting::ImageFrom,
+            Setting::Source,
+            crate::settings::image_from_name(working, lineage_id),
+        )],
         ServiceSource::Image { image, .. } => {
             vec![(ServiceSetting::Image, Setting::Source, json!(image))]
         }

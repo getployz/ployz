@@ -21,7 +21,7 @@ export const runtimeRecords = Effect.gen(function* () {
   const inngest = yield* InngestClient;
   const encryption = yield* SecretEncryption;
   const names: RuntimeRecord = {
-    write: (organizationId, _generation, rows) => recordMachineNames(organizationId, rows).pipe(
+    write: (organizationId, generation, rows) => recordMachineNames(organizationId, generation, rows).pipe(
       Effect.as("settled" as const),
       Effect.provideService(Database, database),
     ),

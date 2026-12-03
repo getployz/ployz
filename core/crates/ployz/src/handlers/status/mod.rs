@@ -340,9 +340,11 @@ fn status_record(status: &Status) -> Fields {
                 | Subject::LeftPending { service, .. }
                 | Subject::NoCopies { service },
             ) => Cow::Owned(crate::ui::escaped(&service.name.to_string())),
-            Some(Subject::Down { machine } | Subject::DiskFull { machine, .. }) => {
-                Cow::Owned(crate::ui::escaped(&machine.to_string()))
-            }
+            Some(
+                Subject::Down { machine }
+                | Subject::DiskFull { machine, .. }
+                | Subject::UnderBuildFloor { machine, .. },
+            ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),
             Some(Subject::Unanswered { .. }) | None => Cow::Borrowed("needs attention"),
         };
         record.push(

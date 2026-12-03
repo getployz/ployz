@@ -23,6 +23,7 @@ import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/innges
 import * as ids from "#/test/ids";
 import { invokeOnFailure } from "#/test/inngest-failure";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000d01";
 const userId = "00000000-0000-4000-8000-000000000d02";
@@ -147,7 +148,7 @@ describe("drain-server", () => {
           },
         }))),
       }),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: (): Effect.Effect<ScopedRuntimeClientSession> => unpaired ? Effect.succeed({ status: "no_connection" as const }) : silentOpens > 0 ? Effect.sync(() => {
           silentOpens -= 1;
@@ -157,7 +158,7 @@ describe("drain-server", () => {
           updateMachine: (...args: unknown[]) => Effect.sync(() => void updates.push(args)),
           runtimeRows: (timeoutMs: number, settle?: Settle) => foldRuntimeRows(() => watchOf([frame, ...later].length), wholeViews([frame, ...later]), timeoutMs, settle),
         }) }),
-      }),
+      })),
     ))) as typeof runInngestEffect;
 
   /** A stream that sends `frames` changes and then nothing, as a daemon whose Cluster stays as it is, until it is closed. */

@@ -63,7 +63,10 @@ fn by_passkey(passkey: &Authenticator) -> KeyApproval {
         challenge: &key_approval_challenge(&body),
         ..HONEST
     });
-    KeyApproval::Passkey { body, assertion }
+    KeyApproval::Passkey {
+        body: body.to_string(),
+        assertion,
+    }
 }
 
 fn check(
@@ -214,7 +217,7 @@ fn a_passkey_answer_over_another_body_is_refused() {
     assert!(
         check(
             &KeyApproval::Passkey {
-                body: later,
+                body: later.to_string(),
                 assertion
             },
             &trusted(&passkey),
@@ -230,7 +233,7 @@ fn the_approval_signs_its_golden_canonical_body() {
         .unwrap()
         .body;
     assert_eq!(
-        body,
+        &*body,
         r#"{"auth_key":"b46bd9542401ebbac0c8ebd84b1f68c3ea7bd953fc9ae765c19df423350ae57f","cluster":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=","expires_at":901000,"issued_at":1000,"signer":"passkey"}"#
     );
 }

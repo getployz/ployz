@@ -135,6 +135,7 @@ async fn live_domain() -> (
             membership: ingress.membership,
             membership_evidence: None,
             heard: None,
+            joined_at: None,
         })),
         RowOp::Put(Row::Certificate(CertificateObservation {
             hostname: CertificateHost::from(IngressHost::parse(HOST).unwrap()),

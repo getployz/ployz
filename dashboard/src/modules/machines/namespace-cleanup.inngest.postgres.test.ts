@@ -17,6 +17,7 @@ import { PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/mod
 import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000c01";
 const userId = "00000000-0000-4000-8000-000000000c02";
@@ -42,7 +43,7 @@ describe("clean-namespace", () => {
           read: async () => ({ namespaces: owned.map((namespace) => ({ namespace })) }),
         })),
       }),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed(connected
           ? { status: "connected" as const, connected: asTestDouble<PloyzSession>()({
@@ -52,7 +53,7 @@ describe("clean-namespace", () => {
             },
           }) }
           : { status: "no_connection" as const }),
-      }),
+      })),
     ))) as typeof runInngestEffect;
 
   const request = (attemptId: string = crypto.randomUUID()) =>

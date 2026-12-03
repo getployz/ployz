@@ -7,12 +7,13 @@ use std::{
 };
 
 use futures_util::StreamExt;
+use ployz_core::authority::{Signed, Signer, Timestamp, join::JoinApproval};
 use ployz_core::{
     AdvertisedEndpoint, ContainerId, ContainerKind, ContainerObservation,
     ContainerRuntimeObservation, HealthObservation, Heard, Machine, MachineId, MachineName,
     MachineRuntime, ManagementAddress, MembershipEvidence, MembershipObservation, Namespace,
-    OpaquePayload, ResolvedServiceSpec, RowKind, RowOp, RuntimeChange, RuntimeRows, ServiceId,
-    ServiceName, WireGuardPublicKey,
+    OpaquePayload, ResolvedServiceSpec, Row, RowKind, RowOp, RuntimeChange, RuntimeChangesRequest,
+    RuntimeRows, SealingPublicKey, ServiceId, ServiceName, WireGuardPublicKey,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
@@ -53,6 +54,28 @@ fn machine(name: &str, id: &str, seed: u8) -> Machine {
         join_approval: None,
         build_concurrency: None,
     }
+}
+
+fn approved(mut machine: Machine, issued_at: u64) -> Machine {
+    let signer = Signer::from_seed(&[5; 32]);
+    let issued_at = Timestamp::from_millis(issued_at).unwrap();
+    let body = JoinApproval {
+        cluster: SealingPublicKey::from_bytes([1; 32]),
+        machine: (&machine).into(),
+        network: "10.210.0.0/16".parse().unwrap(),
+        sealing_recipient: machine.public_key,
+        devices: vec![signer.public().into()],
+        passkeys: Vec::new(),
+        grants: Vec::new(),
+        admitting_machines: Vec::new(),
+        bootstrap: Vec::new(),
+        issued_at,
+        expires_at: issued_at.plus(600_000),
+        signer: signer.public().into(),
+        proposal: None,
+    };
+    machine.join_approval = Some(Signed::sign(&body, &signer).unwrap());
+    machine
 }
 
 fn container(id: &str, display_name: &str) -> ContainerObservation {
@@ -199,8 +222,12 @@ impl Lab {
     }
 
     fn open(&self) -> Reader {
+        self.open_with(RuntimeChangesRequest::default())
+    }
+
+    fn open_with(&self, request: RuntimeChangesRequest) -> Reader {
         Reader {
-            stream: serve(self.producer.clone()),
+            stream: serve(self.producer.clone(), request),
             rows: RuntimeRows::new(),
             live: Vec::new(),
         }
@@ -257,6 +284,13 @@ impl Reader {
             self.message().await;
         }
     }
+}
+
+fn machine_row<'a>(rows: &'a RuntimeRows, id: &MachineId) -> &'a ployz_core::MachineRow {
+    rows.view()
+        .machines()
+        .find(|row| row.machine.id == *id)
+        .unwrap()
 }
 
 fn holds(rows: &RuntimeRows, id: &str, display_name: &str) -> bool {
@@ -435,6 +469,42 @@ async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
             .any(|row| row.machine.id == other.id),
         "a Machine whose row won't decode keeps its last good row"
     );
+}
+
+#[tokio::test]
+async fn a_compact_stream_sends_each_join_date_in_place_of_its_approval() {
+    let cluster = FakeCluster::start();
+    let entry = machine("edge", ENTRY_ID, 1);
+    let peer = approved(machine("peer", PEER_ID, 2), 1_700_000_000_000);
+    let lab = Lab::start(&cluster, vec![entry.clone(), peer.clone()]).await;
+    let mut full = lab.open();
+    let mut compact = lab.open_with(RuntimeChangesRequest {
+        compact_machines: true,
+    });
+    full.snapshot().await;
+    compact.snapshot().await;
+    let peer_row = |reader: &Reader| machine_row(&reader.rows, &peer.id).clone();
+    assert_eq!(peer_row(&full).machine, peer);
+    assert_eq!(peer_row(&full).joined_at, peer.joined_at());
+    assert_eq!(peer_row(&compact).machine.join_approval, None);
+    assert_eq!(peer_row(&compact).joined_at(), peer.joined_at());
+
+    let rejoined = approved(machine("peer", PEER_ID, 2), 1_700_000_600_000);
+    lab.machines.send_replace(Some(Arc::new(ViewedMachines::new(
+        ReplicatedObservations {
+            observations: vec![entry, rejoined.clone()],
+            incomplete_ids: Vec::new(),
+        },
+    ))));
+    full.until(|rows| machine_row(rows, &peer.id).machine == rejoined)
+        .await;
+    compact
+        .until(|rows| machine_row(rows, &peer.id).joined_at() == rejoined.joined_at())
+        .await;
+    assert!(compact.live.iter().all(|op| matches!(
+        op,
+        RowOp::Put(Row::Machine(row)) if row.machine.join_approval.is_none()
+    )));
 }
 
 #[tokio::test]

@@ -48,12 +48,12 @@ fn runtime_changes_capability_is_advertised_and_not_inferred_from_daemon_version
 
 #[test]
 fn runtime_changes_request_is_empty_and_catalogued() {
-    let encoded = op::RuntimeChanges::into_request(RuntimeChangesRequest {})
+    let encoded = op::RuntimeChanges::into_request(RuntimeChangesRequest::default())
         .encode()
         .unwrap();
     assert_eq!(
         encoded.decode_request().unwrap().body,
-        RpcRequestBody::RuntimeChanges(RuntimeChangesRequest {})
+        RpcRequestBody::RuntimeChanges(RuntimeChangesRequest::default())
     );
 }
 
@@ -356,6 +356,7 @@ fn expected_rows() -> RuntimeChange {
                 membership: MembershipObservation::Up,
                 membership_evidence: None,
                 heard: Some(Heard::Answered),
+                joined_at: None,
             })),
             RowOp::Put(Row::Container(container_observation())),
             RowOp::Put(Row::Volume(DockerVolume {

@@ -36,6 +36,7 @@ import { testConfigEnvironment } from "#/test/config-environment";
 import * as ids from "#/test/ids";
 import { invokeOnFailure } from "#/test/inngest-failure";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000c01";
 const userId = "00000000-0000-4000-8000-000000000c02";
@@ -114,7 +115,7 @@ describe("roll-out-server-upgrade", () => {
         identify: (distinctId, properties) => Effect.sync(() => void identified.push([distinctId, properties])),
         identifyOrganization: () => Effect.void,
       }),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<PloyzSession>()({
           runtimeRows: () => Effect.succeed(frame),
@@ -141,7 +142,7 @@ describe("roll-out-server-upgrade", () => {
               : Effect.succeed(attempt(attemptId, answer));
           },
         }) }),
-      }),
+      })),
     ))) as typeof runInngestEffect;
 
   /** Upgrade on a Server page names its Server; Upgrade and Upgrade the rest on the Servers page name none. */

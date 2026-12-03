@@ -1,7 +1,7 @@
 //! Keys, signatures, and the signed envelope every authority statement travels in.
 
 use crate::authority::MismatchField;
-use std::{fmt, marker::PhantomData};
+use std::{fmt, marker::PhantomData, sync::Arc};
 
 use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -207,7 +207,8 @@ impl KeySignature {
 #[serde(deny_unknown_fields)]
 #[ts(concrete(T = super::version::ServiceVersion))]
 pub struct Signed<T> {
-    pub body: String,
+    #[ts(type = "string")]
+    pub body: Arc<str>,
     pub signatures: Vec<KeySignature>,
     /// The signed proposal this unsigned step belongs to. Present only on a step of a
     /// proposal, which carries no signature of its own.
@@ -233,7 +234,7 @@ impl<T: Statement> Signed<T> {
         let body = canonical::to_canonical(statement)?;
         let signatures = vec![KeySignature::new(signer, &signing_input(T::PURPOSE, &body))];
         Ok(Self {
-            body,
+            body: body.into(),
             signatures,
             proposal: None,
             assertions: Vec::new(),
@@ -250,7 +251,7 @@ impl<T: Statement> Signed<T> {
         bundle: Signed<ProposalApproval>,
     ) -> Result<Self, CanonicalError> {
         Ok(Self {
-            body: canonical::to_canonical(statement)?,
+            body: canonical::to_canonical(statement)?.into(),
             signatures: Vec::new(),
             proposal: Some(Box::new(bundle)),
             assertions: Vec::new(),
@@ -265,7 +266,7 @@ impl<T: Statement> Signed<T> {
     /// Returns a [`CanonicalError`] when the statement has no canonical form.
     pub fn unsigned(statement: &T) -> Result<Self, CanonicalError> {
         Ok(Self {
-            body: canonical::to_canonical(statement)?,
+            body: canonical::to_canonical(statement)?.into(),
             signatures: Vec::new(),
             proposal: None,
             assertions: Vec::new(),

@@ -57,7 +57,7 @@ pub async fn run(data_dir: &Path) -> io::Result<()> {
     store.prepare()?;
     remove_legacy_log_store(&docker_root);
     tracing::info!(store = %store.path().display(), "observing this Machine");
-    tokio::spawn(metrics::emit::run(store.clone()));
+    tokio::spawn(metrics::emit::run(store.clone(), docker.clone()));
     let crashes = ship::Outbox::open(&store)?;
     spawn_crash_sender(crashes.clone(), data_dir)?;
     harvest::Harvester::run(docker, store, data_dir.to_path_buf(), crashes).await

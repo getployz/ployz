@@ -4,6 +4,7 @@ import { Inngest } from "inngest";
 import { describe, expect, it } from "vitest";
 import { createRunStoreDeployment } from "#/modules/config-store/store-deployment.inngest";
 import { configDeploymentAdmitted } from "#/modules/config-store/config-store.events";
+import type { ServersLacking } from "#/modules/runtime/daemon-compat.server";
 
 const admitted = {
   name: configDeploymentAdmitted.name,
@@ -15,7 +16,7 @@ async function stepsOf(remove: boolean, status: "applied" | "failed" | "unknown"
   const order: string[] = [];
   const results = new Map<string, unknown>([
     ["begin", true],
-    ["servers-lacking", []],
+    ["servers-lacking", { checked: true, lacking: [] }],
     ["plan-builds", []],
     ["approval-0", false],
     ["placement-0", { kind: "stopped" }],
@@ -40,7 +41,7 @@ describe("an applied Deployment's orphan mirror scan", () => {
     expect(order.slice(-2)).toEqual(["sweep", "delete-orphan-mirrors"]);
   });
 
-  it("runs without a sweep for a Deployment that removes nothing", async () => {
+  it("comes without a sweep for a Deployment that removes nothing", async () => {
     const order = await stepsOf(false);
     expect(order).not.toContain("sweep");
     expect(order.at(-1)).toBe("delete-orphan-mirrors");
@@ -63,6 +64,40 @@ describe("a Deployment's failure email", () => {
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
+describe("a Deployment whose Servers Cloud checks first", () => {
+  const ran = async (servers: ServersLacking | string[]) => {
+    const order: string[] = [];
+    const results = new Map<string, unknown>([["begin", true], ["servers-lacking", servers], ["plan-builds", []], ["placement-0", { kind: "stopped" }],
+      ["place-volumes", []], ["run-deployment", { ran: { id: "dep", status: "applied", remove: false } }], ["finish-volumes", null]]);
+    await new InngestTestEngine({
+      function: createRunStoreDeployment(new Inngest({ id: "store-deployment-servers-test" })),
+      events: [admitted],
+      steps: [...results.keys(), "record-run", "servers-failed", "mail-failure", "sync-uptime", "forget-run", "delete-orphan-mirrors"]
+        .map((id) => ({ id, handler: () => { order.push(id); return results.get(id) ?? null; } })),
+    }).execute();
+    return order;
+  };
+
+  it("runs nothing and says so when Cloud couldn't check them", async () => {
+    const order = await ran({ checked: false });
+    expect(order).toContain("servers-failed");
+    expect(order).toContain("mail-failure");
+    expect(order).not.toContain("run-deployment");
+  });
+
+  it("runs nothing on Servers too old to run it", async () => {
+    expect(await ran({ checked: true, lacking: ["web-1"] })).not.toContain("run-deployment");
+  });
+
+  it("runs once every Server can, including a run that recorded the check before it could say it couldn't", async () => {
+    for (const servers of [{ checked: true, lacking: [] }, []]) {
+      const order = await ran(servers);
+      expect(order).toContain("run-deployment");
+      expect(order).not.toContain("servers-failed");
+    }
+  });
+});
+
 describe("a Deploy's storage steps", () => {
   it("never sleep or wait on a run the Deploy did not start", () => {
     const deployment = read("./store-deployment.inngest.ts");
@@ -80,7 +115,7 @@ describe("a Deployment with several Git Services", () => {
   async function stepsRun(memo: ReadonlyArray<readonly [string, unknown]>) {
     const results = new Map<string, unknown>([
       ["begin", true],
-      ["servers-lacking", []],
+      ["servers-lacking", { checked: true, lacking: [] }],
       ["plan-builds", builds],
       ["placement-0", { kind: "stopped" }],
       ["place-volumes", []],

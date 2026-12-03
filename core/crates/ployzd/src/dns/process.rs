@@ -9,13 +9,17 @@ use std::{
 use futures_util::StreamExt;
 use hickory_server::Server;
 use ployz_core::MachineId;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    time::Instant,
+};
 use tokio_stream::wrappers::IntervalStream;
 use tokio_util::sync::CancellationToken;
 
 use super::{
     forward::{Handler, Upstreams, run_server},
     listeners::{Keeper, Listeners, SystemdKeeper, adopt, names},
+    machines::MachineAddresses,
     projection::{Answers, ProjectionInputs, Snapshot},
     service::{Probe, Successor},
     spec::{CorrosionEndpoint, DnsSpec, SpecFile},
@@ -23,10 +27,9 @@ use super::{
 use crate::{
     backoff::Doubling,
     corrosion::{
-        AdminClient, ApiClient, Error as CorrosionError, MachineView, REFRESH_INTERVAL,
-        ReplicatedStore, Subscription,
+        AdminClient, ApiClient, Error as CorrosionError, REFRESH_INTERVAL, ReplicatedStore,
+        Subscription,
     },
-    route_acks::load_down,
     runtime_unit::process_identity::InstalledExe,
 };
 
@@ -36,6 +39,8 @@ use crate::{
 pub const ABDICATED: u8 = 78;
 
 const TICK: Duration = Duration::from_secs(1);
+const BATCH_QUIET: Duration = Duration::from_millis(50);
+const BATCH_LIMIT: Duration = Duration::from_millis(500);
 const BACKOFF_MIN: Duration = Duration::from_millis(250);
 const BACKOFF_MAX: Duration = Duration::from_secs(2);
 
@@ -93,7 +98,6 @@ pub(crate) struct Fixture<'a> {
     pub(crate) resolv_conf: PathBuf,
     pub(crate) exe: InstalledExe,
     pub(crate) tick: Duration,
-    /// How often the Container snapshot is re-read with no change reported.
     pub(crate) refresh: Duration,
     pub(crate) backoff: Doubling,
 }
@@ -135,7 +139,12 @@ pub(crate) async fn serve_with(
         upstreams: upstreams.clone(),
         every: fixture.tick,
     };
-    let mut session = Session::new(spec.machine, spec.corrosion.clone(), fixture.backoff);
+    let mut session = Session::new(
+        spec.machine,
+        spec.corrosion.clone(),
+        fixture.backoff,
+        fixture.refresh,
+    );
     let (answers, connection) = tokio::select! {
         loaded = session.first_load(spec.local_subnet, fixture.keeper, &shutdown) => match loaded? {
             Some(loaded) => loaded,
@@ -160,7 +169,7 @@ pub(crate) async fn serve_with(
     tokio::pin!(server);
     let exit = tokio::select! {
         served = &mut server => return served.map(|()| DnsExit::Stopped),
-        followed = session.follow(&answers, connection, fixture.tick, fixture.refresh, fixture.keeper, &shutdown) => {
+        followed = session.follow(&answers, connection, fixture.tick, fixture.keeper, &shutdown) => {
             followed?;
             DnsExit::Stopped
         }
@@ -175,6 +184,7 @@ struct Session {
     endpoint: CorrosionEndpoint,
     inputs: ProjectionInputs,
     backoff: Doubling,
+    refresh: Duration,
 }
 
 struct Connection {
@@ -183,7 +193,7 @@ struct Connection {
     /// Names kept signed, which can arrive with no Container change: a name whose
     /// signed copy was made and removed between two of its Machine's scans.
     kept: Subscription,
-    machines: MachineView,
+    machines: MachineAddresses,
     admin: AdminClient,
     token: String,
     view_shutdown: CancellationToken,
@@ -207,11 +217,17 @@ impl From<CorrosionError> for Attempt {
 }
 
 impl Session {
-    fn new(machine: MachineId, endpoint: CorrosionEndpoint, backoff: Doubling) -> Self {
+    fn new(
+        machine: MachineId,
+        endpoint: CorrosionEndpoint,
+        backoff: Doubling,
+        refresh: Duration,
+    ) -> Self {
         Self {
             endpoint,
             inputs: ProjectionInputs::new(machine),
             backoff,
+            refresh,
         }
     }
 
@@ -248,7 +264,6 @@ impl Session {
         answers: &Answers,
         mut connection: Connection,
         tick: Duration,
-        refresh: Duration,
         keeper: &dyn Keeper,
         shutdown: &CancellationToken,
     ) -> io::Result<()> {
@@ -259,7 +274,7 @@ impl Session {
                 &mut self.inputs,
                 &self.endpoint.token_file,
                 tick,
-                refresh,
+                self.refresh,
                 shutdown,
             )
             .await?
@@ -297,7 +312,8 @@ impl Session {
         let replicated = ReplicatedStore::new(ApiClient::new(self.endpoint.api, &token)?);
         let (changes, kept, snapshot) = subscribe_then_snapshot(&replicated).await?;
         let view_shutdown = CancellationToken::new();
-        let machines = MachineView::start(replicated.clone(), view_shutdown.clone());
+        let machines =
+            MachineAddresses::start(replicated.clone(), self.refresh, view_shutdown.clone());
         let admin = AdminClient::new(&self.endpoint.admin_socket);
         Ok((
             Connection {
@@ -388,7 +404,8 @@ async fn watch_projection(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `Then` retains an in-flight membership read when another select branch wins, so slow
     // membership I/O never delays Container-change withdrawal.
-    let membership = IntervalStream::new(interval).then(|_| load_down(machines, admin, &local_id));
+    let machines: &MachineAddresses = machines;
+    let membership = IntervalStream::new(interval).then(|_| machines.load_down(admin, &local_id));
     tokio::pin!(membership);
     let replicated: &ReplicatedStore = replicated;
     // A quiet subscription and a stalled one look alike, so the snapshot is
@@ -406,9 +423,20 @@ async fn watch_projection(
         async move { (started, load_snapshot(replicated).await) }
     });
     tokio::pin!(refreshes);
-    let mut pending_snapshot = false;
+    let mut reread = Reread::Nothing;
     loop {
+        let due = match reread {
+            Reread::Batch { due, .. } => Some(due),
+            Reread::Nothing | Reread::Retry => None,
+        };
         let rebuild = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return Ok(Watched::Shutdown),
+            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
+                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
+                reloaded
+            }
             Some((started, loaded)) = refreshes.next() => {
                 if changes.stalled() || kept.stalled() {
                     return Ok(Watched::Lost(Lost::Stream(CorrosionError::SnapshotStalled)));
@@ -416,7 +444,7 @@ async fn watch_projection(
                 match loaded {
                     Ok(snapshot) if started == epoch.load(Ordering::Relaxed) => {
                         inputs.load(snapshot);
-                        pending_snapshot = false;
+                        reread = Reread::Nothing;
                         true
                     }
                     Ok(_) => false,
@@ -430,32 +458,43 @@ async fn watch_projection(
                     }
                 }
             }
-            changed = changes.changed() => {
-                if let Err(error) = changed {
-                    return Ok(Watched::Lost(Lost::Stream(error)));
+            Some(result) = membership.next() => {
+                if read_token(token_file).is_ok_and(|current| &current != token) {
+                    return Ok(Watched::Lost(Lost::TokenRotated));
                 }
-                epoch.fetch_add(1, Ordering::Relaxed);
-                pending_snapshot = true;
-                reload_snapshot(replicated, inputs, &mut pending_snapshot, &epoch).await
+                let membership = inputs.reach.update_down(result);
+                let retried = matches!(reread, Reread::Retry)
+                    && reload_snapshot(replicated, inputs, &epoch).await;
+                if retried {
+                    reread = Reread::Nothing;
+                }
+                membership || retried
             }
             changed = kept.changed() => {
                 if let Err(error) = changed {
                     return Ok(Watched::Lost(Lost::Stream(error)));
                 }
                 epoch.fetch_add(1, Ordering::Relaxed);
-                pending_snapshot = true;
-                reload_snapshot(replicated, inputs, &mut pending_snapshot, &epoch).await
+                let reloaded = reload_snapshot(replicated, inputs, &epoch).await;
+                reread = if reloaded { Reread::Nothing } else { Reread::Retry };
+                reloaded
             }
-            Some(result) = membership.next() => {
-                if read_token(token_file).is_ok_and(|current| &current != token) {
-                    return Ok(Watched::Lost(Lost::TokenRotated));
+            changed = changes.changed() => {
+                if let Err(error) = changed {
+                    return Ok(Watched::Lost(Lost::Stream(error)));
                 }
-                let membership = inputs.reach.update_down(result);
-                let retried = pending_snapshot
-                    && reload_snapshot(replicated, inputs, &mut pending_snapshot, &epoch).await;
-                membership || retried
+                epoch.fetch_add(1, Ordering::Relaxed);
+                let now = Instant::now();
+                let limit = match reread {
+                    Reread::Batch { limit, .. } => limit,
+                    Reread::Nothing | Reread::Retry => now + BATCH_LIMIT,
+                };
+                reread = Reread::Batch {
+                    due: (now + BATCH_QUIET).min(limit),
+                    limit,
+                };
+                false
             }
-            () = shutdown.cancelled() => return Ok(Watched::Shutdown),
         };
         if rebuild {
             answers.replace(inputs.build())?;
@@ -463,16 +502,21 @@ async fn watch_projection(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Reread {
+    Nothing,
+    Batch { due: Instant, limit: Instant },
+    Retry,
+}
+
 async fn reload_snapshot(
     replicated: &ReplicatedStore,
     inputs: &mut ProjectionInputs,
-    pending: &mut bool,
     epoch: &AtomicU64,
 ) -> bool {
     match load_snapshot(replicated).await {
         Ok(snapshot) => {
             inputs.load(snapshot);
-            *pending = false;
             epoch.fetch_add(1, Ordering::Relaxed);
             true
         }

@@ -1,10 +1,3 @@
-//! Where the Machine's disk went: Volumes, mirror slots, the Observe Store,
-//! and everything else.
-//!
-//! `zfs list` can hang on a sick Pool and the Observe Store walk touches
-//! every file, so both run every 60 s on their own task. The 10 s emitter
-//! takes the last reading and its own `statvfs`, and never waits on either.
-
 use std::{
     fs, io,
     os::unix::fs::MetadataExt,
@@ -12,19 +5,23 @@ use std::{
     time::Duration,
 };
 
+use bollard::{Docker, query_parameters::ListVolumesOptions};
 use tokio::{
     sync::watch,
-    time::{MissedTickBehavior, interval},
+    time::{MissedTickBehavior, interval, timeout},
 };
 
 use super::zfs_usage::{ZfsUsage, ZfsUsageReader};
 use crate::{
     dataset_layout::{Place, pool_of_root_parent},
+    docker::{CONTAINERD_ROOT, containerd_store},
     observe::layout::StoreRoot,
 };
 
 const INTERVAL: Duration = Duration::from_secs(60);
 const BLOCK_BYTES: u64 = 512;
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(10);
+const SYSTEM_LOGS: &str = "/var/log";
 
 /// Where the Machine's disk bytes went. A part is absent when it was not
 /// measured, such as Volumes on a Machine without ZFS.
@@ -35,7 +32,11 @@ pub(super) struct DiskBreakdown {
     pub(super) volumes: Option<u64>,
     pub(super) mirror_slots: Option<u64>,
     pub(super) observe_store: Option<u64>,
-    pub(super) other: Option<u64>,
+    pub(super) images: Option<u64>,
+    pub(super) build_cache: Option<u64>,
+    pub(super) system_logs: Option<u64>,
+    pub(super) unsplit_other: Option<u64>,
+    pub(super) split_other: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +73,30 @@ pub(super) enum PoolBytes {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Part {
+    OffThisFilesystem,
+    Unknown,
+    OnThisFilesystem(u64),
+}
+
+impl Part {
+    fn bytes_on_this_filesystem(self) -> Option<u64> {
+        match self {
+            Self::OnThisFilesystem(bytes) => Some(bytes),
+            Self::OffThisFilesystem | Self::Unknown => None,
+        }
+    }
+
+    fn bytes_out_of_other(self) -> Option<u64> {
+        match self {
+            Self::OnThisFilesystem(bytes) => Some(bytes),
+            Self::OffThisFilesystem => Some(0),
+            Self::Unknown => None,
+        }
+    }
+}
+
 /// Whether a root-backed Pool's file shares the Observe Store's filesystem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Placement {
@@ -85,6 +110,9 @@ enum Placement {
 pub(super) struct SlowReading {
     pub(super) pool: PoolBytes,
     pub(super) observe_store: Option<u64>,
+    pub(super) images: Part,
+    pub(super) build_cache: Part,
+    pub(super) system_logs: Part,
 }
 
 impl Default for SlowReading {
@@ -92,6 +120,9 @@ impl Default for SlowReading {
         Self {
             pool: PoolBytes::Unknown,
             observe_store: None,
+            images: Part::Unknown,
+            build_cache: Part::Unknown,
+            system_logs: Part::Unknown,
         }
     }
 }
@@ -100,6 +131,7 @@ impl Default for SlowReading {
 pub(super) async fn run(
     store: StoreRoot,
     zfs: ZfsUsageReader,
+    docker: Docker,
     pool_file: PathBuf,
     latest: watch::Sender<SlowReading>,
 ) {
@@ -108,12 +140,34 @@ pub(super) async fn run(
     loop {
         ticks.tick().await;
         let usage = zfs.read().await;
+        let images = images(&docker).await;
+        let caches = build_caches(&docker).await;
         let (store, pool_file) = (store.clone(), pool_file.clone());
         let read = tokio::task::spawn_blocking(move || {
             let placement = locate_pool(store.path(), &pool_file);
+            let Ok(dev) = fs::metadata(store.path()).map(|meta| meta.dev()) else {
+                return SlowReading {
+                    pool: pool_bytes(&usage, placement),
+                    ..SlowReading::default()
+                };
+            };
             SlowReading {
                 pool: pool_bytes(&usage, placement),
-                observe_store: store_bytes(store.path()),
+                observe_store: allocated(store.path(), dev),
+                images: images.map_or(Part::Unknown, |(root, bytes)| {
+                    match placement_of(&root, dev) {
+                        Placement::Here => Part::OnThisFilesystem(bytes),
+                        Placement::Elsewhere => Part::OffThisFilesystem,
+                        Placement::Unknown => Part::Unknown,
+                    }
+                }),
+                build_cache: caches.map_or(Part::Unknown, |caches| cache_bytes(&caches, dev)),
+                system_logs: match placement_of(Path::new(SYSTEM_LOGS), dev) {
+                    Placement::Here => allocated(Path::new(SYSTEM_LOGS), dev)
+                        .map_or(Part::Unknown, Part::OnThisFilesystem),
+                    Placement::Elsewhere => Part::OffThisFilesystem,
+                    Placement::Unknown => Part::Unknown,
+                },
             }
         });
         match read.await {
@@ -131,8 +185,13 @@ fn locate_pool(store: &Path, pool_file: &Path) -> Placement {
     let Ok(store_dev) = fs::metadata(store).map(|meta| meta.dev()) else {
         return Placement::Unknown;
     };
-    match fs::metadata(pool_file) {
-        Ok(file) if file.dev() == store_dev => Placement::Here,
+    placement_of(pool_file, store_dev)
+}
+
+/// A missing path is on no filesystem.
+fn placement_of(path: &Path, dev: u64) -> Placement {
+    match fs::metadata(path) {
+        Ok(meta) if meta.dev() == dev => Placement::Here,
         Ok(_) => Placement::Elsewhere,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Placement::Elsewhere,
         Err(_) => Placement::Unknown,
@@ -173,25 +232,105 @@ fn pool_bytes(usage: &ZfsUsage, placement: Placement) -> PoolBytes {
     }
 }
 
-/// Bytes allocated to the Observe Store's files. Symlinks are not followed.
-fn store_bytes(root: &Path) -> Option<u64> {
+/// Where Docker keeps its images, and their bytes as Docker counts them: each
+/// layer once, unpacked plus, in the containerd store, its compressed content.
+/// Docker reads the sizes from its own records rather than walking the files.
+async fn images(docker: &Docker) -> Option<(PathBuf, u64)> {
+    let info = timeout(DOCKER_TIMEOUT, docker.info()).await.ok()?.ok()?;
+    let root = if info.driver_status.as_deref().is_some_and(containerd_store) {
+        PathBuf::from(CONTAINERD_ROOT)
+    } else {
+        PathBuf::from(info.docker_root_dir?)
+    };
+    Some((root, image_bytes(docker).await?))
+}
+
+/// Bollard can't encode `DataUsageOptions`' type list as a query, so the filter
+/// goes on the URI itself: unfiltered, Docker would also size every container
+/// and volume.
+async fn image_bytes(docker: &Docker) -> Option<u64> {
+    let only_images = docker.clone().with_request_modifier(|mut request| {
+        let mut parts = request.uri().clone().into_parts();
+        let filtered = parts.path_and_query.as_ref().and_then(|path| {
+            http::uri::PathAndQuery::try_from(format!("{}?type=image", path.path())).ok()
+        });
+        if let Some(filtered) = filtered {
+            parts.path_and_query = Some(filtered);
+            if let Ok(uri) = http::Uri::from_parts(parts) {
+                *request.uri_mut() = uri;
+            }
+        }
+        request
+    });
+    let usage = match timeout(DOCKER_TIMEOUT, only_images.df(None)).await {
+        Ok(Ok(usage)) => usage,
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "cannot read Docker's image bytes");
+            return None;
+        }
+        Err(_) => return None,
+    };
+    u64::try_from(usage.image_usage?.total_size?).ok()
+}
+
+async fn build_caches(docker: &Docker) -> Option<Vec<PathBuf>> {
+    let listed = timeout(
+        DOCKER_TIMEOUT,
+        docker.list_volumes(None::<ListVolumesOptions>),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    Some(
+        listed
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|volume| ployz_build::is_builder_cache(&volume.name))
+            .map(|volume| PathBuf::from(volume.mountpoint))
+            .collect(),
+    )
+}
+
+fn cache_bytes(caches: &[PathBuf], dev: u64) -> Part {
+    let mut total = None;
+    for cache in caches {
+        match placement_of(cache, dev) {
+            Placement::Here => {}
+            Placement::Elsewhere => continue,
+            Placement::Unknown => return Part::Unknown,
+        }
+        let Some(bytes) = allocated(cache, dev) else {
+            return Part::Unknown;
+        };
+        total = Some(total.unwrap_or(0_u64).saturating_add(bytes));
+    }
+    total.map_or(Part::OffThisFilesystem, Part::OnThisFilesystem)
+}
+
+fn allocated(root: &Path, dev: u64) -> Option<u64> {
     let mut total = 0_u64;
+    let mut linked = std::collections::HashSet::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
-            // Cleanup removes container dirs mid-walk; any other failure
-            // would undercount, so it leaves the reading unmeasured.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && dir != root => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && dir != root => continue,
             Err(_) => return None,
         };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else {
+        for entry in entries {
+            let (entry, meta) =
+                match entry.and_then(|entry| entry.metadata().map(|meta| (entry, meta))) {
+                    Ok(found) => found,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(_) => return None,
+                };
+            if meta.dev() != dev {
                 continue;
-            };
+            }
             if meta.is_dir() {
                 dirs.push(entry.path());
-            } else if meta.is_file() {
+            } else if meta.is_file() && (meta.nlink() < 2 || linked.insert(meta.ino())) {
                 total = total.saturating_add(meta.blocks().saturating_mul(BLOCK_BYTES));
             }
         }
@@ -199,9 +338,6 @@ fn store_bytes(root: &Path) -> Option<u64> {
     Some(total)
 }
 
-/// Splits the filesystem holding the Observe Store. Free, Volumes, mirror
-/// slots, the Observe Store, and Other sum to the total; Other is left out
-/// when a part it would absorb was not measured.
 pub(super) fn breakdown(filesystem: FsBytes, slow: SlowReading) -> DiskBreakdown {
     let (volumes, mirror_slots, pool_used, pool_free) = match slow.pool {
         PoolBytes::Elsewhere => (None, None, Some(0), 0),
@@ -221,20 +357,36 @@ pub(super) fn breakdown(filesystem: FsBytes, slow: SlowReading) -> DiskBreakdown
         .available
         .saturating_add(pool_free)
         .min(filesystem.total);
-    let other = pool_used.zip(slow.observe_store).map(|(pool, store)| {
+    let unsplit_other = pool_used.zip(slow.observe_store).map(|(pool, store)| {
         filesystem
             .total
             .saturating_sub(free)
             .saturating_sub(pool)
             .saturating_sub(store)
     });
+    let parts = [slow.images, slow.build_cache, slow.system_logs];
+    let split_other = unsplit_other.and_then(|other| {
+        parts.iter().try_fold(other, |left, part| {
+            left.checked_sub(part.bytes_out_of_other()?)
+        })
+    });
+    let measured = parts
+        .iter()
+        .filter_map(|part| part.bytes_on_this_filesystem())
+        .fold(0, u64::saturating_add);
+    let fits = measured <= unsplit_other.unwrap_or(filesystem.total.saturating_sub(free));
+    let split = |part: Part| part.bytes_on_this_filesystem().filter(|_| fits);
     DiskBreakdown {
         total: filesystem.total,
         free,
         volumes,
         mirror_slots,
         observe_store: slow.observe_store,
-        other,
+        images: split(slow.images),
+        build_cache: split(slow.build_cache),
+        system_logs: split(slow.system_logs),
+        unsplit_other,
+        split_other,
     }
 }
 
@@ -242,9 +394,14 @@ pub(super) fn breakdown(filesystem: FsBytes, slow: SlowReading) -> DiskBreakdown
 mod tests {
     use std::{collections::BTreeMap, fs};
 
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::fs::MetadataExt,
+    };
+
     use super::{
-        DiskBreakdown, FsBytes, Placement, PoolBytes, SlowReading, breakdown, locate_pool,
-        pool_bytes, store_bytes,
+        DiskBreakdown, FsBytes, Part, Placement, PoolBytes, SlowReading, allocated, breakdown,
+        image_bytes, locate_pool, pool_bytes,
     };
     use crate::{
         observe::metrics::zfs_usage::{DatasetUsage, ZfsUsage, ZfsUsageGap},
@@ -262,7 +419,18 @@ mod tests {
             + disk.volumes.unwrap_or(0)
             + disk.mirror_slots.unwrap_or(0)
             + disk.observe_store.unwrap_or(0)
-            + disk.other.unwrap_or(0)
+            + disk.unsplit_other.unwrap_or(0)
+    }
+
+    fn split_sum(disk: &DiskBreakdown) -> u64 {
+        disk.free
+            + disk.volumes.unwrap_or(0)
+            + disk.mirror_slots.unwrap_or(0)
+            + disk.observe_store.unwrap_or(0)
+            + disk.images.unwrap_or(0)
+            + disk.build_cache.unwrap_or(0)
+            + disk.system_logs.unwrap_or(0)
+            + disk.split_other.unwrap_or(0)
     }
 
     /// Datasets as `(name, referenced, available)`.
@@ -331,10 +499,11 @@ mod tests {
             SlowReading {
                 pool,
                 observe_store: Some(GIB),
+                ..SlowReading::default()
             },
         );
         assert_eq!(disk.free, 40 * GIB, "the Pool's free bytes are free");
-        assert_eq!(disk.other, Some(52 * GIB));
+        assert_eq!(disk.unsplit_other, Some(52 * GIB));
         assert_eq!(parts_sum(&disk), disk.total);
     }
 
@@ -370,6 +539,7 @@ mod tests {
                 SlowReading {
                     pool,
                     observe_store: Some(GIB),
+                    ..SlowReading::default()
                 },
             );
             assert_eq!(
@@ -380,7 +550,11 @@ mod tests {
                     volumes: None,
                     mirror_slots: None,
                     observe_store: Some(GIB),
-                    other: Some(69 * GIB),
+                    images: None,
+                    build_cache: None,
+                    system_logs: None,
+                    unsplit_other: Some(69 * GIB),
+                    split_other: None,
                 }
             );
         }
@@ -399,10 +573,14 @@ mod tests {
                 SlowReading {
                     pool: pool_bytes(&usage, placement),
                     observe_store: Some(GIB),
+                    images: Part::OnThisFilesystem(GIB),
+                    build_cache: Part::OnThisFilesystem(GIB),
+                    system_logs: Part::OnThisFilesystem(GIB),
                 },
             );
             assert_eq!((disk.volumes, disk.mirror_slots), (None, None));
-            assert_eq!(disk.other, None, "Other would swallow the Volumes");
+            assert_eq!(disk.unsplit_other, None, "Other would swallow the Volumes");
+            assert_eq!(disk.split_other, None, "the rest would swallow the Volumes");
             assert_eq!(disk.free, 30 * GIB);
         }
     }
@@ -421,14 +599,118 @@ mod tests {
     }
 
     #[test]
+    fn other_splits_into_images_build_cache_system_logs_and_the_rest() {
+        let slow = |images, build_cache| SlowReading {
+            pool: PoolBytes::Elsewhere,
+            observe_store: Some(GIB),
+            images,
+            build_cache,
+            system_logs: Part::OnThisFilesystem(4 * GIB),
+        };
+        let disk = breakdown(
+            filesystem(100 * GIB, 30 * GIB),
+            slow(Part::OnThisFilesystem(21 * GIB), Part::OffThisFilesystem),
+        );
+        assert_eq!(
+            disk.unsplit_other,
+            Some(69 * GIB),
+            "older readers keep their Other"
+        );
+        assert_eq!(
+            (
+                disk.images,
+                disk.build_cache,
+                disk.system_logs,
+                disk.split_other
+            ),
+            (Some(21 * GIB), None, Some(4 * GIB), Some(44 * GIB))
+        );
+        assert_eq!(parts_sum(&disk), disk.total);
+        assert_eq!(split_sum(&disk), disk.total);
+
+        let disk = breakdown(
+            filesystem(100 * GIB, 30 * GIB),
+            slow(Part::Unknown, Part::OnThisFilesystem(2 * GIB)),
+        );
+        assert_eq!(disk.images, None);
+        assert_eq!(disk.split_other, None, "the rest would swallow the images");
+        assert_eq!(disk.unsplit_other, Some(69 * GIB));
+
+        let disk = breakdown(
+            filesystem(100 * GIB, 30 * GIB),
+            slow(Part::OnThisFilesystem(80 * GIB), Part::OffThisFilesystem),
+        );
+        assert_eq!(
+            (disk.images, disk.system_logs, disk.split_other),
+            (None, None, None),
+            "parts read before a cleanup freed space outgrow Other"
+        );
+    }
+
+    #[test]
     fn the_store_counts_nested_files_and_a_missing_store_is_unmeasured() {
         let dir = TestDir::new("ployzd-metrics-disk");
         let store = dir.0.join("store");
-        assert_eq!(store_bytes(&store), None);
+        let dev = fs::metadata(std::env::temp_dir()).unwrap().dev();
+        assert_eq!(allocated(&store, dev), None);
 
         fs::create_dir_all(store.join("metrics/raw")).unwrap();
-        assert_eq!(store_bytes(&store), Some(0));
+        let dev = fs::metadata(&store).unwrap().dev();
+        assert_eq!(allocated(&store, dev), Some(0));
         fs::write(store.join("metrics/raw/2025100908"), vec![1; 64 * 1024]).unwrap();
-        assert!(store_bytes(&store).unwrap() >= 64 * 1024);
+        let counted = allocated(&store, dev).unwrap();
+        assert!(counted >= 64 * 1024);
+        fs::hard_link(
+            store.join("metrics/raw/2025100908"),
+            store.join("metrics/linked"),
+        )
+        .unwrap();
+        assert_eq!(
+            allocated(&store, dev),
+            Some(counted),
+            "a hard link is the same bytes"
+        );
+        assert_eq!(
+            allocated(&store, dev + 1),
+            Some(0),
+            "files on another filesystem are not this one's"
+        );
+    }
+
+    /// A real Docker 29 answer to `GET /system/df?type=image`, as a Server's lab
+    /// read it.
+    const DF_IMAGES: &str = r#"{"ImageUsage":{"ActiveCount":3,"TotalCount":12,"Reclaimable":1903456411,"TotalSize":5731763880}}"#;
+
+    #[tokio::test]
+    async fn images_are_asked_of_docker_by_type_and_read_from_its_answer() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let docker = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut header = String::new();
+            while reader.read_line(&mut header).unwrap() > 2 {
+                header.clear();
+            }
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{DF_IMAGES}",
+                DF_IMAGES.len()
+            )
+            .unwrap();
+            request
+        });
+        let client = bollard::Docker::connect_with_http(
+            &format!("http://{address}"),
+            5,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+
+        assert_eq!(image_bytes(&client).await, Some(5_731_763_880));
+        let request = docker.join().unwrap();
+        assert!(request.contains("/system/df?type=image "), "{request}");
     }
 }

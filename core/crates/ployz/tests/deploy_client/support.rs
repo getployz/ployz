@@ -1044,6 +1044,7 @@ impl FakeMachine for DeployService {
                     membership: observed.membership,
                     membership_evidence: observed.membership_evidence,
                     heard: None,
+                    joined_at: None,
                 }))
             })
             .chain(incomplete.iter().map(|id| RowOp::Incomplete {

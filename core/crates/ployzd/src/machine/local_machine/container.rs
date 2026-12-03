@@ -34,13 +34,16 @@ use super::{
     turns::{ExclusiveTurn, Installed, ServiceTurn},
 };
 use crate::docker::{
-    ContainerCreated, ContainerRequest, ContainerRuntime, ImageIngest, RotationTurn, Withdrawal,
-    same_creation,
+    ClusterServices, ContainerCreated, ContainerRequest, ContainerRuntime, ImageIngest,
+    RotationTurn, SweepPressure, Withdrawal, same_creation,
 };
 use crate::docker_image::{Credential, ImagePull};
 use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
 use crate::images::DoorSpecs;
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
+
+const IMAGE_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+const IMAGE_SWEEP_LIMIT: Duration = Duration::from_secs(60);
 
 /// A settle inspects local Docker, so a short poll costs little and sets how late a
 /// verdict is seen. Remote health waits keep `HEALTH_POLL_INTERVAL`.
@@ -1076,6 +1079,100 @@ impl LocalMachine {
         .await
     }
 
+    /// Run Image Cleanup within a minute, admission included. Nothing is swept when
+    /// `abandon` resolves before admission; once admitted, the sweep runs to its end or
+    /// the minute's.
+    pub(crate) async fn sweep_images(
+        &self,
+        pressure: SweepPressure,
+        abandon: impl std::future::Future<Output = ()> + Send,
+    ) -> Result<ImagesRemoved, Error> {
+        let deadline = tokio::time::Instant::now() + IMAGE_SWEEP_LIMIT;
+        let abandon = async {
+            tokio::select! {
+                () = abandon => {}
+                () = tokio::time::sleep_until(deadline) => {}
+            }
+        };
+        let swept = self
+            .finish_mutation_unless(abandon, move |local| async move {
+                let sweep = async {
+                    let services = local.cluster_services().await;
+                    Ok(local
+                        .docker()?
+                        .images()
+                        .sweep_images(&services, &pressure)
+                        .await?)
+                };
+                tokio::time::timeout_at(deadline, sweep)
+                    .await
+                    .ok()
+                    .transpose()
+            })
+            .await?;
+        let removed = swept.flatten();
+        if removed.is_none() && tokio::time::Instant::now() >= deadline {
+            tracing::warn!(
+                "Image Cleanup did not finish within {}s",
+                IMAGE_SWEEP_LIMIT.as_secs()
+            );
+        }
+        Ok(removed.unwrap_or_default())
+    }
+
+    async fn cluster_services(&self) -> ClusterServices {
+        if !matches!(
+            self.record().body(),
+            crate::machine::LocalMachineBody::Participating { .. }
+        ) {
+            return ClusterServices::Unknown;
+        }
+        let Ok(replicated) = self.replicated() else {
+            return ClusterServices::Unknown;
+        };
+        match replicated.service_names().await {
+            Ok(names) => ClusterServices::Known(names),
+            Err(error) => {
+                tracing::warn!(
+                    error = %ployz_core::error_chain::inline(&error),
+                    "Image Cleanup could not read the Cluster's Services; it keeps their images"
+                );
+                ClusterServices::Unknown
+            }
+        }
+    }
+
+    pub(crate) async fn sweep_images_hourly(self, shutdown: tokio_util::sync::CancellationToken) {
+        let mut ticks = tokio::time::interval_at(
+            tokio::time::Instant::now() + IMAGE_SWEEP_EVERY,
+            IMAGE_SWEEP_EVERY,
+        );
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                _ = ticks.tick() => {}
+            }
+            match self
+                .sweep_images(SweepPressure::Fifth, std::future::pending())
+                .await
+            {
+                Ok(removed) => {
+                    for removal in &removed.results {
+                        if removal.outcome == ployz_core::ImageRemovalOutcome::Removed {
+                            tracing::info!(image = %removal.reference, "Image Cleanup removed an image");
+                        }
+                    }
+                }
+                Err(Error::DockerUnavailable) => {}
+                Err(error) => tracing::warn!(
+                    error = %ployz_core::error_chain::inline(&error),
+                    "Image Cleanup did not run; it tries again next hour"
+                ),
+            }
+        }
+    }
+
     /// Remove the Free Builds' images that went idle, as each Free Build ends, so a
     /// Server only Cloud deploys to never keeps them all.
     ///
@@ -1292,6 +1389,7 @@ impl LocalMachine {
             {
                 return Err(containers.images().pull_failure(error).await.into());
             }
+            containers.images().hold(request.pull.image());
             // Every caller discards this reply; a deploy reads ports from its `PullImage`.
             Ok(ImagePulled::default())
         })

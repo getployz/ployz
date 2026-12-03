@@ -17,6 +17,7 @@ import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
+import { withRows } from "#/test/organization-runtime";
 
 const organizationId = "00000000-0000-4000-8000-000000000c01";
 const encryption = makeSecretEncryption("sealing-backfill-test-encryption-secret");
@@ -42,7 +43,7 @@ describe("ensure-cluster-sealing-key", () => {
     return harness.runEffect(operation.pipe(
       Effect.provideService(SecretEncryption, encryption),
       Effect.provideService(InngestClient, inngest),
-      Effect.provideService(OrganizationRuntime, {
+      Effect.provideService(OrganizationRuntime, withRows({
         cancel: () => Effect.void, attach: () => Effect.void,
         open: () => Effect.succeed(unreachable
           ? { status: "unreachable" as const, error: null }
@@ -56,7 +57,7 @@ describe("ensure-cluster-sealing-key", () => {
               return report;
             }),
           }) }),
-      }),
+      })),
       Effect.provide(config),
     ));
   }) as typeof runInngestEffect;
