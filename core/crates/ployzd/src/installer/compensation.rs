@@ -99,7 +99,9 @@ async fn soak(paths: &InstallPaths, target: &MachineVersion) -> Result<(), Insta
             ),
         ));
     }
-    super::host::verify_daemon_contract(&paths.socket(), target).await
+    super::host::verify_daemon_contract(&paths.socket(), target)
+        .await
+        .map(drop)
 }
 
 /// The unit files `install-units` writes, and the fence file a downgrade removes, as an attempt
@@ -218,8 +220,8 @@ async fn restore(
     for unit in plugins {
         super::systemctl("restart unit", ["restart", unit])?;
     }
-    super::host::verify_running_daemon(paths, previous).await?;
-    super::host::remove_unknown_fence(paths.layout.data_dir())?;
+    let running = super::host::verify_running_daemon(paths, previous).await?;
+    super::host::remove_unknown_fence(paths.layout.data_dir(), &running)?;
     units_restored
 }
 

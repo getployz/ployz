@@ -17,8 +17,8 @@ use crate::{
     units::Unit,
 };
 use ployz_core::{
-    DescribeContractRequest, MachineRpcClient, MachineVersion, NETWORK_CONFLICT_EXIT_STATUS, op,
-    probe_document::DockerFacts,
+    ContractDescription, DescribeContractRequest, MachineRpcClient, MachineVersion,
+    NETWORK_CONFLICT_EXIT_STATUS, op, probe_document::DockerFacts,
 };
 
 use super::assess::{docker_blocker, read_docker};
@@ -297,10 +297,18 @@ pub(super) fn remove_fence_files(systemd_dir: &Path, data_dir: &Path) -> Result<
     Ok(())
 }
 
-/// Once the release now running is ready: when its daemon wrote no fence file, it doesn't
-/// know the fence, which would drop its own Containers' traffic, so take the fence out of
-/// iptables. Run only after this release's daemon stopped, whose keeper would put it back.
-pub(super) fn remove_unknown_fence(data_dir: &Path) -> Result<(), Error> {
+/// Once the release now running is ready, take out each fence its daemon doesn't know. The
+/// reset fence goes when `running` doesn't advertise it. When its daemon wrote no fence file,
+/// it doesn't know the container network fence, which would drop its own Containers' traffic.
+/// Run only after this release's daemon stopped, whose keeper would put either back.
+pub(super) fn remove_unknown_fence(
+    data_dir: &Path,
+    running: &ContractDescription,
+) -> Result<(), Error> {
+    crate::network::remove_unknown_retired(running).map_err(|error| Error::Command {
+        stage: "remove reset fence".into(),
+        message: ployz_core::error_chain::inline(&error),
+    })?;
     if data_dir.join(crate::network::FENCE_FILE).exists() {
         return Ok(());
     }
@@ -694,7 +702,7 @@ async fn run_docker_script() -> Result<(), Error> {
 pub(super) async fn verify_running_daemon(
     paths: &InstallPaths,
     target: &MachineVersion,
-) -> Result<(), Error> {
+) -> Result<ContractDescription, Error> {
     systemctl(
         "check daemon readiness",
         ["is-active", "--quiet", Unit::Ployz.name()],
@@ -752,7 +760,7 @@ pub(super) fn daemon_main_pid() -> Result<u32, Error> {
 pub(super) async fn verify_daemon_contract(
     socket: &Path,
     target: &MachineVersion,
-) -> Result<(), Error> {
+) -> Result<ContractDescription, Error> {
     let endpoint =
         Endpoint::from_shared(format!("unix:{}", socket.display())).map_err(|error| {
             Error::Verification(format!(
@@ -798,7 +806,8 @@ pub(super) async fn verify_daemon_contract(
             ployz_core::error_chain::inline(&error)
         ))
     })?;
-    require_running_version(&response.daemon_version, target)
+    require_running_version(&response.daemon_version, target)?;
+    Ok(response)
 }
 
 fn require_running_version(observed: &str, target: &MachineVersion) -> Result<(), Error> {
