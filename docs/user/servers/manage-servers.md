@@ -621,8 +621,14 @@ server holds port 80, the switch goes back off and the section says why: **Could
 traffic · Port 80 is in use on web-1. Free it, then try again.** Fix the cause and click **Retry**.
 If it still can't start, the section says why again and the switch stays off.
 
-From the CLI, `ployz server set web-1 --accepts-ingress=false` turns the role off but leaves the web
-server running; use the switch to stop it. `--accepts-ingress=true` turns the role on before it
+A deploy waits for the new replicas to be routed only on servers that take web traffic or still run
+a web server.
+
+From the CLI, `ployz server set web-1 --accepts-ingress=false` does what the switch does: it turns the
+role off, then removes the web server and says `Removed the web server on web-1.` If the web server
+can't be removed, it says so, prints the command that tries again, and exits with code 3. While a
+server still runs an older Ployz, it only turns the role off and says `Web traffic is off on web-1.
+Its web server keeps running until every Server is upgraded.` `--accepts-ingress=true` turns the role on before it
 starts the web server, so while the web server starts, the line under the switch reads **The web server
 isn't running, so your domains don't point here.** When the role was off and the command sees that no
 web server is left on the server, it turns the role back off and says why. That happens when something

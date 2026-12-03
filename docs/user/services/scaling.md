@@ -155,9 +155,8 @@ ahead, and the deployment reads **Deployed, 1 waiting**, counting each service i
 services back on.
 
 Turning **Takes web traffic** off drops the server from your generated addresses and stops its web
-server. `ployz server set --accepts-ingress=false` only drops it from your addresses, and leaves it
-serving anyone who reaches the server directly until you remove the server. To keep the internet
-out, also close ports 80 and 443 in its firewall.
+server. `ployz server set --accepts-ingress=false` does the same once every server is
+upgraded. To keep the internet out, also close ports 80 and 443 in its firewall.
 
 When no other online server takes web traffic, through public ports or a
 [Cloudflare Tunnel](cloudflare-tunnel.md), turning it off takes your domains dark, so the CLI asks

@@ -1569,6 +1569,62 @@ impl ReplicatedStore {
         Ok(())
     }
 
+    pub(crate) async fn disabled_proxies(&self) -> Result<BTreeSet<MachineId>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT key AS name, value FROM cluster WHERE key LIKE ?",
+                [json!(format!("{PROXY_KEY_PREFIX}%"))],
+            ))
+            .await?;
+        Ok(query
+            .rows(["name", "value"])?
+            .iter()
+            .filter_map(|[key, value]| {
+                let machine =
+                    MachineId::parse(key.as_str()?.strip_prefix(PROXY_KEY_PREFIX)?).ok()?;
+                ProxyRow::decode(value)?.disabled.then_some(machine)
+            })
+            .collect())
+    }
+
+    pub(crate) async fn proxy_disabled(&self, machine_id: &MachineId) -> Result<bool, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                "SELECT value FROM cluster WHERE key = ?",
+                [json!(proxy_key(machine_id))],
+            ))
+            .await?;
+        Ok(query
+            .rows(["value"])?
+            .first()
+            .and_then(|[value]| ProxyRow::decode(value))
+            .is_some_and(|row| row.disabled))
+    }
+
+    pub(crate) async fn publish_proxy(
+        &self,
+        machine_id: &MachineId,
+        state: ProxyState,
+    ) -> Result<(), Error> {
+        let disabled = matches!(state, ProxyState::Disabled { .. });
+        let mut statements = vec![Statement::new(
+            "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [
+                json!(proxy_key(machine_id)),
+                json!(serde_json::to_string(&ProxyRow { v: 1, disabled })?),
+            ],
+        )];
+        if state == (ProxyState::Disabled { drop_acks: true }) {
+            statements.push(Statement::new(
+                "DELETE FROM ingress_routes WHERE machine_id = ?",
+                [json!(machine_id)],
+            ));
+        }
+        self.api.execute(statements).await
+    }
+
     #[cfg(test)]
     pub(crate) async fn certificates(
         &self,
@@ -1842,9 +1898,37 @@ fn forget_statements(machine_id: &MachineId) -> Vec<Statement> {
         .collect()
 }
 
+const PROXY_KEY_PREFIX: &str = "proxy:";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProxyState {
+    Serving,
+    Disabled { drop_acks: bool },
+}
+
+fn proxy_key(machine_id: &MachineId) -> String {
+    format!("{PROXY_KEY_PREFIX}{machine_id}")
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct ProxyRow {
+    v: u8,
+    disabled: bool,
+}
+
+impl ProxyRow {
+    fn decode(value: &serde_json::Value) -> Option<Self> {
+        serde_json::from_str(value.as_str()?).ok()
+    }
+}
+
 /// The deletes that take a Machine and everything it published out of the Cluster.
-fn removal(machine_id: &MachineId) -> [Statement; 4] {
+fn removal(machine_id: &MachineId) -> [Statement; 5] {
     [
+        Statement::new(
+            "DELETE FROM cluster WHERE key = ?",
+            [json!(proxy_key(machine_id))],
+        ),
         Statement::new(
             "DELETE FROM volumes WHERE machine_id = ?",
             [json!(machine_id)],

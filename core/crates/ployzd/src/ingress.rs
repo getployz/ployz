@@ -19,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ReplicatedStore, Wake,
-        WatchPolicy,
+        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ProxyState, ReplicatedStore,
+        Wake, WatchPolicy,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -116,6 +116,13 @@ fn serves_nothing(
         return !takes_ingress;
     }
     local.all(|observation| observation.runtime.at_rest())
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ProxyRow {
+    Unread,
+    Serving,
+    Disabled { acks_dropped: bool },
 }
 
 fn newest_local_ingress(machine: &Machine, containers: &[ServiceContainer]) -> Option<ContainerId> {
@@ -312,6 +319,7 @@ where
     // unchanged input is never reloaded.
     let mut load = CaddyLoad::Unapplied;
     let mut acked = BTreeMap::new();
+    let mut proxy = ProxyRow::Unread;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
     // row or copy frees no name.
@@ -355,6 +363,29 @@ where
                 ..
             }))
         );
+        if proxy == ProxyRow::Unread {
+            match replicated.proxy_disabled(&machine.id).await {
+                Ok(disabled) => {
+                    proxy = if disabled {
+                        ProxyRow::Disabled {
+                            acks_dropped: false,
+                        }
+                    } else {
+                        ProxyRow::Serving
+                    };
+                }
+                Err(error) => {
+                    eprintln!(
+                        "failed to read whether this Machine's Ingress Proxy is disabled: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                    if wait_before_retry(&shutdown).await {
+                        continue;
+                    }
+                    return Ok(());
+                }
+            }
+        }
         // Names before Containers: a signed copy that lands after them is kept by its own
         // observation.
         let names = replicated.signed_services().await;
@@ -366,8 +397,10 @@ where
             (Ok(names), Ok(containers), Ok(rows)) => {
                 kept.keep(names);
                 kept.keep_signed(&containers.observations);
+                let incomplete = containers.incomplete_ids.into_iter().collect();
                 let containers = service_containers(containers.observations);
-                let (routes, projection) = next_pass(&machine, &containers, &rows, &reach, &kept);
+                let (routes, projection) =
+                    next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
                 let projection = certificates.quarantine(projection);
                 Ok((
                     newest_local_ingress(&machine, &containers),
@@ -389,7 +422,95 @@ where
                     caddy,
                     marker: Marker::fresh(),
                 };
-                let (pass, result) = match connect().await {
+                let off = if takes_ingress {
+                    None
+                } else {
+                    Some(connect().await)
+                };
+                if matches!(off, Some(Ok(None))) {
+                    load = CaddyLoad::Unapplied;
+                    let closed = if matches!(
+                        caddy::read_closed(&config_file),
+                        caddy::Closed::Yes | caddy::Closed::Unreadable
+                    ) {
+                        Ok(())
+                    } else {
+                        let (path, config) = (config_file.clone(), caddy::closed_config(&machine));
+                        off_runtime(move || caddy::write_config(&path, &config)).await
+                    };
+                    let drop_acks = every_machine_skips_disabled_acks(&replicated).await;
+                    let wanted = ProxyRow::Disabled {
+                        acks_dropped: drop_acks,
+                    };
+                    let written = match closed {
+                        Err(error) => Err(error.to_string()),
+                        Ok(()) if proxy != ProxyRow::Serving && (proxy == wanted || !drop_acks) => {
+                            Ok(())
+                        }
+                        Ok(()) => replicated
+                            .publish_proxy(&machine.id, ProxyState::Disabled { drop_acks })
+                            .await
+                            .map_err(|error| ployz_core::error_chain::inline(&error)),
+                    };
+                    if let Err(error) = written {
+                        eprintln!("failed to disable this Machine's Ingress Proxy: {error}");
+                        if wait_before_retry(&shutdown).await {
+                            continue;
+                        }
+                        return Ok(());
+                    }
+                    proxy = wanted;
+                    let published = if drop_acks {
+                        acked.clear();
+                        Some(BTreeMap::new())
+                    } else {
+                        let published = acks
+                            .iter()
+                            .map(|(service, ack)| (service.clone(), ack.containers.clone()))
+                            .collect();
+                        publish_route_acks(&replicated, &machine.id, &mut acked, acks)
+                            .await
+                            .then_some(published)
+                    };
+                    route_publishes.send_modify(|publishes| {
+                        publishes.addresses = Some(BTreeMap::new());
+                        if let Some(published) = published {
+                            publishes.count += 1;
+                            publishes.routes = published;
+                        }
+                    });
+                    reach.keep(routes);
+                    if changes.next().await == Wake::Shutdown {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                if matches!(proxy, ProxyRow::Disabled { .. }) {
+                    match replicated
+                        .publish_proxy(&machine.id, ProxyState::Serving)
+                        .await
+                    {
+                        Ok(()) => {
+                            proxy = ProxyRow::Serving;
+                            continue;
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "failed to enable this Machine's Ingress Proxy: {error}",
+                                error = ployz_core::error_chain::inline(&error),
+                            );
+                            if wait_before_retry(&shutdown).await {
+                                continue;
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
+                let connected = match off {
+                    Some(connected) => connected,
+                    None => connect().await,
+                };
+                let (pass, result) = match connected {
                     Ok(Some(admin)) => match admin.marker().await {
                         Err(error) => (
                             PassOutcome::Unanswered,
@@ -454,6 +575,19 @@ where
                             (pass, result)
                         }
                     },
+                    Ok(None)
+                        if matches!(
+                            caddy::read_closed(&config_file),
+                            caddy::Closed::Yes | caddy::Closed::Unreadable
+                        ) =>
+                    {
+                        (
+                            PassOutcome::Unanswered,
+                            Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
+                                "Caddy's doors stay closed until its admin confirms a load",
+                            ))),
+                        )
+                    }
                     Ok(None) if load.skip(&input, Through::File) => {
                         (PassOutcome::Written { input }, Ok(()))
                     }
@@ -534,11 +668,12 @@ where
 fn next_pass(
     machine: &Machine,
     containers: &[ServiceContainer],
+    incomplete: &BTreeSet<ContainerId>,
     certificates: &BTreeMap<CertificateHost, CertificateRow>,
     reach: &Reach,
     kept: &KeptNames,
 ) -> (ProxyRoutes, IngressProjection) {
-    let pass = reach.pass(containers, kept);
+    let pass = reach.pass(containers, incomplete, kept);
     let projection = IngressProjection::derive(machine, &pass.view, certificates, &pass.reachable);
     (pass.routes, projection)
 }
@@ -627,6 +762,13 @@ fn dials(
             (!addresses.is_empty()).then(|| (service.clone(), addresses))
         })
         .collect()
+}
+
+async fn every_machine_skips_disabled_acks(replicated: &ReplicatedStore) -> bool {
+    replicated
+        .machines()
+        .await
+        .is_ok_and(|machines| crate::route_acks::every_machine_skips_disabled_acks(&machines))
 }
 
 async fn publish_route_acks(
