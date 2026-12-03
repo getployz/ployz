@@ -984,6 +984,22 @@ impl ReplicatedStore {
         .await
     }
 
+    /// [`Self::service_containers`] of several Services in one read.
+    pub(crate) async fn services_containers(
+        &self,
+        services: &BTreeSet<QualifiedService>,
+    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
+        let services = services
+            .iter()
+            .map(|service| json!([service.namespace, service.name]))
+            .collect::<Vec<_>>();
+        self.container_rows(Statement::new(
+            SERVICES_CONTAINERS,
+            [json!(serde_json::to_string(&services)?)],
+        ))
+        .await
+    }
+
     async fn container_rows(
         &self,
         statement: Statement,
@@ -1495,6 +1511,24 @@ impl ReplicatedStore {
             .await
     }
 
+    pub(crate) async fn acked_services_of(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<BTreeSet<QualifiedService>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                INGRESS_ROUTES_OF_MACHINE,
+                [json!(machine_id)],
+            ))
+            .await?;
+        Ok(query
+            .rows(["service_id"])?
+            .into_iter()
+            .filter_map(|[service]| QualifiedService::parse(service.as_str()?).ok())
+            .collect())
+    }
+
     pub(crate) async fn service_ingress_routes(
         &self,
         service: &QualifiedService,
@@ -1802,11 +1836,14 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
 
 /// Every row of an observation table, as its base read and its subscriptions select it.
 const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
+pub(super) const SERVICES_CONTAINERS: &str = "SELECT id, machine_id, container FROM containers WHERE (namespace, service_name) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)) ORDER BY id";
 const MACHINES_QUERY: &str = "SELECT id, info FROM machines";
 const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
 const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
+const INGRESS_ROUTES_OF_MACHINE: &str =
+    "SELECT service_id FROM ingress_routes WHERE machine_id = ?";
 const SERVICE_INGRESS_ROUTES: &str =
     "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id = ?";
 pub(super) const SERVICES_INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id IN (SELECT value FROM json_each(?))";

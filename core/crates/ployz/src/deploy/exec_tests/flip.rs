@@ -4966,3 +4966,27 @@ fn recorded(
     }
     steps
 }
+
+/// No proxy routes a copy without an Ingress Hostname publicly, so a gap Server's proxy
+/// never keeps one, even when the route read that would say so fails.
+#[tokio::test(start_paused = true)]
+async fn a_gap_servers_proxy_never_keeps_a_copy_without_a_hostname() {
+    let (machine, gap) = (machine('1'), machine('2'));
+    let client = Scripted {
+        failed_route_reads: Mutex::new(usize::MAX),
+        ..Scripted::new(Vec::new())
+    };
+    let copy = |publishes| cleanup::Copy {
+        machine_id: machine,
+        service: api(),
+        container_id: container('a'),
+        rotation: CopyRotation::In,
+        publishes,
+    };
+
+    let internal = super::publish::gaps_still_routing(&client, &copy(false), [gap]).await;
+    let public = super::publish::gaps_still_routing(&client, &copy(true), [gap]).await;
+
+    assert_eq!(internal, None);
+    assert_eq!(public.map(|routing| routing.machines), Some(vec![gap]));
+}

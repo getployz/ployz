@@ -16,7 +16,7 @@ use ployz_core::{
     MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
     RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
-    ServingContainer, Unacked, op, serving_containers,
+    ServingContainer, Unacked, is_route_acked, op, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -245,6 +245,13 @@ async fn observe(
     let services = live.services().into_iter().filter(|service| {
         service.identity.namespace == *namespace
             && !serving_containers(&service.containers).is_empty()
+            && is_route_acked(
+                service
+                    .containers
+                    .iter()
+                    .map(ServiceContainer::as_observation),
+                &service.identity,
+            )
     });
     let reads = match reader {
         Some(reader) => {
@@ -254,6 +261,7 @@ async fn observe(
                         .call_shared::<op::ReadRoutes>(
                             ReadRoutesRequest {
                                 service: service.identity.clone(),
+                                rows_only: true,
                             },
                             Call::once()
                                 .to(&MachineTarget::from(&reader))

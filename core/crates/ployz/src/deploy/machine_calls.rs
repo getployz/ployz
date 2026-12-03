@@ -436,6 +436,7 @@ impl CopyLifecycle for Client {
         self.call_shared::<op::ReadRoutesBatch>(
             ReadRoutesBatchRequest {
                 services: services.clone(),
+                rows_only: true,
             },
             Call::once()
                 .toward(target.as_ref())

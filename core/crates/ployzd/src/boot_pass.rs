@@ -133,10 +133,11 @@ fn candidates<'a>(
         .filter(|copy| copy.machine_id == *local)
         .filter_map(|copy| {
             let service = copy.identity();
+            let published = membership.ackers.must_ack(&copy.resolved_spec);
             let mut routes = routed(routes.clone(), &service);
-            routes.insert(*local, own.get(&service).cloned().unwrap_or_default());
+            routes.insert(*local, Some(own.get(&service).cloned().unwrap_or_default()));
             let acked = |sibling: &ContainerObservation| {
-                if membership.ackers == Ackers::NoneMustAck {
+                if !published {
                     return sibling.runtime.may_serve();
                 }
                 membership
@@ -144,6 +145,7 @@ fn candidates<'a>(
                     .unacked(|proxy| {
                         routes
                             .get(proxy)
+                            .and_then(Option::as_ref)
                             .is_some_and(|routed| routed.contains(&sibling.container_id))
                     })
                     .is_empty()
@@ -385,8 +387,12 @@ async fn pass<H: BootHost>(
     let observed = host.observe().await?;
     let own = route_publishes.borrow().routes.clone();
     let mut judged = candidates(&local, &observed, &own);
-    if observed.membership.ackers == Ackers::NoneMustAck {
-        for candidate in &mut judged {
+    for candidate in &mut judged {
+        if !observed
+            .membership
+            .ackers
+            .must_ack(&candidate.copy.resolved_spec)
+        {
             candidate
                 .newest
                 .retain(|sibling| !not_serving.contains(&sibling.container_id));

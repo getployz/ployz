@@ -32,7 +32,7 @@ use crate::{
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
     progress::ProgressStream,
-    route_acks::{Ackers, routed, routed_by_service},
+    route_acks::{Ackers, Membership, Routes, routed, routed_by_service},
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
 };
@@ -1008,18 +1008,29 @@ impl MachineRpc for MachineService {
             Ok(replicated) => replicated,
             Err(error) => return respond(error),
         };
-        let rows = match replicated.service_ingress_routes(&request.service).await {
-            Ok(rows) => rows,
+        let read = tokio::try_join!(replicated.service_ingress_routes(&request.service), async {
+            if request.rows_only {
+                return Ok(Vec::new());
+            }
+            let view = replicated.service_containers(&request.service).await?;
+            Ok(view.observations)
+        });
+        let (rows, view) = match read {
+            Ok(read) => read,
             Err(error) => return respond(cluster_store_error(error)),
         };
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
             Err(error) => return local_error(error),
         };
-        let mut routed = routed(rows, &request.service);
-        let routes = listed(&membership.ackers)
-            .map(|machine| (machine, routed.remove(&machine)))
-            .collect();
+        let routes = service_routes(
+            &membership,
+            &view,
+            &request.service,
+            routed(rows, &request.service),
+            self.local.record().id(),
+            request.rows_only,
+        );
         respond(RoutesRead {
             routes,
             complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
@@ -1033,8 +1044,18 @@ impl MachineRpc for MachineService {
             Ok(replicated) => replicated,
             Err(error) => return respond(error),
         };
-        let rows = match replicated.services_ingress_routes(&request.services).await {
-            Ok(rows) => rows,
+        let read = tokio::try_join!(
+            replicated.services_ingress_routes(&request.services),
+            async {
+                if request.rows_only {
+                    return Ok(Vec::new());
+                }
+                let containers = replicated.services_containers(&request.services).await?;
+                Ok(containers.observations)
+            }
+        );
+        let (rows, containers) = match read {
+            Ok(read) => read,
             Err(error) => return respond(cluster_store_error(error)),
         };
         // As in `read_routes`, the rows come before the membership sample they are judged by.
@@ -1043,14 +1064,26 @@ impl MachineRpc for MachineService {
             Err(error) => return local_error(error),
         };
         let mut routed = routed_by_service(rows);
+        let mut views = BTreeMap::<_, Vec<_>>::new();
+        for container in containers {
+            views
+                .entry(container.identity())
+                .or_default()
+                .push(container);
+        }
+        let local = self.local.record().id();
         let services = request
             .services
             .into_iter()
             .map(|service| {
-                let mut routed = routed.remove(&service).unwrap_or_default();
-                let routes = listed(&membership.ackers)
-                    .map(|machine| (machine, routed.remove(&machine)))
-                    .collect();
+                let routes = service_routes(
+                    &membership,
+                    views.get(&service).map_or(&[], Vec::as_slice),
+                    &service,
+                    routed.remove(&service).unwrap_or_default(),
+                    local,
+                    request.rows_only,
+                );
                 ServiceRoutes { service, routes }
             })
             .collect();
@@ -1119,17 +1152,42 @@ impl MachineRpc for MachineService {
     }
 }
 
-fn listed(ackers: &Ackers) -> impl Iterator<Item = ployz_core::MachineId> + '_ {
-    let (named, unnamed) = match ackers {
-        Ackers::Known(named) => (Some(named), None),
-        Ackers::Incomplete { named, unnamed } => (Some(named), Some(unnamed)),
-        Ackers::NoneMustAck | Ackers::Unread => (None, None),
-    };
-    named
-        .into_iter()
-        .flat_map(BTreeMap::keys)
-        .chain(unnamed.into_iter().flatten())
-        .copied()
+/// Each listed proxy's row. Without `rows_only`, as an older CLI asks, a Service no copy in
+/// this view publishes is answered for each proxy without a row by the copies serving here.
+fn service_routes(
+    membership: &Membership,
+    view: &[ContainerObservation],
+    service: &ployz_core::QualifiedService,
+    routed: Routes,
+    local: ployz_core::MachineId,
+    rows_only: bool,
+) -> BTreeMap<ployz_core::MachineId, Option<BTreeSet<ContainerId>>> {
+    if rows_only
+        || (membership.ackers != Ackers::NoneMustAck && ployz_core::is_route_acked(view, service))
+    {
+        return membership
+            .ackers
+            .listed()
+            .map(|machine| (machine, routed.get(&machine).cloned().flatten()))
+            .collect();
+    }
+    let live = view
+        .iter()
+        .filter(|copy| !membership.down.contains(&copy.machine_id));
+    let serving = ployz_core::serving_in_view(live, service);
+    let mut ackers = membership.ackers.listed().peekable();
+    if ackers.peek().is_none() {
+        return BTreeMap::from([(local, Some(serving))]);
+    }
+    ackers
+        .map(|machine| {
+            let routes = routed
+                .get(&machine)
+                .cloned()
+                .unwrap_or(Some(serving.clone()));
+            (machine, routes)
+        })
+        .collect()
 }
 
 impl MachineService {

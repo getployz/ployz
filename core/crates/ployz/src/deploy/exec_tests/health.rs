@@ -1013,6 +1013,7 @@ fn plan_web(client: &Scripted, ended: &[&str]) -> crate::deploy::DeployPlan {
         serde_json::from_value(serde_json::to_value(spec(None, None, None)).unwrap()).unwrap();
     let mut web = unchanged.clone();
     web.name = ServiceName::parse("web").unwrap();
+    web.ports.clear();
     let intent = crate::deploy::DeployIntent::apply_all(
         test_namespace(),
         [&unchanged, &web],

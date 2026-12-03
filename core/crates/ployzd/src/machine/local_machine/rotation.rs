@@ -20,15 +20,15 @@ use futures_util::{
 use ployz_core::{
     ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, MachineId,
-    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget,
+    CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, QualifiedService,
+    ResolvedServiceSpec, RunRotation, RunTarget, serving_in_view,
 };
 use ployz_decide::rotation::{Checked, RotationWant, decide};
 
 use super::{AdmittedSpec, Error, LocalMachine, not_found_refusal, redacted, refuse};
 use crate::docker::{ContainerRuntime, published_spec};
 use crate::mesh_peer::{confirmed_row, supersedes};
-use crate::route_acks::{Ackers, Membership, routed};
+use crate::route_acks::{Membership, Routes, routed};
 
 /// A copy not created yet has no id.
 #[derive(Clone, Debug)]
@@ -53,7 +53,8 @@ impl CopyState {
 }
 
 struct Routed {
-    routes: BTreeMap<MachineId, BTreeSet<ContainerId>>,
+    routes: Routes,
+    acked: bool,
     membership: Membership,
     named: Vec<ContainerObservation>,
 }
@@ -490,26 +491,30 @@ impl LocalMachine {
 
     async fn routed(&self, copy: &CopyState) -> Result<Routed, Error> {
         let replicated = self.replicated()?;
-        let (rows, membership) = tokio::try_join!(
+        let (rows, membership, view) = tokio::try_join!(
             replicated
                 .service_ingress_routes(&copy.service)
                 .map_err(Error::from),
-            self.route_membership()
-        )?;
-        let routes = routed(rows, &copy.service);
-        let named = if membership.ackers == Ackers::NoneMustAck {
+            self.route_membership(),
             replicated
                 .service_containers(&copy.service)
-                .await?
-                .observations
+                .map_err(Error::from)
+        )?;
+        let routes = routed(rows, &copy.service);
+        let acked = membership.ackers.must_ack(&copy.spec);
+        let named = if !acked {
+            let serving = serving_in_view(&view.observations, &copy.service);
+            view.observations
                 .into_iter()
                 .filter(|candidate| {
-                    Some(candidate.container_id) != copy.id && candidate.runtime.may_serve()
+                    Some(candidate.container_id) != copy.id
+                        && serving.contains(&candidate.container_id)
                 })
                 .collect()
         } else {
             let named = routes
                 .values()
+                .flatten()
                 .flatten()
                 .filter(|routed| Some(**routed) != copy.id)
                 .collect::<BTreeSet<_>>();
@@ -525,6 +530,7 @@ impl LocalMachine {
         };
         Ok(Routed {
             routes,
+            acked,
             membership,
             named,
         })
@@ -540,12 +546,13 @@ impl LocalMachine {
         copy: &CopyState,
         Routed {
             routes,
+            acked,
             membership,
             named,
         }: Routed,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
-        let none_must_ack = membership.ackers == Ackers::NoneMustAck;
+        let none_must_ack = !acked;
         let live = self
             .in_siblings(copy, named)
             .await?
@@ -596,12 +603,16 @@ impl LocalMachine {
                 ),
             )));
         }
+        if !acked {
+            return Ok(None);
+        }
         let unacked = siblings
             .iter()
             .map(|sibling| {
                 membership.ackers.unacked(|machine| {
                     routes
                         .get(machine)
+                        .and_then(Option::as_ref)
                         .is_some_and(|routed| routed.contains(sibling))
                 })
             })

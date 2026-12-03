@@ -7834,8 +7834,59 @@ mod read_routes {
         QualifiedService::parse("app/api").unwrap()
     }
 
+    fn api_copy(
+        id: char,
+        machine: &Machine,
+        rotation: ployz_core::CopyRotation,
+        publishes: bool,
+    ) -> ployz_core::ContainerObservation {
+        let ports = if publishes {
+            json!([{ "mode": "ingress", "hostname": "api.example.com", "load_balancer_port": 443,
+                     "container_port": 80, "http_protocol": "http" }])
+        } else {
+            json!([])
+        };
+        ployz_core::ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+            rotation: Some(rotation),
+            r#gen: None,
+            container_id: ContainerId::parse(id.to_string().repeat(64)).unwrap(),
+            display_name: format!("api-{id}"),
+            created_at_unix_nanos: 0,
+            machine_id: machine.id,
+            namespace: ployz_core::Namespace::parse("app").unwrap(),
+            kind: ployz_core::ContainerKind::ServiceContainer,
+            runtime: ployz_core::ContainerRuntimeObservation::Running {
+                health: ployz_core::HealthObservation::Healthy,
+            },
+            effective_healthcheck: None,
+            resolved_spec: serde_json::from_value(json!({
+                "service_id": "a".repeat(32),
+                "name": "api",
+                "mode": { "mode": "replicated", "replicas": 1 },
+                "container": { "image": "example.test/api", "pull_policy": "missing" },
+                "ports": ports,
+            }))
+            .unwrap(),
+            address: Some(ployz_core::ContainerAddress([10, 210, 11, 2].into())),
+            labels: BTreeMap::new(),
+            stopped: false,
+            run: None,
+            log_driver: None,
+            admission: None,
+            replaced_by: None,
+        })
+        .unwrap()
+    }
+
     async fn read(service: &MachineService) -> Result<RoutesRead, RpcError> {
-        let request = op::ReadRoutes::into_request(ReadRoutesRequest { service: api() });
+        read_as(service, false).await
+    }
+
+    async fn read_as(service: &MachineService, rows_only: bool) -> Result<RoutesRead, RpcError> {
+        let request = op::ReadRoutes::into_request(ReadRoutesRequest {
+            service: api(),
+            rows_only,
+        });
         let response = service
             .read_routes(Request::new(request.encode().unwrap()))
             .await
@@ -7878,6 +7929,10 @@ mod read_routes {
             .publish_ingress_routes(&second.id, &BTreeMap::from([(api(), ack(&[]))]))
             .await
             .unwrap();
+        replicated
+            .publish_container(&api_copy('a', &first, ployz_core::CopyRotation::In, true))
+            .await
+            .unwrap();
 
         let read = read(&service).await.unwrap();
 
@@ -7896,6 +7951,132 @@ mod read_routes {
             Some(&None),
             "a Machine with no row is unknown, not empty: {read:?}"
         );
+        task.abort();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_service_without_a_hostname_is_answered_for_every_proxy() {
+        let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (row('1', 11), row('2', 12));
+        let (service, task) = serve(&dir, &[first.clone(), second.clone()]).await;
+        let local = service.local();
+        let replicated = local.replicated().unwrap();
+        let (old, new) = (
+            api_copy('a', &first, ployz_core::CopyRotation::Out, false),
+            api_copy('b', &second, ployz_core::CopyRotation::In, false),
+        );
+        for copy in [&old, &new] {
+            replicated.publish_container(copy).await.unwrap();
+        }
+
+        let read = read(&service).await.unwrap();
+
+        assert!(read.complete, "{read:?}");
+        let serving = Some(BTreeSet::from([new.container_id]));
+        assert_eq!(
+            read.routes,
+            BTreeMap::from([(first.id, serving.clone()), (second.id, serving)]),
+        );
+        task.abort();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_proxy_still_holding_a_row_is_read_rather_than_answered_for() {
+        let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (row('1', 11), row('2', 12));
+        let (service, task) = serve(&dir, &[first.clone(), second.clone()]).await;
+        let local = service.local();
+        let replicated = local.replicated().unwrap();
+        let old = ContainerId::parse("a".repeat(64)).unwrap();
+        let new = api_copy('b', &second, ployz_core::CopyRotation::In, false);
+        replicated.publish_container(&new).await.unwrap();
+        replicated
+            .publish_ingress_routes(
+                &first.id,
+                &BTreeMap::from([(
+                    api(),
+                    IngressRouteChange::Upsert(IngressRouteAck {
+                        containers: BTreeSet::from([old]),
+                    }),
+                )]),
+            )
+            .await
+            .unwrap();
+
+        let read = read(&service).await.unwrap();
+
+        assert_eq!(
+            read.routes,
+            BTreeMap::from([
+                (first.id, Some(BTreeSet::from([old]))),
+                (second.id, Some(BTreeSet::from([new.container_id]))),
+            ]),
+            "a row may route a publishing copy this view lacks: {read:?}"
+        );
+        task.abort();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_rows_only_read_answers_each_proxy_by_its_own_row() {
+        let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (row('1', 11), row('2', 12));
+        let (service, task) = serve(&dir, &[first.clone(), second.clone()]).await;
+        let local = service.local();
+        let replicated = local.replicated().unwrap();
+        let old = ContainerId::parse("a".repeat(64)).unwrap();
+        replicated
+            .publish_container(&api_copy('b', &second, ployz_core::CopyRotation::In, false))
+            .await
+            .unwrap();
+        replicated
+            .publish_ingress_routes(
+                &first.id,
+                &BTreeMap::from([(
+                    api(),
+                    IngressRouteChange::Upsert(IngressRouteAck {
+                        containers: BTreeSet::from([old]),
+                    }),
+                )]),
+            )
+            .await
+            .unwrap();
+
+        let read = read_as(&service, true).await.unwrap();
+
+        assert_eq!(
+            read.routes,
+            BTreeMap::from([(first.id, Some(BTreeSet::from([old]))), (second.id, None)]),
+            "a lagging view proves nothing about publication: {read:?}"
+        );
+        task.abort();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_out_copy_with_a_hostname_keeps_every_proxy_listed() {
+        let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (row('1', 11), row('2', 12));
+        let (service, task) = serve(&dir, &[first.clone(), second.clone()]).await;
+        let local = service.local();
+        let replicated = local.replicated().unwrap();
+        for copy in [
+            api_copy('a', &first, ployz_core::CopyRotation::Out, true),
+            api_copy('b', &second, ployz_core::CopyRotation::In, false),
+        ] {
+            replicated.publish_container(&copy).await.unwrap();
+        }
+
+        let read = read(&service).await.unwrap();
+
+        assert!(read.routes.contains_key(&first.id), "{read:?}");
+        assert!(read.routes.contains_key(&second.id), "{read:?}");
         task.abort();
         std::fs::remove_dir_all(dir).ok();
     }

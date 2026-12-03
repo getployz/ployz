@@ -467,6 +467,7 @@ impl Fleet {
     async fn read_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
         let request = op::ReadRoutes::into_request(ReadRoutesRequest {
             service: service.clone(),
+            rows_only: false,
         });
         self.node(index)
             .service
@@ -704,11 +705,16 @@ fn service(name: &str) -> QualifiedService {
     QualifiedService::parse(format!("app/{name}")).unwrap()
 }
 
-/// A Service whose health settles the moment its Container runs.
 fn spec(name: &str) -> ResolvedServiceSpec {
     let mut spec = spec_with_sources(Vec::new());
     spec.name = ployz_core::ServiceName::parse(name).unwrap();
     spec.update.monitor_millis = Some(0);
+    spec.ports = vec![ployz_core::PortPublication::Ingress {
+        hostname: ployz_core::IngressHost::parse(format!("{name}.example.com")).unwrap(),
+        load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
+        container_port: std::num::NonZeroU16::new(80).unwrap(),
+        http_protocol: ployz_core::HttpProtocol::Http,
+    }];
     spec
 }
 
@@ -2292,6 +2298,10 @@ mod rotation_commands {
         fleet.ack(0, &api, &[a]).await;
         fleet.ack(1, &api, &[a]).await;
         fleet.ack(2, &api, &[a]).await;
+        let mut unpublished = spec("web");
+        unpublished.ports.clear();
+        let live = fleet.routed_as(1, "w1", unpublished.clone(), 1).await;
+        fleet.routed_as(2, "w2", unpublished, 1).await;
         fleet.down(2);
 
         let routes = fleet.read_routes(1, &api).await;
@@ -2308,8 +2318,12 @@ mod rotation_commands {
         let other = fleet.read_routes(0, &service("web")).await;
         assert_eq!(
             other.routes,
-            BTreeMap::from([(fleet.id(0), None), (fleet.id(1), None)]),
-            "every live Machine is listed, with no row read"
+            BTreeMap::from([
+                (fleet.id(0), Some(BTreeSet::from([live]))),
+                (fleet.id(1), Some(BTreeSet::from([live]))),
+            ]),
+            "a Service no copy in view publishes is answered for every live proxy, \
+             without the copies on a Down Machine"
         );
     }
 

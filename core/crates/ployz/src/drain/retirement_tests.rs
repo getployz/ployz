@@ -270,6 +270,13 @@ fn copy_on(machine: &Machine, hex: char, rotation: CopyRotation) -> ContainerObs
     observation
         .try_update(|parts| {
             parts.rotation = Some(rotation);
+            parts.resolved_spec.ports = vec![
+                serde_json::from_value(serde_json::json!({
+                    "mode": "ingress", "hostname": "web.example.com", "load_balancer_port": 443,
+                    "container_port": 80, "http_protocol": "http",
+                }))
+                .unwrap(),
+            ];
             parts.address = Some(ContainerAddress(
                 format!("10.210.{}.{}", hex.to_digit(16).unwrap(), 2)
                     .parse()

@@ -34,6 +34,9 @@ pub(crate) struct Copy {
     pub(crate) service: QualifiedService,
     pub(crate) container_id: ContainerId,
     pub(crate) rotation: CopyRotation,
+    /// Whether its spec publishes an Ingress Hostname: a barrier about a copy that doesn't
+    /// waits on no proxy, since no proxy routes it publicly.
+    pub(crate) publishes: bool,
 }
 
 impl Copy {
@@ -43,6 +46,7 @@ impl Copy {
             service: observation.identity(),
             container_id: observation.container_id,
             rotation: observation.rotation().clone(),
+            publishes: observation.resolved_spec.publishes_hostname(),
         }
     }
 
@@ -187,22 +191,33 @@ pub(crate) struct Unconfirmed {
 
 pub(crate) async fn wait_listed<C: CopyLifecycle>(
     client: &C,
-    machine_id: &MachineId,
-    service: &QualifiedService,
-    copies: &BTreeSet<ContainerId>,
+    copy: &Copy,
     cancellation: &CancellationToken,
-    acked: impl FnMut(&MachineId),
 ) -> Result<Waited, RpcError> {
     wait_listed_beside(
         client,
-        Some(machine_id),
-        service,
-        copies,
+        Some(&copy.machine_id),
+        &copy.service,
+        &Listed::of(copy),
         &BTreeSet::new(),
         cancellation,
-        acked,
     )
     .await
+}
+
+/// Copies a wait reads listed, and whether any of them publishes an Ingress Hostname.
+pub(crate) struct Listed {
+    pub(crate) ids: BTreeSet<ContainerId>,
+    pub(crate) publishes: bool,
+}
+
+impl Listed {
+    pub(crate) fn of(copy: &Copy) -> Self {
+        Self {
+            ids: BTreeSet::from([copy.container_id]),
+            publishes: copy.publishes,
+        }
+    }
 }
 
 /// [`wait_listed`] as `observer` reads the acks, the entry when `None`, that ends at
@@ -213,10 +228,9 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     client: &C,
     observer: Option<&MachineId>,
     service: &QualifiedService,
-    copies: &BTreeSet<ContainerId>,
+    copies: &Listed,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
-    acked: impl FnMut(&MachineId),
 ) -> Result<Waited, RpcError> {
     wait_listed_until(
         client,
@@ -225,33 +239,29 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
         copies,
         gaps,
         cancellation,
-        acked,
         Instant::now() + ACK_WAIT,
     )
     .await
 }
 
 /// [`wait_listed_beside`] that gives up at `deadline`, for a caller whose next step shares it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "wait_listed_beside plus the deadline its caller shares"
-)]
 pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     client: &C,
     observer: Option<&MachineId>,
     service: &QualifiedService,
-    copies: &BTreeSet<ContainerId>,
+    copies: &Listed,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
-    acked: impl FnMut(&MachineId),
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
+    if !copies.publishes {
+        return Ok(Waited::Done);
+    }
     wait_routes(
         || client.read_routes(observer, service),
-        |routed| copies.is_subset(routed),
+        |routed| copies.ids.is_subset(routed),
         gaps,
         cancellation,
-        acked,
         deadline,
     )
     .await
@@ -262,15 +272,17 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
 pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     client: &C,
     service: &QualifiedService,
-    copies: &BTreeSet<ContainerId>,
+    copies: &Listed,
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
+    if !copies.publishes {
+        return Ok(Waited::Done);
+    }
     wait_routes(
         || client.read_routes(None, service),
-        |routed| routed.is_disjoint(copies),
+        |routed| routed.is_disjoint(&copies.ids),
         &BTreeSet::new(),
         cancellation,
-        |_| {},
         Instant::now() + ACK_WAIT,
     )
     .await
@@ -278,17 +290,17 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
 
 pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     client: &C,
-    machine_id: &MachineId,
-    service: &QualifiedService,
-    container_id: &ContainerId,
+    copy: &Copy,
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
+    if !copy.publishes {
+        return Ok(Waited::Done);
+    }
     wait_routes(
-        || client.read_routes(Some(machine_id), service),
-        |routed| !routed.contains(container_id),
+        || client.read_routes(Some(&copy.machine_id), &copy.service),
+        |routed| !routed.contains(&copy.container_id),
         &BTreeSet::new(),
         cancellation,
-        |_| {},
         Instant::now() + ACK_WAIT,
     )
     .await
@@ -299,7 +311,6 @@ async fn wait_routes<Read>(
     satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
-    mut acked: impl FnMut(&MachineId),
     deadline: Instant,
 ) -> Result<Waited, RpcError>
 where
@@ -316,7 +327,6 @@ where
         let waiting = still_waiting(&read, &satisfied);
         for machine in read.routes.keys() {
             if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
-                acked(machine);
                 progressed = Instant::now();
             }
         }
@@ -425,15 +435,9 @@ pub(crate) async fn hold<C: CopyLifecycle>(
         }
         Err(error) => return Err(error),
     }
-    wait_unlisted(
-        client,
-        &copy.machine_id,
-        &copy.service,
-        &copy.container_id,
-        cancellation,
-    )
-    .await
-    .map(Rotated::from)
+    wait_unlisted(client, copy, cancellation)
+        .await
+        .map(Rotated::from)
 }
 
 /// Whether taking a copy Out may leave its Service with no copy In.
@@ -461,15 +465,9 @@ pub(crate) async fn take_out<C: CopyLifecycle>(
     if let Some(refusal) = send_out(client, copy, empty).await? {
         return Ok(Rotated::Refused(refusal));
     }
-    wait_unlisted(
-        client,
-        &copy.machine_id,
-        &copy.service,
-        &copy.container_id,
-        cancellation,
-    )
-    .await
-    .map(Rotated::from)
+    wait_unlisted(client, copy, cancellation)
+        .await
+        .map(Rotated::from)
 }
 
 /// Asks the copy Out without waiting for proxies to drop it, giving the Machine's
@@ -493,10 +491,10 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
     Ok(None)
 }
 
-/// [`send_out`] after the owner was seen to read every proxy listing the new copies. Its
-/// LastIn check also needs each new copy's own In row, which reaches the owner's store
-/// apart from the acks, so a LastIn refusal is asked again every [`ACK_POLL`] until
-/// `deadline`, the owner wait's own.
+/// [`send_out`] for a copy whose owner was seen to read every proxy listing the new copies,
+/// or that publishes no Ingress Hostname and so waited on no proxy. Its LastIn check also
+/// needs each new copy's own In row, which reaches the owner's store apart from the acks,
+/// so a LastIn refusal is asked again every [`ACK_POLL`] until `deadline`.
 pub(crate) async fn send_out_listed<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
@@ -543,10 +541,12 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
         client,
         Some(&copy.machine_id),
         &copy.service,
-        listed,
+        &Listed {
+            ids: listed.clone(),
+            publishes: copy.publishes,
+        },
         &BTreeSet::new(),
         cancellation,
-        |_| {},
         deadline,
     )
     .await
