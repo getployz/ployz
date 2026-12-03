@@ -1532,7 +1532,7 @@ pub(crate) fn unsourced(
 
 /// Whether a person signed a version of `service`, or a Server verified a build of it a
 /// rule deployed in this Environment.
-fn signed_before(
+pub(crate) fn signed_before(
     tx: &mut dyn Tx,
     (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
     service: &ServiceName,

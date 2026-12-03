@@ -660,19 +660,34 @@ fn latest(
         }
     }
     let covered = deployment::versions::registry_covered(tx, (id, &frozen.namespace), &lowered)?;
-    if let Some(service) = saved.intent.services.iter().find(|service| {
-        matches!(service.config.source, ServiceSource::Image { .. })
-            && !covered.contains(&service.config.private_dns)
-            && lowered.iter().any(|spec| {
-                spec.name == service.config.private_dns
-                    && ployz_core::authority::reach(spec, crate::registry::uses_login(service))
-                        .is_some()
-            })
-    }) {
+    for service in &saved.intent.services {
+        let Some(spec) = lowered
+            .iter()
+            .find(|spec| spec.name == service.config.private_dns)
+        else {
+            continue;
+        };
+        if !matches!(service.config.source, ServiceSource::Image { .. })
+            || covered.contains(&spec.name)
+        {
+            continue;
+        }
         let name = &service.slug;
+        let why =
+            if ployz_core::authority::reach(spec, crate::registry::uses_login(service)).is_some() {
+                "reads data"
+            } else if deployment::versions::signed_before(
+                tx,
+                (id, who.organization.as_str(), &frozen.namespace),
+                &spec.name,
+            )? {
+                "ran from a signed deploy before"
+            } else {
+                continue;
+            };
         return Err(error::invalid(
             format!(
-                "{name} reads data, so it runs only an image you sign, and this deploy signs \
+                "{name} {why}, so it runs only an image you sign, and this deploy signs \
                  nothing. Deploy it with ployz deploy {name} instead."
             ),
             json!({ "service": name }),
