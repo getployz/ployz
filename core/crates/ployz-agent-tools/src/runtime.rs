@@ -436,7 +436,7 @@ service_act_tool!(
     ServiceVerb::Start,
     Gate::Never,
     idempotent = true,
-    "Start a Service's stopped containers. Running ones are left as they are. A copy a deploy stopped to replace comes back as the old version, and that stops the deploy holding it on its Server, even if the deploy is still running. service_restart never does this."
+    "Start a Service's stopped containers. Running ones are left as they are."
 );
 service_act_tool!(
     ServiceStop,

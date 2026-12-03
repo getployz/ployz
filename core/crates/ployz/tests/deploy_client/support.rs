@@ -76,8 +76,6 @@ pub(super) struct DeployService {
     pub(super) uninspectable: BTreeSet<ContainerId>,
     /// Containers whose inspect runs out of time, as when Docker stalls.
     pub(super) stalled_inspects: BTreeSet<ContainerId>,
-    /// The run each Container's inspect names as having stopped it to replace it.
-    pub(super) handed_off: BTreeMap<ContainerId, ployz_core::DeploymentLogId>,
     start_error: Option<RpcError>,
     listing_failures: Vec<MachineId>,
     pub(super) listing_blocked: Option<Arc<tokio::sync::Notify>>,
@@ -206,7 +204,6 @@ impl DeployService {
             removed: Arc::new(Mutex::new(BTreeSet::new())),
             uninspectable: BTreeSet::new(),
             stalled_inspects: BTreeSet::new(),
-            handed_off: BTreeMap::new(),
             start_error: None,
             listing_failures: Vec::new(),
             listing_blocked: None,
@@ -1264,7 +1261,7 @@ impl FakeMachine for DeployService {
                     run: None,
                     log_driver: None,
                     admission: None,
-                    handed_off: self.handed_off.get(&inspect.container_id).cloned(),
+                    handed_off: None,
                     replaced_by: None,
                 },
             )

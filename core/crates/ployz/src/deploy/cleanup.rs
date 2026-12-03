@@ -722,6 +722,12 @@ pub(crate) enum UserStarted {
     /// Started outside rotation; its health is the caller's to wait for.
     Running,
     NotIn(Option<HealthVerdict>),
+}
+
+/// How `ployz service start` of one copy ended.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ServiceStarted {
+    Started(UserStarted),
     HandedBack(HandedBack),
 }
 
@@ -786,6 +792,16 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     machine_id: &MachineId,
     container_id: &ContainerId,
 ) -> Result<UserStarted, RpcError> {
+    start_observed(client, &observe(client, machine_id, container_id).await?).await
+}
+
+/// A copy a deploy stopped to replace comes back through a Restore of that deploy, which
+/// then can no longer change the Service on `machine_id`.
+pub(crate) async fn service_start<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+) -> Result<ServiceStarted, RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
     let Some(run) = observed.handed_off.clone() else {
         return start_unless_replaced(client, &observed).await;
@@ -796,21 +812,12 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     after_restore(client, machine_id, container_id, &restored).await
 }
 
-/// Start the copy as it is, never through a Restore.
-pub(crate) async fn start_as_is<C: CopyLifecycle>(
-    client: &C,
-    machine_id: &MachineId,
-    container_id: &ContainerId,
-) -> Result<UserStarted, RpcError> {
-    start_observed(client, &observe(client, machine_id, container_id).await?).await
-}
-
 pub(crate) async fn after_restore<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
     old: &ContainerId,
     restored: &Result<HandoffsRestored, RpcError>,
-) -> Result<UserStarted, RpcError> {
+) -> Result<ServiceStarted, RpcError> {
     let restored = restored
         .as_ref()
         .map_err(|error| not_brought_back(old, error.clone()))?;
@@ -820,9 +827,9 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
         .find(|copy| copy.old == *old)
         .map(|copy| &copy.outcome);
     match outcome {
-        Some(HandoffOutcome::Restored) => Ok(UserStarted::HandedBack(HandedBack::Restored)),
+        Some(HandoffOutcome::Restored) => Ok(ServiceStarted::HandedBack(HandedBack::Restored)),
         Some(HandoffOutcome::KeptReplacement { .. }) => {
-            Ok(UserStarted::HandedBack(HandedBack::KeptReplacement))
+            Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement))
         }
         Some(HandoffOutcome::Failed { step, message }) => {
             let error = match step {
@@ -847,19 +854,21 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
 async fn start_unless_replaced<C: CopyLifecycle>(
     client: &C,
     observed: &ContainerObservation,
-) -> Result<UserStarted, RpcError> {
+) -> Result<ServiceStarted, RpcError> {
     if matches!(observed.rotation(), CopyRotation::Held(_))
         && let Some(replacement) = observed.replaced_by
     {
         match observe(client, &observed.machine_id, &replacement).await {
             Ok(now) if *now.rotation() == CopyRotation::In => {
-                return Ok(UserStarted::HandedBack(HandedBack::KeptReplacement));
+                return Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement));
             }
             Err(error) if error.code != RpcErrorCode::NotFound => return Err(error),
             Ok(_) | Err(_) => {}
         }
     }
-    start_observed(client, observed).await
+    start_observed(client, observed)
+        .await
+        .map(ServiceStarted::Started)
 }
 
 /// The copies each run stopped to replace, by the Machine it stopped them on, and the copies

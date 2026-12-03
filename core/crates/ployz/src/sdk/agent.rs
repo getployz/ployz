@@ -25,7 +25,7 @@ pub use crate::cloud::account::CloudCall;
 
 use super::Session;
 use crate::cluster::HealthWaitError;
-use crate::deploy::cleanup::{self, HandedBack, UserStarted};
+use crate::deploy::cleanup::{self, UserStarted};
 
 /// The Namespaces whose Services an answer may describe. A Server answer keeps its host
 /// totals either way; `Only` drops every Service event outside the set before counting.
@@ -605,48 +605,23 @@ impl Started {
     }
 }
 
-/// The command a start of one copy is part of.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StartOf {
-    /// A start, which brings back a copy a deploy stopped to replace through a Restore of
-    /// that deploy.
-    Start,
-    /// The start half of a restart, which starts the copy as it is.
-    Restart,
-}
-
 /// Start Container `container` on `machine`, then wait until it is healthy or past its
 /// healthcheck deadline. A copy that serves is brought back into rotation once healthy.
-/// For a [`StartOf::Start`], a copy a deploy stopped to replace comes back through a
-/// Restore of that deploy, which can then no longer change the Service on `machine`.
 ///
 /// # Errors
-/// Returns the Machine's refusal, a Conflict for a copy out of rotation (deploy again)
-/// or one left stopped because that deploy already switched to its new copy, or the
-/// transport's error when it did not answer.
+/// Returns the Machine's refusal, a Conflict for a copy out of rotation (deploy again),
+/// or the transport's error when it did not answer.
 pub async fn start_one(
     session: &Session,
     machine: MachineId,
     container: ContainerId,
-    of: StartOf,
 ) -> Result<Started, RpcError> {
     let client = session.client()?;
     session
         .until_closed(async {
-            let started = match of {
-                StartOf::Start => cleanup::user_start(&client, &machine, &container).await?,
-                StartOf::Restart => cleanup::start_as_is(&client, &machine, &container).await?,
-            };
             Ok(
-                match started {
-                    UserStarted::In | UserStarted::HandedBack(HandedBack::Restored) => {
-                        Started::Serving
-                    }
-                    UserStarted::HandedBack(HandedBack::KeptReplacement) => {
-                        return Err(RpcError::conflict(format!(
-                            "Container {container} stays stopped: the deploy already switched to its new copy."
-                        )));
-                    }
+                match cleanup::user_start(&client, &machine, &container).await? {
+                    UserStarted::In => Started::Serving,
                     UserStarted::NotIn(Some(verdict)) if verdict != HealthVerdict::Healthy => {
                         Started::Unhealthy
                     }

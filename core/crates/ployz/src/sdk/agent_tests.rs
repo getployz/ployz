@@ -13,8 +13,7 @@ use ployz_core::{
 };
 
 use super::{
-    Readable, ServiceCopy, StartOf, Started, ask, copies_of, logs, remove_one, report, start_one,
-    stop_one,
+    Readable, ServiceCopy, Started, ask, copies_of, logs, remove_one, report, start_one, stop_one,
 };
 use crate::global_fixtures::{container_id, machine, running_on};
 use crate::sdk::test_support as support;
@@ -219,7 +218,7 @@ async fn a_namespace_outside_readable_looks_absent_for_containers_and_logs() {
 
 async fn started(service: support::DeployService) -> Started {
     acted(service, |session, machine| async move {
-        start_one(&session, machine, container_id('1'), StartOf::Start).await
+        start_one(&session, machine, container_id('1')).await
     })
     .await
     .unwrap()
@@ -234,7 +233,7 @@ async fn a_start_never_routes_a_copy_no_deploy_brought_in() {
     let service = support::DeployService::new(support::machine('a', "one"));
     let rotations = service.rotations();
     let error = acted(service, |session, machine| async move {
-        start_one(&session, machine, container_id('1'), StartOf::Start).await
+        start_one(&session, machine, container_id('1')).await
     })
     .await
     .unwrap_err();
@@ -269,27 +268,6 @@ async fn a_start_of_a_held_copy_brings_it_back_in() {
 }
 
 #[tokio::test]
-async fn a_restart_starts_a_copy_a_deploy_stopped_to_replace_as_it_is() {
-    let mut service = support::DeployService::new(support::machine('a', "one"))
-        .with_rotation(container_id('1'), CopyRotation::Held(run()));
-    service.handed_off.insert(container_id('1'), run());
-    let rotations = service.rotations();
-    let started = acted(service, |session, machine| async move {
-        start_one(&session, machine, container_id('1'), StartOf::Restart).await
-    })
-    .await;
-    assert_eq!(started, Ok(Started::Serving));
-    assert_eq!(
-        rotations
-            .lock()
-            .unwrap()
-            .get(&container_id('1'))
-            .map(|rotated| &rotated.rotation),
-        Some(&CopyRotation::In)
-    );
-}
-
-#[tokio::test]
 async fn a_start_whose_health_cannot_be_read_is_unconfirmed() {
     let service = support::DeployService::new(support::machine('a', "one"))
         .with_rotation(container_id('1'), CopyRotation::Held(run()))
@@ -303,7 +281,7 @@ async fn a_start_whose_copy_cannot_be_read_starts_nothing() {
         support::DeployService::new(support::machine('a', "one")).fail_inspects("inspect failed");
     let mutations = service.mutating_rpcs();
     let error = acted(service, |session, machine| async move {
-        start_one(&session, machine, container_id('1'), StartOf::Start).await
+        start_one(&session, machine, container_id('1')).await
     })
     .await
     .unwrap_err();
@@ -317,7 +295,7 @@ async fn a_start_of_an_out_copy_is_refused_and_says_to_deploy_again() {
         .with_rotation(container_id('1'), CopyRotation::Out);
     let mutations = service.mutating_rpcs();
     let error = acted(service, |session, machine| async move {
-        start_one(&session, machine, container_id('1'), StartOf::Start).await
+        start_one(&session, machine, container_id('1')).await
     })
     .await
     .unwrap_err();

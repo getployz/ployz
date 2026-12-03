@@ -37,7 +37,7 @@ use crate::{
     context::{Connection, ConnectionSource},
     deploy::{
         CopyLifecycle, DeploySnapshot, VolumeSnapshot,
-        cleanup::{self, UserStarted},
+        cleanup::{self, ServiceStarted, UserStarted},
     },
 };
 
@@ -2027,7 +2027,7 @@ async fn hand_back(
                 container_id: old,
                 handed_back: cleanup::after_restore(client, &machine_id, &old, restored)
                     .await
-                    .and_then(admitted),
+                    .and_then(handed_back),
             }
         }
     }))
@@ -2043,13 +2043,14 @@ async fn change_container_rpc(
     cancellation: &CancellationToken,
 ) -> Result<Option<HandedBack>, RpcError> {
     match action {
-        ContainerAction::Start => cleanup::user_start(client, machine_id, container_id)
+        ContainerAction::Start => cleanup::service_start(client, machine_id, container_id)
             .await
-            .and_then(admitted),
+            .and_then(handed_back),
         ContainerAction::Restart => {
             cleanup::user_restart(client, machine_id, container_id, stop, cancellation)
                 .await
                 .and_then(admitted)
+                .map(|()| None)
         }
         ContainerAction::Stop => {
             cleanup::user_stop(client, machine_id, container_id, stop, cancellation)
@@ -2064,10 +2065,16 @@ async fn change_container_rpc(
     }
 }
 
-fn admitted(started: UserStarted) -> Result<Option<HandedBack>, RpcError> {
+fn handed_back(started: ServiceStarted) -> Result<Option<HandedBack>, RpcError> {
     match started {
-        UserStarted::In | UserStarted::Running => Ok(None),
-        UserStarted::HandedBack(handed_back) => Ok(Some(handed_back)),
+        ServiceStarted::Started(started) => admitted(started).map(|()| None),
+        ServiceStarted::HandedBack(handed_back) => Ok(Some(handed_back)),
+    }
+}
+
+fn admitted(started: UserStarted) -> Result<(), RpcError> {
+    match started {
+        UserStarted::In | UserStarted::Running => Ok(()),
         UserStarted::NotIn(health) => Err(RpcError::unavailable("The Container started but did not pass its healthcheck, so proxies do not route to it.").with_details(health
                 .and_then(ployz_core::HealthVerdict::into_failure)
                 .map_or(Value::Null, |failure| json!(failure)))),

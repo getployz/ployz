@@ -8,7 +8,7 @@ use ployz_core::{
 };
 
 use super::*;
-use crate::deploy::cleanup::{self, HandedBack, UserStarted};
+use crate::deploy::cleanup::{self, HandedBack, ServiceStarted, UserStarted};
 
 struct Recording {
     fake: Scripted,
@@ -164,6 +164,7 @@ enum Command {
 
 struct Ran {
     answer: Result<Option<UserStarted>, RpcError>,
+    handed_back: Option<HandedBack>,
     wants: Vec<ContainerWant>,
     rotation: Option<CopyRotation>,
     fake: Scripted,
@@ -175,6 +176,7 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
         signal: None,
         grace_period_seconds: None,
     };
+    let mut handed_back = None;
     let answer = match command {
         Command::Stop => cleanup::user_stop(
             &recording,
@@ -185,9 +187,14 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
         )
         .await
         .map(|()| None),
-        Command::Start => cleanup::user_start(&recording, &machine, &copy)
-            .await
-            .map(Some),
+        Command::Start => match cleanup::service_start(&recording, &machine, &copy).await {
+            Ok(ServiceStarted::Started(started)) => Ok(Some(started)),
+            Ok(ServiceStarted::HandedBack(back)) => {
+                handed_back = Some(back);
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        },
         Command::Restart => cleanup::user_restart(
             &recording,
             &machine,
@@ -206,6 +213,7 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
     recording.fake.assert_done();
     Ran {
         answer,
+        handed_back,
         wants: recording.wants(),
         rotation: recording.fake.rotation(&copy),
         fake: recording.fake,
@@ -1210,10 +1218,8 @@ async fn start_restores_a_copy_a_deploy_stopped_partway_rather_than_start_it_bes
     )
     .await;
 
-    assert_eq!(
-        ran.answer.unwrap(),
-        Some(UserStarted::HandedBack(HandedBack::Restored))
-    );
+    assert_eq!(ran.answer.unwrap(), None);
+    assert_eq!(ran.handed_back, Some(HandedBack::Restored));
     assert!(
         ran.wants.is_empty(),
         "nothing starts it beside the new copy: {:?}",
@@ -1237,10 +1243,8 @@ async fn start_keeps_a_copy_stopped_once_the_deploy_that_stopped_it_routes_its_n
     )
     .await;
 
-    assert_eq!(
-        ran.answer.unwrap(),
-        Some(UserStarted::HandedBack(HandedBack::KeptReplacement))
-    );
+    assert_eq!(ran.answer.unwrap(), None);
+    assert_eq!(ran.handed_back, Some(HandedBack::KeptReplacement));
     assert!(ran.wants.is_empty(), "{:?}", ran.wants);
     assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
     assert_eq!(ran.fake.rotation(&container('2')), Some(CopyRotation::In));
@@ -1264,10 +1268,8 @@ async fn a_second_start_leaves_a_copy_stopped_once_its_own_replacement_took_over
 
     let ran = run_command(Command::Start, Recording::of(fake)).await;
 
-    assert_eq!(
-        ran.answer.unwrap(),
-        Some(UserStarted::HandedBack(HandedBack::KeptReplacement))
-    );
+    assert_eq!(ran.answer.unwrap(), None);
+    assert_eq!(ran.handed_back, Some(HandedBack::KeptReplacement));
     assert!(ran.wants.is_empty(), "{:?}", ran.wants);
     assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
 }
