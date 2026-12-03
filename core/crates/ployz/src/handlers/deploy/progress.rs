@@ -3072,7 +3072,6 @@ mod tests {
                 "edge".to_owned(),
                 ployz_core::deploy_progress::ServerWait {
                     step: ployz_core::ServerStep::Creating,
-                    slow_disk: true,
                 }
             ))
         );

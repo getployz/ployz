@@ -243,9 +243,6 @@ fn stored_log<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ServerWait {
     pub step: ServerStep,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub slow_disk: bool,
 }
 
 impl ServerWait {
@@ -256,7 +253,6 @@ impl ServerWait {
         }
         Some(Self {
             step: work.phase.step(),
-            slow_disk: work.slow_disk,
         })
     }
 }

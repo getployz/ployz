@@ -16,9 +16,6 @@ pub struct ServerWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub busy_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub slow_disk: bool,
 }
 
 impl ServerWork {

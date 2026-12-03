@@ -62,7 +62,6 @@ fn frame(phase: ServerPhase) -> OpaquePayload {
     ProgressFrame::Progress(ServerWork {
         phase,
         busy_ms: None,
-        slow_disk: false,
     })
     .encode()
     .unwrap()
