@@ -308,7 +308,7 @@ impl Downloads {
         }
     }
 
-    fn phase(&self) -> ployz_core::ServerPhase {
+    pub(crate) fn phase(&self) -> ployz_core::ServerPhase {
         let count = |layers: &std::collections::BTreeSet<String>| {
             u32::try_from(layers.len()).unwrap_or(u32::MAX)
         };
