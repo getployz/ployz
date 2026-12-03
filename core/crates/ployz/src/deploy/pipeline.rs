@@ -656,6 +656,10 @@ async fn plan_gathered(
             }
         }
     };
+    let hints = match &rows {
+        Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
+        Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::Unread,
+    };
     let snapshot = Box::pin(gather_deploy_snapshot(
         client,
         machines,
@@ -664,7 +668,8 @@ async fn plan_gathered(
         pruning_through,
     ))
     .await?;
-    let plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    let mut plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    plan.hint_images(hints);
     Ok((plan, CensusTail::default()))
 }
 
@@ -720,9 +725,10 @@ async fn plan_scoped(
             why: Box::new(why.clone()),
         });
     }
-    let plan = finish_preview(client, &snapshot, intent, plan)
+    let mut plan = finish_preview(client, &snapshot, intent, plan)
         .await
         .map_err(refused)?;
+    plan.hint_images(crate::image::ImageHints::of(view));
     Ok((plan, tail))
 }
 

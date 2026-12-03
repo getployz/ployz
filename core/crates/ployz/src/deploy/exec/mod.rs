@@ -338,7 +338,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut restoring = FuturesUnordered::new();
     let mut restored = BTreeSet::new();
     let auth = plan.registry_logins();
-    let holders = &ImageHolders::default();
+    let holders = &ImageHolders::hinted_by(plan.facts().image_hints.clone());
     let mut pulling_step =
         (!pulls.is_empty()).then(|| progress.step(StepName::PullingImages, None));
     let mut pull_failed = false;

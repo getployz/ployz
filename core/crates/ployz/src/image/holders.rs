@@ -1,10 +1,10 @@
 //! Which Servers hold each image as one Deploy's peer pulls see them, and which of them
 //! serves the next pull.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ployz_core::{MachineId, MachineImages, MachineObservation};
+use ployz_core::{ImageDigest, MachineId, MachineImages, MachineObservation, RuntimeView};
 use tokio::sync::{Notify, OnceCell};
 
 /// How many peer pulls one holder serves at once. A Deploy's pulls start together, so
@@ -16,6 +16,60 @@ const PULLS_PER_HOLDER: usize = 2;
 /// Each answering Machine's image store, listed once for one image.
 pub(super) type Stores = OnceCell<Vec<(MachineId, MachineImages)>>;
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct PinnedImage {
+    host: String,
+    repository: String,
+    digest: ImageDigest,
+}
+
+pub(super) fn pinned(image: &str) -> Option<PinnedImage> {
+    let named = ployz_core::registry_image(image).ok()?;
+    Some(PinnedImage {
+        host: named.host,
+        repository: named.repository,
+        digest: named.digest?,
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Pool {
+    Hinted,
+    Everyone,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) enum ImageHints {
+    #[default]
+    Unread,
+    Read(BTreeMap<PinnedImage, BTreeSet<MachineId>>),
+}
+
+impl ImageHints {
+    pub(crate) fn of(view: &RuntimeView) -> Self {
+        let mut hints = BTreeMap::<_, BTreeSet<_>>::new();
+        for container in view.containers() {
+            if let Some(image) = pinned(&container.resolved_spec.container.image) {
+                hints.entry(image).or_default().insert(container.machine_id);
+            }
+        }
+        Self::Read(hints)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running(image: &str, machines: impl IntoIterator<Item = MachineId>) -> Self {
+        let image = pinned(image).expect("a test hints a pinned image");
+        Self::Read(BTreeMap::from([(image, machines.into_iter().collect())]))
+    }
+
+    pub(super) fn owners(&self, image: &PinnedImage) -> Option<BTreeSet<MachineId>> {
+        match self {
+            Self::Unread => None,
+            Self::Read(hints) => Some(hints.get(image).cloned().unwrap_or_default()),
+        }
+    }
+}
+
 /// Which Servers hold each image, as one Deploy's pulls see them: the Machines are
 /// listed once and each image's stores once, however many Servers pull it, and a
 /// destination joins the holders once its peer pull succeeds. A failed Machines listing
@@ -24,12 +78,30 @@ pub(super) type Stores = OnceCell<Vec<(MachineId, MachineImages)>>;
 #[derive(Default)]
 pub(crate) struct ImageHolders {
     pub(super) machines: OnceCell<Vec<MachineObservation>>,
+    pub(super) hints: ImageHints,
     stores: Mutex<BTreeMap<String, Arc<Stores>>>,
+    hinted: Mutex<BTreeMap<(String, String), Arc<Stores>>>,
     /// Keyed by image and destination architecture, since a holder serves the variant it holds.
-    sources: Mutex<BTreeMap<(String, String), Arc<Sources>>>,
+    sources: Mutex<BTreeMap<(String, String, Pool), Arc<Sources>>>,
 }
 
 impl ImageHolders {
+    pub(crate) fn hinted_by(hints: ImageHints) -> Self {
+        Self {
+            hints,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn hinted_stores(&self, image: &str, architecture: &str) -> Arc<Stores> {
+        self.hinted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((image.to_owned(), architecture.to_owned()))
+            .or_default()
+            .clone()
+    }
+
     pub(super) fn stores(&self, image: &str) -> Arc<Stores> {
         self.stores
             .lock()
@@ -45,12 +117,13 @@ impl ImageHolders {
         &self,
         image: &str,
         architecture: &str,
+        pool: Pool,
         listed: impl FnOnce() -> Vec<(MachineId, String)>,
     ) -> Arc<Sources> {
         self.sources
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry((image.to_owned(), architecture.to_owned()))
+            .entry((image.to_owned(), architecture.to_owned(), pool))
             .or_insert_with(|| Arc::new(Sources::new(listed())))
             .clone()
     }
