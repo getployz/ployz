@@ -183,7 +183,7 @@ impl LocalMachine {
                 held.mutate(&local.owner, move |store, held| {
                     let record = store.record();
                     record.require_participating()?;
-                    let now = approvals.observed_now(Timestamp::now())?;
+                    let now = approvals.observed_now_blocking(store, Timestamp::now)?;
                     let trusted = record.trusted_keys();
                     let facts = KeyFacts {
                         trusted: &trusted,

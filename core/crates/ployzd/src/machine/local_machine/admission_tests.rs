@@ -226,11 +226,12 @@ async fn admitted_by_ci(fixture: &Fixture, spec: &Value) -> AdmittedBy {
 }
 
 /// What `start_checked` decides for an Operator's start of a Container kept under `by`.
-fn start(fixture: &Fixture, by: &AdmittedBy) -> Result<(), AuthorityRefusal> {
+async fn start(fixture: &Fixture, by: &AdmittedBy) -> Result<(), AuthorityRefusal> {
     fixture
         .machine
         .standing()
         .admits(by, Error::ApprovalRecord)
+        .await
         .unwrap()
 }
 
@@ -248,7 +249,7 @@ async fn a_kept_start_stops_once_the_grant_narrows_to_its_service_or_moves_to_an
     let service = fixture.sealing.identity.service;
     trust(&fixture, grant(&fixture, None, Vec::new(), 1)).await;
     let kept = admitted_by_ci(&fixture, &opening_shared(&fixture)).await;
-    assert_eq!(start(&fixture, &kept), Ok(()));
+    assert_eq!(start(&fixture, &kept).await, Ok(()));
 
     trust(
         &fixture,
@@ -256,13 +257,17 @@ async fn a_kept_start_stops_once_the_grant_narrows_to_its_service_or_moves_to_an
     )
     .await;
     assert_eq!(
-        start(&fixture, &kept),
+        start(&fixture, &kept).await,
         Err(out_of_scope("Sealed values outside its places")),
         "a Service place holds no Shared value it opened"
     );
 
     trust(&fixture, grant(&fixture, None, Vec::new(), 3)).await;
-    assert_eq!(start(&fixture, &kept), Ok(()), "widened again by a person");
+    assert_eq!(
+        start(&fixture, &kept).await,
+        Ok(()),
+        "widened again by a person"
+    );
 
     trust(
         &fixture,
@@ -270,7 +275,7 @@ async fn a_kept_start_stops_once_the_grant_narrows_to_its_service_or_moves_to_an
     )
     .await;
     assert_eq!(
-        start(&fixture, &kept),
+        start(&fixture, &kept).await,
         Err(out_of_scope("a version of this Service"))
     );
 }
@@ -283,10 +288,10 @@ async fn a_kept_start_after_its_key_is_removed_says_the_key_went_and_to_deploy_a
     let fixture = fixture().await;
     trust(&fixture, grant(&fixture, None, Vec::new(), 1)).await;
     let kept = admitted_by_ci(&fixture, &opening_shared(&fixture)).await;
-    assert_eq!(start(&fixture, &kept), Ok(()));
+    assert_eq!(start(&fixture, &kept).await, Ok(()));
 
     remove_ci(&fixture).await;
-    let refused = start(&fixture, &kept).unwrap_err();
+    let refused = start(&fixture, &kept).await.unwrap_err();
     assert_eq!(
         super::refusal_text(&refused),
         "The key that approved this was rotated or removed; deploy again."
@@ -302,7 +307,7 @@ async fn a_kept_start_of_the_spec_a_person_signed_survives_its_key_removal() {
     let kept = admitted_by_ci(&fixture, &approved(&opening_shared(&fixture))).await;
 
     remove_ci(&fixture).await;
-    assert_eq!(start(&fixture, &kept), Ok(()));
+    assert_eq!(start(&fixture, &kept).await, Ok(()));
 }
 
 async fn remove_ci(fixture: &Fixture) {
@@ -328,11 +333,11 @@ async fn a_kept_start_stops_once_the_grant_drops_its_volume() {
     let fixture = fixture().await;
     trust(&fixture, grant(&fixture, None, vec![data_entry()], 1)).await;
     let kept = admitted_by_ci(&fixture, &mounting_data()).await;
-    assert_eq!(start(&fixture, &kept), Ok(()));
+    assert_eq!(start(&fixture, &kept).await, Ok(()));
 
     trust(&fixture, grant(&fixture, None, Vec::new(), 2)).await;
     assert_eq!(
-        start(&fixture, &kept),
+        start(&fixture, &kept).await,
         Err(AuthorityRefusal::VolumeNotGranted {
             code: ci().public().code(),
             kind: KeyKind::Ci,
@@ -351,9 +356,12 @@ async fn a_container_kept_before_its_reach_starts_for_a_device_but_not_a_grant()
         reach: None,
     };
 
-    assert_eq!(start(&fixture, &kept_by(fixture.signer.public())), Ok(()));
     assert_eq!(
-        start(&fixture, &kept_by(ci().public())),
+        start(&fixture, &kept_by(fixture.signer.public())).await,
+        Ok(())
+    );
+    assert_eq!(
+        start(&fixture, &kept_by(ci().public())).await,
         Err(AuthorityRefusal::Mismatch {
             field: MismatchField::KeptReach
         })
@@ -599,7 +607,7 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
             true,
         )],
     );
-    let floor = || {
+    let floor = async || {
         fixture
             .machine
             .approvals
@@ -609,6 +617,7 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
                 Timestamp::now(),
                 Error::ApprovalRecord,
             )
+            .await
             .unwrap()
             .0
     };
@@ -618,7 +627,7 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
             .await
             .is_ok()
     );
-    assert_eq!(floor(), None);
+    assert_eq!(floor().await, None);
 
     let mut placed = spec.clone();
     placed["placement"] = json!({"constraints": ["node.labels.region==eu"]});
@@ -648,7 +657,7 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
     );
 
     assert!(start_on(&machine, "app_data", &start).await.is_ok());
-    assert!(floor().is_some(), "the start itself keeps the forget");
+    assert!(floor().await.is_some(), "the start itself keeps the forget");
 }
 
 /// An Operator's unsigned create of a Service that reaches no data runs, and so does a

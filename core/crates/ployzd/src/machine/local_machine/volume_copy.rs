@@ -46,11 +46,11 @@ impl LocalMachine {
     ///
     /// # Errors
     /// Returns [`Error::PreviewRefused`] for another Server's preview or a closing one.
-    pub(crate) fn admit_preview_arrival(&self, name: &DockerVolumeName) -> Result<(), Error> {
+    pub(crate) async fn admit_preview_arrival(&self, name: &DockerVolumeName) -> Result<(), Error> {
         ployz_core::admit_preview_arrival(&self.record().id(), name)
             .map_err(Error::PreviewRefused)?;
         match ployz_core::PreviewNamespace::holding(name) {
-            Some(preview) => self.admit_preview_runs(preview.namespace()),
+            Some(preview) => self.admit_preview_runs(preview.namespace()).await,
             None => Ok(()),
         }
     }
@@ -61,13 +61,14 @@ impl LocalMachine {
     ///
     /// # Errors
     /// Returns [`Error::PreviewRefused`] for another Server's preview or a closing one.
-    pub(crate) fn open_preview_arrival(&self, name: &DockerVolumeName) -> Result<(), Error> {
+    pub(crate) async fn open_preview_arrival(&self, name: &DockerVolumeName) -> Result<(), Error> {
         ployz_core::admit_preview_arrival(&self.record().id(), name)
             .map_err(Error::PreviewRefused)?;
         match ployz_core::PreviewNamespace::holding(name) {
             Some(preview) => self
                 .approvals
-                .open_preview(preview.namespace())?
+                .open_preview(preview.namespace())
+                .await?
                 .map_err(Error::PreviewRefused),
             None => Ok(()),
         }
@@ -84,7 +85,7 @@ impl LocalMachine {
         request: SetVolumeCopyRequest,
     ) -> Result<Copy, Error> {
         if !matches!(request.want, WantedCopy::Forget { .. } | WantedCopy::Floor) {
-            self.admit_preview_arrival(&request.name)?;
+            self.admit_preview_arrival(&request.name).await?;
         }
         // The spec of the Container this request's start creates, when it creates one,
         // which the create checks again under its turn.
@@ -153,7 +154,11 @@ impl LocalMachine {
         // free the next request to plan against a cut still running. The task runs this
         // one transition and ends when ZFS or Docker answers; it never retries or starts
         // other work.
-        tokio::spawn(async move { switch.set_copy_planned(request, admitted).await }).await?
+        switch
+            .finish_detached(move |switch| async move {
+                switch.set_copy_planned(request, admitted).await
+            })
+            .await
     }
 
     /// Volume.Seed, under the switch lock.
@@ -165,9 +170,9 @@ impl LocalMachine {
         &self,
         request: &SeedVolumeRequest,
     ) -> Result<VolumeCopyView, Error> {
-        self.admit_preview_arrival(&request.into)?;
+        self.admit_preview_arrival(&request.into).await?;
         let switch = self.lock_switch().await?;
-        switch.admit_preview_arrival(&request.into)?;
+        switch.admit_preview_arrival(&request.into).await?;
         // Only a Full caller seeds, checked under the switch: the Machine API refused an
         // Operator on arrival, and a key that lost its Device slot since is one now.
         switch.full_caller()?;
@@ -177,10 +182,15 @@ impl LocalMachine {
         if let Some(r#gen) = request.r#gen {
             switch.check_gen(&request.into, r#gen).await?;
         }
-        // Opened once the Seed is admitted, so a refused one opens no preview.
-        switch.open_preview_arrival(&request.into)?;
+        let request = request.clone();
         switch
-            .finish_verb("SeedVolume", VOLUME_SEED_ROUTE, request.clone())
+            .finish_detached(move |switch| async move {
+                // Opened once the Seed is admitted, so a refused one opens no preview.
+                switch.open_preview_arrival(&request.into).await?;
+                switch
+                    .volume_verb("SeedVolume", VOLUME_SEED_ROUTE, &request)
+                    .await
+            })
             .await
     }
 
@@ -202,54 +212,58 @@ impl LocalMachine {
         &self,
         request: SeedCopyRequest,
     ) -> Result<VolumeCopyView, Error> {
-        self.admit_preview_arrival(&request.seed.into)?;
+        self.admit_preview_arrival(&request.seed.into).await?;
         let switch = self.lock_switch().await?;
-        switch.admit_preview_arrival(&request.seed.into)?;
+        switch.admit_preview_arrival(&request.seed.into).await?;
         if let Some(r#gen) = request.seed.r#gen {
             switch.check_gen(&request.seed.into, r#gen).await?;
         }
-        let record = switch.record();
-        if !record.has_cluster_identity() {
-            return Err(Error::NotParticipating);
-        }
-        let trusted = record.trusted_keys();
-        let read = Timestamp::now();
-        let now = self.approvals.observed_now(read)?;
-        let facts = CopyFacts {
-            trusted: &trusted,
-            cluster: self.cluster_key(record.phase()),
-            machine: record.id(),
-            now,
-        };
-        let verified =
-            copy::verify(&request.step, &request.seed, &facts).map_err(Error::CopyRefused)?;
-        let birth = verified.origin().map_err(|error| {
-            Error::CopyRefused(AuthorityRefusal::Malformed {
-                purpose: Purpose::Workflow,
-                problem: error.to_string(),
-            })
-        })?;
-        // Opened once the step is admitted, so a refused one opens no preview.
-        switch.open_preview_arrival(&request.seed.into)?;
-        self.approvals.take_copy(&verified)?;
-        let step = &verified.step;
-        let seed = SeedCopy {
-            seed: request.seed,
-            copy: CopyBinding {
-                birth,
-                source: step.origin,
-                taken_at: step.taken_at,
-                step: verified.digest,
-                window: match verified.window {
-                    CopyWindow::Open => StartWindow::Open {
-                        closes: plugin_closes(&verified, (read, now)),
-                    },
-                    CopyWindow::Closed => StartWindow::Closed,
-                },
-            },
-        };
         switch
-            .finish_verb::<VolumeCopyView, _>("SeedCopy", VOLUME_SEED_COPY_ROUTE, seed)
+            .finish_detached(move |switch| async move {
+                let record = switch.record();
+                if !record.has_cluster_identity() {
+                    return Err(Error::NotParticipating);
+                }
+                let trusted = record.trusted_keys();
+                let read = Timestamp::now();
+                let now = switch.approvals.observed_now(move || read).await?;
+                let facts = CopyFacts {
+                    trusted: &trusted,
+                    cluster: switch.cluster_key(record.phase()),
+                    machine: record.id(),
+                    now,
+                };
+                let verified = copy::verify(&request.step, &request.seed, &facts)
+                    .map_err(Error::CopyRefused)?;
+                let birth = verified.origin().map_err(|error| {
+                    Error::CopyRefused(AuthorityRefusal::Malformed {
+                        purpose: Purpose::Workflow,
+                        problem: error.to_string(),
+                    })
+                })?;
+                // Opened once the step is admitted, so a refused one opens no preview.
+                switch.open_preview_arrival(&request.seed.into).await?;
+                switch.approvals.take_copy(&verified).await?;
+                let step = &verified.step;
+                let seed = SeedCopy {
+                    seed: request.seed,
+                    copy: CopyBinding {
+                        birth,
+                        source: step.origin,
+                        taken_at: step.taken_at,
+                        step: verified.digest,
+                        window: match verified.window {
+                            CopyWindow::Open => StartWindow::Open {
+                                closes: plugin_closes(&verified, (read, now)),
+                            },
+                            CopyWindow::Closed => StartWindow::Closed,
+                        },
+                    },
+                };
+                switch
+                    .volume_verb::<VolumeCopyView>("SeedCopy", VOLUME_SEED_COPY_ROUTE, &seed)
+                    .await
+            })
             .await
     }
 
@@ -300,8 +314,9 @@ impl LocalMachine {
         &self,
         request: &ployz_core::RestoreTrashRequest,
     ) -> Result<ployz_core::TrashRestored, Error> {
-        self.admit_trash(request.approval.as_ref(), request.into())?;
-        let _switch = self.lock_switch().await?;
+        self.admit_trash(request.approval.as_ref(), request.into())
+            .await?;
+        let switch = self.lock_switch().await?;
         let trash: ployz_core::TrashList = self
             .volume_verb(
                 "ListTrash",
@@ -318,13 +333,20 @@ impl LocalMachine {
                     id: request.id.to_string(),
                 })
             })?;
-        self.open_preview_arrival(&entry.name)?;
-        self.volume_verb(
-            "RestoreTrash",
-            crate::volume_copy::TRASH_RESTORE_ROUTE,
-            request,
-        )
-        .await
+        let name = entry.name.clone();
+        let request = request.clone();
+        switch
+            .finish_detached(move |switch| async move {
+                switch.open_preview_arrival(&name).await?;
+                switch
+                    .volume_verb(
+                        "RestoreTrash",
+                        crate::volume_copy::TRASH_RESTORE_ROUTE,
+                        &request,
+                    )
+                    .await
+            })
+            .await
     }
 
     /// Destroy the Trash entries `request` names, refused before the plugin changes
@@ -338,7 +360,8 @@ impl LocalMachine {
         &self,
         request: &ployz_core::EmptyTrashRequest,
     ) -> Result<ployz_core::TrashEmptied, Error> {
-        self.admit_trash(request.approval.as_ref(), request.into())?;
+        self.admit_trash(request.approval.as_ref(), request.into())
+            .await?;
         self.volume_verb("EmptyTrash", crate::volume_copy::TRASH_EMPTY_ROUTE, request)
             .await
     }
@@ -346,7 +369,7 @@ impl LocalMachine {
     /// Whether this caller may restore or empty what `ask` names: a Full caller always,
     /// an Operator only with a person's approval of it on this Machine, read against this
     /// Machine's floored clock and the keys it trusts now.
-    fn admit_trash(
+    async fn admit_trash(
         &self,
         approval: Option<&Signed<TrashApproval>>,
         ask: TrashAsk<'_>,
@@ -363,7 +386,7 @@ impl LocalMachine {
             trusted: &trusted,
             cluster: self.cluster_key(record.phase()),
             machine: record.id(),
-            now: self.approvals.observed_now(Timestamp::now())?,
+            now: self.approvals.observed_now(Timestamp::now).await?,
         };
         let approver = trash::verify(approval, ask, &facts).map_err(Error::TrashRefused)?;
         tracing::info!(%approver, "Trash change approved");
@@ -398,7 +421,19 @@ impl SwitchGuard {
         T: serde::de::DeserializeOwned + Send + 'static,
         R: serde::Serialize + Send + Sync + 'static,
     {
-        tokio::spawn(async move { self.volume_verb(verb, route, &request).await }).await?
+        self.finish_detached(move |switch| async move {
+            switch.volume_verb(verb, route, &request).await
+        })
+        .await
+    }
+
+    async fn finish_detached<T, F, Fut>(self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Self) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        tokio::spawn(work(self)).await?
     }
 
     async fn set_copy_planned(
@@ -413,7 +448,7 @@ impl SwitchGuard {
             r#gen,
         } = request;
         if !matches!(want, WantedCopy::Forget { .. } | WantedCopy::Floor) {
-            self.open_preview_arrival(&name)?;
+            self.open_preview_arrival(&name).await?;
         }
         // Checked again at the scope the caller holds under the switch, before any effect:
         // a caller that lost its Device slot while this queued promotes nothing for a start

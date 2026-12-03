@@ -21,7 +21,10 @@ use ployz_decide::service_floor::{self, Refused, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, RecordOwner, Scope};
+use super::{
+    Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
+    Scope,
+};
 use crate::docker::ContainerRuntime;
 
 /// Who admitted a Container, and when, kept with it for as long as it exists.
@@ -145,7 +148,7 @@ impl Standing {
     /// below it, a generation for a rule a newer one replaced, an admission for a rule
     /// this Machine has no mark of, and no Cluster identity when the Sealing Key file can't
     /// be read on a Machine that keeps a floor.
-    pub(crate) fn admits<E>(
+    pub(crate) async fn admits<E: From<LogUnavailable> + Send + 'static>(
         &self,
         by: &AdmittedBy,
         unread: fn(io::Error) -> E,
@@ -159,17 +162,20 @@ impl Standing {
         // tell which apply, and refuses rather than read none.
         let cluster = match super::held_key(&self.owner, record.phase()) {
             Some(cluster) => Some(cluster),
-            None if self.rules.keeps_floors(unread)? => {
+            None if self.rules.keeps_floors(unread).await? => {
                 return Ok(Err(AuthorityRefusal::NoClusterIdentity));
             }
             None => None,
         };
-        let floor = |service| match cluster {
-            Some(cluster) => Ok(self
-                .rules
-                .floor(cluster, service, Timestamp::now(), unread)?
-                .0),
-            None => Ok(None),
+        let floor = async |service| -> Result<Option<Timestamp>, E> {
+            match cluster {
+                Some(cluster) => Ok(self
+                    .rules
+                    .floor(cluster, service, Timestamp::now(), unread)
+                    .await?
+                    .0),
+                None => Ok(None),
+            }
         };
         let stands = |at, floor: Option<Timestamp>| match floor {
             Some(below) if !service_floor::keys_stand([(true, at)], floor) => {
@@ -183,7 +189,7 @@ impl Standing {
                 keys,
                 reach,
             } => {
-                let floor = floor(service)?;
+                let floor = floor(service).await?;
                 let covers =
                     |key: &KeptKey| trusted.covers_kept(&key.approver(), service, reach.as_ref());
                 let held = keys.iter().map(|(key, at)| (covers(key).is_ok(), *at));
@@ -205,9 +211,9 @@ impl Standing {
                 rule,
                 generation,
                 issued_at,
-            } => match self.rules.rule_generation(*rule, unread)? {
+            } => match self.rules.rule_generation(*rule, unread).await? {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
-                Some(newest) if newest == *generation => stands(*issued_at, floor(service)?),
+                Some(newest) if newest == *generation => stands(*issued_at, floor(service).await?),
                 Some(_) => Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::Generation,
                 }),
@@ -215,7 +221,7 @@ impl Standing {
                     field: MismatchField::Admission,
                 }),
             },
-            AdmittedBy::Local { service, at } => stands(*at, floor(service)?),
+            AdmittedBy::Local { service, at } => stands(*at, floor(service).await?),
             AdmittedBy::Free => Ok(()),
         })
     }
@@ -382,12 +388,12 @@ impl AdmittedSpec {
     ///
     /// # Errors
     /// As [`Standing::admits`].
-    pub(crate) fn still_holds<E>(
+    pub(crate) async fn still_holds<E: From<LogUnavailable> + Send + 'static>(
         &self,
         unread: fn(io::Error) -> E,
     ) -> Result<Result<(), AuthorityRefusal>, E> {
         match &self.standing {
-            Some(standing) => standing.admits(&self.by, unread),
+            Some(standing) => standing.admits(&self.by, unread).await,
             None => Ok(Ok(())),
         }
     }
@@ -542,7 +548,10 @@ impl LocalMachine {
         let service =
             QualifiedService::new(new.slot.namespace.clone(), new.resolved_spec.name.clone());
         if !versions.is_empty() {
-            match self.approved_versions(new, &service, versions, &mut budget, admit)? {
+            match self
+                .approved_versions(new, &service, versions, &mut budget, admit)
+                .await?
+            {
                 Ok(by) => return admitted(by, None, None, None),
                 // A creation at Full access would hide that the forget failed.
                 Err(refusal) if asks_to_forget(versions, &self.record().trusted_keys()) => {
@@ -576,7 +585,7 @@ impl LocalMachine {
                     field: MismatchField::Payload,
                 })
             })?;
-            self.full_access(full, service.clone(), reach)?
+            self.full_access(full, service.clone(), reach).await?
         } else if let Some(reach) = needs_signature(
             creation(new),
             new.registry_auth.is_some() || new.registry_login.is_some(),
@@ -638,7 +647,7 @@ impl LocalMachine {
     /// The outer error is [`Error::ApprovalRecord`], when the floor cannot be read or
     /// written. The inner one is the refusal of the versions, or of the first time
     /// refused.
-    fn approved_versions(
+    async fn approved_versions(
         &self,
         new: &NewContainer,
         service: &QualifiedService,
@@ -674,13 +683,11 @@ impl LocalMachine {
                 forget: approved.forget_older,
             })
             .collect();
-        let keys = match self.approvals.admit_versions(
-            cluster,
-            service,
-            &signatures,
-            Timestamp::now(),
-            admit,
-        )? {
+        let keys = match self
+            .approvals
+            .admit_versions(cluster, service, signatures, Timestamp::now(), admit)
+            .await?
+        {
             Ok(keys) => keys,
             Err(refused) => return Ok(Err(floor_refusal(refused))),
         };
@@ -715,7 +722,7 @@ impl LocalMachine {
     /// Returns [`Error::NeedsFullScope`] when the connection's key is no longer a Device
     /// here: it was removed after the call arrived, and [`Error::ApprovalRecord`] when the
     /// floor cannot be read.
-    fn full_access(
+    async fn full_access(
         &self,
         full: FullCaller,
         service: QualifiedService,
@@ -724,12 +731,10 @@ impl LocalMachine {
         let record = self.record();
         let at = match self.cluster_key(record.phase()) {
             Some(cluster) => {
-                let (floor, now) = self.approvals.floor(
-                    cluster,
-                    &service,
-                    Timestamp::now(),
-                    Error::ApprovalRecord,
-                )?;
+                let (floor, now) = self
+                    .approvals
+                    .floor(cluster, &service, Timestamp::now(), Error::ApprovalRecord)
+                    .await?;
                 floor.map_or(now, |floor| floor.max(now))
             }
             None => Timestamp::now(),
@@ -933,7 +938,8 @@ impl Checked {
             .filter(|admitted| !operator || admitted.signed())
             .ok_or_else(|| start_refused(resolved_spec, MismatchField::VolumeStart))?;
         admitted
-            .still_holds(Error::ApprovalRecord)?
+            .still_holds(Error::ApprovalRecord)
+            .await?
             .map_err(Error::DeployRefused)
     }
 
@@ -962,11 +968,15 @@ impl Checked {
             preview
                 .admit_on(&self.record().id())
                 .map_err(Error::PreviewRefused)?;
-            self.admit_preview_runs(preview.namespace())?;
+            self.admit_preview_runs(preview.namespace()).await?;
         }
         if let Scope::Operator = self.scope() {
             let refusal = match containers.lifecycle().admitted_by(id).await? {
-                Some(by) => self.standing().admits(&by, Error::ApprovalRecord)?.err(),
+                Some(by) => self
+                    .standing()
+                    .admits(&by, Error::ApprovalRecord)
+                    .await?
+                    .err(),
                 None => Some(AuthorityRefusal::Mismatch {
                     field: MismatchField::KeptAdmission,
                 }),
