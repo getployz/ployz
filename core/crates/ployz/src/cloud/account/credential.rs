@@ -90,6 +90,11 @@ pub(crate) fn env_token() -> Option<Result<String, LoginError>> {
     })
 }
 
+pub(crate) fn only_retired_token_set() -> bool {
+    env_token().is_none()
+        && std::env::var(crate::env::TOKEN).is_ok_and(|token| !token.trim().is_empty())
+}
+
 fn pasted(token: Option<String>) -> Option<String> {
     token
         .map(|token| token.trim().to_owned())

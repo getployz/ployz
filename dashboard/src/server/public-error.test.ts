@@ -3,6 +3,7 @@ import { Cause, Data } from "effect";
 import { SqlError, UnknownError } from "effect/unstable/sql/SqlError";
 import { describe, expect, it, vi } from "vitest";
 import { StoreRefused } from "#/lib/refusal";
+import { runnerRefusal } from "#/modules/config-store/store-refusal";
 import {
   Conflict,
   encodePublicBoundaryError,
@@ -311,4 +312,17 @@ describe("encodePublicError", () => {
 it("tells a client sending an unknown Cloud token how to make a key, and any other unauthenticated one nothing more", () => {
   expect(encodePublicError(new UnknownToken()).message).toContain("ployz key add --ci");
   expect(encodePublicError(new Unauthorized()).message).toBe("Authentication is required.");
+});
+
+it("tells a build runner why the Store refused it in Cloud's own words when the Store names a reason, and nothing more otherwise", async () => {
+  const named = publicErrorResponse(runnerRefusal(new StoreRefused({
+    code: "not_found", message: "No build holds run 0190abcd", details: { reason: "no_build" },
+  })));
+  expect(named.status).toBe(404);
+  expect(named.headers.get("ployz-refusal-reason")).toBe("no_build");
+  expect((await named.json()).message).toContain("automatic deploy rule for its branch is on and approved");
+
+  const unknown = publicErrorResponse(runnerRefusal(new StoreRefused({ code: "conflict", message: "row 0190 locked", details: { reason: "locked" } })));
+  expect(unknown.headers.get("ployz-refusal-reason")).toBeNull();
+  expect((await unknown.json()).message).toBe("The request conflicts with the current state.");
 });

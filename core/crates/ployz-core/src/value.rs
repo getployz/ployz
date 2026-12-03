@@ -798,6 +798,94 @@ impl fmt::Display for DockerVolumeId {
     }
 }
 
+/// Which copy a Docker Volume name designates on its Machine, as that Machine read it:
+/// `zfs:<guid>:<generation>` for a Provisioned Volume's root, which every promote or seed
+/// landing on the Machine numbers again, and `docker:<birth>:<inode>` for the directory
+/// Docker made for a plain Volume. Only the
+/// Machine that minted it reads inside it; everyone else compares it by equality alone,
+/// so a kind added later never breaks an older reader. A copy made again under the same
+/// name never carries an earlier copy's.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(transparent)]
+pub struct VolumeIncarnation(String);
+
+impl VolumeIncarnation {
+    #[must_use]
+    pub fn zfs(guid: u64, generation: u64) -> Self {
+        Self(format!("zfs:{guid}:{generation}"))
+    }
+
+    /// A plain Docker Volume, by when the directory Docker made for it was born, in Unix
+    /// time, and its inode.
+    #[must_use]
+    pub fn docker(seconds: i64, nanos: u32, inode: u64) -> Self {
+        Self(format!("docker:{seconds}.{nanos:09}:{inode}"))
+    }
+}
+
+impl fmt::Display for VolumeIncarnation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Which copy of a Docker Volume a delete takes. On the wire `incarnation` is absent for
+/// [`Self::ByName`].
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(from = "Option<VolumeIncarnation>", into = "Option<VolumeIncarnation>")]
+pub enum VolumeMatch {
+    #[default]
+    ByName,
+    Exact(VolumeIncarnation),
+}
+
+impl VolumeMatch {
+    #[must_use]
+    pub const fn is_by_name(&self) -> bool {
+        matches!(self, Self::ByName)
+    }
+}
+
+impl From<Option<VolumeIncarnation>> for VolumeMatch {
+    fn from(incarnation: Option<VolumeIncarnation>) -> Self {
+        incarnation.map_or(Self::ByName, Self::Exact)
+    }
+}
+
+impl From<VolumeMatch> for Option<VolumeIncarnation> {
+    fn from(copy: VolumeMatch) -> Self {
+        match copy {
+            VolumeMatch::ByName => None,
+            VolumeMatch::Exact(incarnation) => Some(incarnation),
+        }
+    }
+}
+
+/// A Docker Volume as one observation saw it, and the copy a delete of it takes.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+pub struct ObservedVolume {
+    #[serde(flatten)]
+    pub id: DockerVolumeId,
+    #[serde(default, skip_serializing_if = "VolumeMatch::is_by_name")]
+    #[ts(as = "Option<VolumeIncarnation>", optional)]
+    pub incarnation: VolumeMatch,
+}
+
+impl From<DockerVolumeId> for ObservedVolume {
+    fn from(id: DockerVolumeId) -> Self {
+        Self {
+            id,
+            incarnation: VolumeMatch::ByName,
+        }
+    }
+}
+
+impl fmt::Display for ObservedVolume {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.id.fmt(f)
+    }
+}
+
 validated_string_newtype!(
     /// A DNS-label Service selector. It is not a unique identity.
     ServiceName,

@@ -333,14 +333,22 @@ impl From<ImageDelivery> for Progress {
 /// Prepared plan with image response streams retained until its owner is dropped.
 pub struct Prepared {
     pub plan: DeployPlan,
+    census: crate::deploy::pipeline::CensusTail,
     builds: Vec<BuiltService>,
 }
 
 impl Prepared {
-    /// Move plan and retained image owners together into a prepared/running handle.
+    /// Move plan, census calls and retained image owners together into a prepared/running
+    /// handle.
     #[must_use]
-    pub fn into_parts(self) -> (DeployPlan, Vec<BuiltService>) {
-        (self.plan, self.builds)
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        DeployPlan,
+        crate::deploy::pipeline::CensusTail,
+        Vec<BuiltService>,
+    ) {
+        (self.plan, self.census, self.builds)
     }
 }
 
@@ -369,7 +377,7 @@ pub async fn prepare(
     .await?;
     crate::build::bind(&mut intent, &builds)?;
     let machines = read(cancellation, async { Ok(client.machines().await?) }).await?;
-    let plan = read(cancellation, async {
+    let (plan, census) = read(cancellation, async {
         Ok(crate::deploy::pipeline::plan_namespace(client, &intent, machines.clone()).await?)
     })
     .await?;
@@ -394,7 +402,11 @@ pub async fn prepare(
             failures.join("; ")
         )));
     }
-    Ok(Prepared { plan, builds })
+    Ok(Prepared {
+        plan,
+        census,
+        builds,
+    })
 }
 
 /// Reuse still-available images, then build the remaining targets on one

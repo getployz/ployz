@@ -440,6 +440,7 @@ pub(super) fn upload_and_ship(
         Vec::new()
     };
     let version = version.or_else(|| device.as_ref().map(|device| device.version.clone()));
+    let keyless = listing.is_none() && device.is_none() && approve::keyless(matches);
     if let Some((dir, listing)) = &listing {
         store
             .upload(&id, dir, listing)
@@ -471,7 +472,10 @@ pub(super) fn upload_and_ship(
                         .and_then(|device| device.rule.clone())
                         .map(Box::new),
                 }))
-                .or_else(|refused| linked::admitted(out, store, refused, &id, approval))
+                .or_else(|refused| match keyless {
+                    true => linked::keyless(out, store, refused, &id, approval),
+                    false => linked::admitted(out, store, refused, &id, approval),
+                })
         })
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let forgot = (!forgets.is_empty())
@@ -488,7 +492,7 @@ fn approval(matches: &ArgMatches) -> linked::Approval {
     linked::Approval::of(
         crate::cli::approves_by_link(matches),
         crate::cli::stops_at_link(matches),
-        !(ui::json() || ui::unattended() || detaches(matches)),
+        ui::mode() == ui::Mode::Interactive && !detaches(matches),
     )
 }
 
