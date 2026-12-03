@@ -752,12 +752,14 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
   const store = yield* cloudStore;
   const { ids, cohort } = yield* closeCohort(claims, commit);
   const byOrganization = new Map<string, string[]>();
+  let acceptedAt: number | null = null;
   for (const id of ids) {
     const build = yield* guardHeldBuild(yield* heldGithubBuild(id)).pipe(
       Effect.catch((error) => Effect.logWarning("Left a GitHub build out of its run's check-in.", error).pipe(Effect.as(null))),
     );
     if (build === null) continue;
     byOrganization.set(build.organization, [...byOrganization.get(build.organization) ?? [], id]);
+    if (build.checked_in_at !== null) acceptedAt = Math.min(acceptedAt ?? Infinity, build.checked_in_at * 1000);
   }
   const builds = [];
   for (const [organization, taken] of byOrganization) {
@@ -775,7 +777,8 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
     );
     builds.push(...checkedIn?.builds ?? []);
   }
-  return { builds, cohort };
+  const budgetMs = acceptedAt === null ? undefined : Math.max(0, acceptedAt + GITHUB_RUN_BUDGET_MS - Date.now());
+  return { builds, cohort, budgetMs };
 });
 
 /**

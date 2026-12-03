@@ -152,12 +152,6 @@ fn build_under_rule(
     check_out(&source, &commit.to_string())?;
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let runtime = runtime()?;
-    // Cloud's budget for the run starts once it takes the check-in, after this.
-    let stop = until_budget(
-        &runtime,
-        &cancellation,
-        std::time::Instant::now() + RUN_BUDGET,
-    );
     let checked_in: rule::CheckIns = runtime.block_on(until_cancelled(
         &cancellation,
         cloud.post(
@@ -166,10 +160,11 @@ fn build_under_rule(
             &json!({"commit": commit, "every": true}),
         ),
     ))?;
-    let builds = checked_in.builds();
+    let (builds, budget) = checked_in.builds(RUN_BUDGET);
     if builds.is_empty() {
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
+    let stop = until_budget(&runtime, &cancellation, std::time::Instant::now() + budget);
     let mut isolation = Isolation::default();
     let ended = each_until(&stop, &builds, |checked_in| {
         let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
@@ -228,10 +223,8 @@ fn build_under_rule(
     Ok(out.end())
 }
 
-/// How long one run may build, from its check-in: Cloud's own budget for it.
 const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
-/// A token that stops at `cancellation` or at `deadline`, whichever comes first.
 fn until_budget(
     runtime: &tokio::runtime::Runtime,
     cancellation: &CancellationToken,
@@ -248,16 +241,13 @@ fn until_budget(
     stop
 }
 
-/// What became of one build the run checked in.
 #[derive(Debug)]
 enum Ended {
     Built,
     Failed(Error),
-    /// The run stopped before it began.
     Unstarted,
 }
 
-/// Run `build` for each of `builds` in turn, starting none once `stop` is cancelled.
 fn each_until<T>(
     stop: &CancellationToken,
     builds: &[T],
@@ -277,8 +267,6 @@ fn each_until<T>(
         .collect()
 }
 
-/// Fail when any of `services` did not build, naming each that failed and each the run
-/// stopped before, because `stopped`. A lone build fails with its own error.
 fn unbuilt(services: &[&ServiceName], ended: Vec<Ended>, stopped: &str) -> Result<(), Error> {
     let mut failed = Vec::new();
     let mut unstarted = Vec::new();
