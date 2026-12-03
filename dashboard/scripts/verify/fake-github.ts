@@ -38,7 +38,7 @@ type Run = {
   repository: string; head_sha: string; event: string; status: "in_progress" | "completed"; conclusion: string | null;
   head_branch?: string; run_attempt?: number;
 };
-type Attempt = { number: number; secret: string; runner?: ChildProcess };
+type Attempt = { number: number; secret: string; runner?: ChildProcess; cancelled?: boolean };
 type RuleRun = { installation: Installation; repository: Repository; commit: string; actor: User; attempt?: Attempt };
 /** `users` reach the installation; on an Organization only `admins` own it, the rest collaborate on a repository. */
 type Installation = {
@@ -412,8 +412,9 @@ export async function run() {
     const run = runs.get(id);
     const rule = ruleRuns.get(id);
     if (!run || !rule) return;
+    const conclusion = rule.attempt?.cancelled ? "cancelled" : code === 0 ? "success" : "failure";
     rule.attempt = undefined;
-    if (run.status !== "completed") Object.assign(run, { status: "completed", conclusion: code === 0 ? "success" : "failure" });
+    if (run.status !== "completed") Object.assign(run, { status: "completed", conclusion });
     console.log(`${new Date().toISOString()} run ${id} ${run.conclusion} (exit ${code})`);
     void webhook("workflow_run", {
       installation: { id: rule.installation.id }, repository: repositoryJson(rule.installation, rule.repository), sender: sender(rule.actor),
@@ -691,8 +692,11 @@ export async function run() {
         return { status: 201, json: {} };
       }
       if (recorded.status === "completed") return { status: 409, json: { message: "Cannot cancel a workflow run that is completed." } };
-      Object.assign(recorded, { status: "completed", conclusion: "cancelled" });
-      ruleRuns.get(id)?.attempt?.runner?.kill("SIGTERM");
+      const attempt = ruleRuns.get(id)?.attempt;
+      if (attempt?.runner) {
+        attempt.cancelled = true;
+        attempt.runner.kill("SIGTERM");
+      } else Object.assign(recorded, { status: "completed", conclusion: "cancelled" });
       return { status: 202, json: {} };
     }
     if ((n = /^\/tarball\/([0-9a-f]{40})$/.exec(rest))) {
@@ -726,7 +730,8 @@ export async function run() {
       const id = Number(url.searchParams.get("run_id"));
       const audience = url.searchParams.get("audience");
       const bearer = /^(?:Bearer|bearer) (.+)$/.exec(request.headers.authorization ?? "")?.[1];
-      const live = runs.get(id)?.status === "in_progress" && bearer !== undefined && bearer === ruleRuns.get(id)?.attempt?.secret;
+      const live = runs.get(id)?.status === "in_progress" && bearer !== undefined && bearer === ruleRuns.get(id)?.attempt?.secret
+        && !ruleRuns.get(id)?.attempt?.cancelled;
       const value = live && audience ? jobToken(id, audience) : undefined;
       return value === undefined ? { status: 401, json: { message: "Bad credentials" } } : { status: 200, json: { value } };
     }

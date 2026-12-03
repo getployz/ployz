@@ -138,9 +138,10 @@ def build(run, commands, *, daemon):
     cargo_args = shlex.split(os.environ.get("PLOYZ_VERIFY_CARGO_ARGS", ""))
     names = [*([] if run.get("cli") else ["ployz"]), *(["ployzd"] if daemon == "checkout" else [])]
     if run.get("rule_builds"):
-        artifacts.binaries(destination, [name for name in names if name != "ployzd"], cargo_args, commands)
+        artifacts.binaries(destination, [name for name in names if name != "ployzd"],
+                           artifacts.for_packages(cargo_args, ["ployz"], ["ployzd"]), commands)
         artifacts.binaries(destination, [name for name in names if name == "ployzd"],
-                           [*cargo_args, "--features", "ployzd/verify-faults"], commands)
+                           [*artifacts.for_packages(cargo_args, ["ployzd"], ["ployz"]), "--features", "ployzd/verify-faults"], commands)
     else:
         artifacts.binaries(destination, names, cargo_args, commands)
     if daemon == "main":

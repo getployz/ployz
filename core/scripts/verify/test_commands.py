@@ -75,7 +75,8 @@ class Enrollment(unittest.TestCase):
 class RuleBuilds(unittest.TestCase):
     """--rule-builds builds ployzd with verify-faults, and only a checkout daemon can carry it."""
 
-    def test_a_cached_daemon_rebuilds_only_the_cli_without_the_daemon_feature(self):
+    def build(self, cached, cargo_args=""):
+        """cluster.build for a rule-builds run whose cache holds `cached`: what it fetched and each cargo command."""
         artifacts = cluster.artifacts
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -83,34 +84,45 @@ class RuleBuilds(unittest.TestCase):
 
             def fetch(found, destination):
                 fetched.append((found.kind, found.extra))
-                if found.kind != "ployzd":
+                if found.kind not in cached:
                     return None
-                (destination / "ployzd").write_bytes(b"cached ployzd")
+                (destination / found.kind).write_bytes(b"cached")
                 return dict(revision="cached")
 
             def harness_build(args, commands, **kwargs):
                 built.append(args)
-                output = root / "target" / (artifacts.cross_target("ployz") or "") / "debug"
-                output.mkdir(parents=True, exist_ok=True)
-                (output / "ployz").write_bytes(b"ployz")
+                for name in ("ployz", "ployzd"):
+                    output = root / "target" / (artifacts.cross_target(name) or "") / "debug"
+                    output.mkdir(parents=True, exist_ok=True)
+                    (output / name).write_bytes(name.encode())
 
             def commands(args, **kwargs):
                 stdout = json.dumps(dict(target_directory=str(root / "target"))).encode() if args[1] == "metadata" else b"head\n"
                 return cluster.subprocess.CompletedProcess(args, 0, stdout, b"")
             key = lambda kind, extra="": artifacts.Key(kind, "0" * 32, {}, extra)  # noqa: E731
             run = dict(manifest=str(root / "run" / "cluster.json"), rule_builds=True, timings={})
-            with unittest.mock.patch.dict(os.environ, {"PLOYZ_VERIFY_CARGO_ARGS": ""}), \
+            with unittest.mock.patch.dict(os.environ, {"PLOYZ_VERIFY_CARGO_ARGS": cargo_args}), \
                  unittest.mock.patch.object(artifacts, "key", key), \
                  unittest.mock.patch.object(artifacts, "fetch", fetch), \
                  unittest.mock.patch.object(artifacts, "harness_build", harness_build), \
                  unittest.mock.patch.object(artifacts, "store"), \
                  contextlib.redirect_stderr(io.StringIO()):
                 cluster.build(run, commands, daemon="checkout")
+        return fetched, built
+
+    def test_a_cached_daemon_rebuilds_only_the_cli_without_the_daemon_feature(self):
+        fetched, built = self.build(cached={"ployzd"})
         self.assertIn(("ployzd", "--features ployzd/verify-faults"), fetched)
         self.assertEqual(len(built), 1)
         self.assertIn("ployz", built[0])
         self.assertNotIn("ployzd", built[0])
         self.assertFalse([arg for arg in built[0] if "verify-faults" in arg], built[0])
+
+    def test_each_binary_gets_only_its_own_features_from_the_documented_setting(self):
+        _, built = self.build(cached=set(), cargo_args="--features ployz/verify-faults,ployzd/verify-faults")
+        features = {args[args.index("-p") + 1]: [arg for arg in args if "verify-faults" in arg] for args in built}
+        self.assertEqual(features, {"ployz": ["ployz/verify-faults"],
+                                    "ployzd": ["ployzd/verify-faults", "ployzd/verify-faults"]})
 
     def test_any_daemon_but_the_checkout_is_refused_before_it_is_fetched(self):
         run = dict(rule_builds=True, timings={}, machines=[dict(name="machine-1"), dict(name="machine-2")])
