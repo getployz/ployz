@@ -168,6 +168,32 @@ async fn a_failed_departure_keeps_the_machine_in_place() {
 }
 
 #[tokio::test]
+async fn a_leave_without_docker_refuses_and_keeps_the_machine_in_place() {
+    let test = harness(true).await;
+    let local = test.local.clone().with_containers(None);
+    let error = local.leave(LeaveRequest::default()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Cleanup(message) if message.contains("start Docker")),
+        "{error}"
+    );
+    assert!(test.plugin.routes_called().is_empty());
+    assert_eq!(local.record().phase(), LocalMachinePhase::Participating);
+}
+
+#[tokio::test]
+async fn an_enroll_without_docker_refuses_and_stays_uninitialized() {
+    let test = harness(false).await;
+    let local = test.local.clone().with_containers(None);
+    let error = local.enroll(initialize_request()).await.unwrap_err();
+    assert!(
+        matches!(&error, Error::Cleanup(message) if message.contains("start Docker")),
+        "{error}"
+    );
+    assert!(test.plugin.routes_called().is_empty());
+    assert_eq!(local.record().phase(), LocalMachinePhase::Uninitialized);
+}
+
+#[tokio::test]
 async fn a_departure_with_a_stuck_copy_forgets_the_demoted_and_fails_naming_it() {
     let test = harness(true).await;
     test.plugin.reply(

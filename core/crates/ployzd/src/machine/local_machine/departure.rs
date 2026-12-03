@@ -171,7 +171,6 @@ impl LocalMachine {
 
     /// Demote every root through the plugin, make Docker forget each demoted name, then
     /// forget every Volume floor, so a lane from a new cluster starts at any `gen`.
-    /// A Machine without Docker has no volume driver and nothing to depart.
     ///
     /// # Errors
     ///
@@ -179,7 +178,13 @@ impl LocalMachine {
     /// stop or its demote failed, or Docker keeps a name.
     pub(super) async fn depart_storage(&self, exit: StorageExit) -> Result<(), Error> {
         let Some(containers) = &self.containers else {
-            return Ok(());
+            if self.without_docker_or_volume_plugin {
+                return Ok(());
+            }
+            return Err(Error::Cleanup(
+                "ployzd can't reach Docker, so this Server's Volumes can't be sealed; start Docker or fix DOCKER_HOST, restart ployzd and retry"
+                    .into(),
+            ));
         };
         let departure: StorageDeparture = self
             .plugin
