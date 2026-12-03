@@ -1,9 +1,9 @@
 //! Observer-local ingress derivation, watching, and shared filesystem state.
 
 use ployz_core::{
-    CertificateHost, ContainerAddress, ContainerId, HttpProtocol, KeptNames, Machine, MachineId,
-    PortPublication, ProxyRoutes, QualifiedService, ServiceContainer, ServingContainer,
-    service_containers,
+    CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
+    IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
+    ServiceContainer, ServingContainer, service_containers,
 };
 use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe, Through};
 use std::{
@@ -543,8 +543,6 @@ fn next_pass(
     (pass.routes, projection)
 }
 
-/// A copy Caddy publishes under a hostname its Service owns acks only once a listener
-/// dials it; any other copy acks its route, as Internal DNS reads it.
 fn route_acks(
     projection: &IngressProjection,
     routes: &ProxyRoutes,
@@ -562,11 +560,7 @@ fn route_acks(
                 .iter()
                 .map(ServingContainer::as_observation)
                 .filter(|copy| {
-                    let published = copy.resolved_spec.ports.iter().any(|port| {
-                        matches!(port, PortPublication::Ingress { hostname, .. }
-                            if owned.contains(&(service, hostname)))
-                    });
-                    !published
+                    !publishes_owned_hostname(copy, service, &owned)
                         || dialed
                             .get(service)
                             .is_some_and(|dials| dials.contains_key(&copy.container_id))
@@ -576,6 +570,17 @@ fn route_acks(
             (service.clone(), IngressRouteAck { containers })
         })
         .collect()
+}
+
+fn publishes_owned_hostname(
+    copy: &ContainerObservation,
+    service: &QualifiedService,
+    owned: &BTreeSet<(&QualifiedService, &IngressHost)>,
+) -> bool {
+    copy.resolved_spec.ports.iter().any(|port| {
+        matches!(port, PortPublication::Ingress { hostname, .. }
+            if owned.contains(&(service, hostname)))
+    })
 }
 
 fn routed_addresses(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresses {
