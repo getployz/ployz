@@ -31,11 +31,9 @@ pub(in crate::handlers) fn page(sign_in: &str, key: DeviceKey) -> String {
     format!("{sign_in}{separator}device={}", key.code())
 }
 
-/// The Device key `ployz login` files: this computer's own, or until a Server trusts it, a
-/// requested one kept apart, so nothing signs with a key no Server knows.
 pub(in crate::handlers) enum LoginKey {
     Own(DeviceKey),
-    Requested {
+    Pending {
         secret: [u8; 32],
         own: PathBuf,
         request: PathBuf,
@@ -43,11 +41,6 @@ pub(in crate::handlers) enum LoginKey {
 }
 
 impl LoginKey {
-    /// This computer's Device key beside `config`, else its requested key, made now if it
-    /// has none.
-    ///
-    /// # Errors
-    /// Fails when a key can't be read or written.
     pub(in crate::handlers) fn read(config: &Path) -> Result<Self, Error> {
         let own = key::path(config);
         let request = key::request_path(config);
@@ -69,7 +62,7 @@ impl LoginKey {
             if key::load(&own)?.is_some() {
                 continue;
             }
-            return Ok(Self::Requested {
+            return Ok(Self::Pending {
                 secret,
                 own,
                 request,
@@ -80,17 +73,12 @@ impl LoginKey {
     pub(in crate::handlers) fn public(&self) -> DeviceKey {
         match self {
             Self::Own(key) => *key,
-            Self::Requested { secret, .. } => key::public(secret),
+            Self::Pending { secret, .. } => key::public(secret),
         }
     }
 
-    /// Make a requested key this computer's Device key, once a Server trusts it or there is
-    /// none to refuse it. A Device key already there is never replaced.
-    ///
-    /// # Errors
-    /// Fails when a key can't be written or the request removed.
     pub(in crate::handlers) fn keep(&self) -> Result<(), Error> {
-        let Self::Requested {
+        let Self::Pending {
             secret,
             own,
             request,
@@ -153,9 +141,8 @@ impl DeviceStep {
 
 /// File this computer's Device `login` key with Cloud for the Servers that don't trust it
 /// yet, then, unless every Server already does or `wait` is false, wait for a passkey's
-/// approval on the sign-in page and hand it to each of them. The key is kept as this
-/// computer's Device key once a Server trusts it. `shown` says the page link was already
-/// printed with the sign-in.
+/// approval on the sign-in page and hand it to each of them. `shown` says the page link was
+/// already printed with the sign-in.
 ///
 /// # Errors
 /// Refuses when the Servers can't be read, Cloud refuses the request, the approval names
@@ -216,7 +203,8 @@ pub(in crate::handlers) async fn trust_this_device(
     missing.sort_by_key(|member| member.id);
     let cluster = roster.cluster()?;
     file(credential, key, Some((cluster, &missing))).await?;
-    if missing.len() < roster.members.len() {
+    let some_server_trusts = missing.len() < roster.members.len();
+    if some_server_trusts {
         login.keep()?;
     }
     let unread = std::mem::take(&mut roster.gaps);
@@ -262,7 +250,8 @@ pub(in crate::handlers) async fn trust_this_device(
     } else {
         "partial"
     };
-    if !answers.is_empty() {
+    let some_server_trusted = !answers.is_empty();
+    if some_server_trusted {
         login.keep()?;
     }
     Ok(step(status, answered(&roster.reach, answers), gaps))

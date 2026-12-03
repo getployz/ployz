@@ -31,7 +31,6 @@ pub(crate) fn path(config: &Path) -> PathBuf {
     crate::config_dir::ConfigDir::new(config).device_key()
 }
 
-/// Where `ployz login` keeps a Device key until a Server trusts it. Only login reads it.
 pub(crate) fn request_path(config: &Path) -> PathBuf {
     crate::config_dir::ConfigDir::new(config).device_request_key()
 }
@@ -70,8 +69,8 @@ pub(crate) fn generate() -> [u8; 32] {
     iroh::SecretKey::generate().to_bytes()
 }
 
-/// Write `secret` to `path`, readable only by its owner, in one step so a reader never finds
-/// part of it. False when a key is already there, which is never replaced.
+/// Write `secret` to `path`, readable only by its owner. False when a key is already there,
+/// which is never replaced.
 pub(crate) fn store(path: &Path, secret: &[u8; 32]) -> Result<bool, KeyError> {
     match crate::atomic_file::create(path, secret, crate::atomic_file::OWNER_ONLY) {
         Ok(()) => Ok(true),
