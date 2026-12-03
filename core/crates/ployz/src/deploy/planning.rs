@@ -348,6 +348,13 @@ impl DeployPlan {
         self
     }
 
+    /// Every Server fences `services`' removed copies, as the plan found them.
+    #[cfg(test)]
+    pub(super) fn with_fenced(mut self, services: &[QualifiedService]) -> Self {
+        self.facts.fenced = services.iter().cloned().collect();
+        self
+    }
+
     /// The plan's snapshot listed `copy` as its Namespace's newest.
     #[cfg(test)]
     pub(super) fn with_newest_copy(mut self, copy: ContainerObservation) -> Self {

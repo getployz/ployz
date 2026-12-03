@@ -106,6 +106,10 @@ impl Drain {
     /// observations: 1.41 s unloaded, 2.0 s under CPU load
     /// (evidence/drain/REPORT.md). 3 s is 2.1x and 1.5x those.
     pub const DEFAULT: Drain = Drain(3_000);
+    /// What a Deploy sends for an old copy it removes without waiting for every proxy to
+    /// drop it. The owner's own proxy pass can wait 2 s behind the watcher's debounce, then
+    /// behind a pass already running, and take up to 1 s itself at 300 Services.
+    pub const FENCED: Drain = Drain(8_000);
     pub const MAX: Drain = Drain(30_000);
 
     #[must_use]

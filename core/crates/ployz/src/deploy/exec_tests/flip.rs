@@ -5035,3 +5035,160 @@ fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait(
         );
     }
 }
+
+/// A proxy that still lists an old copy no longer holds a fenced Service's start-first
+/// replace: the copy goes Out under LastIn, then Gone at once behind the longer drain.
+#[tokio::test(start_paused = true)]
+async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let client = Scripted {
+        withheld: BTreeMap::from([(api(), usize::MAX)]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Retire(machine, old)),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let plan = crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
+        .with_machine_names(&[machine])
+        .with_fenced(&[api()]);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        Some(tx),
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        client.moves(),
+        [
+            Move::To(new, CopyRotation::In),
+            Move::To(old, CopyRotation::Out),
+            Move::Gone(old),
+        ]
+    );
+    client.assert_done();
+    let mut steps = recorded(&mut rx);
+    let names: Vec<_> = steps.take_changed().iter().map(|step| step.name).collect();
+    assert!(
+        !names.contains(&ployz_core::deploy_steps::StepName::WaitingForOldRoutes),
+        "{names:?}"
+    );
+}
+
+/// A scale-down removes the copy a proxy still lists once every Server fences it. While
+/// one Server runs an older daemon, it waits for that proxy as before and leaves the copy.
+#[tokio::test(start_paused = true)]
+async fn a_scale_down_skips_the_wait_only_where_every_server_fences() {
+    for (first, removes) in [(Claims::Fence, true), (Claims::Lacks, false)] {
+        let (first_server, second) = (machine('1'), machine('2'));
+        let (kept, removed) = (container('a'), container('b'));
+        let mut steps = vec![observed(Call::Inspect(first_server, removed), running())];
+        if removes {
+            steps.push(ok(Call::Retire(first_server, removed)));
+        }
+        let client = Scripted {
+            withheld: BTreeMap::from([(api(), usize::MAX)]),
+            ..Scripted::new(steps)
+        }
+        .with_copy(&first_server, &removed, CopyRotation::In)
+        .with_copy(&second, &kept, CopyRotation::In);
+        let plan = scaled_to_one(&client, first);
+
+        let outcome = super::super::execute_operation_sequence(
+            &plan,
+            &run_id(),
+            &client,
+            &CancellationToken::new(),
+            None,
+        )
+        .await;
+
+        assert_eq!(
+            matches!(outcome, DeployOutcome::Success { .. }),
+            removes,
+            "{first:?}: {outcome:?}"
+        );
+        let left = (!removes).then_some(CopyRotation::Out);
+        assert_eq!(client.rotation(&removed), left, "{first:?}");
+        assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
+        client.assert_done();
+    }
+}
+
+/// An old copy the group found already Out may have left through a path that never
+/// checked LastIn, so a fenced Service still waits for proxies to drop it.
+#[tokio::test(start_paused = true)]
+async fn a_fenced_replace_waits_on_an_old_copy_it_found_out() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Out);
+    client.lingering.lock().unwrap().insert(old, usize::MAX);
+    let plan = crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
+        .with_machine_names(&[machine])
+        .with_fenced(&[api()]);
+
+    let (outcome, warnings) = reported(&plan, &client, &CancellationToken::new()).await;
+
+    assert!(
+        !matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::Out));
+    assert_eq!(
+        warnings,
+        [left_running(
+            &old,
+            "machine-1",
+            "proxy on machine-1 did not confirm"
+        )]
+    );
+    client.assert_done();
+}
+
+/// Removing a Service may empty it, so no proxy has another copy to retry: its last
+/// copy waits for every proxy to drop it even when the Service is fenced.
+#[tokio::test(start_paused = true)]
+async fn a_fenced_service_removal_still_waits_for_proxies() {
+    let machine = machine('1');
+    let old = container('a');
+    let plan = vec![DeployOperation::RemoveContainer {
+        machine_id: machine,
+        container_id: old,
+        purpose: ployz_core::RemoveContainerPurpose::Retire,
+        anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+    }];
+    let client = Scripted {
+        withheld: BTreeMap::from([(api(), usize::MAX)]),
+        ..Scripted::new(vec![observed(Call::Inspect(machine, old), running())])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let plan = crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
+        .with_machine_names(&[machine])
+        .with_fenced(&[api()]);
+
+    let (outcome, _) = reported(&plan, &client, &CancellationToken::new()).await;
+
+    assert!(
+        !matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::Out));
+    client.assert_done();
+}

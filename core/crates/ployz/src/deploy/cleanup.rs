@@ -443,6 +443,16 @@ pub(crate) enum EmptyPolicy {
     MayEmpty,
 }
 
+/// Whether a retirement waits for every proxy to stop listing the copy before its Gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OldRoutes {
+    Unlisted,
+    /// Every Server fences a removed copy and the Service retires few enough copies that a
+    /// proxy still listing them retries a live one, so a copy this call took Out under
+    /// LastIn goes Gone at once behind [`Drain::FENCED`].
+    Fenced,
+}
+
 impl From<ployz_core::RemoveContainerPurpose> for EmptyPolicy {
     fn from(purpose: ployz_core::RemoveContainerPurpose) -> Self {
         match purpose {
@@ -535,6 +545,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     listed: &BTreeSet<ContainerId>,
+    old_routes: OldRoutes,
     anonymous_volumes: AnonymousVolumes,
     cancellation: &CancellationToken,
 ) -> Result<Result<Rotated, RpcError>, NotListed> {
@@ -557,6 +568,11 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     }
     Ok(
         match send_out_listed(client, copy, cancellation, deadline).await {
+            Ok(None) if old_routes == OldRoutes::Fenced => {
+                remove(client, copy, Drain::FENCED, anonymous_volumes)
+                    .await
+                    .map(Rotated::from)
+            }
             Ok(None) => {
                 let out = Copy {
                     rotation: CopyRotation::Out,
@@ -566,6 +582,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
                     client,
                     &out,
                     EmptyPolicy::RequireOtherIn,
+                    OldRoutes::Unlisted,
                     anonymous_volumes,
                     cancellation,
                 )
@@ -577,20 +594,35 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     )
 }
 
+/// Under [`OldRoutes::Fenced`], an In copy whose Out this call sends under LastIn goes
+/// Gone without the wait; any other copy waits, since an Out it already had may never
+/// have passed LastIn.
 pub(crate) async fn retire<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     empty: EmptyPolicy,
+    old_routes: OldRoutes,
     anonymous_volumes: AnonymousVolumes,
     cancellation: &CancellationToken,
 ) -> Result<Rotated, RpcError> {
     if !copy.drains() {
-        return remove(client, copy, anonymous_volumes)
+        return remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await
             .map(Rotated::from);
     }
+    if old_routes == OldRoutes::Fenced
+        && empty == EmptyPolicy::RequireOtherIn
+        && copy.rotation == CopyRotation::In
+    {
+        return match send_out(client, copy, empty).await? {
+            None => remove(client, copy, Drain::FENCED, anonymous_volumes)
+                .await
+                .map(Rotated::from),
+            Some(refusal) => Ok(Rotated::Refused(refusal)),
+        };
+    }
     match take_out(client, copy, empty, cancellation).await? {
-        Rotated::Done => remove(client, copy, anonymous_volumes)
+        Rotated::Done => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await
             .map(Rotated::from),
         rotated @ (Rotated::Refused(_) | Rotated::NotConfirmed(_) | Rotated::Cancelled) => {
@@ -599,9 +631,9 @@ pub(crate) async fn retire<C: CopyLifecycle>(
     }
 }
 
-/// Retires the copy without waiting for proxies to drop it. A removal beside a
-/// copy on a Server this Deploy cannot reach: every proxy keeps the route while
-/// its store lists that copy In, so the drain would never confirm.
+/// Retires the copy behind the default drain without waiting for proxies to drop it. A
+/// removal beside a copy on a Server this Deploy cannot reach: every proxy keeps the
+/// route while its store lists that copy In, so that wait would never confirm.
 pub(crate) async fn retire_unconfirmed<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
@@ -609,7 +641,7 @@ pub(crate) async fn retire_unconfirmed<C: CopyLifecycle>(
     anonymous_volumes: AnonymousVolumes,
 ) -> Result<Rotated, RpcError> {
     match send_out(client, copy, empty).await? {
-        None => remove(client, copy, anonymous_volumes)
+        None => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await
             .map(Rotated::from),
         Some(refusal) => Ok(Rotated::Refused(refusal)),
@@ -642,13 +674,14 @@ impl From<Removal> for Rotated {
 pub(crate) async fn remove<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
+    drain: Drain,
     anonymous_volumes: AnonymousVolumes,
 ) -> Result<Removal, RpcError> {
     match gone(
         client,
         &copy.machine_id,
         copy.locator(),
-        Drain::DEFAULT,
+        drain,
         anonymous_volumes,
     )
     .await?
@@ -870,12 +903,13 @@ pub(crate) async fn user_remove<C: CopyLifecycle>(
             client,
             &copy,
             EmptyPolicy::MayEmpty,
+            OldRoutes::Unlisted,
             AnonymousVolumes::keep(),
             cancellation,
         )
         .await?
     } else {
-        remove(client, &copy, AnonymousVolumes::keep())
+        remove(client, &copy, Drain::DEFAULT, AnonymousVolumes::keep())
             .await?
             .into()
     };

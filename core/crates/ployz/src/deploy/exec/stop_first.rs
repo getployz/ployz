@@ -9,7 +9,7 @@ use super::{
     GroupRecord, OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at,
     remove_by_id, stop,
 };
-use crate::deploy::cleanup::{EmptyPolicy, NotIn, RotationFailure};
+use crate::deploy::cleanup::{EmptyPolicy, NotIn, OldRoutes, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
@@ -149,6 +149,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
                     client,
                     &copy,
                     EmptyPolicy::RequireOtherIn,
+                    OldRoutes::Unlisted,
                     AnonymousVolumes::keep(),
                     cleanup,
                 )
@@ -364,6 +365,10 @@ pub(super) async fn remove_container<C: MachineOperations>(
         return Ok(Ran::default());
     }
     let empty = EmptyPolicy::from(purpose);
+    let old_routes = match purpose {
+        RemoveContainerPurpose::Rollout => shared.plan.old_routes(&copy.service),
+        RemoveContainerPurpose::Retire => OldRoutes::Unlisted,
+    };
     let unreached = shared
         .gens
         .unreached(client, &copy.service, cancellation)
@@ -374,7 +379,15 @@ pub(super) async fn remove_container<C: MachineOperations>(
         && copy.rotation == CopyRotation::In
         && let Some(listed) = shared.listed.get(&copy.service)
     {
-        match cleanup::retire_listed(client, &copy, &listed, anonymous_volumes, cancellation).await
+        match cleanup::retire_listed(
+            client,
+            &copy,
+            &listed,
+            old_routes,
+            anonymous_volumes,
+            cancellation,
+        )
+        .await
         {
             Ok(retired) => retired,
             Err(cleanup::NotListed::Failure(failure)) => {
@@ -397,7 +410,15 @@ pub(super) async fn remove_container<C: MachineOperations>(
             }
         }
     } else {
-        cleanup::retire(client, &copy, empty, anonymous_volumes, cancellation).await
+        cleanup::retire(
+            client,
+            &copy,
+            empty,
+            old_routes,
+            anonymous_volumes,
+            cancellation,
+        )
+        .await
     };
     match retired.map(cleanup::Rotated::failure) {
         Ok(Ok(())) => {
@@ -582,6 +603,7 @@ pub(super) async fn retire_older<C: MachineOperations>(
         client,
         copy,
         EmptyPolicy::RequireOtherIn,
+        OldRoutes::Unlisted,
         AnonymousVolumes::keep(),
         &CancellationToken::new(),
     )
@@ -917,7 +939,8 @@ async fn withdraw_step<C: MachineOperations>(
             })
             .map(|(task, observed)| async move {
                 let copy = cleanup::Copy::observed(observed);
-                let removed = cleanup::remove(client, &copy, AnonymousVolumes::keep()).await;
+                let removed =
+                    cleanup::remove(client, &copy, Drain::DEFAULT, AnonymousVolumes::keep()).await;
                 (task, removed)
             }),
     )

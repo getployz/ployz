@@ -1,7 +1,7 @@
 use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
-use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, RotationFailure};
+use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, OldRoutes, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
@@ -9,7 +9,7 @@ use futures_util::FutureExt;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
+    AnonymousVolumes, ContainerId, CopyRotation, Drain, ExecutionError, MachineAction, MachineId,
     QualifiedService, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,12 +68,15 @@ impl ListedPublishes {
     }
 }
 
-/// The old copies publishes took out of rotation, or that never went In. No proxy
-/// routes them, so they retire once the Deploy's Outcome is out.
+/// The old copies publishes took out of rotation, or that never went In. They retire
+/// once the Deploy's Outcome is out: each either no proxy routes any more, or, under
+/// [`OldRoutes::Fenced`], its owner drains until its own proxy drops it and resets new
+/// connections from any proxy still behind.
 struct Retirement {
     copy: cleanup::Copy,
     ask: AnonymousVolumes,
     running: bool,
+    drain: Drain,
 }
 
 #[derive(Default)]
@@ -125,13 +128,13 @@ impl Retiring {
             join_all(
                 copies
                     .iter()
-                    .map(|Retirement { copy, ask, running }| async {
+                    .map(|Retirement { copy, ask, running, drain }| async {
                         let (left, known_running) = if cancellation.is_cancelled() {
                             (Some(Left::Interrupted), *running)
                         } else {
                             tokio::select! {
                                 biased;
-                                removed = cleanup::remove(client, copy, *ask) => {
+                                removed = cleanup::remove(client, copy, *drain, *ask) => {
                                     (left_unless_done(removed.map(cleanup::Rotated::from)), *running)
                                 }
                                 () = cancellation.cancelled() => (Some(Left::RemovalReplyInterrupted), false),
@@ -416,8 +419,11 @@ pub(super) async fn publish_group<C: MachineOperations>(
     // later rotation change, so the group does not publish.
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
+    let mut fenced = Vec::new();
+    let skips_wait = shared.plan.old_routes(service) == OldRoutes::Fenced;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
+            Ok(None) if skips_wait && copy.rotation == CopyRotation::In => fenced.push(copy),
             Ok(None) => unlisting.push(copy),
             Ok(Some(refusal)) => {
                 shared.report.unfinished_removal(
@@ -492,11 +498,15 @@ pub(super) async fn publish_group<C: MachineOperations>(
     }
     // The group retires only once no proxy routes any of its old copies: one left
     // running, such as a copy a gap Server's proxy still routes, holds it switching.
-    let switched = unconfirmed.is_none() && gone.len() + missing == old.len();
-    if switched && !gone.is_empty() {
+    let switched = unconfirmed.is_none() && gone.len() + fenced.len() + missing == old.len();
+    if switched && !(gone.is_empty() && fenced.is_empty()) {
         retiring(operations, progress, &new);
     }
-    shared.retiring.add(gone.into_iter().map(|copy| {
+    let drains = gone
+        .into_iter()
+        .map(|copy| (copy, Drain::DEFAULT))
+        .chain(fenced.into_iter().map(|copy| (copy, Drain::FENCED)));
+    shared.retiring.add(drains.map(|(copy, drain)| {
         let ask = asks
             .get(&copy.container_id)
             .copied()
@@ -505,6 +515,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
             running: running_old.contains(&copy.container_id),
             copy,
             ask,
+            drain,
         }
     }));
     match (unconfirmed, gapped) {

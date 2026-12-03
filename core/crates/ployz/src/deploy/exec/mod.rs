@@ -1305,6 +1305,14 @@ impl<'a> PlanFacts<'a> {
         *service != QualifiedService::system_ingress()
     }
 
+    fn old_routes(&self, service: &QualifiedService) -> cleanup::OldRoutes {
+        if self.facts.fenced.contains(service) {
+            cleanup::OldRoutes::Fenced
+        } else {
+            cleanup::OldRoutes::Unlisted
+        }
+    }
+
     /// The Service rollout removal `index` retires a copy of.
     fn removed_by(&self, index: usize) -> Option<QualifiedService> {
         self.removals.get(&index).map(|name| self.service(name))

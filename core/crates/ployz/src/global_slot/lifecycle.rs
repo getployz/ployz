@@ -2,7 +2,7 @@
 //! doesn't take ingress.
 
 use ployz_core::{
-    AnonymousVolumes, InspectRequest, LocalMachinePhase, Machine, MachineId, MachineTarget,
+    AnonymousVolumes, Drain, InspectRequest, LocalMachinePhase, Machine, MachineId, MachineTarget,
     QualifiedService, RpcError, op,
 };
 use tokio_util::sync::CancellationToken;
@@ -71,9 +71,13 @@ pub(crate) async fn retire_ingress_proxy<C: CopyLifecycle>(
                     "the Ingress Proxy's removal was cancelled",
                 ));
             }
-            if let Removal::Refused(refusal) =
-                cleanup::remove(client, &Copy::observed(&observed), AnonymousVolumes::keep())
-                    .await?
+            if let Removal::Refused(refusal) = cleanup::remove(
+                client,
+                &Copy::observed(&observed),
+                Drain::DEFAULT,
+                AnonymousVolumes::keep(),
+            )
+            .await?
             {
                 return Err(refusal.into_error());
             }
