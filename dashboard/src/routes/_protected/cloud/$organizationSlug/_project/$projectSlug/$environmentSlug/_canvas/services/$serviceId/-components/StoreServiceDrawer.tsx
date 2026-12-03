@@ -676,6 +676,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
   }
 
   const connecting = change !== undefined && change.before === null;
+  const hasCredentials = state.rows.get("registryCredential")?.value != null || state.changes.has("registryCredential");
   const others = KINDS.filter((candidate) => candidate !== kind);
   return <>
     <SettingsList label="Source">
@@ -727,7 +728,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
                     Switch to {SOURCES[candidate].label.toLowerCase()}
                   </DropdownMenuItem>
                 ))}
-                {kind === "image" ? <DropdownMenuItem onClick={() => setCredentials(true)}>Registry credentials</DropdownMenuItem> : null}
+                {kind === "image" && !hasCredentials ? <DropdownMenuItem onClick={() => setCredentials(true)}>Registry credentials</DropdownMenuItem> : null}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -739,7 +740,9 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
           </DropdownMenu>
         </>} />
     </SettingsList>
-    <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
+    {change || state.changes.has("source") || state.changes.has("branch") ? null : (
+      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
+    )}
     {kind === "repository" ? (
       <>
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}

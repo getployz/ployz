@@ -46,7 +46,7 @@ export function StoreSourceStrip({ organizationSlug, environment, serviceId }: S
     ? state.latest && !state.auto_deploy && offLatest(state)
       ? { service: state.service, words: gitWords(state), id: shortSha(state.latest), at: state.latest.at ? new Date(state.latest.at) : null }
       : null
-    : image?.latest && !image.auto_deploy && newImage(image)
+    : image?.latest && newImage(image)
       ? { service: image.service, words: "Newer image", id: shortDigest(image.latest.digest), at: new Date(image.latest.changed_at * 1000) }
       : null;
   if (!behind) return null;
@@ -81,5 +81,6 @@ export function StoreSourceStrip({ organizationSlug, environment, serviceId }: S
 function gitWords(state: Parameters<typeof commitsBehind>[0]) {
   const count = commitsBehind(state);
   if (count !== null) return `${plural(count, "commit")} behind`;
-  return state.behind?.state === "changed" ? "Branch changed" : "Newer commit";
+  if (state.behind?.state === "older") return "Branch moved back";
+  return state.behind?.state === "changed" ? "Branch changed" : "Branch moved";
 }
