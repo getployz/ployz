@@ -1064,3 +1064,60 @@ fn an_untargeted_row_the_plan_does_not_remove_is_not_shown_as_removed() {
     let read = read_with_a_cache_row(false);
     assert!(read.untargeted.is_empty());
 }
+
+#[test]
+fn a_pruning_deploy_hands_its_runner_what_admission_saw_it_remove() {
+    let (store, who) = retiring_api();
+    let mut deploy = Deploy {
+        id: deployment(3),
+        environment: EnvironmentRef::default(),
+        services: Vec::new(),
+        version: None,
+        upload: None,
+        accept_volume_loss: Vec::new(),
+        message: None,
+        prune: false,
+        no_prune: false,
+        versions: Vec::new(),
+        copies: Vec::new(),
+        recreate: Vec::new(),
+        rule: None,
+    };
+    deploy.prune = true;
+    let seen = Trusted {
+        running: Some(crate::RunningObservation {
+            services: vec![
+                QualifiedService::parse("shop-production/web").unwrap(),
+                QualifiedService::parse("shop-production/debug").unwrap(),
+            ],
+            unanswered: Vec::new(),
+            failure: None,
+            dropped: Vec::new(),
+        }),
+        ..Trusted::default()
+    };
+    let admitted = store
+        .write_trusted(&who, &Admit::Deploy(deploy), &seen)
+        .unwrap();
+    let claimed = store.claim(&admitted.id, &runner()).unwrap();
+    assert_eq!(
+        claimed.intent.options.prune,
+        PruneScope::Namespace,
+        "{:?}",
+        claimed.intent.namespace
+    );
+    assert_eq!(
+        claimed.admitted_prune,
+        ployz_core::AdmittedPrune::Names(BTreeSet::from([name("debug")])),
+        "{:?}",
+        claimed.intent.namespace
+    );
+}
+
+#[test]
+fn a_pruning_deploy_nobody_observed_prunes_what_its_runner_sees() {
+    let (store, who) = retiring_api();
+    let admitted = admit(&store, &who, 3, &[], |deploy| deploy.prune = true).unwrap();
+    let claimed = store.claim(&admitted.id, &runner()).unwrap();
+    assert_eq!(claimed.admitted_prune, ployz_core::AdmittedPrune::Unbound);
+}

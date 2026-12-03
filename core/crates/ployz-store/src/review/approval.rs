@@ -716,6 +716,24 @@ impl Pruning {
         }
     }
 
+    pub(crate) fn grant(
+        &self,
+        running: Option<&RunningObservation>,
+    ) -> Option<crate::deployment::PruneGrant> {
+        let Self::On { removes, .. } = self else {
+            return None;
+        };
+        Some(match running {
+            Some(_) => crate::deployment::PruneGrant::Names(
+                removes
+                    .iter()
+                    .filter_map(|effect| ServiceName::parse(&effect.name).ok())
+                    .collect(),
+            ),
+            None => crate::deployment::PruneGrant::Unbound,
+        })
+    }
+
     /// Whether it may remove a Service nothing names.
     pub(crate) const fn unseen(&self) -> bool {
         matches!(self, Self::On { unseen: true, .. })

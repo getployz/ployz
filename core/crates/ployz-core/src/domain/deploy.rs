@@ -78,6 +78,40 @@ pub struct PlanOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub free: BTreeSet<ServiceName>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub admitted_prune: AdmittedPrune,
+}
+
+/// The Services a Deployment's admission let its prune remove, as its runner hands them
+/// to the planner. A prune that finds any other skips whole, since nobody reviewed it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum AdmittedPrune {
+    /// A command a person runs prunes what it observes.
+    #[default]
+    Unbound,
+    /// These runtime names, and no others.
+    Names(BTreeSet<ServiceName>),
+    /// Admitted by a Store that didn't record the names, so it prunes nothing.
+    Unrecorded,
+}
+
+impl AdmittedPrune {
+    /// Why a prune of `would_remove` is refused, if it is.
+    #[must_use]
+    pub fn refusal(&self, would_remove: &[QualifiedService]) -> Option<PruneRefusal> {
+        if would_remove.is_empty() {
+            return None;
+        }
+        match self {
+            Self::Unbound => None,
+            Self::Names(names) => would_remove
+                .iter()
+                .any(|service| !names.contains(&service.name))
+                .then_some(PruneRefusal::Unadmitted),
+            Self::Unrecorded => Some(PruneRefusal::UnrecordedAdmission),
+        }
+    }
 }
 
 impl PlanOptions {
@@ -122,6 +156,7 @@ impl PlanOptions {
             ended_runs: runner.ended_runs,
             recreate: runner.recreate,
             signed: runner.signed,
+            admitted_prune: runner.admitted_prune,
             ..self
         }
     }
@@ -138,6 +173,7 @@ impl PlanOptions {
                 ended_runs: ended_runs.clone(),
                 recreate: self.recreate.clone(),
                 signed: self.signed.clone(),
+                admitted_prune: self.admitted_prune.clone(),
             }),
             PlanMode::Interactive { .. } => None,
         }
@@ -159,6 +195,7 @@ pub struct RunnerOptions {
     pub recreate: BTreeSet<ServiceName>,
     /// The Services it hands a signature or a rule's proof for.
     pub signed: BTreeSet<ServiceName>,
+    pub admitted_prune: AdmittedPrune,
 }
 
 /// How the planner treats a Deploy, read from `PlanOptions::mode`. Never serialized: the
@@ -1014,6 +1051,11 @@ pub enum PruneRefusal {
     /// and reported as [`DeployWarning::NotInStore`]. A Config Store Deploy
     /// admitted with `no_prune`, or before it pruned by default.
     RemovalsOnly,
+    /// A full prune found a Service its Deployment's admission didn't let it remove.
+    Unadmitted,
+    /// The Deployment was admitted by a Store that didn't record what its prune may
+    /// remove.
+    UnrecordedAdmission,
     /// Sent by a newer Ployz than this one.
     #[serde(other)]
     Unrecognized,
@@ -1030,6 +1072,12 @@ impl Display for PruneRefusal {
             ),
             Self::RemovalsOnly => f.write_str(
                 "Pruning was off for this deploy: only the services this environment removed are removed; any other service running in it is kept and reported.",
+            ),
+            Self::Unadmitted => f.write_str(
+                "Pruning was skipped because this deploy found services to remove that its review didn't cover. Deploy again to review them.",
+            ),
+            Self::UnrecordedAdmission => f.write_str(
+                "Pruning was skipped because this deployment was queued before Ployz recorded what it may remove. Upgrade the runner.",
             ),
             Self::Unrecognized => f.write_str(
                 "Pruning was off for this deploy, for a reason this version of Ployz can't show.",
@@ -2064,6 +2112,7 @@ mod tests {
         );
 
         let runner = interactive.as_runner(RunnerOptions {
+            admitted_prune: AdmittedPrune::default(),
             operator: Operator::Cli,
             ended_runs: ended.clone(),
             recreate: BTreeSet::new(),
@@ -2099,6 +2148,7 @@ mod tests {
             .map(|run| crate::DeploymentLogId::parse(run).unwrap())
             .collect();
         let given = RunnerOptions {
+            admitted_prune: AdmittedPrune::default(),
             operator: Operator::Cli,
             ended_runs: ended,
             recreate: BTreeSet::from([ServiceName::parse("web").unwrap()]),
@@ -2120,6 +2170,7 @@ mod tests {
             ..PlanOptions::default()
         };
         let runner = lowered.clone().as_runner(RunnerOptions {
+            admitted_prune: AdmittedPrune::default(),
             operator: Operator::Cloud,
             ended_runs: BTreeSet::new(),
             recreate: BTreeSet::new(),

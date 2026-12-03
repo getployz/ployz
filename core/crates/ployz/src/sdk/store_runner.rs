@@ -476,11 +476,13 @@ impl Run {
             .filter(|(_, pinned)| !pinned.versions.is_empty())
             .map(|(service, _)| service.clone())
             .collect();
+        let admitted_prune = claimed.admitted_prune.clone();
         claimed.intent.options = claimed.intent.options.as_runner(RunnerOptions {
             operator,
             ended_runs,
             recreate,
             signed,
+            admitted_prune,
         });
         Ok(claimed)
     }

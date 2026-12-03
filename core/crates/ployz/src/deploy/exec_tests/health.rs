@@ -896,6 +896,7 @@ fn new_api() -> ployz_core::RequestedServiceSpec {
 /// The options of a runner whose Store claim reports `ended` as the runs that ended.
 fn ended_options(ended: &[&str]) -> crate::deploy::PlanOptions {
     crate::deploy::PlanOptions::default().as_runner(ployz_core::RunnerOptions {
+        admitted_prune: ployz_core::AdmittedPrune::default(),
         operator: ployz_core::Operator::Cloud,
         ended_runs: ended
             .iter()

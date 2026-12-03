@@ -50,6 +50,7 @@ fn a_signed_deploy_takes_a_hostname_only_an_unsigned_publisher_holds() {
         snapshot_with(vec![other])
     };
     let signing = PlanOptions::default().as_runner(ployz_core::RunnerOptions {
+        admitted_prune: ployz_core::AdmittedPrune::default(),
         operator: ployz_core::Operator::Cloud,
         ended_runs: BTreeSet::new(),
         recreate: BTreeSet::new(),
@@ -412,6 +413,7 @@ fn a_signed_deploy_takes_a_hostname_from_an_unsigned_publisher_it_leaves_out() {
             ..PlanOptions::default()
         }
         .as_runner(ployz_core::RunnerOptions {
+            admitted_prune: ployz_core::AdmittedPrune::default(),
             operator: ployz_core::Operator::Cloud,
             ended_runs: BTreeSet::new(),
             recreate: BTreeSet::new(),

@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::support::*;
 use ployz::deploy::{Stage, plan_deploy, preview_deploy};
 use ployz_core::{
-    ContainerKind, ContainerRuntimeObservation, DependencyCondition, DeployWarning, DockerVolumeId,
-    MachineFailure, PruneRefusal, PruneScope, QualifiedService, RpcError, ServiceDependency,
-    ServiceName, ServiceRemovals, VolumeObservationFailure,
+    AdmittedPrune, ContainerKind, ContainerRuntimeObservation, DependencyCondition, DeployWarning,
+    DockerVolumeId, MachineFailure, PruneRefusal, PruneScope, QualifiedService, RpcError,
+    ServiceDependency, ServiceName, ServiceRemovals, VolumeObservationFailure,
 };
 
 #[test]
@@ -845,4 +845,70 @@ fn a_removal_removes_pending_copies_one_at_a_time_before_the_rest_go_out_togethe
             Stage::Parallel(vec![2, 3, 4])
         ]
     );
+}
+
+#[test]
+fn a_runners_prune_removes_only_what_its_admission_named() {
+    let (web, snapshot) = shop_with_obsolete_debug();
+    let plan_with = |admitted_prune| {
+        preview_deploy(
+            &DeployIntent::apply_all(
+                Namespace::parse("app").unwrap(),
+                [&web],
+                PlanOptions {
+                    admitted_prune,
+                    ..PlanOptions::default()
+                },
+            ),
+            &snapshot,
+        )
+        .unwrap()
+    };
+    let named = |names: &[&str]| {
+        AdmittedPrune::Names(
+            names
+                .iter()
+                .map(|name| ServiceName::parse(*name).unwrap())
+                .collect(),
+        )
+    };
+
+    let admitted = plan_with(named(&["debug"]));
+    assert_eq!(admitted.prune_refusal, None);
+    assert!(removes(&admitted, 'd'));
+
+    let unreviewed = plan_with(named(&["api"]));
+    assert_eq!(unreviewed.prune_refusal, Some(PruneRefusal::Unadmitted));
+    assert_eq!(
+        unreviewed.would_remove,
+        [QualifiedService::parse("app/debug").unwrap()]
+    );
+    assert!(!removes(&unreviewed, 'd'));
+
+    let unrecorded = plan_with(AdmittedPrune::Unrecorded);
+    assert_eq!(
+        unrecorded.prune_refusal,
+        Some(PruneRefusal::UnrecordedAdmission)
+    );
+    assert!(!removes(&unrecorded, 'd'));
+}
+
+#[test]
+fn a_named_removal_needs_no_admission_beside_a_runners_prune() {
+    let (web, snapshot) = shop_with_obsolete_debug();
+    let plan = preview_deploy(
+        &DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            [&web],
+            PlanOptions {
+                removals: ServiceRemovals::from_names([ServiceName::parse("debug").unwrap()]),
+                admitted_prune: AdmittedPrune::Names(BTreeSet::new()),
+                ..PlanOptions::default()
+            },
+        ),
+        &snapshot,
+    )
+    .unwrap();
+    assert_eq!(plan.prune_refusal, None);
+    assert!(removes(&plan, 'd'));
 }
