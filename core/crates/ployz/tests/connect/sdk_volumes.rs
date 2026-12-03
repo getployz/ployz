@@ -5,11 +5,12 @@ use std::time::Duration;
 use ployz::sdk;
 use ployz_core::{
     DESCRIBE_CONTRACT_CAPABILITY, DockerVolumeId, DockerVolumeName, MachineId,
-    MembershipObservation, RemoveVolumesRequest, RpcErrorCode, VolumeRemoval, VolumeRemovalOutcome,
+    MembershipObservation, RemoveVolumesRequest, RpcErrorCode, VOLUME_KEEP_WRITTEN_CAPABILITY,
+    VolumeRemoval, VolumeRemovalOutcome,
 };
 use tokio::time::timeout;
 
-use super::support::{DiscoveryService, SwitchFailure, machine, machine_id};
+use super::support::{DescribeOutcome, DiscoveryService, SwitchFailure, machine, machine_id};
 use super::unix_session::{self, UnixSession};
 
 #[tokio::test]
@@ -325,6 +326,44 @@ async fn a_volume_switch_the_target_refused_unavailable_is_answered() {
 }
 
 #[tokio::test]
+async fn machine_supports_answers_what_the_target_describes_not_the_entry() {
+    let keeps = described_with(&[DESCRIBE_CONTRACT_CAPABILITY, VOLUME_KEEP_WRITTEN_CAPABILITY]);
+    let session = UnixSession::start().await;
+    let mut service = DiscoveryService::new(keeps.clone());
+    service.machines = vec![machine('a', "one"), machine('b', "two")];
+    service.descriptions.insert(machine_id('a'), keeps.clone());
+    service.descriptions.insert(
+        machine_id('b'),
+        described_with(&[DESCRIBE_CONTRACT_CAPABILITY]),
+    );
+    let describes = service.describe_outcomes.clone();
+    let _machine = session.spawn_machine(keeps.machine_id, service).await;
+    let client = unix_session::connect(&session.directory, keeps.machine_id.as_str())
+        .await
+        .unwrap();
+
+    for (target, expected) in [('a', true), ('b', false)] {
+        let supports = client
+            .machine_supports(machine_id(target).as_str(), VOLUME_KEEP_WRITTEN_CAPABILITY)
+            .await
+            .unwrap();
+        assert_eq!(supports, expected, "Machine {target}");
+    }
+
+    describes
+        .lock()
+        .unwrap()
+        .push_back(DescribeOutcome::Status(tonic::Status::unavailable(
+            "target unavailable",
+        )));
+    let error = client
+        .machine_supports(machine_id('a').as_str(), VOLUME_KEEP_WRITTEN_CAPABILITY)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::Unavailable);
+}
+
+#[tokio::test]
 async fn node_smoke_covers_successful_and_partial_volume_removal() {
     let description = advertised_description();
     let session = UnixSession::start().await;
@@ -390,16 +429,22 @@ fn set_volume_copy() -> serde_json::Value {
 }
 
 fn advertised_description() -> ployz_core::ContractDescription {
+    described_with(&[DESCRIBE_CONTRACT_CAPABILITY])
+}
+
+fn described_with(capabilities: &[&str]) -> ployz_core::ContractDescription {
     ployz_core::ContractDescription {
         attest: None,
         machine_id: MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
         protocol_major: ployz_core::PROTOCOL_MAJOR,
         daemon_version: "do-not-branch-on-me".into(),
-        capabilities: [
-            ployz_core::CapabilityName::parse(DESCRIBE_CONTRACT_CAPABILITY)
-                .expect("catalogued capability names are valid"),
-        ]
-        .into(),
+        capabilities: capabilities
+            .iter()
+            .map(|capability| {
+                ployz_core::CapabilityName::parse(*capability)
+                    .expect("catalogued capability names are valid")
+            })
+            .collect(),
         sealing: None,
     }
 }

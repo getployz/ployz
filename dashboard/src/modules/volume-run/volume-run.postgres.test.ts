@@ -104,7 +104,10 @@ type FakeMachine = {
   stateless?: boolean;
   silent?: boolean;
   lacks?: string;
+  /** What its daemon describes itself as serving. */
   capabilities?: string[];
+  /** What the entry's replicated frame lists for it, when that lags `capabilities`. */
+  framed?: string[];
   copy: VolumeCopy | null;
   /** Writes since the writer's newest snapshot: a Snapshot takes a new one only while this is above zero. */
   writes?: number;
@@ -424,7 +427,7 @@ describe("volume runs", () => {
       const fault = frameFault?.(++frames) ?? false;
       return fault !== false ? foldRuntimeRows(() => answering(fault), fakeRuntimeRows(), fault === true ? 1 : timeoutMs) : Effect.succeed({
       machines: machines.map((fake) => ({
-        machine: { id: fake.id ?? idOf(fake.name), name: fake.name, labels: fake.region === undefined ? {} : { region: fake.region }, public_key: Array.from({ length: 32 }, (_, index) => index), accepts_services: fake.closed !== true, runtime: { daemon_version: fake.lacks ?? "", capabilities: fake.capabilities ?? ON_PLOYZ_04, storage: {
+        machine: { id: fake.id ?? idOf(fake.name), name: fake.name, labels: fake.region === undefined ? {} : { region: fake.region }, public_key: Array.from({ length: 32 }, (_, index) => index), accepts_services: fake.closed !== true, runtime: { daemon_version: fake.lacks ?? "", capabilities: fake.framed ?? fake.capabilities ?? ON_PLOYZ_04, storage: {
           storage: fake.stateless === true ? { state: "stateless" } : fake.pool ? { state: "pool", size_bytes: 1, used_bytes: 0, free_bytes: 1 } : { state: "ready" },
           observed_at_unix_seconds: 0,
         } } },
@@ -473,6 +476,16 @@ describe("volume runs", () => {
       }
       containers = containers.filter((entry) => entry.id !== container);
       return Effect.void;
+    }),
+    machineSupports: (target: string, capability: string) => Effect.suspend((): Effect.Effect<boolean, PloyzSdkError> => {
+      const fake = machine(target);
+      if (fake.silent === true) return Effect.never;
+      const fault = failNext.get(`describe@${fake.name}`);
+      if (fault !== undefined) {
+        failNext.delete(`describe@${fake.name}`);
+        return Effect.fail(new PloyzProviderError({ operation: "describe machine", cause: failure(fault, fake.copy) }));
+      }
+      return Effect.succeed((fake.capabilities ?? ON_PLOYZ_04).includes(capability));
     }),
     volumeSwitch: (target: string, request: VolumeSwitchRequest) => Effect.suspend((): Effect.Effect<VolumeCopyView | SetVolumeCopyReply | SetVolumeSizeReply, PloyzSdkError> => {
       const fake = machine(target);
@@ -3394,6 +3407,70 @@ describe("volume runs", () => {
 
       expect(verbs).toContain("pull@fsn-2(w-2-0)");
       expect((await rows()).at(-1)).toMatchObject({ state: "done" });
+    });
+
+    describe("when the Cluster's report of fsn-2 still lists keep-written after its Ployz went back to one without it", () => {
+      const staleReport = () => {
+        named("fsn-2").framed = ON_PLOYZ_04;
+        named("fsn-2").capabilities = withoutKeep;
+      };
+
+      it("sends no sync --full's Forget", async () => {
+        machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
+        staleReport();
+        const run = await requested({ kind: "sync", args: { full: true } });
+
+        await execute(run.id);
+
+        expect(verbs).toEqual([]);
+        expect(machines[1]?.copy).toEqual(slotCopy(base));
+        expect(await rows()).toMatchObject([{
+          state: "failed",
+          message: "Upgrade fsn-2 first. Its Ployz would delete data-fsn-2 even if it holds writes no other Server has, so it wasn't asked to",
+        }]);
+      });
+
+      it("sends no Forget that discards a copy someone confirmed", async () => {
+        machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
+        staleReport();
+        const run = await confirmedDelete({ slot: "fsn-2", confirmed_name: null, role: "any" }, [
+          { machine: idOf("fsn-2"), slot: "1", newest: base.guid, written_here: false },
+        ]);
+
+        await execute(run.id);
+
+        expect(verbs).toEqual([]);
+        expect(machines[1]?.copy).toEqual(slotCopy(base));
+        expect(await rows()).toMatchObject([{ state: "failed", message: expect.stringMatching(/^Upgrade fsn-2 first\. Its Ployz would delete data-fsn-2 /) }]);
+      });
+
+      it("sends no pull onto a copy the Writer doesn't hold", async () => {
+        const behind = slotCopy(snap("9", "w-0-9"));
+        machines[1] = { name: "fsn-2", pool: true, copy: behind };
+        staleReport();
+        const run = await requested({ kind: "mirror", args: { to: "fsn-2" } });
+
+        await execute(run.id);
+
+        expect(verbs).toEqual(["snapshot@fsn-1(w-1-0)"]);
+        expect(machines[1]?.copy).toEqual(behind);
+        expect((await rows()).at(-1)).toMatchObject({
+          state: "failed",
+          message: "Upgrade fsn-2 first. Its Ployz would replace data-fsn-2 with a fresh copy even if it holds writes no other Server has, so it wasn't asked to",
+        });
+      });
+    });
+
+    it("sends no Forget to a Server that doesn't say what it keeps", async () => {
+      machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
+      failNext.set("describe@fsn-2", "down");
+      const run = await requested({ kind: "sync", args: { full: true } });
+
+      const output = await execute(run.id);
+
+      expect(verbs).toEqual([]);
+      expect(machines[1]?.copy).toEqual(slotCopy(base));
+      expect(output.error).toMatchObject({ message: expect.stringContaining("asking what fsn-2's Ployz keeps") });
     });
 
     it("a run a Ployz Cloud from before keep-written looked at asks the Server, which keeps such a copy now", async () => {

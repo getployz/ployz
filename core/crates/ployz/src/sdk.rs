@@ -783,6 +783,34 @@ impl Session {
         .await
     }
 
+    /// Whether `machine` promises `capability` in the contract its own daemon describes now,
+    /// rather than in the Machine row the entry last replicated.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed Machine Target, cancellation, or the
+    /// describe's error, or the transport's when it did not answer.
+    pub async fn machine_supports(
+        &self,
+        machine: &str,
+        capability: &str,
+    ) -> Result<bool, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::DescribeContract>(
+                    DescribeContractRequest {},
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map(|description| description.supports(capability))
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
     /// Publish or clear Certificate Material for one hostname or single-level wildcard.
     /// Set and Clear are idempotent, so transport drops are retried.
     ///
