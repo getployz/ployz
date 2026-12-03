@@ -280,7 +280,7 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         ),
         (&stored.nodes, &intent.target),
     )?;
-    let tags = super::versions::unpinned(&saved, (&stored.nodes, &intent.target), &ran);
+    let tags = super::versions::tags_to_pin(&saved, (&stored.nodes, &intent.target), &ran);
     let closes = closes(tx, &stored)?;
     let admitted_prune = match (
         stored.summary.prune && !stored.summary.remove,

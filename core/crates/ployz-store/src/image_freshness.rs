@@ -1,7 +1,3 @@
-//! What each public tag an Environment's image Services run points to now, beside what
-//! they run. Cloud asks each tag's registry for it when a Deployment pins the tag, and
-//! again when a read finds its last answer stale.
-
 use std::collections::BTreeMap;
 
 use ployz_core::config::ServiceSource;
@@ -43,10 +39,6 @@ pub struct ImageObservation {
     pub changed_at: i64,
 }
 
-/// Keep `digest` as what `tag` points to for `organization` now.
-///
-/// # Errors
-/// Returns a storage error.
 pub(crate) fn observe(
     tx: &mut dyn Tx,
     organization: &str,
@@ -65,10 +57,6 @@ pub(crate) fn observe(
     .map(drop)
 }
 
-/// Keep each of `observed`, a tag and the digest Cloud read for it, for `organization`.
-///
-/// # Errors
-/// Returns `invalid_argument` for a digest that names no content, or a storage error.
 pub(crate) fn observe_all(
     tx: &mut dyn Tx,
     organization: &str,

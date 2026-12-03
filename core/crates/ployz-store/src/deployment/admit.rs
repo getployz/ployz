@@ -619,7 +619,7 @@ fn latest(
     if services.is_empty() {
         return Err(error::invalid("Name a service to deploy.", json!({})));
     }
-    let picks = deployment::versions::picks(&saved.intent, &services, &admit.at)?;
+    let picks = deployment::versions::resolve_picks(&saved.intent, &services, &admit.at)?;
     deployment::ship_shared_images(&saved.intent, &mut services)?;
     let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
     let cluster_domain = trusted
@@ -730,7 +730,7 @@ fn latest(
         })
         .map(|service| service.config.private_dns.clone())
         .collect();
-    deployment::versions::pick(tx, &summary.id, picks)?;
+    deployment::versions::record_picks(tx, &summary.id, picks)?;
     deployment::versions::pin_latest(tx, &summary.id, latest)?;
     Ok(summary)
 }
@@ -891,7 +891,7 @@ fn reapply(
             kept.insert(name.clone(), pin);
         }
     }
-    deployment::versions::pick(tx, &summary.id, kept)?;
+    deployment::versions::record_picks(tx, &summary.id, kept)?;
     Ok(summary)
 }
 

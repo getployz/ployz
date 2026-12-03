@@ -237,8 +237,8 @@ export const callStore = <C extends StoreCall>(
     if (call.operation === "read") {
       const query = call.query;
       if (query.query !== "sources") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
-      const reread = storeTry(() => store.read(organizationId, query, trusted));
-      return { ok: true, value: yield* withGithub(organizationId, yield* freshImages(store, organizationId, yield* reread, reread)) };
+      const read = storeTry(() => store.read(organizationId, query, trusted));
+      return { ok: true, value: yield* withGithub(organizationId, yield* freshImages(store, organizationId, read)) };
     }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");

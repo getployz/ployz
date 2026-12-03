@@ -866,7 +866,7 @@ fn free_receipt(
 /// applied it ran, when the spec differs from that one only in run fields and a signed
 /// version covers it; for a retry or rollback, what its source ran; else its Saved image as
 /// written, which is all a Deployment from before records ever gets. A tag it runs as
-/// written on a public registry is its runner's to pin, once: see [`unpinned`].
+/// written on a public registry is its runner's to pin, once: see [`tags_to_pin`].
 ///
 /// # Errors
 /// Returns `conflict` for a picked image whose Service's Saved image changed since, a
@@ -989,12 +989,7 @@ fn last_pin_is_signed(
     Ok(!versions_for(tx, organization, (namespace, &spec.name), last.digest)?.is_empty())
 }
 
-/// Each Service of `ran` that runs its Saved image as written, a tag on a public registry
-/// it pulls with no login, that no signed version covers: its runner asks the registry for
-/// the tag's digest and records it with [`pin_tags`], so every Server runs that image, and
-/// so does every retry, rollback and drain of the Deployment. A private tag runs as
-/// written: Cloud can't read it.
-pub(super) fn unpinned(
+pub(super) fn tags_to_pin(
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
     ran: &BTreeMap<ServiceName, Pinned>,
@@ -1018,16 +1013,6 @@ pub(super) fn unpinned(
         .collect()
 }
 
-/// Record each of `pins`, a tag [`unpinned`] named and the `tag@sha256:…` its runner
-/// resolved it to, as what that Service of Deployment `stored` runs, and observe it as
-/// what the tag points to now. A Service already pinned keeps its pin: a runner that took
-/// the Deployment over runs what was recorded first. Returns what each Service of `pins`
-/// runs.
-///
-/// # Errors
-/// Returns `conflict` once `runner` no longer holds the Deployment or prepared it,
-/// `invalid_argument` for a pin of another tag, or of a Service it doesn't run, or a
-/// storage error.
 pub(crate) fn pin_tags(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -1090,13 +1075,7 @@ pub(crate) fn pin_tags(
     Ok(runs)
 }
 
-/// What each Service `at` names runs when a person picks a digest of its Saved image's
-/// repository, by the name it runs under: its tag, and that repository at the digest.
-///
-/// # Errors
-/// Returns `invalid_argument` for a Service `services` doesn't name or that doesn't run
-/// an image, and what naming it refuses.
-pub(crate) fn picks(
+pub(crate) fn resolve_picks(
     saved: &ployz_core::config::SavedEnvironmentIntent,
     services: &[ServiceName],
     at: &BTreeMap<ServiceName, ployz_core::ImageDigest>,
@@ -1137,12 +1116,7 @@ pub(crate) fn picks(
         .collect()
 }
 
-/// Record that Deployment `id` runs each of `picked`, an image a person picked for a
-/// Service's tag, whatever its tag points to.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a record that doesn't read.
-pub(crate) fn pick(
+pub(crate) fn record_picks(
     tx: &mut dyn Tx,
     id: &DeploymentId,
     picked: BTreeMap<ServiceName, TagPin>,
@@ -1196,11 +1170,6 @@ pub(crate) fn registry_covered(
         .collect())
 }
 
-/// The image a Service of `id` last ran when it pinned a tag, by the Service node its
-/// Applied State row names.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a record that doesn't read.
 pub(crate) fn applied_pin(
     tx: &mut dyn Tx,
     environment: &str,
