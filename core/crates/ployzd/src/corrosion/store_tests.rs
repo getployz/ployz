@@ -298,7 +298,7 @@ async fn publisher_republishes_when_a_build_starts() {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let view = crate::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
     let mut machines = view.watch();
-    let (running_builds, observed) = tokio::sync::watch::channel(0);
+    let (building, observed) = tokio::sync::watch::channel(false);
     let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
         Some((replicated.clone(), view)),
         owner,
@@ -326,7 +326,7 @@ async fn publisher_republishes_when_a_build_starts() {
     };
 
     published(false).await;
-    running_builds.send_replace(1);
+    building.send_replace(true);
     published(true).await;
 
     shutdown.cancel();

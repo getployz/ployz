@@ -437,8 +437,7 @@ pub struct StorageReading {
 
 impl StorageReading {
     /// Whether `read` differs from this published reading enough to publish: another
-    /// state or Pool size. Pool usage never republishes, since each Machine row change
-    /// reaches every Server, so a published reading's used and free bytes are stale.
+    /// state or Pool size.
     #[must_use]
     pub fn republishes(&self, read: Option<MachineStorageObservation>) -> bool {
         match (self.storage, read) {

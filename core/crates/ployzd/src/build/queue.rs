@@ -28,9 +28,7 @@ pub(crate) struct Runner {
     active: Arc<Semaphore>,
     slots: Arc<Mutex<Slots>>,
     waiting: Arc<Semaphore>,
-    /// Builds running now. Its receivers wake only when it goes from none to some or
-    /// back, which is all the Machine's published observation says.
-    running: watch::Sender<u32>,
+    building: watch::Sender<bool>,
     cache: Arc<CacheTurns>,
     /// Whether startup's cleanup of abandoned build slots has finished. Builds
     /// wait for it instead of counting slots it still holds as busy.
@@ -47,6 +45,7 @@ pub(crate) struct Runner {
 struct Slots {
     size: usize,
     debt: usize,
+    running: usize,
 }
 
 /// One admitted build slot. Dropping it frees the slot unless a lowered limit
@@ -55,18 +54,19 @@ pub(super) struct Slot {
     permit: Option<OwnedSemaphorePermit>,
     slots: Arc<Mutex<Slots>>,
     /// Set while the slot counts as a running Build.
-    running: Option<watch::Sender<u32>>,
+    building: Option<watch::Sender<bool>>,
 }
 
 impl Slot {
     /// Count this slot as a running Build until it drops. Capability checks
     /// hold slots too, but they are not Builds.
     pub(super) fn count_as_build(&mut self, runner: &Runner) {
-        runner.running.send_if_modified(|running| {
-            *running += 1;
-            *running == 1
-        });
-        self.running = Some(runner.running.clone());
+        let mut slots = self.slots.lock().expect("build slot lock");
+        slots.running += 1;
+        if slots.running == 1 {
+            runner.building.send_replace(true);
+        }
+        self.building = Some(runner.building.clone());
     }
 }
 
@@ -113,13 +113,13 @@ impl Drop for FullBuild {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        if let Some(running) = self.running.take() {
-            running.send_if_modified(|running| {
-                *running -= 1;
-                *running == 0
-            });
-        }
         let mut slots = self.slots.lock().expect("build slot lock");
+        if let Some(building) = self.building.take() {
+            slots.running -= 1;
+            if slots.running == 0 {
+                building.send_replace(false);
+            }
+        }
         if slots.debt > 0
             && let Some(permit) = self.permit.take()
         {
@@ -142,8 +142,12 @@ impl Runner {
         Ok(Arc::new(Self {
             waiting: Arc::new(Semaphore::new(policy.queue_capacity)),
             active: Arc::new(Semaphore::new(1)),
-            slots: Arc::new(Mutex::new(Slots { size: 1, debt: 0 })),
-            running: watch::Sender::new(0),
+            slots: Arc::new(Mutex::new(Slots {
+                size: 1,
+                debt: 0,
+                running: 0,
+            })),
+            building: watch::Sender::new(false),
             cache: Arc::default(),
             cleaned: watch::Sender::new(true),
             policy,
@@ -163,10 +167,8 @@ impl Runner {
         self.cache.clone()
     }
 
-    /// The number of Builds running now; receivers wake when the first starts and the
-    /// last ends.
-    pub(crate) fn running_builds(&self) -> watch::Receiver<u32> {
-        self.running.subscribe()
+    pub(crate) fn building(&self) -> watch::Receiver<bool> {
+        self.building.subscribe()
     }
 
     /// Remove abandoned build slots' leftovers in the background, so the
@@ -320,7 +322,7 @@ impl Runner {
         Slot {
             permit: Some(permit),
             slots: Arc::clone(&self.slots),
-            running: None,
+            building: None,
         }
     }
 }
@@ -404,36 +406,36 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn only_counted_slots_are_running_builds() {
         let runner = Runner::new(HostPolicy::default(), CancellationToken::new()).unwrap();
-        let running = runner.running_builds();
+        let building = runner.building();
         let check = active(&runner);
-        assert_eq!(*running.borrow(), 0, "a capability check is not a Build");
+        assert!(!*building.borrow(), "a capability check is not a Build");
         drop(check);
         let mut build = active(&runner);
         build.count_as_build(&runner);
-        assert_eq!(*running.borrow(), 1);
+        assert!(*building.borrow());
         drop(build);
-        assert_eq!(*running.borrow(), 0);
+        assert!(!*building.borrow());
     }
 
     #[tokio::test(start_paused = true)]
     async fn only_the_first_build_starting_and_the_last_ending_wake_the_publisher() {
         let runner = Runner::new(HostPolicy::default(), CancellationToken::new()).unwrap();
         runner.resize(limit("2"));
-        let mut running = runner.running_builds();
+        let mut building = runner.building();
         let mut first = active(&runner);
         first.count_as_build(&runner);
-        assert!(running.has_changed().unwrap());
-        running.mark_unchanged();
+        assert!(building.has_changed().unwrap());
+        building.mark_unchanged();
         let mut second = active(&runner);
         second.count_as_build(&runner);
         drop(first);
         assert!(
-            !running.has_changed().unwrap(),
+            !building.has_changed().unwrap(),
             "a second Build republished"
         );
         drop(second);
-        assert!(running.has_changed().unwrap());
-        assert_eq!(*running.borrow(), 0);
+        assert!(building.has_changed().unwrap());
+        assert!(!*building.borrow());
     }
 
     #[tokio::test(start_paused = true)]

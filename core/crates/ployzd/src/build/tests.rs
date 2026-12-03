@@ -31,7 +31,7 @@ struct Fixture {
     /// as one from an approved Device does. An Operator's build is refused.
     address: String,
     server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
-    running_builds: tokio::sync::watch::Receiver<u32>,
+    building: tokio::sync::watch::Receiver<bool>,
     docker: crate::docker::test_support::FakeDocker,
 }
 
@@ -94,7 +94,7 @@ impl Fixture {
         update(&mut policy);
         let shutdown = tokio_util::sync::CancellationToken::new();
         let builds = Runner::new(policy.clone(), shutdown.clone()).unwrap();
-        let running_builds = builds.running_builds();
+        let building = builds.building();
         builds.follow(records);
         service.builds = builds;
         let local = service.local();
@@ -116,7 +116,7 @@ impl Fixture {
             machine,
             address,
             server,
-            running_builds,
+            building,
             docker,
         }
     }
@@ -381,25 +381,25 @@ async fn admitted_upload_queues_competitors_and_disconnect_releases_unused_owner
 }
 
 #[tokio::test]
-async fn running_builds_are_counted_until_they_end() {
+async fn a_running_build_reads_as_building_until_it_ends() {
     let fixture = Fixture::new().await;
-    let mut running = fixture.running_builds.clone();
-    let count = async |running: &mut tokio::sync::watch::Receiver<u32>, count| {
+    let mut building = fixture.building.clone();
+    let reads = async |building: &mut tokio::sync::watch::Receiver<bool>, expected| {
         tokio::time::timeout(
             Duration::from_secs(5),
-            running.wait_for(|now| *now == count),
+            building.wait_for(|now| *now == expected),
         )
         .await
-        .unwrap_or_else(|_| panic!("running Builds never read {count}"))
+        .unwrap_or_else(|_| panic!("building never read {expected}"))
         .unwrap();
     };
-    count(&mut running, 0).await;
+    reads(&mut building, false).await;
     let (first, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
-    count(&mut running, 1).await;
+    reads(&mut building, true).await;
     drop(first);
     let _ = terminal(&mut response).await;
-    count(&mut running, 0).await;
+    reads(&mut building, false).await;
 }
 
 #[tokio::test]
@@ -1645,14 +1645,14 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
         .await
         .unwrap();
         fixture.remove(device).await;
-        let running = *fixture.running_builds.borrow();
+        let building = *fixture.building.borrow();
         let mut opened = Vec::new();
         files_named(&fixture.root, "NPM_TOKEN", &mut opened);
         fs::remove_file(fixture.root.join("hold-build")).unwrap();
         looked.send(()).unwrap();
-        (running, opened)
+        (building, opened)
     };
-    let (result, (running, opened)) = tokio::join!(
+    let (result, (building, opened)) = tokio::join!(
         capture.execute_remote_images(
             &client,
             fixture.machine.id,
@@ -1662,8 +1662,8 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
         ),
         remove,
     );
-    assert_eq!(
-        running, 0,
+    assert!(
+        !building,
         "the Build still ran once its Device's removal returned"
     );
     assert!(opened.is_empty(), "{opened:?}");

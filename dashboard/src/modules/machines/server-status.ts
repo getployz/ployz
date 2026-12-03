@@ -9,7 +9,6 @@ export function volumeSupportText(storage: RuntimeMachineRecord["storage"]) {
     : storage === "stateless" ? "Docker only" : "Managed volumes available";
 }
 
-/** Whether a Server's daemon is running a Build: its `building`, or the count a daemon before it published. */
 export const isBuilding = (runtime: Pick<MachineRuntime, "building" | "running_builds">): boolean =>
   runtime.building ?? (runtime.running_builds ?? 0) > 0;
 

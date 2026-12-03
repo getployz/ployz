@@ -13,7 +13,7 @@ use crate::sealing_key::KeyFile;
 /// What this Machine observes of itself live: published on its row, never held in
 /// its record.
 pub struct LiveRuntime {
-    running_builds: tokio::sync::watch::Receiver<u32>,
+    building: tokio::sync::watch::Receiver<bool>,
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
     docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
 }
@@ -21,12 +21,12 @@ pub struct LiveRuntime {
 impl LiveRuntime {
     #[must_use]
     pub fn new(
-        running_builds: tokio::sync::watch::Receiver<u32>,
+        building: tokio::sync::watch::Receiver<bool>,
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
         docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
     ) -> Self {
         Self {
-            running_builds,
+            building,
             storage,
             docker_disk,
         }
@@ -35,7 +35,7 @@ impl LiveRuntime {
     #[cfg(test)]
     pub(crate) fn unobserved() -> Self {
         Self::new(
-            tokio::sync::watch::channel(0).1,
+            tokio::sync::watch::channel(false).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
         )
@@ -43,7 +43,7 @@ impl LiveRuntime {
 
     fn mark_seen(&mut self, sealing: Option<ployz_core::Sealing>) -> RuntimeOverlay {
         RuntimeOverlay {
-            building: *self.running_builds.borrow_and_update() > 0,
+            building: *self.building.borrow_and_update(),
             storage: *self.storage.borrow_and_update(),
             docker_disk: *self.docker_disk.borrow_and_update(),
             sealing,
@@ -52,7 +52,7 @@ impl LiveRuntime {
 
     fn current(&self, sealing: Option<ployz_core::Sealing>) -> RuntimeOverlay {
         RuntimeOverlay {
-            building: *self.running_builds.borrow() > 0,
+            building: *self.building.borrow(),
             storage: *self.storage.borrow(),
             docker_disk: *self.docker_disk.borrow(),
             sealing,
@@ -62,7 +62,7 @@ impl LiveRuntime {
     async fn changed(&mut self) {
         // A closed channel (no Build runner, no storage observer) never changes again.
         tokio::select! {
-            Ok(()) = self.running_builds.changed() => {}
+            Ok(()) = self.building.changed() => {}
             Ok(()) = self.storage.changed() => {}
             Ok(()) = self.docker_disk.changed() => {}
             else => std::future::pending().await,

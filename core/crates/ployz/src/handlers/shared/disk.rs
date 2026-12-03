@@ -17,7 +17,6 @@ pub(in crate::handlers) fn size(bytes: u64) -> String {
     format!("{} {unit}", shown.strip_suffix(".0").unwrap_or(&shown))
 }
 
-/// A Server whose row says its Docker root is under a line something acts on.
 pub(in crate::handlers) enum DiskWarning<'a> {
     Full(&'a MachineName),
     UnderBuildFloor(&'a MachineName),
@@ -36,7 +35,6 @@ const FULL: &str = "disk is nearly full. Pulling an image onto it can fail until
 const LOSE_CACHE: &str = "may lose their cache: its disk is under the space they keep free.";
 
 impl DiskWarning<'_> {
-    /// What is wrong, said of the Server named beside it.
     pub(in crate::handlers) fn reason(&self) -> String {
         match self {
             Self::Full(_) => format!("Its {FULL}"),
@@ -45,7 +43,6 @@ impl DiskWarning<'_> {
     }
 }
 
-/// The one warning `disk` raises, a nearly full disk over builds losing their cache.
 pub(in crate::handlers) fn disk_warning(
     machine: &MachineName,
     disk: DockerDiskFlags,

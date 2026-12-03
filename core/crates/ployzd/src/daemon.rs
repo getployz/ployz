@@ -337,7 +337,7 @@ impl Daemon {
         let grants = Arc::new(management::BuildGrants::default());
         let builds = crate::build::Runner::new(build_policy, shutdown.clone())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let running_builds = builds.running_builds();
+        let building = builds.building();
         // Stopping workers can outlast systemd's start timeout, so it never
         // holds back READY; Builds wait for it instead.
         builds.clean_up_abandoned();
@@ -374,7 +374,7 @@ impl Daemon {
             link.as_ref().map(ClusterLink::observed),
             local.clone(),
             LiveRuntime::new(
-                running_builds,
+                building,
                 containers.as_ref().map_or_else(
                     || tokio::sync::watch::channel(None).1,
                     ContainerRuntime::storage_reading,

@@ -219,8 +219,6 @@ fn prose_list<'item>(items: impl IntoIterator<Item = &'item str>, conjunction: &
     }
 }
 
-/// The storage a Server's row publishes. Its Pool's usage is left out: the row republishes
-/// only a change of state or Pool size, so used and free bytes there are stale.
 fn published_storage(storage: Option<MachineStorageObservation>) -> String {
     match storage {
         Some(MachineStorageObservation::Pool { size_bytes, .. }) => {

@@ -7,7 +7,6 @@ import { observePlacement } from "#/modules/volume-placement/volume-placement";
 import { type Bytes, gb, RESIZE_ORDER } from "#/modules/volume-run/resize";
 import type { Member } from "#/modules/volume-run/volume-run";
 
-/** A Server holding a copy, with the capabilities its machine record lists; null for a record Cloud hasn't seen. */
 export type CopyHolder = {
   readonly id: MachineId;
   readonly name: string;
@@ -56,7 +55,6 @@ export function checkResize({ volume, recorded, working, requested, holders }: R
   return { kind: "grow", from: recorded, to: requested, copies: growing.map(({ name, role }) => ({ name, role })) };
 }
 
-/** The copies the Servers report, each with its machine record. Null until both are known. */
 export function holdersOf(members: readonly Member[] | undefined, machines: readonly RuntimeMachineRecord[] | null): readonly CopyHolder[] | null {
   if (members === undefined || machines === null) return null;
   const observed = observePlacement(members);

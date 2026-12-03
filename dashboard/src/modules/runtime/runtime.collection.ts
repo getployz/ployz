@@ -102,7 +102,6 @@ export const runtimeMachineRowSchema = Schema.Struct({
   labels: Schema.Record(Schema.String, Schema.String),
   /** The build concurrency the Server enforces: the explicit value or the automatic one. */
   effectiveBuildConcurrency: Schema.Number,
-  /** Whether the Server reports a Build running now; display only. */
   building: Schema.Boolean,
   /** The Ployz release the Server runs, bare `X.Y.Z`; empty when its record predates the field. */
   daemonVersion: Schema.String,

@@ -76,7 +76,6 @@ impl ContainerRuntime {
         )
     }
 
-    /// The lines this Machine's Docker root is under, changed only when one flips.
     pub(crate) fn docker_disk_flags(
         &self,
     ) -> tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>> {
