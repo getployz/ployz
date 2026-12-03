@@ -161,9 +161,8 @@ enum PreviewSets {
     Kept,
 }
 
-/// Called with [`Retired`]'s set lock and then [`writer`] held, `fenced` being that set.
-/// [`RETIRED_CHAIN`] is declared only when it is gone, so a re-apply never flushes the
-/// fence and never puts back an address handed out since.
+/// Called with [`Retired`]'s set lock and then [`writer`] held, `fenced` being that set, so
+/// rewriting [`RETIRED_CHAIN`] from it never puts back an address handed out since.
 fn install(
     subnet: MachineSubnet,
     management_address: ManagementAddress,
@@ -189,9 +188,7 @@ fn install(
     {
         ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", closed_preview_chain()));
     }
-    if !command_succeeds("iptables", &["-t", "filter", "-S", RETIRED_CHAIN]) {
-        ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
-    }
+    ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
     ipv4_document.push_str(&Chain::fence().document(
         "iptables",
         &fence_rules(),

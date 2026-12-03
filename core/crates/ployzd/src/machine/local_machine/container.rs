@@ -1973,7 +1973,7 @@ impl LocalMachine {
             )
             .await?;
         }
-        self.converge_now(want, admitted).await
+        Box::pin(self.converge_now(want, admitted)).await
     }
 
     /// The one image `want` may run. A pin and a receipt that name different images are
