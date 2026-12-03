@@ -310,6 +310,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
     let shared = Shared::new(plan, run, start);
+    let _census = plan.facts().census_tail.aborting();
     let mut records: BTreeMap<usize, GroupRecord> = BTreeMap::new();
     let mut stop = None;
     let switches = Switches::new(plan, switch_commit);
@@ -1273,15 +1274,8 @@ impl<'a> PlanFacts<'a> {
         &self.facts.acks_unwritten
     }
 
-    /// [`Self::gaps`] and each Server whose census call, run to its deadline, went
-    /// unanswered the same way.
-    async fn ack_gaps(&self, cancellation: &CancellationToken) -> BTreeSet<MachineId> {
-        let mut gaps = self.gaps().clone();
-        tokio::select! {
-            silent = self.facts.census_tail.silent() => gaps.extend(silent),
-            () = cancellation.cancelled() => {}
-        }
-        gaps
+    fn census_tail(&self) -> &'a super::pipeline::CensusTail {
+        &self.facts.census_tail
     }
 
     fn service(&self, name: &ServiceName) -> QualifiedService {

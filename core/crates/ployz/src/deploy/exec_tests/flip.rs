@@ -2067,10 +2067,13 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
 /// out at its deadline, and from then its proxy holds the switch no more than a gap's.
 #[tokio::test(start_paused = true)]
 async fn a_census_call_that_times_out_makes_its_server_a_gap() {
-    let (outcome, warnings, took) = census_missed(Err(RpcError::unanswered_target(
-        RpcErrorCode::Unavailable,
-        "it didn't answer".into(),
-    )))
+    let (outcome, warnings, took) = census_missed(
+        Err(RpcError::unanswered_target(
+            RpcErrorCode::Unavailable,
+            "it didn't answer".into(),
+        )),
+        Ack::Never,
+    )
     .await;
 
     assert!(took < cleanup::STRAGGLER_WAIT, "{took:?}");
@@ -2092,15 +2095,26 @@ async fn a_census_call_that_times_out_makes_its_server_a_gap() {
 /// switch waits on its proxy as on any other.
 #[tokio::test(start_paused = true)]
 async fn a_census_call_answered_late_leaves_its_server_waited_on() {
-    let (_, _, took) = census_missed(Ok(())).await;
+    let (_, _, took) = census_missed(Ok(()), Ack::Never).await;
 
     assert!(took >= cleanup::STRAGGLER_WAIT, "{took:?}");
 }
 
-/// A start-first replacement on machine-1 while machine-2's proxy acks nothing, and
+/// A Server whose Docker listing stalls while its proxy already acks holds nothing.
+#[tokio::test(start_paused = true)]
+async fn a_census_call_still_out_holds_no_switch_its_proxy_confirmed() {
+    let (outcome, warnings, took) = census_missed(Ok(()), Ack::Prompt).await;
+
+    assert!(took < crate::connect::TARGET_RPC_TIMEOUT, "{took:?}");
+    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::New)]));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// A start-first replacement on machine-1 while machine-2's proxy acks as `ack`, and
 /// machine-2's census call ends with `end` at its deadline.
 async fn census_missed(
     end: Result<(), RpcError>,
+    ack: Ack,
 ) -> (
     DeployOutcome<ExecutionError>,
     Vec<String>,
@@ -2109,13 +2123,17 @@ async fn census_missed(
     let (machine, missed) = (machine('1'), machine('2'));
     let (old, new) = (container('a'), container('b'));
     let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let mut steps = vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+    ];
+    if matches!(ack, Ack::Prompt) {
+        steps.push(ok(Call::Remove(machine, old)));
+    }
     let client = Scripted {
-        acks: BTreeMap::from([(missed, Ack::Never)]),
+        acks: BTreeMap::from([(missed, ack)]),
         undialed: BTreeMap::from([(missed, "machine-2")]),
-        ..Scripted::new(vec![
-            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-            observed(Call::Inspect(machine, old), running()),
-        ])
+        ..Scripted::new(steps)
     }
     .with_copy(&machine, &old, CopyRotation::In);
     let (tail, ending) =
@@ -2132,7 +2150,7 @@ async fn census_missed(
     .with_census_tail(tail);
     tokio::spawn(async move {
         tokio::time::sleep(crate::connect::TARGET_RPC_TIMEOUT).await;
-        ending.send_replace(Some(end));
+        ending.send_replace(Some(end.map(|()| Vec::new())));
     });
     let began = tokio::time::Instant::now();
 

@@ -669,9 +669,7 @@ pub(super) async fn route_new<C: MachineOperations>(
     // must see the new copies acked before it lets that copy Out, is asked on its own
     // before each Out.
     let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
-    let gaps = shared.plan.ack_gaps(cancellation).await;
-    let waited =
-        cleanup::wait_listed_beside(client, None, service, &ids, &gaps, cancellation, |_| {}).await;
+    let waited = wait_new_routes(client, service, &ids, shared, cancellation).await;
     if matches!(
         waited,
         Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_))
@@ -688,6 +686,53 @@ pub(super) async fn route_new<C: MachineOperations>(
             error,
         ))),
     }
+}
+
+/// The entry's wait for `ids`, ending at the plan's gaps. A Server whose census call
+/// ends unanswered first joins them, and the wait starts over with the same deadline.
+async fn wait_new_routes<C: MachineOperations>(
+    client: &C,
+    service: &QualifiedService,
+    ids: &BTreeSet<ContainerId>,
+    shared: &Shared<'_>,
+    cancellation: &CancellationToken,
+) -> Result<cleanup::Waited, RpcError> {
+    let deadline = Instant::now() + cleanup::ACK_WAIT;
+    let gaps = shared.plan.gaps();
+    let silent = {
+        let waited = cleanup::wait_listed_until(
+            client,
+            None,
+            service,
+            ids,
+            gaps,
+            cancellation,
+            |_| {},
+            deadline,
+        );
+        tokio::pin!(waited);
+        tokio::select! {
+            biased;
+            waited = &mut waited => return waited,
+            silent = shared.plan.census_tail().silent() => {
+                if silent.is_empty() {
+                    return waited.await;
+                }
+                silent
+            }
+        }
+    };
+    cleanup::wait_listed_until(
+        client,
+        None,
+        service,
+        ids,
+        &gaps.union(&silent).copied().collect(),
+        cancellation,
+        |_| {},
+        deadline,
+    )
+    .await
 }
 
 /// The copies the group's publish retires. A copy updated in place is one of

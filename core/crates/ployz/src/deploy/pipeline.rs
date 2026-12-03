@@ -870,82 +870,83 @@ struct CensusCut {
     missed: BTreeMap<MachineId, RpcError>,
 }
 
-type CensusEnd = tokio::sync::watch::Receiver<Option<Result<(), RpcError>>>;
+type Listed = Result<Vec<ployz_core::ContainerObservation>, RpcError>;
+type CensusEnd = tokio::sync::watch::Receiver<Option<Listed>>;
+
+/// A census call, aborted when the last holder lets it go.
+#[derive(Debug)]
+struct CensusCall(tokio::task::AbortHandle);
+
+impl Drop for CensusCall {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 struct CensusLane {
-    calls: tokio::task::JoinSet<(
-        MachineId,
-        Result<Vec<ployz_core::ContainerObservation>, RpcError>,
-    )>,
-    ends: BTreeMap<MachineId, CensusEnd>,
+    calls: BTreeMap<MachineId, (CensusEnd, CensusCall)>,
 }
 
 impl CensusLane {
     fn start(client: &Client, machines: &[MachineObservation], namespace: &Namespace) -> Self {
-        let mut calls = tokio::task::JoinSet::new();
-        let mut ends = BTreeMap::new();
+        let mut calls = BTreeMap::new();
         for machine in machines.iter().filter(|machine| machine.invites_rpc()) {
             let id = machine.machine.id;
             let (end, ended) = tokio::sync::watch::channel(None);
-            ends.insert(id, ended);
             let (client, namespace) = (client.clone(), namespace.clone());
-            calls.spawn(async move {
-                let listed = crate::cluster::list_namespace_on(client, id, namespace).await;
-                end.send_replace(Some(listed.as_ref().map(|_| ()).map_err(Clone::clone)));
-                (id, listed)
+            let call = tokio::spawn(async move {
+                end.send_replace(Some(
+                    crate::cluster::list_namespace_on(client, id, namespace).await,
+                ));
             });
+            calls.insert(id, (ended, CensusCall(call.abort_handle())));
         }
-        Self { calls, ends }
+        Self { calls }
     }
 
-    /// What answered by now. The calls still out run on to their own deadlines.
-    fn cut(mut self) -> (CensusCut, BTreeMap<MachineId, CensusEnd>) {
+    /// What answered by now, and every call with its end.
+    fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {
         let mut cut = CensusCut::default();
-        while let Some(joined) = self.calls.try_join_next() {
-            let Ok((machine, listed)) = joined else {
-                continue;
-            };
-            match listed {
-                Ok(containers) => {
-                    cut.answered.insert(machine);
-                    cut.containers.extend(containers);
+        for (machine, (end, _)) in &self.calls {
+            match &*end.borrow() {
+                Some(Ok(containers)) => {
+                    cut.answered.insert(*machine);
+                    cut.containers.extend(containers.iter().cloned());
                 }
-                Err(error) => {
-                    cut.missed.insert(machine, error);
+                Some(Err(error)) => {
+                    cut.missed.insert(*machine, error.clone());
+                }
+                None => {
+                    cut.missed.insert(
+                        *machine,
+                        RpcError::unanswered_target(
+                            ployz_core::RpcErrorCode::Unavailable,
+                            "it didn't answer before the deploy was planned".into(),
+                        ),
+                    );
                 }
             }
         }
-        for machine in self.ends.keys() {
-            if !cut.answered.contains(machine) {
-                cut.missed.entry(*machine).or_insert_with(|| {
-                    RpcError::unanswered_target(
-                        ployz_core::RpcErrorCode::Unavailable,
-                        "it didn't answer before the deploy was planned".into(),
-                    )
-                });
-            }
-        }
-        self.calls.detach_all();
-        (cut, self.ends)
+        (cut, self.calls)
     }
 }
 
-/// The census calls a scoped plan missed on Up Servers its listing skipped. Every
-/// Server's proxy observes routes, so a publish waits on each one's ack unless its call
-/// ends unanswered as a listing that leaves it a gap would.
+/// The census calls a scoped plan missed on Up Servers its listing skipped, each running
+/// on to its deadline. Every Server's proxy observes routes, so a publish waits on each
+/// one's ack unless its call ends unanswered as a listing that leaves it a gap would.
 #[derive(Clone, Debug, Default)]
 pub(super) struct CensusTail {
-    ends: BTreeMap<MachineId, (MachineObservation, CensusEnd)>,
+    calls: BTreeMap<MachineId, (MachineObservation, CensusEnd, std::sync::Arc<CensusCall>)>,
 }
 
 impl CensusTail {
     fn of(
         snapshot: &DeploySnapshot,
         cut: &CensusCut,
-        mut ends: BTreeMap<MachineId, CensusEnd>,
+        mut calls: BTreeMap<MachineId, (CensusEnd, CensusCall)>,
     ) -> Self {
         Self {
-            ends: cut
+            calls: cut
                 .missed
                 .keys()
                 .filter(|machine| snapshot.unasked.contains(machine))
@@ -953,7 +954,8 @@ impl CensusTail {
                     let observed = snapshot.machine(*machine).filter(|observed| {
                         observed.membership == ployz_core::MembershipObservation::Up
                     })?;
-                    Some((*machine, (observed.clone(), ends.remove(machine)?)))
+                    let (end, call) = calls.remove(machine)?;
+                    Some((*machine, (observed.clone(), end, std::sync::Arc::new(call))))
                 })
                 .collect(),
         }
@@ -963,19 +965,20 @@ impl CensusTail {
     #[cfg(test)]
     pub(super) fn ending(
         machine: MachineObservation,
-    ) -> (
-        Self,
-        tokio::sync::watch::Sender<Option<Result<(), RpcError>>>,
-    ) {
+    ) -> (Self, tokio::sync::watch::Sender<Option<Listed>>) {
         let (end, ended) = tokio::sync::watch::channel(None);
-        let ends = BTreeMap::from([(machine.machine.id, (machine, ended))]);
-        (Self { ends }, end)
+        let call = CensusCall(tokio::spawn(std::future::pending::<()>()).abort_handle());
+        let calls = BTreeMap::from([(
+            machine.machine.id,
+            (machine, ended, std::sync::Arc::new(call)),
+        )]);
+        (Self { calls }, end)
     }
 
     /// Each Server whose call ended unanswered, once every call has ended.
     pub(super) async fn silent(&self) -> BTreeSet<MachineId> {
         let mut silent = BTreeSet::new();
-        for (machine, (observed, end)) in &self.ends {
+        for (machine, (observed, end, _)) in &self.calls {
             let mut end = end.clone();
             let Ok(ended) = end.wait_for(Option::is_some).await else {
                 continue;
@@ -988,6 +991,21 @@ impl CensusTail {
             }
         }
         silent
+    }
+
+    /// Stops every call still out when dropped, as when the run it serves ends.
+    pub(super) fn aborting(&self) -> CensusAbort<'_> {
+        CensusAbort(self)
+    }
+}
+
+pub(super) struct CensusAbort<'tail>(&'tail CensusTail);
+
+impl Drop for CensusAbort<'_> {
+    fn drop(&mut self) {
+        for (_, _, call) in self.0.calls.values() {
+            call.0.abort();
+        }
     }
 }
 
