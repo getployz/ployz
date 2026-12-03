@@ -174,16 +174,6 @@ impl RuleProofs {
         }
     }
 
-    /// Each Service that proves its image with its build's GitHub token, and the token.
-    pub(crate) fn tokens(&self) -> impl Iterator<Item = (&ServiceName, &str)> {
-        self.rules
-            .iter()
-            .filter_map(|(service, kept)| match &kept.proof.evidence {
-                RuleEvidence::Online(token) => Some((service, token.as_str())),
-                RuleEvidence::Verified(_) | RuleEvidence::Pinned | RuleEvidence::Registry => None,
-            })
-    }
-
     /// Each Service a rule's proof covers.
     pub(crate) fn services(&self) -> impl Iterator<Item = &ServiceName> {
         self.rules.keys()
