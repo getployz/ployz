@@ -245,11 +245,10 @@ fn judged(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Ch
 #[test]
 fn status_names_a_server_whose_docker_disk_is_nearly_full() {
     let [mut one, mut two, _] = machines();
-    for (machine, free_bytes) in [(&mut one, 30_000_000), (&mut two, 12_000_000_000)] {
-        machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
-            free_bytes,
-            observed_at_unix_seconds: 1_700_000_000,
-            build_cache_floor_bytes: None,
+    for (machine, nearly_full) in [(&mut one, true), (&mut two, false)] {
+        machine.runtime.docker_disk_flags = Some(ployz_core::DockerDiskFlags {
+            nearly_full,
+            under_build_floor: false,
         });
     }
     let attention = disk_attention(&listed(&[&one, &two], &[]));
@@ -257,10 +256,9 @@ fn status_names_a_server_whose_docker_disk_is_nearly_full() {
         serde_json::to_value(&attention).unwrap(),
         json!([{
             "reason": "disk_full",
-            "message": "Its disk is nearly full: 30 MB free for Docker. \
+            "message": "Its disk is nearly full. \
                         Pulling an image onto it can fail until you free space.",
             "machine": "machine-1",
-            "free_bytes": 30_000_000,
         }])
     );
 }
@@ -2599,7 +2597,6 @@ fn one_of_each_attention() -> Vec<Attention> {
         Attention::new(
             Some(Subject::DiskFull {
                 machine: one.name.clone(),
-                free_bytes: 30_000_000,
             }),
             "disk_full",
             "Its disk is nearly full.",
@@ -2635,7 +2632,7 @@ fn every_attention_and_subject_serializes_to_these_bytes() {
             format!(r#"{{"reason":"copies_left_pending","message":"1 copy takes no traffic.","next":"ployz deploy web","service":"app/web","copies":[{copy}]}}"#),
             format!(r#"{{"reason":"stopped_for_deploy","message":"A deploy is replacing it on machine-1, or stopped partway there.","next":"ployz service start web","service":"app/web","copies":[{copy}]}}"#),
             r#"{"reason":"machine_down","message":"Down. Its copies serve again once it's back.","machine":"machine-1"}"#.to_owned(),
-            r#"{"reason":"disk_full","message":"Its disk is nearly full.","machine":"machine-1","free_bytes":30000000}"#.to_owned(),
+            r#"{"reason":"disk_full","message":"Its disk is nearly full.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"no_copies","message":"No copies running. For a global Service, no Server matches its placement.","next":"deploy web","service":"app/web"}"#.to_owned(),
             r#"{"reason":"routes_not_acked","message":"machine-1, machine-2 have not picked up the new copies. Check their network.","service":"app/web","machines":["machine-1","machine-2"]}"#.to_owned(),
             r#"{"reason":"routes_stale_address","message":"machine-1 routes a copy to 10.210.0.1, which its owner does not report. Check its network.","service":"app/web","machine":"machine-1","addresses":["10.210.0.1"]}"#.to_owned(),

@@ -458,7 +458,7 @@ impl Remote {
             .map_err(ProvisionError::Platform)?;
         if !output.status.success() {
             return Err(ProvisionError::PlatformFailed(
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                self.without_user(String::from_utf8_lossy(&output.stderr).trim()),
             ));
         }
         let output = String::from_utf8(output.stdout).map_err(|_| ProvisionError::PlatformUtf8)?;
@@ -488,7 +488,10 @@ impl Remote {
         }
         let mut create = self.ssh();
         create.arg(command);
-        transfer_status(tokio::process::Command::from(create).status().await)
+        transfer_status(
+            self.run_hiding_user(&mut tokio::process::Command::from(create))
+                .await,
+        )
     }
 
     /// Have the host download `release`'s archive into `directory` itself and extract its
@@ -508,8 +511,10 @@ impl Remote {
         if output.status.success() {
             return Ok(());
         }
-        let said = String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr);
+        let said = self.without_user(
+            &(String::from_utf8_lossy(&output.stdout).into_owned()
+                + &String::from_utf8_lossy(&output.stderr)),
+        );
         Err(said
             .lines()
             .map(str::trim)
@@ -532,7 +537,10 @@ impl Remote {
             transfer.arg(bootstrap.archive());
         }
         transfer.arg(format!("{}:{}/", self.destination.copy_target(), directory));
-        transfer_status(tokio::process::Command::from(transfer).status().await)
+        transfer_status(
+            self.run_hiding_user(&mut tokio::process::Command::from(transfer))
+                .await,
+        )
     }
 
     async fn verify(&self, daemon: &str) -> Result<(), ProvisionError> {
@@ -562,14 +570,17 @@ impl Remote {
         );
         let mut command = self.ssh();
         command.arg(remote_command(daemon, arguments, via_sudo, &environment));
-        installer_status(tokio::process::Command::from(command).status().await)
+        installer_status(
+            self.run_hiding_user(&mut tokio::process::Command::from(command))
+                .await,
+        )
     }
 
     async fn cleanup(&self, directory: &str) -> Result<(), ProvisionError> {
         let mut cleanup = self.ssh();
         cleanup.arg(format!("rm -rf -- {}", shell::quote(directory)));
-        let status = tokio::process::Command::from(cleanup)
-            .status()
+        let status = self
+            .run_hiding_user(&mut tokio::process::Command::from(cleanup))
             .await
             .map_err(ProvisionError::Cleanup)?;
         if status.success() {
@@ -625,8 +636,34 @@ impl Remote {
         format!(
             "ssh -o BatchMode=yes {port}-i {} {} true",
             shell::quote(&self.key.to_string_lossy()),
-            self.destination.target()
+            shell::quote(&format!("<USER>@{}", self.destination.host()))
         )
+    }
+
+    async fn run_hiding_user(
+        &self,
+        command: &mut tokio::process::Command,
+    ) -> io::Result<std::process::ExitStatus> {
+        use tokio::io::AsyncBufReadExt;
+
+        let mut child = command.stderr(Stdio::piped()).spawn()?;
+        if let Some(stderr) = child.stderr.take() {
+            let mut reader = tokio::io::BufReader::new(stderr);
+            let mut bytes = Vec::new();
+            while reader
+                .read_until(b'\n', &mut bytes)
+                .await
+                .is_ok_and(|read| read != 0)
+            {
+                crate::ui::note_inline(self.without_user(&String::from_utf8_lossy(&bytes)));
+                bytes.clear();
+            }
+        }
+        child.wait().await
+    }
+
+    fn without_user(&self, said: &str) -> String {
+        said.replace(&format!("{}@", self.destination.user()), "<USER>@")
     }
 
     async fn log_in(&self) -> Result<RemoteHost, ProvisionError> {
@@ -645,9 +682,9 @@ impl Remote {
             })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(self
-                .host_key_refusal(&stderr)
-                .unwrap_or_else(|| ProvisionError::WhoamiFailed(stderr.trim().to_owned())));
+            return Err(self.host_key_refusal(&stderr).unwrap_or_else(|| {
+                ProvisionError::WhoamiFailed(self.without_user(stderr.trim()))
+            }));
         }
         let user = String::from_utf8(output.stdout).map_err(|_| ProvisionError::WhoamiUtf8)?;
         let user = user.trim().to_owned();
@@ -663,9 +700,8 @@ impl Remote {
             } else {
                 "sudo -n true"
             });
-            let status = tokio::process::Command::from(sudo)
-                .kill_on_drop(true)
-                .status()
+            let status = self
+                .run_hiding_user(tokio::process::Command::from(sudo).kill_on_drop(true))
                 .await
                 .map_err(ProvisionError::Sudo)?;
             if !status.success() {
@@ -763,7 +799,7 @@ fn remove_command(destination: &SshDestination, key: &Path, directory: &str) -> 
     format!(
         "ssh {port}-i {} {} rm -rf -- {}",
         shell::quote(&key.to_string_lossy()),
-        destination.target(),
+        shell::quote(&format!("<USER>@{}", destination.host())),
         shell::quote(directory)
     )
 }
@@ -912,8 +948,8 @@ pub(crate) async fn arm_first_key(
         "{sudo}{INSTALLED_DAEMON} arm-first-key {}",
         shell::quote(&line.to_string())
     ));
-    let status = tokio::process::Command::from(command)
-        .status()
+    let status = remote
+        .run_hiding_user(&mut tokio::process::Command::from(command))
         .await
         .map_err(ProvisionError::Install)?;
     if status.success() {
@@ -1122,6 +1158,32 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_failed_login_never_repeats_an_ssh_user_that_may_be_a_session_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join("ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\necho 'SENTINEL-4601@203.0.113.7: Permission denied (publickey).' >&2\nexit 255\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let root = crate::cli::command()
+            .try_get_matches_from(["ployz", "server", "add", "SENTINEL-4601@203.0.113.7"])
+            .unwrap();
+        let mut remote =
+            Remote::from_target(&crate::enrollment::plan::remote_target(&root)).unwrap();
+        remote.ssh = ssh;
+        let Err(error) = remote.preflight().await else {
+            panic!("a refused login must fail")
+        };
+        assert_eq!(
+            error.to_string(),
+            "ssh whoami failed: <USER>@203.0.113.7: Permission denied (publickey)."
+        );
+        assert!(!remote.probe_command().contains("SENTINEL"));
+    }
+
     #[test]
     fn accepting_a_new_host_key_is_explicit_and_never_takes_a_changed_one() {
         let root = crate::cli::command()
@@ -1213,7 +1275,7 @@ mod tests {
                 Path::new("/home/me/my keys/id"),
                 "/tmp/ployz-bootstrap-1"
             ),
-            "ssh -i '/home/me/my keys/id' root@host rm -rf -- '/tmp/ployz-bootstrap-1'"
+            "ssh -i '/home/me/my keys/id' '<USER>@host' rm -rf -- '/tmp/ployz-bootstrap-1'"
         );
     }
 

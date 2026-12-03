@@ -10,7 +10,7 @@ import { machineUpdateForPolicyChange, type ServerPolicyChange } from "#/modules
 import { dataCheck, type DataPlan, dataPlan } from "#/modules/machines/server-drain-volumes";
 import { globalsStopDrain } from "#/modules/machines/server-drain-view";
 import { SYSTEM_NAMESPACE, splitQualifiedService } from "#/modules/machines/server-services";
-import { needsAttention, serverStatus } from "#/modules/machines/server-status";
+import { isBuilding, needsAttention, serverStatus } from "#/modules/machines/server-status";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import {
   clusterRead,
@@ -27,6 +27,8 @@ const unreachable = () => new Conflict({ userFacing: true, message: SERVERS_UNAN
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const volumeName = ({ id }: DataLossIdentity) => `${id.machine_id}/${id.name}`;
+const volumeCopy = (identity: DataLossIdentity) =>
+  identity.id.incarnation === undefined ? volumeName(identity) : `${volumeName(identity)}@${identity.id.incarnation}`;
 const deletesVolume = (identity: DataLossIdentity, label = identity.id.name): DestructiveEffect => ({
   kind: "deletes_volume",
   name: label,
@@ -162,7 +164,7 @@ export const drainRefusal = (plan: DrainPlan) => {
 
 const servesWeb = ({ machine }: RuntimeView["machines"][number]) => machine.accepts_ingress && machine.public_ip !== null;
 const online = ({ machine, membership, heard }: RuntimeView["machines"][number]) =>
-  !needsAttention(serverStatus({ membership, runningBuilds: machine.runtime.running_builds, unanswered: heard === "unanswered" }));
+  !needsAttention(serverStatus({ membership, building: isBuilding(machine.runtime), unanswered: heard === "unanswered" }));
 
 /**
  * What turning web traffic off on `machineId` loses: every domain the Cluster serves, when no other online Server with
@@ -206,7 +208,7 @@ export function cleanPlan(
     preview: {
       namespace,
       services: services.map(({ identity }) => identity).sort(byName),
-      volumes: doomed.map(({ identity }) => volumeName(identity)),
+      volumes: doomed.map(({ identity }) => volumeCopy(identity)),
     },
     effects: [
       ...running.map((service) => removesService(service.identity, service.service_id)).sort((a, b) => byName(a.path, b.path)),

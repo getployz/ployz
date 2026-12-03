@@ -192,22 +192,19 @@ fn a_machine_publishes_only_while_its_record_participates() {
     let (mut machine, local) = participating_record();
     machine.runtime.management_identity = Some(local.management_secret().public_key());
     machine.runtime.device_enforcement = Some(true);
+    machine.runtime.building = Some(false);
     assert_eq!(
         publishable_machine(&local, RuntimeOverlay::default()),
         Some(machine.clone())
     );
     let mut observed = machine;
-    observed.runtime.running_builds = 2;
-    observed.runtime.pool_committable_bytes = Some(7 << 30);
+    observed.runtime.building = Some(true);
     assert_eq!(
         publishable_machine(
             &local,
             RuntimeOverlay {
-                running_builds: 2,
-                pool_committable_bytes: Some(7 << 30),
+                building: true,
                 storage: None,
-                disk_sync: None,
-                memory_available_bytes: None,
                 docker_disk: None,
                 sealing: None,
             }
@@ -216,8 +213,7 @@ fn a_machine_publishes_only_while_its_record_participates() {
     );
     assert!(matches!(
         local.body(),
-        LocalMachineBody::Participating { machine, .. }
-            if machine.runtime.running_builds == 0 && machine.runtime.pool_committable_bytes.is_none()
+        LocalMachineBody::Participating { machine, .. } if machine.runtime.building.is_none()
     ));
 
     let LocalMachineBody::Participating {
@@ -241,7 +237,7 @@ fn a_machine_publishes_only_while_its_record_participates() {
 }
 
 #[test]
-fn a_machine_that_stops_taking_builds_publishes_its_free_space_without_a_floor() {
+fn a_machine_that_stops_taking_builds_is_never_published_under_its_build_floor() {
     let (mut machine, local) = participating_record();
     machine.accepts_builds = false;
     let local = LocalMachineRecord::parse(
@@ -254,34 +250,32 @@ fn a_machine_that_stops_taking_builds_publishes_its_free_space_without_a_floor()
         local.private_key().clone(),
     )
     .unwrap();
-    let reading = ployz_core::DockerDiskReading {
-        free_bytes: 4_100_000_000,
-        observed_at_unix_seconds: 1_700_000_000,
-        build_cache_floor_bytes: Some(8_100_000_000),
-    };
     let published = publishable_machine(
         &local,
         RuntimeOverlay {
-            docker_disk: Some(reading),
+            docker_disk: Some(ployz_core::DockerDiskFlags {
+                nearly_full: true,
+                under_build_floor: true,
+            }),
             ..RuntimeOverlay::default()
         },
     )
     .unwrap();
     assert_eq!(
-        published.runtime.docker_disk,
-        Some(ployz_core::DockerDiskReading {
-            build_cache_floor_bytes: None,
-            ..reading
+        published.runtime.docker_disk_flags,
+        Some(ployz_core::DockerDiskFlags {
+            nearly_full: true,
+            under_build_floor: false,
         })
     );
 }
 
 #[tokio::test]
-async fn publisher_republishes_when_pool_committable_bytes_change() {
+async fn publisher_republishes_when_a_build_starts() {
     use std::time::Duration;
 
     let (replicated, server) = crate::corrosion::fake_cluster::store_with_subscriptions().await;
-    let data_dir = std::env::temp_dir().join(format!("ployzd-committable-{}", MachineId::random()));
+    let data_dir = std::env::temp_dir().join(format!("ployzd-building-{}", MachineId::random()));
     let mut store = LocalMachineStore::open(&data_dir).unwrap();
     store
         .enroll(ployz_core::EnrollRequest {
@@ -304,27 +298,24 @@ async fn publisher_republishes_when_pool_committable_bytes_change() {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let view = crate::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
     let mut machines = view.watch();
-    let (committable, observed) = tokio::sync::watch::channel(None);
+    let (building, observed) = tokio::sync::watch::channel(false);
     let publisher = tokio::spawn(crate::corrosion::run_machine_publisher(
         Some((replicated.clone(), view)),
         owner,
         crate::corrosion::LiveRuntime::new(
-            tokio::sync::watch::channel(0).1,
             observed,
-            tokio::sync::watch::channel(None).1,
-            tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
         ),
         shutdown.clone(),
     ));
-    let mut published = async |expected: Option<u64>| {
+    let mut published = async |expected: bool| {
         tokio::time::timeout(
             Duration::from_secs(5),
             machines.wait_for(|snapshot| {
                 snapshot.as_ref().is_some_and(|snapshot| {
                     snapshot.observations.iter().any(|machine| {
-                        machine.id == id && machine.runtime.pool_committable_bytes == expected
+                        machine.id == id && machine.runtime.is_building() == expected
                     })
                 })
             }),
@@ -334,9 +325,9 @@ async fn publisher_republishes_when_pool_committable_bytes_change() {
         .unwrap();
     };
 
-    published(None).await;
-    committable.send_replace(Some(7 << 30));
-    published(Some(7 << 30)).await;
+    published(false).await;
+    building.send_replace(true);
+    published(true).await;
 
     shutdown.cancel();
     publisher.await.unwrap().unwrap();
@@ -1382,7 +1373,7 @@ async fn a_forgotten_machine_still_running_cannot_publish_itself_back() {
     let published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
     publication.publish(&published).await.unwrap();
     let mut updated = published.clone();
-    updated.runtime.running_builds += 1;
+    updated.runtime.building = Some(true);
     publication.publish(&updated).await.unwrap();
     assert_eq!(
         store.machine(machine.id.as_str()).await.unwrap(),

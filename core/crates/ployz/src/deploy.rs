@@ -7,9 +7,10 @@ use std::{
 use ployz_core::{
     BridgeEndpointCapacity, ContainerObservation, ContainerRuntimeObservation, DockerVolume,
     DockerVolumeId, DockerVolumeName, IngressHost, MachineFailure, MachineId, MachineName,
-    MachineObservation, Namespace, PartialResult, PlacementConstraint,
+    MachineObservation, Namespace, ObservedVolume, PartialResult, PlacementConstraint,
     ProvisionedVolumeMaximumBytes, QualifiedService, Region, RpcError, RpcErrorCode, ServiceName,
-    ServiceObservation, VolumeInventory, VolumeObservationFailure, derive_services,
+    ServiceObservation, VolumeIncarnation, VolumeInventory, VolumeObservationFailure,
+    derive_services,
 };
 use thiserror::Error;
 
@@ -70,6 +71,7 @@ pub(crate) fn is_active_runtime(runtime: &ContainerRuntimeObservation) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VolumeSnapshot {
     observations: Vec<DockerVolume>,
+    incarnations: BTreeMap<DockerVolumeId, VolumeIncarnation>,
     named_failures: Vec<VolumeObservationFailure>,
     machine_failures: Vec<MachineFailure<RpcError>>,
     omissions: Vec<MachineId>,
@@ -86,19 +88,31 @@ impl VolumeSnapshot {
         } = partial;
         let mut observations = Vec::new();
         let mut named_failures = Vec::new();
+        let mut incarnations = BTreeMap::new();
         for success in successes {
+            incarnations.extend(success.value.incarnations.into_iter().map(|entry| {
+                (
+                    DockerVolumeId {
+                        machine_id: success.machine_id,
+                        name: entry.name,
+                    },
+                    entry.incarnation,
+                )
+            }));
             observations.extend(success.value.volumes);
             named_failures.extend(success.value.failures);
         }
-        Self::try_from_parts(observations, named_failures, machine_failures, omissions).map_err(
-            |error| {
-                RpcError::internal(format!(
-                    "invalid Docker Volume snapshot: {}",
-                    error_chain::row(&error)
-                ))
-                .with_details(error.details)
-            },
-        )
+        let mut snapshot =
+            Self::try_from_parts(observations, named_failures, machine_failures, omissions)
+                .map_err(|error| {
+                    RpcError::internal(format!(
+                        "invalid Docker Volume snapshot: {}",
+                        error_chain::row(&error)
+                    ))
+                    .with_details(error.details)
+                })?;
+        snapshot.incarnations = incarnations;
+        Ok(snapshot)
     }
 
     /// Build a validated complete snapshot containing only successful observations.
@@ -130,6 +144,7 @@ impl VolumeSnapshot {
     ) -> Result<Self, RpcError> {
         let snapshot = Self {
             observations,
+            incarnations: BTreeMap::new(),
             named_failures,
             machine_failures,
             omissions,
@@ -185,6 +200,14 @@ impl VolumeSnapshot {
         Ok(())
     }
 
+    fn take_in(&mut self, read: Self) {
+        self.observations.extend(read.observations);
+        self.incarnations.extend(read.incarnations);
+        self.named_failures.extend(read.named_failures);
+        self.machine_failures.extend(read.machine_failures);
+        self.omissions.extend(read.omissions);
+    }
+
     /// Volumes a Machine could not inspect although it answered.
     #[must_use]
     pub fn named_failures(&self) -> &[VolumeObservationFailure] {
@@ -207,6 +230,11 @@ impl VolumeSnapshot {
     #[must_use]
     pub fn observations(&self) -> &[DockerVolume] {
         &self.observations
+    }
+
+    pub(crate) fn observed(&self, id: DockerVolumeId) -> ObservedVolume {
+        let incarnation = self.incarnations.get(&id).cloned().into();
+        ObservedVolume { id, incarnation }
     }
 
     pub(crate) fn known_ids(&self) -> impl Iterator<Item = &DockerVolumeId> {
@@ -507,9 +535,52 @@ pub struct DeploySnapshot {
     /// Fresh telemetry by Machine, or `None` for snapshot paths that cannot create endpoints.
     pub capacity: Option<BTreeMap<MachineId, BridgeEndpointCapacity>>,
     pub known_namespace_holders: Option<BTreeSet<MachineId>>,
+    /// Servers of `machines` this snapshot didn't list because the Deploy touches nothing
+    /// on them. Neither empty nor a gap: no work is placed there, and what they hold is
+    /// unknown, so only a [`Census`] can show a Service absent from them.
+    pub unasked: BTreeSet<MachineId>,
+    /// The read of the Namespace on every Server, taken beside a snapshot with Servers
+    /// unasked. `None` when the snapshot listed every Server.
+    pub census: Option<Census>,
+    /// Servers the entry's rows say take calls that this full snapshot's listing didn't
+    /// cover, or the entry when those rows are unread. A prune skips on any.
+    pub prune_unread: BTreeMap<MachineId, RpcError>,
+}
+
+/// A read of a Namespace on every Server that invites a call, made alongside a plan that
+/// listed only the Servers it touches. The plan doesn't wait for it: a Server with
+/// neither an answer by the time the plan was made nor a listing of its own is
+/// unanswered, and the prune is skipped.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Census {
+    /// The Namespace's Containers, as each Server that answered listed them, redacted.
+    pub containers: Vec<ContainerObservation>,
+    /// Each Server whose Namespace the plan couldn't read, and why. A prune skips on any.
+    pub unanswered: BTreeMap<MachineId, RpcError>,
 }
 
 impl DeploySnapshot {
+    pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
+        self.census
+            .iter()
+            .flat_map(|census| &census.unanswered)
+            .chain(&self.prune_unread)
+            .map(|(machine, error)| (*machine, error))
+    }
+
+    pub(crate) fn take_in(&mut self, read: Self) {
+        for machine in &read.machines {
+            self.unasked.remove(&machine.machine.id);
+        }
+        self.containers.extend(read.containers);
+        self.container_failures.extend(read.container_failures);
+        self.container_omissions.extend(read.container_omissions);
+        self.volume_snapshot.take_in(read.volume_snapshot);
+        if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
+            capacity.extend(read);
+        }
+    }
+
     pub(crate) fn machine(&self, id: MachineId) -> Option<&MachineObservation> {
         self.machines
             .iter()
@@ -539,7 +610,10 @@ impl DeploySnapshot {
     #[must_use]
     pub fn empty_ingress(&self) -> Vec<EmptyIngress<'_>> {
         self.ingress_eligible()
-            .filter(|machine| self.unobserved(machine.machine.id).is_none())
+            .filter(|machine| {
+                !self.unasked.contains(&machine.machine.id)
+                    && self.unobserved(machine.machine.id).is_none()
+            })
             .filter_map(|machine| {
                 let held: Vec<_> = self
                     .containers
@@ -1059,8 +1133,8 @@ pub enum PlanError {
     },
     /// A Managed Volume no Server holds yet was placed on a Server that can't take it now.
     #[error(
-        "Volume {volume} was placed on {machine}, which {}. {}",
-        unfit.why(),
+        "Volume {volume} was placed on {}. {}",
+        unfit.place(machine),
         unfit.remedy(volume, machine)
     )]
     FirstCopyUnfit {
@@ -1173,7 +1247,7 @@ pub enum PlanError {
     },
     /// No observed copy is a writer, and a silent Machine may hold it.
     #[error(
-        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or deploy the other services by name"
+        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
     )]
     CopiesUnknown {
         /// The Volume, as its owner named it.
@@ -1184,7 +1258,7 @@ pub enum PlanError {
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error(
-        "{machine} did not answer, so whether it holds Docker volume {name} is unknown. Bring {machine} back, or deploy the other services by name"
+        "{machine} did not answer, so whether it holds Docker volume {name} is unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
     )]
     VolumeHolderUnknown {
         /// The Volume, as its owner named it.
@@ -1362,21 +1436,19 @@ pub enum Unfit {
 }
 
 impl Unfit {
-    fn why(self) -> &'static str {
+    fn place(self, machine: &str) -> String {
         match self {
-            Self::Unlisted => "the server running this deploy doesn't list",
-            Self::Excluded => "can't run this service",
-            Self::Full => "has no room for it",
+            Self::Unlisted => format!("a Server you removed (id {machine})"),
+            Self::Excluded => format!("{machine}, which can't run this service"),
+            Self::Full => format!("{machine}, which has no room for it"),
         }
     }
 
-    /// What to do. A Server this plan doesn't list may already hold the Volume and serve
-    /// writes from it, so its advice never calls the Volume empty.
     fn remedy(self, volume: &str, machine: &str) -> String {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
             Self::Unlisted => format!(
-                "Bring {machine} back. If it's gone for good, check it held no data in {volume} before you remove {volume} and add it again."
+                "Check that Server held no data in {volume} before you remove {volume} and add it again."
             ),
             Self::Excluded => format!("Let {machine} run it, or {reset}"),
             Self::Full => format!("Free space on {machine}, or {reset}"),

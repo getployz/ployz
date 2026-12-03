@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { RowId, SettingRow } from "@ployz/sdk";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import * as selectors from "#/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector";
 import * as github from "#/modules/github/github.queries";
 import * as sealing from "#/modules/sealing/use-sealing";
 import * as gitFields from "./StoreGitFields";
+import * as commits from "./StoreSourceCommits";
 import { StoreSourceSection, type StoreService } from "./StoreServiceDrawer";
+
+beforeEach(() => {
+  vi.spyOn(commits, "StoreSourceCommits").mockReturnValue(null);
+});
 
 afterEach(() => {
   cleanup();

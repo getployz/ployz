@@ -6,7 +6,7 @@
 
 use crate::cluster::Call;
 use ployz_core::error_chain;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use ployz_core::{
@@ -53,9 +53,15 @@ impl Client {
     ///
     /// Returns when snapshot gathering or planning fails.
     pub async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError> {
-        let machines = self.machines().await?;
-        let snapshot = gather_deploy_snapshot(self, machines, &intent).await?;
-        preview_gathered(self, snapshot, &intent).await
+        Ok(self.plan(intent).await?.0)
+    }
+
+    pub(crate) async fn plan(
+        &mut self,
+        intent: DeployIntent,
+    ) -> Result<(DeployPlan, CensusTail), DeployError> {
+        let machines = Box::pin(self.machines()).await?;
+        Box::pin(plan_gathered(self, machines, &intent)).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
@@ -264,7 +270,14 @@ impl Client {
         progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     ) -> DeployOutcome<ExecutionError> {
         Approved::new(self.clone(), Approvals::default())
-            .confirm(preview, None, cancellation, progress, None)
+            .confirm(
+                preview,
+                None,
+                cancellation,
+                progress,
+                None,
+                CensusTail::default(),
+            )
             .await
     }
 
@@ -280,8 +293,10 @@ impl Client {
         cancellation: &CancellationToken,
         progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     ) -> Result<DeployOutcome<ExecutionError>, DeployError> {
-        let preview = self.preview(intent).await?;
-        Ok(self.confirm(&preview, cancellation, progress).await)
+        let (preview, census) = self.plan(intent).await?;
+        Ok(Approved::new(self.clone(), Approvals::default())
+            .confirm(&preview, None, cancellation, progress, None, census)
+            .await)
     }
 }
 
@@ -295,6 +310,7 @@ impl Approved {
         cancellation: &CancellationToken,
         progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
         switch_commit: Option<tokio::sync::oneshot::Receiver<crate::deploy::SwitchDecision>>,
+        census: CensusTail,
     ) -> DeployOutcome<ExecutionError> {
         let run = run.unwrap_or_else(super::cleanup::fresh_run);
         Box::pin(super::exec::execute_with_switch_commit(
@@ -304,6 +320,7 @@ impl Approved {
             cancellation,
             progress,
             switch_commit,
+            census,
             super::exec::Start::now(),
         ))
         .await
@@ -602,32 +619,509 @@ pub(crate) async fn plan_namespace(
     client: &mut Client,
     intent: &DeployIntent,
     machines: Vec<MachineObservation>,
-) -> Result<DeployPlan, DeployError> {
-    let snapshot = gather_deploy_snapshot(client, machines, intent).await?;
-    preview_gathered(client, snapshot, intent).await
+) -> Result<(DeployPlan, CensusTail), DeployError> {
+    Box::pin(plan_gathered(client, machines, intent)).await
+}
+
+async fn plan_gathered(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+) -> Result<(DeployPlan, CensusTail), DeployError> {
+    let widened = |widen: &planning::Widen| {
+        tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
+    };
+    let entry = client.entry_machine();
+    let (rows, pruning_through) = match planning::scopable(intent)
+        .and(entry.ok_or(planning::Widen::NoEntry))
+    {
+        Err(widen) => {
+            widened(&widen);
+            (None, None)
+        }
+        Ok(entry) => {
+            let census = CensusLane::start(client, &machines, &intent.namespace);
+            let rows = Box::pin(read_rows(client)).await;
+            let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
+            let scoped = plan_scoped(client, &machines, intent, census, pruning_through, &rows);
+            match Box::pin(scoped).await {
+                Ok(plan) => {
+                    tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
+                    return Ok(plan);
+                }
+                Err(widen) => {
+                    widened(&widen);
+                    (Some(rows), pruning_through)
+                }
+            }
+        }
+    };
+    let snapshot = Box::pin(gather_deploy_snapshot(
+        client,
+        machines,
+        intent,
+        rows,
+        pruning_through,
+    ))
+    .await?;
+    let plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    Ok((plan, CensusTail::default()))
+}
+
+async fn plan_scoped(
+    client: &mut Client,
+    machines: &[MachineObservation],
+    intent: &DeployIntent,
+    census: CensusLane,
+    pruning_through: Option<MachineId>,
+    rows: &Rows,
+) -> Result<(DeployPlan, CensusTail), planning::Widen> {
+    let view = match rows {
+        Rows::Read(view) => view,
+        Rows::Unsupported => return Err(planning::Widen::PredatesRows),
+        Rows::Unread(error) => return Err(planning::Widen::RowsUnread(error.clone())),
+    };
+    let scope = planning::scope(intent, view, machines)?;
+    let mut snapshot = read_scope(client, machines, &scope, intent).await?;
+    let read = |machines| {
+        let client = client.clone();
+        async move { client.deploy_snapshot(machines).await }
+    };
+    Box::pin(read_picks(&mut snapshot, intent, read)).await?;
+    let (cut, ends) = census.cut();
+    let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
+    let tail = CensusTail::of(&snapshot, &cut, ends);
+    let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
+    snapshot.census = Some(super::Census {
+        containers: cut.containers,
+        unanswered,
+    });
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps {
+        snapshot.known_namespace_holders = namespace_holders(view, intent);
+    }
+    let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
+    let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
+    planning::witnessed(&plan, &snapshot, intent)?;
+    let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
+        view.containers()
+            .chain(&snapshot.containers)
+            .any(|copy| copy.namespace == intent.namespace && copy.resolved_spec.name == **service)
+    };
+    if let Some(service) = planning::services_starting_copies(&plan)
+        .into_iter()
+        .find(may_hide_on_an_unheard_server)
+        && let Some((machine, why)) = snapshot.census_misses().next()
+    {
+        return Err(planning::Widen::Unheard {
+            service: service.clone(),
+            machine,
+            why: Box::new(why.clone()),
+        });
+    }
+    let plan = finish_preview(client, &snapshot, intent, plan)
+        .await
+        .map_err(refused)?;
+    Ok((plan, tail))
+}
+
+enum Rows {
+    Read(ployz_core::RuntimeView),
+    Unsupported,
+    Unread(RpcError),
+}
+
+async fn read_rows(client: &Client) -> Rows {
+    let read = tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
+        .await
+        .unwrap_or_else(|_| {
+            Err(RpcError::unavailable("the entry's store didn't answer in time").timed_out_call())
+        });
+    match read {
+        Ok(view) => Rows::Read(view),
+        Err(error) if error.code == ployz_core::RpcErrorCode::Unsupported => Rows::Unsupported,
+        Err(error) => Rows::Unread(error),
+    }
+}
+
+async fn read_scope(
+    client: &mut Client,
+    machines: &[MachineObservation],
+    scope: &BTreeSet<MachineId>,
+    intent: &DeployIntent,
+) -> Result<DeploySnapshot, planning::Widen> {
+    let asked = machines
+        .iter()
+        .filter(|machine| scope.contains(&machine.machine.id))
+        .cloned()
+        .collect();
+    let mut snapshot = read_live(client, asked, intent)
+        .await
+        .map_err(|error| planning::Widen::Unread(Box::new(error)))?;
+    snapshot.machines = machines
+        .iter()
+        .map(|machine| {
+            snapshot
+                .machines
+                .iter()
+                .find(|read| read.machine.id == machine.machine.id)
+                .unwrap_or(machine)
+                .clone()
+        })
+        .collect();
+    snapshot.unasked = machines
+        .iter()
+        .map(|machine| machine.machine.id)
+        .filter(|machine| !scope.contains(machine))
+        .collect();
+    Ok(snapshot)
+}
+
+const PICK_ROUNDS: usize = 3;
+
+async fn read_picks<Read>(
+    snapshot: &mut DeploySnapshot,
+    intent: &DeployIntent,
+    mut read: impl FnMut(Vec<MachineObservation>) -> Read,
+) -> Result<(), planning::Widen>
+where
+    Read: Future<Output = Result<DeploySnapshot, ConnectError>>,
+{
+    for _ in 0..PICK_ROUNDS {
+        let picks = planning::picks(intent, snapshot);
+        if picks.is_empty() {
+            return Ok(());
+        }
+        let machines = snapshot
+            .machines
+            .iter()
+            .filter(|machine| picks.contains(&machine.machine.id))
+            .cloned()
+            .collect();
+        let picked = read(machines)
+            .await
+            .map_err(|error| planning::Widen::Unread(Box::new(error.into())))?;
+        snapshot.take_in(picked);
+    }
+    match planning::picks(intent, snapshot).first() {
+        Some(machine) => Err(planning::Widen::OffScope(*machine)),
+        None => Ok(()),
+    }
+}
+
+fn vouch_for_unasked(
+    cut: CensusCut,
+    unasked: &BTreeSet<MachineId>,
+) -> Result<CensusCut, planning::Widen> {
+    match cut
+        .containers
+        .iter()
+        .map(|container| container.machine_id)
+        .find(|machine| unasked.contains(machine))
+    {
+        Some(holder) => Err(planning::Widen::Unrowed(holder)),
+        None => Ok(cut),
+    }
+}
+
+/// The roster a prune checks its receipts against.
+enum Roster {
+    /// The Deploy prunes nothing.
+    Unchecked,
+    Read(Vec<MachineObservation>),
+    Unread {
+        entry: MachineId,
+        why: RpcError,
+    },
+    /// The entry has no rows to hold one beyond the roster its listing used.
+    PredatesRows,
+}
+
+fn roster_in(rows: &Rows, pruning_through: Option<MachineId>) -> Roster {
+    let Some(entry) = pruning_through else {
+        return Roster::Unchecked;
+    };
+    let view = match rows {
+        Rows::Read(view) => view,
+        Rows::Unsupported => return Roster::PredatesRows,
+        Rows::Unread(why) => {
+            return Roster::Unread {
+                entry,
+                why: why.clone(),
+            };
+        }
+    };
+    if view
+        .incomplete(ployz_core::RowKind::Machine)
+        .next()
+        .is_some()
+    {
+        return Roster::Unread {
+            entry,
+            why: RpcError::unavailable("the entry holds Server rows it can't decode"),
+        };
+    }
+    let roster = view
+        .machines()
+        .map(|row| {
+            let mut machine = MachineObservation::new(row.machine.clone(), row.membership.clone());
+            machine.membership_evidence = row.membership_evidence.clone();
+            machine
+        })
+        .collect::<Vec<_>>();
+    if unsampled(&roster, entry) {
+        return Roster::Unread {
+            entry,
+            why: RpcError::unavailable(
+                "its rows held no membership sample when the deploy was planned",
+            ),
+        };
+    }
+    Roster::Read(roster)
+}
+
+fn unsampled(roster: &[MachineObservation], entry: MachineId) -> bool {
+    let mut peers = roster
+        .iter()
+        .filter(|machine| machine.machine.id != entry)
+        .peekable();
+    peers.peek().is_some()
+        && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)
+}
+
+fn uncovered(
+    snapshot: &DeploySnapshot,
+    cut: &CensusCut,
+    roster: Roster,
+) -> BTreeMap<MachineId, RpcError> {
+    let named_gap = snapshot
+        .unobserved_required()
+        .into_iter()
+        .map(|machine| machine.machine.id)
+        .collect::<BTreeSet<_>>();
+    let read = |machine: &MachineId| {
+        cut.answered.contains(machine)
+            || named_gap.contains(machine)
+            || (snapshot.machine(*machine).is_some()
+                && !snapshot.unasked.contains(machine)
+                && !snapshot.listing_gaps().any(|gap| gap.machine == *machine))
+    };
+    let missed = || {
+        cut.missed
+            .iter()
+            .filter(|(machine, _)| !read(machine))
+            .map(|(machine, error)| (*machine, error.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    match roster {
+        Roster::Unchecked | Roster::PredatesRows => missed(),
+        Roster::Read(roster) => snapshot
+            .machines
+            .iter()
+            .chain(&roster)
+            .filter(|machine| machine.invites_rpc())
+            .map(|machine| machine.machine.id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|machine| !read(machine))
+            .map(|machine| {
+                let why = cut.missed.get(&machine).cloned().unwrap_or_else(|| {
+                    RpcError::unavailable(
+                        "it began taking calls after the deploy listed its Servers",
+                    )
+                });
+                (machine, why)
+            })
+            .collect(),
+        Roster::Unread { entry, why } => {
+            let mut missed = missed();
+            missed.insert(entry, why);
+            missed
+        }
+    }
+}
+
+#[derive(Default)]
+struct CensusCut {
+    containers: Vec<ployz_core::ContainerObservation>,
+    answered: BTreeSet<MachineId>,
+    missed: BTreeMap<MachineId, RpcError>,
+}
+
+type Listed = Result<Vec<ployz_core::ContainerObservation>, RpcError>;
+type CensusEnd = tokio::sync::watch::Receiver<Option<Listed>>;
+
+#[derive(Debug)]
+struct CensusCall(tokio::task::AbortHandle);
+
+impl Drop for CensusCall {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct CensusLane {
+    calls: BTreeMap<MachineId, (CensusEnd, CensusCall)>,
+}
+
+impl CensusLane {
+    fn start(client: &Client, machines: &[MachineObservation], namespace: &Namespace) -> Self {
+        let mut calls = BTreeMap::new();
+        for machine in machines.iter().filter(|machine| machine.invites_rpc()) {
+            let id = machine.machine.id;
+            let (end, ended) = tokio::sync::watch::channel(None);
+            let (client, namespace) = (client.clone(), namespace.clone());
+            let call = tokio::spawn(async move {
+                end.send_replace(Some(
+                    crate::cluster::list_namespace_on(client, id, namespace).await,
+                ));
+            });
+            calls.insert(id, (ended, CensusCall(call.abort_handle())));
+        }
+        Self { calls }
+    }
+
+    fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {
+        let mut cut = CensusCut::default();
+        for (machine, (end, _)) in &self.calls {
+            match &*end.borrow() {
+                Some(Ok(containers)) => {
+                    cut.answered.insert(*machine);
+                    cut.containers.extend(containers.iter().cloned());
+                }
+                Some(Err(error)) => {
+                    cut.missed.insert(*machine, error.clone());
+                }
+                None => {
+                    cut.missed.insert(
+                        *machine,
+                        RpcError::unanswered_target(
+                            ployz_core::RpcErrorCode::Unavailable,
+                            "it didn't answer before the deploy was planned".into(),
+                        ),
+                    );
+                }
+            }
+        }
+        (cut, self.calls)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CensusTail {
+    calls: BTreeMap<MachineId, (MachineObservation, CensusEnd, CensusCall)>,
+}
+
+impl CensusTail {
+    fn of(
+        snapshot: &DeploySnapshot,
+        cut: &CensusCut,
+        mut calls: BTreeMap<MachineId, (CensusEnd, CensusCall)>,
+    ) -> Self {
+        Self {
+            calls: cut
+                .missed
+                .keys()
+                .filter(|machine| snapshot.unasked.contains(machine))
+                .filter_map(|machine| {
+                    let observed = snapshot.machine(*machine).filter(|observed| {
+                        observed.membership == ployz_core::MembershipObservation::Up
+                    })?;
+                    let (end, call) = calls.remove(machine)?;
+                    Some((*machine, (observed.clone(), end, call)))
+                })
+                .collect(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn ending(
+        machine: MachineObservation,
+    ) -> (Self, tokio::sync::watch::Sender<Option<Listed>>) {
+        let (end, ended) = tokio::sync::watch::channel(None);
+        let call = CensusCall(tokio::spawn(std::future::pending::<()>()).abort_handle());
+        let calls = BTreeMap::from([(machine.machine.id, (machine, ended, call))]);
+        (Self { calls }, end)
+    }
+
+    pub(super) async fn late_gaps(&self) -> BTreeSet<MachineId> {
+        let mut gaps = BTreeSet::new();
+        for (machine, (observed, end, _)) in &self.calls {
+            let mut end = end.clone();
+            let Ok(ended) = end.wait_for(Option::is_some).await else {
+                continue;
+            };
+            if let Some(Err(error)) = &*ended
+                && super::listing_gap(error)
+                && !super::dropped_large_packets(observed, error)
+            {
+                gaps.insert(*machine);
+            }
+        }
+        gaps
+    }
 }
 
 async fn preview_gathered(
     client: &Client,
-    snapshot: DeploySnapshot,
+    snapshot: &DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    let mut preview = match plan_deploy(intent, &snapshot) {
+    let preview = match plan_deploy(intent, snapshot) {
         Err(error) if capacity_unknown(&error) => {
-            return Err(address_parts_unreported(client, &snapshot)
+            return Err(address_parts_unreported(client, snapshot)
                 .await
                 .unwrap_or(error)
                 .into());
         }
         planned => planned?,
     };
+    finish_preview(client, snapshot, intent, preview).await
+}
+
+async fn finish_preview(
+    client: &Client,
+    snapshot: &DeploySnapshot,
+    intent: &DeployIntent,
+    mut preview: DeployPlan,
+) -> Result<DeployPlan, DeployError> {
     require_route_batches(client, &snapshot.machines, &preview).await?;
-    let warnings = hostname_warnings(&preview, &snapshot, intent.cluster_domain.as_ref()).await;
+    let warnings = hostname_warnings(&preview, snapshot, intent.cluster_domain.as_ref()).await;
     preview.prepend_warnings(warnings);
     Ok(preview)
 }
 
 async fn gather_deploy_snapshot(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+    rows: Option<Rows>,
+    pruning_through: Option<MachineId>,
+) -> Result<DeploySnapshot, DeployError> {
+    let mut snapshot = read_live(client, machines, intent).await?;
+    if let Some(rows) = &rows {
+        snapshot.prune_unread = uncovered(
+            &snapshot,
+            &CensusCut::default(),
+            roster_in(rows, pruning_through),
+        );
+    }
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps && intent.options.removals.is_empty() {
+        let rows = match rows {
+            Some(rows) => rows,
+            None => read_rows(client).await,
+        };
+        if let Rows::Read(view) = rows {
+            snapshot.known_namespace_holders = namespace_holders(&view, intent);
+        }
+    }
+    Ok(snapshot)
+}
+
+async fn read_live(
     client: &mut Client,
     mut machines: Vec<MachineObservation>,
     intent: &DeployIntent,
@@ -662,24 +1156,13 @@ async fn gather_deploy_snapshot(
     }
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
-    let gaps = snapshot.listing_gaps().next().is_some()
-        || snapshot.volume_snapshot.gaps().next().is_some();
-    if gaps && intent.options.removals.is_empty() {
-        snapshot.known_namespace_holders = stored_namespace_holders(client, intent).await;
-    }
     Ok(snapshot)
 }
 
-async fn stored_namespace_holders(
-    client: &Client,
+fn namespace_holders(
+    view: &ployz_core::RuntimeView,
     intent: &DeployIntent,
 ) -> Option<BTreeSet<MachineId>> {
-    let view = tokio::time::timeout(crate::connect::target_read_timeout(), async {
-        client.runtime_rows().await
-    })
-    .await
-    .ok()?
-    .ok()?;
     let undecoded = [ployz_core::RowKind::Container, ployz_core::RowKind::Volume]
         .into_iter()
         .any(|kind| view.incomplete(kind).next().is_some());

@@ -14,7 +14,8 @@ use super::{
 };
 use crate::{
     ContainerId, DockerVolumeId, DockerVolumeName, IngressHost, MachineId, MachineName, Namespace,
-    Operator, ProvisionedVolumeMaximumBytes, QualifiedService, RpcError, ServiceId, ServiceName,
+    ObservedVolume, Operator, ProvisionedVolumeMaximumBytes, QualifiedService, RpcError, ServiceId,
+    ServiceName,
 };
 use thiserror::Error;
 
@@ -841,8 +842,9 @@ pub enum DeployOperation {
         spec: ResolvedServiceSpec,
         old_hook_containers: Vec<(MachineId, ContainerId)>,
     },
-    /// Destroy a named Docker Volume. Namespace removal may emit this; `preview_deploy` never does.
-    RemoveVolume { id: DockerVolumeId },
+    /// Destroy a named Docker Volume, and only the copy observed when `id` names one.
+    /// Namespace removal may emit this; `preview_deploy` never does.
+    RemoveVolume { id: ObservedVolume },
 }
 
 /// Observer-relative plan-plus-warnings offered for confirmation before one Deploy executes.
@@ -2002,7 +2004,7 @@ impl DeployOperation {
             | Self::RunHook { machine_id, .. } => *machine_id,
             Self::ReplaceContainer(replacement) => replacement.machine_id,
             Self::UpdateContainer(update) => update.machine_id,
-            Self::RemoveVolume { id } => id.machine_id,
+            Self::RemoveVolume { id } => id.id.machine_id,
         }
     }
 

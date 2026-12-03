@@ -6,7 +6,11 @@
 //! address for the whole Deploy just as a new copy does. Removals free nothing a later
 //! Service of the same Deploy can use.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use ployz_core::{AddressPart, ContainerAddress, MachineId, ServiceName};
 
@@ -57,21 +61,25 @@ pub(super) type Parts = Arc<BTreeMap<ServiceName, AddressPart>>;
 /// hook is taken back after the addresses it freed were spent: the Machine is in debt,
 /// and later refunds pay the debt before they free anything.
 #[derive(Clone)]
-pub(super) struct CapacityBudget {
+pub(super) struct CapacityBudget<'unasked> {
     free: Option<BTreeMap<MachineId, Free>>,
     parts: Parts,
+    unasked_weighed: &'unasked RefCell<BTreeSet<MachineId>>,
 }
 
 #[derive(Clone)]
-struct Free {
-    bridge: i64,
-    parts: BTreeMap<AddressPart, i64>,
+enum Free {
+    Read {
+        bridge: i64,
+        parts: BTreeMap<AddressPart, i64>,
+    },
+    Unasked,
 }
 
 impl Free {
     fn of(capacity: &ployz_core::BridgeEndpointCapacity) -> Self {
         let count = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
-        Self {
+        Self::Read {
             bridge: count(capacity.free_endpoints()),
             parts: AddressPart::ALL
                 .into_iter()
@@ -80,27 +88,47 @@ impl Free {
         }
     }
 
-    fn room(&self, part: AddressPart) -> i64 {
-        self.bridge.min(self.parts.get(&part).copied().unwrap_or(0))
+    fn room(&self, part: AddressPart) -> Option<i64> {
+        match self {
+            Self::Read { bridge, parts } => {
+                Some((*bridge).min(parts.get(&part).copied().unwrap_or(0)))
+            }
+            Self::Unasked => None,
+        }
     }
 
     fn add(&mut self, part: AddressPart, delta: i64) {
-        self.bridge = self.bridge.saturating_add(delta);
-        let free = self.parts.entry(part).or_default();
+        let Self::Read { bridge, parts } = self else {
+            return;
+        };
+        *bridge = bridge.saturating_add(delta);
+        let free = parts.entry(part).or_default();
         *free = free.saturating_add(delta);
     }
 }
 
-impl CapacityBudget {
-    pub(super) fn from_snapshot(snapshot: &DeploySnapshot, parts: Parts) -> Self {
+impl<'unasked> CapacityBudget<'unasked> {
+    pub(super) fn from_snapshot(
+        snapshot: &DeploySnapshot,
+        parts: Parts,
+        unasked_weighed: &'unasked RefCell<BTreeSet<MachineId>>,
+    ) -> Self {
         Self {
             free: snapshot.capacity.as_ref().map(|capacity| {
                 capacity
                     .iter()
                     .map(|(id, capacity)| (*id, Free::of(capacity)))
+                    .chain(snapshot.unasked.iter().map(|id| (*id, Free::Unasked)))
                     .collect()
             }),
             parts,
+            unasked_weighed,
+        }
+    }
+
+    pub(super) fn note_if_unasked(&self, machine_id: &MachineId) {
+        if let Some(Free::Unasked) = self.free.as_ref().and_then(|free| free.get(machine_id)) {
+            self.unasked_weighed.borrow_mut().insert(*machine_id);
         }
     }
 
@@ -128,7 +156,8 @@ impl CapacityBudget {
         count == 0
             || self.free.as_ref().is_none_or(|free| {
                 free.get(machine_id).is_some_and(|free| {
-                    u64::try_from(free.room(self.part(service))).is_ok_and(|room| room >= count)
+                    free.room(self.part(service))
+                        .is_none_or(|room| u64::try_from(room).is_ok_and(|room| room >= count))
                 })
             })
     }
@@ -148,6 +177,7 @@ impl CapacityBudget {
         service: &ServiceName,
         demand: EndpointDemand,
     ) -> bool {
+        self.note_if_unasked(machine_id);
         if !self.fits_demand(machine_id, service, demand) {
             return false;
         }
@@ -211,11 +241,13 @@ impl CapacityBudget {
         let required = u64::try_from(required).unwrap_or(u64::MAX);
         let mut available = 0_u64;
         for machine_id in machine_ids {
-            let Some(machine_free) = free.get(machine_id) else {
+            let Some(room) = free.get(machine_id).map(|free| free.room(part)) else {
                 continue;
             };
-            available =
-                available.saturating_add(u64::try_from(machine_free.room(part)).unwrap_or(0));
+            let Some(room) = room else {
+                return true;
+            };
+            available = available.saturating_add(u64::try_from(room).unwrap_or(0));
             if available >= required {
                 return true;
             }

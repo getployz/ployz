@@ -6,14 +6,14 @@ use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
-    DeploymentLogId, DockerVolumeId, EnsuredContainer, EnvironmentValues, HandoffsRestored,
-    HealthVerdict, ImagePulled, IngressDoorsSet, InspectContainerRequest, ListContainersRequest,
-    MachineFailure, MachineId, MachineName, MachineObservation, MachineTarget,
-    MembershipObservation, Namespace, ObservationGap, ObservationGapReason, ObservationKind,
-    PartialResult, PrivateAccessSet, QualifiedService, ReadRoutesBatchRequest, RemoveVolumeRequest,
-    ResolvedServiceSpec, RestoreHandoffRequest, RoutesBatch, RoutesRead, RpcError, RunTarget,
-    SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
-    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
+    DeploymentLogId, EnsuredContainer, EnvironmentValues, HandoffsRestored, HealthVerdict,
+    ImagePulled, IngressDoorsSet, InspectContainerRequest, ListContainersRequest, MachineFailure,
+    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    ObservationGap, ObservationGapReason, ObservationKind, ObservedVolume, PartialResult,
+    PrivateAccessSet, QualifiedService, ReadRoutesBatchRequest, ResolvedServiceSpec,
+    RestoreHandoffRequest, RoutesBatch, RoutesRead, RpcError, RunTarget, SealedLogin,
+    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
+    UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
@@ -196,7 +196,7 @@ pub(crate) trait DeployOperations: Session {
         machine_id: &MachineId,
         specs: &[ployz_core::ServiceStorageSpec],
     ) -> Result<ployz_core::PreparedVolumes, RpcError>;
-    async fn remove_volume(&self, id: &DockerVolumeId) -> Result<(), RpcError>;
+    async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError>;
     /// Apply `spec`'s CPU and memory limits to the running `container_id` in place.
     async fn update_container_limits(
         &self,
@@ -349,6 +349,7 @@ impl CopyLifecycle for Client {
             .call::<op::ListContainers>(
                 ListContainersRequest {
                     environment: EnvironmentValues::Redacted,
+                    namespace: Some(service.namespace.clone()),
                 },
                 Call::target_read(&MachineTarget::from(machine_id)),
             )
@@ -485,17 +486,8 @@ impl DeployOperations for Client {
         .map_err(crate::connect::rpc_error)
     }
 
-    async fn remove_volume(&self, id: &DockerVolumeId) -> Result<(), RpcError> {
-        self.call_shared::<op::RemoveVolume>(
-            RemoveVolumeRequest {
-                name: id.name.clone(),
-                force: false,
-            },
-            Call::once().to(&MachineTarget::from(&id.machine_id)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
-        .map(|_| ())
+    async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError> {
+        self.remove_volume_on(id, false).await
     }
 
     async fn update_container_limits(
@@ -860,7 +852,7 @@ impl DeployOperations for Approved {
         self.client.prepare_volumes(machine_id, specs).await
     }
 
-    async fn remove_volume(&self, id: &DockerVolumeId) -> Result<(), RpcError> {
+    async fn remove_volume(&self, id: &ObservedVolume) -> Result<(), RpcError> {
         self.client.remove_volume(id).await
     }
 
@@ -1036,6 +1028,7 @@ impl Client {
             .call::<op::ListContainers>(
                 ListContainersRequest {
                     environment: EnvironmentValues::Included,
+                    namespace: Some(slot.namespace.clone()),
                 },
                 Call::target_read(&MachineTarget::from(machine_id)),
             )

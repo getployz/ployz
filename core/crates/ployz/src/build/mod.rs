@@ -101,6 +101,7 @@ impl TryFrom<Outcome> for RemoteBuildFailure {
                 stage,
                 message,
                 work,
+                ..
             } => Ok(Self::Failed {
                 stage,
                 message,
@@ -110,6 +111,7 @@ impl TryFrom<Outcome> for RemoteBuildFailure {
                 stage,
                 message,
                 work,
+                ..
             } => Ok(Self::Unknown {
                 stage,
                 message,

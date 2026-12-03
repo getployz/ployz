@@ -77,10 +77,10 @@ for (const { stop, failed } of cases) {
       // Only the walk's stop cancels: it owes the run its cancel in the write that ends the build.
       const cancels = () => authority.calls.filter((call) => call.operation === "cancelBuild");
       expect(cancels()).toEqual([]);
-      expect(sent.mock.calls).toEqual([[{ id: `stopped-${BUILD}`, name: githubBuildRunCompleted.name, data: { runId: RUN } }]]);
+      expect(sent.mock.calls).toEqual([[{ id: `github-run-${RUN}`, name: githubBuildRunCompleted.name, data: { runId: RUN } }]]);
 
       const target = { build: BUILD, service: "web", repository: "acme/web", repositoryId: 42, installationId: 7, hasNext: true };
-      expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { ended: true, startLimit: false }, "cloud-walk-1", RUN))).toEqual({ failed });
+      expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: false }, "cloud-walk-1", RUN))).toEqual({ failed });
       // The walk fails the Deployment with why, and its stop then ends the build GitHub held.
       yield* provided(failStoreDeploymentUnrun(ORGANIZATION, "00000000-0000-4000-8000-00000000c003", DEPLOYMENT, "walk-1", failed));
       yield* provided(cancelStoreGithubBuilds(DEPLOYMENT, "cloud-walk-1"));

@@ -1005,7 +1005,7 @@ async fn a_failed_deploy_keeps_the_services_it_removes() {
             purpose: ployz_core::RemoveContainerPurpose::Retire,
             anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
         },
-        DeployOperation::RemoveVolume { id: volume },
+        DeployOperation::RemoveVolume { id: volume.into() },
     ];
     let api = ServiceName::parse("api").unwrap();
     let groups = vec![
@@ -1373,6 +1373,7 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
         &cancel,
         Some(events),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let decide = async {
@@ -2301,6 +2302,112 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
         ]
     );
     client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_census_call_that_times_out_makes_its_server_a_gap() {
+    let (outcome, warnings, took) = census_missed(
+        Err(RpcError::unanswered_target(
+            RpcErrorCode::Unavailable,
+            "it didn't answer".into(),
+        )),
+        Ack::Never,
+    )
+    .await;
+
+    assert!(took < cleanup::STRAGGLER_WAIT, "{took:?}");
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::Unconfirmed)])
+    );
+    assert!(
+        warnings.contains(&left_running(
+            &container('a'),
+            "machine-1",
+            "proxy on machine-2 did not confirm"
+        )),
+        "{warnings:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_census_call_answered_late_leaves_its_server_waited_on() {
+    let (_, _, took) = census_missed(Ok(()), Ack::Never).await;
+
+    assert!(took >= cleanup::STRAGGLER_WAIT, "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_census_call_still_out_holds_no_switch_its_proxy_confirmed() {
+    let (outcome, warnings, took) = census_missed(Ok(()), Ack::Prompt).await;
+
+    assert!(took < crate::connect::TARGET_RPC_TIMEOUT, "{took:?}");
+    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::New)]));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+async fn census_missed(
+    end: Result<(), RpcError>,
+    ack: Ack,
+) -> (
+    DeployOutcome<ExecutionError>,
+    Vec<String>,
+    std::time::Duration,
+) {
+    let (machine, missed) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let mut steps = vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+    ];
+    if matches!(ack, Ack::Prompt) {
+        steps.push(ok(Call::Remove(machine, old)));
+    }
+    let client = Scripted {
+        acks: BTreeMap::from([(missed, ack)]),
+        undialed: BTreeMap::from([(missed, "machine-2")]),
+        ..Scripted::new(steps)
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let (tail, ending) =
+        crate::deploy::pipeline::CensusTail::ending(ployz_core::MachineObservation::new(
+            super::silent::holder('2'),
+            ployz_core::MembershipObservation::Up,
+        ));
+    let plan = crate::deploy::DeployPlan::for_execution_test_with_groups(
+        plan.clone(),
+        test_namespace(),
+        crate::deploy::planning::test_groups(&plan),
+    )
+    .with_machine_names(&[machine, missed]);
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::connect::TARGET_RPC_TIMEOUT).await;
+        ending.send_replace(Some(end.map(|()| Vec::new())));
+    });
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let began = tokio::time::Instant::now();
+
+    let outcome = super::super::execute_with_switch_commit(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        Some(tx),
+        None,
+        tail,
+        super::super::test_start(),
+    )
+    .await;
+
+    let took = began.elapsed();
+    let mut warnings = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let DeployEvent::Warning { warning } = event {
+            warnings.push(warning.to_string());
+        }
+    }
+    (outcome, warnings, took)
 }
 
 /// A scale-down's surplus copy is one the undialed Server's proxy may still route.
@@ -4113,6 +4220,7 @@ async fn an_unconfirmed_unlisting_leaves_every_old_copy_of_the_group_running() {
         &cancel,
         Some(tx),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     tokio::pin!(work);
@@ -5302,6 +5410,7 @@ async fn a_listed_dependency_keeps_its_old_copy_until_the_whole_switch_is_acknow
         &cancel,
         Some(tx),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let store = async {

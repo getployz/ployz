@@ -1677,8 +1677,8 @@ impl DeployOperations for Scripted {
         Ok(ployz_core::PreparedVolumes { names: Vec::new() })
     }
 
-    async fn remove_volume(&self, id: &DockerVolumeId) -> Result<(), RpcError> {
-        unit(self.next(Call::RemoveVolume(id.clone())))
+    async fn remove_volume(&self, id: &ployz_core::ObservedVolume) -> Result<(), RpcError> {
+        unit(self.next(Call::RemoveVolume(id.id.clone())))
     }
 
     async fn update_container_limits(

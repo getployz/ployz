@@ -96,9 +96,8 @@ describe("Refresh now", () => {
         connecting();
         return asTestDouble<Client>()({
         close: async () => {},
-        // Cloud reads the Servers' releases before a change; these list none, so none runs Ployz 0.3. A pull that may
-        // replace a copy reads its Server's capabilities here as it is sent: each runs every placement verb.
         runtime: { changes: () => changesOf("entry", [rowsOfView(runtimeViewFixture({ machines: KEEPING }))]) },
+        machineSupports: async () => true,
         volumeSwitch: async (_machine: MachineId, request: VolumeSwitchRequest) => {
           if (request.command !== "set_volume_copy") throw new Error(`unexpected ${request.command}`);
           return answer(request.payload.want);

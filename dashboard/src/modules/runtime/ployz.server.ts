@@ -45,7 +45,8 @@ import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Sco
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
 import { projectJsonValue } from "#/lib/json";
-import { requirementFor, ServerLacks } from "#/modules/runtime/daemon-compat";
+import { rustMachineIdSchema } from "#/lib/schema";
+import { requirementFor, requirements, ServerLacks } from "#/modules/runtime/daemon-compat";
 import { MissingDataLossIdentities } from "#/modules/runtime/data-loss-confirm";
 import { dataLossIdentitySchema } from "#/modules/runtime/data-loss-identity";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
@@ -93,6 +94,7 @@ export interface PloyzSession {
   readonly logs: (options: LogOptions) => Effect.Effect<AsyncIterable<LogEvent>, PloyzSdkError>;
   readonly inspect: () => Effect.Effect<MachineDetails, PloyzSdkError>;
   readonly inspectMachine: (machine: string) => Effect.Effect<MachineDetails, PloyzSdkError>;
+  readonly machineSupports: (machine: MachineTarget, capability: string) => Effect.Effect<boolean, PloyzSdkError>;
   /** What the connect confirmed about the entry's Cluster: null when it expected none. */
   readonly cluster: () => SessionCluster;
   /** Resolves to the secret `ployz1:` Management Capability for `label`. */
@@ -285,6 +287,13 @@ function serverLacksFromSdkError(cause: unknown) {
   return Option.isSome(decoded) ? new ServerLacks({ machineId: decoded.value.details.target, capability: decoded.value.details.capability }) : null;
 }
 
+const decodeMachineId = Schema.decodeUnknownOption(rustMachineIdSchema);
+
+export function entryLackingRuntimeRows(error: Error) {
+  const lack = error instanceof RuntimeConnectionFailure ? serverLacksFromSdkError(error.cause) : null;
+  return lack?.capability === requirements.runtimeChanges.capability ? Option.getOrNull(decodeMachineId(lack.machineId)) : null;
+}
+
 export function asSdkFailure(operation: string, cause: unknown): PloyzSdkError {
   const missingDataLoss = missingDataLossFromSdkError(cause);
   if (missingDataLoss !== null) return missingDataLoss;
@@ -371,6 +380,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     logs: (options) => Effect.try({ try: () => client.runtime.logs(options), catch: (cause) => asSdkFailure("logs", cause) }),
     inspect: () => sdkPromise("inspect", () => client.inspect()),
     inspectMachine: (machine) => sdkPromise("inspect machine", () => client.inspectMachine(machine)),
+    machineSupports: (machine, capability) => sdkPromise("describe machine", () => client.machineSupports(machine, capability)),
     cluster: () => client.cluster(),
     setManagementClient: (label) => sdkPromise("set Management Client", () => client.setManagementClient(label)),
     clearManagementClient: (label) => sdkPromise("clear Management Client", () => client.clearManagementClient(label)),

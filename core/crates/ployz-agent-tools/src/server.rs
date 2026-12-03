@@ -146,7 +146,7 @@ impl Tool for ServerShow {
     const NAME: &'static str = "server_show";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Show Servers";
-    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, draining, disk use, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.";
+    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, draining, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 
@@ -202,7 +202,6 @@ impl Tool for ServerShow {
                     "release": server.release,
                     "upgrade": server.upgrade,
                     "draining": server.draining,
-                    "disk": server.disk,
                     "runs": runs
                         .iter()
                         .filter_map(|namespace| owners.get(namespace))

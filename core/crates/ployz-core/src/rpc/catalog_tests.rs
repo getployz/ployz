@@ -511,6 +511,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Progress",
     ),
     (
+        "RemoveVolumeExact",
+        "remove_volume_exact",
+        "ployz.volume.remove-exact.v1",
+        "Container",
+        "Operator",
+        "Progress",
+    ),
+    (
         "PullImage",
         "pull_image",
         "ployz.image.pull.v1",
@@ -606,6 +614,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.build.sealed.v1", "Always"),
     ("ployz.build.grant.holder.v1", "Always"),
     ("ployz.build.grant.rule.v1", "Always"),
+    ("ployz.ingress.disable.v1", "Cluster"),
     ("ployz.ingress.tunnel.v1", "Cluster"),
     ("ployz.private-access.approval.v1", "Cluster"),
     ("ployz.volume.trash.approval.v1", "Container"),

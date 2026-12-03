@@ -116,6 +116,7 @@ pub struct LocalDocker {
     /// Peer pulls: their Docker CLI and its host, their ledger of staging names, the
     /// retention lock, and the sweep.
     peer_pulls: Arc<peer_pull::PeerPulls>,
+    retired: Arc<crate::network::Retired>,
 }
 
 impl LocalDocker {
@@ -177,6 +178,10 @@ impl LocalDocker {
         &self.client
     }
 
+    pub(crate) fn with_retired(self, retired: Arc<crate::network::Retired>) -> Self {
+        Self { retired, ..self }
+    }
+
     /// A Docker reached through `client`, whose Engine the Docker CLI reaches at `host`.
     fn from_client(client: Docker, host: String) -> Self {
         Self {
@@ -184,6 +189,7 @@ impl LocalDocker {
             endpoint_creates: Arc::default(),
             creates: Arc::default(),
             peer_pulls: Arc::new(peer_pull::PeerPulls::new("docker".into(), host, None)),
+            retired: Arc::new(crate::network::Retired::off()),
         }
     }
 
@@ -262,6 +268,19 @@ impl LocalDocker {
             labels::SERVICE_ID.to_owned(),
         ])
         .await
+    }
+
+    /// Whether an Ingress Proxy container runs here, paused or restarting included.
+    pub(crate) async fn runs_ingress_proxy(&self) -> Result<bool, Error> {
+        let ingress = QualifiedService::system_ingress();
+        Ok(!self
+            .running_labelled(vec![
+                labels::MANAGED.to_owned(),
+                format!("{}={}", labels::NAMESPACE, ingress.namespace),
+                format!("{}={}", labels::SERVICE_NAME, ingress.name),
+            ])
+            .await?
+            .is_empty())
     }
 
     async fn service_containers(
@@ -1492,6 +1511,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Network(#[from] crate::network::NetworkError),
+    #[error("this Server's firewall could not update the reset fence on its ployz network")]
+    AddressFence(#[source] Box<crate::network::NetworkError>),
     #[error(transparent)]
     Sealed(#[from] crate::sealed_env::OpenError),
     #[error(transparent)]
@@ -1574,6 +1595,8 @@ pub enum Error {
     /// Docker reported that the ployz volume plugin failed to list its Volumes.
     #[error("the ployz volume plugin could not list Volumes: {0}")]
     VolumePluginListFailed(String),
+    #[error("Ployz couldn't tell which copy Docker Volume {name} is: {reason}")]
+    VolumeIncarnationUnread { name: String, reason: String },
     /// Fresh local storage evidence was unavailable for a Provisioned Volume container.
     #[error("local storage could not be observed for a mounted Provisioned Volume")]
     StorageUnobservable,
@@ -1759,6 +1782,7 @@ impl Error {
             Self::VolumeCreatedButUnverified { .. }
             | Self::StorageUnobservable
             | Self::VolumePluginListFailed(_)
+            | Self::VolumeIncarnationUnread { .. }
             | Self::VolumeHoldersUnlisted(_)
             | Self::VolumeOriginUnread { .. }
             | Self::EventStreamClosed
@@ -1767,7 +1791,8 @@ impl Error {
             | Self::UnregistryNotReady { .. }
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
             | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_))
-            | Self::AdmissionUnavailable(_) => {
+            | Self::AdmissionUnavailable(_)
+            | Self::AddressFence(_) => {
                 RpcErrorCode::Unavailable
             }
             Self::Sealed(_) | Self::MissingPreDeployHook

@@ -25,12 +25,14 @@ async fn node_preparation_preserves_failed_and_unknown_work_evidence() {
                 stage: Stage::Admission,
                 message: "admission rejected".into(),
                 work,
+                blocker: None,
             }
         } else {
             Outcome::Unknown {
                 stage: Stage::Admission,
                 message: "connection lost".into(),
                 work,
+                blocker: None,
             }
         };
         let recorder = Arc::new(support::BuildRecorder {

@@ -57,6 +57,7 @@ const GIB: u64 = 1 << 30;
 const POOL_BYTES: u64 = 100 * GIB;
 const VOLUME_BYTES: NonZeroU64 = NonZeroU64::new(10 * GIB).expect("10 GiB is not zero");
 const USED_BYTES: u64 = GIB;
+const BRIDGE_ENDPOINTS: u64 = 250;
 const FIRST_LOG_NANOS: i64 = 1_700_000_000_000_000_000;
 const LOG_STEP_NANOS: i64 = 1_000_000_000;
 
@@ -86,6 +87,8 @@ pub struct FleetMachine {
     /// A daemon that advertises SetClusterDoors and answers it with a refusal.
     #[serde(default)]
     pub refuses_doors: bool,
+    #[serde(default)]
+    pub predates_key_steps: bool,
 }
 
 /// One Container. The fixture's `id` is the Docker display name; its wire Container ID
@@ -106,6 +109,10 @@ pub struct FleetContainer {
     pub logs: Vec<String>,
     #[serde(default)]
     pub rotation: CopyRotation,
+    #[serde(default)]
+    pub unrowed: bool,
+    #[serde(default)]
+    pub ports: Vec<ployz_core::PortPublication>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -134,6 +141,9 @@ pub struct Scenario {
     pub drop_volumes: Vec<VolumePlace>,
     #[serde(default)]
     pub faults: Vec<Fault>,
+    /// The membership the runtime rows give these Machines in place of their own.
+    #[serde(default)]
+    pub rows_membership: BTreeMap<MachineName, MembershipObservation>,
 }
 
 /// One copy of a Namespace's Volume on one Machine.
@@ -157,6 +167,10 @@ pub enum Fault {
     },
     /// After the first such request, close that Machine's sockets and mark it offline.
     DisconnectAfter {
+        machine: MachineName,
+        command: String,
+    },
+    Stall {
         machine: MachineName,
         command: String,
     },
@@ -234,6 +248,7 @@ impl FakeFleet {
                 served: Mutex::new(BTreeMap::new()),
                 socket_dir: socket_dir.into(),
                 changed: tokio::sync::watch::Sender::new(()),
+                released: tokio::sync::watch::Sender::new(false),
             }),
         };
         for name in online {
@@ -277,6 +292,12 @@ impl FakeFleet {
     /// Returns an error when the state lock is poisoned.
     pub fn ledger(&self) -> Result<Vec<LedgerEntry>, FakeFleetError> {
         Ok(self.shared.lock()?.ledger.clone())
+    }
+
+    /// Let every stalled request answer as it would have when it arrived, and stop
+    /// stalling.
+    pub fn release_stalls(&self) {
+        self.shared.released.send_replace(true);
     }
 
     /// Whether `name` is online.
@@ -354,6 +375,7 @@ struct Shared {
     socket_dir: PathBuf,
     /// Bumped after anything that may change the runtime rows.
     changed: tokio::sync::watch::Sender<()>,
+    released: tokio::sync::watch::Sender<bool>,
 }
 
 struct Served {
@@ -421,8 +443,8 @@ impl Shared {
 
     /// Record `request` for `target`, apply it, then let a matching fault decide the
     /// answer. Disconnecting happens after the state lock is released.
-    fn handle(&self, target: MachineId, request: Received) -> Result<Reply, Status> {
-        let (reply, disconnect) = {
+    fn handle(&self, target: MachineId, request: Received) -> Result<Handled, Status> {
+        let (handled, disconnect) = {
             let mut fleet = self.lock().map_err(internal)?;
             let fault = fleet.admit(target, &request)?;
             let reply = match request {
@@ -430,8 +452,12 @@ impl Shared {
                 Received::Bare(command) => Err(unimplemented(command)),
             };
             match fault {
-                None => (reply, None),
+                None => (reply.map(Handled::Now), None),
                 Some(FaultAction::DropReply) => (Err(Status::unavailable("reply dropped")), None),
+                Some(FaultAction::Stall) if *self.released.borrow() => {
+                    (reply.map(Handled::Now), None)
+                }
+                Some(FaultAction::Stall) => (Ok(Handled::Held(reply)), None),
                 Some(FaultAction::Disconnect) => {
                     let machine = fleet.by_id_mut(target)?;
                     machine.online = false;
@@ -446,7 +472,7 @@ impl Shared {
         if let Some(name) = disconnect {
             self.close(&name);
         }
-        reply
+        handled
     }
 }
 
@@ -606,9 +632,15 @@ enum Reply {
     RuntimeChanges(MachineId),
 }
 
+enum Handled {
+    Now(Reply),
+    Held(Result<Reply, Status>),
+}
+
 enum FaultAction {
     DropReply,
     Disconnect,
+    Stall,
 }
 
 struct ArmedFault {
@@ -623,6 +655,7 @@ struct MachineState {
     online: bool,
     predates_doors: bool,
     refuses_doors: bool,
+    predates_key_steps: bool,
     containers: Vec<ContainerState>,
     copies: Vec<CopyState>,
     upgrades: Vec<MachineUpgradeAttempt>,
@@ -649,6 +682,7 @@ struct Fleet {
     sink: Option<File>,
     /// The Doors a SetClusterDoors declared; shared by every Machine, as the replicated key is.
     declared_doors: Option<IngressDoors>,
+    rows_membership: BTreeMap<MachineName, MembershipObservation>,
 }
 
 impl Fleet {
@@ -669,6 +703,7 @@ impl Fleet {
             ledger: Vec::new(),
             sink,
             declared_doors: None,
+            rows_membership: scenario.rows_membership,
         };
         for place in scenario.drop_volumes {
             let name = physical(&place);
@@ -698,7 +733,8 @@ impl Fleet {
                 Fault::DropReply {
                     machine, command, ..
                 }
-                | Fault::DisconnectAfter { machine, command } => (machine, command),
+                | Fault::DisconnectAfter { machine, command }
+                | Fault::Stall { machine, command } => (machine, command),
             };
             find_mut(&mut machines, machine)?;
             if !ployz_core::rpc::ROUTES
@@ -748,7 +784,10 @@ impl Fleet {
             RoutingRequest::One(target) => self
                 .machines
                 .iter()
-                .find(|machine| ployz_core::machine_matches_target(&machine.record(), &target))
+                .find(|machine| {
+                    machine.id.as_str() == target.as_str()
+                        || machine.name.as_str() == target.as_str()
+                })
                 .map(|machine| machine.id)
                 .ok_or_else(|| Status::not_found(format!("no Machine matches {target}"))),
             RoutingRequest::Many(_) => Err(Status::unimplemented(
@@ -821,7 +860,13 @@ impl Fleet {
                         machine,
                         command: faulted,
                     } if *machine == name && faulted == command => FaultAction::Disconnect,
-                    Fault::DropReply { .. } | Fault::DisconnectAfter { .. } => return None,
+                    Fault::Stall {
+                        machine,
+                        command: faulted,
+                    } if *machine == name && faulted == command => return Some(FaultAction::Stall),
+                    Fault::DropReply { .. }
+                    | Fault::DisconnectAfter { .. }
+                    | Fault::Stall { .. } => return None,
                 };
                 armed.fired = true;
                 Some(action)
@@ -849,8 +894,16 @@ impl Fleet {
                     .into(),
                 )
             }
-            RpcRequestBody::Inspect(_) => {
+            RpcRequestBody::Inspect(request) => {
                 let machine = self.by_id(target)?;
+                let telemetry = (request.telemetry == ployz_core::InspectTelemetry::BridgeCapacity)
+                    .then(|| ployz_core::TelemetryObservation::BridgeCapacity {
+                        bridge: ployz_core::BridgeEndpointCapacity::new(
+                            BRIDGE_ENDPOINTS,
+                            machine.containers.len() as u64,
+                            ployz_core::FreeAddresses::each(BRIDGE_ENDPOINTS),
+                        ),
+                    });
                 let mut record = machine.record();
                 // A daemon reports its local record here, which never carries the Sealing
                 // Key: only `sealing` below does.
@@ -870,7 +923,7 @@ impl Fleet {
                         management_clients: Vec::new(),
                         passkeys: Vec::new(),
                         grants: Vec::new(),
-                        telemetry: None,
+                        telemetry,
                         storage: None,
                         upgrade: machine.upgrades.last().cloned(),
                         token: None,
@@ -995,6 +1048,7 @@ impl Fleet {
                         })
                         .collect(),
                     failures: Vec::new(),
+                    incarnations: Vec::new(),
                 }
                 .into(),
             ),
@@ -1217,6 +1271,8 @@ impl Fleet {
                         deployment: None,
                         logs: Vec::new(),
                         rotation: CopyRotation::default(),
+                        unrowed: false,
+                        ports: Vec::new(),
                     },
                     id,
                 });
@@ -1302,6 +1358,11 @@ impl Fleet {
             } else {
                 (MembershipObservation::Down, Heard::Unanswered)
             };
+            let membership = self
+                .rows_membership
+                .get(&machine.name)
+                .cloned()
+                .unwrap_or(membership);
             rows.push(RowOp::Put(ployz_core::Row::Machine(MachineRow {
                 machine: machine.record(),
                 membership,
@@ -1310,12 +1371,11 @@ impl Fleet {
                 joined_at: None,
             })));
             if machine.online {
-                rows.extend(
-                    machine
-                        .container_observations()?
-                        .into_iter()
-                        .map(|container| RowOp::Put(ployz_core::Row::Container(container))),
-                );
+                for container in machine.containers.iter().filter(|held| !held.spec.unrowed) {
+                    rows.push(RowOp::Put(ployz_core::Row::Container(
+                        machine.observe(container)?,
+                    )));
+                }
                 rows.extend(
                     machine
                         .docker_volumes()
@@ -1346,6 +1406,7 @@ impl MachineState {
             online: machine.online,
             predates_doors: machine.predates_doors,
             refuses_doors: machine.refuses_doors,
+            predates_key_steps: machine.predates_key_steps,
             containers: machine
                 .containers
                 .into_iter()
@@ -1375,6 +1436,8 @@ impl MachineState {
         .filter(|capability| {
             !(self.predates_doors
                 && capability.as_str() == ployz_core::SET_CLUSTER_DOORS_CAPABILITY)
+                && !(self.predates_key_steps
+                    && capability.as_str() == ployz_core::KEY_STEP_CAPABILITY)
         })
         .collect()
     }
@@ -1428,6 +1491,7 @@ impl MachineState {
             "name": spec.service,
             "mode": {"mode": "replicated", "replicas": 1},
             "container": {"image": spec.image, "pull_policy": "missing"},
+            "ports": spec.ports,
         }))
         .map_err(internal)?;
         let mut labels = BTreeMap::from([
@@ -1611,6 +1675,17 @@ impl FleetService {
             .route(routing, self.machine)
     }
 
+    async fn answer(&self, target: MachineId, body: RpcRequestBody) -> Result<Reply, Status> {
+        match self.shared.handle(target, Received::Body(Box::new(body)))? {
+            Handled::Now(reply) => Ok(reply),
+            Handled::Held(reply) => {
+                let mut released = self.shared.released.subscribe();
+                let _ = released.wait_for(|released| *released).await;
+                reply
+            }
+        }
+    }
+
     fn decode(
         &self,
         request: Request<OpaquePayload>,
@@ -1624,9 +1699,12 @@ impl FleetService {
         Ok((target, body))
     }
 
-    fn unary(&self, request: Request<OpaquePayload>) -> Result<Response<OpaquePayload>, Status> {
+    async fn unary(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
         let (target, body) = self.decode(request)?;
-        match self.shared.handle(target, Received::Body(Box::new(body)))? {
+        match self.answer(target, body).await? {
             Reply::Unary(response) => Ok(Response::new(response.encode().map_err(internal)?)),
             Reply::Frames { .. } | Reply::RuntimeChanges(_) => {
                 Err(Status::internal("a unary command produced a stream"))
@@ -1634,9 +1712,12 @@ impl FleetService {
         }
     }
 
-    fn stream(&self, request: Request<OpaquePayload>) -> Result<Response<FrameStream>, Status> {
+    async fn stream(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<FrameStream>, Status> {
         let (target, body) = self.decode(request)?;
-        match self.shared.handle(target, Received::Body(Box::new(body)))? {
+        match self.answer(target, body).await? {
             Reply::Frames { frames, hold } => Ok(Response::new(frame_stream(frames, hold))),
             Reply::RuntimeChanges(entry) => Ok(Response::new(runtime_changes(
                 Arc::clone(&self.shared),
@@ -1691,6 +1772,7 @@ macro_rules! fleet_service {
             type EnsurePinnedContainerStream = FrameStream;
             type PrepareVolumesStream = FrameStream;
             type RemoveVolumeStream = FrameStream;
+            type RemoveVolumeExactStream = FrameStream;
             type PullImageStream = FrameStream;
             type PullFreeImageStream = FrameStream;
             type PullImageFromMachineStream = FrameStream;
@@ -1701,7 +1783,7 @@ macro_rules! fleet_service {
                     &self,
                     request: Request<OpaquePayload>,
                 ) -> Result<Response<OpaquePayload>, Status> {
-                    self.unary(request)
+                    self.unary(request).await
                 }
             )+
 
@@ -1710,7 +1792,7 @@ macro_rules! fleet_service {
                     &self,
                     request: Request<OpaquePayload>,
                 ) -> Result<Response<FrameStream>, Status> {
-                    let answer = self.unary(request)?;
+                    let answer = self.unary(request).await?;
                     Ok(Response::new(frame_stream(vec![answer.into_inner()], false)))
                 }
             )+
@@ -1720,7 +1802,7 @@ macro_rules! fleet_service {
                     &self,
                     request: Request<OpaquePayload>,
                 ) -> Result<Response<FrameStream>, Status> {
-                    self.stream(request)
+                    self.stream(request).await
                 }
             )+
 

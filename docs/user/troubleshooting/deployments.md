@@ -25,7 +25,7 @@ Server is ready it reads `switching N/N` until they switch together, then
 can't start after Ployz stopped the old one, makes the row read `rolling back` while Ployz undoes
 that Server's change, such as `rolling back (1 failed)`. It counts the Servers
 whose new Container already serves, as in `rolling back 1/2`, and shows no count when none does. A row whose new Containers already serve shows a `draining old` line
-until every Server routes to the new ones. The deploy then reads applied and removes the Containers it no longer needs. Old copies that a
+until every Server that takes web traffic, or still runs a web server, routes to the new ones. The deploy then reads applied and removes the Containers it no longer needs. Old copies that a
 replacement leaves behind drain on each Server after the switch, so they show in
 `ployz ps`, not in the live block. A Service the deploy removes reads `waiting to remove`,
 then `stopping` and `removing`, then `removed`, and the summary counts it as removed. A Service
@@ -756,15 +756,14 @@ everything else under `/var/lib/docker`. These can be on different disks.
 - Run the deploy again.
 
 You can catch a filling disk before a deploy fails on it. `ployz status` adds the line
-`machine-3 = Its disk is nearly full: 48 MB free for Docker. Pulling an image onto it can fail until
-you free space.`, and `ployz server ls` warns `Server machine-3's disk is nearly full: …`. Both flag a server with less than 1 GB free under Docker's root directory, usually
-`/var/lib/docker`. They don't measure `/var/lib/containerd` when it is on a different disk. In
-`ployz status --json` the row has reason `disk_full`, the server in `machine`, and the free space in
-`free_bytes`. It doesn't change status's exit code. Each server checks its own disk every 30
-seconds and publishes the free space to the others when it crosses 1 GB, or moves by a tenth
-and at least 100 MB, so
-both commands read it without asking every server. A server that is down keeps its last reading,
-and the warning says how old it is: `48 MB free for Docker as of 2h ago`. A server that can't reach
+`machine-3 = Its disk is nearly full. Pulling an image onto it can fail until you free space.`, and
+`ployz server ls` warns `Server machine-3's disk is nearly full. …`. Both flag a server with less
+than 1 GB free under Docker's root directory, usually `/var/lib/docker`. They don't measure
+`/var/lib/containerd` when it is on a different disk. In `ployz status --json` the row has reason
+`disk_full` and the server in `machine`. It doesn't change status's exit code. Each server checks
+its own disk every 30 seconds and tells the others only when it drops under 1 GB free, or climbs
+back over 1.1 GB, so both commands read it without asking every server. `ployz server show` reads
+the server's free space live. A server that is down keeps its last warning. A server that can't reach
 Docker publishes nothing, and nothing says so. With a CI key or a Read only token, status asks
 Cloud instead of your servers, and checks no disk.
 

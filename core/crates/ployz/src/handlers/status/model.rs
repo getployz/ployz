@@ -93,12 +93,9 @@ pub(in crate::handlers) enum Subject {
     },
     DiskFull {
         machine: MachineName,
-        free_bytes: u64,
     },
     UnderBuildFloor {
         machine: MachineName,
-        free_bytes: u64,
-        floor_bytes: u64,
     },
     NoCopies {
         service: QualifiedService,

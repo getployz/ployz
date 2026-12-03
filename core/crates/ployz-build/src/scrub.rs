@@ -144,19 +144,23 @@ impl OutputScrub {
                 work,
                 stage,
                 message,
+                blocker,
             } => Outcome::Failed {
                 work,
                 stage,
                 message: self.forms.scrub(&message, &mut redacted),
+                blocker,
             },
             Outcome::Unknown {
                 work,
                 stage,
                 message,
+                blocker,
             } => Outcome::Unknown {
                 work,
                 stage,
                 message: self.forms.scrub(&message, &mut redacted),
+                blocker,
             },
             other @ (Outcome::Images { .. }
             | Outcome::FreeImages { .. }
@@ -185,6 +189,11 @@ impl OutputScrub {
                 error: scrub(error),
             },
             BuildError::UncertainTermination(text) => BuildError::UncertainTermination(scrub(text)),
+            BuildError::Quarantined(text) => BuildError::Quarantined(scrub(text)),
+            BuildError::Unsupported { blocker, detail } => BuildError::Unsupported {
+                blocker,
+                detail: scrub(detail),
+            },
             BuildError::Result(text) => BuildError::Result(scrub(text)),
             other @ (BuildError::Busy | BuildError::Cancelled | BuildError::TimedOut(_)) => other,
         }

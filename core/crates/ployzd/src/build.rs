@@ -1,13 +1,14 @@
 //! Admission and lifetime of one connection-scoped remote Build.
 
 mod queue;
+mod worker;
 pub(crate) use queue::Runner;
 
 use crate::logs::RpcStream;
 use crate::sealed_env::{SealedRecord, SealingKeyStore};
 use ployz_build::{
     Access, Admission, BuildError, HostPolicy, Output, Progress, Stage,
-    remote::{self, Definition, Event, Input, Outcome},
+    remote::{self, BuildBlocker, Definition, Event, Input, Outcome},
 };
 use ployz_core::{BuildConcurrency, MachineId, OpaquePayload, OpenedSealed};
 use std::{
@@ -70,12 +71,18 @@ pub(crate) fn start(
         .await;
         let message = "Build terminal report exceeds the response size limit";
         let fallback = match &outcome {
-            Outcome::Unknown { stage, .. } => Outcome::Unknown {
+            Outcome::Unknown { stage, blocker, .. } => Outcome::Unknown {
                 stage: *stage,
                 message: message.into(),
                 work: Default::default(),
+                blocker: *blocker,
             },
-            Outcome::Failed { stage, .. } => failed(*stage, message),
+            Outcome::Failed { stage, blocker, .. } => Outcome::Failed {
+                stage: *stage,
+                message: message.into(),
+                work: Default::default(),
+                blocker: *blocker,
+            },
             Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
             | Outcome::FreeImages { .. }
@@ -254,11 +261,11 @@ async fn attempt(
                     frame = requests.next() => return Err(failed(Stage::Queued, left_queue(frame)).with_work(work.clone())),
                     admitted = runner.admit(waiting) => match admitted {
                         Ok(permit) => permit,
-                        Err(reason) => return Err(failed(Stage::Queued, reason.to_string()).with_work(work.clone())),
+                        Err(reason) => return Err(queue_failed(&reason).with_work(work.clone())),
                     },
                 }
             }
-            Err(reason) => return Err(failed(Stage::Queued, reason.to_string()).with_work(work.clone())),
+            Err(reason) => return Err(queue_failed(&reason).with_work(work.clone())),
         };
         // Startup may still be cleaning abandoned slots. That is a queue wait:
         // the client hears Queued, so it waits past its initial deadline.
@@ -375,6 +382,7 @@ async fn attempt(
     let observed = state.clone();
     let cancellation = admission.cancellation();
     let staged = admission.sealed_staging();
+    let unconfirmed_staging = staged.clone();
     let slot = admission.slot();
     let remaining = admission.remaining();
     let deadline = tokio::time::Instant::now() + remaining;
@@ -425,25 +433,30 @@ async fn attempt(
         // The execution returned, so every process it started was reaped, unless it says
         // Unknown: then the build slot it leaves quarantined says when they are gone.
         match &outcome {
-            Outcome::Unknown { message, .. } => bound.unconfirmed(
-                Unconfirmed(message.clone()),
-                Some(Arc::new(move || {
-                    let policy = policy.clone();
-                    Box::pin(async move {
-                        let confirmed =
-                            tokio::task::spawn_blocking(move || policy.confirm_ended(slot))
-                                .await
-                                .map_err(|_| Unconfirmed("the Build slot's check failed".into()))?;
-                        match confirmed {
-                            Ok(()) => Ok(crate::machine::Seen::Reaped),
-                            // Another admission holds the slot, perhaps recovering it in
-                            // vain while the Build's processes still run.
-                            Err(ployz_build::BuildError::Busy) => Ok(crate::machine::Seen::Busy),
-                            Err(error) => Err(error.into()),
-                        }
-                    })
-                })),
-            ),
+            Outcome::Unknown { message, .. } => {
+                take_back(&unconfirmed_staging);
+                bound.unconfirmed(
+                    Unconfirmed(message.clone()),
+                    Some(Arc::new(move || {
+                        let policy = policy.clone();
+                        Box::pin(async move {
+                            let confirmed =
+                                tokio::task::spawn_blocking(move || policy.confirm_ended(slot))
+                                    .await
+                                    .map_err(|_| {
+                                        Unconfirmed("the Build slot's check failed".into())
+                                    })?;
+                            match confirmed {
+                                Ok(()) => Ok(crate::machine::Seen::Reaped),
+                                Err(ployz_build::BuildError::Busy) => {
+                                    Ok(crate::machine::Seen::Busy)
+                                }
+                                Err(error) => Err(error.into()),
+                            }
+                        })
+                    })),
+                );
+            }
             Outcome::Failed { .. }
             | Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
@@ -493,6 +506,7 @@ async fn attempt(
                 stage,
                 message,
                 work,
+                ..
             } => failed(stage, format!("{reason}; {message}")).with_work(work),
         },
         Err(_) => Outcome::Unknown {
@@ -501,13 +515,22 @@ async fn attempt(
             message: format!(
                 "{reason}; termination was not confirmed; builder ownership is retained"
             ),
+            blocker: None,
         },
     };
-    // Unknown holds no opened value: one a builder still running staged is taken back.
-    if matches!(outcome, Outcome::Unknown { .. }) {
-        revoke(&staged);
+    if matches!(outcome, Outcome::Unknown { .. })
+        && let Err(error) = tokio::task::spawn_blocking(move || take_back(&staged)).await
+    {
+        tracing::warn!(error = %error, "could not take back an unconfirmed Build's opened values");
     }
     outcome.with_work(state.evidence.lock().expect("Build evidence lock").clone())
+}
+
+fn take_back(staged: &ployz_build::SealedStaging) {
+    revoke(staged);
+    if let Err(error) = worker::kill_worker(staged) {
+        tracing::warn!(error = %error, "could not kill the worker of a Build that did not confirm it stopped");
+    }
 }
 
 fn revoke(staged: &ployz_build::SealedStaging) {
@@ -718,6 +741,7 @@ fn joined(result: Result<Outcome, tokio::task::JoinError>) -> Outcome {
         work: Default::default(),
         stage: Stage::Cleanup,
         message: "Build task failed; termination cannot be confirmed".into(),
+        blocker: None,
     })
 }
 /// Open the Build's Sealed record. The message names a variable at most, never what
@@ -756,22 +780,45 @@ fn left_queue(frame: Option<Result<OpaquePayload, Status>>) -> &'static str {
     }
 }
 
+fn queue_failed(reason: &queue::QueueError) -> Outcome {
+    Outcome::Failed {
+        work: Default::default(),
+        stage: Stage::Queued,
+        message: reason.to_string(),
+        blocker: match reason {
+            queue::QueueError::Full | queue::QueueError::Expired => Some(BuildBlocker::Busy),
+            queue::QueueError::Stopping => None,
+        },
+    }
+}
 fn failed(stage: Stage, message: impl Into<String>) -> Outcome {
     Outcome::Failed {
         work: Default::default(),
         stage,
         message: message.into(),
+        blocker: None,
     }
 }
 fn failure(stage: Stage, error: BuildError) -> Outcome {
+    let (work, message, blocker) = (
+        Default::default(),
+        ployz_core::error_chain::inline(&error),
+        error.blocker(),
+    );
     if error.is_unknown() {
         Outcome::Unknown {
-            work: Default::default(),
+            work,
             stage,
-            message: ployz_core::error_chain::inline(&error),
+            message,
+            blocker,
         }
     } else {
-        failed(stage, ployz_core::error_chain::inline(&error))
+        Outcome::Failed {
+            work,
+            stage,
+            message,
+            blocker,
+        }
     }
 }
 

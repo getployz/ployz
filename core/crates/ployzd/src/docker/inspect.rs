@@ -4,17 +4,21 @@
 //! reads. A Container the inventory lists can then also be started, stopped and
 //! removed.
 
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeSet, HashMap},
+    net::Ipv4Addr,
+};
 
 use bollard::{
     Docker,
     errors::Error as DockerError,
-    models::{ContainerInspectResponse, HealthConfig},
+    models::{ContainerInspectResponse, HealthConfig, RestartPolicyNameEnum},
 };
 use ployz_core::{ContainerId, labels};
 use serde::Deserialize;
 
 use super::{Error, Status, classify};
+use crate::network::DOCKER_NETWORK_NAME;
 
 /// Docker's inspect of `name`, a Container ID or name, or `None` once Docker has no
 /// such Container. A JSON decode failure is a [`DockerError::JsonSerdeError`].
@@ -104,6 +108,13 @@ pub(crate) struct RawHostConfig {
     pub(super) nano_cpus: Option<i64>,
     pub(super) memory: Option<i64>,
     pub(super) memory_reservation: Option<i64>,
+    pub(super) restart_policy: Option<RawRestartPolicy>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct RawRestartPolicy {
+    pub(super) name: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -122,6 +133,14 @@ pub(crate) struct RawNetworkSettings {
 pub(crate) struct RawEndpointSettings {
     #[serde(rename = "IPAddress")]
     pub(super) ip_address: Option<String>,
+    #[serde(rename = "IPAMConfig")]
+    pub(super) pin: Option<RawPin>,
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct RawPin {
+    #[serde(rename = "IPv4Address")]
+    pub(super) address: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -232,6 +251,39 @@ impl Inspected {
 
     pub(crate) fn network_mode(&self) -> Option<&str> {
         self.host_config.as_ref()?.network_mode.as_deref()
+    }
+
+    pub(crate) fn restart_policy(&self) -> Option<RestartPolicyNameEnum> {
+        let name = self
+            .host_config
+            .as_ref()?
+            .restart_policy
+            .as_ref()?
+            .name
+            .as_deref()?;
+        let policy = name.parse().ok()?;
+        Some(if policy == RestartPolicyNameEnum::EMPTY {
+            RestartPolicyNameEnum::NO
+        } else {
+            policy
+        })
+    }
+
+    /// Docker clears a stopped Container's address but keeps its pin.
+    pub(crate) fn bridge_addresses(&self) -> BTreeSet<Ipv4Addr> {
+        let Some(endpoint) = self
+            .network_settings
+            .as_ref()
+            .and_then(|settings| settings.networks.as_ref()?.get(DOCKER_NETWORK_NAME))
+        else {
+            return BTreeSet::new();
+        };
+        let pinned = endpoint.pin.as_ref().and_then(|pin| pin.address.as_deref());
+        [endpoint.ip_address.as_deref(), pinned]
+            .into_iter()
+            .flatten()
+            .filter_map(|address| address.parse().ok())
+            .collect()
     }
 
     /// Whether Docker lists the Container on the network `name`.

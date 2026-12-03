@@ -1,7 +1,7 @@
 import type { AccessChanged, ContainerObservation, RuntimeView } from "@ployz/sdk";
 import { Schema } from "effect";
 import { asRecord } from "#/lib/json";
-import { offlineServers } from "#/modules/machines/server-status";
+import { isBuilding, offlineServers } from "#/modules/machines/server-status";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 export const TAILSCALE = "ployz-system/tailscale";
@@ -87,7 +87,7 @@ type ObservedFrame = Pick<RuntimeView, "services" | "machines" | "incomplete">;
 export function privateAccessObservation(frame: ObservedFrame): PrivateAccessObservation {
   const routers = routersOn(frame);
   const offline = offlineServers(frame.machines.map(({ machine, membership, heard }) =>
-    ({ id: machine.id, membership, runningBuilds: machine.runtime.running_builds, unanswered: heard === "unanswered" })));
+    ({ id: machine.id, membership, building: isBuilding(machine.runtime), unanswered: heard === "unanswered" })));
   return {
     servers: frame.machines.map(({ machine }) => ({ id: machine.id, name: machine.name, router: routers.get(machine.id) ?? "none" })),
     partial: incompleteKeys(frame, "machine").length > 0 || incompleteKeys(frame, "container").length > 0 || offline.size > 0,

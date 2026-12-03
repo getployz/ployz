@@ -5,7 +5,7 @@ use ployz_core::{
     CapabilityName, ContractDescription, MACHINE_STORAGE_OBSERVATION_CAPABILITY, MachineId,
     Namespace, PROTOCOL_MAJOR, RequestedServiceSpec,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
     run_ployz,
@@ -44,7 +44,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     let mut service = storage_service(true);
     let listed = service.machines.first_mut().unwrap();
     listed.machine.runtime.daemon_version = env!("CARGO_PKG_VERSION").into();
-    listed.machine.runtime.docker_disk = Some(ployz_core::DockerDiskReading {
+    listed.machine.runtime.legacy_docker_disk = Some(ployz_core::DockerDiskReading {
         free_bytes: 30_000_000,
         observed_at_unix_seconds: 1_700_000_000,
         build_cache_floor_bytes: None,
@@ -57,7 +57,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "! Server one's disk is nearly full: 30 MB free for Docker. \
+        "! Server one's disk is nearly full. \
          Pulling an image onto it can fail until you free space.\n"
     );
     assert_eq!(inspect_calls.load(Ordering::SeqCst), 0);
@@ -65,7 +65,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
 }
 
 #[tokio::test]
-async fn machine_ls_shows_the_storage_reading_a_server_published() {
+async fn machine_ls_json_shows_a_published_pool_without_its_stale_usage() {
     let mut service = storage_service(false);
     let published = ployz_core::MachineStorageObservation::Pool {
         size_bytes: std::num::NonZeroU64::new(4_294_967_296).unwrap(),
@@ -88,13 +88,43 @@ async fn machine_ls_shows_the_storage_reading_a_server_published() {
 
     assert!(output.status.success(), "{output:?}");
     let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let pool = json!({ "state": "pool", "size_bytes": 4_294_967_296_u64 });
+    assert_eq!(observed.pointer("/servers/0/storage"), Some(&pool));
     assert_eq!(
-        observed.pointer("/servers/0/storage"),
-        Some(&serde_json::to_value(published).unwrap())
+        observed.pointer("/servers/0/machine/runtime/storage/storage"),
+        Some(&pool)
     );
     assert_eq!(
         observed.pointer("/servers/0/machine/runtime/storage/observed_at_unix_seconds"),
         Some(&Value::from(1_700_000_000_u64))
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn machine_ls_reads_storage_live_from_a_0_3_daemon() {
+    let mut service = storage_service(true);
+    service.storage = ployz_core::MachineStorageObservation::Pool {
+        size_bytes: std::num::NonZeroU64::new(10_737_418_240).unwrap(),
+        used_bytes: 1_073_741_824,
+        free_bytes: 9_663_676_416,
+    };
+    service
+        .machines
+        .first_mut()
+        .unwrap()
+        .machine
+        .runtime
+        .daemon_version = "0.3.19".into();
+    let (address, server) = serve_discovery(service).await;
+
+    let output = run_ployz(address, &["server", "ls", "--json"]).await;
+
+    assert!(output.status.success(), "{output:?}");
+    let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        observed.pointer("/servers/0/storage"),
+        Some(&json!({ "state": "pool", "size_bytes": 10_737_418_240_u64 }))
     );
     server.abort();
 }

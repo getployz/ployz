@@ -135,13 +135,16 @@ fn candidates<'a>(
             let service = copy.identity();
             let mut routes = routed(routes.clone(), &service);
             routes.insert(*local, own.get(&service).cloned().unwrap_or_default());
-            let acked = |sibling: &ContainerId| {
+            let acked = |sibling: &ContainerObservation| {
+                if membership.ackers == Ackers::NoneMustAck {
+                    return sibling.runtime.may_serve();
+                }
                 membership
                     .ackers
                     .unacked(|proxy| {
                         routes
                             .get(proxy)
-                            .is_some_and(|routed| routed.contains(sibling))
+                            .is_some_and(|routed| routed.contains(&sibling.container_id))
                     })
                     .is_empty()
             };
@@ -151,7 +154,7 @@ fn candidates<'a>(
                 .filter(|sibling| {
                     sibling.container_id != copy.container_id
                         && sibling.identity() == service
-                        && acked(&sibling.container_id)
+                        && acked(sibling)
                 })
                 .collect::<Vec<_>>();
             let newest = routed.iter().map(|sibling| sibling.copy_gen()).max()?;
@@ -265,11 +268,12 @@ async fn confirmed<H: BootHost>(
     host: &H,
     row: &ContainerObservation,
     retry_until: Instant,
-) -> Option<ResolvedServiceSpec> {
+) -> Option<(ResolvedServiceSpec, bool)> {
     let (machine, container) = (row.machine_id, row.container_id);
     loop {
         if let Some(answer) = host.inspect(machine, container).await {
-            let spec = confirmed_row(row, answer);
+            let serves = answer.runtime.may_serve();
+            let spec = confirmed_row(row, answer).map(|spec| (spec, serves));
             if spec.is_none() {
                 tracing::info!(
                     "boot pass trusts no row for {container}: {machine} no longer reports it In at gen {}",
@@ -360,18 +364,38 @@ async fn pass<H: BootHost>(
         .map(|row| (row.container_id, row))
         .collect::<BTreeMap<_, _>>();
     let retry_until = deadline.checked_sub(OUT_MARGIN).unwrap_or(deadline);
-    let specs = join_all(rows.into_iter().map(|(container, row)| async move {
+    let confirmed = join_all(rows.into_iter().map(|(container, row)| async move {
         Some((container, confirmed(host, row, retry_until).await?))
     }))
     .await
     .into_iter()
     .flatten()
-    .collect();
+    .collect::<BTreeMap<_, _>>();
+    let not_serving = confirmed
+        .iter()
+        .filter(|(_, (_, serves))| !*serves)
+        .map(|(container, _)| *container)
+        .collect::<BTreeSet<_>>();
+    let specs = confirmed
+        .into_iter()
+        .map(|(container, (spec, _))| (container, spec))
+        .collect();
     // The fetch can take minutes, and a Deploy meanwhile may have kept this
     // Machine's copy and retired the siblings it was ranked against.
     let observed = host.observe().await?;
     let own = route_publishes.borrow().routes.clone();
-    let (superseded, unjudged) = superseded(&candidates(&local, &observed, &own), &specs);
+    let mut judged = candidates(&local, &observed, &own);
+    if observed.membership.ackers == Ackers::NoneMustAck {
+        for candidate in &mut judged {
+            candidate
+                .newest
+                .retain(|sibling| !not_serving.contains(&sibling.container_id));
+            candidate
+                .routed
+                .retain(|sibling| !not_serving.contains(&sibling.container_id));
+        }
+    }
+    let (superseded, unjudged) = superseded(&judged, &specs);
     if unjudged > 0 {
         tracing::info!(
             "boot pass could not judge {unjudged} In copies here, their specs went unconfirmed"
@@ -482,12 +506,15 @@ impl BootHost for DaemonHost {
     }
 
     async fn observe(&self) -> Result<Observed, CorrosionError> {
-        let (containers, routes) = tokio::try_join!(
+        let (containers, routes, disabled) = tokio::try_join!(
             self.replicated.containers(),
-            self.replicated.ingress_routes()
+            self.replicated.ingress_routes(),
+            self.replicated.disabled_proxies()
         )?;
         let membership = match self.machines.current() {
-            Some(machines) => sample_ackers(&machines, &self.machine_id, &self.admin).await,
+            Some(machines) => {
+                sample_ackers(&machines, &disabled, &self.machine_id, &self.admin).await
+            }
             None => Membership {
                 ackers: Ackers::Unread,
                 down: Default::default(),

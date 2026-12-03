@@ -103,5 +103,8 @@ export const githubBuildRunCompleted = defineEvent({
 export const createGithubBuildRunCompletedEvent = ({ id, runId }: { id: string; runId: number }) =>
   ({ id, ...githubBuildRunCompleted.create({ runId }) }) as const;
 
+/** A walk over several builds stops for good when one build's end reaches it twice (https://github.com/inngest/inngest/issues/5216). */
+export const githubRunEndedId = (runId: number) => `github-run-${runId}`;
+
 export type GithubInstallationWebhookEventData = typeof githubInstallationReceived.schema.Type;
 export type GithubInstallationRepositoriesWebhookEventData = typeof githubInstallationRepositoriesReceived.schema.Type;

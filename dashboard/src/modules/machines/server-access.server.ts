@@ -7,7 +7,7 @@ import type { Caller } from "#/modules/identity/actor";
 import { organizationToken, session } from "#/modules/identity/tables";
 import { MANAGING_ROLES } from "#/modules/organization/permissions";
 import { member } from "#/modules/organization/tables";
-import { clusterExpectation, decryptPairingSecret, loadOrganizationConnections } from "#/modules/runtime/connections.server";
+import { clusterExpectation, decryptPairingSecret, knownAddresses, loadOrganizationConnections, withAddresses } from "#/modules/runtime/connections.server";
 import { dialCorrelation, dialTimingFields, nativeDialTimingFields, sampleDialTiming, shouldLogDialTiming, type DialTimingInput } from "#/modules/machines/server-access-diagnostics";
 import { decide, denied } from "#/modules/policy/decide";
 import { enrollmentAllocation, organizationMachine, serverAccess } from "#/modules/machines/tables";
@@ -236,7 +236,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       // a pending key pending. A Server that says this key was cleared, as a Clear that landed after a later Set leaves
       // it, holds nothing for the row, so the row goes and this call provisions a new holder. Any other answer, or none,
       // keeps the row.
-      const checkHolder = !checkHolders ? Effect.succeed(false) : Effect.scoped(ployz.connect({ connections: [{ machine_id: machineId, management }], timeoutMs: checkMs, expect: null }, { closeWithin: clusterRead }))
+      const checkHolder = !checkHolders ? Effect.succeed(false) : Effect.scoped(ployz.connect({ connections: [{ ...cloud, management }], timeoutMs: checkMs, expect: null }, { closeWithin: clusterRead }))
         .pipe(
           Effect.timeout(checkMs),
           withClusterBudget(SESSION_CLOSE_CLUSTER_MS),
@@ -410,9 +410,10 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
   const results = entry
     ? yield* entryAccess(loaded.connections, provide, { deadline: started + SERVER_TIMEOUT_MS, attempt: STORED_CHECK_TIMEOUT_MS })
     : yield* Effect.forEach(loaded.connections, (cloud) => provide(cloud, started + SERVER_TIMEOUT_MS), { concurrency: "unbounded" });
+  const addresses = loaded.connections.flatMap(({ machine_id, addresses }) => addresses === undefined ? [] : [[machine_id, addresses] as const]);
   const [allocation] = yield* drizzle.select({ assignments: enrollmentAllocation.assignments }).from(enrollmentAllocation)
     .where(and(eq(enrollmentAllocation.organizationId, caller.organization.id), eq(enrollmentAllocation.clusterKey, loaded.generation)));
-  return { ok: true as const, value: {
+  const value = {
     connections: results.flatMap(({ machine_id, management }) => management === null ? [] : [{ machine_id, management }]),
     unreachable: results.flatMap(({ machine_id, management, refused }) => management === null && refused === null ? [machine_id] : []),
     refused: results.flatMap(({ machine_id, refused }) => refused === null ? [] : [{ machine_id, message: refused }]),
@@ -422,7 +423,8 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
       ...(allocation?.assignments ?? []).filter(isNamed).map(({ machine }) => [machine.id, machine.name]),
       ...loaded.connections.flatMap(({ machine_id, name }) => name === undefined ? [] : [[machine_id, name]]),
     ]),
-  } };
+  };
+  return { ok: true as const, value: addresses.length === 0 ? value : { ...value, addresses: Object.fromEntries(addresses) } };
 });
 
 /** Checked at statement time, not transaction start, so a check after a Set sees an expiry during it. */
@@ -464,6 +466,7 @@ export const retireServerAccess = Effect.fn("ServerAccess.retire")(function* (
     machineId: serverAccess.machineId,
     credentialId: serverAccess.credentialId,
     cloud: organizationMachine.encryptedCapability,
+    clusterKey: organizationMachine.clusterKey,
   }).from(serverAccess)
     .innerJoin(organizationMachine, and(
       eq(organizationMachine.organizationId, serverAccess.organizationId),
@@ -483,8 +486,9 @@ export const retireServerAccess = Effect.fn("ServerAccess.retire")(function* (
     if (leased.length === 0) return { machineId: row.machineId, confirmed: false };
     const cleared = yield* Effect.scoped(Effect.gen(function* () {
       const management = yield* decryptPairingSecret(row.cloud);
+      const known = yield* knownAddresses(row.organizationId, row.clusterKey);
       const ployz = yield* Ployz;
-      const client = yield* ployz.connect({ connections: [{ machine_id: row.machineId, management }], timeoutMs: SERVER_TIMEOUT_MS }, { closeWithin: clusterRead });
+      const client = yield* ployz.connect({ connections: [withAddresses({ machine_id: row.machineId, management }, known.get(row.machineId))], timeoutMs: SERVER_TIMEOUT_MS }, { closeWithin: clusterRead });
       // Clearing an absent or already-cleared slot succeeds, so a retry after a lost reply confirms.
       yield* client.clearManagementClient(serverAccessLabel(row.credentialId));
     })).pipe(Effect.timeout(SERVER_TIMEOUT_MS * 2), withClusterBudget(SESSION_CLOSE_CLUSTER_MS), Effect.as(true), Effect.orElseSucceed(() => false));

@@ -84,7 +84,16 @@ impl Admission {
         };
         let result = (|| {
             self.lock.quarantine()?;
-            if let Err(error) = docker.require_local() {
+            if let Err(error) = docker.require_local().and_then(|()| {
+                docker
+                    .run(
+                        crate::REACH_DAEMON,
+                        &["info", "--format", "{{.ServerVersion}}"],
+                        crate::Streams::Captured,
+                    )
+                    .map(drop)
+                    .map_err(BuildError::unanswered)
+            }) {
                 if !error.is_unknown() {
                     self.lock.clear()?;
                 }

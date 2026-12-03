@@ -63,8 +63,8 @@ deploy made instead, or, if that deploy is still under way or just ended, stops 
 it again in a few minutes. Once the volume deploys, you
 can grow it on Ployz Cloud while its service keeps running. Type a larger **Storage limit** there
 and click **Grow**. The panel shows the resize until it ends. Before you confirm,
-it refuses a smaller limit, a server whose Ployz is too old to grow it or that isn't reporting to
-Cloud, and a size a server reports no room for. You can also grow it from the CLI, which goes through
+it refuses a smaller limit, and a server whose Ployz is too old to grow it or that isn't reporting
+to Cloud. You can also grow it from the CLI, which goes through
 Ployz Cloud too:
 
 ```sh
@@ -245,11 +245,8 @@ When none of your servers holds a copy, for example because the only one is on a
 removed, the deploy still won't start the service on a new, empty volume:
 
 ```
-Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>
+Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data --env <environment> to delete the Volume's record, then add it back with ployz volume add data --env <environment> --mount <service>:<path> and deploy
 ```
-
-To start over with an empty volume instead, remove it with `ployz volume rm data`, which moves
-its data to each server's trash, add it again and deploy.
 
 Without Ployz Cloud, `ployz volume restore` runs from the CLI, and the reason prints the same
 line. It asks every server what it holds first, and it refuses while one of them doesn't answer,
@@ -326,6 +323,11 @@ If deleting the data fails, the deployment says why, like `uploads: deleting its
 it is still in use on Server web-1`. Deploying again deletes the data without asking again,
 because your confirmation stays with the change. See
 [Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-deploy-that-deletes-data).
+
+When you clean a namespace, with `ployz server clean` or from Ployz Cloud, a server deletes only
+the copy of each volume you were shown. If a volume was made again under the same name since, the
+server keeps it. Volumes already deleted by then stay deleted, so run the command again to review
+what's left. A server on an older Ployz deletes by name.
 
 A volume that was never deployed holds no data, so it goes on your next deploy without asking.
 A mounted volume whose first deploy is still running counts as deployed, since that deploy may

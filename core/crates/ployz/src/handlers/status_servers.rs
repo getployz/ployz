@@ -131,25 +131,22 @@ pub(super) fn attention(
 }
 
 fn disk_attention(machines: &[MachineObservation]) -> Vec<Attention> {
-    disk::disk_warnings(machines, chrono::Utc::now())
+    disk::disk_warnings(machines)
         .into_iter()
         .map(|warning| match warning {
-            disk::DiskWarning::Full(full) => Attention::new(
+            disk::DiskWarning::Full(machine) => Attention::new(
                 Some(Subject::DiskFull {
-                    machine: full.machine.clone(),
-                    free_bytes: full.free_bytes,
+                    machine: machine.clone(),
                 }),
                 "disk_full",
-                full.reason(),
+                warning.reason(),
             ),
-            disk::DiskWarning::UnderBuildFloor(under) => Attention::new(
+            disk::DiskWarning::UnderBuildFloor(machine) => Attention::new(
                 Some(Subject::UnderBuildFloor {
-                    machine: under.machine.clone(),
-                    free_bytes: under.free_bytes,
-                    floor_bytes: under.floor_bytes,
+                    machine: machine.clone(),
                 }),
                 "build_cache_pressure",
-                under.reason(),
+                warning.reason(),
             ),
         })
         .collect()

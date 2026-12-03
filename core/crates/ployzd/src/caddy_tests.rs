@@ -213,7 +213,7 @@ async fn reconcile<A: CaddyAdmin>(
         &service_containers(observations.iter().cloned()),
         certificates,
     );
-    apply_caddy(&projection, config_file, admin)
+    apply_caddy(&projection, &super::Marker::fresh(), config_file, admin)
         .await
         .map_err(|(ApplyError::BeforeServing(error) | ApplyError::AfterServing(error, _))| error)
 }
@@ -1763,6 +1763,14 @@ impl CaddyAdmin for FakeAdmin {
 
     async fn loaded_certificates(&self) -> Result<std::collections::BTreeSet<String>, Error> {
         Ok(std::collections::BTreeSet::new())
+    }
+    async fn marker(&self) -> Result<Option<super::Marker>, Error> {
+        Ok(self
+            .loaded
+            .lock()
+            .unwrap()
+            .last()
+            .and_then(|config| super::Marker::of(config)))
     }
 }
 

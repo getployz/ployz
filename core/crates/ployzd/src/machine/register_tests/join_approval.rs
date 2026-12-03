@@ -788,7 +788,9 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
     let join_dir = tempfile::tempdir().unwrap();
     let joiner = LocalMachine::new(
         RecordOwner::spawn(LocalMachineStore::open(join_dir.path()).unwrap()).unwrap(),
-    );
+    )
+    .with_empty_storage()
+    .await;
     let mut request = request("approved", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
     assert!(entry.register(request.clone()).await.is_err());

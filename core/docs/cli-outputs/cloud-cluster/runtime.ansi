@@ -876,8 +876,8 @@ web        service   machine-1   ✔ running
 worker     service   machine-1   stopped
 
 === server ls :: $ ployz server ls
-SERVER      MEMBERSHIP   STORAGE                                                       PUBLIC IP                  SUBNET          DAEMON         OS
-machine-1   ✔ up         Managed volumes available (7.0 GB, 10 MB used, 7.0 GB free)   2001:db8::10   10.210.0.0/24   0.3.0-beta.6   Ubuntu 24.04.4 LTS x86_64
+SERVER      MEMBERSHIP   STORAGE                              PUBLIC IP                  SUBNET          DAEMON         OS
+machine-1   ✔ up         Managed volumes available (7.0 GB)   2001:db8::10   10.210.0.0/24   0.3.0-beta.6   Ubuntu 24.04.4 LTS x86_64
 
 === server ls --json :: $ ployz --json server ls
 {
@@ -959,8 +959,7 @@ machine-1   ✔ up         Managed volumes available (7.0 GB, 10 MB used, 7.0 GB
           "kernel_version": "7.0.0-38-generic",
           "memory_total_bytes": 4101672960,
           "os_pretty_name": "Ubuntu 24.04.4 LTS",
-          "pool_committable_bytes": 18253611008,
-          "running_builds": 0
+          "building": false
         },
         "subnet": "10.210.0.0/24"
       },
@@ -968,10 +967,8 @@ machine-1   ✔ up         Managed volumes available (7.0 GB, 10 MB used, 7.0 GB
       "rtt": null,
       "selected_endpoint": null,
       "storage": {
-        "free_bytes": 6969700352,
         "size_bytes": 6979321856,
-        "state": "pool",
-        "used_bytes": 9621504
+        "state": "pool"
       }
     }
   ]
@@ -1081,8 +1078,7 @@ management   cli-da4663268e76405cb944637d440b, cloud
         "kernel_version": "7.0.0-38-generic",
         "memory_total_bytes": 4101672960,
         "os_pretty_name": "Ubuntu 24.04.4 LTS",
-        "pool_committable_bytes": null,
-        "running_builds": 0
+        "building": false
       },
       "subnet": "10.210.0.0/24"
     },

@@ -42,7 +42,7 @@ use super::{
     Dataset, PluginError, VolumeName, VolumeStorage,
     holders::{Unheld, copy_held_for_other_data, copy_unlisted},
     inspect::answering,
-    marks::{Mark, Marks, Write},
+    marks::Mark,
     origin::Origin,
     storage::{Commitment, HeldMutation, Holds, checked_command},
     transfer::{Busy, Stop, ZfsChild, exited},
@@ -154,11 +154,10 @@ impl Copied {
                 }
             })?;
         // The slot may be a mirror that pulled this point; landed, it is no received copy.
-        let mut marks = Marks::landed(guid);
-        if let Some(copy) = copy {
-            marks.insert(0, Write::Set(Mark::CopyStep, copy.step.to_string()));
-        }
-        storage.marks(fs).apply(&marks).await?;
+        storage
+            .marks(fs)
+            .land(guid, copy.map(|copy| &copy.step))
+            .await?;
         storage.zfs(&["rename", fs, &self.root]).await?;
         Renamed {
             root: self.root,

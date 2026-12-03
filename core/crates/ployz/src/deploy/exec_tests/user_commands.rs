@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerLocator, ContainerNow, ContainerObservation,
-    ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeId, Drain, EnsuredContainer,
-    HealthVerdict, ImagePulled, MachineId, QualifiedService, ResolvedServiceSpec, RoutesBatch,
-    RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions,
+    ContainerWant, CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict,
+    ImagePulled, MachineId, QualifiedService, ResolvedServiceSpec, RoutesBatch, RpcError,
+    RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions,
 };
 
 use super::*;
@@ -106,7 +106,7 @@ impl DeployOperations for Recording {
         self.fake.prepare_volumes(machine_id, specs).await
     }
 
-    async fn remove_volume(&self, id: &DockerVolumeId) -> Result<(), RpcError> {
+    async fn remove_volume(&self, id: &ployz_core::ObservedVolume) -> Result<(), RpcError> {
         self.fake.remove_volume(id).await
     }
 

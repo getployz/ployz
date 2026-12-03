@@ -1,10 +1,11 @@
 //! Observer-local ingress derivation, watching, and shared filesystem state.
 
 use ployz_core::{
-    CertificateHost, ContainerAddress, ContainerId, HttpProtocol, KeptNames, Machine, MachineId,
-    ProxyRoutes, QualifiedService, ServiceContainer, service_containers,
+    CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
+    IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
+    ServiceContainer, ServingContainer, service_containers,
 };
-use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe};
+use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe, Through};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -18,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ReplicatedStore, Wake,
-        WatchPolicy,
+        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ProxyState, ReplicatedStore,
+        Wake, WatchPolicy,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -48,7 +49,7 @@ mod projection;
 mod publication_trace;
 mod withheld;
 
-use caddy::CaddyAdmin;
+use caddy::{CaddyAdmin, Marker};
 use certificates::{remove_stale_certificate_files, write_certificate_files};
 use projection::{IngressProjection, prepare_directory};
 use withheld::Withheld;
@@ -72,6 +73,7 @@ pub(crate) async fn run(
     link: ClusterLink,
     data_dir: PathBuf,
     runtime_dir: PathBuf,
+    docker: Option<crate::docker::LocalDocker>,
     route_publishes: watch::Sender<PublishedRoutes>,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
@@ -91,6 +93,7 @@ pub(crate) async fn run(
         },
         caddy::config_path(&data_dir),
         runtime_dir.join("caddy/admin.sock"),
+        docker,
         route_publishes,
         shutdown,
     )
@@ -115,6 +118,13 @@ fn serves_nothing(
     local.all(|observation| observation.runtime.at_rest())
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ProxyRow {
+    Unread,
+    Serving,
+    Disabled { acks_dropped: bool },
+}
+
 fn newest_local_ingress(machine: &Machine, containers: &[ServiceContainer]) -> Option<ContainerId> {
     local_ingress(machine, containers).map(|container| container.as_observation().container_id)
 }
@@ -132,22 +142,27 @@ fn local_ingress<'container>(
         .max_by_key(|container| container.as_observation().recency_key())
 }
 
-/// What one pass applies: the projection, and the newest local ingress container.
 #[derive(Eq, PartialEq)]
 struct CaddyInput {
     projection: IngressProjection,
     caddy: Option<ContainerId>,
+    marker: caddy::Marker,
 }
 
 impl Input for CaddyInput {
     type Caddy = ContainerId;
+    type Marker = caddy::Marker;
 
     /// Whether `other` serves what this does. The trace page's values are left out: a
     /// Container's start or removal changes them while every route stays, and a reload
     /// for them alone would clear Caddy's passive health counts, so the page keeps its
     /// values until a route changes (#2522).
     fn serves_as(&self, other: &Self) -> bool {
-        let Self { projection, caddy } = self;
+        let Self {
+            projection,
+            caddy,
+            marker: _,
+        } = self;
         let IngressProjection {
             machine,
             sites,
@@ -160,6 +175,10 @@ impl Input for CaddyInput {
 
     fn caddy(&self) -> Option<&ContainerId> {
         self.caddy.as_ref()
+    }
+
+    fn marker(&self) -> &caddy::Marker {
+        &self.marker
     }
 }
 
@@ -213,21 +232,33 @@ impl CaddyCertificates {
             .filter(|stem| !self.accepted.contains(stem))
             .collect();
         let mut excluded: BTreeSet<_> = suspects.iter().cloned().collect();
-        if excluded.is_empty()
-            || caddy::load(&without(projection, &excluded), Some(admin))
-                .await
-                .is_err()
-        {
+        if excluded.is_empty() {
             return Probe::Unchanged;
+        }
+        match caddy::load(
+            &without(projection, &excluded),
+            &Marker::fresh(),
+            Some(admin),
+        )
+        .await
+        {
+            Ok(_) => {}
+            Err(
+                caddy::Error::Admin(_)
+                | caddy::Error::Io(_)
+                | caddy::Error::Json(_)
+                | caddy::Error::Unconfirmed(_),
+            ) => return Probe::Unchanged,
+            Err(caddy::Error::Http(_) | caddy::Error::Superseded) => return Probe::Reloaded,
         }
         let mut refused = false;
         for stem in suspects {
             excluded.remove(&stem);
             let candidate = without(projection, &excluded);
-            let mut loaded = caddy::load(&candidate, Some(admin)).await;
+            let mut loaded = caddy::load(&candidate, &Marker::fresh(), Some(admin)).await;
             if matches!(loaded, Err(caddy::Error::Admin(_))) {
                 // A refusal is quarantined until the material changes, so a one-off must repeat.
-                loaded = caddy::load(&candidate, Some(admin)).await;
+                loaded = caddy::load(&candidate, &Marker::fresh(), Some(admin)).await;
             }
             match loaded {
                 Ok(_) => {}
@@ -288,6 +319,7 @@ where
     // unchanged input is never reloaded.
     let mut load = CaddyLoad::Unapplied;
     let mut acked = BTreeMap::new();
+    let mut proxy = ProxyRow::Unread;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
     // row or copy frees no name.
@@ -331,6 +363,29 @@ where
                 ..
             }))
         );
+        if proxy == ProxyRow::Unread {
+            match replicated.proxy_disabled(&machine.id).await {
+                Ok(disabled) => {
+                    proxy = if disabled {
+                        ProxyRow::Disabled {
+                            acks_dropped: false,
+                        }
+                    } else {
+                        ProxyRow::Serving
+                    };
+                }
+                Err(error) => {
+                    eprintln!(
+                        "failed to read whether this Machine's Ingress Proxy is disabled: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                    if wait_before_retry(&shutdown).await {
+                        continue;
+                    }
+                    return Ok(());
+                }
+            }
+        }
         // Names before Containers: a signed copy that lands after them is kept by its own
         // observation.
         let names = replicated.signed_services().await;
@@ -342,8 +397,10 @@ where
             (Ok(names), Ok(containers), Ok(rows)) => {
                 kept.keep(names);
                 kept.keep_signed(&containers.observations);
+                let incomplete = containers.incomplete_ids.into_iter().collect();
                 let containers = service_containers(containers.observations);
-                let (routes, projection) = next_pass(&machine, &containers, &rows, &reach, &kept);
+                let (routes, projection) =
+                    next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
                 let projection = certificates.quarantine(projection);
                 Ok((
                     newest_local_ingress(&machine, &containers),
@@ -359,36 +416,124 @@ where
         };
         match input {
             Ok((caddy, no_caddy, addresses, projection, routes)) => {
-                let input = CaddyInput { projection, caddy };
-                // A stopped Caddy no longer serves what it loaded.
-                let (pass, result) = if !no_caddy && load.skip(&input, true) {
-                    (PassOutcome::Cached { addresses }, Ok(()))
+                let acks = route_acks(&projection, &routes);
+                let input = CaddyInput {
+                    projection,
+                    caddy,
+                    marker: Marker::fresh(),
+                };
+                let off = if takes_ingress {
+                    None
                 } else {
-                    match connect().await {
-                        Ok(admin) if load.skip(&input, admin.is_some()) => {
-                            let pass = if admin.is_some() {
-                                PassOutcome::Cached { addresses }
-                            } else {
-                                PassOutcome::Written { input }
-                            };
-                            (pass, Ok(()))
+                    Some(connect().await)
+                };
+                if matches!(off, Some(Ok(None))) {
+                    load = CaddyLoad::Unapplied;
+                    let closed = if matches!(
+                        caddy::read_closed(&config_file),
+                        caddy::Closed::Yes | caddy::Closed::Unreadable
+                    ) {
+                        Ok(())
+                    } else {
+                        let (path, config) = (config_file.clone(), caddy::closed_config(&machine));
+                        off_runtime(move || caddy::write_config(&path, &config)).await
+                    };
+                    let drop_acks = every_machine_skips_disabled_acks(&replicated).await;
+                    let wanted = ProxyRow::Disabled {
+                        acks_dropped: drop_acks,
+                    };
+                    let written = match closed {
+                        Err(error) => Err(error.to_string()),
+                        Ok(()) if proxy != ProxyRow::Serving && (proxy == wanted || !drop_acks) => {
+                            Ok(())
                         }
-                        // Caddy starts from a file written without its admin, so that file
-                        // pins only certificates this Caddy has loaded.
-                        Ok(None) => {
-                            let validated = certificates.loaded_only(&input.projection);
-                            let applied = apply_caddy::<A>(&validated, &config_file, None).await;
-                            let pass = if applied.is_ok() {
-                                PassOutcome::Written { input }
-                            } else {
-                                PassOutcome::Unknown
-                            };
-                            (pass, applied)
+                        Ok(()) => replicated
+                            .publish_proxy(&machine.id, ProxyState::Disabled { drop_acks })
+                            .await
+                            .map_err(|error| ployz_core::error_chain::inline(&error)),
+                    };
+                    if let Err(error) = written {
+                        eprintln!("failed to disable this Machine's Ingress Proxy: {error}");
+                        if wait_before_retry(&shutdown).await {
+                            continue;
                         }
-                        // A failure after the load leaves its certificates loaded.
-                        Ok(Some(admin)) => {
-                            let result =
-                                apply_caddy(&input.projection, &config_file, Some(&admin)).await;
+                        return Ok(());
+                    }
+                    proxy = wanted;
+                    let published = if drop_acks {
+                        acked.clear();
+                        Some(BTreeMap::new())
+                    } else {
+                        let published = acks
+                            .iter()
+                            .map(|(service, ack)| (service.clone(), ack.containers.clone()))
+                            .collect();
+                        publish_route_acks(&replicated, &machine.id, &mut acked, acks)
+                            .await
+                            .then_some(published)
+                    };
+                    route_publishes.send_modify(|publishes| {
+                        publishes.addresses = Some(BTreeMap::new());
+                        if let Some(published) = published {
+                            publishes.count += 1;
+                            publishes.routes = published;
+                        }
+                    });
+                    reach.keep(routes);
+                    if changes.next().await == Wake::Shutdown {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                if matches!(proxy, ProxyRow::Disabled { .. }) {
+                    match replicated
+                        .publish_proxy(&machine.id, ProxyState::Serving)
+                        .await
+                    {
+                        Ok(()) => {
+                            proxy = ProxyRow::Serving;
+                            continue;
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "failed to enable this Machine's Ingress Proxy: {error}",
+                                error = ployz_core::error_chain::inline(&error),
+                            );
+                            if wait_before_retry(&shutdown).await {
+                                continue;
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
+                let connected = match off {
+                    Some(connected) => connected,
+                    None => connect().await,
+                };
+                let (pass, result) = match connected {
+                    Ok(Some(admin)) => match admin.marker().await {
+                        Err(error) => (
+                            PassOutcome::Unanswered,
+                            Err(ApplyError::BeforeServing(error)),
+                        ),
+                        Ok(live)
+                            if load.skip(
+                                &input,
+                                Through::Admin {
+                                    live: live.as_ref(),
+                                },
+                            ) =>
+                        {
+                            (PassOutcome::Cached { addresses }, Ok(()))
+                        }
+                        Ok(_) => {
+                            let result = apply_caddy(
+                                &input.projection,
+                                &input.marker,
+                                &config_file,
+                                Some(&admin),
+                            )
+                            .await;
                             let applied = match &result {
                                 Ok(()) => {
                                     certificates.accept(&input.projection);
@@ -403,22 +548,71 @@ where
                                         certificates.find_refused(&input.projection, &admin).await,
                                     )
                                 }
-                                Err(ApplyError::BeforeServing(_)) => {
-                                    Applied::BeforeServing(Probe::Unchanged)
+                                Err(ApplyError::BeforeServing(
+                                    caddy::Error::Http(_) | caddy::Error::Superseded,
+                                )) => Applied::MayHaveLanded,
+                                Err(ApplyError::BeforeServing(
+                                    caddy::Error::Io(_)
+                                    | caddy::Error::Json(_)
+                                    | caddy::Error::Unconfirmed(_),
+                                )) => Applied::BeforeServing(Probe::Unchanged),
+                            };
+                            let marker_after = admin.marker().await.ok().flatten();
+                            let result = match result {
+                                Ok(()) if marker_after.as_ref() != Some(&input.marker) => {
+                                    Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
+                                        "Caddy restarted or took another load before its config file was written",
+                                    )))
                                 }
+                                result => result,
                             };
                             let pass = PassOutcome::Loaded {
                                 input,
                                 addresses,
                                 applied,
+                                marker_after,
                             };
                             (pass, result)
                         }
-                        Err(error) => (PassOutcome::Unknown, Err(ApplyError::BeforeServing(error))),
+                    },
+                    Ok(None)
+                        if matches!(
+                            caddy::read_closed(&config_file),
+                            caddy::Closed::Yes | caddy::Closed::Unreadable
+                        ) =>
+                    {
+                        (
+                            PassOutcome::Unanswered,
+                            Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
+                                "Caddy's doors stay closed until its admin confirms a load",
+                            ))),
+                        )
                     }
+                    Ok(None) if load.skip(&input, Through::File) => {
+                        (PassOutcome::Written { input }, Ok(()))
+                    }
+                    Ok(None) => {
+                        let validated = certificates.loaded_only(&input.projection);
+                        let applied =
+                            apply_caddy::<A>(&validated, &input.marker, &config_file, None).await;
+                        let pass = match applied {
+                            Err(_) => PassOutcome::WriteFailed,
+                            Ok(()) if matches!(connect().await, Ok(None)) => {
+                                PassOutcome::Written { input }
+                            }
+                            Ok(()) => PassOutcome::CaddyStarted,
+                        };
+                        (pass, applied)
+                    }
+                    Err(error) => (
+                        PassOutcome::Unanswered,
+                        Err(ApplyError::BeforeServing(error)),
+                    ),
                 };
                 let through_admin = pass.through_admin();
-                let refused = pass.found_refusal();
+                let derives_again = pass.derives_again();
+                let no_caddy = no_caddy
+                    && !matches!(pass, PassOutcome::Unanswered | PassOutcome::CaddyStarted);
                 load = load.after(pass);
                 let addresses = load.claim(through_admin, no_caddy);
                 route_publishes.send_if_modified(|publishes| {
@@ -426,8 +620,7 @@ where
                     publishes.addresses = addresses;
                     changed
                 });
-                // Derive again without the refused.
-                if refused {
+                if derives_again {
                     continue;
                 }
                 if let Err(error) = result {
@@ -440,7 +633,6 @@ where
                     }
                     return Ok(());
                 }
-                let acks = route_acks(&routes);
                 let published = acks
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
@@ -476,34 +668,71 @@ where
 fn next_pass(
     machine: &Machine,
     containers: &[ServiceContainer],
+    incomplete: &BTreeSet<ContainerId>,
     certificates: &BTreeMap<CertificateHost, CertificateRow>,
     reach: &Reach,
     kept: &KeptNames,
 ) -> (ProxyRoutes, IngressProjection) {
-    let pass = reach.pass(containers, kept);
+    let pass = reach.pass(containers, incomplete, kept);
     let projection = IngressProjection::derive(machine, &pass.view, certificates, &pass.reachable);
     (pass.routes, projection)
 }
 
-fn route_acks(routes: &ProxyRoutes) -> BTreeMap<QualifiedService, IngressRouteAck> {
+fn route_acks(
+    projection: &IngressProjection,
+    routes: &ProxyRoutes,
+) -> BTreeMap<QualifiedService, IngressRouteAck> {
+    let owned: BTreeSet<_> = projection
+        .sites
+        .iter()
+        .filter_map(|site| Some((&site.publication.as_ref()?.owner, &site.hostname)))
+        .collect();
+    let dialed = dials(projection, routes, Listeners::WithDoor);
     routes
         .iter()
         .map(|(service, route)| {
-            let ack = IngressRouteAck {
-                containers: route
-                    .iter()
-                    .map(|serving| serving.as_observation().container_id)
-                    .collect(),
-            };
-            (service.clone(), ack)
+            let containers = route
+                .iter()
+                .map(ServingContainer::as_observation)
+                .filter(|copy| {
+                    !publishes_owned_hostname(copy, service, &owned)
+                        || dialed
+                            .get(service)
+                            .is_some_and(|dials| dials.contains_key(&copy.container_id))
+                })
+                .map(|copy| copy.container_id)
+                .collect();
+            (service.clone(), IngressRouteAck { containers })
         })
         .collect()
 }
 
-fn routed_addresses(
+fn publishes_owned_hostname(
+    copy: &ContainerObservation,
+    service: &QualifiedService,
+    owned: &BTreeSet<(&QualifiedService, &IngressHost)>,
+) -> bool {
+    copy.resolved_spec.ports.iter().any(|port| {
+        matches!(port, PortPublication::Ingress { hostname, .. }
+            if owned.contains(&(service, hostname)))
+    })
+}
+
+fn routed_addresses(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresses {
+    dials(projection, routes, Listeners::Public)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Listeners {
+    Public,
+    WithDoor,
+}
+
+fn dials(
     projection: &IngressProjection,
     routes: &ProxyRoutes,
-) -> BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>> {
+    listeners: Listeners,
+) -> RoutedAddresses {
     let proxied: BTreeSet<_> = projection
         .sites
         .iter()
@@ -512,6 +741,11 @@ fn routed_addresses(
             let endpoints = [HttpProtocol::Http, HttpProtocol::Https]
                 .into_iter()
                 .filter_map(|protocol| site.proxied(protocol))
+                .chain(
+                    (listeners == Listeners::WithDoor)
+                        .then(|| site.door())
+                        .flatten(),
+                )
                 .flatten();
             Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
         })
@@ -528,6 +762,13 @@ fn routed_addresses(
             (!addresses.is_empty()).then(|| (service.clone(), addresses))
         })
         .collect()
+}
+
+async fn every_machine_skips_disabled_acks(replicated: &ReplicatedStore) -> bool {
+    replicated
+        .machines()
+        .await
+        .is_ok_and(|machines| crate::route_acks::every_machine_skips_disabled_acks(&machines))
 }
 
 async fn publish_route_acks(
@@ -589,6 +830,7 @@ pub(crate) enum ApplyError {
 /// Returns when certificate filesystem operations or Caddy reconciliation fail.
 pub(crate) async fn apply_caddy<A: CaddyAdmin>(
     projection: &IngressProjection,
+    marker: &Marker,
     config_file: &Path,
     admin: Option<&A>,
 ) -> Result<(), ApplyError> {
@@ -607,9 +849,12 @@ pub(crate) async fn apply_caddy<A: CaddyAdmin>(
     })
     .await
     .map_err(|error| ApplyError::BeforeServing(error.into()))?;
-    let config = caddy::load(projection, admin)
+    let config = caddy::load(projection, marker, admin)
         .await
         .map_err(ApplyError::BeforeServing)?;
+    if admin.is_some() {
+        crate::faults::apply(crate::faults::Point::Verb("Ingress.WriteConfig"), None).await;
+    }
     off_runtime({
         let config_file = config_file.to_owned();
         move || caddy::write_config(&config_file, &config)

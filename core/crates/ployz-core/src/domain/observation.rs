@@ -64,8 +64,8 @@ impl LastHealthCheck {
     }
 }
 
-/// The first non-blank line of `output`, cut to a length a reason can quote. Ployz Cloud's uptime
-/// probes cut their error details with it too.
+/// The first non-blank line of `output`, with any URL's user info masked, cut to a length a
+/// reason can quote.
 #[must_use]
 pub fn check_output_line(output: &str) -> String {
     let line = output
@@ -73,6 +73,7 @@ pub fn check_output_line(output: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default();
+    let line = crate::userinfo::mask(line);
     let mut cut: String = line.chars().take(LAST_CHECK_OUTPUT_CHARS).collect();
     if line.chars().nth(LAST_CHECK_OUTPUT_CHARS).is_some() {
         cut.push('…');
@@ -756,6 +757,19 @@ mod tests {
         ServiceContainer, Value,
     };
     use crate::{ContainerId, MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceName};
+
+    #[test]
+    fn a_check_output_cut_inside_a_password_keeps_none_of_it() {
+        let password = format!("SENTINEL/{}", "x".repeat(200));
+        let output = format!(
+            "curl: (6) Could not resolve host in https://app:{password}@db.internal/health\nnext"
+        );
+        let line = super::check_output_line(&output);
+        assert_eq!(
+            line,
+            "curl: (6) Could not resolve host in https://<USER>:<PASSWORD>@db.internal/health"
+        );
+    }
 
     #[test]
     fn at_rest_is_created_exited_or_dead() {
