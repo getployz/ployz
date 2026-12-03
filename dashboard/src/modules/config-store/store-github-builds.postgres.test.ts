@@ -10,7 +10,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { callStore, gatherTrusted } from "#/modules/config-store/config-store.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import {
-  cancelStoreGithubBuilds, checkInRuleBuild, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
+  cancelStoreGithubBuilds, checkInRuleBuild, recordGithubStarts, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
   stopGithubInstallationBuilds, storeGithubBuildOpen,
 } from "#/modules/config-store/store-github-builds.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -439,6 +439,11 @@ it.live("a run that builds two Services wakes their walks once, after the last o
         run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
       }));
     }
+    // A run's check-in waits until the Deployment's walk recorded its starts.
+    expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(true);
+    yield* provided(recordGithubStarts(DEPLOYMENT, ATTEMPT));
+    expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(false);
+    expect(yield* Effect.promise(() => store.githubCohortClosed(RUN))).toBe(false);
     const failed = (build: string) => recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${build}/steps`, {
       method: "POST", headers: { authorization: `Bearer ${oidcToken()}` },
     }), build, JSON.stringify({ from: 0, events: [{ at: 0, event: { Build: { Output: [104, 105, 10] } } }], platforms: [] }));

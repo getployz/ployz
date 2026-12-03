@@ -64,10 +64,10 @@ pub use automation::{
 pub use branch::{NamedRow, RowRef, SyncChange};
 pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced};
 pub use build::{
-    BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, GitSource, GithubAsked,
-    GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff, GithubInput,
-    GithubOwed, GithubRecorded, GithubReport, GithubRule, GithubRun, GithubSettled, ImageToken,
-    RunEnd, UNRESERVED, VerifiedClaim,
+    BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, COHORT_CLOSED, GitSource,
+    GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff,
+    GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRule, GithubRun, GithubSettled,
+    ImageToken, RunEnd, UNRESERVED, VerifiedClaim,
 };
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
@@ -713,6 +713,59 @@ impl ConfigStore {
     /// Returns a storage error.
     pub fn github_by_run(&self, run_id: u64) -> Result<Option<GithubBuildId>, RpcError> {
         self.storage.read(|tx| build::github_by_run(tx, run_id))
+    }
+
+    /// Run `claims` names takes every build it holds that pins `commit` in its one
+    /// check-in; see `build::github_close_cohort`.
+    ///
+    /// # Errors
+    /// `not_found` while it holds no such build, `conflict` once it checked in.
+    pub fn github_close_cohort(
+        &self,
+        claims: &GithubClaims,
+        commit: &str,
+    ) -> Result<Vec<GithubBuildId>, RpcError> {
+        self.storage
+            .write(|tx| build::github_close_cohort(tx, claims, commit))
+    }
+
+    /// Whether run `run_id` took its builds in one check-in.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_cohort_closed(&self, run_id: u64) -> Result<bool, RpcError> {
+        self.storage
+            .read(|tx| build::github_cohort_closed(tx, run_id))
+    }
+
+    /// Worker attempt `attempt` recorded how Deployment `deployment`'s builds started.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_starts_recorded(
+        &self,
+        deployment: &DeploymentId,
+        attempt: &str,
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| build::github_starts_recorded(tx, deployment, attempt))
+    }
+
+    /// Whether a Deployment that builds `commit` may still follow a run with it.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_starts_pending(&self, commit: &str) -> Result<bool, RpcError> {
+        self.storage
+            .read(|tx| build::github_starts_pending(tx, commit))
+    }
+
+    /// Whether run `run_id` took a grant without taking its builds in one check-in.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_run_alone(&self, run_id: u64) -> Result<bool, RpcError> {
+        self.storage.read(|tx| build::github_run_alone(tx, run_id))
     }
 
     /// Whether run `run_id` still holds a build without its final report.

@@ -405,3 +405,36 @@ fn a_cache_scope_is_the_digest_of_its_own_domain_policy_and_attest_key() {
         "7481302a037669b05abeb1239b5f07578a34e39c91311fc9bf9c42ddc94b6468"
     );
 }
+
+#[test]
+fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
+    let rule = rule(golden_policy());
+    let answer = |service: &str| {
+        json!({
+            "build": format!("deployment.{service}"),
+            "rule": Signed::sign(&rule, &Signer::from_seed(&[7; 32])).unwrap(),
+            "cluster": rule.cluster,
+            "attest": AttestKey::from_bytes([0x55; 32]),
+            "service": service,
+            "deployment": deployment(json!({})),
+        })
+    };
+    let builds = |answer: Value| {
+        serde_json::from_value::<CheckIns>(answer)
+            .unwrap()
+            .builds()
+            .into_iter()
+            .map(|build| build.build)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        builds(json!({
+            "builds": [answer("web"), answer("api")],
+            "cohort": "closed",
+            "foreign": [],
+        })),
+        ["deployment.web", "deployment.api"]
+    );
+    assert_eq!(builds(answer("web")), ["deployment.web"]);
+    assert!(builds(json!({"builds": [], "cohort": "timed_out"})).is_empty());
+}

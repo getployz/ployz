@@ -3153,3 +3153,142 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
         [("api".to_owned(), ployz_store::Needs::Rebuild)]
     );
 }
+
+/// Run `run_id` GitHub started for a push, which Cloud follows.
+fn push_run(run_id: u64) -> ployz_store::GithubRun {
+    ployz_store::GithubRun {
+        run_id,
+        run_url: format!("https://github.com/acme/web/actions/runs/{run_id}"),
+        workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+        repository: backend::repo_name("acme/web"),
+        installation_id: 7,
+        push: Some(true),
+        attempt: Some(ATTEMPT.into()),
+    }
+}
+
+fn push_claims(run_id: u64) -> ployz_store::GithubClaims {
+    ployz_store::GithubClaims {
+        repository_id: "11".into(),
+        job_workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+        run_id: run_id.to_string(),
+        event_name: "push".into(),
+    }
+}
+
+#[test]
+fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    // The check-in waits while the Deployment may still follow the run.
+    assert!(store.github_starts_pending(H1).unwrap());
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    store.github_dispatched(&api, &run).unwrap();
+    assert!(store.github_starts_pending(H1).unwrap());
+    store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
+    assert!(!store.github_starts_pending(H1).unwrap());
+
+    // Another commit's check-in takes nothing.
+    assert_eq!(
+        store
+            .github_close_cohort(&push_claims(77), H2)
+            .unwrap_err()
+            .code,
+        RpcErrorCode::NotFound
+    );
+    assert_eq!(
+        store.github_close_cohort(&push_claims(77), H1).unwrap(),
+        [api.clone(), web.clone()]
+    );
+    assert!(store.github_cohort_closed(77).unwrap());
+    for id in [&api, &web] {
+        let build = match store.github_build(id).unwrap() {
+            ployz_store::GithubHandOff::Held(build) => *build,
+            ployz_store::GithubHandOff::PassedOn { why } => panic!("passed on: {why}"),
+        };
+        assert!(build.accepted, "{id} is accepted");
+    }
+    // A replayed check-in is refused, and an older runner's single one finds nothing.
+    assert_eq!(
+        store
+            .github_close_cohort(&push_claims(77), H1)
+            .unwrap_err()
+            .code,
+        RpcErrorCode::Conflict
+    );
+    assert_eq!(store.github_by_run(77).unwrap(), None);
+    assert!(!store.github_run_alone(77).unwrap());
+}
+
+#[test]
+fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    // The check-in's wait ran out before api followed the run.
+    assert_eq!(
+        store.github_close_cohort(&push_claims(77), H1).unwrap(),
+        [web]
+    );
+    assert_eq!(
+        store.github_dispatched(&api, &run).unwrap(),
+        ployz_store::GithubRecorded::Refused
+    );
+    let ployz_store::View::BuildLog(log) = store
+        .read(
+            &who,
+            &ployz_store::Query::BuildLog(ployz_store::BuildLogQuery {
+                deployment: pushed,
+                service: ServiceName::parse("api").unwrap(),
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("a build log")
+    };
+    assert_eq!(log.build.status, ployz_store::BuildStatus::Pending);
+    assert_eq!(
+        log.build.message.as_deref(),
+        Some(ployz_store::COHORT_CLOSED)
+    );
+}
+
+#[test]
+fn an_older_runner_that_builds_one_service_leaves_the_others_a_hint() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    store.github_dispatched(&api, &run).unwrap();
+    assert!(!store.github_run_alone(77).unwrap());
+    let grant = ployz_store::GithubGrant {
+        id: "grant".into(),
+        machine: ployz_core::MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+        fingerprint: "f".repeat(64),
+    };
+    store.github_check_in(&api, 77, &grant).unwrap();
+    assert!(store.github_run_alone(77).unwrap());
+}

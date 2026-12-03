@@ -1682,8 +1682,9 @@ impl BuildHandoff {
                     grant: github.grant.is_some(),
                 });
                 // core/crates/ployz/src/sdk/github_build.rs: `github_finish` asks `first`.
-                Next::At(match real::first(github.grant.as_ref(), called) {
+                Next::At(match real::first(github.grant.as_ref(), false, called) {
                     First::Unstarted(why) => Finish::Settle(End::Unstarted(Why::of(&why))),
+                    First::Unbuilt(why) => Finish::Settle(End::Failed(Why::of(&why))),
                     First::ReadGrant(_) => Finish::Inspect {
                         ended: github.ended,
                     },

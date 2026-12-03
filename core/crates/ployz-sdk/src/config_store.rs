@@ -886,6 +886,97 @@ impl ConfigStore {
         )
     }
 
+    /// The push run `claims` names, at `commit`, takes every build it holds in its one
+    /// check-in, and no later build follows it. Resolves to the builds it took.
+    ///
+    /// # Errors
+    /// Returns `not_found` while it holds no build it may take, and `conflict` once it
+    /// checked in.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub async fn github_close_cohort(
+        &self,
+        #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
+        commit: String,
+    ) -> Result<serde_json::Value> {
+        let claims = claims_of(claims)?;
+        self.run(move |store| store.github_close_cohort(&claims, &commit))
+            .await
+    }
+
+    /// Whether run `runId` took its builds in its one check-in.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub async fn github_cohort_closed(&self, run_id: i64) -> Result<serde_json::Value> {
+        let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
+        self.run(move |store| store.github_cohort_closed(run_id))
+            .await
+    }
+
+    /// Worker attempt `attempt` recorded how Deployment `deployment`'s GitHub builds
+    /// started.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<null>")]
+    pub async fn github_starts_recorded(
+        &self,
+        deployment: String,
+        attempt: String,
+    ) -> Result<serde_json::Value> {
+        let deployment = DeploymentId::parse(deployment).map_err(rpc_to_napi)?;
+        self.run(move |store| store.github_starts_recorded(&deployment, &attempt))
+            .await
+    }
+
+    /// Whether a Deployment that builds `commit` may still have a run follow it.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub async fn github_starts_pending(&self, commit: String) -> Result<serde_json::Value> {
+        self.run(move |store| store.github_starts_pending(&commit))
+            .await
+    }
+
+    /// `githubRuleCheckIn` for each of `ids`, the builds of one Organization that
+    /// `githubCloseCohort` took, whose Servers `connections` reach. A build that no
+    /// longer reads is left out.
+    ///
+    /// # Errors
+    /// As `githubRuleCheckIn` for the Cluster's keys.
+    #[napi(
+        ts_return_type = "Promise<{ builds: { build: string; rule?: unknown; preview?: unknown; cluster: string; attest: string; service: string; deployment: unknown }[]; foreign: string[] }>"
+    )]
+    pub async fn github_rule_check_ins(
+        &self,
+        ids: Vec<String>,
+        #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
+        commit: String,
+        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
+        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let ids = ids
+            .iter()
+            .map(|id| github_id(id))
+            .collect::<Result<Vec<_>>>()?;
+        let claims = claims_of(claims)?;
+        let connections = parse_connections(connections)?;
+        let expect = parse_expect(expect)?;
+        to_json(
+            ployz::sdk::github_rule_check_ins(
+                Arc::clone(&self.store),
+                ids,
+                claims,
+                commit,
+                connections,
+                expect,
+            )
+            .await,
+        )
+    }
+
     /// Relay a rule build's grant ask for `build`, which the run must hold, to a Machine,
     /// with `reader` for its head read. Resolves to the Machine's Management Identity in
     /// hex.

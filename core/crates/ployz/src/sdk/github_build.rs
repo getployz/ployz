@@ -487,6 +487,65 @@ pub async fn github_rule_check_in(
     })
 }
 
+/// What [`github_rule_check_ins`] answers: one check-in per build the run took.
+#[derive(Clone, Debug, Serialize)]
+pub struct RuleCheckIns {
+    pub builds: Vec<RuleCheckIn>,
+}
+
+/// A rule build's runner checks in once for every build `ids` its run took
+/// ([`ConfigStore::github_close_cohort`]), all of one Organization, whose Servers
+/// `connections` reach: for each, what [`github_rule_check_in`] answers for one. A build
+/// whose rule or inputs no longer read is left out, and ends when the run does.
+///
+/// # Errors
+/// As [`github_rule_check_in`] for the Cluster's keys.
+pub async fn github_rule_check_ins(
+    store: Arc<ConfigStore>,
+    ids: Vec<GithubBuildId>,
+    claims: GithubClaims,
+    commit: String,
+    connections: Vec<Connection>,
+    expect: Option<ClusterExpectation>,
+) -> Result<Dialed<RuleCheckIns>, RpcError> {
+    let session = session(connections, expect).await?;
+    let foreign = session.foreign();
+    let contract = session.about().await;
+    session.close().await;
+    let contract = contract?;
+    let (Some(ployz_core::Sealing::Held { public_key }), Some(attest)) =
+        (contract.sealing, contract.attest)
+    else {
+        return Err(ployz_core::RpcError::conflict(
+            "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
+        ));
+    };
+    let mut checked_in = Vec::with_capacity(ids.len());
+    for id in ids {
+        let taken = rule_build(&store, &claims, Some(id), &commit)
+            .await
+            .and_then(|(id, rule, built)| {
+                Ok(RuleCheckIn {
+                    deployment: only(&built.input, &id.service)?,
+                    build: id.clone(),
+                    rule,
+                    cluster: public_key,
+                    attest,
+                    service: id.service,
+                    approval: built.approval,
+                })
+            });
+        match taken {
+            Ok(build) => checked_in.push(build),
+            Err(error) => tracing::warn!(%error, "left a build out of its run's check-in"),
+        }
+    }
+    Ok(Dialed {
+        outcome: RuleCheckIns { builds: checked_in },
+        foreign,
+    })
+}
+
 /// What a rule build's runner asks the grant Machine for, in its own words: the grant
 /// token's audience binds every field.
 #[derive(Clone, Debug, Deserialize)]
@@ -806,6 +865,9 @@ pub async fn github_report(
     Ok(GithubReported { received, ended })
 }
 
+/// Why a build passes on when an older builder built another Service of its run instead.
+pub const ONE_SERVICE_PER_RUN: &str = "This push's workflow builds one service per push, so it didn't build this one. Update the workflow under Organization → Builds, then approve the rule again.";
+
 /// How [`github_finish`] left a build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -864,12 +926,26 @@ pub async fn github_finish(
         }));
     }
     let owe = matches!(look, GithubLook::Budget | GithubLook::StartLimit);
-    let (end, waits) = match github_build::first(build.grant.as_ref(), look) {
-        First::Unstarted(why) => (
-            GithubEnd::Unstarted {
+    let (end, waits) = match github_build::first(build.grant.as_ref(), build.accepted, look) {
+        First::Unstarted(why) => {
+            // An older builder builds one Service of a run and leaves the rest: say how to
+            // move to one that builds them all.
+            let alone = why == github_build::Why::EndedBeforeStart
+                && store_call(&store, move |store| store.github_run_alone(run_id))
+                    .await
+                    .unwrap_or(false);
+            let message = if alone {
+                ONE_SERVICE_PER_RUN.to_owned()
+            } else {
+                why.message().to_owned()
+            };
+            (GithubEnd::Unstarted { message }, true)
+        }
+        First::Unbuilt(why) => (
+            GithubEnd::Failed {
                 message: why.message().to_owned(),
             },
-            true,
+            false,
         ),
         First::ReadGrant(grant) => {
             let read = inspect_grant(grant, connections, expect).await;

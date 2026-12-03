@@ -402,8 +402,10 @@ const prepareStoreGithubBuild = Effect.fn("StoreGithub.prepare")(function* (
         run_id: run.runId, run_url: run.runUrl, workflow_ref: start.workflow_ref, repository: workflow.fullName, installation_id: installationId,
         push: true, attempt: reads.attempt,
       };
-      // A run that ended before Cloud followed it gave up waiting at its check-in: run it again.
-      if (run.completed) return { ...ask, kind: "rerun", run: recorded } satisfies GithubAsk;
+      // A run that ended before Cloud followed it gave up waiting at its check-in: run it again. A run that took its
+      // builds without this one built the others, so the Store skips this one instead.
+      const closed = yield* storeTry(() => store.githubCohortClosed(run.runId));
+      if (run.completed && !closed) return { ...ask, kind: "rerun", run: recorded } satisfies GithubAsk;
       return { kind: "run", build: target.build, run: recorded } satisfies StoreGithubRecord;
     }
     if (start.kind === "approved") {
@@ -675,11 +677,20 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
   }).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
 });
 
+/** Worker attempt `attempt` started each of Deployment `deploymentId`'s builds, so a run's check-in need not wait on it. */
+export const recordGithubStarts = Effect.fn("StoreGithub.startsRecorded")(function* (deploymentId: string, attempt: string) {
+  const store = yield* cloudStore;
+  yield* storeTry(() => store.githubStartsRecorded(deploymentId, attempt));
+});
+
 /** How long a rule build's check-in waits for Cloud to follow its run: the push's webhook and the run race. */
 const RULE_CHECK_IN_WAIT_MS = 60_000;
 const RULE_CHECK_IN_LOOK = "2 seconds";
 
-const RuleCheckInBody = Schema.fromJsonString(Schema.Struct({ commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)) }));
+const RuleCheckInBody = Schema.fromJsonString(Schema.Struct({
+  commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
+  every: Schema.optional(Schema.Boolean),
+}));
 
 /** The build the runner's run holds, once Cloud follows that run. */
 const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: GithubClaims) {
@@ -699,16 +710,63 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
 });
 
 /**
+ * The builds the run takes in its one check-in: once every Deployment that builds the commit recorded how its builds
+ * started, so each followed the run first, or once the wait runs out. No build follows the run after.
+ */
+const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: GithubClaims, commit: string) {
+  const store = yield* cloudStore;
+  const deadline = Date.now() + RULE_CHECK_IN_WAIT_MS;
+  for (;;) {
+    const late = Date.now() >= deadline;
+    const pending = yield* storeTry(() => store.githubStartsPending(commit));
+    if (!pending || late) {
+      const ids = yield* storeTry(() => store.githubCloseCohort(claims, commit)).pipe(
+        Effect.catchIf((error) => !late && refusedWith("not_found")(error), () => Effect.succeed(null)),
+      );
+      if (ids !== null) return { ids, cohort: pending ? "timed_out" as const : "closed" as const };
+    }
+    yield* Effect.sleep(RULE_CHECK_IN_LOOK);
+  }
+});
+
+/** `checkInRuleBuild` for every build the run holds, each Organization's from its own Servers. */
+const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claims: GithubClaims, commit: string) {
+  const store = yield* cloudStore;
+  const { ids, cohort } = yield* closeCohort(claims, commit);
+  const byOrganization = new Map<string, string[]>();
+  for (const id of ids) {
+    const build = yield* guardHeldBuild(yield* heldGithubBuild(id)).pipe(
+      Effect.catch((error) => Effect.logWarning("Left a GitHub build out of its run's check-in.", error).pipe(Effect.as(null))),
+    );
+    if (build === null) continue;
+    byOrganization.set(build.organization, [...byOrganization.get(build.organization) ?? [], id]);
+  }
+  const builds = [];
+  for (const [organization, taken] of byOrganization) {
+    const checkedIn = yield* withDeployDial(organization, ({ connections, expect }) =>
+      store.githubRuleCheckIns(taken, claims, commit, connections, expect)).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not check in an Organization's GitHub builds.", error).pipe(Effect.as(null))),
+    );
+    builds.push(...checkedIn?.builds ?? []);
+  }
+  return { builds, cohort };
+});
+
+/**
  * A rule build's check-in, on the run its push started: the rule, the Cluster's keys and its one-Service deployment,
- * Sealed values sealed. Cloud relays them; the runner and the grant Machine check each.
+ * Sealed values sealed. Cloud relays them; the runner and the grant Machine check each. A runner that asks for
+ * `every` build gets one check-in per build the run holds.
  */
 export const checkInRuleBuild = Effect.fn("StoreGithub.ruleCheckIn")(function* (request: Request, text: string) {
   const claims = yield* runnerClaims(request);
   if (text.length > MAX_CHECK_IN_BYTES) return yield* new Validation({ message: "The check-in is not a commit." });
-  const { commit } = yield* Schema.decodeUnknownEffect(RuleCheckInBody)(text).pipe(
+  const { commit, every } = yield* Schema.decodeUnknownEffect(RuleCheckInBody)(text).pipe(
     Effect.mapError(() => new Validation({ message: "The check-in is not a commit." })),
   );
   const store = yield* cloudStore;
+  if (every === true) {
+    return yield* checkInRuleBuilds(claims, commit).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
+  }
   return yield* Effect.gen(function* () {
     const build = yield* guardHeldBuild((yield* ruleBuildOf(claims)).build);
     const { foreign, ...checkIn } = yield* withDeployDial(build.organization, ({ connections, expect }) =>

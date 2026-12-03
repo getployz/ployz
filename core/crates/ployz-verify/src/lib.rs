@@ -5,7 +5,7 @@
 //! pure: `ployz_decide::issuance` and `issuance_gate` in `acme_issuance`,
 //! `ployz_decide::bound_work` in `bound_work`,
 //! `ployz_decide::bridge` and `RestartPolicy` in `bridge_notes`, `ployz_decide::github_build` in
-//! `build_handoff`, `ployz_decide::caddy_load` in `caddy_load`, `ployz_decide::copy_gen` in
+//! `build_handoff` and `build_cohort`, `ployz_decide::caddy_load` in `caddy_load`, `ployz_decide::copy_gen` in
 //! `copy_order`, `ployz_decide::order` (`Work::admit` and `Work::commit`) and
 //! `CopyRotation::edge` in `machine_order`,
 //! `ployz_decide::standing` in `runner_standing`, `ployz_decide::route_rounds` in `route_watch`, `ployz_decide::volume_root`
@@ -24,6 +24,8 @@ mod approval_binding;
 mod bound_work;
 #[cfg(test)]
 mod bridge_notes;
+#[cfg(test)]
+mod build_cohort;
 #[cfg(test)]
 mod build_handoff;
 #[cfg(test)]

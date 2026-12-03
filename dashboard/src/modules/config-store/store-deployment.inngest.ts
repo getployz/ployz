@@ -14,7 +14,7 @@ import { stopRun } from "#/modules/config-store/store-deployment-stop.inngest";
 import { clusterDomainSyncRequested } from "#/modules/cluster-domain/cluster-domain.events";
 import {
   cancelOwedGithubRuns, cancelStoreGithubBuilds, checkStoreGithubBuild, newerAttempt, GITHUB_CHECK_INTERVAL, planStoreGithubBuilds, START_WITHIN_MINUTES,
-  recordStoreGithubBuild, serversLackingWhilePrefetching, startStoreGithubBuilds, storeGithubBuildOpen, type StoreGithubStart, type StoreGithubTarget,
+  recordGithubStarts, recordStoreGithubBuild, serversLackingWhilePrefetching, startStoreGithubBuilds, storeGithubBuildOpen, type StoreGithubStart, type StoreGithubTarget,
 } from "#/modules/config-store/store-github-builds.server";
 import { followUp } from "#/modules/config-store/store-github.inngest";
 import { sweepStore } from "#/modules/config-store/store-pull-request.server";
@@ -190,6 +190,7 @@ export async function startGithubBuilds(
     if (unrecorded !== null) started.push(await step.run(`github-record-round-${round}`, () => runEffect(recordStoreGithubBuild(unrecorded, last))));
     rest = starts.rest;
   }
+  await step.run("github-starts-recorded", () => runEffect(recordGithubStarts(data.deploymentId, attempt)));
   return started;
 }
 

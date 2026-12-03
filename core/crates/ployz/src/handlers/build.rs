@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cli::value;
 use crate::env;
 use ployz_core::{
-    BuildGrant, OpenedSealed, RETAINED_DIGEST_TAG_PREFIX, SealedRecord, ServiceName,
+    BuildGrant, OpenedSealed, RETAINED_DIGEST_TAG_PREFIX, RpcErrorCode, SealedRecord, ServiceName,
     config::{ServiceSource, parse_service_config},
 };
 use serde_json::{Value, json};
@@ -57,6 +57,8 @@ enum BuildCommandError {
     Cancelled,
     #[error("{0}")]
     Rule(&'static str),
+    #[error("GitHub didn't build {0}")]
+    Unbuilt(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -114,8 +116,15 @@ pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
         },
         opened,
     )?;
-    let pushed = runtime.block_on(run(captured.build, &grant, events, &cancellation))?;
-    pushed.print(None, out)
+    let pushed = runtime.block_on(run(
+        captured.build,
+        &grant,
+        events,
+        async { Ok(()) },
+        &cancellation,
+    ))?;
+    pushed.print(None, None)?;
+    Ok(out.end())
 }
 
 /// A build under the automatic deploy rule Cloud relays, on the run GitHub started for
@@ -137,57 +146,82 @@ fn build_under_rule(
     let cloud = rule::Cloud::new(cloud)?;
     let oidc = rule::Oidc::from_env()?;
     check_out(&source, &commit.to_string())?;
-    let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let runtime = runtime()?;
-    let checked_in: rule::CheckedIn = runtime.block_on(until_cancelled(
+    let checked_in: rule::CheckIns = runtime.block_on(until_cancelled(
         &cancellation,
-        cloud.post(&oidc, "/api/builds/check-in", &json!({"commit": commit})),
+        cloud.post(
+            &oidc,
+            "/api/builds/check-in",
+            &json!({"commit": commit, "every": true}),
+        ),
     ))?;
-    let built = built_under_rule(
-        &checked_in,
-        commit,
-        source,
-        &oidc,
-        &cloud,
-        &events,
-        &runtime,
-        &cancellation,
-    );
-    // The build's one report, its end: Cloud reads the image token from it. A failure
-    // before the grant ends the build too, with the log saying why.
-    let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
-        let body = FinalReport {
-            from: 0,
-            events: events.report_lines(),
-            platforms,
-            image_token: token.map(ployz_core::GithubToken::as_str),
+    let builds = checked_in.builds();
+    if builds.is_empty() {
+        return Err(Error::not_found("Ployz Cloud has no build for this run"));
+    }
+    let mut unbuilt = Vec::new();
+    for checked_in in &builds {
+        let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
+        let built = built_under_rule(
+            checked_in,
+            commit,
+            source.clone(),
+            &oidc,
+            &cloud,
+            &events,
+            &runtime,
+            &cancellation,
+        );
+        // The build's one report, its end: Cloud reads the image token from it. A failure
+        // before the grant ends the build too, with the log saying why.
+        let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
+            let body = FinalReport {
+                from: 0,
+                events: events.report_lines(),
+                platforms,
+                image_token: token.map(ployz_core::GithubToken::as_str),
+            };
+            runtime
+                .block_on(cloud.post::<Value>(
+                    &oidc,
+                    &format!("/api/builds/{}/steps", checked_in.build),
+                    &body,
+                ))
+                .map(drop)
         };
-        runtime
-            .block_on(cloud.post::<Value>(
-                &oidc,
-                &format!("/api/builds/{}/steps", checked_in.build),
-                &body,
-            ))
-            .map(drop)
-    };
-    match built {
-        Ok((pushed, token)) => {
-            let reported = report(&pushed.platforms, Some(&token));
-            let done = pushed.print(Some(&token), out)?;
-            // The image is on the Server, but Cloud holds no end: the run fails so its
-            // walk settles the build from what the Server received.
-            reported
-                .map_err(|error| error.context("Ployz Cloud did not take the build's report"))?;
-            Ok(done)
-        }
-        Err(error) => {
-            if let Err(unreported) = report(&[], None) {
-                crate::ui::warn_cause("Ployz Cloud did not take the build's report", &unreported);
+        let service = (builds.len() > 1).then_some(&checked_in.service);
+        let ended = match built {
+            Ok((pushed, token)) => {
+                let reported = report(&pushed.platforms, Some(&token));
+                pushed.print(Some(&token), service)?;
+                // The image is on the Server, but Cloud holds no end: the run fails so its
+                // walk settles the build from what the Server received.
+                reported
+                    .map_err(|error| error.context("Ployz Cloud did not take the build's report"))
             }
-            Err(error)
+            Err(error) => {
+                if let Err(unreported) = report(&[], None) {
+                    crate::ui::warn_cause(
+                        "Ployz Cloud did not take the build's report",
+                        &unreported,
+                    );
+                }
+                Err(error)
+            }
+        };
+        if let Err(error) = ended {
+            if builds.len() == 1 || cancellation.is_cancelled() {
+                return Err(error);
+            }
+            crate::ui::warn_cause(format!("{} was not built", checked_in.service), &error);
+            unbuilt.push(checked_in.service.to_string());
         }
     }
+    if !unbuilt.is_empty() {
+        return Err(BuildCommandError::Unbuilt(unbuilt.join(", ")).into());
+    }
+    Ok(out.end())
 }
 
 /// A rule build's last Build Steps report, which carries its image token.
@@ -271,7 +305,34 @@ fn built_under_rule(
         policy.platforms.iter().cloned().collect(),
         rule::cache_scope(&policy, &authority, &checked_in.attest)?,
     );
-    let pushed = runtime.block_on(run(captured, &grant, Arc::clone(events), cancellation))?;
+    // Cloud refusing a report for the build means it no longer wants it: nothing is pushed.
+    let wanted = async {
+        let still = cloud
+            .post::<Value>(
+                oidc,
+                &format!("/api/builds/{}/steps", checked_in.build),
+                &json!({"from": 0, "events": []}),
+            )
+            .await;
+        match still {
+            Err(error)
+                if matches!(
+                    error.report().code,
+                    RpcErrorCode::Conflict | RpcErrorCode::NotFound | RpcErrorCode::Unauthenticated
+                ) =>
+            {
+                Err(error.context("Ployz Cloud no longer wants this build"))
+            }
+            _ => Ok(()),
+        }
+    };
+    let pushed = runtime.block_on(run(
+        captured,
+        &grant,
+        Arc::clone(events),
+        wanted,
+        cancellation,
+    ))?;
     let image = ployz_core::authority::BuiltImageDigest::parse(&pushed.digest)
         .map_err(|_| BuildCommandError::NotDigestIdentified)?;
     let built = rule::built_claim(&grant_claim, image, checked_in.attest);
@@ -281,12 +342,14 @@ fn built_under_rule(
     Ok((pushed, token))
 }
 
-/// Build `build` locally, push it through `grant` and export its cache, stopping at
-/// `cancellation`. The Build's staged values and capture are gone when this returns.
+/// Build `build` locally, push it through `grant` once `wanted` agrees, and export its
+/// cache, stopping at `cancellation`. The Build's staged values and capture are gone when
+/// this returns.
 async fn run(
     build: CapturedBuild,
     grant: &BuildGrant,
     events: Arc<Events>,
+    wanted: impl Future<Output = Result<(), Error>>,
     cancellation: &CancellationToken,
 ) -> Result<Pushed, Error> {
     let token = ployz_build::Cancellation::from(cancellation.clone());
@@ -297,13 +360,9 @@ async fn run(
     })
     .await
     .map_err(std::io::Error::other)?;
-    let pushed = push(
-        grant,
-        &built.map_err(BuildCommandError::from)?,
-        &events,
-        cancellation,
-    )
-    .await?;
+    let built = built.map_err(BuildCommandError::from)?;
+    until_cancelled(cancellation, wanted).await?;
+    let pushed = push(grant, &built, &events, cancellation).await?;
     // The pushed image and its printed result are final; uploading cache only speeds up
     // the next Build, so its failure is a warning and it never reaches the events file.
     let export = ployz_build::Cancellation::from(cancellation.clone());
@@ -328,15 +387,18 @@ struct Pushed {
 
 impl Pushed {
     /// The Cloud runner's fixed result line, on stdout in every mode. A rule build adds
-    /// its image token, which names the image and the attest key its secrets opened with.
+    /// its image token, which names the image and the attest key its secrets opened with,
+    /// and the `service` it built when its run builds several.
     fn print(
         &self,
         image_token: Option<&ployz_core::GithubToken>,
-        out: crate::ui::Raw,
-    ) -> Result<crate::ui::Done, Error> {
+        service: Option<&ServiceName>,
+    ) -> Result<(), Error> {
         #[derive(serde::Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Line<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            service: Option<&'a ServiceName>,
             digest: &'a str,
             tag: &'a str,
             platforms: &'a [String],
@@ -344,13 +406,14 @@ impl Pushed {
             image_token: Option<&'a str>,
         }
         let line = Line {
+            service,
             digest: &self.digest,
             tag: &self.tag,
             platforms: &self.platforms,
             image_token: image_token.map(ployz_core::GithubToken::as_str),
         };
         crate::ui::Json::stdout().write(&line, false)?;
-        Ok(out.end())
+        Ok(())
     }
 }
 
@@ -1009,6 +1072,7 @@ mod tests {
                 build,
                 &grant,
                 Arc::new(Events::to(None, false).unwrap()),
+                async { Ok(()) },
                 &cancellation,
             ));
             assert!(built.is_err());

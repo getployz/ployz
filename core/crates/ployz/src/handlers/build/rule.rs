@@ -57,6 +57,24 @@ impl CheckedIn {
     }
 }
 
+/// What Cloud answers a check-in for every build the run holds. An older Cloud answers
+/// for the run's one build.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum CheckIns {
+    Every { builds: Vec<CheckedIn> },
+    One(Box<CheckedIn>),
+}
+
+impl CheckIns {
+    pub(super) fn builds(self) -> Vec<CheckedIn> {
+        match self {
+            Self::Every { builds } => builds,
+            Self::One(build) => vec![*build],
+        }
+    }
+}
+
 /// What a build takes from the relayed rule, once its signature checks.
 pub(super) struct Opened {
     pub(super) rule: RuleId,
