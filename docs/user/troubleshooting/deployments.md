@@ -25,7 +25,7 @@ Server is ready it reads `switching N/N` until they switch together, then
 can't start after Ployz stopped the old one, makes the row read `rolling back` while Ployz undoes
 that Server's change, such as `rolling back (1 failed)`. It counts the Servers
 whose new Container already serves, as in `rolling back 1/2`, and shows no count when none does. A row whose new Containers already serve shows a `draining old` line
-until every Server that takes web traffic, or still runs a web server, routes to the new ones. The deploy then reads applied and removes the Containers it no longer needs. Old copies that a
+until every Server that takes web traffic, or still runs a web server, routes to the new ones. Once every Server is upgraded, a Service that replaces at most 4 replicas skips that wait. The deploy then reads applied and removes the Containers it no longer needs. Old copies that a
 replacement leaves behind drain on each Server after the switch, so they show in
 `ployz ps`, not in the live block. A Service the deploy removes reads `waiting to remove`,
 then `stopping` and `removing`, then `removed`, and the summary counts it as removed. A Service
