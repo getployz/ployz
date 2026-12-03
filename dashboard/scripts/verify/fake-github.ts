@@ -1,16 +1,22 @@
 // The fake GitHub a FAKE_GITHUB=1 verify lab points every GitHub URL at: the App's API, its install and OAuth pages,
 // tarballs, and a control route that signs and posts webhooks to Cloud. up.sh runs it with runner.mjs until down.sh
 // stops it. Prints `VERIFY_FAKE_GITHUB <url>` once listening, then one line per request.
+// With FAKE_GITHUB_PLOYZ, a run of the automatic deploy rule's workflow runs that CLI's `ployz build --cloud` here, as
+// getployz/build's reusable workflow does, with the fake's OIDC tokens.
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
+import { GITHUB_BUILDER_COMMIT, GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
 
 type User = { id: number; login: string; name: string; email: string };
 type Repository = {
   id: number; name: string; private: boolean; default_branch: string; branches: string[];
   awaitsGrant?: boolean;
+  /** Branches are real git commits of `files`, and each push adds one, so a runner can check one out. */
+  git?: boolean;
   files: Record<string, string>;
   pullRequests?: PullRequestSeed[];
 };
@@ -30,7 +36,12 @@ type CheckRun = {
   id: number; name: string; external_id: string; status: string; conclusion: string | null; details_url: string | null;
   output: { title?: string; summary?: string };
 };
-type Run = { repository: string; head_sha: string; event: string; status: "in_progress" | "completed"; conclusion: string | null };
+type Run = {
+  repository: string; head_sha: string; event: string; status: "in_progress" | "completed"; conclusion: string | null;
+  head_branch?: string; run_attempt?: number;
+};
+/** What a run of the rule's workflow needs to build: its commit, who started it, and its OIDC request token. */
+type RuleRun = { installation: Installation; repository: Repository; commit: string; actor: User; secret: string; runner?: ChildProcess };
 /** `users` reach the installation; on an Organization only `admins` own it, the rest collaborate on a repository. */
 type Installation = {
   id: number;
@@ -48,6 +59,7 @@ type Fixture = {
 };
 
 const FIXTURE_PATH = ".verify/github.json";
+const STATE = ".verify/fake-github";
 const BUILD_WORKFLOW = ".github/workflows/ployz-build.yml";
 const GITHUB_ACTIONS_APP = { id: 15368, slug: "github-actions" };
 const APP_ID = Number(process.env["GITHUB_APP_ID"] ?? 1);
@@ -70,6 +82,7 @@ const DEFAULT_FIXTURE: Fixture = {
   installations: [
     { id: 7, account: { id: 5001, login: "acme", type: "Organization" }, users: ["ada", "grace", "mallory"], admins: ["ada", "grace"], repositories: [
       repository(4242, "blog", { private: false }), repository(4243, "web"), repository(4244, "docs", { awaitsGrant: true }),
+      repository(4245, "rules", { git: true, files: { ...site, ".github/workflows/ployz-build.yml": GITHUB_RULE_WORKFLOW } }),
     ] },
     { id: 8, account: { id: 9001, login: "ada", type: "User" }, users: ["ada"], repositories: [repository(4250, "notes")] },
     { id: 9, account: { id: 5003, login: "hopper-labs", type: "Organization" }, users: ["grace"], admins: ["grace"], repositories: [repository(4260, "compiler")] },
@@ -140,6 +153,38 @@ export async function run() {
   const merges = new Map<string, string>();
   const commitSha = (i: Installation, r: Repository, branch: string) =>
     merges.get(`${r.id}:${branch}`) ?? sha1("commit", fullName(i, r), branch, JSON.stringify(r.files));
+
+  // A git repository's branches are commits in a bare repository under STATE, which a runner clones.
+  const bare = (r: Repository) => resolve(STATE, "git", `${r.id}.git`);
+  const git = (r: Repository, ...args: string[]) => execFileSync("git", ["--git-dir", bare(r), ...args], {
+    encoding: "utf8",
+    env: {
+      ...process.env, GIT_INDEX_FILE: `${bare(r)}/fake-index`, GIT_WORK_TREE: `${bare(r)}/fake-tree`,
+      GIT_AUTHOR_NAME: "Ada Lovelace", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada Lovelace", GIT_COMMITTER_EMAIL: "ada@example.com",
+    },
+  }).trim();
+  rmSync(resolve(STATE, "git"), { recursive: true, force: true });
+  for (const { repository: r } of located.filter(({ repository: r }) => r.git)) {
+    for (const [path, content] of Object.entries(r.files)) {
+      mkdirSync(dirname(`${bare(r)}/fake-tree/${path}`), { recursive: true });
+      writeFileSync(`${bare(r)}/fake-tree/${path}`, content);
+    }
+    execFileSync("git", ["init", "-q", "--bare", "--initial-branch", r.default_branch, bare(r)]);
+    git(r, "add", "-A");
+    const root = git(r, "commit-tree", git(r, "write-tree"), "-m", "Initial commit");
+    for (const branch of r.branches) {
+      git(r, "update-ref", `refs/heads/${branch}`, root);
+      merges.set(`${r.id}:${branch}`, root);
+    }
+  }
+  /** A push to a git repository's branch: a new commit of the same files on top of its head. */
+  const pushCommit = (r: Repository, branch: string) => {
+    const head = git(r, "rev-parse", `refs/heads/${branch}`);
+    const next = git(r, "commit-tree", `${head}^{tree}`, "-p", head, "-m", `Push ${randomUUID()}`);
+    git(r, "update-ref", `refs/heads/${branch}`, next);
+    merges.set(`${r.id}:${branch}`, next);
+    return next;
+  };
   const treeSha = (commit: string) => sha1("tree", commit);
   const shaOrBranchHead = (i: Installation, r: Repository, ref: string) => {
     if (/^[0-9a-f]{40}$/.test(ref)) return ref;
@@ -285,6 +330,89 @@ export async function run() {
   }
   const sender = (u: User) => ({ id: u.id, login: u.login, type: "User" });
 
+  const ruleRuns = new Map<number, RuleRun>();
+  const ployz = process.env["FAKE_GITHUB_PLOYZ"];
+  const ruleWorkflow = (r: Repository) => r.files[BUILD_WORKFLOW] === GITHUB_RULE_WORKFLOW;
+
+  /** A run of the rule's workflow, as GitHub starts one on a push or a dispatch, its job started at once. */
+  function startRun(i: Installation, r: Repository, input: { branch: string; head: string; commit: string; event: string; actor: User }) {
+    const id = runId++;
+    runs.set(id, { repository: fullName(i, r), head_sha: input.head, head_branch: input.branch, event: input.event, status: "in_progress", conclusion: null, run_attempt: 1 });
+    ruleRuns.set(id, { installation: i, repository: r, commit: input.commit, actor: input.actor, secret: token("oidc") });
+    runJob(id);
+    return id;
+  }
+
+  /**
+   * The job of getployz/build's reusable workflow: check out the commit, then its one step, `ployz build --cloud`, with
+   * GitHub's OIDC request variables pointing at this fake. Its exit completes the run and sends `workflow_run`.
+   * Without FAKE_GITHUB_PLOYZ the run stays in progress until /_fake/run or a workflow_run webhook completes it.
+   */
+  function runJob(id: number) {
+    const run = runs.get(id);
+    const rule = ruleRuns.get(id);
+    if (!ployz || !run || !rule) return;
+    const work = resolve(STATE, "runs", `${id}-${run.run_attempt ?? 1}`);
+    rmSync(work, { recursive: true, force: true });
+    mkdirSync(`${work}/tmp`, { recursive: true });
+    const log = createWriteStream(`${work}/runner.log`);
+    const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(PLOYZ_|GITHUB_|ACTIONS_|FAKE_GITHUB)/.test(name)));
+    try {
+      execFileSync("git", ["clone", "-q", bare(rule.repository), `${work}/source`]);
+      execFileSync("git", ["-C", `${work}/source`, "checkout", "-q", "--detach", rule.commit]);
+    } catch (error) {
+      log.end(`checkout failed: ${String(error)}\n`);
+      finishJob(id, 1);
+      return;
+    }
+    const child = spawn(ployz, ["build", "--cloud", cloud, "--commit", rule.commit, "--source", `${work}/source`, "--events", `${work}/events.jsonl`], {
+      env: {
+        ...environment, TMPDIR: `${work}/tmp`, PLOYZ_CONFIG: `${work}/config.yaml`,
+        ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/_fake/actions/token?run_id=${id}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: rule.secret,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    rule.runner = child;
+    child.stdout.pipe(log, { end: false });
+    child.stderr.pipe(log, { end: false });
+    console.log(`${new Date().toISOString()} run ${id} attempt ${run.run_attempt ?? 1}: ployz build --cloud ${cloud} --commit ${rule.commit} (log ${work}/runner.log)`);
+    child.on("close", (code) => {
+      log.end();
+      finishJob(id, code ?? 1);
+    });
+  }
+
+  function finishJob(id: number, code: number) {
+    const run = runs.get(id);
+    const rule = ruleRuns.get(id);
+    if (!run || !rule) return;
+    rule.runner = undefined;
+    if (run.status !== "completed") Object.assign(run, { status: "completed", conclusion: code === 0 ? "success" : "failure" });
+    console.log(`${new Date().toISOString()} run ${id} ${run.conclusion} (exit ${code})`);
+    void webhook("workflow_run", {
+      installation: { id: rule.installation.id }, repository: repositoryJson(rule.installation, rule.repository), sender: sender(rule.actor),
+      action: "completed", workflow_run: { id, path: BUILD_WORKFLOW, status: run.status, conclusion: run.conclusion },
+    }).catch((error: unknown) => console.log(`${new Date().toISOString()} run ${id}: workflow_run webhook failed: ${String(error)}`));
+  }
+
+  /** The OIDC token GitHub gives a job of the rule's workflow: every claim a Server checks against the rule. */
+  function jobToken(id: number, audience: string) {
+    const run = runs.get(id);
+    const rule = ruleRuns.get(id);
+    if (!run || !rule) return undefined;
+    const { installation: i, repository: r } = rule;
+    const ref = `refs/heads/${run.head_branch ?? r.default_branch}`;
+    return idToken({
+      aud: audience, repository_id: r.id, run_id: id, event_name: run.event,
+      job_workflow_ref: `getployz/build/.github/workflows/build.yml@${GITHUB_BUILDER_COMMIT}`,
+      claims: {
+        jti: randomUUID(), repository_owner_id: String(i.account.id), repository: fullName(i, r), ref, ref_type: "branch",
+        sha: run.head_sha, workflow_ref: `${fullName(i, r)}/${BUILD_WORKFLOW}@${ref}`, job_workflow_sha: GITHUB_BUILDER_COMMIT,
+        runner_environment: "github-hosted", run_attempt: String(run.run_attempt ?? 1), actor_id: String(rule.actor.id), actor: rule.actor.login,
+      },
+    });
+  }
+
   async function sendWebhook(input: WebhookInput) {
     const target = fixture.installations.find((i) => i.id === input.installation);
     const from = user(input.sender) ?? user(target?.users[0]);
@@ -327,11 +455,15 @@ export async function run() {
     if (input.event === "push") {
       const branch = /^refs\/heads\/(.+)$/.exec(input.ref ?? "")?.[1];
       if (branch === undefined) return { status: 400, body: "ref must be refs/heads/<branch>." };
-      const after = commitSha(i, r, branch);
-      return webhook("push", {
-        ...common, ref: input.ref, before: sha1("before", after), after, created: false, deleted: false, forced: false,
+      const before = r.git && r.branches.includes(branch) ? commitSha(i, r, branch) : undefined;
+      const after = before === undefined ? commitSha(i, r, branch) : pushCommit(r, branch);
+      // GitHub starts the rule's workflow on the push itself, racing the push's webhook to Cloud.
+      const started = ruleWorkflow(r) ? startRun(i, r, { branch, head: after, commit: after, event: "push", actor: from }) : null;
+      const pushed = await webhook("push", {
+        ...common, ref: input.ref, before: before ?? sha1("before", after), after, created: false, deleted: false, forced: false,
         pusher: { name: from.login, email: from.email },
       });
+      return started === null ? pushed : { status: pushed.status, body: `push ${branch} ${after} started run ${started}: ${pushed.body}` };
     }
     if (input.event === "workflow_run") {
       const id = Number(input.run_id);
@@ -394,7 +526,7 @@ export async function run() {
 
   type TokenInput = {
     aud?: string; repository_id?: number | string; run_id?: number | string; job_workflow_ref?: string;
-    event_name?: string; expiresInSeconds?: number;
+    event_name?: string; expiresInSeconds?: number; claims?: Record<string, string>;
   };
   function idToken(input: TokenInput) {
     const now = Math.floor(Date.now() / 1000);
@@ -402,7 +534,7 @@ export async function run() {
     const unsigned = `${part({ alg: "RS256", typ: "JWT", kid: jwk.kid })}.${part({
       iss: origin, aud: input.aud, iat: now, nbf: now, exp: now + (input.expiresInSeconds ?? 300),
       repository_id: String(input.repository_id), run_id: String(input.run_id), job_workflow_ref: input.job_workflow_ref,
-      event_name: input.event_name ?? "workflow_dispatch",
+      event_name: input.event_name ?? "workflow_dispatch", ...input.claims,
     })}`;
     return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), signingKey.privateKey).toString("base64url")}`;
   }
@@ -498,25 +630,45 @@ export async function run() {
       const recorded = checkSuites.get(Number(n[1]));
       return recorded?.repositoryId === r.id ? { status: 200, json: recorded.suite } : notFound;
     }
-    if ((n = /^\/actions\/workflows\/ployz-build\.yml(\/dispatches)?$/.exec(rest))) {
+    if ((n = /^\/actions\/workflows\/ployz-build\.yml(\/dispatches|\/runs)?$/.exec(rest))) {
       if (r.files[BUILD_WORKFLOW] === undefined) return notFound;
       if (!n[1]) return { status: 200, json: { id: r.id, name: "Ployz build", path: BUILD_WORKFLOW, state: "active" } };
+      if (n[1] === "/runs") {
+        const listed = [...runs].filter(([, run]) => run.repository === fullName(i, r)
+          && [["head_sha", run.head_sha], ["event", run.event]].every(([name, value]) => (url.searchParams.get(name ?? "") ?? value) === value));
+        return { status: 200, json: { total_count: listed.length, workflow_runs: listed.reverse().map(([id, run]) => ({
+          id, path: BUILD_WORKFLOW, html_url: `${origin}/${fullName(i, r)}/actions/runs/${id}`, ...run,
+        })) } };
+      }
       if (method !== "POST") return notFound;
-      const branch = (JSON.parse(body || "{}") as { ref?: string }).ref?.replace(/^refs\/heads\//, "") ?? r.default_branch;
+      const dispatch = JSON.parse(body || "{}") as { ref?: string; inputs?: { commit?: string } };
+      const branch = dispatch.ref?.replace(/^refs\/heads\//, "") ?? r.default_branch;
       const head = shaOrBranchHead(i, r, branch);
       if (!head) return { status: 422, json: { message: `No ref found for: ${branch}` } };
+      if (ruleWorkflow(r)) {
+        const id = startRun(i, r, { branch, head, commit: dispatch.inputs?.commit || head, event: "workflow_dispatch", actor: user(i.users[0]) ?? fixture.users[0]! });
+        return { status: 200, json: { workflow_run_id: id, run_url: `${origin}/repos/${fullName(i, r)}/actions/runs/${id}`, html_url: `${origin}/${fullName(i, r)}/actions/runs/${id}` } };
+      }
       const id = runId++;
       runs.set(id, { repository: fullName(i, r), head_sha: head, event: "workflow_dispatch", status: "in_progress", conclusion: null });
       return { status: 200, json: { workflow_run_id: id, run_url: `${origin}/repos/${fullName(i, r)}/actions/runs/${id}`, html_url: `${origin}/${fullName(i, r)}/actions/runs/${id}` } };
     }
-    if ((n = /^\/actions\/runs\/(\d+)(\/cancel)?$/.exec(rest))) {
+    if ((n = /^\/actions\/runs\/(\d+)(\/cancel|\/rerun)?$/.exec(rest))) {
       const id = Number(n[1]);
       const recorded = runs.get(id);
       if (recorded?.repository !== fullName(i, r)) return notFound;
       if (!n[2]) return { status: 200, json: { id, path: BUILD_WORKFLOW, html_url: `${origin}/${fullName(i, r)}/actions/runs/${id}`, ...recorded } };
       if (method !== "POST") return notFound;
+      if (n[2] === "/rerun") {
+        if (recorded.status !== "completed") return { status: 403, json: { message: "This workflow run is not completed." } };
+        Object.assign(recorded, { status: "in_progress", conclusion: null, run_attempt: (recorded.run_attempt ?? 1) + 1 });
+        runJob(id);
+        return { status: 201, json: {} };
+      }
       if (recorded.status === "completed") return { status: 409, json: { message: "Cannot cancel a workflow run that is completed." } };
       Object.assign(recorded, { status: "completed", conclusion: "cancelled" });
+      // A cancelled job signals its step, as the Actions runner does; its exit sends `workflow_run`.
+      ruleRuns.get(id)?.runner?.kill("SIGTERM");
       return { status: 202, json: {} };
     }
     if ((n = /^\/tarball\/([0-9a-f]{40})$/.exec(rest))) {
@@ -545,6 +697,13 @@ export async function run() {
         return { status: 400, body: "aud, repository_id, run_id and job_workflow_ref are required.", type: "text/plain" };
       }
       return { status: 200, json: { token: idToken(input) } };
+    }
+    if (method === "GET" && path === "/_fake/actions/token") {
+      const id = Number(url.searchParams.get("run_id"));
+      const audience = url.searchParams.get("audience");
+      const bearer = /^(?:Bearer|bearer) (.+)$/.exec(request.headers.authorization ?? "")?.[1];
+      const value = bearer !== undefined && bearer === ruleRuns.get(id)?.secret && audience ? jobToken(id, audience) : undefined;
+      return value === undefined ? { status: 401, json: { message: "Bad credentials" } } : { status: 200, json: { value } };
     }
     if (method === "POST" && path === "/_fake/run") {
       const input = JSON.parse(body || "{}") as { repository?: string; run_id?: number; status?: string };

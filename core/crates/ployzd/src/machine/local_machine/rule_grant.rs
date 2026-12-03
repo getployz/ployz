@@ -58,7 +58,7 @@ impl GithubOnline {
     pub(crate) fn shared() -> Option<&'static Self> {
         static SHARED: std::sync::OnceLock<Option<GithubOnline>> = std::sync::OnceLock::new();
         SHARED
-            .get_or_init(|| match (IssuerKeys::github(), GithubApi::github()) {
+            .get_or_init(|| match Self::clients() {
                 (Ok(keys), Ok(api)) => Some(Self { keys, api }),
                 (Err(error), _) => {
                     tracing::warn!(%error, "could not build the GitHub token key client");
@@ -71,6 +71,25 @@ impl GithubOnline {
             })
             .as_ref()
     }
+
+    fn clients() -> (
+        Result<IssuerKeys, crate::github::oidc::KeysError>,
+        Result<GithubApi, crate::github::head::HeadError>,
+    ) {
+        #[cfg(feature = "verify-faults")]
+        if let Some(origin) = lab_github() {
+            tracing::warn!(%origin, "rule grants check GitHub as a verify lab's fake");
+            return (IssuerKeys::lab(&origin), GithubApi::lab(origin));
+        }
+        (IssuerKeys::github(), GithubApi::github())
+    }
+}
+
+/// The fake GitHub a verify lab names in this file, in place of GitHub's issuer and API.
+#[cfg(feature = "verify-faults")]
+fn lab_github() -> Option<url::Url> {
+    let origin = std::fs::read_to_string("/etc/default/ployz-verify-github").ok()?;
+    url::Url::parse(origin.trim()).ok()
 }
 
 impl Github for GithubOnline {

@@ -175,6 +175,15 @@ fn parse(token: &str) -> Result<Parsed<'_>, TokenRefusal> {
 /// # Errors
 /// Returns the first [`TokenRefusal`] found.
 pub fn verify(token: &str, keys: &KeySet, now: Timestamp) -> Result<GithubClaims, TokenRefusal> {
+    verify_issued(token, keys, now, ISSUER)
+}
+
+fn verify_issued(
+    token: &str,
+    keys: &KeySet,
+    now: Timestamp,
+    issuer: &str,
+) -> Result<GithubClaims, TokenRefusal> {
     let parsed = parse(token)?;
     let key = keys
         .keys
@@ -198,7 +207,7 @@ pub fn verify(token: &str, keys: &KeySet, now: Timestamp) -> Result<GithubClaims
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or(TokenRefusal::Claims)?;
-    if claims.iss != ISSUER {
+    if claims.iss != issuer {
         return Err(TokenRefusal::Issuer);
     }
     validity::verify_within(claims.iat, claims.exp, now, MAX_LIFETIME_MILLIS)
@@ -232,6 +241,7 @@ fn claim_refusal(refusal: &AuthorityRefusal) -> String {
 /// a key the cache lacks fetches the set again, at most once a minute.
 pub struct IssuerKeys {
     client: reqwest::Client,
+    issuer: String,
     url: Url,
     refetch_floor: Duration,
     cached: Mutex<Cached>,
@@ -261,9 +271,31 @@ impl IssuerKeys {
         Ok(Self::with(client, url, REFETCH_FLOOR))
     }
 
+    /// Keys from a verify lab's fake GitHub at `origin`, the issuer its tokens name, over
+    /// plain HTTP.
+    ///
+    /// # Errors
+    /// Returns [`KeysError::Fetch`] when the HTTP client cannot be built.
+    #[cfg(feature = "verify-faults")]
+    pub fn lab(origin: &Url) -> Result<Self, KeysError> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(FETCH_TIMEOUT)
+            .build()
+            .map_err(KeysError::Fetch)?;
+        let url = origin
+            .join("/.well-known/jwks")
+            .expect("a path joins any origin");
+        Ok(Self {
+            issuer: origin.as_str().trim_end_matches('/').to_owned(),
+            ..Self::with(client, url, REFETCH_FLOOR)
+        })
+    }
+
     fn with(client: reqwest::Client, url: Url, refetch_floor: Duration) -> Self {
         Self {
             client,
+            issuer: ISSUER.to_owned(),
             url,
             refetch_floor,
             cached: Mutex::new(Cached::default()),
@@ -279,7 +311,7 @@ impl IssuerKeys {
     pub async fn verify(&self, token: &str, now: Timestamp) -> Result<GithubClaims, TokenRefusal> {
         let kid = parse(token)?.kid;
         let keys = self.keys_naming(&kid).await?;
-        verify(token, &keys, now)
+        verify_issued(token, &keys, now, &self.issuer)
     }
 
     /// Verify `token` at `now` and check its claims against `rule` for a build under
