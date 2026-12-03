@@ -14,12 +14,17 @@
 pub trait Input {
     /// What names the Caddy that served the input.
     type Caddy: Eq;
+    /// What Caddy's running config carries of the load that put it there.
+    type Marker: Eq;
 
     /// Whether `other` serves what this does.
     fn serves_as(&self, other: &Self) -> bool;
 
     /// The newest local ingress container the input was applied to, `None` without one.
     fn caddy(&self) -> Option<&Self::Caddy>;
+
+    /// The marker a load of this input carries.
+    fn marker(&self) -> &Self::Marker;
 }
 
 /// Whether the config file a restarted Caddy reads holds what its admin loaded.
@@ -58,8 +63,11 @@ pub enum PassOutcome<I, A> {
     Cached { addresses: A },
     /// Without the admin, the Caddyfile holds `input`.
     Written { input: I },
-    /// `connect` failed, or a write without the admin did.
+    /// A write without the admin failed.
     Unknown,
+    /// The admin did not answer, so the pass learned nothing of what Caddy serves. The next
+    /// pass reads its marker before trusting the last load.
+    Unanswered,
     /// `apply_caddy` through the admin, and `find_refused` after a refusal.
     Loaded {
         input: I,
@@ -92,6 +100,9 @@ impl<I, A> PassOutcome<I, A> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Applied {
     Ok,
+    /// The load's answer was lost, or Caddy's config changed before it landed, so Caddy may
+    /// serve it, its last load or another.
+    Unknown,
     AfterServing(CaddyFile),
     BeforeServing(Probe),
 }
@@ -129,12 +140,14 @@ impl<I: Input, A> CaddyLoad<I, A> {
             },
             PassOutcome::Written { input } => Self::Written { input },
             PassOutcome::Unknown => Self::Unapplied,
+            PassOutcome::Unanswered => self,
             PassOutcome::Loaded {
                 input,
                 addresses,
                 applied,
             } => match applied {
                 Applied::Ok => Self::Loaded { input, addresses },
+                Applied::Unknown => Self::Unapplied,
                 Applied::AfterServing(file) => Self::Served {
                     input,
                     addresses,
@@ -149,7 +162,7 @@ impl<I: Input, A> CaddyLoad<I, A> {
     /// A refused load leaves Caddy serving its last load, and a restart under the same id
     /// serves the Caddyfile, so the load stands only for the newest ingress container and
     /// while the file holds it. A new Caddy serves its Caddyfile, which may predate this
-    /// watcher. A restart between the load and the Caddyfile write goes unseen (#2787).
+    /// watcher.
     #[must_use]
     pub fn refused_by(self, caddy: Option<&I::Caddy>) -> Self {
         let stands = match &self {
@@ -167,6 +180,25 @@ impl<I: Input, A> CaddyLoad<I, A> {
             } => false,
         };
         if stands { self } else { Self::Unapplied }
+    }
+}
+
+impl<I: Input, A> CaddyLoad<I, A> {
+    /// Through the admin, a load stands only while Caddy's running config carries its
+    /// marker, `live`. A Caddy restarted from a config file written before the load serves
+    /// that file's marker, and a lost load that lands later serves its own.
+    #[must_use]
+    pub fn read_back(self, live: Option<&I::Marker>) -> Self {
+        match &self {
+            Self::Loaded { input, .. } | Self::Served { input, .. }
+                if Some(input.marker()) != live =>
+            {
+                Self::Unapplied
+            }
+            Self::Unapplied | Self::Written { .. } | Self::Loaded { .. } | Self::Served { .. } => {
+                self
+            }
+        }
     }
 }
 
@@ -201,6 +233,7 @@ mod tests {
 
     impl Input for Pass {
         type Caddy = u8;
+        type Marker = u8;
 
         fn serves_as(&self, other: &Self) -> bool {
             self.caddy == other.caddy
@@ -208,6 +241,10 @@ mod tests {
 
         fn caddy(&self) -> Option<&u8> {
             self.caddy.as_ref()
+        }
+
+        fn marker(&self) -> &u8 {
+            &self.page
         }
     }
 

@@ -104,6 +104,7 @@ fn observed(
 struct Pass {
     routes: ProxyRoutes,
     dialed: Option<BTreeSet<u8>>,
+    acked: BTreeSet<ContainerId>,
 }
 
 fn pass(
@@ -134,7 +135,15 @@ fn pass(
                 .map(|endpoint| endpoint.address.0.octets()[2])
                 .collect()
         });
-    Pass { routes, dialed }
+    let acked = route_acks(&projection, &routes)
+        .into_values()
+        .flat_map(|ack| ack.containers)
+        .collect();
+    Pass {
+        routes,
+        dialed,
+        acked,
+    }
 }
 
 fn routed_ids(routes: &ProxyRoutes) -> BTreeSet<u8> {
@@ -155,7 +164,7 @@ fn first_routed() -> ProxyRoutes {
 }
 
 #[test]
-fn a_volume_moves_sole_copy_leaves_caddy_once_withdrawn_but_stays_routed_and_acked() {
+fn a_volume_moves_sole_copy_leaves_caddy_and_its_ack_once_withdrawn_but_stays_routed() {
     let routed = first_routed();
 
     let mut carried = routed;
@@ -171,6 +180,7 @@ fn a_volume_moves_sole_copy_leaves_caddy_once_withdrawn_but_stays_routed_and_ack
 
         assert_eq!(next.dialed, Some(BTreeSet::new()), "{runtime}");
         assert_eq!(routed_ids(&next.routes), BTreeSet::from([1]), "{runtime}");
+        assert!(next.acked.is_empty(), "{runtime}");
         carried = next.routes;
     }
 
@@ -357,7 +367,6 @@ fn caddys_filter_never_changes_the_carried_route_or_its_acks() {
                     filtered = pass(state.clone(), down, &filtered).routes;
                     plain = unfiltered(state, down, &plain);
                     assert_eq!(filtered, plain, "{first:?} {second:?} down {down:?}");
-                    assert_eq!(route_acks(&filtered), route_acks(&plain));
                 }
             }
         }

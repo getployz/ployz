@@ -159,6 +159,7 @@ struct CaddyInput {
 
 impl Input for CaddyInput {
     type Caddy = Container;
+    type Marker = Self;
 
     fn serves_as(&self, other: &Self) -> bool {
         self == other
@@ -166,6 +167,9 @@ impl Input for CaddyInput {
 
     fn caddy(&self) -> Option<&Container> {
         Some(&self.caddy)
+    }
+    fn marker(&self) -> &Self {
+        self
     }
 }
 

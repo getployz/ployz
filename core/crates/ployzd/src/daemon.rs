@@ -517,6 +517,7 @@ impl Daemon {
                             link,
                             ingress_data_dir,
                             ingress_runtime_dir,
+                            containers.as_ref().map(ContainerRuntime::local_docker),
                             route_publishes,
                             shutdown.clone(),
                         )

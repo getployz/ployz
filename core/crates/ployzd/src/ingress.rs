@@ -48,7 +48,7 @@ mod projection;
 mod publication_trace;
 mod withheld;
 
-use caddy::CaddyAdmin;
+use caddy::{CaddyAdmin, Marker};
 use certificates::{remove_stale_certificate_files, write_certificate_files};
 use projection::{IngressProjection, prepare_directory};
 use withheld::Withheld;
@@ -72,6 +72,7 @@ pub(crate) async fn run(
     link: ClusterLink,
     data_dir: PathBuf,
     runtime_dir: PathBuf,
+    docker: Option<crate::docker::LocalDocker>,
     route_publishes: watch::Sender<PublishedRoutes>,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
@@ -91,6 +92,7 @@ pub(crate) async fn run(
         },
         caddy::config_path(&data_dir),
         runtime_dir.join("caddy/admin.sock"),
+        docker,
         route_publishes,
         shutdown,
     )
@@ -132,22 +134,29 @@ fn local_ingress<'container>(
         .max_by_key(|container| container.as_observation().recency_key())
 }
 
-/// What one pass applies: the projection, and the newest local ingress container.
+/// What one pass applies: the projection, the newest local ingress container, and the
+/// marker its load carries.
 #[derive(Eq, PartialEq)]
 struct CaddyInput {
     projection: IngressProjection,
     caddy: Option<ContainerId>,
+    marker: caddy::Marker,
 }
 
 impl Input for CaddyInput {
     type Caddy = ContainerId;
+    type Marker = caddy::Marker;
 
     /// Whether `other` serves what this does. The trace page's values are left out: a
     /// Container's start or removal changes them while every route stays, and a reload
     /// for them alone would clear Caddy's passive health counts, so the page keeps its
     /// values until a route changes (#2522).
     fn serves_as(&self, other: &Self) -> bool {
-        let Self { projection, caddy } = self;
+        let Self {
+            projection,
+            caddy,
+            marker: _,
+        } = self;
         let IngressProjection {
             machine,
             sites,
@@ -160,6 +169,10 @@ impl Input for CaddyInput {
 
     fn caddy(&self) -> Option<&ContainerId> {
         self.caddy.as_ref()
+    }
+
+    fn marker(&self) -> &caddy::Marker {
+        &self.marker
     }
 }
 
@@ -213,21 +226,29 @@ impl CaddyCertificates {
             .filter(|stem| !self.accepted.contains(stem))
             .collect();
         let mut excluded: BTreeSet<_> = suspects.iter().cloned().collect();
-        if excluded.is_empty()
-            || caddy::load(&without(projection, &excluded), Some(admin))
-                .await
-                .is_err()
-        {
+        if excluded.is_empty() {
             return Probe::Unchanged;
+        }
+        match caddy::load(
+            &without(projection, &excluded),
+            &Marker::fresh(),
+            Some(admin),
+        )
+        .await
+        {
+            Ok(_) => {}
+            Err(caddy::Error::Admin(_)) => return Probe::Unchanged,
+            // Caddy may serve the probe once its answer is lost.
+            Err(_) => return Probe::Reloaded,
         }
         let mut refused = false;
         for stem in suspects {
             excluded.remove(&stem);
             let candidate = without(projection, &excluded);
-            let mut loaded = caddy::load(&candidate, Some(admin)).await;
+            let mut loaded = caddy::load(&candidate, &Marker::fresh(), Some(admin)).await;
             if matches!(loaded, Err(caddy::Error::Admin(_))) {
                 // A refusal is quarantined until the material changes, so a one-off must repeat.
-                loaded = caddy::load(&candidate, Some(admin)).await;
+                loaded = caddy::load(&candidate, &Marker::fresh(), Some(admin)).await;
             }
             match loaded {
                 Ok(_) => {}
@@ -359,75 +380,112 @@ where
         };
         match input {
             Ok((caddy, no_caddy, addresses, projection, routes)) => {
-                let input = CaddyInput { projection, caddy };
-                // A stopped Caddy no longer serves what it loaded.
-                let (pass, result) = if !no_caddy && load.skip(&input, true) {
-                    (PassOutcome::Cached { addresses }, Ok(()))
-                } else {
-                    match connect().await {
-                        Ok(admin) if load.skip(&input, admin.is_some()) => {
-                            let pass = if admin.is_some() {
-                                PassOutcome::Cached { addresses }
+                let acks = route_acks(&projection, &routes);
+                let input = CaddyInput {
+                    projection,
+                    caddy,
+                    marker: Marker::fresh(),
+                };
+                // Set when the pass loaded through the admin: what Caddy's config carried after.
+                let mut read_after = None;
+                let mut started = false;
+                let (pass, mut result) = match connect().await {
+                    // A restarted Caddy or a late load leaves another marker than the last load's.
+                    Ok(Some(admin)) => match admin.marker().await {
+                        Err(error) => (
+                            PassOutcome::Unanswered,
+                            Err(ApplyError::BeforeServing(error)),
+                        ),
+                        Ok(live) => {
+                            load = load.read_back(live.as_ref());
+                            if load.skip(&input, true) {
+                                (PassOutcome::Cached { addresses }, Ok(()))
                             } else {
-                                PassOutcome::Written { input }
-                            };
-                            (pass, Ok(()))
+                                // A failure after the load leaves its certificates loaded.
+                                let result = apply_caddy(
+                                    &input.projection,
+                                    &input.marker,
+                                    &config_file,
+                                    Some(&admin),
+                                )
+                                .await;
+                                let applied = match &result {
+                                    Ok(()) => {
+                                        certificates.accept(&input.projection);
+                                        Applied::Ok
+                                    }
+                                    Err(ApplyError::AfterServing(_, file)) => {
+                                        certificates.accept(&input.projection);
+                                        Applied::AfterServing(*file)
+                                    }
+                                    Err(ApplyError::BeforeServing(caddy::Error::Admin(_))) => {
+                                        Applied::BeforeServing(
+                                            certificates
+                                                .find_refused(&input.projection, &admin)
+                                                .await,
+                                        )
+                                    }
+                                    Err(ApplyError::BeforeServing(
+                                        caddy::Error::Http(_) | caddy::Error::Superseded,
+                                    )) => Applied::Unknown,
+                                    Err(ApplyError::BeforeServing(_)) => {
+                                        Applied::BeforeServing(Probe::Unchanged)
+                                    }
+                                };
+                                read_after = Some(admin.marker().await.ok().flatten());
+                                let pass = PassOutcome::Loaded {
+                                    input,
+                                    addresses,
+                                    applied,
+                                };
+                                (pass, result)
+                            }
                         }
-                        // Caddy starts from a file written without its admin, so that file
-                        // pins only certificates this Caddy has loaded.
-                        Ok(None) => {
-                            let validated = certificates.loaded_only(&input.projection);
-                            let applied = apply_caddy::<A>(&validated, &config_file, None).await;
-                            let pass = if applied.is_ok() {
-                                PassOutcome::Written { input }
-                            } else {
-                                PassOutcome::Unknown
-                            };
-                            (pass, applied)
-                        }
-                        // A failure after the load leaves its certificates loaded.
-                        Ok(Some(admin)) => {
-                            let result =
-                                apply_caddy(&input.projection, &config_file, Some(&admin)).await;
-                            let applied = match &result {
-                                Ok(()) => {
-                                    certificates.accept(&input.projection);
-                                    Applied::Ok
-                                }
-                                Err(ApplyError::AfterServing(_, file)) => {
-                                    certificates.accept(&input.projection);
-                                    Applied::AfterServing(*file)
-                                }
-                                Err(ApplyError::BeforeServing(caddy::Error::Admin(_))) => {
-                                    Applied::BeforeServing(
-                                        certificates.find_refused(&input.projection, &admin).await,
-                                    )
-                                }
-                                Err(ApplyError::BeforeServing(_)) => {
-                                    Applied::BeforeServing(Probe::Unchanged)
-                                }
-                            };
-                            let pass = PassOutcome::Loaded {
-                                input,
-                                addresses,
-                                applied,
-                            };
-                            (pass, result)
-                        }
-                        Err(error) => (PassOutcome::Unknown, Err(ApplyError::BeforeServing(error))),
+                    },
+                    Ok(None) if load.skip(&input, false) => {
+                        (PassOutcome::Written { input }, Ok(()))
                     }
+                    // Caddy starts from a file written without its admin, so that file pins
+                    // only certificates this Caddy has loaded.
+                    Ok(None) => {
+                        let validated = certificates.loaded_only(&input.projection);
+                        let applied =
+                            apply_caddy::<A>(&validated, &input.marker, &config_file, None).await;
+                        // A Caddy that started before the write may serve the file it replaced,
+                        // so the pass loads through its admin instead.
+                        started = applied.is_ok() && !matches!(connect().await, Ok(None));
+                        let pass = if applied.is_ok() && !started {
+                            PassOutcome::Written { input }
+                        } else {
+                            PassOutcome::Unknown
+                        };
+                        (pass, applied)
+                    }
+                    Err(error) => (
+                        PassOutcome::Unanswered,
+                        Err(ApplyError::BeforeServing(error)),
+                    ),
                 };
                 let through_admin = pass.through_admin();
                 let refused = pass.found_refusal();
                 load = load.after(pass);
+                if let Some(live) = read_after {
+                    let applied = matches!(load, CaddyLoad::Loaded { .. });
+                    load = load.read_back(live.as_ref());
+                    if applied && !matches!(load, CaddyLoad::Loaded { .. }) {
+                        result = Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
+                            "Caddy restarted or took another load before its config file was written",
+                        )));
+                    }
+                }
                 let addresses = load.claim(through_admin, no_caddy);
                 route_publishes.send_if_modified(|publishes| {
                     let changed = publishes.addresses != addresses;
                     publishes.addresses = addresses;
                     changed
                 });
-                // Derive again without the refused.
-                if refused {
+                // Derive again without the refused, or through the admin of a Caddy that started.
+                if refused || started {
                     continue;
                 }
                 if let Err(error) = result {
@@ -440,7 +498,6 @@ where
                     }
                     return Ok(());
                 }
-                let acks = route_acks(&routes);
                 let published = acks
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
@@ -485,25 +542,45 @@ fn next_pass(
     (pass.routes, projection)
 }
 
-fn route_acks(routes: &ProxyRoutes) -> BTreeMap<QualifiedService, IngressRouteAck> {
+/// One ack per routed Service. A Service with a site in `projection` acks the copies it
+/// dials through any listener, the Tunnel door's included, since a copy any of them dials
+/// must not stop. A Service Caddy serves no site for acks its route, as Internal DNS reads it.
+fn route_acks(
+    projection: &IngressProjection,
+    routes: &ProxyRoutes,
+) -> BTreeMap<QualifiedService, IngressRouteAck> {
+    let published: BTreeSet<_> = projection
+        .sites
+        .iter()
+        .filter_map(|site| Some(&site.publication.as_ref()?.owner))
+        .collect();
+    let mut dialed = dials(projection, routes, true);
     routes
         .iter()
         .map(|(service, route)| {
-            let ack = IngressRouteAck {
-                containers: route
+            let containers = if published.contains(service) {
+                dialed
+                    .remove(service)
+                    .unwrap_or_default()
+                    .into_keys()
+                    .collect()
+            } else {
+                route
                     .iter()
                     .map(|serving| serving.as_observation().container_id)
-                    .collect(),
+                    .collect()
             };
-            (service.clone(), ack)
+            (service.clone(), IngressRouteAck { containers })
         })
         .collect()
 }
 
-fn routed_addresses(
-    projection: &IngressProjection,
-    routes: &ProxyRoutes,
-) -> BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>> {
+/// The routed copies the public listeners dial, which `ployz status` shows as served.
+fn routed_addresses(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresses {
+    dials(projection, routes, false)
+}
+
+fn dials(projection: &IngressProjection, routes: &ProxyRoutes, tunnel: bool) -> RoutedAddresses {
     let proxied: BTreeSet<_> = projection
         .sites
         .iter()
@@ -512,6 +589,7 @@ fn routed_addresses(
             let endpoints = [HttpProtocol::Http, HttpProtocol::Https]
                 .into_iter()
                 .filter_map(|protocol| site.proxied(protocol))
+                .chain(tunnel.then(|| site.door()).flatten())
                 .flatten();
             Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
         })
@@ -589,6 +667,7 @@ pub(crate) enum ApplyError {
 /// Returns when certificate filesystem operations or Caddy reconciliation fail.
 pub(crate) async fn apply_caddy<A: CaddyAdmin>(
     projection: &IngressProjection,
+    marker: &Marker,
     config_file: &Path,
     admin: Option<&A>,
 ) -> Result<(), ApplyError> {
@@ -607,7 +686,7 @@ pub(crate) async fn apply_caddy<A: CaddyAdmin>(
     })
     .await
     .map_err(|error| ApplyError::BeforeServing(error.into()))?;
-    let config = caddy::load(projection, admin)
+    let config = caddy::load(projection, marker, admin)
         .await
         .map_err(ApplyError::BeforeServing)?;
     off_runtime({
