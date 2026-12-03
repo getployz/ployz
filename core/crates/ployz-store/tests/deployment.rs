@@ -8239,7 +8239,7 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
     retry(&store, &who, 3, 1).unwrap();
     store.claim(&id(3), &a).unwrap();
     only_web(4, None);
-    // web takes an image while #4 waits, so no Service without a source keeps b.
+    // web takes an image while #4 waits, but still runs b without a source.
     store
         .write(
             &who,
@@ -8271,8 +8271,8 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
         .unwrap();
     assert_eq!(
         kept_of(&store, &who, &[1, 2]),
-        [false, false],
-        "nothing builds from either once #4 ended"
+        [false, true],
+        "once #4 ended, only a reapply of what web runs builds from b"
     );
 }
 
@@ -9389,6 +9389,43 @@ fn a_reapply_builds_the_upload_a_service_runs_not_one_that_never_ran() {
     let reapplied = reapply_app(&store, &who, 3);
     assert_eq!(reapplied.upload, Some(digested('a')));
     let claimed = store.claim(&id(3), &a).unwrap();
+    assert_eq!(
+        claimed.uploads,
+        std::collections::BTreeMap::from([(
+            ServiceName::parse("app").unwrap(),
+            Some(digested('a').digest)
+        )])
+    );
+}
+
+#[test]
+fn an_undeployed_image_keeps_the_upload_a_reapply_builds() {
+    let (store, who) = uploaded_app();
+    let a = runner("cli-a");
+    deploy_sent(&store, &who, 1, Some('a'));
+    store.claim(&id(1), &a).unwrap();
+    store
+        .record(&id(1), &a, RunEvidence::Prepared(preview(&["app"])))
+        .unwrap();
+    store.record(&id(1), &a, succeeded(&["app"])).unwrap();
+    store
+        .write(
+            &who,
+            &Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![Change::Set {
+                    path: SettingPath::parse("app.image").unwrap(),
+                    value: json!("nginx:1"),
+                }],
+            },
+        )
+        .unwrap();
+    save(&store, &who);
+
+    assert_eq!(kept_of(&store, &who, &[1]), [true]);
+    assert_eq!(reapply_app(&store, &who, 2).upload, Some(digested('a')));
+    let claimed = store.claim(&id(2), &a).unwrap();
     assert_eq!(
         claimed.uploads,
         std::collections::BTreeMap::from([(
