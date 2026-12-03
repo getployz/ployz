@@ -1,50 +1,60 @@
-//! One push's GitHub run building two Services, each a build of its own Deployment under
-//! an automatic deploy rule. Code is cited by symbol path; a bare
-//! `store-github-builds.server.ts::name` is in `dashboard/src/modules/config-store/`.
-//!
-//! The actors, each its own process:
-//! - **Two walks**, one per Deployment (`store-deployment.inngest.ts::startGithubBuilds` and
-//!   `walkGithub`). Each follows the push's run (`prepareStoreGithubBuild`, whose
-//!   `githubDispatched` write holds its build Dispatched, or skips it once the run took its
-//!   builds: `ployz_store::build::github_dispatched`), then records that its starts are in
-//!   (`recordGithubStarts`), then looks at the run until its build ends
-//!   (`checkStoreGithubBuild`, which calls `ployz_decide::github_build::first`).
-//! - **The runner**, the run's one job running `ployz build --cloud`. Its check-in
-//!   (`store-github-builds.server.ts::checkInRuleBuild` with `every`) waits while a
-//!   Deployment that builds the commit has not recorded its starts, then closes the run's
-//!   cohort (`ployz_store::build::github_close_cohort`), which accepts every build the run
-//!   holds. It then builds each in turn: its grant, then its final report, after which the
-//!   report handler wakes the run's walks once the run holds no other unreported build
-//!   (`recordStoreGithubBuildSteps`, `ployz_store::build::github_run_open`).
-//! - **GitHub**, which ends the run once its job exits, and wakes the walks
-//!   (`enqueueEventOnce`, at most once per run).
-//!
-//! The check-in's wait can run out (`RULE_CHECK_IN_WAIT_MS`) while a Deployment has yet to
-//! follow the run. That Deployment's build is skipped, telling the user to deploy again.
-//!
-//! Each `Broken` switch replays a design the cohort replaced:
-//! - `first_row`: the runner checks in only for the run's first build, as builders before the
-//!   cohort did (`ployz_store::build::github_by_run`).
-//! - `early_closure`: the check-in closes the cohort as soon as the run holds a build, without
-//!   waiting for the other Deployment to follow the run.
-//! - `report_as_run_end`: a final report's wake reads as the run's end to every walk.
-//! - `replay`: a walk that follows a completed run whose cohort closed runs it again, as it
-//!   does a run that ended before anyone followed it.
-#![expect(
-    clippy::indexing_slicing,
-    reason = "Every build index the model offers is below BUILDS."
-)]
-
 use std::fmt::Write as _;
+use std::ops::{Index, IndexMut};
 
 use ployz_decide::github_build::{
-    self as real, EndKind, First, GithubLook, Hold, Target, github_check_in_holds, github_end_holds,
+    self as real, EndKind, First, GithubLook, Hold, Taken, Target, github_check_in_holds,
+    github_end_holds,
 };
 use stateright::{Model, Property};
 
 use crate::harness::Narrated;
 
-const BUILDS: usize = 2;
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Build {
+    Web,
+    Api,
+}
+
+const BUILDS: [Build; 2] = [Build::Web, Build::Api];
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Both<T> {
+    web: T,
+    api: T,
+}
+
+impl<T: Copy + PartialEq> Both<T> {
+    const fn of(value: T) -> Self {
+        Self {
+            web: value,
+            api: value,
+        }
+    }
+
+    fn contains(&self, value: &T) -> bool {
+        self.web == *value || self.api == *value
+    }
+}
+
+impl<T> Index<Build> for Both<T> {
+    type Output = T;
+
+    fn index(&self, build: Build) -> &T {
+        match build {
+            Build::Web => &self.web,
+            Build::Api => &self.api,
+        }
+    }
+}
+
+impl<T> IndexMut<Build> for Both<T> {
+    fn index_mut(&mut self, build: Build) -> &mut T {
+        match build {
+            Build::Web => &mut self.web,
+            Build::Api => &mut self.api,
+        }
+    }
+}
 
 pub(crate) const PRESENT_NOT_PASSED_ON: &str =
     "a build the run held at its check-in is never passed on";
@@ -73,7 +83,6 @@ pub(crate) struct BuildCohort {
     pub(crate) broken: Broken,
 }
 
-/// How far the run got with a build, as `ployz_store::build::GithubHold` holds it.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Held {
     Dispatched,
@@ -87,46 +96,32 @@ enum Status {
     Building,
     Built,
     Failed,
-    /// Passed on to the Deployment's Servers.
     Pending,
-    /// Skipped because the run had already taken its builds.
     Skipped,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Walk {
-    /// Admitted; its starts are not recorded yet.
     Admitted,
-    /// It follows the run, its starts not recorded yet.
     Following,
-    /// Its starts are recorded; it looks at the run until its build ends.
-    Looking {
-        limit_looked: bool,
-    },
+    Looking { limit_looked: bool },
     Done,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Runner {
-    /// Its check-in waits for Cloud to follow the run.
     Waiting,
-    /// It builds what its check-in took, in order, from `next`.
-    Building {
-        next: usize,
-        granted: bool,
-    },
+    Building { next: usize, granted: bool },
     Exited,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct State {
-    walks: [Walk; BUILDS],
-    rows: [Option<Held>; BUILDS],
-    status: [Status; BUILDS],
-    /// The builds the check-in took, in the order it builds them.
-    taken: Vec<usize>,
-    /// The builds the run held when it checked in.
-    present: [bool; BUILDS],
+    walks: Both<Walk>,
+    rows: Both<Option<Held>>,
+    status: Both<Status>,
+    taken: Vec<Build>,
+    present: Both<bool>,
     closed: Option<Closure>,
     runner: Runner,
     run_ended: bool,
@@ -137,18 +132,16 @@ pub(crate) struct State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Closure {
-    /// Every Deployment that builds the commit had recorded its starts.
     Settled,
-    /// The check-in's wait ran out first.
     TimedOut,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
-    Follow(usize),
-    RecordStarts(usize),
-    StartLimit(usize),
-    Look(usize),
+    Follow(Build),
+    RecordStarts(Build),
+    StartLimit(Build),
+    Look(Build),
     CheckIn,
     WaitRunsOut,
     Grant,
@@ -159,12 +152,12 @@ pub(crate) enum Action {
 
 impl State {
     fn pending(&self) -> bool {
-        self.walks
-            .iter()
-            .any(|walk| matches!(walk, Walk::Admitted | Walk::Following))
+        BUILDS
+            .into_iter()
+            .any(|build| matches!(self.walks[build], Walk::Admitted | Walk::Following))
     }
 
-    fn hold(&self, build: usize) -> Option<Hold> {
+    fn hold(&self, build: Build) -> Option<Hold> {
         self.rows[build].map(|held| match held {
             Held::Dispatched => Hold::Dispatched,
             Held::Accepted => Hold::Accepted,
@@ -173,8 +166,7 @@ impl State {
         })
     }
 
-    /// The build the runner holds a grant for and has not reported.
-    fn building(&self) -> Option<usize> {
+    fn building(&self) -> Option<Build> {
         match self.runner {
             Runner::Building {
                 next,
@@ -190,8 +182,7 @@ impl State {
         self.woken = true;
     }
 
-    /// `ployz_store::build::github_end` on the walk's build, as the Store's guard allows.
-    fn end(&mut self, build: usize, kind: EndKind, status: Status) -> bool {
+    fn end(&mut self, build: Build, kind: EndKind, status: Status) -> bool {
         let target = Target::Run {
             building_on: self.hold(build),
         };
@@ -203,18 +194,16 @@ impl State {
         true
     }
 
-    /// `ployz_store::build::github_close_cohort`, or the single check-in before it.
     fn check_in(&mut self, broken: Broken, timed_out: bool) {
         self.check_ins += 1;
         if self.closed.is_some() {
-            // Refused: the run already checked in.
             self.runner = Runner::Exited;
             self.run_ended = true;
             self.woken = true;
             return;
         }
         let mut taken = Vec::new();
-        for build in 0..BUILDS {
+        for build in BUILDS {
             self.present[build] = self.rows[build] == Some(Held::Dispatched)
                 && self.status[build] == Status::Building;
             if !github_check_in_holds(self.hold(build), self.status[build] == Status::Building)
@@ -255,11 +244,11 @@ impl Model for BuildCohort {
 
     fn init_states(&self) -> Vec<State> {
         vec![State {
-            walks: [Walk::Admitted; BUILDS],
-            rows: [None; BUILDS],
-            status: [Status::Building; BUILDS],
+            walks: Both::of(Walk::Admitted),
+            rows: Both::of(None),
+            status: Both::of(Status::Building),
             taken: Vec::new(),
-            present: [false; BUILDS],
+            present: Both::of(false),
             closed: None,
             runner: Runner::Waiting,
             run_ended: false,
@@ -271,7 +260,7 @@ impl Model for BuildCohort {
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
         let broken = self.broken;
-        for build in 0..BUILDS {
+        for build in BUILDS {
             match state.walks[build] {
                 Walk::Admitted => actions.push(Action::Follow(build)),
                 Walk::Following => actions.push(Action::RecordStarts(build)),
@@ -321,7 +310,6 @@ impl Model for BuildCohort {
             Action::Follow(build) => {
                 if state.closed.is_some() {
                     if broken.replay && state.run_ended && !state.reran {
-                        // `prepareStoreGithubBuild`'s rerun of a run that ended before it.
                         state.reran = true;
                         state.run_ended = false;
                         state.runner = Runner::Waiting;
@@ -343,11 +331,8 @@ impl Model for BuildCohort {
             }
             Action::StartLimit(build) => {
                 state.walks[build] = Walk::Looking { limit_looked: true };
-                if let First::Unstarted(_) = real::first(
-                    state.grant(build),
-                    state.accepted(build),
-                    GithubLook::StartLimit,
-                ) {
+                if let First::Unstarted(_) = real::first(state.taken(build), GithubLook::StartLimit)
+                {
                     state.end(build, EndKind::Unstarted, Status::Pending);
                 }
             }
@@ -355,13 +340,11 @@ impl Model for BuildCohort {
                 if state.rows[build] == Some(Held::Reported) {
                     state.walks[build] = Walk::Done;
                 } else {
-                    match real::first(state.grant(build), state.accepted(build), GithubLook::Ended)
-                    {
+                    match real::first(state.taken(build), GithubLook::Ended) {
                         First::Unstarted(_) => {
                             state.end(build, EndKind::Unstarted, Status::Pending);
                         }
                         First::Unbuilt(_) | First::ReadGrant(()) => {
-                            // A grant read finds nothing pushed: the run ended without pushing.
                             state.end(build, EndKind::Failed, Status::Failed);
                         }
                     }
@@ -380,7 +363,10 @@ impl Model for BuildCohort {
                 let Runner::Building { next, .. } = state.runner else {
                     unreachable!("a grant is offered while building")
                 };
-                let build = state.taken[next];
+                let build = *state
+                    .taken
+                    .get(next)
+                    .expect("a grant is offered for a build the run took");
                 let accepted = state.rows[build] == Some(Held::Accepted);
                 if !github_check_in_holds(
                     state.hold(build),
@@ -403,7 +389,7 @@ impl Model for BuildCohort {
                     state.rows[build] = Some(Held::Reported);
                     state.status[build] = if built { Status::Built } else { Status::Failed };
                 }
-                let open = (0..BUILDS).any(|other| {
+                let open = BUILDS.into_iter().any(|other| {
                     other != build
                         && matches!(
                             state.rows[other],
@@ -425,7 +411,8 @@ impl Model for BuildCohort {
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
             Property::always(PRESENT_NOT_PASSED_ON, |_, state: &State| {
-                (0..BUILDS)
+                BUILDS
+                    .into_iter()
                     .all(|build| !(state.present[build] && state.status[build] == Status::Pending))
             }),
             Property::always(SKIPPED_ONLY_AFTER_THE_WAIT, |_, state: &State| {
@@ -444,7 +431,7 @@ impl Model for BuildCohort {
                 !offered.is_empty() || !state.status.contains(&Status::Building)
             }),
             Property::sometimes(BOTH_BUILT, |_, state: &State| {
-                state.status == [Status::Built; BUILDS]
+                state.status == Both::of(Status::Built)
             }),
             Property::sometimes(LATE_SKIPPED, |_, state: &State| {
                 state.status.contains(&Status::Skipped)
@@ -454,7 +441,7 @@ impl Model for BuildCohort {
             }),
             Property::sometimes(ACCEPTED_UNBUILT, |_, state: &State| {
                 state.run_ended
-                    && (0..BUILDS).any(|build| {
+                    && BUILDS.into_iter().any(|build| {
                         state.walks[build] == Walk::Done
                             && state.status[build] == Status::Failed
                             && state.rows[build] == Some(Held::Accepted)
@@ -465,18 +452,14 @@ impl Model for BuildCohort {
 }
 
 impl State {
-    fn grant(&self, build: usize) -> Option<()> {
-        matches!(self.rows[build], Some(Held::Granted { .. })).then_some(())
+    fn taken(&self, build: Build) -> Taken<()> {
+        match self.rows[build] {
+            Some(Held::Granted { .. }) => Taken::Granted(()),
+            Some(Held::Accepted) => Taken::Accepted,
+            Some(Held::Dispatched | Held::Reported) | None => Taken::NotCheckedIn,
+        }
     }
 
-    fn accepted(&self, build: usize) -> bool {
-        matches!(
-            self.rows[build],
-            Some(Held::Accepted | Held::Granted { accepted: true })
-        )
-    }
-
-    /// The runner moves on to the next build it took, or exits after the last.
     fn advance(&mut self) {
         let Runner::Building { next, .. } = self.runner else {
             return;
@@ -505,12 +488,12 @@ impl Narrated for BuildCohort {
                 continue;
             };
             let line = match action {
-                Action::Follow(build) => format!("Deployment {build}'s walk follows the run"),
-                Action::RecordStarts(build) => format!("Deployment {build} records its starts"),
+                Action::Follow(build) => format!("Deployment {build:?}'s walk follows the run"),
+                Action::RecordStarts(build) => format!("Deployment {build:?} records its starts"),
                 Action::StartLimit(build) => {
-                    format!("Deployment {build}'s walk looks at the start limit")
+                    format!("Deployment {build:?}'s walk looks at the start limit")
                 }
-                Action::Look(build) => format!("Deployment {build}'s walk looks at the run"),
+                Action::Look(build) => format!("Deployment {build:?}'s walk looks at the run"),
                 Action::CheckIn => "the runner checks in".to_owned(),
                 Action::WaitRunsOut => "the runner's check-in stops waiting".to_owned(),
                 Action::Grant => "the runner takes the next build's grant".to_owned(),

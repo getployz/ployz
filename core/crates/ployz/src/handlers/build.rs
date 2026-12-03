@@ -61,6 +61,8 @@ enum BuildCommandError {
     Unbuilt(String),
     #[error("the local build state could not be cleared, so no Service builds here: {0}")]
     StateLeft(String),
+    #[error("the image was pushed, but Ployz Cloud did not take its report: {0}")]
+    Unreported(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -196,8 +198,6 @@ fn build_under_rule(
                 &ployz_build::Cancellation::default(),
             );
         }
-        // The build's one report, its end: Cloud reads the image token from it. A failure
-        // before the grant ends the build too, with the log saying why.
         let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
             let body = FinalReport {
                 from: 0,
@@ -218,10 +218,7 @@ fn build_under_rule(
             Ok((pushed, token)) => {
                 let reported = report(&pushed.platforms, Some(&token));
                 pushed.print(Some(&token), service)?;
-                // The image is on the Server, but Cloud holds no end: the run fails so its
-                // walk settles the build from what the Server received.
-                reported
-                    .map_err(|error| error.context("Ployz Cloud did not take the build's report"))
+                reported.map_err(|error| BuildCommandError::Unreported(error.to_string()).into())
             }
             Err(error) => {
                 if let Err(unreported) = report(&[], None) {
@@ -328,7 +325,6 @@ fn built_under_rule(
         policy.platforms.iter().cloned().collect(),
         rule::cache_scope(&relayed, &service, &policy, &authority, &checked_in.attest)?,
     );
-    // Cloud refusing a report for the build means it no longer wants it: nothing is pushed.
     let wanted = async {
         let still = cloud
             .post::<Value>(
@@ -365,9 +361,6 @@ fn built_under_rule(
     Ok((pushed, token))
 }
 
-/// Build `build` locally, push it through `grant` once `wanted` agrees, and export its
-/// cache, stopping at `cancellation`. The Build's staged values and capture are gone when
-/// this returns.
 async fn run(
     build: CapturedBuild,
     grant: &BuildGrant,
@@ -409,9 +402,7 @@ struct Pushed {
 }
 
 impl Pushed {
-    /// The Cloud runner's fixed result line, on stdout in every mode. A rule build adds
-    /// its image token, which names the image and the attest key its secrets opened with,
-    /// and the `service` it built when its run builds several.
+    /// The Cloud runner's fixed result line, on stdout in every mode.
     fn print(
         &self,
         image_token: Option<&ployz_core::GithubToken>,

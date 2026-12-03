@@ -57,8 +57,6 @@ impl CheckedIn {
     }
 }
 
-/// What Cloud answers a check-in for every build the run holds. An older Cloud answers
-/// for the run's one build.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(super) enum CheckIns {
@@ -383,8 +381,6 @@ impl Cloud {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| status.canonical_reason().unwrap_or("refused").to_owned());
-        // A refusal keeps its kind, so a caller tells a build no longer wanted (conflict)
-        // from Cloud being down.
         let code = match status.as_u16() {
             400 | 413 => RpcErrorCode::InvalidArgument,
             401 | 403 => RpcErrorCode::Unauthenticated,

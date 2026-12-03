@@ -3070,7 +3070,6 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
     );
 }
 
-/// Run `run_id` GitHub started for a push, which Cloud follows.
 fn push_run(run_id: u64) -> ployz_store::GithubRun {
     ployz_store::GithubRun {
         run_id,
@@ -3103,7 +3102,6 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
         .clone();
     let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
     store.github_begin(&pushed, ATTEMPT).unwrap();
-    // The check-in waits while the Deployment may still follow the run.
     assert!(store.github_starts_pending(H1).unwrap());
     let run = push_run(77);
     store.github_dispatched(&web, &run).unwrap();
@@ -3112,7 +3110,6 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
     store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
     assert!(!store.github_starts_pending(H1).unwrap());
 
-    // Another commit's check-in takes nothing.
     assert_eq!(
         store
             .github_close_cohort(&push_claims(77), H2)
@@ -3132,7 +3129,6 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
         };
         assert!(build.accepted, "{id} is accepted");
     }
-    // A replayed check-in is refused, and an older runner's single one finds nothing.
     assert_eq!(
         store
             .github_close_cohort(&push_claims(77), H1)
@@ -3157,7 +3153,6 @@ fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
     store.github_begin(&pushed, ATTEMPT).unwrap();
     let run = push_run(77);
     store.github_dispatched(&web, &run).unwrap();
-    // The check-in's wait ran out before api followed the run.
     assert_eq!(
         store.github_close_cohort(&push_claims(77), H1).unwrap(),
         [web]
