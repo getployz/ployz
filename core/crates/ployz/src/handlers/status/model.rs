@@ -84,8 +84,6 @@ pub(in crate::handlers) enum Subject {
         service: QualifiedService,
         copies: Vec<NotServingCopy>,
     },
-    /// The copies a deploy stopped for new ones that never took over, and whether no
-    /// copy of the Service serves.
     StoppedPartway {
         service: QualifiedService,
         down: bool,

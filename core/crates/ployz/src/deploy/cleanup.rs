@@ -721,9 +721,7 @@ pub(crate) enum UserStarted {
     /// Started outside rotation; its health is the caller's to wait for.
     Running,
     NotIn(Option<HealthVerdict>),
-    /// A Restore of the Deploy that stopped it put it back, healthy and In.
     Restored,
-    /// A Restore left it stopped, since that Deploy's new copy is In.
     KeptReplacement(ContainerId),
 }
 
@@ -773,8 +771,6 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
     stopped(client, &copy, stop).await
 }
 
-/// Start a copy. One a Deploy stopped partway for its new copy comes back through a
-/// Restore of that Deploy, after which the copy's Machine refuses that Deploy for good.
 pub(crate) async fn user_start<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
@@ -790,8 +786,6 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     after_restore(client, machine_id, container_id, &restored).await
 }
 
-/// Start `old` once a Restore of the Deploy that stopped it answered `restored`. A copy
-/// the Restore left to someone else's stop or Out starts as any copy does.
 pub(crate) async fn after_restore<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
@@ -829,8 +823,6 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
     }
 }
 
-/// Whether a Restore of a run in `marked`, each beside the Machine it stopped a copy on,
-/// also takes `copy`: one that run made there for its new version and hasn't routed.
 pub(crate) fn restore_owns(
     copy: &ContainerObservation,
     marked: &BTreeSet<(MachineId, DeploymentLogId)>,

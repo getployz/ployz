@@ -925,13 +925,6 @@ async fn inspect_old<C: MachineOperations>(
     }
 }
 
-/// Before a step withdraws anything, each copy another run stopped on the step's Servers
-/// for a stop-first replacement of its Service comes back through a Restore of that run.
-/// The Restore refuses that run there for good, so it can no longer route its own copy
-/// beside this run's. When the Restore removed a task's old copy, as that run's new copy,
-/// the task takes instead a copy it brought back that this run removes in a rollout, so
-/// that copy stops before the task's new one starts. A Restore that fails leaves the step
-/// to go on as it would have.
 async fn restore_handed_off<C: MachineOperations>(
     client: &C,
     shared: &Shared<'_>,

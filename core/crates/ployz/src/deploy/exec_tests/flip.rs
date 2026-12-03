@@ -3318,9 +3318,6 @@ async fn a_stop_first_hold_hands_the_old_copy_to_the_new_slot_and_its_stops_name
     client.assert_done();
 }
 
-/// A dead stop-first run left its old copy stopped and its own copy unrouted. The next
-/// Deploy brings the old copy back through a Restore of that run before it withdraws
-/// anything, then hands it off itself.
 #[tokio::test]
 async fn the_next_deploy_restores_a_copy_a_dead_stop_first_run_left_stopped_before_withdrawing_it()
 {
@@ -3361,10 +3358,6 @@ async fn the_next_deploy_restores_a_copy_a_dead_stop_first_run_left_stopped_befo
     client.assert_done();
 }
 
-/// The next Deploy planned to replace a dead run's unrouted copy and to remove, later,
-/// the old copy that run left stopped. Its Restore removes the unrouted copy and starts
-/// the old one again, so the step withdraws and stops the old copy before the new copy
-/// starts: one copy writes the Volume at a time.
 #[tokio::test]
 async fn a_restore_that_removes_the_planned_old_copy_has_the_step_stop_the_copy_it_brought_back() {
     let dead = DeploymentLogId::parse("dead-run").unwrap();

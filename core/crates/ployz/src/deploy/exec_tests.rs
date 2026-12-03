@@ -100,7 +100,6 @@ enum Call {
     /// Limits of a running Container changed in place.
     UpdateLimits(MachineId, ContainerId),
     UpdatePlacement(MachineId, ContainerId),
-    /// A Restore of this run's hand-offs on the Machine.
     Restore(MachineId, DeploymentLogId),
 }
 
@@ -149,7 +148,6 @@ struct Recorded {
     /// The copy its Machine recorded as made to take this one's place, as a Server
     /// advertising the replacement record keeps it.
     replaced_by: Option<ContainerId>,
-    /// The run that handed it off to a stop-first replacement, as its owner marks it.
     handed_off: Option<DeploymentLogId>,
 }
 
@@ -523,7 +521,6 @@ impl Scripted {
         self
     }
 
-    /// `run` stopped the copy for a stop-first replacement, and its owner marked it.
     fn with_handoff(mut self, container_id: &ContainerId, run: &DeploymentLogId) -> Self {
         self.copies
             .get_mut()
@@ -1556,9 +1553,6 @@ impl CopyLifecycle for Scripted {
         }
     }
 
-    /// As an owner restores: a copy `run` made that is In stays, and each copy `run`
-    /// handed off is left as it is; otherwise those copies go and each handed-off copy
-    /// runs In again.
     async fn restore_handoff(
         &self,
         machine_id: &MachineId,

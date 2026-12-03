@@ -95,8 +95,6 @@ fn handed_off_and_stopped<'a>(fleet: &'a Fleet, name: &'a str) -> LocalBoxFuture
     })
 }
 
-/// The run the copy's observation names as having handed it off, which tells a caller
-/// whose Restore brings it back.
 fn handed_off_by(node: &Node, copy: ContainerId) -> LocalBoxFuture<'_, Option<DeploymentLogId>> {
     Box::pin(async move {
         node.runtime

@@ -879,10 +879,6 @@ impl Check {
                 .any(|unseen| !matches!(unseen, Unseen::RollingOut(_)))
     }
 
-    /// Outside a rollout, a copy a deploy stopped for a new copy that never took over is one
-    /// that deploy left partway. Each waits for `ployz service start` or the Service's next
-    /// deploy to bring it back, unless that deploy's new copy is In on its Server. The
-    /// Service is down only when every copy was seen and none serves.
     fn stopped_partway(
         &self,
         service: &ServiceObservation,
@@ -950,8 +946,7 @@ impl Check {
 
     /// Outside a rollout, a Pending copy is one no deploy brought In: a deploy whose reply was
     /// lost or whose cleanup failed left it, or a Move of a stopped Service started it. It
-    /// takes no traffic, and the next deploy of its Service settles it. A copy a deploy
-    /// that stopped partway made is left to [`Self::stopped_partway`].
+    /// takes no traffic, and the next deploy of its Service settles it.
     fn left_pending(
         &self,
         service: &ServiceObservation,

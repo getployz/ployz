@@ -1134,9 +1134,6 @@ impl Client {
         })
     }
 
-    /// Apply `action` to each of the Service's copies. A start brings back the copies a
-    /// Deploy stopped partway through one Restore of that Deploy per Server, which also
-    /// takes the copies that Deploy made there for its new version.
     pub async fn change_observed_service(
         &self,
         service: &ployz_core::ServiceObservation,
@@ -1984,7 +1981,6 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     }
 }
 
-/// What an action did to one copy on its Machine.
 type Changed = (MachineId, ContainerId, Result<Option<HandedBack>, RpcError>);
 
 async fn change_on_machine(
@@ -2007,8 +2003,6 @@ async fn change_on_machine(
     vec![(machine_id, container_id, changed)]
 }
 
-/// Start each of `olds`, the copies `run` stopped partway on `machine_id`, through one
-/// Restore of that run.
 async fn hand_back(
     client: Client,
     machine_id: MachineId,
@@ -2074,21 +2068,16 @@ fn admitted(started: UserStarted) -> Result<Option<HandedBack>, RpcError> {
 #[path = "cluster_tests.rs"]
 mod tests;
 
-/// A copy a Service action changed.
 #[derive(Clone, Debug)]
 pub struct ChangedCopy {
     pub container_id: ContainerId,
-    /// How a start ended for a copy a Deploy stopped partway.
     pub handed_back: Option<HandedBack>,
 }
 
-/// How a start ended for a copy a Deploy stopped partway.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandedBack {
-    /// The old version runs again, healthy and routed.
     Restored,
-    /// That Deploy's new copy is routed, so it stays and the old copy stays stopped.
     KeptReplacement,
 }
 

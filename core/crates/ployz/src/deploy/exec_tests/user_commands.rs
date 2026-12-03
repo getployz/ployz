@@ -1179,8 +1179,6 @@ async fn a_user_command_whose_proxy_wait_fails_says_so_word_for_word() {
     }
 }
 
-/// The copy a stop-first Deploy stopped partway, `old`, beside that Deploy's own copy
-/// `new` on the same Server.
 fn stopped_partway(run: &DeploymentLogId, new: CopyRotation, steps: Vec<Step>) -> Recording {
     let (machine, old, made) = (machine('a'), container('1'), container('2'));
     let fake = Scripted::new(steps)
@@ -1196,8 +1194,6 @@ fn inspected_stopped() -> Step {
     observed(Call::Inspect(machine('a'), container('1')), exited(0))
 }
 
-/// Starting it beside the Deploy's unrouted new copy would leave two copies writing one
-/// Volume, so it comes back through a Restore of that Deploy, which removes the new copy.
 #[tokio::test(start_paused = true)]
 async fn start_restores_a_copy_a_deploy_stopped_partway_rather_than_start_it_beside_the_new_one() {
     let run = DeploymentLogId::parse("stopped-partway").unwrap();

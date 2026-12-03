@@ -634,7 +634,6 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
     assert!(warned(&check).is_empty());
 }
 
-/// A copy of web that `run`, a stop-first deploy, stopped for a new copy and still holds.
 fn stopped_by(
     machine: &Machine,
     hex: char,
@@ -657,7 +656,6 @@ fn stopped_by(
     )
 }
 
-/// The copy `run` made to take another's place.
 fn made_by(copy: ContainerObservation, run: &DeploymentLogId) -> ContainerObservation {
     edited(copy, |parts| {
         parts
