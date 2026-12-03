@@ -586,18 +586,198 @@ mod scoped {
         );
     }
 
+    fn migrating(replicas: u32) -> DeployIntent {
+        let web = json!({
+            "name": "web",
+            "mode": { "mode": "replicated", "replicas": replicas },
+            "container": { "image": "web:2", "pull_policy": "missing" },
+            "pre_deploy": { "command": ["migrate"] },
+        });
+        adding(&[
+            serde_json::from_value(web).unwrap(),
+            kept("api", 1, None),
+            kept("worker", 1, None),
+        ])
+    }
+
+    fn runs_a_hook(plan: &DeployPlan) -> bool {
+        plan.operations()
+            .iter()
+            .any(|operation| matches!(operation, DeployOperation::RunHook { .. }))
+    }
+
+    #[tokio::test]
+    async fn a_redeploy_that_runs_a_hook_reads_only_what_it_touches() {
+        let homes = homes(256).await;
+        let (scoped, ledger) = scoped_heard(fleet(256, &homes), &migrating(1)).await;
+        let (plan, _) = scoped.unwrap();
+
+        assert!(runs_a_hook(&plan), "{:?}", plan.operations());
+        let holders = homes
+            .values()
+            .copied()
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        assert_eq!(asked(&ledger, "list_containers", false), holders);
+        assert_eq!(asked(&ledger, "list_containers", true).len(), 256);
+    }
+
+    #[tokio::test]
+    async fn a_hook_while_a_server_is_silent_to_the_census_reads_every_server() {
+        let homes = homes(8).await;
+        let held = homes
+            .values()
+            .copied()
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        let silent = (0..8)
+            .map(|index| format!("m{index}"))
+            .find(|name| !held.contains(name))
+            .unwrap();
+
+        let widen = scoped_while_silent(&homes, &silent, &migrating(1))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&widen, super::planning::Widen::Unheard { does: "runs a hook", machine, .. } if server(*machine) == silent),
+            "{widen}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_whose_pick_failed_both_reads_reads_every_server() {
+        let homes = homes(8).await;
+        let grown = migrating(2);
+        let (plan, _, _) = plan_on(fleet(8, &homes), json!({}), &grown).await;
+        assert!(runs_a_hook(&plan), "{:?}", plan.operations());
+        let [(_, pick)] = started(&plan)[..] else {
+            panic!("{:?}", plan.operations());
+        };
+
+        let widen = scoped_while_silent(&homes, &server(pick), &grown)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&widen, super::planning::Widen::Unheard { does: "runs a hook", machine, .. } if *machine == pick),
+            "{widen}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_while_a_server_is_silent_reads_every_server_within_one_deadline() {
+        let homes = homes(8).await;
+        let held = homes
+            .values()
+            .copied()
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        let silent = (0..8)
+            .map(|index| format!("m{index}"))
+            .find(|name| !held.contains(name))
+            .unwrap();
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": silent, "command": "list_containers"},
+        ]});
+
+        let (plan, ledger, took) = plan_on(fleet(8, &homes), stalled, &migrating(1)).await;
+
+        assert!(runs_a_hook(&plan), "{:?}", plan.operations());
+        assert!(names(&plan, &silent), "{:?}", plan.preview().warnings);
+        assert!(
+            took < crate::connect::TARGET_RPC_TIMEOUT * 3 / 2,
+            "{took:?}"
+        );
+        assert!(asked(&ledger, "list_containers", false).contains(&silent));
+    }
+
+    #[tokio::test]
+    async fn a_hook_widen_stops_a_hook_only_the_full_read_finds() {
+        let homes = homes(8).await;
+        let mut file = fleet(8, &homes);
+        let away = file
+            .machines
+            .iter_mut()
+            .find(|machine| {
+                !homes.values().any(|home| *home == machine.id)
+                    && !["m0", "m1"].contains(&machine.name.as_str())
+            })
+            .unwrap();
+        away.containers.push(
+            serde_json::from_value(json!({
+                "id": "web-hook", "namespace": "shop", "service": "web", "image": "web:1",
+                "state": "running", "hook": true, "unrowed": true,
+            }))
+            .unwrap(),
+        );
+        let away = away.id;
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": server(away), "command": "list_containers", "nth": 1},
+        ]});
+
+        let (plan, _, _) = plan_on(file, stalled, &migrating(1)).await;
+
+        assert!(
+            plan.operations().iter().any(|operation| matches!(
+                operation,
+                DeployOperation::StopHook { machine_id, container_id: hook }
+                    if *machine_id == away && *hook == container_id("web-hook")
+            )),
+            "{:?}",
+            plan.operations()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_running_where_the_rows_miss_it_reads_every_server() {
+        let homes = homes(8).await;
+        let mut file = fleet(8, &homes);
+        let away = file
+            .machines
+            .iter_mut()
+            .find(|machine| {
+                !homes.values().any(|home| *home == machine.id)
+                    && !["m0", "m1"].contains(&machine.name.as_str())
+            })
+            .unwrap();
+        away.containers.push(
+            serde_json::from_value(json!({
+                "id": "web-hook", "namespace": "shop", "service": "web", "image": "web:1",
+                "state": "running", "hook": true, "unrowed": true,
+            }))
+            .unwrap(),
+        );
+        let away = away.id;
+
+        let widen = scoped_heard(file, &migrating(1)).await.0.unwrap_err();
+        assert!(
+            matches!(&widen, super::planning::Widen::Unrowed(machine) if *machine == away),
+            "{widen}"
+        );
+    }
+
     async fn scoped_while_silent(
         homes: &BTreeMap<String, MachineId>,
         silent: &str,
         intent: &DeployIntent,
     ) -> Result<(DeployPlan, super::CensusTail), super::planning::Widen> {
-        let sockets = tempfile::tempdir().unwrap();
         let stalled = json!({"faults": [
             {"fault": "stall", "machine": silent, "command": "list_containers"},
         ]});
+        scoped_on(fleet(8, homes), stalled, intent).await
+    }
+
+    async fn scoped_on(
+        file: FleetFile,
+        scenario: Value,
+        intent: &DeployIntent,
+    ) -> Result<(DeployPlan, super::CensusTail), super::planning::Widen> {
+        let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
-            fleet(8, homes),
-            serde_json::from_value(stalled).unwrap(),
+            file,
+            serde_json::from_value(scenario).unwrap(),
             sockets.path(),
             None,
         )
@@ -607,6 +787,26 @@ mod scoped {
         let census = super::CensusLane::start(&client, &machines, &intent.namespace);
         let rows = super::read_rows(&client).await;
         super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
+    }
+
+    async fn scoped_heard(
+        file: FleetFile,
+        intent: &DeployIntent,
+    ) -> (
+        Result<(DeployPlan, super::CensusTail), super::planning::Widen>,
+        Vec<LedgerEntry>,
+    ) {
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
+        let mut client = entry(&fleet).await;
+        let machines = client.machines().await.unwrap();
+        let census = super::CensusLane::start(&client, &machines, &intent.namespace);
+        for (end, _) in census.calls.values() {
+            end.clone().wait_for(Option::is_some).await.unwrap();
+        }
+        let rows = super::read_rows(&client).await;
+        let scoped = super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await;
+        (scoped, fleet.ledger().unwrap())
     }
 
     fn names(plan: &DeployPlan, server: &str) -> bool {
