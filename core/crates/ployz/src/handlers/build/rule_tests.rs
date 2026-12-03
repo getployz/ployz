@@ -85,6 +85,7 @@ fn checked_in(rule: &AutoDeployRule, deployment: Value) -> CheckedIn {
         service: web(),
         deployment,
         approval: None,
+        selected: None,
     }
 }
 
@@ -542,4 +543,39 @@ async fn a_refused_check_in_carries_the_reason_cloud_names() {
     let report = error.report();
     assert_eq!(report.code, RpcErrorCode::NotFound);
     assert_eq!(report.details.get("reason"), Some(&json!("no_build")));
+}
+
+#[test]
+fn a_picked_commits_build_reads_and_writes_no_cache() {
+    let rule = rule(golden_policy());
+    let signer = Signer::from_seed(&[7; 32]);
+    let signed = Signed::sign(&rule, &signer).unwrap();
+    let pick = ployz_core::authority::SelectedCommit {
+        cluster: rule.cluster,
+        namespace: rule.namespace.clone(),
+        rule: rule.rule,
+        generation: rule.generation,
+        rule_body_sha256: ployz_core::authority::RuleBodyDigest::of(&signed),
+        repository_id: rule.source.github().unwrap().repository_id,
+        commit: CommitSha::parse(&"f".repeat(40)).unwrap(),
+        builder_service: web(),
+        run_services: vec![web()],
+        issued_at: rule.issued_at,
+        signer: SignerKey::Device(signer.public().into()),
+        proposal: None,
+    };
+    let picked = CommitAuthority::Selected(Signed::sign(&pick, &signer).unwrap());
+    let policy = opened(&rule).policy.unwrap();
+    assert_eq!(policy.cache, PolicyCache::Actions);
+    let attest = X25519Secret::generate().attest();
+    assert_eq!(scope(&policy, &picked, &attest).unwrap(), None);
+    assert_eq!(
+        open(&signed, &web(), &picked)
+            .unwrap()
+            .policy
+            .unwrap()
+            .cache,
+        PolicyCache::Off,
+        "the grant's audience binds the cache off"
+    );
 }
