@@ -313,6 +313,23 @@ fn every_reverse_proxy_balances_by_load_dials_briefly_and_bounds_the_wait_for_he
     assert!(proxies >= 4, "{config}");
 }
 
+/// A proxy still behind lists the copies a Deploy retired as fenced upstreams, at most 4
+/// per Service. Each fails 2 dials before Caddy skips it, so a request reaches a live copy
+/// only if it may try one more upstream than that, and never more than 9 in all.
+#[test]
+fn a_route_with_up_to_four_fenced_upstreams_retries_onto_a_live_one() {
+    for upstreams in 1..=16 {
+        let attempts = super::retries(upstreams) + 1;
+        assert!(attempts <= 9, "{upstreams} upstreams: {attempts} attempts");
+        for fenced in 0..=4.min(upstreams - 1) {
+            assert!(
+                attempts > 2 * fenced,
+                "{upstreams} upstreams, {fenced} fenced: {attempts} attempts"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_site_answers_failures_with_the_error_page() {
     let config = config(&renderer_projection());
