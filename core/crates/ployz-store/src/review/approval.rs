@@ -951,7 +951,7 @@ pub(crate) fn approve_latest(
             json!(services.iter().collect::<BTreeSet<_>>()),
         );
     }
-    let mut diff = review.view.clone();
+    let mut diff = review.view;
     diff.effects.clear();
     diff.changes.clear();
     diff.region = None;

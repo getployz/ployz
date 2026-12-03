@@ -47,7 +47,9 @@ export const withGithub = Effect.fn("ConfigStore.sourcesWithGithub")(function* (
     const compareKey = `${organizationId}:${source.repository_id}:${running}:${sha}`;
     let compared = compares.get(compareKey);
     if (compared === undefined) {
-      const answer = yield* compareGithubCommitsBehind(access, repository, running, sha);
+      const answered = yield* Effect.option(compareGithubCommitsBehind(access, repository, running, sha));
+      if (Option.isNone(answered)) return { ...source, latest: { sha, title: null, at: null }, behind: running === sha ? { state: "up_to_date" } : null } satisfies SourceState;
+      const answer = answered.value;
       compared = {
         behind: answer.status === "identical" ? { state: "up_to_date" }
           : answer.status === "ahead" ? { state: "commits", count: answer.aheadBy }

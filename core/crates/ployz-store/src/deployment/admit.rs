@@ -611,8 +611,8 @@ fn latest(
     if services.is_empty() {
         return Err(error::invalid("Name a service to deploy.", json!({})));
     }
-    review::approve_latest(tx, who, (&environment, &services), trusted)?;
     deployment::ship_shared_images(&saved.intent, &mut services)?;
+    review::approve_latest(tx, who, (&environment, &services), trusted)?;
     let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
     let cluster_domain = trusted
         .domains
