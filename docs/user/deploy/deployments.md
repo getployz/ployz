@@ -186,7 +186,7 @@ managed or a Docker volume and whose data it holds, with its subpath, labels and
 the mount signs:
 
 ```text
-  mounts managed volume uploads at /app/uploads, read-write: a new, empty volume
+  mounts managed volume uploads at /app/uploads, read-write: a new volume
   mounts managed volume previews at /srv/previews, read-write: data made as previews, 3 Nov 14:02 UTC, 16 days ago (Ployz Cloud calls it thumbs)
   mounts Docker volume shop-production_vol-db at /var/lib/postgresql/data, subpath pgdata, read-write: data from before this version of Ployz recorded where data began (Ployz Cloud calls it db)
 ```

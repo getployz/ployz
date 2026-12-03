@@ -2,7 +2,7 @@
 //! each mount before signing.
 //!
 //! The Config Store lists which Volumes a plan's specs mount for the first time. Only the
-//! signer mints, and only it says "a new, empty volume": a birth Cloud relays in the spec
+//! signer mints, and only it says "a new volume": a birth Cloud relays in the spec
 //! reads as the data it names, whatever Cloud claims about it.
 
 use std::collections::BTreeMap;
@@ -424,7 +424,7 @@ impl Mounts<'_> {
     }
 
     /// One line for each mount of `spec` that a managed or Docker volume backs, such as
-    /// `mounts managed volume previews at /srv/previews, read-write: a new, empty volume`,
+    /// `mounts managed volume previews at /srv/previews, read-write: a new volume`,
     /// and the targets of those mounts. Each line names the data its Servers check: the
     /// birth, or for data from before births, the name the Volume has on its Servers. It
     /// carries every other setting the mount signs. Every other mount shows with the
@@ -584,7 +584,7 @@ impl Mounts<'_> {
         let called = self.volumes.get(name).map(|planned| planned.name.as_str());
         match mounted.volume.birth {
             Some(birth) if self.minted.get(name) == Some(birth) => {
-                Shown::words("a new, empty volume").and(witness)
+                Shown::words("a new volume").and(witness)
             }
             Some(birth) => calls(
                 self.made(birth),
@@ -624,16 +624,14 @@ impl Mounts<'_> {
                     .any(|container| container.mounts.contains_key(target));
             return Ok(match (replaced, complete) {
                 (true, _) => Said::Asked(
-                    Shown::words("a new, empty volume in place of the data at ")
+                    Shown::words("a new volume in place of the data at ")
                         .and_text(target)
                         .and_words(". That data stays, but ")
                         .and_text(service.as_str())
                         .and_words(" no longer sees it."),
                 ),
-                (false, true) => Said::Told(Shown::words("a new, empty volume")),
-                (false, false) => {
-                    Said::Asked(Shown::words("a new, empty volume").and(unseen(held)))
-                }
+                (false, true) => Said::Told(Shown::words("a new volume")),
+                (false, false) => Said::Asked(Shown::words("a new volume").and(unseen(held))),
             });
         }
         let holder = held.and_then(|held| held.holder(mounted));

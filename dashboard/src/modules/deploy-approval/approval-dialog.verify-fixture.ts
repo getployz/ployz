@@ -6,7 +6,7 @@ export const NEW_SERVICE: VersionsDraft = {
   "lines": [
     "Approved postgres: ghcr.io/railwayapp-templates/postgres-ssl:18@sha256:b0e2b5723f1aebd1d3eec685c671800492120280973ca3d1c9ec77310b774e08",
     "  variables DATABASE_URL=\"postgresql://postgres:\" + (sealed \"POSTGRES_PASSWORD\" of service bbfa50ed-4439-4583-816a-a4131eb8e1f0) + \"@postgres.internal:5432/ployz\", PGDATA=/var/lib/postgresql/data/pgdata, POSTGRES_PASSWORD=(sealed \"POSTGRES_PASSWORD\" of service bbfa50ed-4439-4583-816a-a4131eb8e1f0)",
-    "  mounts managed volume postgres-data at /var/lib/postgresql/data, read-write: a new, empty volume",
+    "  mounts managed volume postgres-data at /var/lib/postgresql/data, read-write: a new volume",
     "  placement {\"constraints\":[\"node.labels.region==default\"]}",
     "  healthcheck {\"deadline_millis\":300000,\"interval_millis\":10000,\"retries\":3,\"start_period_millis\":300000,\"state\":\"configured\",\"test\":[\"CMD-SHELL\",\"pg_isready -h 127.0.0.1 -p 5432\"],\"timeout_millis\":5000}",
     "  labels {\"cloud.ployz.service.id\":\"bbfa50ed-4439-4583-816a-a4131eb8e1f0\"}",
@@ -47,7 +47,7 @@ export const NEW_SERVICE: VersionsDraft = {
       "storage": [
         {
           "confirm": false,
-          "data": "a new, empty volume",
+          "data": "a new volume",
           "fresh": true,
           "read_only": false,
           "target": "/var/lib/postgresql/data",
@@ -293,7 +293,7 @@ export const THREE_SERVICES: VersionsDraft = {
   "lines": [
     "Approved postgres: ghcr.io/railwayapp-templates/postgres-ssl:18@sha256:b0e2b5723f1aebd1d3eec685c671800492120280973ca3d1c9ec77310b774e08",
     "  variables DATABASE_URL=\"postgresql://postgres:\" + (sealed \"POSTGRES_PASSWORD\" of service bbfa50ed-4439-4583-816a-a4131eb8e1f0) + \"@postgres.internal:5432/ployz\", PGDATA=/var/lib/postgresql/data/pgdata, POSTGRES_PASSWORD=(sealed \"POSTGRES_PASSWORD\" of service bbfa50ed-4439-4583-816a-a4131eb8e1f0)",
-    "  mounts managed volume postgres-data at /var/lib/postgresql/data, read-write: a new, empty volume",
+    "  mounts managed volume postgres-data at /var/lib/postgresql/data, read-write: a new volume",
     "  placement {\"constraints\":[\"node.labels.region==default\"]}",
     "  healthcheck {\"deadline_millis\":300000,\"interval_millis\":10000,\"retries\":3,\"start_period_millis\":300000,\"state\":\"configured\",\"test\":[\"CMD-SHELL\",\"pg_isready -h 127.0.0.1 -p 5432\"],\"timeout_millis\":5000}",
     "  labels {\"cloud.ployz.service.id\":\"bbfa50ed-4439-4583-816a-a4131eb8e1f0\"}",
@@ -355,7 +355,7 @@ export const THREE_SERVICES: VersionsDraft = {
       "storage": [
         {
           "confirm": false,
-          "data": "a new, empty volume",
+          "data": "a new volume",
           "fresh": true,
           "read_only": false,
           "target": "/var/lib/postgresql/data",
