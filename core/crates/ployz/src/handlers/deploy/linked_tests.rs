@@ -57,7 +57,6 @@ fn admitted_view() -> (DeploymentSummary, Value) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -407,7 +406,6 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
     let matches = crate::cli::leaf_matches(&root);
     let store = cloud_store(&cloud, matches);
     let request = super::super::Request {
-        at: std::collections::BTreeMap::new(),
         environment: ployz_store::EnvironmentRef::default(),
         services: Vec::new(),
         version: None,

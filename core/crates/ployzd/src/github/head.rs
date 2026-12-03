@@ -91,6 +91,16 @@ impl GithubApi {
         ))
     }
 
+    #[cfg(feature = "verify-faults")]
+    pub fn lab(base: Url) -> Result<Self, HeadError> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(TIMEOUT)
+            .build()
+            .map_err(HeadError::Unavailable)?;
+        Ok(Self::with(client, base))
+    }
+
     fn with(client: reqwest::Client, base: Url) -> Self {
         Self { client, base }
     }

@@ -174,7 +174,7 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
     parent: (view) => ({ ...view, services: {} }),
     // Nor the specs Services run now, which carry settings.
     running: (view) => ({ ...view, services: {} }),
-    images: same,
+    sources: same,
   };
 }
 

@@ -55,7 +55,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   // A Device that signed the rule with this Deploy already signed its Source step, so the rule isn't read for it.
   const keyed = command.rule !== undefined;
   const planned = yield* prepareDeployTap(caller, {
-    organizationSlug: caller.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: !keyed, at: command.at,
+    organizationSlug: caller.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: !keyed,
   }).pipe(Effect.catchIf((error) => error instanceof Forbidden || error instanceof NotFound, () => Effect.succeed(null)));
   if (planned === null) return null;
   const pending = planned.kind === "refused" && isPending(planned.details);

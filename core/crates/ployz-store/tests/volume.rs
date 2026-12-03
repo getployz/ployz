@@ -174,7 +174,6 @@ fn admit_named(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &Trusted {
                 volumes: observed,
@@ -1530,7 +1529,6 @@ fn a_deploy_that_leaves_out_the_volume_keeps_the_saved_consent() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &Trusted {
                 volumes: Some(observed(&['a'])),

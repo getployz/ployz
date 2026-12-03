@@ -5,19 +5,22 @@ use super::{
     diagnostics::{self, Stage, StageGuard},
 };
 use crate::context::ConnectionError;
+use futures_util::future::{select_ok, try_join_all};
 use iroh::{
     Endpoint as IrohEndpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey,
+    TransportAddr,
     endpoint::{QuicTransportConfig, TransportErrorCode, VarInt, presets},
     tls::CaTlsConfig,
 };
 use ployz_core::{
     CLIENT_CLEARED_CLOSE, CLIENT_REFUSED_CLOSE, ClientKey, DEFAULT_RELAY_URL,
-    DescribeContractRequest, MANAGEMENT_ALPN, MachineRpcClient, ManagementCapability,
-    ManagementProof, SEGMENTATION_OFFLOAD, TUNNEL_ALPN, TUNNEL_FAILED, TUNNEL_NEEDS_FULL,
-    TUNNEL_OPEN, op, separation,
+    DescribeContractRequest, MANAGEMENT_ALPN, MANAGEMENT_PORT, MachineRpcClient,
+    ManagementCapability, ManagementProof, SEGMENTATION_OFFLOAD, TUNNEL_ALPN, TUNNEL_FAILED,
+    TUNNEL_NEEDS_FULL, TUNNEL_OPEN, op, separation,
 };
 use std::{
     io,
+    net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::Arc,
     task::{Context as TaskContext, Poll},
@@ -32,8 +35,10 @@ const CLIENT_REFUSED: VarInt = VarInt::from_u32(CLIENT_REFUSED_CLOSE);
 const CLIENT_CLEARED: VarInt = VarInt::from_u32(CLIENT_CLEARED_CLOSE);
 const TUNNEL_CLOSE_GRACE: Duration = Duration::from_secs(2);
 
-/// The relay the management transport dials through. Production uses the compiled
-/// [`DEFAULT_RELAY_URL`] with the embedded WebPKI roots; tests point at an in-process relay.
+/// The relay the management transport dials through, and the port it dials a Machine's
+/// public addresses at beside it. Production uses the compiled [`DEFAULT_RELAY_URL`] with
+/// the embedded WebPKI roots and [`MANAGEMENT_PORT`]; tests point at an in-process relay
+/// and a Machine on an ephemeral port.
 ///
 /// Each dial binds its own endpoint under a key minted for it alone, so no other process
 /// holding the same capability can take its relay traffic, and no dial waits on another
@@ -44,6 +49,7 @@ pub struct ManagementRelay {
     pub(super) url: RelayUrl,
     pub(super) tls: CaTlsConfig,
     relay_only: bool,
+    port: u16,
 }
 
 impl Default for ManagementRelay {
@@ -54,6 +60,7 @@ impl Default for ManagementRelay {
                 .expect("the compiled relay URL is valid"),
             tls: CaTlsConfig::default(),
             relay_only: false,
+            port: MANAGEMENT_PORT,
         }
     }
 }
@@ -68,6 +75,7 @@ impl ManagementRelay {
             url,
             tls,
             relay_only: false,
+            port: MANAGEMENT_PORT,
         }
     }
 
@@ -76,6 +84,14 @@ impl ManagementRelay {
     #[must_use]
     pub fn relay_only(mut self) -> Self {
         self.relay_only = true;
+        self
+    }
+
+    /// Test hook: dial a Machine's public addresses at `port` instead of
+    /// [`MANAGEMENT_PORT`], as a Machine bound to an ephemeral port listens.
+    #[must_use]
+    pub fn management_port(mut self, port: u16) -> Self {
+        self.port = port;
         self
     }
 }
@@ -137,6 +153,40 @@ pub(super) async fn dial(
         .await
 }
 
+async fn bind_paths(
+    machine: PublicKey,
+    addresses: &[IpAddr],
+    relay: &ManagementRelay,
+) -> Result<Vec<(EndpointAddr, Arc<ManagementEndpoint>)>, ConnectError> {
+    let direct = if relay.relay_only { &[][..] } else { addresses };
+    let direct = direct.iter().map(|ip| {
+        EndpointAddr::new(machine).with_addrs([TransportAddr::Ip(SocketAddr::new(*ip, relay.port))])
+    });
+    let paths =
+        std::iter::once(EndpointAddr::new(machine).with_relay_url(relay.url.clone())).chain(direct);
+    try_join_all(paths.map(|path| async move { Ok((path, management_endpoint(relay).await?)) }))
+        .await
+}
+
+async fn race(
+    paths: Vec<(EndpointAddr, Arc<ManagementEndpoint>)>,
+    alpn: &[u8],
+    stage: &str,
+) -> Result<(iroh::endpoint::Connection, Arc<ManagementEndpoint>), ConnectError> {
+    select_ok(paths.into_iter().map(|(path, endpoint)| {
+        Box::pin(async move {
+            let connection = endpoint
+                .endpoint
+                .connect(path, alpn)
+                .await
+                .map_err(|error| dial_error(stage, &error))?;
+            Ok::<_, ConnectError>((connection, endpoint))
+        })
+    }))
+    .await
+    .map(|(won, _)| won)
+}
+
 fn transport() -> QuicTransportConfig {
     QuicTransportConfig::builder()
         .enable_segmentation_offload(SEGMENTATION_OFFLOAD)
@@ -195,25 +245,21 @@ async fn prove(
     tokio::io::AsyncWriteExt::write_all(send, &proof.to_bytes()).await
 }
 
-/// Dial the Machine's Management Identity by key with only the relay as a hint, open the
-/// single RPC stream and confirm the daemon accepted this capability before handing the
-/// channel out.
 pub(super) async fn connect_management(
     capability: &ManagementCapability,
+    addresses: &[IpAddr],
     relay: &ManagementRelay,
 ) -> Result<Channel, ConnectError> {
     let machine = PublicKey::from_bytes(capability.machine().as_bytes())
         .map_err(|_| ConnectionError::ManagementCapability)?;
     let mut stage = StageGuard::begin(Stage::EndpointBind);
-    let endpoint = management_endpoint(relay).await;
-    stage.finish(&endpoint);
-    let endpoint = endpoint?;
+    let paths = bind_paths(machine, addresses, relay).await;
+    stage.finish(&paths);
+    let paths = paths?;
     let mut stage = StageGuard::begin(Stage::IrohConnect);
-    let connection = dial(&endpoint.endpoint, machine, relay, MANAGEMENT_ALPN)
-        .await
-        .map_err(|error| dial_error("management dial", &error));
+    let connection = race(paths, MANAGEMENT_ALPN, "management dial").await;
     stage.finish(&connection);
-    let connection = connection?;
+    let (connection, endpoint) = connection?;
     diagnostics::record(|timings| timings.selected_connection = Some(connection.clone()));
     let session = Arc::new(ManagementConnection {
         connection,
@@ -277,6 +323,7 @@ pub(super) async fn connect_management(
 /// the tunnel on both sides.
 pub(super) async fn dial_tunnel(
     capability: &ManagementCapability,
+    addresses: &[IpAddr],
     relay: &ManagementRelay,
     address: &str,
 ) -> Result<BoxProxyStream, ConnectError> {
@@ -284,10 +331,8 @@ pub(super) async fn dial_tunnel(
         .map_err(|_| ConnectError::Attempt(format!("tunnel target too long: {address}").into()))?;
     let machine = PublicKey::from_bytes(capability.machine().as_bytes())
         .map_err(|_| ConnectionError::ManagementCapability)?;
-    let endpoint = management_endpoint(relay).await?;
-    let connection = dial(&endpoint.endpoint, machine, relay, TUNNEL_ALPN)
-        .await
-        .map_err(|error| dial_error("tunnel dial", &error))?;
+    let paths = bind_paths(machine, addresses, relay).await?;
+    let (connection, endpoint) = race(paths, TUNNEL_ALPN, "tunnel dial").await?;
     let session = Arc::new(ManagementConnection {
         connection,
         _endpoint: endpoint,

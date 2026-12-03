@@ -78,7 +78,6 @@ fn admitted_in(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -122,7 +121,6 @@ fn take_over(run: &Run, actor: &ployz_store::Actor) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -1420,7 +1418,6 @@ fn separately_uploaded() -> Claimed {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
-                    at: Default::default(),
                 }),
                 &ployz_store::Trusted::default(),
             )
@@ -1705,7 +1702,6 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
                 copies: Vec::new(),
                 recreate: vec![web.clone()],
                 rule: None,
-                at: Default::default(),
             }),
             &Trusted::default(),
         )
@@ -1850,7 +1846,6 @@ async fn redeploy(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &ployz_store::Trusted::default(),
         )

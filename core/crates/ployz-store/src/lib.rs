@@ -64,6 +64,7 @@ pub use automation::{
 };
 pub use branch::{NamedRow, RowRef, SyncChange};
 pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced};
+pub use build::{Behind, SourceCommit, SourceState, SourcesQuery, SourcesView};
 pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, GitSource, GithubAsked,
     GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff, GithubInput,
@@ -95,7 +96,7 @@ pub use github::{
     GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
 };
 pub use id::*;
-pub use image_freshness::{ImageFreshness, ImageObservation, ImagesQuery, ImagesView};
+pub use image_freshness::{ImageFreshness, ImageObservation};
 pub use permission::Permission;
 /// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;

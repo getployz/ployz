@@ -381,6 +381,67 @@ export const compareInstallationRepositoryCommits = Effect.fn(
   };
 });
 
+const commitSchema = Schema.Struct({
+  sha: githubExactShaSchema,
+  commit: Schema.Struct({
+    message: Schema.String,
+    committer: Schema.NullOr(Schema.Struct({ date: Schema.optional(Schema.String) })),
+  }),
+});
+const commitCountSchema = Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+const behindResponseSchema = Schema.Struct({
+  status: githubCompareStatusSchema,
+  ahead_by: commitCountSchema,
+  behind_by: commitCountSchema,
+  base_commit: commitSchema,
+  commits: Schema.Array(commitSchema),
+});
+
+export type GithubCommitLine = { sha: string; title: string; at: string | null };
+
+const commitLine = (commit: typeof commitSchema.Type): GithubCommitLine => ({
+  sha: commit.sha,
+  title: commit.commit.message.split("\n", 1)[0] ?? "",
+  at: commit.commit.committer?.date ?? null,
+});
+
+/**
+ * How `headSha` stands against `baseSha`: GitHub's compare status, how many commits it leads by, and both commits'
+ * lines. The head's line is unknown when it leads by more commits than one response lists.
+ */
+export const compareGithubCommitsBehind = Effect.fn("Github.compareCommitsBehind")(function* (
+  access: GithubAccess,
+  repository: GithubResolvedRepository,
+  baseSha: string,
+  headSha: string,
+) {
+  const operation = "compare_commits";
+  const repositoryPath = resolvedRepositoryPath(repository);
+  if (!repositoryPath || !isValidGithubExactSha(baseSha) || !isValidGithubExactSha(headSha)) {
+    return yield* githubObservationError({ code: "invalid_argument", operation, retriable: false });
+  }
+  const api = yield* GithubApi;
+  const compared = yield* api.json({
+    access,
+    path: `/repos/${repositoryPath}/compare/${baseSha}...${headSha}`,
+    operation,
+    schema: behindResponseSchema,
+  });
+  if (compared.base_commit.sha !== baseSha) {
+    return yield* githubObservationError({ code: "invalid_response", operation, retriable: false });
+  }
+  const last = compared.commits.at(-1);
+  // Behind, the head is an ancestor the response doesn't list.
+  const head = compared.status === "identical" ? compared.base_commit : last?.sha === headSha ? last : undefined;
+  return {
+    status: compared.status,
+    aheadBy: compared.ahead_by,
+    behindBy: compared.behind_by,
+    base: commitLine(compared.base_commit),
+    head: head === undefined ? null : commitLine(head),
+  };
+});
+
 export const fetchInstallationCheckSuite = Effect.fn(
   "Github.fetchInstallationCheckSuite",
 )(function* (

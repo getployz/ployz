@@ -125,7 +125,6 @@ fn admit(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap()
@@ -307,7 +306,6 @@ fn a_narrowed_deploy_lists_the_services_it_references_among_those_it_ships() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -676,7 +674,6 @@ fn planned_restarts(store: &ConfigStore, who: &Actor, services: &[&str]) -> Opti
                 services: services.iter().map(|service| name(service)).collect(),
                 target: false,
                 deployment: None,
-                at: Default::default(),
             },
         )
         .unwrap()

@@ -6100,7 +6100,6 @@ fn applied(store: &Target, environment: &str) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             });
             local
                 .write_trusted(&who, &deploy, &Trusted::default())

@@ -6,6 +6,7 @@ import { gatherDomainEvidence, systemDomainEvidence } from "#/modules/config-sto
 import { gatherGitEvidence } from "#/modules/config-store/git-evidence.server";
 import { gatherPreviewHomes, gatherSigners, observeHomes } from "#/modules/config-store/preview-evidence.server";
 import { gatherRunning } from "#/modules/config-store/running-evidence.server";
+import { withGithub } from "#/modules/config-store/store-freshness.server";
 import { connectionsLoader, gatherUnanswered, gatherVolumeEvidence, systemVolumeEvidence } from "#/modules/config-store/volume-evidence.server";
 import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
@@ -235,9 +236,9 @@ export const callStore = <C extends StoreCall>(
     if (userId !== null) trusted.user = userId;
     if (call.operation === "read") {
       const query = call.query;
-      if (query.query !== "images") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
+      if (query.query !== "sources") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
       const reread = storeTry(() => store.read(organizationId, query, trusted));
-      return { ok: true, value: yield* freshImages(store, organizationId, yield* reread, reread) };
+      return { ok: true, value: yield* withGithub(organizationId, yield* freshImages(store, organizationId, yield* reread, reread)) };
     }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");

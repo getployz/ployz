@@ -142,6 +142,7 @@ pub(super) struct DeployService {
     sealing: Option<ployz_core::Sealing>,
     /// It mints and reads Build Grants, as a Machine a GitHub build pushes to.
     grants: bool,
+    mint_refusal: Option<RpcError>,
     /// It checks a rule's builds: the first creation proved by a token gets this verified
     /// build back, and the token has expired by the next, so only the verified build
     /// admits a creation after it.
@@ -238,6 +239,7 @@ impl DeployService {
             exits_after_start: false,
             sealing: None,
             grants: false,
+            mint_refusal: None,
             rule_checks: None,
         }
     }
@@ -364,6 +366,11 @@ impl DeployService {
 
     pub(super) fn minting_grants(mut self) -> Self {
         self.grants = true;
+        self
+    }
+
+    pub(super) fn refusing_mints(mut self, refusal: RpcError) -> Self {
+        self.mint_refusal = Some(refusal);
         self
     }
 
@@ -1586,6 +1593,9 @@ impl FakeMachine for DeployService {
             return unused();
         }
         self.record_mutation();
+        if let Some(refusal) = self.mint_refusal.clone() {
+            return reply(refusal);
+        }
         let grant = ployz_core::BuildGrant::new(
             ployz_core::ManagementIdentity::from_bytes([1; 32]),
             [2; 32],

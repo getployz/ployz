@@ -901,11 +901,17 @@ impl MachineRpc for MachineService {
             // Bound before the mint opens the Sealed record, which it does only while a key
             // change would wait for it. A key change once it opened leaves the grant serving
             // nothing.
-            (None, Scope::Full(_)) => match local.bind_full(crate::machine::Work::BuildGrant) {
+            (None, Scope::Full(_)) => match local
+                .refuse_departing()
+                .and_then(|()| local.bind_full(crate::machine::Work::BuildGrant))
+            {
                 Ok(bound) => Minter::Full(bound),
                 Err(error) => return local_error(error),
             },
             (Some(grant), _) => {
+                if let Err(error) = local.refuse_departing() {
+                    return local_error(error);
+                }
                 let admitted =
                     self.admit_rule_grant(grant, request.holder.as_ref(), request.sealed.as_ref());
                 let Some(admitted) = admitted.await else {
@@ -915,7 +921,9 @@ impl MachineRpc for MachineService {
                 };
                 match admitted {
                     Ok(admitted) => Minter::Rule(admitted),
-                    Err(error) => return local_error(error),
+                    Err(error) => {
+                        return leave_refusal(&local).unwrap_or_else(|| local_error(error));
+                    }
                 }
             }
         };
@@ -929,8 +937,8 @@ impl MachineRpc for MachineService {
         .await
         {
             Ok(Ok(minted)) => respond(minted),
-            Ok(Err(refused)) => respond(refused),
-            Err(error) => local_error(error),
+            Ok(Err(refused)) => leave_refusal(&local).unwrap_or_else(|| respond(refused)),
+            Err(error) => leave_refusal(&local).unwrap_or_else(|| local_error(error)),
         }
     }
 
@@ -1633,6 +1641,10 @@ fn request_body(request: Request<OpaquePayload>) -> Result<RpcRequestBody, Statu
         .decode_request()
         .map(|request| request.body)
         .map_err(invalid_request)
+}
+
+fn leave_refusal(local: &LocalMachine) -> Option<Answer> {
+    local.refuse_departing().err().map(local_error)
 }
 
 /// The refusal an enforcing Machine answers an Operator's `Build` or `MintBuildGrant` with.

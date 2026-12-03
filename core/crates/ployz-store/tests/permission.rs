@@ -93,7 +93,6 @@ fn deploy_production(n: u8) -> Admit {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
-        at: Default::default(),
     })
 }
 
@@ -232,7 +231,6 @@ fn a_deploy_without_changes_deploy_is_refused_before_it_looks_anything_up() {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
-        at: Default::default(),
     });
     let refused = store
         .write_trusted(&who, &nowhere, &holding(&[Permission::ChangesStage]))

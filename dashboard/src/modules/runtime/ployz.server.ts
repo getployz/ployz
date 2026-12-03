@@ -45,7 +45,8 @@ import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Sco
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
 import { projectJsonValue } from "#/lib/json";
-import { requirementFor, ServerLacks } from "#/modules/runtime/daemon-compat";
+import { rustMachineIdSchema } from "#/lib/schema";
+import { requirementFor, requirements, ServerLacks } from "#/modules/runtime/daemon-compat";
 import { MissingDataLossIdentities } from "#/modules/runtime/data-loss-confirm";
 import { dataLossIdentitySchema } from "#/modules/runtime/data-loss-identity";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
@@ -284,6 +285,13 @@ const LackedCapabilityError = Schema.Struct({
 function serverLacksFromSdkError(cause: unknown) {
   const decoded = Schema.decodeUnknownOption(LackedCapabilityError)(cause);
   return Option.isSome(decoded) ? new ServerLacks({ machineId: decoded.value.details.target, capability: decoded.value.details.capability }) : null;
+}
+
+const decodeMachineId = Schema.decodeUnknownOption(rustMachineIdSchema);
+
+export function entryLackingRuntimeRows(error: Error) {
+  const lack = error instanceof RuntimeConnectionFailure ? serverLacksFromSdkError(error.cause) : null;
+  return lack?.capability === requirements.runtimeChanges.capability ? Option.getOrNull(decodeMachineId(lack.machineId)) : null;
 }
 
 export function asSdkFailure(operation: string, cause: unknown): PloyzSdkError {

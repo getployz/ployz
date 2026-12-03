@@ -89,12 +89,9 @@ pub(in crate::handlers) enum Subject {
     },
     DiskFull {
         machine: MachineName,
-        free_bytes: u64,
     },
     UnderBuildFloor {
         machine: MachineName,
-        free_bytes: u64,
-        floor_bytes: u64,
     },
     NoCopies {
         service: QualifiedService,
@@ -103,11 +100,6 @@ pub(in crate::handlers) enum Subject {
         service: QualifiedService,
         machine: String,
         addresses: Vec<ContainerAddress>,
-    },
-    /// Its tag points to an image newer than the one it runs.
-    NewImage {
-        service: ployz_core::ServiceName,
-        tag: String,
     },
     /// The Servers that didn't answer, by name where known.
     Unanswered {

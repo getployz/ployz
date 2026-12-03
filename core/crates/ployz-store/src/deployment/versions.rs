@@ -208,19 +208,6 @@ pub(crate) fn post(
                 json!({ "service": body.service, "image": pin.image }),
             ));
         }
-        let pin = match (pin, record.picked.get(&body.service)) {
-            (Some(pin), Some(picked)) if pin != picked => {
-                return Err(error::invalid(
-                    format!(
-                        "{}'s signed version runs {}, not {}, which this deploy picked",
-                        body.service, pin.image, picked.image
-                    ),
-                    json!({ "service": body.service, "image": pin.image }),
-                ));
-            }
-            (None, Some(picked)) => Some(picked.clone()),
-            (pin, _) => pin.clone(),
-        };
         let text = json_text(statement)?;
         let hash = hex::encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()));
         let parent = body.parent.map(|parent| parent.to_string());
@@ -245,7 +232,7 @@ pub(crate) fn post(
             body.service,
             RanService {
                 digest: body.digest,
-                pin,
+                pin: pin.clone(),
             },
         );
         births.extend(

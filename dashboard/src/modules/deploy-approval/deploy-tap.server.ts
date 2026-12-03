@@ -70,7 +70,6 @@ type TapInput = {
   readonly classify?: true;
   /** Read whether the Deploy's own tap signs the automatic deploy rule with it. */
   readonly rule?: boolean;
-  readonly at?: Readonly<Record<string, string>>;
 };
 
 export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor: Actor, input: TapInput) {
@@ -78,7 +77,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", "store");
   const read = yield* callStore(access.organization.id, actor.userId, {
     operation: "read",
-    query: { query: "plan", environment: input.environment, services: [...input.services], target: true, at: input.at },
+    query: { query: "plan", environment: input.environment, services: [...input.services], target: true },
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment });
   if (!read.ok) return { kind: "refused", message: read.refusal.message, details: read.refusal.details } satisfies DeployPlan;
   const plan = read.value;

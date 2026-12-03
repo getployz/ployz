@@ -104,7 +104,13 @@ fn rows_json(view: &RuntimeView) -> serde_json::Value {
         "runtime_rows": {
             "entry": view.entry(),
             "at": view.at(),
-            "machines": view.machines().collect::<Vec<_>>(),
+            "machines": view.machines().map(|row| {
+                let mut row = json!(row);
+                crate::enrollment::output::omit_published_pool_usage(
+                    row.pointer_mut("/machine/runtime/storage/storage"),
+                );
+                row
+            }).collect::<Vec<_>>(),
             "containers": view.containers().collect::<Vec<_>>(),
             "volumes": view.volumes().collect::<Vec<_>>(),
             "certificates": view.certificates().collect::<Vec<_>>(),

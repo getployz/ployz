@@ -8,11 +8,13 @@ use std::collections::BTreeMap;
 use ployz_core::{ImageDigest, ServiceName};
 use ployz_store::{
     Actor, Admit, Claimed, ConfigStore, CreateProject, CreateService, Deploy, DeploymentId,
-    EnvironmentId, EnvironmentRef, ImagesQuery, OrganizationId, ProjectId, ProjectName,
-    RenameService, Retry, RunEvidence, RunnerId, ServiceLineageId,
+    DiffQuery, EnvironmentId, EnvironmentRef, Latest, OrganizationId, ProjectId, ProjectName,
+    RenameService, Retry, RunEvidence, RunnerId, ServiceLineageId, SourcesQuery,
 };
 
 use ployz_store::testing::backend;
+use ployz_store::testing::shop::set;
+use serde_json::json;
 
 const TAG: &str = "ghcr.io/acme/web:1";
 
@@ -55,7 +57,7 @@ fn shop(store: &ConfigStore) {
         .unwrap();
 }
 
-fn deploy(store: &ConfigStore, n: u8, at: BTreeMap<ServiceName, ImageDigest>) -> DeploymentId {
+fn deploy(store: &ConfigStore, n: u8) -> DeploymentId {
     let id = DeploymentId::parse(format!("00000000-0000-4000-8000-0000000001{n:02}")).unwrap();
     store
         .write_trusted(
@@ -63,7 +65,7 @@ fn deploy(store: &ConfigStore, n: u8, at: BTreeMap<ServiceName, ImageDigest>) ->
             &Admit::Deploy(Deploy {
                 id: id.clone(),
                 environment: EnvironmentRef::default(),
-                services: at.keys().cloned().collect(),
+                services: Vec::new(),
                 version: None,
                 upload: None,
                 accept_volume_loss: Vec::new(),
@@ -74,7 +76,24 @@ fn deploy(store: &ConfigStore, n: u8, at: BTreeMap<ServiceName, ImageDigest>) ->
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at,
+            }),
+            &ployz_store::Trusted::default(),
+        )
+        .unwrap();
+    id
+}
+
+fn pick(store: &ConfigStore, n: u8, service: ServiceName, digest: &ImageDigest) -> DeploymentId {
+    let id = DeploymentId::parse(format!("00000000-0000-4000-8000-0000000002{n:02}")).unwrap();
+    store
+        .write_trusted(
+            &who(),
+            &Admit::Latest(Latest {
+                id: id.clone(),
+                environment: EnvironmentRef::default(),
+                services: vec![service.clone()],
+                message: None,
+                at: BTreeMap::from([(service, digest.clone())]),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -98,7 +117,7 @@ fn runs(claimed: &Claimed) -> Option<String> {
 
 fn pinned_first(store: &ConfigStore) -> (DeploymentId, String) {
     shop(store);
-    let first = deploy(store, 1, BTreeMap::new());
+    let first = deploy(store, 1);
     let claimed = store.claim(&first, &runner("a")).unwrap();
     assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
     assert_eq!(runs(&claimed), None);
@@ -175,22 +194,36 @@ fn a_new_deploy_pins_the_tag_again() {
     store
         .record(&first, &runner("a"), RunEvidence::Abandoned)
         .unwrap();
-    let next = deploy(&store, 2, BTreeMap::new());
+    let next = deploy(&store, 2);
     let claimed = store.claim(&next, &runner("c")).unwrap();
     assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
 }
 
 #[test]
-fn a_picked_digest_runs_whatever_the_tag_points_to_and_saved_state_keeps_the_tag() {
+fn a_picked_digest_runs_saved_state_and_leaves_staged_changes_staged() {
     let store = backend::open();
     shop(&store);
+    let first = deploy(&store, 1);
+    store.claim(&first, &runner("a")).unwrap();
+    store
+        .record(&first, &runner("a"), RunEvidence::Abandoned)
+        .unwrap();
+    set(&store, &who(), "web.replicas", json!(3));
     let picked = ImageDigest::parse(digest('d')).unwrap();
-    let id = deploy(&store, 1, BTreeMap::from([(web(), picked.clone())]));
-    let claimed = store.claim(&id, &runner("a")).unwrap();
+    let id = pick(&store, 1, web(), &picked);
+    let claimed = store.claim(&id, &runner("b")).unwrap();
     assert!(claimed.tags.is_empty());
     assert_eq!(runs(&claimed), Some(format!("ghcr.io/acme/web@{picked}")));
-    let images = store.read(&who(), &ImagesQuery::default()).unwrap();
-    assert_eq!(images.images.len(), 1);
+    let staged = store
+        .read(
+            &who(),
+            &DiffQuery {
+                environment: EnvironmentRef::default(),
+            },
+        )
+        .unwrap();
+    assert!(staged.total_count > 0);
+    let images = store.read(&who(), &SourcesQuery::default()).unwrap();
     assert_eq!(images.images[0].tag, TAG);
 }
 
@@ -198,14 +231,14 @@ fn a_picked_digest_runs_whatever_the_tag_points_to_and_saved_state_keeps_the_tag
 fn a_tag_that_moved_since_it_was_pinned_reads_as_a_new_image() {
     let store = backend::open();
     shop(&store);
-    let id = deploy(&store, 1, BTreeMap::new());
+    let id = deploy(&store, 1);
     store.claim(&id, &runner("a")).unwrap();
     let pinned = format!("{TAG}@{}", digest('a'));
     store
         .pin_tags(&id, &runner("a"), &BTreeMap::from([(web(), pinned)]))
         .unwrap();
     let organization = OrganizationId::parse("org").unwrap();
-    let images = store.read(&who(), &ImagesQuery::default()).unwrap();
+    let images = store.read(&who(), &SourcesQuery::default()).unwrap();
     let latest = images.images[0].latest.clone().unwrap();
     assert_eq!(latest.digest, digest('a'));
     assert!(!images.images[0].stale);
@@ -215,7 +248,7 @@ fn a_tag_that_moved_since_it_was_pinned_reads_as_a_new_image() {
             &BTreeMap::from([(TAG.to_owned(), digest('b'))]),
         )
         .unwrap();
-    let images = store.read(&who(), &ImagesQuery::default()).unwrap();
+    let images = store.read(&who(), &SourcesQuery::default()).unwrap();
     assert_eq!(
         images.images[0].latest.as_ref().unwrap().digest,
         digest('b')
@@ -237,9 +270,14 @@ fn a_renamed_service_runs_the_digest_picked_by_its_new_name() {
             },
         )
         .unwrap();
+    let first = deploy(&store, 1);
+    store.claim(&first, &runner("a")).unwrap();
+    store
+        .record(&first, &runner("a"), RunEvidence::Abandoned)
+        .unwrap();
     let picked = ImageDigest::parse(digest('e')).unwrap();
-    let id = deploy(&store, 1, BTreeMap::from([(site, picked.clone())]));
-    let claimed = store.claim(&id, &runner("a")).unwrap();
+    let id = pick(&store, 1, site, &picked);
+    let claimed = store.claim(&id, &runner("b")).unwrap();
     assert!(claimed.tags.is_empty());
     assert_eq!(runs(&claimed), Some(format!("ghcr.io/acme/web@{picked}")));
 }

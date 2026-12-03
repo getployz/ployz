@@ -1,4 +1,4 @@
-/** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; this tab's pending edits show over it until they commit */
+/** @data-source remote: one bounded Config Store view per query (an Environment's Settings, its diff or plan, a Deployments page, one Deployment), prefetched by loaders; the change stream refetches the views each Store table family backs; a domains view polls every 30s while a domain is setting up or needs DNS (certificates and DNS change without a Store write); an in-flight Deployment polls every 5s in case the stream missed its progress; the sources view polls every 60s, since a push no Deploy follows changes no Store table; this tab's pending edits show over it until they commit */
 import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuery, useSuspenseQueries, type Query, type QueryClient } from "@tanstack/react-query";
 import type {
   BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
@@ -20,6 +20,8 @@ const DOMAIN_POLL_MS = 30_000;
 /** How often a Deployment view rereads while it may still run or clean up, in case the change stream missed its progress. */
 const DEPLOYMENT_POLL_MS = 5_000;
 
+const SOURCES_POLL_MS = 60_000;
+
 /** A domains view with a domain that time, Ployz or the user's DNS will move on: certificates, DNS, the Cluster Domain. */
 function settling(result: StoreResult<ConfigView> | undefined) {
   return result?.ok === true && result.value.view === "domains"
@@ -28,6 +30,7 @@ function settling(result: StoreResult<ConfigView> | undefined) {
 
 function pollEvery(result: StoreResult<ConfigView> | undefined) {
   if (settling(result)) return DOMAIN_POLL_MS;
+  if (result?.ok === true && result.value.view === "sources") return SOURCES_POLL_MS;
   const running = result?.ok === true && result.value.view === "deployment" && (result.value.in_flight || result.value.cleanup === "pending");
   return running ? DEPLOYMENT_POLL_MS : false;
 }

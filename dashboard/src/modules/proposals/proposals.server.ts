@@ -417,7 +417,7 @@ const shipsDeployment = (step: ProposalStep) => {
   if (isDeploy(step)) return step.deploy.command.id;
   if (!isCall(step) || !("write" in step.call)) return undefined;
   const { write } = step.call;
-  return write.command === "admit" && (write.admit === "retry" || write.admit === "shut_down") ? write.id : undefined;
+  return write.command === "admit" && (write.admit === "retry" || write.admit === "latest" || write.admit === "shut_down") ? write.id : undefined;
 };
 
 /** Every proposal waiting on a person in the Organization, newest first. */
@@ -768,7 +768,7 @@ const approvedDeploy = Effect.fn("Proposals.approvedDeploy")(function* (decider:
   const access = yield* requireAccessById({ userId: decider.userId }, row.organizationId, "changes:deploy");
   const isProtected = yield* placeProtected(row);
   if (isProtected && (access.kind !== "member" || !protector(access))) return refuse("Only an owner or admin can approve a deploy to a Protected Environment.");
-  const planned = yield* prepareDeployTap(decider, { organizationSlug: decider.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: true, at: command.at });
+  const planned = yield* prepareDeployTap(decider, { organizationSlug: decider.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: true });
   if (planned.kind === "refused") return refuse(isPending(planned.details) ? "A password has no value yet. Approve this deploy on its approval page." : planned.message);
   if (step.deploy.review === undefined) return refuse("Approve this deploy on its approval page.");
   if (command.version !== null && command.version !== undefined && !namesReview(planned.plan.version, command.version)) return { moved: true } as const;

@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigStore, ImagesView } from "@ployz/sdk";
+import type { ConfigStore, ImageFreshness } from "@ployz/sdk";
 import { Effect } from "effect";
 import { storeTry } from "#/modules/config-store/store-sdk.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
@@ -8,7 +8,7 @@ import { pinImageDigests } from "#/modules/runtime/ployz.server";
  * `view` with each stale tag asked of its registry again first, then read again through `reread`. A registry that
  * doesn't answer leaves its tag as Cloud last saw it.
  */
-export const freshImages = Effect.fn("ConfigStore.freshImages")(function* <V extends ImagesView, E, R>(
+export const freshImages = Effect.fn("ConfigStore.freshImages")(function* <V extends { readonly images: readonly ImageFreshness[] }, E, R>(
   store: ConfigStore, organizationId: string, view: V, reread: Effect.Effect<V, E, R>,
 ) {
   const stale = [...new Set(view.images.filter((image) => image.stale && image.running !== undefined).map((image) => image.tag))];

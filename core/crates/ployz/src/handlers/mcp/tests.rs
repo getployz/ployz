@@ -1556,7 +1556,6 @@ fn removed_but_unswept() -> ConfigStore {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();

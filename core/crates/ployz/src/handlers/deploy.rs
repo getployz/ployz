@@ -8,6 +8,7 @@ pub(super) mod approve;
 #[cfg(test)]
 mod follow_tests;
 mod forget;
+pub(super) mod latest;
 mod linked;
 pub(crate) mod progress;
 mod silent;
@@ -50,6 +51,24 @@ pub(super) fn deploy_command(command: Command) -> Command {
         .arg(
             switch("plan", None)
                 .help("Show what would deploy, and any ingress it brings back; run nothing"),
+        )
+        .arg(
+            switch("latest", None)
+                .requires("service")
+                .conflicts_with_all([
+                    "plan",
+                    "skip-deploy",
+                    "no-prune",
+                    "recreate",
+                    "prune",
+                    "image",
+                    "forget-older",
+                    "upload",
+                ])
+                .help(
+                    "Deploy these Services as last saved, at their Git branch's newest commit \
+                     or what their image tag points to now. Staged changes stay staged",
+                ),
         )
         .arg(
             switch("skip-deploy", None)
@@ -109,10 +128,20 @@ pub(super) fn deploy_command(command: Command) -> Command {
             value("at", None)
                 .value_name("DIGEST")
                 .requires("service")
-                .conflicts_with_all(["plan", "skip-deploy", "upload", "image"])
+                .conflicts_with_all([
+                    "plan",
+                    "skip-deploy",
+                    "no-prune",
+                    "recreate",
+                    "prune",
+                    "image",
+                    "forget-older",
+                    "upload",
+                ])
                 .help(
-                    "Run the Service at this digest of its image's repository, like \
-                     sha256:…, whatever its tag points to. Its saved image keeps the tag",
+                    "Deploy the Service as last saved, at this digest of its image's \
+                     repository, like sha256:…. Its saved image keeps the tag, and staged \
+                     changes stay staged",
                 ),
         )
         .arg(
@@ -277,10 +306,12 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         return plan(matches, &store, services, no_prune, out.answer());
     }
     let at = picked(matches, &services)?;
+    if matches.get_flag("latest") || !at.is_empty() {
+        return latest::deploy(matches, &store, (services, at), out);
+    }
     let events = open_events(matches)?;
     let request = Request {
         environment: environment(matches)?,
-        at,
         services,
         version: matches.get_one::<String>("expect-version").cloned(),
         source,
@@ -330,7 +361,6 @@ fn recreates(
         services: Vec::new(),
         target: true,
         deployment: None,
-        at: Default::default(),
     })?;
     Ok(plan
         .target
@@ -385,8 +415,6 @@ fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done
 pub(super) struct Request {
     pub(super) environment: EnvironmentRef,
     pub(super) services: Vec<ServiceName>,
-    /// The digest each Service it names runs at, as `deploy --at` picks it.
-    pub(super) at: BTreeMap<ServiceName, ployz_core::ImageDigest>,
     pub(super) version: Option<String>,
     pub(super) source: Option<PathBuf>,
     pub(super) message: Option<String>,
@@ -405,7 +433,6 @@ pub(super) fn upload_and_ship(
     let Request {
         environment,
         services,
-        at,
         version,
         source,
         message,
@@ -431,7 +458,7 @@ pub(super) fn upload_and_ship(
     // An upload builds an image no Device can name before it exists.
     let device = match &listing {
         Some(_) => None,
-        None => match approve::sign(matches, store, (&environment, &services, &at), edits) {
+        None => match approve::sign(matches, store, (&environment, &services), edits) {
             // Unsigned, so Cloud makes a link a person approves and this waits on it.
             Err(error) if link && wants_a_person(matches, &error) => None,
             Err(error) if wants_a_person(matches, &error) => {
@@ -486,7 +513,6 @@ pub(super) fn upload_and_ship(
                     rule: (device.as_ref())
                         .and_then(|device| device.rule.clone())
                         .map(Box::new),
-                    at: at.clone(),
                 }))
                 .or_else(|refused| linked::admitted(out, store, refused, &id, approval))
         })
@@ -1656,7 +1682,6 @@ fn plan(
         services,
         target: false,
         deployment: None,
-        at: Default::default(),
     })?;
     let hint = store
         .again()

@@ -173,8 +173,8 @@ when that isn't enough:
 
 ## Builds may lose their cache
 
-`ployz server show` or `ployz status` says `Builds may lose their cache: 4.1 GB free, under the
-8.1 GB they keep free.` After a build or batch of builds, a server removes old images, then
+`ployz server show` or `ployz status` says `Builds may lose their cache: its disk is under the
+space they keep free.` After a build or batch of builds, a server removes old images, then
 frees build cache until a fifth of its Docker disk is free, or the `min_free_bytes` you
 [set for it](../builds/build-resources-and-cache.md#cap-cpu-memory-and-cache). With less free
 than that, Ployz may evict some or all of the cache, which slows later builds. The build log

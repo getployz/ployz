@@ -251,8 +251,7 @@ queries! {
     /// What each named Service runs now, with every signed version kept for it.
     Running(crate::RunningQuery) -> crate::RunningView
         => crate::deployment::versions::running(tx, who, trusted, q);
-    /// The digest each public tag an Environment's image Services run is pinned to, and
-    /// the one it points to now.
-    Images(crate::ImagesQuery) -> crate::ImagesView
-        => crate::image_freshness::images(tx, who, q);
+    /// Each Git Service's Running and Latest.
+    Sources(crate::SourcesQuery) -> crate::SourcesView
+        => crate::build::states(tx, who, q);
 }

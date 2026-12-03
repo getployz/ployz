@@ -100,11 +100,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(in crate::handlers) fn sign(
     matches: &ArgMatches,
     store: &Store,
-    (environment, services, at): (
-        &EnvironmentRef,
-        &[ServiceName],
-        &BTreeMap<ServiceName, ployz_core::ImageDigest>,
-    ),
+    (environment, services): (&EnvironmentRef, &[ServiceName]),
     edits: &[ImageEdit],
 ) -> Result<Option<DeviceApproval>, Error> {
     let plan_query = PlanQuery {
@@ -112,7 +108,6 @@ pub(in crate::handlers) fn sign(
         services: services.to_vec(),
         target: true,
         deployment: None,
-        at: at.clone(),
     };
     if let Some(key) = silent::key(matches)? {
         if !crate::agent_login::acting() && store.heard_as_agent()? {

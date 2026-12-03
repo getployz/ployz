@@ -141,8 +141,8 @@ it.each([
 const GB = 1_000_000_000;
 const SIZE = ["ployz.volume.size.set.v1"];
 const holders = (fsn2: readonly string[] = SIZE): CopyHolder[] => [
-  { id: "1".repeat(32) as MachineId, name: "fsn-1", role: "primary", capabilities: SIZE, committableBytes: 40 * GB, boundBytes: 10 * GB },
-  { id: "2".repeat(32) as MachineId, name: "fsn-2", role: "mirror", capabilities: fsn2, committableBytes: null, boundBytes: 10 * GB },
+  { id: "1".repeat(32) as MachineId, name: "fsn-1", role: "primary", capabilities: SIZE },
+  { id: "2".repeat(32) as MachineId, name: "fsn-2", role: "mirror", capabilities: fsn2 },
 ];
 const deployed = (maximumBytes = 10 * GB): Partial<VolumeListing> =>
   ({ deployed: true, storage_locked: true, storage: { kind: "provisioned", maximumBytes }, recorded_storage: 10 * GB });
@@ -180,7 +180,6 @@ it("in a Protected environment a member can't grow it, and an owner or admin doe
 it.each([
   ["a smaller size, as the Store would", holders(), "5", "data is deployed at 10 GB; this panel can't shrink it. Use ployz volume set data --size 5."],
   ["a size a holder's Ployz can't set", holders(["ployz.volume.copy.set.v1"]), "20", "Growing needs a newer Ployz on fsn-2."],
-  ["more than the tightest Pool has room for", holders(), "60", "fsn-1 has room to grow it by 40 GB at most."],
 ])("refuses %s in the field, before any resize is asked", async (_, held, typed, message) => {
   await openDrawer(SETTINGS, deployed(), null, { data: { holders: held } });
   const resize = vi.spyOn(runs, "resizeVolumeServerFn");

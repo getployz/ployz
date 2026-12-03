@@ -9,28 +9,17 @@ use ployz_core::{RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::scope::EnvironmentRef;
 use crate::storage::{Tx, now};
 
 const STALE_AFTER_SECS: i64 = 5 * 60;
 
-/// Each image Service of an Environment's Saved State that runs a tag on a public
-/// registry, with what it runs and what the tag points to now.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct ImagesQuery {
-    #[serde(default)]
-    pub environment: EnvironmentRef,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct ImagesView {
-    pub images: Vec<ImageFreshness>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ImageFreshness {
+    /// Its name in Saved State.
     pub service: ServiceName,
+    /// Its node ID.
+    pub id: String,
+    pub auto_deploy: bool,
     /// Its Saved image, a tag.
     pub tag: String,
     /// The digest its last applied Deployment pinned the tag to, `sha256:…`. None when it
@@ -101,16 +90,11 @@ pub(crate) fn observe_all(
 
 pub(crate) fn images(
     tx: &mut dyn Tx,
-    who: &crate::Actor,
-    query: &ImagesQuery,
-) -> Result<ImagesView, RpcError> {
-    let environment = crate::scope::environment(tx, who, &query.environment)?;
-    let id = &environment.summary.id;
-    let Some(saved) = crate::review::latest_saved(tx, id)? else {
-        return Ok(ImagesView { images: Vec::new() });
-    };
+    (organization, environment): (&str, &crate::id::EnvironmentId),
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+) -> Result<Vec<ImageFreshness>, RpcError> {
     let mut images = Vec::new();
-    for service in &saved.intent.services {
+    for service in &saved.services {
         let ServiceSource::Image { image, .. } = &service.config.source else {
             continue;
         };
@@ -120,10 +104,9 @@ pub(crate) fn images(
         {
             continue;
         }
-        let name = crate::scope::service_name(service)?;
         let running = crate::deployment::versions::applied_pin(
             tx,
-            id.as_str(),
+            environment.as_str(),
             (service.id.as_str(), &service.config.private_dns),
         )?
         .filter(|pin| pin.tag == *image)
@@ -132,9 +115,11 @@ pub(crate) fn images(
                 .rsplit_once('@')
                 .map(|(_, digest)| digest.to_owned())
         });
-        let latest = observation(tx, who.organization.as_str(), image)?;
+        let latest = observation(tx, organization, image)?;
         images.push(ImageFreshness {
-            service: name,
+            service: crate::scope::service_name(service)?,
+            id: service.id.clone(),
+            auto_deploy: crate::policy::load(tx, environment, &service.id)?.auto_deploy,
             tag: image.clone(),
             running,
             stale: latest
@@ -143,7 +128,7 @@ pub(crate) fn images(
             latest,
         });
     }
-    Ok(ImagesView { images })
+    Ok(images)
 }
 
 fn observation(

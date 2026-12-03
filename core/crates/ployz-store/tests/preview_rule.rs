@@ -199,7 +199,6 @@ fn shop() -> (ConfigStore, Actor) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &trusted,
         )

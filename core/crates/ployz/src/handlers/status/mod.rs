@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{RpcErrorCode, error_chain};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentSummary,
-    ImageFreshness, ImagesQuery, NamespaceQuery,
+    NamespaceQuery, SourcesQuery,
 };
 use serde::Serialize;
 
@@ -59,7 +59,16 @@ struct Status {
     staged: Option<Staged>,
     /// Deployments queued or running, newest first.
     deploying: Vec<DeploymentSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    behind: Vec<Behind>,
     attention: Vec<Attention>,
+}
+
+#[derive(Serialize)]
+struct Behind {
+    service: ployz_core::ServiceName,
+    message: String,
+    next: String,
 }
 
 /// Enough recent Deployments to hold every in-flight one and the latest that ended.
@@ -172,16 +181,28 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             }
         }
     }
+    let mut behind = Vec::new();
     if let (Some(store), Some(_)) = (&store, &diff)
-        && let Ok(view) = store.try_read(&ImagesQuery {
+        && let Ok(view) = store.try_read(&SourcesQuery {
             environment: scope.at(),
         })
     {
-        attention.extend(
-            view.images
-                .iter()
-                .filter_map(|image| new_image(matches, image)),
-        );
+        let commits = view
+            .sources
+            .iter()
+            .filter_map(|state| Some((&state.service, super::deploy::latest::behind(state)?)));
+        let images = view
+            .images
+            .iter()
+            .filter_map(|image| Some((&image.service, super::deploy::latest::new_image(image)?)));
+        behind = commits
+            .chain(images)
+            .map(|(service, message)| Behind {
+                message,
+                next: next(matches, &["deploy", service.as_str(), "--latest"]),
+                service: service.clone(),
+            })
+            .collect();
     }
     let staged = diff.as_ref().map(|diff| Staged {
         changes: diff.review_count(),
@@ -202,6 +223,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
                 .first()
                 .map(|deployment| super::deploy::hint_for(matches, deployment))
         })
+        .or_else(|| behind.first().map(|behind| behind.next.clone()))
         .or_else(|| identity.is_none().then(|| "ployz login".to_owned()));
     let status = Status {
         this_machine,
@@ -210,6 +232,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         environment: diff.map(|diff| diff.environment),
         staged,
         deploying,
+        behind,
         attention,
     };
     let followed = Next::new(&status, hint);
@@ -219,29 +242,6 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         return Err(Error::partial());
     }
     Ok(done)
-}
-
-fn new_image(matches: &ArgMatches, image: &ImageFreshness) -> Option<Attention> {
-    let latest = image.latest.as_ref()?;
-    if image.running.as_deref()? == latest.digest {
-        return None;
-    }
-    let since = chrono::DateTime::from_timestamp(latest.changed_at, 0)?;
-    Some(
-        Attention::new(
-            Some(Subject::NewImage {
-                service: image.service.clone(),
-                tag: image.tag.clone(),
-            }),
-            "new_image",
-            format!(
-                "new image for {} ({})",
-                image.tag,
-                crate::ui::ago(since, chrono::Utc::now())
-            ),
-        )
-        .next(next(matches, &["deploy", image.service.as_str()])),
-    )
 }
 
 /// How long `status` waits for this host's daemon to say whether it still runs a Machine.
@@ -299,6 +299,7 @@ pub(in crate::handlers) fn rendered(attention: Vec<Attention>) -> String {
         environment: None,
         staged: None,
         deploying: Vec::new(),
+        behind: Vec::new(),
         attention,
     };
     let mut out = Vec::new();
@@ -365,6 +366,12 @@ fn status_record(status: &Status) -> Fields {
             ),
         );
     }
+    for behind in &status.behind {
+        record.push(
+            crate::ui::escaped(behind.service.as_str()),
+            behind.message.as_str(),
+        );
+    }
     for attention in &status.attention {
         let label = match attention.subject() {
             Some(
@@ -379,18 +386,11 @@ fn status_record(status: &Status) -> Fields {
                 | Subject::DiskFull { machine, .. }
                 | Subject::UnderBuildFloor { machine, .. },
             ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),
-            Some(Subject::NewImage { service, .. }) => {
-                Cow::Owned(crate::ui::escaped(service.as_str()))
-            }
             Some(Subject::Unanswered { .. }) | None => Cow::Borrowed("needs attention"),
-        };
-        let tone = match attention.subject() {
-            Some(Subject::NewImage { .. }) => Tone::Change,
-            _ => Tone::Bad,
         };
         record.push(
             label,
-            Cell::status(crate::ui::escaped(attention.message()), tone),
+            Cell::status(crate::ui::escaped(attention.message()), Tone::Bad),
         );
     }
     record
@@ -413,6 +413,7 @@ mod tests {
             environment: None,
             staged: None,
             deploying: Vec::new(),
+            behind: Vec::new(),
             attention: Vec::new(),
         };
         let mut out = Vec::new();

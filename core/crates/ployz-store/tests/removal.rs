@@ -323,7 +323,6 @@ fn admit_deploy(store: &ConfigStore, who: &Actor, environment: &str, n: u8) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -1031,7 +1030,6 @@ fn with_no_server_left_a_removal_applies_at_once() {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
-            at: Default::default(),
         }),
         &none_left,
     ));
@@ -1060,7 +1058,6 @@ fn a_forgotten_cluster_leaves_nothing_deployed_and_its_removal_forgotten() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -2234,7 +2231,6 @@ fn nothing_builds_on_a_removal_whose_deployment_failed() {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
-            at: Default::default(),
         }))),
         Some("production"),
     );

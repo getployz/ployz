@@ -795,7 +795,6 @@ fn a_deploy_asks_to_delete_a_volume_a_deploy_in_flight_creates() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &Trusted {
                 volumes: Some(held_on_a()),
@@ -1699,7 +1698,6 @@ fn deploy_at(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: rule.map(Box::new),
-            at: Default::default(),
         }),
         &permitted(),
     )
@@ -1971,7 +1969,6 @@ fn plan(store: &ConfigStore, who: &Actor) -> ployz_store::PlanView {
                 services: Vec::new(),
                 target: true,
                 deployment: None,
-                at: Default::default(),
             },
         )
         .unwrap()
@@ -2804,7 +2801,6 @@ fn deploy(store: &ConfigStore, who: &Actor, id: &str) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
             &Trusted::default(),
         )

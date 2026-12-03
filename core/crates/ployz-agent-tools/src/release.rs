@@ -14,7 +14,7 @@ use super::refusal::Refusal;
 use super::step::{Gate, version_for_loss};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    Admit, BatchCommand, Deploy, DiffQuery, Discard, DomainChange, NodeChange, Publish,
+    Admit, BatchCommand, Deploy, DiffQuery, Discard, DomainChange, Latest, NodeChange, Publish,
     ServicesQuery, SettingPath, VolumeName, Written,
 };
 
@@ -242,10 +242,13 @@ tool_input! {
         /// When every Service deploys, keep running Services that are not in the Environment.
         #[serde(default)]
         no_prune: bool,
-        /// Run the one Service named at this digest of its image's repository, `sha256:` and 64 hex, whatever its tag points to. Its saved image keeps the tag.
+        /// As latest, for the one Service named, at this digest of its image's repository.
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern("^sha256:[0-9a-f]{64}$"))]
         at: Option<ployz_core::ImageDigest>,
+        /// Deploy the named Services as last saved, at their branch's newest commit or their tag's newest image. Staged changes stay staged. Needs services.
+        #[serde(default)]
+        latest: bool,
         @place(named),
     }
 }
@@ -318,22 +321,44 @@ impl Tool for DeployInput {
         let here = cx.one(&ServicesQuery {
             environment: scope.clone(),
         })?;
-        let deployment = cx.write(&Admit::Deploy(Deploy {
-            id: cx.mint(self.request_key)?,
-            environment: scope,
-            services: self.services,
-            version: self.version,
-            upload: None,
-            accept_volume_loss: self.accept_volume_loss,
-            message: self.message,
-            prune: false,
-            no_prune: self.no_prune,
-            versions: Vec::new(),
-            copies: Vec::new(),
-            recreate: Vec::new(),
-            rule: None,
-            at,
-        }))?;
+        let admit = if self.latest || !at.is_empty() {
+            if self.services.is_empty() {
+                return Err(
+                    Refusal::invalid("latest deploys the services named", "services").into(),
+                );
+            }
+            if self.no_prune || self.version.is_some() || !self.accept_volume_loss.is_empty() {
+                return Err(Refusal::invalid(
+                    "latest ships what is saved; omit no_prune, version and accept_volume_loss",
+                    "latest",
+                )
+                .into());
+            }
+            Admit::Latest(Latest {
+                id: cx.mint(self.request_key)?,
+                environment: scope,
+                services: self.services,
+                message: self.message,
+                at,
+            })
+        } else {
+            Admit::Deploy(Deploy {
+                id: cx.mint(self.request_key)?,
+                environment: scope,
+                services: self.services,
+                version: self.version,
+                upload: None,
+                accept_volume_loss: self.accept_volume_loss,
+                message: self.message,
+                prune: false,
+                no_prune: self.no_prune,
+                versions: Vec::new(),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+            })
+        };
+        let deployment = cx.write(&admit)?;
         Ok(json!({
             "at": here.environment.to_string(),
             "deployment": deployment.number,

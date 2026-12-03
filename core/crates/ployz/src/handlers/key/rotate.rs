@@ -773,7 +773,6 @@ fn redeploy(
         services: services.clone(),
         target: true,
         deployment: None,
-        at: Default::default(),
     })?;
     let target = plan.target.unwrap_or_default();
     let signer = SignerKey::Device(resigner.device_key());
@@ -834,7 +833,6 @@ fn redeploy(
                 .map(|service| service.version.service.clone())
                 .collect(),
             rule: None,
-            at: Default::default(),
         }))
         .map_err(|error| store.fail(error))?;
     let shipped = deploy::execute(leaf, store, &admitted, None, events, out)?;

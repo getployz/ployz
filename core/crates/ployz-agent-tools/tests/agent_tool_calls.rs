@@ -1464,7 +1464,7 @@ fn servers(names: &[(&str, char)]) -> Value {
         .map(|(name, letter)| {
             json!({
                 "machine": machine(*letter), "name": name, "state": "online",
-                "release": null, "upgrade": null, "draining": false, "disk": null,
+                "release": null, "upgrade": null, "draining": false,
                 "namespaces": [],
             })
         })
@@ -2307,7 +2307,6 @@ fn deploying() -> (ConfigStore, DeploymentId) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -2376,7 +2375,6 @@ fn a_deployment_shows_what_it_left_out_and_what_its_servers_warned() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -2726,7 +2724,6 @@ fn deployed_shop() -> ConfigStore {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -3352,7 +3349,6 @@ fn rolled_back_volume() -> (ConfigStore, Trusted) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();
@@ -3653,7 +3649,6 @@ fn a_deployments_metrics_refuse_a_service_it_did_not_deploy() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
-                    at: Default::default(),
                 }),
             )
             .unwrap();
@@ -3943,7 +3938,6 @@ fn service_update_seals_a_secret_it_generates_and_refuses_one_it_is_sent() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
-                at: Default::default(),
             }),
         )
         .unwrap();

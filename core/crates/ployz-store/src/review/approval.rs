@@ -515,6 +515,7 @@ impl<'a> Gate<'a> {
                     prunes: false,
                     dropped: Vec::new(),
                     redeploy: None,
+                    services: Vec::new(),
                 }),
             }),
         }
@@ -930,6 +931,40 @@ pub(crate) fn approve_cancel(
         "A human must approve this cancel first.".to_owned()
     });
     gate.require(bound, message, (&effects, &review.view))
+}
+
+pub(crate) fn approve_latest(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    (environment, services): (&crate::scope::Environment, &[ServiceName]),
+    trusted: &Trusted,
+) -> Result<(), RpcError> {
+    let gate = Gate::new(tx, &environment.summary.id, trusted)?;
+    if !gate.asks_retry() && !gate.carried() {
+        return Ok(());
+    }
+    let review = super::review(tx, environment)?;
+    let effects = BTreeSet::new();
+    let mut bound = bound(who, "latest", &environment.summary.id, &effects);
+    if let Some(bound) = bound.as_object_mut() {
+        bound.insert(
+            "services".to_owned(),
+            json!(services.iter().collect::<BTreeSet<_>>()),
+        );
+    }
+    let mut diff = review.view;
+    diff.effects.clear();
+    diff.changes.clear();
+    diff.region = None;
+    diff.total_count = 0;
+    let message = gate.message(&diff, "deploy", || {
+        "A human must approve this deploy first.".to_owned()
+    });
+    gate.ask(bound, message, (&effects, &diff))
+        .map_err(|mut asking| {
+            asking.required.services = services.iter().map(ToString::to_string).collect();
+            asking.refusal()
+        })
 }
 
 /// Refuse retrying Deployment `source` unless Cloud holds a human's approval of this

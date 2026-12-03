@@ -602,7 +602,7 @@ async fn register_keeps_a_row_its_machine_already_published() {
         Some(joined.clone())
     );
 
-    joined.runtime.running_builds += 1;
+    joined.runtime.building = Some(!joined.runtime.is_building());
     replicated.publish_local_machine(&joined).await.unwrap();
     assert_eq!(
         replicated.machine(joined.id.as_str()).await.unwrap(),

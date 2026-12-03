@@ -93,7 +93,7 @@ version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-pu
 
 - **A service that runs from an image:** **Redeploy** and **Roll back** run the digest that
   deployment pinned for its tag, so every server runs the same image even after the tag moved. To
-  run another digest, use `ployz deploy web --at sha256:…` on an approved device, as in
+  run another digest, use `ployz deploy web --at sha256:…`, as in
   [Ship a new version of your image](docker-image.md#ship-a-new-version-of-your-image).
 - **A service a rule built from GitHub:** use **Redeploy** or **Roll back** on the deployment
   that ran the build you want back. A server runs it under the rule while the rule's approval
