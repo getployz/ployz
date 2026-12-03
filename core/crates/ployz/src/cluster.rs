@@ -922,9 +922,12 @@ impl Client {
         self.call::<op::ListMachines>(request, Call::read()).await
     }
 
-    pub(crate) async fn observe_machine_storage(&self, machines: &mut [MachineObservation]) {
+    pub(crate) async fn observe_machine_storage(
+        &self,
+        machines: impl IntoIterator<Item = &mut MachineObservation>,
+    ) {
         let reads = machines
-            .iter_mut()
+            .into_iter()
             .filter(|machine| machine.invites_rpc())
             .map(|machine| async move {
                 if let Some(storage) =
