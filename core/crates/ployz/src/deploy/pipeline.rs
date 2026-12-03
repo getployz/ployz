@@ -658,7 +658,7 @@ async fn plan_scoped(
     let unanswered = uncovered(
         &snapshot,
         &cut,
-        pruning_through.map(|entry| (entry, roster_in(rows))),
+        pruning_through.map(|entry| (entry, roster_in(rows, entry))),
     );
     snapshot.census = Some(super::Census {
         containers: cut.containers,
@@ -737,6 +737,7 @@ fn vouch_for_unasked(
 /// so they show every Server that began taking calls before then.
 fn roster_in(
     rows: &Result<ployz_core::RuntimeView, RpcError>,
+    entry: MachineId,
 ) -> Result<Vec<MachineObservation>, RpcError> {
     let view = rows.as_ref().map_err(Clone::clone)?;
     if view
@@ -748,19 +749,32 @@ fn roster_in(
             "the entry holds Server rows it can't decode",
         ));
     }
-    Ok(view
+    let roster = view
         .machines()
         .map(|row| {
             let mut machine = MachineObservation::new(row.machine.clone(), row.membership.clone());
             machine.membership_evidence = row.membership_evidence.clone();
             machine
         })
-        .collect())
+        .collect::<Vec<_>>();
+    // An entry with no membership sample serves every other Server Unknown.
+    let mut peers = roster
+        .iter()
+        .filter(|machine| machine.machine.id != entry)
+        .peekable();
+    if peers.peek().is_some()
+        && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)
+    {
+        return Err(RpcError::unavailable(
+            "its rows held no membership sample when the deploy was planned",
+        ));
+    }
+    Ok(roster)
 }
 
-/// Each Server a prune can't read: one `roster` says takes calls that has neither a full
-/// listing nor a census receipt and wasn't Down in the first roster, or the entry when
-/// `roster` is unread. Without a roster, the census's misses outside the listing.
+/// Each Server a prune can't read: one the first roster or `roster` says takes calls
+/// that has neither a full listing nor a census receipt, or the entry when `roster` is
+/// unread. Without a roster, the census's misses outside the listing.
 fn uncovered(
     snapshot: &DeploySnapshot,
     cut: &CensusCut,
@@ -788,17 +802,16 @@ fn uncovered(
     let Some((entry, roster)) = roster else {
         return missed();
     };
-    let down_at_first = |machine: &MachineId| {
-        snapshot
-            .machine(*machine)
-            .is_some_and(|first| first.membership == ployz_core::MembershipObservation::Down)
-    };
     match roster {
-        Ok(roster) => roster
+        Ok(roster) => snapshot
+            .machines
             .iter()
+            .chain(&roster)
             .filter(|machine| machine.invites_rpc())
             .map(|machine| machine.machine.id)
-            .filter(|machine| !read(machine) && !down_at_first(machine))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|machine| !read(machine))
             .map(|machine| {
                 let why = cut.missed.get(&machine).cloned().unwrap_or_else(|| {
                     RpcError::unavailable(
@@ -924,7 +937,7 @@ async fn gather_deploy_snapshot(
         let unanswered = uncovered(
             &snapshot,
             &CensusCut::default(),
-            Some((entry, roster_in(rows))),
+            Some((entry, roster_in(rows, entry))),
         );
         if !unanswered.is_empty() {
             snapshot.census = Some(super::Census {

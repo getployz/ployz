@@ -341,6 +341,70 @@ mod scoped {
         );
     }
 
+    fn names(plan: &DeployPlan, server: &str) -> bool {
+        plan.preview()
+            .warnings
+            .iter()
+            .any(|warning| warning.to_string().contains(&format!("on Server {server}")))
+    }
+
+    fn whole(plan: &DeployPlan) -> bool {
+        plan.preview()
+            .warnings
+            .iter()
+            .all(|warning| warning.observation_gap().is_none())
+    }
+
+    #[tokio::test]
+    async fn a_roster_with_no_membership_sample_keeps_the_prune_from_running() {
+        let unsampled = (1..8)
+            .map(|index| (format!("m{index}"), "unknown"))
+            .collect::<BTreeMap<_, _>>();
+        let scenario = json!({
+            "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
+            "rows_membership": unsampled,
+        });
+        let (plan, _, took) = redeploy(8, scenario, intent(AdmittedPrune::Unbound)).await;
+
+        assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
+        assert_eq!(replaced(&plan), 3);
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+        assert!(retired(&plan).is_empty());
+        assert!(names(&plan, "m7"), "the first roster still requires it");
+        assert!(names(&plan, "m0"), "the entry whose rows held no sample");
+        assert!(whole(&plan));
+    }
+
+    #[tokio::test]
+    async fn a_server_down_at_first_that_takes_calls_now_keeps_the_prune_from_running() {
+        let homes = homes(8).await;
+        let mut file = fleet(8, &homes);
+        let returned = file
+            .machines
+            .iter_mut()
+            .find(|machine| {
+                !["m0", "m1"].contains(&machine.name.as_str())
+                    && !homes.values().any(|home| *home == machine.id)
+            })
+            .unwrap();
+        returned.online = false;
+        let returned = returned.name.to_string();
+        let scenario = json!({ "rows_membership": { returned.clone(): "up" } });
+
+        let (plan, _, _) = plan_on(file, scenario, &intent(AdmittedPrune::Unbound)).await;
+
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+        assert!(retired(&plan).is_empty());
+        assert!(names(&plan, &returned));
+        assert!(whole(&plan));
+    }
+
     #[tokio::test]
     async fn a_copy_the_rows_miss_makes_the_plan_read_every_server() {
         let homes = homes(8).await;

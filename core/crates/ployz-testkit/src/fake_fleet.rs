@@ -139,6 +139,9 @@ pub struct Scenario {
     pub drop_volumes: Vec<VolumePlace>,
     #[serde(default)]
     pub faults: Vec<Fault>,
+    /// The membership the runtime rows give these Machines in place of their own.
+    #[serde(default)]
+    pub rows_membership: BTreeMap<MachineName, MembershipObservation>,
 }
 
 /// One copy of a Namespace's Volume on one Machine.
@@ -661,6 +664,7 @@ struct Fleet {
     sink: Option<File>,
     /// The Doors a SetClusterDoors declared; shared by every Machine, as the replicated key is.
     declared_doors: Option<IngressDoors>,
+    rows_membership: BTreeMap<MachineName, MembershipObservation>,
 }
 
 impl Fleet {
@@ -681,6 +685,7 @@ impl Fleet {
             ledger: Vec::new(),
             sink,
             declared_doors: None,
+            rows_membership: scenario.rows_membership,
         };
         for place in scenario.drop_volumes {
             let name = physical(&place);
@@ -1334,6 +1339,11 @@ impl Fleet {
             } else {
                 (MembershipObservation::Down, Heard::Unanswered)
             };
+            let membership = self
+                .rows_membership
+                .get(&machine.name)
+                .cloned()
+                .unwrap_or(membership);
             rows.push(RowOp::Put(ployz_core::Row::Machine(MachineRow {
                 machine: machine.record(),
                 membership,
