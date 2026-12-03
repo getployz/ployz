@@ -2074,7 +2074,7 @@ esac
         let ended = tokio_util::sync::CancellationToken::new();
         let stopping = ended.clone();
         let stop = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            crate::tests::wait_on_another_process(std::time::Duration::from_secs(1));
             stopping.cancel();
         });
         let started = std::time::Instant::now();

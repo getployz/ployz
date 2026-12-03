@@ -23,7 +23,7 @@ fn later_uncertain_termination_preserves_the_first_failure_stage() {
 use super::*;
 use sha2::{Digest as _, Sha256};
 
-fn wait_on_another_process(duration: Duration) {
+pub(crate) fn wait_on_another_process(duration: Duration) {
     // real-wait: another process's exec, output burst, or signal delivery has no event this test can await
     std::thread::sleep(duration);
 }
@@ -1635,7 +1635,7 @@ fn teardown_after_a_stop_runs_only_until_its_cleanup_ends() {
         Err(BuildError::Cancelled)
     ));
     let ending = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(1));
+        wait_on_another_process(Duration::from_secs(1));
         ended.cancel();
     });
     let started = std::time::Instant::now();

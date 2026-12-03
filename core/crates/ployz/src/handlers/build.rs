@@ -608,9 +608,7 @@ fn export_cache(
 ) {
     let export = ployz_build::Cancellation::from(stop.clone()).cleaning_until(grace.clone());
     let exported = runtime
-        .block_on(runtime.spawn_blocking(move || {
-            build.export_local_cache(&export)
-        }))
+        .block_on(runtime.spawn_blocking(move || build.export_local_cache(&export)))
         .map_err(std::io::Error::other);
     let failed = match exported {
         Ok(Ok(())) => return,
