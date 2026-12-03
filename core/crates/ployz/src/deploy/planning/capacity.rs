@@ -69,6 +69,16 @@ struct Free {
 }
 
 impl Free {
+    fn unbounded() -> Self {
+        Self {
+            bridge: i64::MAX,
+            parts: AddressPart::ALL
+                .into_iter()
+                .map(|part| (part, i64::MAX))
+                .collect(),
+        }
+    }
+
     fn of(capacity: &ployz_core::BridgeEndpointCapacity) -> Self {
         let count = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
         Self {
@@ -98,6 +108,7 @@ impl CapacityBudget {
                 capacity
                     .iter()
                     .map(|(id, capacity)| (*id, Free::of(capacity)))
+                    .chain(snapshot.unasked.iter().map(|id| (*id, Free::unbounded())))
                     .collect()
             }),
             parts,

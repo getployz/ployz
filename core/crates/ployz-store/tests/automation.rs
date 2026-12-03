@@ -3300,6 +3300,21 @@ fn only_the_first_deployment_to_find_a_run_ended_reruns_it_and_only_once() {
 }
 
 #[test]
+fn a_run_that_checks_in_late_with_no_build_is_told_none_is_coming() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let refused = store
+        .github_close_cohort(&push_claims(78), H1, true)
+        .expect_err("no build follows run 78");
+    assert_eq!(refused.code, ployz_core::RpcErrorCode::NotFound);
+    assert_eq!(
+        refused.details.get("reason"),
+        Some(&serde_json::json!("no_build"))
+    );
+}
+
+#[test]
 fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
     let (store, who) = shop();
     publish(&store, &who);
