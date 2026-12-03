@@ -120,3 +120,24 @@ fn a_rule_gate_names_what_a_person_runs_only_when_that_helps() {
         assert_eq!(got_details, details, "{name}: details");
     }
 }
+
+#[test]
+fn a_deploy_whose_build_token_expired_here_says_why_and_how_to_fix_it() {
+    use crate::github::oidc::{ProofRefusal, TokenRefusal};
+    use crate::machine::local_machine::rule_deploy::RuleDeployRefusal;
+    use ployz_core::deploy_progress::Failure;
+    use ployz_core::{ExecutionError, MachineAction, RpcError, RpcErrorCode};
+
+    let (_, message, details) = written(Error::RuleDeployRefused(RuleDeployRefusal::Proof(
+        ProofRefusal::Token(TokenRefusal::Lifetime(AuthorityRefusal::Expired)),
+    )));
+    let error = ExecutionError::Machine {
+        action: MachineAction::CreateContainer,
+        error: RpcError::new(RpcErrorCode::from(ployz_core::FORBIDDEN_CODE), message)
+            .with_details(details),
+    };
+    assert_eq!(
+        Failure::of(&error, &[]).reason,
+        "Its image was built more than 5 minutes before this deploy could start it, so its proof expired. Deploy again, or split the rule so its Services build in separate runs"
+    );
+}

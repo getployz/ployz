@@ -1032,7 +1032,7 @@ impl Lock {
             if cancellation.is_cancelled() {
                 return Err(BuildError::Cancelled);
             }
-            match Self::try_acquire_slot(directory, 0, docker) {
+            match Self::acquire_slot(directory, 0, docker, cancellation.binds()) {
                 Err(BuildError::Busy) if std::time::Instant::now() < deadline => {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
@@ -1054,9 +1054,19 @@ impl Lock {
         slot: usize,
         docker: &std::path::Path,
     ) -> Result<Self, BuildError> {
+        Self::acquire_slot(directory, slot, docker, None)
+    }
+
+    /// [`Self::try_acquire_slot`], recovering the slot only until `ended`.
+    fn acquire_slot(
+        directory: &std::path::Path,
+        slot: usize,
+        docker: &std::path::Path,
+        ended: Option<&crate::Cancellation>,
+    ) -> Result<Self, BuildError> {
         let mut lock = Self::open_locked(&Gate::enter(directory)?, directory, slot)?;
         if lock.marked()? {
-            lock.recover(docker, false)?;
+            lock.recover(docker, false, ended)?;
         }
         Ok(lock)
     }
@@ -1071,7 +1081,7 @@ impl Lock {
     ) -> Result<Self, BuildError> {
         let mut lock = Self::open_locked(&Gate::enter(directory)?, directory, slot)?;
         if lock.marked()? {
-            lock.recover(docker, true)?;
+            lock.recover(docker, true, None)?;
         }
         Ok(lock)
     }
@@ -1307,8 +1317,9 @@ impl Lock {
         &mut self,
         docker: &std::path::Path,
         owned_here: bool,
+        ended: Option<&crate::Cancellation>,
     ) -> Result<(), BuildError> {
-        self.recover_leaving_mark(docker, owned_here)?;
+        self.recover_leaving_mark(docker, owned_here, ended)?;
         self.clear()
     }
 
@@ -1319,6 +1330,7 @@ impl Lock {
         &mut self,
         docker: &std::path::Path,
         owned_here: bool,
+        ended: Option<&crate::Cancellation>,
     ) -> Result<(), BuildError> {
         let path = self.directory.join(lock_file(self.slot));
         let name = self.name();
@@ -1385,7 +1397,7 @@ impl Lock {
                 environment: &environment,
                 working_dir: &self.directory,
                 deadline: crate::Deadline::starting_now(crate::CLEANUP_TIMEOUT),
-                cancellation: None,
+                cancellation: ended,
                 progress: None,
                 recorder: Some(&recorder),
             };
@@ -2043,6 +2055,37 @@ esac
             Some(started + std::time::Duration::from_secs(2)),
         )
         .unwrap_err();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{error}"
+        );
+        assert!(Lock::marked_in(directory.path(), 0));
+    }
+
+    #[test]
+    fn a_stop_that_arrives_once_removal_started_ends_it_and_keeps_the_slot_marked() {
+        let (directory, docker) = forgetting(false);
+        let script = fs::read_to_string(&docker).unwrap().replacen(
+            "#!/bin/sh\n",
+            "#!/bin/sh\n[ \"$1\" = stop ] && sleep 30\n",
+            1,
+        );
+        crate::tests::executable(&docker, &script);
+        let ended = tokio_util::sync::CancellationToken::new();
+        let stopping = ended.clone();
+        let stop = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            stopping.cancel();
+        });
+        let started = std::time::Instant::now();
+        let error = forget_state_in(
+            directory.path(),
+            &docker,
+            &crate::Cancellation::binding(ended),
+            None,
+        )
+        .unwrap_err();
+        stop.join().unwrap();
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),
             "{error}"

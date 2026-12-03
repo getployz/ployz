@@ -1258,7 +1258,7 @@ impl<'a> Docker<'a> {
                     self.deadline.remaining().min(CLEANUP_TIMEOUT)
                 })
             },
-            cancellation: None,
+            cancellation: self.cancellation.and_then(Cancellation::binds),
             progress: self.progress,
             recorder: self.recorder,
         }

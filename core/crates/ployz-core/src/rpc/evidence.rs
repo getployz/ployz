@@ -284,6 +284,8 @@ pub enum GateReason {
     /// The Server has no First Key, so it founds no Cluster through Cloud: a Cluster trusts a
     /// key from the start.
     NoFirstKey,
+    /// The GitHub token proving a rule's build had expired when the Server checked it.
+    ProofExpired,
 }
 
 /// What a Machine's refusal of a gated call names: the capability that gates it and the
