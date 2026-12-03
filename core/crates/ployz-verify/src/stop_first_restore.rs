@@ -19,6 +19,8 @@ static RESTORED: LazyLock<DeploymentLogId> =
     LazyLock::new(|| DeploymentLogId::parse("deploy-r").expect("a run ID"));
 static OLDER: LazyLock<DeploymentLogId> =
     LazyLock::new(|| DeploymentLogId::parse("deploy-o").expect("a run ID"));
+static THEIRS: LazyLock<DeploymentLogId> =
+    LazyLock::new(|| DeploymentLogId::parse("deploy-s").expect("a run ID"));
 static STOPPED_BY_RUN: LazyLock<StopBy> = LazyLock::new(|| StopBy::Run(RESTORED.clone()));
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -175,6 +177,21 @@ enum Person {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Starting {
+    Idle,
+    Refused,
+    Started,
+    Routed { after_refusal: bool },
+    Unrouted,
+}
+
+impl Starting {
+    const fn started(self) -> bool {
+        matches!(self, Self::Started | Self::Routed { .. } | Self::Unrouted)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Fenced {
     Hold,
     Stop,
@@ -204,6 +221,9 @@ pub(crate) struct State {
     stopped_by_run: bool,
     orphaned: bool,
     resent: bool,
+    new_theirs: bool,
+    other_made: bool,
+    starting: Starting,
     fenced: Option<Fenced>,
 }
 
@@ -223,6 +243,9 @@ pub(crate) enum Action {
     PersonStop,
     DropRequest,
     Resend,
+    OtherCreate,
+    PersonStart,
+    PersonIn,
     Crash,
     Boot,
 }
@@ -243,6 +266,9 @@ pub(crate) enum Mutation {
     InFencesTheLabel,
     RestoreDiesWithRequest,
     AdoptFencesOnlyPending,
+    AdoptedInFencesTheLabel,
+    PersonStartFencedAsRun,
+    PersonStartSkipsOpenRestore,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -271,7 +297,7 @@ impl StopFirstRestore {
         let slot = state.new.map(|new| InSlot {
             id: (),
             rotation: new.rot.core(),
-            made_by_run: true,
+            made_by_run: !state.new_theirs,
         });
         handoff::next(&RESTORED, state.marked, old.as_ref(), slot.as_ref())
     }
@@ -331,9 +357,15 @@ impl StopFirstRestore {
                 let rotation = state
                     .new
                     .map_or(CopyRotation::Pending, |new| new.rot.core());
+                let acting = (!self.has(Mutation::AdoptedInFencesTheLabel)).then_some(&*RESTORED);
+                let label = if state.new_theirs {
+                    &*THEIRS
+                } else {
+                    &*RESTORED
+                };
                 if self.refuses(
                     state,
-                    RunEffect::bring_up(Some(&RESTORED), Some(&RESTORED), &rotation),
+                    RunEffect::bring_up(acting, Some(label), &rotation),
                     Mutation::NoInFence,
                 ) {
                     state.fenced = Some(Fenced::In);
@@ -429,6 +461,10 @@ impl StopFirstRestore {
                 );
                 if fenced {
                     state.fenced = Some(Fenced::InOld);
+                } else if let Some(old) = state.old.as_mut()
+                    && old.rot == Rot::Pending
+                {
+                    old.running = true;
                 } else if let Some(old) = state.old
                     && old.rot == Rot::Held
                 {
@@ -479,6 +515,10 @@ impl StopFirstRestore {
             state.run = Some(Step::GoneNew);
             return;
         };
+        if new.running {
+            state.run = Some(Step::InNew);
+            return;
+        }
         let rotation = new.rot.core();
         if self.refuses(
             state,
@@ -578,6 +618,46 @@ impl StopFirstRestore {
         });
     }
 
+    fn open(state: &State) -> bool {
+        state.marked && state.refused
+    }
+
+    fn person_start(self, state: &mut State) {
+        if self.has(Mutation::PersonStartFencedAsRun) && state.refused {
+            state.starting = Starting::Refused;
+            return;
+        }
+        if let Some(old) = state.old.as_mut() {
+            old.running = true;
+        }
+        state.starting = Starting::Started;
+    }
+
+    fn person_in(self, state: &mut State) {
+        state.starting = Starting::Unrouted;
+        if (Self::open(state) && !self.has(Mutation::PersonStartSkipsOpenRestore))
+            || (self.has(Mutation::PersonStartFencedAsRun) && state.refused)
+        {
+            return;
+        }
+        let Some(old) = state.old else {
+            return;
+        };
+        if !old.running {
+            return;
+        }
+        let Some(to) = old.rot.moved(&RotationTarget::In {
+            run: Some(RESTORED.clone()),
+        }) else {
+            return;
+        };
+        state.old = Some(Container { rot: to, ..old });
+        Self::end_mark_by_write(state, to);
+        state.starting = Starting::Routed {
+            after_refusal: state.refused,
+        };
+    }
+
     fn person_stop(self, state: &mut State, read_running: bool) {
         state.person = Person::Done;
         let Some(old) = state.old.as_mut() else {
@@ -606,30 +686,33 @@ impl Model for StopFirstRestore {
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        vec![State {
-            old: Some(Container {
-                rot: Rot::In,
-                running: true,
-            }),
-            new: None,
-            marked: false,
-            refused: false,
-            run: Some(Step::HoldOld),
-            creating: Creating::Idle,
-            process: Process::Idle,
-            person: Person::Idle,
-            asks: 0,
-            crashes: 0,
-            booting: false,
-            late: false,
-            person_stopped: false,
-            undone: false,
-            acted: false,
-            stopped_by_run: false,
-            orphaned: false,
-            resent: false,
-            fenced: None,
-        }]
+        [(Rot::In, Step::HoldOld), (Rot::Pending, Step::StopOld)]
+            .into_iter()
+            .map(|(rot, first)| State {
+                old: Some(Container { rot, running: true }),
+                new: None,
+                marked: false,
+                refused: false,
+                run: Some(first),
+                creating: Creating::Idle,
+                process: Process::Idle,
+                person: Person::Idle,
+                asks: 0,
+                crashes: 0,
+                booting: false,
+                late: false,
+                person_stopped: false,
+                undone: false,
+                acted: false,
+                stopped_by_run: false,
+                orphaned: false,
+                resent: false,
+                new_theirs: false,
+                other_made: false,
+                starting: Starting::Idle,
+                fenced: None,
+            })
+            .collect()
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
@@ -696,6 +779,24 @@ impl Model for StopFirstRestore {
         }
         if state.refused && !state.resent && state.new.is_some() {
             actions.push(Action::Resend);
+        }
+        if !state.other_made
+            && state.new.is_none()
+            && state.creating == Creating::Idle
+            && state.run == Some(Step::Create)
+            && state.old.is_none_or(|old| !old.running)
+        {
+            actions.push(Action::OtherCreate);
+        }
+        match state.starting {
+            Starting::Idle
+                if state.old.is_some_and(|old| old.rot == Rot::Held)
+                    && (!Self::open(state) || self.has(Mutation::PersonStartSkipsOpenRestore)) =>
+            {
+                actions.push(Action::PersonStart);
+            }
+            Starting::Started => actions.push(Action::PersonIn),
+            Starting::Idle | Starting::Refused | Starting::Routed { .. } | Starting::Unrouted => {}
         }
     }
 
@@ -817,6 +918,16 @@ impl Model for StopFirstRestore {
                 }
             }
             Action::Resend => self.resend(&mut state),
+            Action::OtherCreate => {
+                state.other_made = true;
+                state.new_theirs = true;
+                state.new = Some(Container {
+                    rot: Rot::Pending,
+                    running: true,
+                });
+            }
+            Action::PersonStart => self.person_start(&mut state),
+            Action::PersonIn => self.person_in(&mut state),
             Action::Crash => {
                 state.crashes += 1;
                 state.booting = true;
@@ -845,6 +956,9 @@ impl Model for StopFirstRestore {
                 }
             }
         }
+        if state.new.is_none() {
+            state.new_theirs = false;
+        }
         Some(state)
     }
 
@@ -853,6 +967,7 @@ impl Model for StopFirstRestore {
             Property::always(ONE_RUNNING, |_, state: &State| {
                 !(state.old.is_some_and(|old| old.running)
                     && state.new.is_some_and(|new| new.running))
+                    || state.starting.started()
             }),
             Property::always(NO_LATE_EFFECT, |_, state: &State| !state.late),
             Property::always(OBLIGATION_OWNED, |_, state: &State| {
@@ -871,6 +986,8 @@ impl Model for StopFirstRestore {
             }),
             Property::always(RESTORED_CLEARS, |_, state: &State| {
                 state.process.releasing() != Some(Outcome::Restored)
+                    || state.new_theirs
+                    || state.person_stopped
                     || state.new.is_none_or(|new| new.rot != Rot::Pending)
             }),
             Property::sometimes(RESTORES_STOPPED, |_, state: &State| {
@@ -934,6 +1051,16 @@ impl Model for StopFirstRestore {
             Property::sometimes(RESTORES_AFTER_DROP, |_, state: &State| {
                 state.orphaned && state.process.releasing() == Some(Outcome::Restored)
             }),
+            Property::sometimes(LATE_IN_OF_ADOPTED_REFUSED, |_, state: &State| {
+                state.fenced == Some(Fenced::In) && state.new_theirs
+            }),
+            Property::sometimes(LATE_PENDING_RESTART_REFUSED, |_, state: &State| {
+                state.fenced == Some(Fenced::InOld)
+                    && state.old.is_some_and(|old| old.rot == Rot::Pending)
+            }),
+            Property::sometimes(PERSON_STARTS_AFTER_REFUSAL, |_, state: &State| {
+                person_restarted(state)
+            }),
         ]
     }
 }
@@ -946,7 +1073,7 @@ const BOUNDED: &str = "a Restore takes at most four steps per copy";
 const USER_STOP_WINS: &str = "no Restore starts or routes O after a person's stop of it";
 const ONLY_WHEN_ASKED: &str = "no Restore acts unless someone asked for one";
 const RESTORED_SERVES: &str = "a Restore ends Restored only with O In and running";
-const RESTORED_CLEARS: &str = "a Restore ends Restored only with no Pending N left";
+const RESTORED_CLEARS: &str = "a Restore ends Restored only with no Pending N of R's left, unless a person's stop ended the hand-off";
 const RESTORES_STOPPED: &str = "a Restore brings back an O that R stopped";
 const RESTORES_AFTER_CRASH: &str = "a Restore a crash cut off ends Restored after the boot";
 const KEEPS_IN_REPLACEMENT: &str = "a Restore keeps an N that is In";
@@ -963,6 +1090,23 @@ const LATE_RESEND_REFUSED: &str = "a resend of R's create landing after the refu
 const LATE_IN_OF_OLD_REFUSED: &str =
     "R's In of O, which an earlier run made, is refused after a person stopped O";
 const RESTORES_AFTER_DROP: &str = "a Restore whose caller stopped waiting ends Restored";
+const LATE_IN_OF_ADOPTED_REFUSED: &str =
+    "R's In of an N another run made, which R's create adopted running, is refused";
+const LATE_PENDING_RESTART_REFUSED: &str =
+    "R's restart of a Pending O it stopped is refused after the refusal";
+const PERSON_STARTS_AFTER_REFUSAL: &str =
+    "a person's start brings back In an O they stopped after R's refusal";
+
+fn person_restarted(state: &State) -> bool {
+    state.starting
+        == (Starting::Routed {
+            after_refusal: true,
+        })
+        && state.person_stopped
+        && state
+            .old
+            .is_some_and(|old| old.rot == Rot::In && old.running)
+}
 
 fn container_words(container: Option<Container>) -> String {
     container.map_or_else(
@@ -985,15 +1129,17 @@ fn story(path: &[(State, Option<Action>)]) -> String {
         led_by = *action;
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    O={} N={} marked={} refused={} next={:?} create={:?} restore={:?} person={:?}{}",
+            "{n:2}. {what}\n    O={} N={}{} marked={} refused={} next={:?} create={:?} restore={:?} person={:?} start={:?}{}",
             container_words(state.old),
             container_words(state.new),
+            if state.new_theirs { "(theirs)" } else { "" },
             state.marked,
             state.refused,
             state.run,
             state.creating,
             state.process,
             state.person,
+            state.starting,
             state
                 .fenced
                 .map_or_else(String::new, |fenced| format!(" fenced={fenced:?}")),
@@ -1021,6 +1167,9 @@ fn reads_as(action: Action) -> String {
         Action::PersonStop => "a person's stop of O lands".to_owned(),
         Action::DropRequest => "the Restore's caller stops waiting".to_owned(),
         Action::Resend => "a resend of R's create lands and adopts N".to_owned(),
+        Action::OtherCreate => "another run's create makes and starts N in R's slot".to_owned(),
+        Action::PersonStart => "a person's start of O starts it".to_owned(),
+        Action::PersonIn => "a person's start of O writes it In".to_owned(),
         Action::Crash => "the daemon crashes".to_owned(),
         Action::Boot => "the daemon boots; its boot pass runs".to_owned(),
     }
@@ -1029,7 +1178,7 @@ fn reads_as(action: Action) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Narrated, breaks, check};
+    use crate::harness::{Narrated, breaks, breaks_where, check, reaches};
     use stateright::Checker;
 
     impl Narrated for StopFirstRestore {
@@ -1122,5 +1271,42 @@ mod tests {
     #[test]
     fn an_adopting_resend_is_fenced_on_its_run() {
         breaks(mutated(Mutation::AdoptFencesOnlyPending), ONE_RUNNING);
+    }
+
+    #[test]
+    fn the_restart_of_a_pending_copy_is_fenced_on_the_run() {
+        breaks_where(
+            mutated(Mutation::InFencesTheLabel),
+            NO_LATE_EFFECT,
+            |path| {
+                path.last().is_some_and(|(state, _)| {
+                    state.stopped_by_run
+                        && state
+                            .old
+                            .is_some_and(|old| old.rot == Rot::Pending && old.running)
+                })
+            },
+        );
+    }
+
+    #[test]
+    fn the_in_of_an_adopted_copy_is_fenced_on_the_run_that_sends_it() {
+        breaks(mutated(Mutation::AdoptedInFencesTheLabel), NO_LATE_EFFECT);
+    }
+
+    #[test]
+    fn a_persons_start_waits_out_an_open_restore() {
+        breaks(
+            mutated(Mutation::PersonStartSkipsOpenRestore),
+            RESTORED_CLEARS,
+        );
+    }
+
+    #[test]
+    fn a_persons_start_is_not_fenced_as_the_holding_run() {
+        assert!(!reaches(
+            mutated(Mutation::PersonStartFencedAsRun),
+            person_restarted
+        ));
     }
 }
