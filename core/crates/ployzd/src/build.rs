@@ -441,8 +441,6 @@ async fn attempt(
                                     })?;
                             match confirmed {
                                 Ok(()) => Ok(crate::machine::Seen::Reaped),
-                                // Another admission holds the slot, perhaps recovering it in
-                                // vain while the Build's processes still run.
                                 Err(ployz_build::BuildError::Busy) => {
                                     Ok(crate::machine::Seen::Busy)
                                 }

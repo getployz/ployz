@@ -77,7 +77,7 @@ impl SealedStaging {
                         worker.as_str()
                     )));
                 }
-                Ok(_) => kill_processes_under(&cgroup, worker.as_str())?,
+                Ok(_) => kill_by_pidfd_under(&cgroup, worker.as_str())?,
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -217,11 +217,7 @@ impl Staged {
     }
 }
 
-/// SIGKILL every process in `directory`, the cgroup `worker` names, and in each cgroup under
-/// it. ployzd sees the cgroup tree read-only, so each process is held by a pidfd and checked to
-/// be in the worker before it is signalled.
-fn kill_processes_under(directory: &Path, worker: &str) -> io::Result<()> {
-    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+fn kill_by_pidfd_under(directory: &Path, worker: &str) -> io::Result<()> {
     let mut cgroups = vec![directory.to_owned()];
     while let Some(cgroup) = cgroups.pop() {
         let procs = match fs::read_to_string(cgroup.join("cgroup.procs")) {
@@ -229,27 +225,14 @@ fn kill_processes_under(directory: &Path, worker: &str) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        for pid in procs.lines().filter_map(|line| line.parse::<i32>().ok()) {
-            let Some(pid) = Pid::from_raw(pid) else {
-                continue;
-            };
-            let Ok(process) = pidfd_open(pid, PidfdFlags::empty()) else {
-                continue;
-            };
-            let Ok(cgroups_of) =
-                fs::read_to_string(format!("/proc/{}/cgroup", pid.as_raw_nonzero()))
-            else {
-                continue;
-            };
-            let inside = cgroups_of
-                .lines()
-                .filter_map(|line| line.strip_prefix("0::"))
-                .any(|path| path == worker || path.starts_with(&format!("{worker}/")));
-            if inside {
-                match pidfd_send_signal(&process, Signal::KILL) {
-                    Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                    Err(error) => return Err(error.into()),
-                }
+        for process in procs
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .filter_map(|pid| process_in(pid, worker))
+        {
+            match rustix::process::pidfd_send_signal(&process, rustix::process::Signal::KILL) {
+                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(error) => return Err(error.into()),
             }
         }
         let entries = match fs::read_dir(&cgroup) {
@@ -264,6 +247,17 @@ fn kill_processes_under(directory: &Path, worker: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn process_in(pid: i32, worker: &str) -> Option<std::os::fd::OwnedFd> {
+    let pid = rustix::process::Pid::from_raw(pid)?;
+    let process = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()?;
+    fs::read_to_string(format!("/proc/{}/cgroup", pid.as_raw_nonzero()))
+        .ok()?
+        .lines()
+        .filter_map(|line| line.strip_prefix("0::"))
+        .any(|path| path == worker || path.starts_with(&format!("{worker}/")))
+        .then_some(process)
 }
 
 /// A new file only its owner reads, holding `contents`.
