@@ -133,6 +133,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Deploy or drain places a Service with replica rows only on a Server advertising it, and a row whose matching Servers all lack it waits, naming them to upgrade, since an older daemon drops the rows and signs over a different spec",
     ),
     (
+        "ployz.container.retired-fence.v1",
+        "gated: a downgrade to a release lacking it takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
+    ),
+    (
         "ployz.volume.remove-exact.v1",
         "falls back: a Volume delete names the copy only when the Server listed that copy, which a Server lists only beside this route. A Volume read from an older Server is deleted by name, as before; a Server that listed the copy and then refuses the route keeps the Volume and is named to upgrade",
     ),

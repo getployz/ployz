@@ -216,6 +216,8 @@ macro_rules! rpc_catalog {
                 CONTAINER_REPLACES_CAPABILITY: ("ployz.container.replaces.v1", Container),
                 /// A Service spec may carry replica rows ([`RequestedServiceSpec::rows`](crate::RequestedServiceSpec::rows)), which the Machine reads and signs over.
                 PLACEMENT_ROWS_CAPABILITY: ("ployz.placement.rows.v1", Container),
+                /// A new TCP connection to a removed Container's bridge address gets a reset until the daemon hands that address to a new Container, which clears it first. A release that doesn't advertise this never clears one.
+                RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
             }
         }
     };
