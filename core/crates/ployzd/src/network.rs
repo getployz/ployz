@@ -29,7 +29,7 @@ pub use endpoints::{DiscoveredNetwork, discover_network};
 pub(crate) use endpoints::{has_ipv4_route, interface_addresses};
 pub use firewall::{
     BridgeFence, FENCE_FILE, Installed, Restored, apply_firewall_rules, fence_active,
-    fence_builder, remove_fence, remove_unknown_retired, restore_fence,
+    fence_builder, remove_fence, remove_unknown_fence, remove_unknown_retired, restore_fence,
 };
 pub(crate) use linux::bridge;
 pub use linux::bridge::DOCKER_NETWORK_NAME;

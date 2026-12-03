@@ -1377,13 +1377,6 @@ pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), Network
     }
 }
 
-/// Take the reset fence out once a release whose daemon doesn't advertise it runs: its hook,
-/// then PLOYZ-RETIRED with every address it fences. That daemon would never clear an address
-/// it hands out again, and nothing it runs writes the chain back.
-///
-/// # Errors
-///
-/// Returns why iptables couldn't delete the hook or the chain.
 pub fn remove_unknown_retired(running: &ContractDescription) -> Result<(), NetworkError> {
     if running.supports(RETIRED_FENCE_CAPABILITY) {
         return Ok(());
@@ -1391,6 +1384,14 @@ pub fn remove_unknown_retired(running: &ContractDescription) -> Result<(), Netwo
     let _writer = writer();
     retired_hook().delete()?;
     remove_retired_chain()
+}
+
+pub fn remove_unknown_fence(data_dir: &Path) -> Result<(), NetworkError> {
+    let knows_the_fence = data_dir.join(FENCE_FILE).exists();
+    if knows_the_fence {
+        return Ok(());
+    }
+    remove_fence()
 }
 
 fn remove_retired_chain() -> Result<(), NetworkError> {
@@ -1856,8 +1857,6 @@ mod tests {
         );
     }
 
-    /// A downgrade to a release without the reset fence takes it out, and a later daemon
-    /// that has it builds it again.
     #[test]
     #[ignore = "needs root and ip netns"]
     fn a_release_without_the_reset_fence_loses_it_until_one_with_it_starts() {

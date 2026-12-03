@@ -297,22 +297,12 @@ pub(super) fn remove_fence_files(systemd_dir: &Path, data_dir: &Path) -> Result<
     Ok(())
 }
 
-/// Once the release now running is ready, take out each fence its daemon doesn't know. The
-/// reset fence goes when `running` doesn't advertise it. When its daemon wrote no fence file,
-/// it doesn't know the container network fence, which would drop its own Containers' traffic.
-/// Run only after this release's daemon stopped, whose keeper would put either back.
-pub(super) fn remove_unknown_fence(
-    data_dir: &Path,
-    running: &ContractDescription,
-) -> Result<(), Error> {
-    crate::network::remove_unknown_retired(running).map_err(|error| Error::Command {
+pub(super) fn remove_unknown_fences(data_dir: &Path, running: &RunningDaemon) -> Result<(), Error> {
+    crate::network::remove_unknown_retired(&running.0).map_err(|error| Error::Command {
         stage: "remove reset fence".into(),
         message: ployz_core::error_chain::inline(&error),
     })?;
-    if data_dir.join(crate::network::FENCE_FILE).exists() {
-        return Ok(());
-    }
-    crate::network::remove_fence().map_err(|error| Error::Command {
+    crate::network::remove_unknown_fence(data_dir).map_err(|error| Error::Command {
         stage: "remove container network fence".into(),
         message: ployz_core::error_chain::inline(&error),
     })
@@ -699,10 +689,12 @@ async fn run_docker_script() -> Result<(), Error> {
     Ok(())
 }
 
+pub(super) struct RunningDaemon(ContractDescription);
+
 pub(super) async fn verify_running_daemon(
     paths: &InstallPaths,
     target: &MachineVersion,
-) -> Result<ContractDescription, Error> {
+) -> Result<RunningDaemon, Error> {
     systemctl(
         "check daemon readiness",
         ["is-active", "--quiet", Unit::Ployz.name()],
@@ -736,7 +728,9 @@ pub(super) async fn verify_running_daemon(
             ));
         }
     }
-    verify_daemon_contract(&paths.socket(), target).await
+    verify_daemon_contract(&paths.socket(), target)
+        .await
+        .map(RunningDaemon)
 }
 
 /// The process systemd currently runs as `ployz.service`'s main process.

@@ -49,8 +49,6 @@ if [ -e "$root/crashing-$version" ]; then start; fi
 read -r pid < "$root/main-pid"; echo "$pid" ;;
 esac"#;
 
-/// iptables holding the reset fence's hook and PLOYZ-RETIRED until each is deleted. It holds
-/// nothing else.
 const RESET_FENCE_IPTABLES: &str = r#"root="$PLOYZ_INSTALLER_CONTRACT_ROOT"
 echo "iptables $*" >> "$root/iptables.log"
 case "$*" in
@@ -758,15 +756,23 @@ impl tonic::codegen::Service<http::Request<tonic::body::Body>> for FakeMachineAp
         Box::pin(async move {
             Ok(
                 tonic::server::Grpc::new(tonic::codec::ProstCodec::default())
-                    .unary(Contract(running, fence_aware), request)
+                    .unary(
+                        Contract {
+                            version: running,
+                            fence_aware,
+                        },
+                        request,
+                    )
                     .await,
             )
         })
     }
 }
 
-/// The running version, and whether it advertises the reset fence.
-struct Contract(String, bool);
+struct Contract {
+    version: String,
+    fence_aware: bool,
+}
 
 impl tonic::server::UnaryService<OpaquePayload> for Contract {
     type Response = OpaquePayload;
@@ -777,9 +783,9 @@ impl tonic::server::UnaryService<OpaquePayload> for Contract {
             RpcResponse::from(ContractDescription {
                 machine_id: MachineId::random(),
                 protocol_major: PROTOCOL_MAJOR,
-                daemon_version: self.0.clone(),
+                daemon_version: self.version.clone(),
                 capabilities: self
-                    .1
+                    .fence_aware
                     .then(|| CapabilityName::parse(ployz_core::RETIRED_FENCE_CAPABILITY).unwrap())
                     .into_iter()
                     .collect(),

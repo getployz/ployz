@@ -411,7 +411,7 @@ async fn install_locked(
         let running = verify_running_daemon(paths, &target).await?;
         finished("Started ployzd", started);
         if downgrade {
-            host::remove_unknown_fence(paths.layout.data_dir(), &running)?;
+            host::remove_unknown_fences(paths.layout.data_dir(), &running)?;
         }
         Readiness::Running
     };

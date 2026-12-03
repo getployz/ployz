@@ -221,7 +221,7 @@ async fn restore(
         super::systemctl("restart unit", ["restart", unit])?;
     }
     let running = super::host::verify_running_daemon(paths, previous).await?;
-    super::host::remove_unknown_fence(paths.layout.data_dir(), &running)?;
+    super::host::remove_unknown_fences(paths.layout.data_dir(), &running)?;
     units_restored
 }
 
