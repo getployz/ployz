@@ -195,10 +195,14 @@ async fn run_deployment_in(
     let root = crate::trace::run(&run.deployment.trace_id(), run.deployment.as_str());
     let span = root.span.clone();
     async move {
+        let pins = matches!(operator, Operator::Cloud);
         let claimed = run.claim(operator).await?;
-        let claimed = match run.pin_tags(claimed).await? {
-            Ok(claimed) => claimed,
-            Err(failure) => return run.not_executed(failure).await,
+        let claimed = match pins {
+            true => match run.pin_tags(claimed).await? {
+                Ok(claimed) => claimed,
+                Err(failure) => return run.not_executed(failure).await,
+            },
+            false => claimed,
         };
         let builder_of = match super::preparation::image_builders(&claimed.input) {
             Ok(builder_of) => builder_of,

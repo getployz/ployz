@@ -17,7 +17,6 @@ const STALE_AFTER_SECS: i64 = 5 * 60;
 pub struct ImageFreshness {
     /// Its name in Saved State.
     pub service: ServiceName,
-    /// Its node ID.
     pub id: String,
     pub auto_deploy: bool,
     /// Its Saved image, a tag.
