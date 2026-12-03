@@ -4,10 +4,6 @@
 
 use ployz_core::{KnownCopy, NoWriterCase, Operator, no_writer_observation};
 
-/// The refusal a plain Deploy of Volume `name` reads when no Server can mount its writer:
-/// what was observed, then the way back `operator` can take. Moves are Cloud's: the CLI alone
-/// is told that stopping one needs Cloud. With no Move under way, the CLI alone is told that
-/// `ployz volume rm` starts over empty, unless no copy is left, when both are.
 #[must_use]
 pub(crate) fn no_writer_message(name: &str, copies: &[KnownCopy], operator: Operator) -> String {
     let observed = no_writer_observation(name, copies);

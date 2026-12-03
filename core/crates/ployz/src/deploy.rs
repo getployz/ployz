@@ -1370,8 +1370,6 @@ impl Unfit {
         }
     }
 
-    /// What to do. A Server this plan doesn't list may already hold the Volume and serve
-    /// writes from it, so its advice never calls the Volume empty.
     fn remedy(self, volume: &str, machine: &str) -> String {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
