@@ -3112,7 +3112,9 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
     store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
 
     assert_eq!(close(H2, false).unwrap(), GithubCohort::Waiting);
-    assert_eq!(close(H2, true).unwrap_err().code, RpcErrorCode::NotFound);
+    let other = close(H2, true).unwrap_err();
+    assert_eq!(other.code, RpcErrorCode::Conflict);
+    assert_eq!(other.details.get("reason"), Some(&json!("other_commit")));
     assert_eq!(
         close(H1, false).unwrap(),
         GithubCohort::Closed {
@@ -3221,6 +3223,17 @@ fn a_run_that_checks_in_late_with_no_build_is_told_none_is_coming() {
         refused.details.get("reason"),
         Some(&serde_json::json!("no_build"))
     );
+
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let late = store
+        .github_close_cohort(&push_claims(78), H1, true)
+        .expect_err("its builds were still starting");
+    assert_eq!(late.code, RpcErrorCode::Unavailable);
+    assert_eq!(late.details.get("reason"), Some(&json!("starting")));
 }
 
 #[test]

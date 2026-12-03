@@ -156,14 +156,20 @@ fn build_under_rule(
     check_out(&source, &commit.to_string())?;
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let runtime = runtime()?;
-    let checked_in: rule::CheckIns = runtime.block_on(until_cancelled(
+    let checked_in: rule::CheckIns = match runtime.block_on(until_cancelled(
         &cancellation,
         cloud.post(
             &oidc,
             "/api/builds/check-in",
             &json!({"commit": commit, "every": true}),
         ),
-    ))?;
+    )) {
+        Err(error) if error.report().details.get("reason") == Some(&json!("no_build")) => {
+            crate::ui::note("Ployz Cloud has nothing for this run to build.");
+            return Ok(out.end());
+        }
+        checked_in => checked_in?,
+    };
     let rule::Taken {
         builds,
         failed,

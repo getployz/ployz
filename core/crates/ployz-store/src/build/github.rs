@@ -1328,6 +1328,7 @@ pub(crate) fn github_close_cohort(
     }
     let at = crate::storage::now().unsigned_abs();
     let mut accepted = Vec::new();
+    let mut refused = None;
     for (stored, services) in &locked {
         for (service, _) in services.iter() {
             let id = GithubBuildId {
@@ -1338,14 +1339,30 @@ pub(crate) fn github_close_cohort(
             let Some(GithubHold::Dispatched { run }) = row.building_on(run_id).cloned() else {
                 continue;
             };
-            let takes = takes_github_runs(stored)
-                && row
-                    .commit
-                    .as_ref()
-                    .is_some_and(|pinned| pinned.as_str() == commit)
-                && github_authorize(tx, &id, claims).is_ok()
-                && github_rule(tx, &id)?.is_some();
-            if !takes {
+            if !takes_github_runs(stored) || github_rule(tx, &id)?.is_none() {
+                continue;
+            }
+            // A held build this run can't take says why, naming nothing of its Organization.
+            match github_authorize(tx, &id, claims) {
+                Ok(_) => {}
+                Err(error) if error.code == RpcErrorCode::Unauthenticated => {
+                    refused.get_or_insert(error);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            if row
+                .commit
+                .as_ref()
+                .is_none_or(|pinned| pinned.as_str() != commit)
+            {
+                refused.get_or_insert(
+                    RpcError::conflict(
+                        "This run checked out another commit than the one its build pins"
+                            .to_owned(),
+                    )
+                    .with_details(json!({ "reason": "other_commit" })),
+                );
                 continue;
             }
             let github = GithubHold::Accepted { run, at };
@@ -1363,6 +1380,16 @@ pub(crate) fn github_close_cohort(
     if accepted.is_empty() {
         if !late {
             return Ok(GithubCohort::Waiting);
+        }
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+        if pending {
+            return Err(RpcError::unavailable(
+                "Ployz was still starting this push's builds when the run stopped waiting for them. Deploy again to build it."
+                    .to_owned(),
+            )
+            .with_details(json!({ "reason": "starting" })));
         }
         return Err(
             RpcError::not_found("No build holds this run yet".to_owned())

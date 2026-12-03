@@ -396,6 +396,11 @@ impl Cloud {
                 )
             })?;
         let status = response.status();
+        let reason = response
+            .headers()
+            .get("ployz-refusal-reason")
+            .and_then(|reason| reason.to_str().ok())
+            .map(str::to_owned);
         if status.is_success() {
             return response.json().await.map_err(|error| {
                 Error::caused(
@@ -429,7 +434,7 @@ impl Cloud {
                 "Ployz Cloud refused the build (HTTP {}): {message}",
                 status.as_u16()
             ),
-            serde_json::json!({ "status": status.as_u16() }),
+            serde_json::json!({ "status": status.as_u16(), "reason": reason }),
         ))
     }
 }
