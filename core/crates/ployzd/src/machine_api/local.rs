@@ -19,6 +19,7 @@ use ployz_core::{
     metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
+use tracing::Instrument as _;
 
 use super::provenance::Provenance;
 use crate::{
@@ -1033,10 +1034,21 @@ impl MachineRpc for MachineService {
             Ok(replicated) => replicated,
             Err(error) => return respond(error),
         };
-        let rows = match replicated.services_ingress_routes(&request.services).await {
+        let span = tracing::info_span!(
+            target: crate::trace::TARGET,
+            "routes.rows",
+            routes.services = request.services.len(),
+            routes.rows = tracing::field::Empty,
+        );
+        let rows = match replicated
+            .services_ingress_routes(&request.services)
+            .instrument(span.clone())
+            .await
+        {
             Ok(rows) => rows,
             Err(error) => return respond(cluster_store_error(error)),
         };
+        span.record("routes.rows", rows.len());
         // As in `read_routes`, the rows come before the membership sample they are judged by.
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
