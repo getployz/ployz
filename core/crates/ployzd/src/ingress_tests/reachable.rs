@@ -219,6 +219,32 @@ fn a_new_copy_without_the_hostname_acks_its_route_while_the_old_copy_still_publi
 }
 
 #[test]
+fn a_service_taking_over_a_hostname_its_old_owner_still_publishes_acks_its_route() {
+    let mut receiver = copy(2, machine('b'), CopyRotation::In);
+    receiver
+        .try_update(|parts| {
+            parts.created_at_unix_nanos = 1;
+            parts.resolved_spec.service_id = "b".repeat(32).parse().unwrap();
+            parts.resolved_spec.name = "web".parse().unwrap();
+        })
+        .unwrap();
+    let next = pass(
+        [copy(1, machine('a'), CopyRotation::In), receiver],
+        &[],
+        &first_routed(),
+    );
+
+    assert_eq!(next.dialed, Some(BTreeSet::from([1])));
+    assert_eq!(
+        next.acked
+            .iter()
+            .map(|id| id.as_str().chars().next().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(['1', '2'])
+    );
+}
+
+#[test]
 fn a_released_withdrawal_puts_the_copy_back_in_caddy() {
     let withdrawn = pass(
         [observed(

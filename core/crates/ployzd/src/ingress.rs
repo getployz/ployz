@@ -543,12 +543,17 @@ fn next_pass(
     (pass.routes, projection)
 }
 
-/// A copy Caddy would publish acks only once a listener dials it; any other copy acks its
-/// route, as Internal DNS reads it.
+/// A copy Caddy publishes under a hostname its Service owns acks only once a listener
+/// dials it; any other copy acks its route, as Internal DNS reads it.
 fn route_acks(
     projection: &IngressProjection,
     routes: &ProxyRoutes,
 ) -> BTreeMap<QualifiedService, IngressRouteAck> {
+    let owned: BTreeSet<_> = projection
+        .sites
+        .iter()
+        .filter_map(|site| Some((&site.publication.as_ref()?.owner, &site.hostname)))
+        .collect();
     let dialed = dials(projection, routes, Listeners::WithDoor);
     routes
         .iter()
@@ -557,11 +562,11 @@ fn route_acks(
                 .iter()
                 .map(ServingContainer::as_observation)
                 .filter(|copy| {
-                    !copy
-                        .resolved_spec
-                        .ports
-                        .iter()
-                        .any(|port| matches!(port, PortPublication::Ingress { .. }))
+                    let published = copy.resolved_spec.ports.iter().any(|port| {
+                        matches!(port, PortPublication::Ingress { hostname, .. }
+                            if owned.contains(&(service, hostname)))
+                    });
+                    !published
                         || dialed
                             .get(service)
                             .is_some_and(|dials| dials.contains_key(&copy.container_id))
