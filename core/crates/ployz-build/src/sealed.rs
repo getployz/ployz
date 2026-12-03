@@ -252,9 +252,13 @@ fn kill_processes_under(directory: &Path, worker: &str) -> io::Result<()> {
                 }
             }
         }
-        for entry in fs::read_dir(&cgroup)? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
+        let entries = match fs::read_dir(&cgroup) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 cgroups.push(entry.path());
             }
         }
