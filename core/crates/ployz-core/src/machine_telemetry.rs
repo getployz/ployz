@@ -106,6 +106,7 @@ impl<'de> Deserialize<'de> for BridgeEndpointCapacity {
             bridge_usable_endpoints: u64,
             bridge_attached_endpoints: u64,
             bridge_free_endpoints: u64,
+            #[serde(default)]
             bridge_free_addresses: FreeAddresses,
         }
 
@@ -306,15 +307,20 @@ mod tests {
         );
     }
 
-    /// A Server that reports no free addresses by part reports nothing a Deploy can use.
     #[test]
-    fn endpoint_counts_without_free_addresses_cannot_deserialize() {
-        assert!(
-            serde_json::from_str::<BridgeEndpointCapacity>(
-                r#"{"bridge_usable_endpoints":5,"bridge_attached_endpoints":2,"bridge_free_endpoints":3}"#,
-            )
-            .is_err()
-        );
+    fn endpoint_counts_without_free_addresses_leave_no_room_in_any_part() {
+        let capacity = serde_json::from_str::<BridgeEndpointCapacity>(
+            r#"{"bridge_usable_endpoints":5,"bridge_attached_endpoints":2,"bridge_free_endpoints":3}"#,
+        )
+        .unwrap();
+        for part in [
+            AddressPart::Open,
+            AddressPart::Preview,
+            AddressPart::SignedData,
+            AddressPart::Free,
+        ] {
+            assert_eq!(capacity.free_in(part), 0);
+        }
     }
 
     #[test]

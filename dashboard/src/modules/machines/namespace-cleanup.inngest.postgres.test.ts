@@ -22,7 +22,7 @@ import { withRows } from "#/test/organization-runtime";
 const organizationId = "00000000-0000-4000-8000-000000000c01";
 const userId = "00000000-0000-4000-8000-000000000c02";
 const caller = { organizationId, userId };
-const data: DataLossIdentity = { kind: "docker_volume", id: { machine_id: "a".repeat(32) as MachineId, name: "left-behind_data" } };
+const data: DataLossIdentity = { kind: "docker_volume", id: { machine_id: "a".repeat(32) as MachineId, name: "left-behind_data", incarnation: "zfs:7:1" } };
 const cache: DataLossIdentity = { kind: "docker_volume", id: { machine_id: "b".repeat(32) as MachineId, name: "left-behind_cache" } };
 
 const inngest = new Inngest({ id: "namespace-cleanup-test" });

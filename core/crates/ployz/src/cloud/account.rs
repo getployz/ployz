@@ -29,7 +29,7 @@ pub(crate) use calls::{
 };
 pub(crate) use credential::{
     Credential, TokenFrom, acting_in, acts_with_token, agent, credential, env_token, from_env,
-    named_cloud,
+    named_cloud, only_retired_token_set,
 };
 pub(crate) use org::{
     OrganizationEntry, Target, heard_as_agent, new_organization, organizations,

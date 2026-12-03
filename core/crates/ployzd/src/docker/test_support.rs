@@ -857,7 +857,7 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
                     "Name":name,
                     "Driver":"ployz",
                     "Mountpoint":format!("/var/lib/ployz-volumes/{name}"),
-                    "Status":{"bound_bytes":1073741824,"used_bytes":4096}
+                    "Status":{"bound_bytes":1073741824,"used_bytes":4096,"incarnation":"zfs:7:1"}
                 }),
             )
         } else if name == "malformed" {

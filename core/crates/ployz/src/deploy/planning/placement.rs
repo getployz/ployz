@@ -1778,7 +1778,7 @@ fn container_fate(
 
 /// A copy another run left Pending, Held or Out is not routed, so it is no
 /// replica until replaced. A copy with no recorded rotation predates rotation.
-fn serving_rotation(observation: &ContainerObservation) -> bool {
+pub(super) fn serving_rotation(observation: &ContainerObservation) -> bool {
     match &observation.rotation {
         None | Some(CopyRotation::In) => true,
         Some(CopyRotation::Pending | CopyRotation::Held(_) | CopyRotation::Out) => {

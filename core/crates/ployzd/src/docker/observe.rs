@@ -399,6 +399,7 @@ impl ContainerRuntime {
         let VolumeInventory {
             mut volumes,
             failures,
+            ..
         } = self.volumes().list_volumes(&machine_id).await?;
         match sink
             .plugin

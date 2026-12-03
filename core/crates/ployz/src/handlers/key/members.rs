@@ -78,6 +78,16 @@ impl Roster {
     /// Refuses naming the Members too old for scoped keys, and when the Members name no
     /// Cluster key or two.
     pub(in crate::handlers) async fn read(client: &mut Client) -> Result<Self, Error> {
+        match Self::survey(client).await? {
+            Survey::Ready(roster) => Ok(*roster),
+            Survey::Outdated(outdated) => Err(Error::conflict(format!(
+                "{} need an upgrade for CI and agent keys. Nothing changed.",
+                outdated.names()
+            ))),
+        }
+    }
+
+    pub(in crate::handlers) async fn survey(client: &mut Client) -> Result<Survey, Error> {
         let reach = Reach::every_member(client).await?;
         let (answers, gaps) = reach
             .fan_out(|machine_id| inspect(client.clone(), machine_id))
@@ -94,17 +104,14 @@ impl Roster {
             }
         }
         if !outdated.is_empty() {
-            return Err(Error::conflict(format!(
-                "{} need an upgrade for CI and agent keys. Nothing changed.",
-                outdated.join(", ")
-            )));
+            return Ok(Survey::Outdated(Outdated(outdated)));
         }
         let gaps = reach.named(gaps);
-        Ok(Self {
+        Ok(Survey::Ready(Box::new(Self {
             members,
             gaps,
             reach,
-        })
+        })))
     }
 
     /// Refuse unless every Member answered: a key change must reach them all.
@@ -166,6 +173,33 @@ impl Roster {
             .map(|member| member.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+pub(in crate::handlers) enum Survey {
+    Ready(Box<Roster>),
+    Outdated(Outdated),
+}
+
+pub(in crate::handlers) struct Outdated(Vec<String>);
+
+impl Outdated {
+    pub(in crate::handlers) fn names(&self) -> String {
+        self.0.join(", ")
+    }
+
+    pub(in crate::handlers) fn upgrade(&self, matches: &clap::ArgMatches) -> String {
+        let mut words = vec!["server", "upgrade", "stable"];
+        words.extend(self.0.iter().map(String::as_str));
+        let line = crate::cli::Rerun::then(matches, &words)
+            .without("context")
+            .line();
+        if crate::cli::connection(matches).is_none()
+            && std::env::var_os(crate::env::CONTEXT).is_some()
+        {
+            return format!("unset {} && {line}", crate::env::CONTEXT);
+        }
+        line
     }
 }
 

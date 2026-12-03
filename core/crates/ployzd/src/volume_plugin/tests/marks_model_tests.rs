@@ -59,11 +59,12 @@ fn a_pull_records_the_newest_snapshot_after_every_mark_it_clears() {
 #[test]
 fn a_landing_clears_pulled_then_sets_seed_then_promote() {
     assert_eq!(
-        Marks::landed("99"),
+        Marks::landed("99", 3),
         [
             inherit(Mark::Pulled),
             set(Mark::Seed, "99"),
             set(Mark::Promote, "on"),
+            set(Mark::Generation, "3"),
         ]
     );
 }

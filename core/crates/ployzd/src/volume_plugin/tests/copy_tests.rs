@@ -114,6 +114,22 @@ fn state(test: &TestDir) -> Vec<(String, String)> {
     files
 }
 
+type Files = Vec<(String, String)>;
+
+fn split_generations(state: Files) -> (Files, Vec<(String, u64)>) {
+    let (generations, rest): (Vec<_>, Vec<_>) = state
+        .into_iter()
+        .partition(|(path, _)| path.ends_with("/ployz:generation"));
+    let generations = generations
+        .into_iter()
+        .map(|(path, value)| {
+            let value = value.trim().parse().unwrap();
+            (path, value)
+        })
+        .collect();
+    (rest, generations)
+}
+
 /// Runs `request` clean, then once per effect command with that command failing, and
 /// checks the resend ends in the clean run's reply and state.
 async fn converges_after_each_failure(
@@ -146,7 +162,21 @@ async fn converges_after_each_failure(
         );
         let resent = post(&socket, route, request.clone()).await;
         assert_eq!(resent, clean, "resend after {step} failed");
-        assert_eq!(state(&test), end, "state after {step} failed");
+        let (now, generations) = split_generations(state(&test));
+        let (then, clean_generations) = split_generations(end.clone());
+        assert_eq!(now, then, "state after {step} failed");
+        assert_eq!(
+            generations.len(),
+            clean_generations.len(),
+            "after {step} failed"
+        );
+        for ((path, raised), (clean_path, once)) in generations.iter().zip(&clean_generations) {
+            assert_eq!(path, clean_path, "after {step} failed");
+            assert!(
+                raised >= once,
+                "{path} after {step} failed: {raised} < {once}"
+            );
+        }
         server.abort();
     }
 }
@@ -516,6 +546,7 @@ async fn the_writer_route_promotes_a_pulled_slot() {
         effects(&commands(&test)),
         [
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
+            "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
             "zfs set ployz:epoch=2 tank/ployz-mirror/data/fs",
             "zfs set ployz:promote=on tank/ployz-mirror/data/fs",
             "zfs rename tank/ployz-mirror/data/fs tank/ployz/data",
@@ -3092,7 +3123,7 @@ async fn docker_sees_a_cut_root_through_its_slot_until_the_root_is_back() {
 
     assert_eq!(
         post(&socket, "/VolumeDriver.Get", json!({"Name": "data"})).await,
-        json!({"Volume": {"Name": "data", "Mountpoint": "", "Status": {"bound_bytes": 1073741824, "used_bytes": 0}}, "Err": ""})
+        json!({"Volume": {"Name": "data", "Mountpoint": "", "Status": {"bound_bytes": 1073741824, "used_bytes": 0, "incarnation": "zfs:1:0"}}, "Err": ""})
     );
     let mount = post(
         &socket,

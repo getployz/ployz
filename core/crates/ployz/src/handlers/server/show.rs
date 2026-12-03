@@ -26,6 +26,13 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
             Some(mut client) => {
                 let mut machines = client.machines().await?;
                 crate::cluster::published_machine_storage(&mut machines);
+                client
+                    .observe_machine_storage(
+                        machines
+                            .iter_mut()
+                            .filter(|observed| observed.machine.runtime.daemon_version == "0.3.19"),
+                    )
+                    .await;
                 (machines, client.entry_machine())
             }
             None => (Vec::new(), None),
@@ -886,6 +893,28 @@ mod tests {
              peer = machine-3 1.2 ms\n\
              management = cli-5ec2b97c41404ba093fc78cf6489, cloud\n\
              upgrade = to 0.3.0-beta.7 failed at activating: systemd refused the unit\n"
+        );
+    }
+
+    #[test]
+    fn a_0_3_19_inspect_without_free_addresses_by_part_shows_storage_and_docker_disk() {
+        let details: MachineDetails = serde_json::from_str(
+            r#"{"id":"8d996790baf04c20b81cdbf8c7897016","phase":"participating","machine":{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"id":"8d996790baf04c20b81cdbf8c7897016","name":"s1","subnet":"10.210.0.0/24","public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"public_ip":"5.39.66.176","advertised_endpoints":[],"runtime":{"daemon_version":"0.3.19","docker_version":"29.7.0","hostname":"s1","architecture":"x86_64","os_pretty_name":"Ubuntu 24.04.4 LTS","kernel_version":"6.8.0-117-generic","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":7516192768,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"management_identity":null,"leaving":false},"build_concurrency":null},"public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"advertised_endpoints":["5.39.66.176:51820"],"store_version":{},"rtts":[],"management_clients":[],"founding":{"kind":"unrecorded"},"telemetry":{"scope":"full","host":{"observed_at_unix_seconds":1792333856,"managed_containers":2,"cpu_count":2,"load_average_milli":20,"memory_total_bytes":4106260480,"memory_available_bytes":2894979072,"docker_root_total_bytes":73635184640,"docker_root_free_bytes":47283404800},"bridge":{"bridge_usable_endpoints":253,"bridge_attached_endpoints":2,"bridge_free_endpoints":251}},"storage":{"state":"pool","size_bytes":10737418240,"used_bytes":1073741824,"free_bytes":9663676416}}"#,
+        )
+        .unwrap();
+        let mut out = anstream::StripStream::new(Vec::new());
+        record(&details).write(&mut out, false).unwrap();
+        let shown = String::from_utf8(out.into_inner()).unwrap();
+        assert!(shown.contains("server = s1\n"), "{shown}");
+        assert!(
+            shown.contains(
+                "storage = Managed volumes available (10.7 GB, 1.1 GB used, 9.7 GB free)\n"
+            ),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("docker disk = 47.3 GB free of 73.6 GB\n"),
+            "{shown}"
         );
     }
 
