@@ -892,9 +892,9 @@ impl Check {
                 .iter()
                 .map(ServiceContainer::as_observation)
         };
-        let open = Handoffs::open(copies());
+        let not_switched = Handoffs::not_switched(copies());
         let mut stopped: Vec<&ContainerObservation> = copies()
-            .filter(|copy| !down.contains(&copy.machine_id) && open.holds(copy))
+            .filter(|copy| !down.contains(&copy.machine_id) && not_switched.holds(copy))
             .collect();
         if stopped.is_empty() {
             return None;
@@ -947,7 +947,7 @@ impl Check {
                 // A copy with no recorded rotation predates rotations, and deploys keep it.
                 copy.rotation == Some(CopyRotation::Pending)
                     && !down.contains(&copy.machine_id)
-                    && !handoffs.owns(copy)
+                    && !handoffs.awaits_restore(copy)
             })
             .collect();
         if left.is_empty() {

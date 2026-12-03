@@ -1156,7 +1156,7 @@ impl Client {
         let mut tasks = JoinSet::new();
         let mut task_targets = HashMap::new();
         for copy in copies {
-            if handoffs.holds(copy) || handoffs.owns(copy) {
+            if handoffs.holds(copy) || handoffs.awaits_restore(copy) {
                 continue;
             }
             let (machine_id, container_id) = (copy.machine_id, copy.container_id);
@@ -2043,9 +2043,11 @@ async fn change_container_rpc(
     cancellation: &CancellationToken,
 ) -> Result<Option<HandedBack>, RpcError> {
     match action {
-        ContainerAction::Start => cleanup::service_start(client, machine_id, container_id)
-            .await
-            .and_then(handed_back),
+        ContainerAction::Start => {
+            cleanup::start_or_take_back_handoff(client, machine_id, container_id)
+                .await
+                .and_then(handed_back)
+        }
         ContainerAction::Restart => {
             cleanup::user_restart(client, machine_id, container_id, stop, cancellation)
                 .await

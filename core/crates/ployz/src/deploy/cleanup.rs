@@ -791,7 +791,7 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     start_observed(client, &observe(client, machine_id, container_id).await?).await
 }
 
-pub(crate) async fn service_start<C: CopyLifecycle>(
+pub(crate) async fn start_or_take_back_handoff<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
     container_id: &ContainerId,
@@ -885,7 +885,9 @@ impl Handoffs {
         handoffs
     }
 
-    pub(crate) fn open<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
+    pub(crate) fn not_switched<'a>(
+        copies: impl IntoIterator<Item = &'a ContainerObservation>,
+    ) -> Self {
         let copies = copies.into_iter().collect::<Vec<_>>();
         let routed = copies
             .iter()
@@ -907,7 +909,7 @@ impl Handoffs {
         })
     }
 
-    pub(crate) fn owns(&self, copy: &ContainerObservation) -> bool {
+    pub(crate) fn awaits_restore(&self, copy: &ContainerObservation) -> bool {
         copy.handed_off.is_none()
             && *copy.rotation() != CopyRotation::In
             && self.replacements.contains(&copy.container_id)

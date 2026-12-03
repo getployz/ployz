@@ -187,14 +187,16 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
         )
         .await
         .map(|()| None),
-        Command::Start => match cleanup::service_start(&recording, &machine, &copy).await {
-            Ok(ServiceStarted::Started(started)) => Ok(Some(started)),
-            Ok(ServiceStarted::HandedBack(back)) => {
-                handed_back = Some(back);
-                Ok(None)
+        Command::Start => {
+            match cleanup::start_or_take_back_handoff(&recording, &machine, &copy).await {
+                Ok(ServiceStarted::Started(started)) => Ok(Some(started)),
+                Ok(ServiceStarted::HandedBack(back)) => {
+                    handed_back = Some(back);
+                    Ok(None)
+                }
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
-        },
+        }
         Command::Restart => cleanup::user_restart(
             &recording,
             &machine,
