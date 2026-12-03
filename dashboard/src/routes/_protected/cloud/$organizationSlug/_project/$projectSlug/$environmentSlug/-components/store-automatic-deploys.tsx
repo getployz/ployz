@@ -46,8 +46,12 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   const view = read.value;
   const kept = keptRule(view);
   const keptBranch = kept !== null && "branch" in kept.source ? kept.source : null;
-  const keptImages = kept !== null && !("branch" in kept.source) ? kept.source : null;
   const on = ruleOn(view);
+  const tracked = (view.sources ?? []).flatMap((source) => source.branch ? [{ repository_id: source.repository_id, branch: source.branch }] : []);
+  const branch = keptBranch === null ? null
+    : on ? keptBranch
+    : tracked.find((source) => source.repository_id === keptBranch.repository_id && source.branch === keptBranch.branch) ?? tracked[0] ?? keptBranch;
+  const keptImages = kept !== null && !("branch" in kept.source) ? kept.source : null;
   const imagesOn = on && keptImages !== null;
   const repositories = imageRepositories(view);
   // Signing the rule saves what is staged, so it waits for a read that shows nothing is, and names that review: the
@@ -100,7 +104,7 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           }
         />
       ))}
-      {keptBranch !== null ? (
+      {keptBranch !== null && branch !== null ? (
         <SettingsRow
           label={!on ? "Revoked"
             : held.length > 0
@@ -109,13 +113,13 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           hint={held.length > 0 ? `${listed(held)} changed since you approved.`
             : staged ? "Save or discard your changes first."
             : on ? `Approved for ${listed(kept?.services.map((service) => service.name) ?? [])}.`
-            : `Your next deploy asks to approve pushes to ${keptBranch.branch}.`}
+            : `Your next deploy asks to approve pushes to ${branch.branch}.`}
           commit="none"
           control={(
             <div className="flex gap-2">
               {on ? <Button variant="outline" onClick={() => setEnding(true)}>Revoke</Button> : null}
               <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null}
-                onClick={() => approve({ repository_id: keptBranch.repository_id, branch: keptBranch.branch })}>
+                onClick={() => approve({ repository_id: branch.repository_id, branch: branch.branch })}>
                 Approve again
               </Button>
             </div>
@@ -128,7 +132,7 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           : <SettingsEmpty title="Not approved yet">Your next deploy asks to approve pushes.</SettingsEmpty>
       ) : null}
       {ending ? (
-        <RevokeDialog view={view} stops={keptImages !== null ? `New images from ${sourceName(keptImages)} stop deploying.` : `Pushes to ${keptBranch?.branch ?? "your branch"} stop deploying.`} onClose={() => setEnding(false)}
+        <RevokeDialog view={view} verb={keptImages !== null ? "Turn off" : "Revoke"} stops={keptImages !== null ? `New images from ${sourceName(keptImages)} stop deploying.` : `Pushes to ${keptBranch?.branch ?? "your branch"} stop deploying.`} onClose={() => setEnding(false)}
           commit={async (rule) => { await writer.commit({ command: "approve_rule", environment, rule }); }} />
       ) : null}
       {saveTap.sheet}
@@ -136,8 +140,9 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   );
 }
 
-function RevokeDialog({ view, stops, onClose, commit }: {
+function RevokeDialog({ view, verb, stops, onClose, commit }: {
   view: RuleView;
+  verb: "Revoke" | "Turn off";
   stops: string;
   onClose: () => void;
   commit: (rule: Signed) => Promise<void>;
@@ -164,7 +169,7 @@ function RevokeDialog({ view, stops, onClose, commit }: {
     <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Revoke automatic deploys?</DialogTitle>
+          <DialogTitle>{verb} automatic deploys?</DialogTitle>
           <DialogDescription>{stops}</DialogDescription>
         </DialogHeader>
         {failed !== null ? <p role="alert" className="text-sm text-destructive">{failed}</p> : null}
@@ -172,7 +177,7 @@ function RevokeDialog({ view, stops, onClose, commit }: {
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button disabled={busy} onClick={() => void end()}>
             {busy ? <Spinner data-icon="inline-start" /> : null}
-            Revoke
+            {verb}
           </Button>
         </DialogFooter>
       </DialogContent>

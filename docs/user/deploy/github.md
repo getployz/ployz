@@ -184,8 +184,8 @@ discard any staged changes first. When every service moves to one other branch, 
 rule for that branch instead, and the sheet says the approval moves off `main`. Approving again
 pins Ployz's own builder.
 
-**Revoke** ends the rule with one prompt. Your servers then build nothing under it, and a Save
-never approves it again. A **Deploy** of a service the rule built shows the rule again, as
+**Revoke** ends the rule with one prompt. Pushes stop deploying under it, each server refuses
+the rule once it sees the ending, and a Save never approves it again. A **Deploy** of a service the rule built shows the rule again, as
 `Approves pushes from acme/web on main`, and your passkey signs it with the deploy. **Approve
 again** does the same without deploying. If the rule changed after the page loaded, for example
 in another tab, nothing is revoked:
