@@ -57,8 +57,6 @@ impl CheckedIn {
     }
 }
 
-/// What Cloud answers a check-in for every build the run holds. An older Cloud answers
-/// for the run's one build.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(super) enum CheckIns {
@@ -80,7 +78,6 @@ pub(super) struct Opened {
     pub(super) rule: RuleId,
     pub(super) generation: u64,
     namespace: ployz_core::Namespace,
-    /// The Service's Sealed record under the rule, `None` when it builds with no secrets.
     secrets: Option<ployz_core::authority::SealedDigest>,
     /// The policy a build of the Service runs under; `None` when it names no such Service.
     policy: Option<BuildPolicy>,
@@ -383,8 +380,6 @@ impl Cloud {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| status.canonical_reason().unwrap_or("refused").to_owned());
-        // A refusal keeps its kind, so a caller tells a build no longer wanted (conflict)
-        // from Cloud being down.
         let code = match status.as_u16() {
             400 | 413 => RpcErrorCode::InvalidArgument,
             401 | 403 => RpcErrorCode::Unauthenticated,

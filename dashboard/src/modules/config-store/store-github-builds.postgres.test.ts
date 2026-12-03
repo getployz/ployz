@@ -440,7 +440,6 @@ it.live("a run that builds two Services wakes their walks once, after the last o
         run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
       }));
     }
-    // A run's check-in waits until the Deployment's walk recorded its starts.
     expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(true);
     yield* provided(recordGithubStarts(DEPLOYMENT, ATTEMPT));
     expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(false);
@@ -450,7 +449,6 @@ it.live("a run that builds two Services wakes their walks once, after the last o
     }), build, JSON.stringify({ from: 0, events: [{ at: 0, event: { Build: { Output: [104, 105, 10] } } }], platforms: [] }));
     const wakes = () => sent.mock.calls.map(([event]) => event).filter((event) => !Array.isArray(event) && event.name === "github/build-run.completed");
 
-    // api's runner stopped before its grant: api fails, web still builds, and nothing wakes the run's walks.
     yield* provided(failed(API));
     const view = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: DEPLOYMENT }));
     expect(view.builds.map(({ service, status }) => ({ service, status }))).toEqual(expect.arrayContaining([

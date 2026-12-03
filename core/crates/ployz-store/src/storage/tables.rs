@@ -44,8 +44,6 @@ mod tests {
         // GitHub runs Cloud owes a cancel, kept past their Deployment so the sweep still
         // cancels them, and confirmed ones kept so a run is never owed twice.
         "config_github_cancel",
-        // GitHub runs that checked in their builds, keyed by run ID alone: a run is
-        // GitHub's, and may hold builds of several Organizations.
         "config_github_cohort",
         // The Store's own record of applied migrations, not an Organization's rows.
         "config_migration",
