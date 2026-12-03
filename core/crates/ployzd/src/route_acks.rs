@@ -22,13 +22,15 @@ pub(crate) enum Ackers {
         named: BTreeMap<MachineId, MachineName>,
         unnamed: Vec<MachineId>,
     },
+    /// Every Machine is known and up ones exist, and each one's Ingress Proxy is disabled.
+    NoneMustAck,
     Unread,
 }
 
 impl Ackers {
-    /// Every Machine that must ack is known, and there is at least one.
+    /// Every Machine that must ack is known, and there is at least one, or none must.
     pub(crate) fn complete(&self) -> bool {
-        matches!(self, Self::Known(machines) if !machines.is_empty())
+        matches!(self, Self::Known(machines) if !machines.is_empty()) || *self == Self::NoneMustAck
     }
 
     pub(crate) fn unacked(&self, acked: impl Fn(&MachineId) -> bool) -> Vec<String> {
@@ -51,6 +53,7 @@ impl Ackers {
                 );
                 unacked
             }
+            Self::NoneMustAck => Vec::new(),
             Self::Unread => vec!["unknown, the Machine list was never read".to_owned()],
         }
     }
@@ -65,9 +68,11 @@ pub(crate) struct Membership {
 }
 
 /// Machines whose ingress must ack: every one not reported Down, or every one
-/// when membership cannot be sampled.
+/// when membership cannot be sampled, less those that take no ingress and whose
+/// Ingress Proxy is in `disabled`.
 pub(crate) async fn sample_ackers(
     machines: &ReplicatedObservations<Machine, MachineId>,
+    disabled: &BTreeSet<MachineId>,
     local: &MachineId,
     admin: &AdminClient,
 ) -> Membership {
@@ -81,7 +86,7 @@ pub(crate) async fn sample_ackers(
             );
         })
         .ok();
-    required_ackers(machines, local, states.as_ref())
+    required_ackers(machines, disabled, local, states.as_ref())
 }
 
 /// The Machines a proxy drops from its routes, the same Down set `ReadRoutes`
@@ -122,6 +127,7 @@ pub(crate) fn reported_down_at(
 
 pub(crate) fn required_ackers(
     machines: &ReplicatedObservations<Machine, MachineId>,
+    disabled: &BTreeSet<MachineId>,
     local: &MachineId,
     states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
 ) -> Membership {
@@ -129,17 +135,21 @@ pub(crate) fn required_ackers(
         machines.observations.iter().partition(|machine| {
             reported_down(&machine.id, machine.management_address(), local, states)
         });
+    let any_up = !up.is_empty();
     let named = up
         .into_iter()
+        .filter(|machine| machine.accepts_ingress || !disabled.contains(&machine.id))
         .map(|machine| (machine.id, machine.name.clone()))
-        .collect();
-    let ackers = if machines.incomplete_ids.is_empty() {
-        Ackers::Known(named)
-    } else {
+        .collect::<BTreeMap<_, _>>();
+    let ackers = if !machines.incomplete_ids.is_empty() {
         Ackers::Incomplete {
             named,
             unnamed: machines.incomplete_ids.clone(),
         }
+    } else if named.is_empty() && any_up {
+        Ackers::NoneMustAck
+    } else {
+        Ackers::Known(named)
     };
     Membership {
         ackers,

@@ -80,6 +80,8 @@ struct Fleet {
     silent: Arc<Mutex<BTreeSet<MachineId>>>,
     /// The next peer inspect of a copy on this Machine waits on the gate.
     held: HeldInspect,
+    /// The Machine each peer inspect asked.
+    inspected: Arc<Mutex<Vec<MachineId>>>,
 }
 
 impl Fleet {
@@ -100,13 +102,16 @@ impl Fleet {
         let runtimes = Arc::new(Mutex::new(BTreeMap::<MachineId, ContainerRuntime>::new()));
         let silent = Arc::new(Mutex::new(BTreeSet::new()));
         let held = HeldInspect::default();
+        let inspected = Arc::new(Mutex::new(Vec::new()));
         let peers: crate::machine::PeerInspect = {
-            let (runtimes, silent, held) = (
+            let (runtimes, silent, held, inspected) = (
                 Arc::clone(&runtimes),
                 Arc::clone(&silent),
                 Arc::clone(&held),
+                Arc::clone(&inspected),
             );
             Arc::new(move |machine, container| {
+                inspected.lock().unwrap().push(machine);
                 let runtime = (!silent.lock().unwrap().contains(&machine))
                     .then(|| runtimes.lock().unwrap().get(&machine).cloned())
                     .flatten();
@@ -199,6 +204,7 @@ impl Fleet {
             cluster,
             silent,
             held,
+            inspected,
         }
     }
 
@@ -2871,4 +2877,94 @@ async fn a_resend_during_a_leave_re_observes_its_copy() {
     assert_eq!(node.only_copy(), b, "the resend made no second copy");
     node.fake.refuse_stop.store(false, Ordering::SeqCst);
     takes_creations_again(node, "a failed Leave").await;
+}
+
+/// Machine `index` takes no ingress, and its Ingress Proxy is disabled.
+async fn disabled_proxy(fleet: &Fleet, index: usize) {
+    let row = Machine {
+        accepts_ingress: false,
+        ..fleet.node(index).row.clone()
+    };
+    fleet
+        .store
+        .machine_publication()
+        .await
+        .publish(&row)
+        .await
+        .unwrap();
+    fleet
+        .store
+        .publish_proxy(&row.id, true, true)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn readers_skip_a_disabled_proxy_without_asking_it() {
+    let fleet = Fleet::start().await;
+    let api = service("api");
+    let a = fleet.routed(0, "a", "api", 1).await;
+    let b = fleet.routed(1, "b", "api", 1).await;
+    fleet.ack_all(&api, &[a, b]).await;
+    disabled_proxy(&fleet, 2).await;
+    fleet.silence(2);
+
+    let read = fleet.read_routes(0, &api).await;
+    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
+
+    assert!(read.complete, "{read:?}");
+    assert_eq!(
+        read.routes.keys().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from([fleet.id(0), fleet.id(1)]),
+    );
+    ensured(&reply);
+}
+
+#[tokio::test]
+async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
+    let fleet = Fleet::start().await;
+    let api = service("api");
+    let a = fleet.routed(0, "a", "api", 1).await;
+    let b = fleet.routed(1, "b", "api", 1).await;
+    fleet.ack_all(&api, &[a, b]).await;
+    let publication = fleet.store.machine_publication().await;
+    let workers = (0..247_u16)
+        .map(|worker| Machine {
+            accepts_ingress: false,
+            name: MachineName::parse(format!("worker-{worker}")).unwrap(),
+            ..machine_row(4)
+        })
+        .collect::<Vec<_>>();
+    for worker in &workers {
+        publication.publish(worker).await.unwrap();
+        fleet
+            .store
+            .publish_proxy(&worker.id, true, true)
+            .await
+            .unwrap();
+    }
+    let workers = workers
+        .iter()
+        .map(|worker| worker.id)
+        .collect::<BTreeSet<_>>();
+
+    let disabled = fleet.store.disabled_proxies().await.unwrap();
+    let machines = fleet.store.machines().await.unwrap();
+    let membership = crate::route_acks::required_ackers(&machines, &disabled, &fleet.id(0), None);
+    fleet.inspected.lock().unwrap().clear();
+    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
+
+    ensured(&reply);
+    assert_eq!(machines.observations.len(), 250);
+    assert_eq!(disabled, workers);
+    assert!(
+        matches!(&membership.ackers, crate::route_acks::Ackers::Known(named) if named.len() == 3),
+        "{:?}",
+        membership.ackers
+    );
+    let inspected = fleet.inspected.lock().unwrap().clone();
+    assert!(
+        inspected.iter().all(|machine| !workers.contains(machine)),
+        "{inspected:?}"
+    );
 }
