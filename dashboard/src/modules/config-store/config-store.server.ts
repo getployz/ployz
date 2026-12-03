@@ -6,6 +6,7 @@ import { gatherDomainEvidence, systemDomainEvidence } from "#/modules/config-sto
 import { gatherGitEvidence } from "#/modules/config-store/git-evidence.server";
 import { gatherPreviewHomes, gatherSigners, observeHomes } from "#/modules/config-store/preview-evidence.server";
 import { gatherRunning } from "#/modules/config-store/running-evidence.server";
+import { withGithub } from "#/modules/config-store/store-freshness.server";
 import { connectionsLoader, gatherUnanswered, gatherVolumeEvidence, systemVolumeEvidence } from "#/modules/config-store/volume-evidence.server";
 import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
@@ -232,7 +233,10 @@ export const callStore = <C extends StoreCall>(
     const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read), ...gate };
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
     if (userId !== null) trusted.user = userId;
-    if (call.operation === "read") return { ok: true, value: yield* storeTry(() => store.read(organizationId, call.query, trusted)) };
+    if (call.operation === "read") {
+      const view = yield* storeTry(() => store.read(organizationId, call.query, trusted));
+      return { ok: true, value: view.view === "sources" ? yield* withGithub(organizationId, view) : view };
+    }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);

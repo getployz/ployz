@@ -41,12 +41,12 @@ owner/repo**, then deploy.
 
 Without the app, Ployz never hears about pushes: no deploy on push, no **Wait for CI**, and no
 [builds on GitHub Actions](../builds/where-builds-run.md#build-on-github-actions). Install the
-app on the repository to get them. Until then, shipping a new commit is CLI-only for now, because
-the dashboard's **Deploy** needs a staged change:
+app on the repository to get them. Until then, ship a new commit with **Deploy latest** under
+**Settings → Source**, or from the CLI:
 
 ```sh
-# Builds and deploys the newest commit on the service's Git branch
-ployz deploy
+# Builds and deploys the newest commit on web's Git branch
+ployz deploy web --latest
 ```
 
 **Auto-deploy** and **Wait for CI** keep their values on such a service, so they work as soon as
@@ -95,6 +95,45 @@ running as it is.
 A volume deletion you confirmed when you saved goes out with the push without asking again. If
 the data changed since, the push keeps it and your next deploy asks; see
 [Confirm a deploy that deletes data](deployments.md#confirm-a-deploy-that-deletes-data).
+
+### See what's behind
+
+**Settings → Source** shows two rows for a service that builds from a Git branch:
+
+- **Running** is the commit the service runs, with its title. Click the commit to open it on GitHub.
+- **Latest** is the newest commit on the branch, with how far behind the service is and when it
+  was committed, such as `3 commits behind · 2 hours ago`. If the branch was rewritten so the
+  running commit isn't on it anymore, it says `Branch changed`.
+
+**Deploy latest** builds and deploys the newest commit, using the service's last saved settings.
+Staged changes stay staged, and other services aren't touched.
+
+With **Auto-deploy** off, the service's card on the canvas shows `3 behind` until you deploy.
+
+**Deploy** builds the newest commit of every service it deploys, so **Environment changes** lists a
+`Commit 3f2a91c → 9c1d0e4` row for each one it moves, with how many commits that is. When a deploy
+takes a service back to an older commit and **Auto-deploy** is on, the row says
+`Next push replaces it`.
+
+From the CLI, `ployz status` adds a line for each service that runs behind its branch, and suggests
+the command that catches it up:
+
+```text
+$ ployz status
+...
+web = 3 commits behind main (9c1d0e4, 2h ago)
+next: ployz deploy web --latest
+```
+
+`ployz deploy web --latest` deploys web's saved settings at the newest commit on its branch, and
+leaves staged changes staged. It prints the commits it moves between:
+
+```text
+$ ployz deploy web --latest
+web  Commit 3f2a91c → 9c1d0e4 (3 commits)
+```
+
+Agents do the same with the `deploy` tool's `latest` option.
 
 ### Approve a rule for deploys on push
 

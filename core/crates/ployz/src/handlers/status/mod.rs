@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{RpcErrorCode, error_chain};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentSummary,
-    NamespaceQuery,
+    NamespaceQuery, SourcesQuery,
 };
 use serde::Serialize;
 
@@ -59,7 +59,16 @@ struct Status {
     staged: Option<Staged>,
     /// Deployments queued or running, newest first.
     deploying: Vec<DeploymentSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    behind: Vec<Behind>,
     attention: Vec<Attention>,
+}
+
+#[derive(Serialize)]
+struct Behind {
+    service: ployz_core::ServiceName,
+    message: String,
+    next: String,
 }
 
 /// Enough recent Deployments to hold every in-flight one and the latest that ended.
@@ -172,6 +181,24 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             }
         }
     }
+    let mut behind = Vec::new();
+    if let (Some(store), Some(_)) = (&store, &diff) {
+        if let Ok(view) = store.try_read(&SourcesQuery {
+            environment: scope.at(),
+        }) {
+            behind = view
+                .sources
+                .iter()
+                .filter_map(|state| {
+                    Some(Behind {
+                        message: super::deploy::latest::behind(state)?,
+                        next: next(matches, &["deploy", state.service.as_str(), "--latest"]),
+                        service: state.service.clone(),
+                    })
+                })
+                .collect();
+        }
+    }
     let staged = diff.as_ref().map(|diff| Staged {
         changes: diff.review_count(),
         saved: diff.published,
@@ -191,6 +218,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
                 .first()
                 .map(|deployment| super::deploy::hint_for(matches, deployment))
         })
+        .or_else(|| behind.first().map(|behind| behind.next.clone()))
         .or_else(|| identity.is_none().then(|| "ployz login".to_owned()));
     let status = Status {
         this_machine,
@@ -199,6 +227,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         environment: diff.map(|diff| diff.environment),
         staged,
         deploying,
+        behind,
         attention,
     };
     let followed = Next::new(&status, hint);
@@ -265,6 +294,7 @@ pub(in crate::handlers) fn rendered(attention: Vec<Attention>) -> String {
         environment: None,
         staged: None,
         deploying: Vec::new(),
+        behind: Vec::new(),
         attention,
     };
     let mut out = Vec::new();
@@ -331,6 +361,12 @@ fn status_record(status: &Status) -> Fields {
             ),
         );
     }
+    for behind in &status.behind {
+        record.push(
+            crate::ui::escaped(behind.service.as_str()),
+            behind.message.as_str(),
+        );
+    }
     for attention in &status.attention {
         let label = match attention.subject() {
             Some(
@@ -372,6 +408,7 @@ mod tests {
             environment: None,
             staged: None,
             deploying: Vec::new(),
+            behind: Vec::new(),
             attention: Vec::new(),
         };
         let mut out = Vec::new();
