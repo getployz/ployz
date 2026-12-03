@@ -107,7 +107,7 @@ fn secret_shaped_patterns_are_redacted() {
         ),
         (
             "connect postgres://app:pa55word@db:5432/app",
-            "connect postgres://[redacted]@db:5432/app",
+            "connect postgres://<USER>@db:5432/app",
         ),
     ];
     for (raw, expected) in cases {
@@ -124,7 +124,20 @@ fn a_line_cut_inside_a_password_keeps_none_of_it() {
         &format!("connect postgres://app:{password}@db:5432/app"),
         &secrets(&[]),
     );
-    assert_eq!(joined(&out), "connect postgres://[redacted]@db:5432/app");
+    assert_eq!(joined(&out), "connect postgres://<USER>:<PASSWORD>@db:5432/app");
+}
+
+#[test]
+fn a_labelled_password_holding_an_at_stays_hidden_in_a_url() {
+    let out = scrub_text(
+        "GET https://api.example/login?password=SENTINEL@tail",
+        &secrets(&[]),
+    );
+    assert!(
+        !joined(&out).contains("SENTINEL") && !joined(&out).contains("tail"),
+        "{}",
+        joined(&out)
+    );
 }
 
 #[test]

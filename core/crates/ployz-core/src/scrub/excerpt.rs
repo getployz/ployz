@@ -118,7 +118,8 @@ impl LogExcerpt {
         let text: String = frames.into_iter().collect();
         let mut redacted = 0;
         let text = SealedForms::compile(sealed).scrub(&text, &mut redacted);
-        let text = scrub_patterns(&crate::userinfo::mask(&text), &mut redacted);
+        let text = scrub_patterns(&text, &mut redacted);
+        let text = crate::userinfo::mask(&text);
         let (lines, cut) = capped(&text, cap);
         Self {
             lines,
