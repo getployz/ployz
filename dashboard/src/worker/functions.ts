@@ -1,3 +1,4 @@
+import { createCheckGithubBuild } from "#/modules/config-store/store-github-check.inngest";
 import { billingInngestFunctions } from "#/modules/billing/inngest-sync/sync";
 import type { PloyzInngest } from "#/modules/inngest/client";
 import { createScheduleGithubRepositorySync } from "#/modules/github/inngest-sync/scheduled";
@@ -74,6 +75,7 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     ...createServerUpgradeFunctions(inngest),
     createRunStoreDeployment(inngest),
     createCancelStoreDeployment(inngest),
+    createCheckGithubBuild(inngest),
     createStopStoreDeployment(inngest),
     createRedispatchStoreDeployments(inngest),
     createDeployToFirstServer(inngest),

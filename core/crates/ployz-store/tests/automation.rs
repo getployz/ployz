@@ -3157,9 +3157,8 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
         .clone();
     let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
     store.github_begin(&pushed, ATTEMPT).unwrap();
-    let verifying = [org()].into();
-    let close =
-        |commit, late| store.github_close_cohort(&push_claims(77), commit, late, &verifying);
+    let verifies = [(org(), true)].into();
+    let close = |commit, late| store.github_close_cohort(&push_claims(77), commit, late, &verifies);
     assert_eq!(close(H1, false).unwrap(), GithubCohort::Waiting);
     let run = push_run(77);
     store.github_dispatched(&web, &run).unwrap();
@@ -3226,8 +3225,9 @@ fn a_build_handed_to_a_run_while_it_checks_in_is_taken_by_that_check_in() {
     let (handed, closed) = std::thread::scope(|threads| {
         let handed = threads.spawn(|| store.github_dispatched(&api, &run));
         queued(1);
-        let closed = threads
-            .spawn(|| store.github_close_cohort(&push_claims(77), H1, true, &[org()].into()));
+        let closed = threads.spawn(|| {
+            store.github_close_cohort(&push_claims(77), H1, true, &[(org(), true)].into())
+        });
         queued(2);
         held.rollback().unwrap();
         (handed.join().unwrap(), closed.join().unwrap())
@@ -3263,6 +3263,16 @@ fn a_run_whose_servers_cant_check_a_build_early_takes_one_build_and_passes_the_o
     assert_eq!(
         store
             .github_close_cohort(&push_claims(77), H1, false, &Default::default())
+            .unwrap(),
+        GithubCohort::Probe {
+            organizations: vec![org()]
+        },
+        "an Organization Cloud hasn't read is read before any build is passed on"
+    );
+    assert!(!store.github_cohort_closed(77).unwrap());
+    assert_eq!(
+        store
+            .github_close_cohort(&push_claims(77), H1, false, &[(org(), false)].into())
             .unwrap(),
         GithubCohort::Closed {
             builds: vec![api],
@@ -3305,7 +3315,7 @@ fn a_run_that_checks_in_late_with_no_build_is_told_none_is_coming() {
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
     let refused = store
-        .github_close_cohort(&push_claims(78), H1, true, &[org()].into())
+        .github_close_cohort(&push_claims(78), H1, true, &[(org(), true)].into())
         .expect_err("no build follows run 78");
     assert_eq!(refused.code, ployz_core::RpcErrorCode::NotFound);
     assert_eq!(
@@ -3329,7 +3339,7 @@ fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
     store.github_dispatched(&web, &run).unwrap();
     assert_eq!(
         store
-            .github_close_cohort(&push_claims(77), H1, true, &[org()].into())
+            .github_close_cohort(&push_claims(77), H1, true, &[(org(), true)].into())
             .unwrap(),
         GithubCohort::Closed {
             builds: vec![web],
