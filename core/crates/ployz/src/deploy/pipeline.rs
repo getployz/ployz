@@ -693,13 +693,15 @@ async fn plan_scoped(
         async move { client.deploy_snapshot(machines).await }
     };
     Box::pin(read_picks(&mut snapshot, intent, read)).await?;
-    if intent.target.iter().any(|spec| spec.pre_deploy.is_some()) {
-        census.settle().await;
-    }
     let (cut, ends) = census.cut();
     let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
     let tail = CensusTail::of(&snapshot, &cut, ends);
-    let unlisted = unlisted(&snapshot, &cut);
+    let mut unheard = unlisted(&snapshot, &cut);
+    unheard.extend(
+        cut.outstanding
+            .iter()
+            .filter_map(|machine| Some((*machine, cut.missed.get(machine)?.clone()))),
+    );
     let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
     snapshot.census = Some(super::Census {
         containers: cut.containers,
@@ -713,7 +715,7 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
-    planning::hooks_run_alone(&plan, &snapshot, &unlisted)?;
+    planning::hooks_run_alone(&plan, &snapshot, &unheard)?;
     let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
         view.containers()
             .chain(&snapshot.containers)
@@ -979,6 +981,7 @@ fn uncovered(
 struct CensusCut {
     containers: Vec<ployz_core::ContainerObservation>,
     answered: BTreeSet<MachineId>,
+    outstanding: BTreeSet<MachineId>,
     missed: BTreeMap<MachineId, RpcError>,
 }
 
@@ -1015,13 +1018,6 @@ impl CensusLane {
         Self { calls }
     }
 
-    async fn settle(&self) {
-        for (end, _) in self.calls.values() {
-            let mut end = end.clone();
-            drop(end.wait_for(Option::is_some).await);
-        }
-    }
-
     fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {
         let mut cut = CensusCut::default();
         for (machine, (end, _)) in &self.calls {
@@ -1034,6 +1030,7 @@ impl CensusLane {
                     cut.missed.insert(*machine, error.clone());
                 }
                 None => {
+                    cut.outstanding.insert(*machine);
                     cut.missed.insert(
                         *machine,
                         RpcError::unanswered_target(

@@ -609,7 +609,8 @@ mod scoped {
     #[tokio::test]
     async fn a_redeploy_that_runs_a_hook_reads_only_what_it_touches() {
         let homes = homes(256).await;
-        let (plan, ledger, _) = plan_on(fleet(256, &homes), json!({}), &migrating(1)).await;
+        let (scoped, ledger) = scoped_heard(fleet(256, &homes), &migrating(1)).await;
+        let (plan, _) = scoped.unwrap();
 
         assert!(runs_a_hook(&plan), "{:?}", plan.operations());
         let holders = homes
@@ -665,7 +666,7 @@ mod scoped {
     }
 
     #[tokio::test]
-    async fn a_hook_while_a_server_is_silent_reads_every_server_within_two_deadlines() {
+    async fn a_hook_while_a_server_is_silent_reads_every_server_within_one_deadline() {
         let homes = homes(8).await;
         let held = homes
             .values()
@@ -686,7 +687,7 @@ mod scoped {
         assert!(runs_a_hook(&plan), "{:?}", plan.operations());
         assert!(names(&plan, &silent), "{:?}", plan.preview().warnings);
         assert!(
-            took < crate::connect::TARGET_RPC_TIMEOUT * 5 / 2,
+            took < crate::connect::TARGET_RPC_TIMEOUT * 3 / 2,
             "{took:?}"
         );
         assert!(asked(&ledger, "list_containers", false).contains(&silent));
@@ -750,7 +751,7 @@ mod scoped {
         );
         let away = away.id;
 
-        let widen = scoped_on(file, json!({}), &migrating(1)).await.unwrap_err();
+        let widen = scoped_heard(file, &migrating(1)).await.0.unwrap_err();
         assert!(
             matches!(&widen, super::planning::Widen::Unrowed(machine) if *machine == away),
             "{widen}"
@@ -786,6 +787,26 @@ mod scoped {
         let census = super::CensusLane::start(&client, &machines, &intent.namespace);
         let rows = super::read_rows(&client).await;
         super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
+    }
+
+    async fn scoped_heard(
+        file: FleetFile,
+        intent: &DeployIntent,
+    ) -> (
+        Result<(DeployPlan, super::CensusTail), super::planning::Widen>,
+        Vec<LedgerEntry>,
+    ) {
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
+        let mut client = entry(&fleet).await;
+        let machines = client.machines().await.unwrap();
+        let census = super::CensusLane::start(&client, &machines, &intent.namespace);
+        for (end, _) in census.calls.values() {
+            end.clone().wait_for(Option::is_some).await.unwrap();
+        }
+        let rows = super::read_rows(&client).await;
+        let scoped = super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await;
+        (scoped, fleet.ledger().unwrap())
     }
 
     fn names(plan: &DeployPlan, server: &str) -> bool {
