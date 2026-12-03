@@ -6,6 +6,7 @@ import { StoreRefused } from "#/lib/refusal";
 import type { SaveTap } from "./deploy-tap.server";
 import { kept, placed, ready, signedRule, view } from "./rule-view.test-fixture";
 import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule } from "./save-tap";
+import { priorOf } from "./source-step";
 
 const here = { project: "shop", environment: "production" };
 const save: Publish = { command: "publish", environment: here, version: "v1", accept_volume_loss: [], message: null };
@@ -74,6 +75,14 @@ describe("prepareSave", () => {
 
     expect(await prepareSave(save, reads(view(kept()), ready), owner, 1_000, stale))
       .toEqual({ kind: "refused", message: "This environment changed since the page loaded. Reload." });
+  });
+
+  // Catches Approve again drafting with the page's shown rule beside the branch, which the draft refuses outright.
+  it("turning automatic deploys on for the rule the page showed asks for it", async () => {
+    const shown = view(kept(), { ...placed(), name: "web" });
+    const main = { repository_id: 11, branch: "main", shown: priorOf(shown) };
+
+    expect(await prepareSave(save, reads(shown, ready), owner, 1_000, main)).toMatchObject({ kind: "ask" });
   });
 
   it("refuses only when the staged read fails", async () => {
