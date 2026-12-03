@@ -30,8 +30,9 @@ function moveWords(state: SourceState): string | null {
 }
 
 export function withCommitRows(groups: readonly ChangeGroup[], sources: ReadonlyMap<string, SourceState>): ChangeGroup[] {
-  const sourceChanged = (group: ChangeGroup) =>
-    group.rows.some((row) => row.path === `${group.discardPath}.source` || row.path.startsWith(`${group.discardPath}.source.`));
+  const sourceChanged = (group: ChangeGroup) => group.rows.some((row) =>
+    ["source", "branch", "repository", "image"].some((setting) => row.path === `${group.discardPath}.${setting}`)
+    || row.path.startsWith(`${group.discardPath}.source.`));
   const moved = [...sources.values()].filter((state) => offLatest(state)
     && !groups.some((group) => group.nodeId === state.id && (group.lifecycle === "delete" || sourceChanged(group))));
   if (moved.length === 0) return [...groups];

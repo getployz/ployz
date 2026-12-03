@@ -612,7 +612,6 @@ fn latest(
         return Err(error::invalid("Name a service to deploy.", json!({})));
     }
     deployment::ship_shared_images(&saved.intent, &mut services)?;
-    review::approve_latest(tx, who, (&environment, &services), trusted)?;
     let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
     let cluster_domain = trusted
         .domains
@@ -639,6 +638,13 @@ fn latest(
         cluster_domain,
         opening.as_ref(),
     )?;
+    let mut shipped = Vec::new();
+    for service in &saved.intent.services {
+        if frozen.hands(service) {
+            shipped.push(crate::scope::service_name(service)?);
+        }
+    }
+    review::approve_latest(tx, who, (&environment, &shipped), trusted)?;
     let summary = deployment::admit(
         tx,
         who,

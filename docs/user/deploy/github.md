@@ -106,7 +106,7 @@ the data changed since, the push keeps it and your next deploy asks; see
   running commit isn't on it anymore, it says `Branch changed`.
 
 **Deploy latest** builds and deploys the newest commit, using the service's last saved settings.
-Staged changes stay staged, and other services aren't touched.
+Staged changes stay staged.
 
 With **Auto-deploy** off, the service's card on the canvas shows `3 behind` until you deploy.
 
