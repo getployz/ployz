@@ -6,6 +6,7 @@ export type DataLossIdentity = {
   id: {
     machine_id: MachineId;
     name: DockerVolumeName;
+    incarnation?: string;
   };
 };
 
@@ -24,6 +25,7 @@ export const dockerVolumeIdSchema = Schema.Struct({
   name: Schema.String.check(Schema.isNonEmpty()).pipe(
     Schema.decodeTo(DockerVolumeNameType),
   ),
+  incarnation: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
 });
 
 export const dataLossIdentitySchema = Schema.Struct({

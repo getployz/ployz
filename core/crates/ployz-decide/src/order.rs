@@ -35,6 +35,10 @@ pub enum Work<S> {
     Whole,
     /// A change to the keys this Machine trusts, which runs alone between Volume steps.
     Keys,
+    /// A delete of a Docker Volume by its copy: it reads which copy the name designates
+    /// and deletes it, alone and between switch steps, so no create, restore or switch
+    /// step makes the name another copy between the read and the delete.
+    VolumeDelete,
 }
 
 /// One claim, in the order work takes them.
@@ -73,7 +77,7 @@ impl<S: Clone> Work<S> {
     pub fn admit(&self) -> Vec<Claim<S>> {
         match self {
             Self::Create(_) | Self::Whole => vec![Claim::Creates],
-            Self::Keys => vec![Claim::Switch, Claim::Creates],
+            Self::Keys | Self::VolumeDelete => vec![Claim::Switch, Claim::Creates],
             Self::Members => vec![Claim::Members],
             Self::Service(_) | Self::Stop(_) | Self::Withdraw(_) | Self::Free => Vec::new(),
         }
@@ -97,7 +101,7 @@ impl<S: Clone> Work<S> {
             ],
             Self::Withdraw(service) => vec![Claim::Service(service.clone(), Side::Shared)],
             Self::Free | Self::Members => vec![Claim::Gate(Side::Shared)],
-            Self::Whole | Self::Keys => vec![Claim::Gate(Side::Exclusive)],
+            Self::Whole | Self::Keys | Self::VolumeDelete => vec![Claim::Gate(Side::Exclusive)],
         }
     }
 }
@@ -117,6 +121,7 @@ mod tests {
             Work::Members,
             Work::Whole,
             Work::Keys,
+            Work::VolumeDelete,
         ] {
             let claims: Vec<Claim<u8>> = work.admit().into_iter().chain(work.commit()).collect();
             assert!(

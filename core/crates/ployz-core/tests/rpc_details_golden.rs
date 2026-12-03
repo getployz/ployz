@@ -692,8 +692,10 @@ fn unconfirmed_data_loss_is_the_whole_body_under_invalid_argument() {
             id: ployz_core::DockerVolumeId {
                 machine_id: machine(),
                 name: ployz_core::DockerVolumeName::parse("logs").unwrap(),
-            },
+            }
+            .into(),
         }],
+        remade: Vec::new(),
     }
     .into_rpc_error();
     assert_eq!(error.code, RpcErrorCode::InvalidArgument);

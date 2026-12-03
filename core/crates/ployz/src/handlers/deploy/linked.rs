@@ -24,8 +24,6 @@ const WAIT: Duration = Duration::from_secs(10 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Approval {
     Waits,
-    /// Under `--no-wait`; or under `--json` or `--detach`, or with nobody there to wait
-    /// (an agent), without `--approve link`: the link, at once.
     AtOnce,
 }
 
@@ -153,6 +151,48 @@ pub(super) fn admitted(
         return Err(linked.not_yet(unapproved(refused.message)));
     }
     followed(out, (runtime, credential), &linked, id)
+}
+
+pub(super) fn keyless(
+    out: &crate::ui::Follow,
+    store: &Store,
+    refused: StoreCallError,
+    id: &DeploymentId,
+    approval: Approval,
+) -> Result<DeploymentSummary, StoreCallError> {
+    let (Some(linked), Backend::Cloud(runtime, credential)) =
+        (Linked::of(&refused), store.backend())
+    else {
+        return admitted(out, store, refused, id, approval);
+    };
+    if !runtime.block_on(passkeyless(credential)) {
+        crate::ui::note(
+            "This computer has no device key, so this deploy needs a passkey's approval.",
+        );
+        return admitted(out, store, refused, id, approval);
+    }
+    linked.event(out, "waiting", json!({ "url": linked.url }));
+    let error = unapproved(format!(
+        "This computer has no approved device, and you have no passkey to approve this deploy \
+         with. Approve this computer on each of your servers, then deploy again. Someone with \
+         a passkey can still approve it at {}.",
+        linked.url
+    ))
+    .with_detail("proposal_id", linked.proposal_id.into())
+    .with_detail("url", linked.url.into())
+    .hint(Hint::Next(
+        "ployz device approve --this-device --connect ssh://root@HOST".to_owned(),
+    ));
+    Err(StoreCallError::Stopped(error))
+}
+
+async fn passkeyless(credential: &Credential) -> bool {
+    let Ok(organization) = account::acting_in(credential).await else {
+        return false;
+    };
+    crate::handlers::device::passkey::yours(credential, &organization.id, None)
+        .await
+        .is_ok_and(|account| account.passkeys.is_empty())
 }
 
 /// The Deployment the proposal `proposal` asked for, once someone approves it: `ployz

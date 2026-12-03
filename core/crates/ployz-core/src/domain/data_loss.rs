@@ -8,20 +8,22 @@ use thiserror::Error;
 
 use super::PartialResult;
 use crate::{
-    CodedRefusal, DockerVolumeId, Evidence, LocalMachineRemoved, Namespace, RpcError, RpcErrorCode,
+    CodedRefusal, Evidence, LocalMachineRemoved, Namespace, ObservedVolume, RpcError, RpcErrorCode,
+    VolumeMatch,
 };
 
 /// One named thing an operation will destroy.
 ///
 /// Identity is per kind: a Docker Volume carries its Machine together with its
-/// name. A kind cannot be paired with an identity that does not belong to it,
+/// name, and the copy the name designated when it was observed, when the Machine can
+/// tell copies apart. A kind cannot be paired with an identity that does not belong to it,
 /// so each kind nests its own identity under `id` rather than spreading fields
 /// beside the tag.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DataLoss {
     /// A Docker Volume identified by its Machine together with its name.
-    DockerVolume { id: DockerVolumeId },
+    DockerVolume { id: ObservedVolume },
 }
 
 impl DataLoss {
@@ -29,8 +31,20 @@ impl DataLoss {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::DockerVolume { id } => id.name.as_str(),
+            Self::DockerVolume { id } => id.id.name.as_str(),
         }
+    }
+
+    fn same_volume(&self, other: &Self) -> bool {
+        let (Self::DockerVolume { id: this }, Self::DockerVolume { id: other }) = (self, other);
+        this.id == other.id
+    }
+
+    fn remakes(&self, confirmed: &Self) -> bool {
+        let Self::DockerVolume { id: observed } = self;
+        self.same_volume(confirmed)
+            && self != confirmed
+            && matches!(observed.incarnation, VolumeMatch::Exact(_))
     }
 }
 
@@ -38,7 +52,12 @@ impl fmt::Display for DataLoss {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DockerVolume { id } => {
-                write!(f, "{} on {}", id.name.as_str(), id.machine_id.as_str())
+                write!(
+                    f,
+                    "{} on {}",
+                    id.id.name.as_str(),
+                    id.id.machine_id.as_str()
+                )
             }
         }
     }
@@ -83,7 +102,31 @@ impl ObservedDataLoss {
         Ok(confirmation)
     }
 
-    /// Require this observation to be covered by exact confirmed identities.
+    /// What a yes to `confirmation`'s Volume names confirms of this observation, whichever
+    /// copy has each name now.
+    #[must_use]
+    pub fn confirmed_for_teardown(
+        &self,
+        confirmation: &DataLossConfirmation,
+    ) -> DataLossConfirmation {
+        DataLossConfirmation {
+            confirmed: self
+                .data_loss
+                .iter()
+                .filter(|loss| {
+                    confirmation
+                        .confirmed
+                        .iter()
+                        .any(|confirmed| confirmed.same_volume(loss))
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Require this observation to be covered by exact confirmed identities. A Volume
+    /// confirmed with its copy is covered only while the name still designates that copy,
+    /// and one confirmed by name alone only while its Machine still can't tell its copy.
     ///
     /// # Errors
     ///
@@ -96,21 +139,54 @@ impl ObservedDataLoss {
             .cloned()
             .collect();
         if missing.is_empty() {
-            Ok(())
-        } else {
-            Err(UnconfirmedDataLoss { missing })
+            return Ok(());
         }
+        let remade = missing
+            .iter()
+            .filter(|loss| {
+                confirmation
+                    .confirmed
+                    .iter()
+                    .any(|confirmed| loss.remakes(confirmed))
+            })
+            .cloned()
+            .collect();
+        Err(UnconfirmedDataLoss { missing, remade })
     }
 }
 
 /// Data Loss a confirmation did not name. The execute-time refusal payload.
 #[derive(Clone, Debug, Eq, Error, PartialEq, Serialize, Deserialize)]
-#[error(
-    "Data Loss is not covered by the confirmation: {missing}",
-    missing = .missing.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-)]
 pub struct UnconfirmedDataLoss {
     pub missing: Vec<DataLoss>,
+    /// The part of `missing` whose name is on another copy than the one confirmed, or on a
+    /// copy its Machine couldn't tell apart when it was confirmed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remade: Vec<DataLoss>,
+}
+
+impl fmt::Display for UnconfirmedDataLoss {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let joined = |losses: &[DataLoss]| {
+            losses
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if self.remade.is_empty() {
+            return write!(
+                f,
+                "Data Loss is not covered by the confirmation: {}",
+                joined(&self.missing)
+            );
+        }
+        write!(
+            f,
+            "{} changed since you confirmed. Nothing removed. Run the command again to review it.",
+            joined(&self.remade)
+        )
+    }
 }
 
 impl UnconfirmedDataLoss {

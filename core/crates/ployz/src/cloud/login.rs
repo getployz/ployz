@@ -94,6 +94,10 @@ pub(crate) enum LoginError {
         "PLOYZ_KEY holds a Ployz Cloud token, and those no longer work. Make a CI key with ployz key add --ci --env ENV, and set PLOYZ_KEY to what it prints."
     )]
     LegacyToken,
+    #[error(
+        "PLOYZ_TOKEN no longer works. In CI, make a CI key and store what it prints as PLOYZ_KEY; on your own computer, run ployz login."
+    )]
+    RetiredToken,
     #[error("this sign-in's Organization {0} is no longer one of yours")]
     NotMember(String),
     #[error("PLOYZ_KEY acts only in the Organization it was made in")]
@@ -137,6 +141,7 @@ impl Coded for LoginError {
             | Self::NoAgentLogin
             | Self::TokenMalformed
             | Self::LegacyToken
+            | Self::RetiredToken
             | Self::NotMember(_) => RpcErrorCode::Unauthenticated,
             Self::UnknownOrganization(_) | Self::UnknownCredential(_) => RpcErrorCode::NotFound,
         }
@@ -164,6 +169,7 @@ impl Coded for LoginError {
             Self::SignedOut | Self::Expired | Self::Denied | Self::Ended => "ployz login",
             Self::AwaitingApproval { .. } => "ployz login --wait",
             Self::TokenRefused => crate::cloud::account::SIGN_IN_PAST_TOKEN,
+            Self::RetiredToken => "ployz key add --ci --env ENV --project PROJECT",
             Self::UnknownOrganization(_) => "ployz org ls",
             Self::UnknownCredential(_)
             | Self::Unreachable { .. }
@@ -227,6 +233,7 @@ impl LoginError {
             | Self::NoAgentLogin
             | Self::TokenMalformed
             | Self::LegacyToken
+            | Self::RetiredToken
             | Self::NotMember(_)
             | Self::TokenBound
             | Self::UnknownOrganization(_)

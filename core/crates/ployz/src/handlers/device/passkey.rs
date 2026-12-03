@@ -298,7 +298,11 @@ pub(super) async fn trust_everywhere(
         }));
         gaps.extend(&missed.failures, &missed.omitted);
     }
-    Ok(Settled { answers, gaps })
+    Ok(Settled {
+        answers,
+        gaps,
+        unasked: Vec::new(),
+    })
 }
 
 fn holds(member: &Member, passkey: &Passkey) -> bool {
