@@ -75,12 +75,8 @@ use stateright::{Model, Property};
 
 use crate::harness::{self, everywhere, took};
 
-/// The most looks the walk takes (`for (let check = 0; ; check += 1)`,
-/// `store-deployment.inngest.ts::walkGithub`). The first look after the start window ran out is
-/// the start limit, check 0 unless an early wake moved it to check 1, and the next is the later
-/// look that ends a run the start limit waited for: with one look, the rows "after the start
-/// limit waited for a run that checked in, …" are never reached.
-const MAX_CHECKS: u8 = 2;
+/// The most looks the walk takes (`store-deployment.inngest.ts::walkGithub`).
+const MAX_CHECKS: u8 = 3;
 /// How many times Inngest runs a failed step again (`retries: 2`,
 /// `store-deployment.inngest.ts::createRunStoreDeployment`).
 const RETRIES: u8 = 2;
@@ -354,15 +350,16 @@ enum Walk {
     Start(Start),
     /// `github-open-${check}` is next (`store-deployment.inngest.ts::walkGithub`).
     Open(u8),
-    /// `github-wait-${check}` (`store-deployment.inngest.ts::walkGithub`). `woken`: the run's event
-    /// came while it waited.
-    Waiting { check: u8, woken: bool },
-    /// Inside `github-check-${check}` (`store-deployment.inngest.ts::walkGithub`). `woken`: the
-    /// wait ended with the run's event, which only schedules this look and proves nothing;
-    /// `attempt` counts this step's runs before this one.
+    /// `github-wait-${check}` (`store-deployment.inngest.ts::walkGithub`), timing out at `until`.
+    /// `woken`: the run's event came while it waited.
+    Waiting {
+        check: u8,
+        until: Until,
+        woken: bool,
+    },
     Checking {
         check: u8,
-        woken: bool,
+        seen: Seen,
         attempt: u8,
         at: At,
     },
@@ -371,6 +368,24 @@ enum Walk {
     /// A step failed with no retry left: the function fails, and its `onFailure` runs
     /// (`store-deployment.inngest.ts::createRunStoreDeployment`).
     GaveUp,
+}
+
+/// When a wait times out (`startLimitWait`, `store-deployment.inngest.ts`).
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Until {
+    /// The start window's end, while the start limit's look is owed.
+    WindowEnd,
+    /// `START_LOOK_NOW`: the look is owed and its window ran out before the wait began.
+    Now,
+    /// `GITHUB_CHECK_INTERVAL`, once the start limit's look ran.
+    Interval,
+}
+
+/// What a `github-check` step was given: whether its wait was woken, and `seen.startLimit`.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Seen {
+    woken: bool,
+    start_limit: bool,
 }
 
 /// The retried record step's next statement (`store-github-builds.server.ts::recordStoreGithubBuild`).
@@ -526,8 +541,11 @@ enum Branch {
         open: bool,
     },
     WaitEnded {
+        until: Until,
         woken: bool,
     },
+    /// The start window ran out.
+    WindowRanOut,
     /// `heldGithubBuild` at `store-github-builds.server.ts::checkStoreGithubBuild`. `held` is false when it returns done; `rerun` is a step
     /// that already ran before.
     Looked {
@@ -537,19 +555,15 @@ enum Branch {
     },
     DeploymentCancelled,
     PastBudget,
-    /// The run checked in and the `store-github-builds.server.ts::checkStoreGithubBuild` read's `build.ended` is set (its
-    /// final report came), so it chose `finish("ended")` before asking GitHub.
     ReportedEnded,
     /// The Deployment is queued and nothing ended the look yet.
     StillQueued {
         grant: bool,
     },
-    /// `runEnded` answered `ended`; `down` is GitHub unreachable read as running; `start_limit`:
-    /// the start window had run out; `woken`: the wait ended with the run's event.
     Asked {
         grant: bool,
         ended: bool,
-        down: bool,
+        github_unreachable: bool,
         start_limit: bool,
         woken: bool,
     },
@@ -596,8 +610,10 @@ enum Branch {
         ok: bool,
     },
     Quit,
+    /// The report's end event: `dropped` when an earlier sender already sent the run's one wake.
     Woke {
         waiting: bool,
+        dropped: bool,
     },
     UserCancelled,
     RunCompleted {
@@ -639,9 +655,11 @@ struct State {
     cancelled: bool,
     /// GitHub says the run completed.
     completed: bool,
-    /// The start window ran out: `START_WITHIN_MINUTES` after the first `github-open`, which every
-    /// wait inside it times out at (`store-deployment.inngest.ts::walkGithub`).
     window_over: bool,
+    /// The start limit's look has not run yet.
+    limit_owed: bool,
+    /// The run's one end event went out: the report, the webhook and a stop share its id.
+    end_sent: bool,
     walk: Walk,
     job: Job,
     again: Again,
@@ -703,15 +721,25 @@ impl State {
         Ok(status)
     }
 
-    /// The run's event reaches the walk only while it waits (`step.waitForEvent`,
-    /// `store-deployment.inngest.ts::walkGithub`).
+    /// The run's one end event (`sendEventAtMostOnce`): it reaches the walk only while it waits
+    /// (`step.waitForEvent`), and a wait whose window ended has already timed out.
     fn wake(&mut self) -> bool {
+        if self.end_sent {
+            return false;
+        }
+        self.end_sent = true;
         if let Walk::Waiting {
             check,
+            until,
             woken: false,
         } = self.walk
+            && !(until == Until::WindowEnd && self.window_over)
         {
-            self.walk = Walk::Waiting { check, woken: true };
+            self.walk = Walk::Waiting {
+                check,
+                until,
+                woken: true,
+            };
             return true;
         }
         false
@@ -820,13 +848,49 @@ const COVERAGE: &[Coverage] = &[
         name: "github-wait ends with the run's event",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::WaitEnded { woken: true }),
+        reached: |_, state| matches!(state.took, Some(Branch::WaitEnded { woken: true, .. })),
     },
     Coverage {
         name: "github-wait times out",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::WaitEnded { woken: false }),
+        reached: |_, state| matches!(state.took, Some(Branch::WaitEnded { woken: false, .. })),
+    },
+    Coverage {
+        name: "the start window runs out while the walk isn't waiting, so its next wait is Inngest's least",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            matches!(
+                state.took,
+                Some(Branch::WaitEnded {
+                    until: Until::Now,
+                    ..
+                })
+            )
+        },
+    },
+    Coverage {
+        name: "the run's end lands after the start window ran out, on a wait that already timed out",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            state.window_over
+                && matches!(
+                    state.took,
+                    Some(Branch::Woke {
+                        waiting: false,
+                        dropped: false
+                    })
+                )
+                && matches!(
+                    state.walk,
+                    Walk::Waiting {
+                        until: Until::WindowEnd,
+                        ..
+                    }
+                )
+        },
     },
     // checkStoreGithubBuild.
     Coverage {
@@ -1005,7 +1069,15 @@ const COVERAGE: &[Coverage] = &[
         name: "runEnded reads GitHub unreachable as a run still running",
         on: everywhere,
         omit: None,
-        reached: |_, state| matches!(state.took, Some(Branch::Asked { down: true, .. })),
+        reached: |_, state| {
+            matches!(
+                state.took,
+                Some(Branch::Asked {
+                    github_unreachable: true,
+                    ..
+                })
+            )
+        },
     },
     Coverage {
         name: "the budget cancels the run",
@@ -1564,13 +1636,35 @@ const COVERAGE: &[Coverage] = &[
         name: "the report's event wakes the waiting walk",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::Woke { waiting: true }),
+        reached: |_, state| {
+            took(
+                state.took,
+                Branch::Woke {
+                    waiting: true,
+                    dropped: false,
+                },
+            )
+        },
     },
     Coverage {
         name: "the report's event finds no wait",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::Woke { waiting: false }),
+        reached: |_, state| {
+            took(
+                state.took,
+                Branch::Woke {
+                    waiting: false,
+                    dropped: false,
+                },
+            )
+        },
+    },
+    Coverage {
+        name: "the report's end event is dropped: GitHub's workflow_run already sent the run's one wake",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| matches!(state.took, Some(Branch::Woke { dropped: true, .. })),
     },
     // The grant's Machine.
     Coverage {
@@ -1671,6 +1765,8 @@ enum Who {
     Servers,
     /// The first try's timed-out `githubDispatched`, still running in the native SDK.
     Delayed,
+    /// The start window's end, `START_WITHIN_MINUTES` after the first `github-open`.
+    Clock,
 }
 
 /// Which way a step goes, where the code or the world decides.
@@ -1904,44 +2000,57 @@ impl BuildHandoff {
                 // `storeGithubBuildOpen`.
                 let open = state.row.github.is_some() && state.row.status == Status::Building;
                 state.took = Some(Branch::Open { open });
+                let until = if !state.limit_owed {
+                    Until::Interval
+                } else if state.window_over {
+                    Until::Now
+                } else {
+                    Until::WindowEnd
+                };
                 state.walk = if open {
                     Walk::Waiting {
                         check,
+                        until,
                         woken: false,
                     }
                 } else {
                     Walk::Done
                 };
             }
-            Walk::Waiting { check, woken } => {
-                // A wait inside the start window times out at its end; one past it, after GITHUB_CHECK_INTERVAL.
-                if !woken {
+            Walk::Waiting {
+                check,
+                until,
+                woken,
+            } => {
+                if !woken && until == Until::WindowEnd {
                     state.window_over = true;
                 }
-                state.took = Some(Branch::WaitEnded { woken });
+                let start_limit = state.limit_owed && !(until == Until::WindowEnd && woken);
+                state.limit_owed &= !start_limit;
+                state.took = Some(Branch::WaitEnded { until, woken });
                 state.walk = Walk::Checking {
                     check,
-                    woken,
+                    seen: Seen { woken, start_limit },
                     attempt: 0,
                     at: At::Read,
                 };
             }
             Walk::Checking {
                 check,
-                woken,
+                seen,
                 attempt,
                 at,
             } => {
                 if pick == Pick::Crash {
                     state.crashes += 1;
-                    Self::fail_step(state, check, woken, attempt, true);
+                    Self::fail_step(state, check, seen, attempt, true);
                     return;
                 }
-                let next = self.check(state, check, woken, attempt, at, pick);
+                let next = self.check(state, check, seen, attempt, at, pick);
                 if let Some(at) = next {
                     state.walk = Walk::Checking {
                         check,
-                        woken,
+                        seen,
                         attempt,
                         at,
                     };
@@ -1951,13 +2060,13 @@ impl BuildHandoff {
         }
     }
 
-    fn fail_step(state: &mut State, check: u8, woken: bool, attempt: u8, crash: bool) {
+    fn fail_step(state: &mut State, check: u8, seen: Seen, attempt: u8, crash: bool) {
         let retried = attempt < RETRIES;
         state.took = Some(Branch::StepFailed { crash, retried });
         state.walk = if retried {
             Walk::Checking {
                 check,
-                woken,
+                seen,
                 attempt: attempt + 1,
                 at: At::Read,
             }
@@ -1972,7 +2081,7 @@ impl BuildHandoff {
         &self,
         state: &mut State,
         check: u8,
-        woken: bool,
+        seen: Seen,
         attempt: u8,
         at: At,
         pick: Pick,
@@ -2019,8 +2128,6 @@ impl BuildHandoff {
                     state.took = Some(Branch::PastBudget);
                     return Some(At::BudgetCancel);
                 }
-                // `store-github-builds.server.ts::checkStoreGithubBuild`: with a grant, the read's `build.ended`
-                // before GitHub. A wake proves nothing on its own.
                 if grant && reported {
                     state.took = Some(Branch::ReportedEnded);
                     return finishing(GithubLook::Ended);
@@ -2042,22 +2149,19 @@ impl BuildHandoff {
             }
             At::AskingGithub { grant } => {
                 // `runEnded`.
-                let down = pick == Pick::GithubDown;
-                let says_ended = state.completed && !down;
-                // `Date.now() >= deadline` in the step (`store-deployment.inngest.ts::walkGithub`).
-                let start_limit = state.window_over;
+                let github_unreachable = pick == Pick::GithubDown;
+                let says_ended = state.completed && !github_unreachable;
+                let start_limit = seen.start_limit;
                 state.took = Some(Branch::Asked {
                     grant,
                     ended: says_ended,
-                    down,
+                    github_unreachable,
                     start_limit,
-                    woken,
+                    woken: seen.woken,
                 });
                 if says_ended {
                     return finishing(GithubLook::Ended);
                 }
-                // `store-github-builds.server.ts::checkStoreGithubBuild`. The start limit is a look once the start window
-                // ran out (`store-deployment.inngest.ts::walkGithub`): the model's walk has a next Builder.
                 if grant || !start_limit {
                     waits(state);
                     return None;
@@ -2068,7 +2172,7 @@ impl BuildHandoff {
                 match self.finish(state, Finisher::Walk, look, at, pick) {
                     Next::At(at) => Some(At::Finishing { look, at }),
                     Next::Returned(Finished::Conflict) => {
-                        Self::fail_step(state, check, woken, attempt, false);
+                        Self::fail_step(state, check, seen, attempt, false);
                         None
                     }
                     Next::Returned(found) => {
@@ -2234,8 +2338,9 @@ impl BuildHandoff {
                 }
             }
             Job::Waking => {
+                let dropped = state.end_sent;
                 let waiting = state.wake();
-                state.took = Some(Branch::Woke { waiting });
+                state.took = Some(Branch::Woke { waiting, dropped });
                 Job::Exited
             }
             Job::Exited => unreachable!("an exited job takes no step"),
@@ -2408,6 +2513,17 @@ impl BuildHandoff {
                     Vec::new()
                 }
             }
+            Who::Clock => {
+                let opened = matches!(
+                    state.walk,
+                    Walk::Open(1..) | Walk::Waiting { .. } | Walk::Checking { .. }
+                );
+                if opened && state.limit_owed && !state.window_over {
+                    vec![Pick::Go]
+                } else {
+                    Vec::new()
+                }
+            }
             // A grant the row records can be lost while the build is on GitHub; a lost grant
             // that no read follows changes nothing the model holds.
             Who::Machine => {
@@ -2452,6 +2568,8 @@ impl Model for BuildHandoff {
             cancelled: false,
             completed: false,
             window_over: false,
+            limit_owed: true,
+            end_sent: false,
             walk: Walk::Open(0),
             job: Job::Queued,
             again: if self.requests > 1 {
@@ -2498,6 +2616,7 @@ impl Model for BuildHandoff {
             Who::Machine,
             Who::Servers,
             Who::Delayed,
+            Who::Clock,
         ] {
             actions.extend(
                 self.offers(state, who)
@@ -2525,6 +2644,10 @@ impl Model for BuildHandoff {
                 let ok = Self::hand_off(&mut state);
                 state.delayed = false;
                 state.took = Some(Branch::DelayedHandOff { ok });
+            }
+            Who::Clock => {
+                state.window_over = true;
+                state.took = Some(Branch::WindowRanOut);
             }
         }
         Some(state)
@@ -2581,6 +2704,7 @@ fn name(who: Who) -> &'static str {
         Who::Machine => "Grant's Machine",
         Who::Servers => "Deployment runner",
         Who::Delayed => "First try's hand-off",
+        Who::Clock => "Clock",
     }
 }
 
@@ -2687,13 +2811,17 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         Branch::Open { open: false } => format!(
             "github-open-{check}: heldGithubBuild finds it no longer building, and walkGithub returns"
         ),
-        Branch::WaitEnded { woken: true } => format!(
-            "github-wait-{check} returns the run's event, and github-check-{check} starts (`store-deployment.inngest.ts::walkGithub`)"
+        Branch::WaitEnded { until, woken } => format!(
+            "github-wait-{check}, timing out {}, {}; github-check-{check} starts with startLimit {} (`store-deployment.inngest.ts::walkGithub`)",
+            match until {
+                Until::WindowEnd => "at the start window's end",
+                Until::Now => "after START_LOOK_NOW",
+                Until::Interval => "after GITHUB_CHECK_INTERVAL",
+            },
+            if woken { "returns the run's event" } else { "times out" },
+            matches!(after.walk, Walk::Checking { seen: Seen { start_limit: true, .. }, .. }),
         ),
-        Branch::WaitEnded { woken: false } => format!(
-            "github-wait-{check} times out {}; github-check-{check} starts (`store-deployment.inngest.ts::walkGithub`)",
-            if before.window_over { "after GITHUB_CHECK_INTERVAL" } else { "at the end of the start window" },
-        ),
+        Branch::WindowRanOut => "the start window runs out".to_owned(),
         Branch::Looked {
             held: false,
             rerun,
@@ -2722,11 +2850,11 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         Branch::Asked {
             grant,
             ended,
-            down,
+            github_unreachable,
             start_limit,
             ..
         } => {
-            let read = if down {
+            let read = if github_unreachable {
                 "GitHub can't be reached, which runEnded reads as running"
             } else if ended {
                 "runEnded says the run completed"
@@ -2874,9 +3002,11 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
             }
         ),
         Branch::Quit => "the job stops before its final report".to_owned(),
-        Branch::Woke { waiting } => format!(
+        Branch::Woke { waiting, dropped } => format!(
             "the report handler sends the run's event (`store-github-builds.server.ts::recordStoreGithubBuildSteps`){}",
-            if waiting {
+            if dropped {
+                ", which sendEventAtMostOnce drops: its one wake already went"
+            } else if waiting {
                 ", which the walk's wait receives"
             } else {
                 ", which no wait receives"
