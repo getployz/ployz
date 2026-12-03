@@ -515,6 +515,7 @@ impl<'a> Gate<'a> {
                     prunes: false,
                     dropped: Vec::new(),
                     redeploy: None,
+                    services: Vec::new(),
                 }),
             }),
         }
@@ -959,7 +960,11 @@ pub(crate) fn approve_latest(
     let message = gate.message(&diff, "deploy", || {
         "A human must approve this deploy first.".to_owned()
     });
-    gate.require(bound, message, (&effects, &diff))
+    gate.ask(bound, message, (&effects, &diff))
+        .map_err(|mut asking| {
+            asking.required.services = services.iter().map(ToString::to_string).collect();
+            asking.refusal()
+        })
 }
 
 /// Refuse retrying Deployment `source` unless Cloud holds a human's approval of this

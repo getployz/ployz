@@ -1,7 +1,8 @@
 use ployz_core::{DeployOutcome, DeployPreview, ServiceName};
 use ployz_store::{
-    Actor, Admit, Behind, Command, ConfigStore, DeploymentId, DiffQuery, EnvironmentRef, Latest,
-    RunEvidence, RunnerId, SourcesQuery, SourcesView, Trusted, Written,
+    Actor, Admit, Approval, Asks, Behind, Command, ConfigStore, CreateService, DeploymentId,
+    DiffQuery, EnvironmentRef, Latest, RunEvidence, RunnerId, SourcesQuery, SourcesView, Trusted,
+    Written,
 };
 use serde_json::{Value, json};
 
@@ -158,4 +159,45 @@ fn only_a_service_that_follows_a_git_branch_deploys_its_latest_commit() {
         )
         .unwrap_err();
     assert_eq!(refused.code, ployz_core::RpcErrorCode::NotFound);
+}
+
+#[test]
+fn an_approval_names_every_service_the_latest_deploy_ships() {
+    let (store, who) = deployed_at_h1_web_manual();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ployz_store::ServiceLineageId::parse("00000000-0000-4000-8000-000000000009")
+                    .unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: None,
+                template: None,
+            },
+        )
+        .unwrap();
+    set(&store, &who, "worker.imageFrom", json!("web"));
+    publish(&store, &who);
+    let refused = store
+        .write_trusted(
+            &who,
+            &Command::Admit(Admit::Latest(Latest {
+                id: DeploymentId::parse("00000000-0000-4000-8000-000000000303").unwrap(),
+                environment: EnvironmentRef::default(),
+                services: vec![ServiceName::parse("web").unwrap()],
+                message: None,
+            })),
+            &Trusted {
+                approval: Approval::Required,
+                asks: Asks::EveryDeploy,
+                ..Trusted::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
+    assert_eq!(
+        refused.details.get("services"),
+        Some(&json!(["web", "worker"]))
+    );
 }

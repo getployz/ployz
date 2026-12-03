@@ -640,7 +640,7 @@ fn latest(
     )?;
     let mut shipped = Vec::new();
     for service in &saved.intent.services {
-        if frozen.hands(service) {
+        if frozen.targets(&service.id) {
             shipped.push(crate::scope::service_name(service)?);
         }
     }

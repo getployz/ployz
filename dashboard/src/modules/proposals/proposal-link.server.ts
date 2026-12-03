@@ -33,6 +33,7 @@ export const RefusedReview = Schema.Struct({
   redeploy: Schema.optional(Schema.Struct({ deployment: Schema.Number, rolls_back: Schema.mutable(Schema.Array(Schema.Number)) })),
   prunes: Schema.optional(Schema.Literal(true)),
   dropped: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
+  services: Schema.optional(Schema.Array(Schema.String)),
 });
 
 /**
@@ -87,7 +88,7 @@ export const proposeServiceAct = (
 export const proposeCall = (caller: Caller, place: ProposalPlace, step: CallStep) => presentStep(caller, place, step, "Nothing ran yet.");
 
 /** What a Store write is called on its card: `Save shop/production`, or `Remove shop`. */
-const storeWriteTitle = (command: ConfigCommand, place: string) => {
+const storeWriteTitle = (command: ConfigCommand, place: string, shipped: readonly string[] | undefined) => {
   switch (command.command) {
     case "publish":
       return `Save ${place}`;
@@ -99,7 +100,7 @@ const storeWriteTitle = (command: ConfigCommand, place: string) => {
       return `Cancel the deploy in ${place}`;
     case "admit":
       return command.admit === "shut_down" ? `Shut down ${place}` : command.admit === "retry" ? `Deploy ${place} again`
-        : command.admit === "latest" ? `Deploy the latest ${command.services.join(", ")} to ${place}` : `Change ${place}`;
+        : command.admit === "latest" ? `Deploy the latest ${(shipped ?? command.services).join(", ")} to ${place}` : `Change ${place}`;
     default:
       return `Change ${place}`;
   }
@@ -113,12 +114,12 @@ const storeWriteTitle = (command: ConfigCommand, place: string) => {
 export const proposeStoreWrite = Effect.fn("Proposals.proposeStoreWrite")(function* (caller: Caller, command: ConfigCommand, asked: StoreRefusal) {
   const reviewed = Schema.decodeUnknownOption(RefusedReview)(asked.details);
   if (Option.isNone(reviewed)) return null;
-  const { approval, effects, diff } = reviewed.value;
+  const { approval, effects, diff, services } = reviewed.value;
   const { environment } = diff;
   const step: CallStep = {
     verb: "call",
     call: { write: command },
-    title: storeWriteTitle(command, `${environment.project}/${environment.name}`),
+    title: storeWriteTitle(command, `${environment.project}/${environment.name}`, services),
     effects,
     digest: approval,
     ...(reviewed.value.protected && { protected: true }),
