@@ -289,7 +289,6 @@ function serverLacksFromSdkError(cause: unknown) {
 
 const decodeMachineId = Schema.decodeUnknownOption(rustMachineIdSchema);
 
-/** The entry that refused the runtime rows stream in `error`, as a daemon older than the stream does; null for any other failure. */
 export function entryLackingRuntimeRows(error: Error) {
   const lack = error instanceof RuntimeConnectionFailure ? serverLacksFromSdkError(error.cause) : null;
   return lack?.capability === requirements.runtimeChanges.capability ? Option.getOrNull(decodeMachineId(lack.machineId)) : null;
