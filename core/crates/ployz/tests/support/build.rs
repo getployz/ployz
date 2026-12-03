@@ -21,6 +21,7 @@ pub struct BuildFixture {
     pub workers: Mutex<BTreeMap<MachineId, Vec<String>>>,
     /// What a Machine's capability check fails with, as raw worker output.
     pub check_failures: Mutex<BTreeMap<MachineId, String>>,
+    pub check_blockers: Mutex<BTreeMap<MachineId, ployz_build::remote::BuildBlocker>>,
     pub definitions: Mutex<Vec<remote::Definition>>,
     /// Every Build and BuildFree call the Machine received, capability checks included.
     pub calls: std::sync::atomic::AtomicUsize,
@@ -182,6 +183,12 @@ impl BuildFixture {
                             stage: ployz_build::Stage::Preparation,
                             message,
                             work: Default::default(),
+                            blocker: self
+                                .check_blockers
+                                .lock()
+                                .unwrap()
+                                .get(&machine_id)
+                                .copied(),
                         }
                     });
                 sender
@@ -244,6 +251,7 @@ impl BuildFixture {
                         stage: ployz_build::Stage::Upload,
                         message: format!("Build receiver stopped; {error}"),
                         work: Default::default(),
+                        blocker: None,
                     };
                     let _ = sender
                         .send(Ok(remote::encode(&Event::Finished(refused)).unwrap()))

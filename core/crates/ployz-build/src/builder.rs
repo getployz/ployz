@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
 };
 
-use crate::{Access, BUILDKIT_IMAGE, BuildError, Docker, Streams};
+use crate::{Access, BUILDKIT_IMAGE, BuildError, Docker, Streams, remote::BuildBlocker};
 
 /// Longest a command waits for another local build to release the builder.
 const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -239,11 +239,14 @@ impl<'a> Builder<'a> {
         targets: &[crate::Target],
         resources: &crate::policy::Resources,
     ) -> Result<String, BuildError> {
-        let info = self.docker.run(
-            "inspect the image store",
-            &["info", "--format", "{{json .}}"],
-            Streams::Captured,
-        )?;
+        let info = self
+            .docker
+            .run(
+                crate::INSPECT_IMAGE_STORE,
+                &["info", "--format", "{{json .}}"],
+                Streams::Captured,
+            )
+            .map_err(BuildError::unanswered)?;
         let info: serde_json::Value = serde_json::from_str(&info).map_err(|_| {
             BuildError::Prerequisite("Docker reported invalid image-store capability".into())
         })?;
@@ -257,32 +260,36 @@ impl<'a> Builder<'a> {
                 })
             })
         {
-            return Err(BuildError::Prerequisite(
-                "Ployz Builds require Docker's containerd image store".into(),
-            ));
+            return Err(BuildError::Unsupported {
+                blocker: BuildBlocker::ContainerdStore,
+                detail: "Ployz Builds require Docker's containerd image store".into(),
+            });
         }
         let architecture = match info.get("Architecture").and_then(serde_json::Value::as_str) {
             Some("x86_64" | "amd64") => "amd64",
             Some("aarch64" | "arm64") => "arm64",
             _ => {
-                return Err(BuildError::Prerequisite(
-                    "the build host must support Linux AMD64 or ARM64".into(),
-                ));
+                return Err(BuildError::Unsupported {
+                    blocker: BuildBlocker::Platform,
+                    detail: "the build host must support Linux AMD64 or ARM64".into(),
+                });
             }
         };
         if info.get("OSType").and_then(serde_json::Value::as_str) != Some("linux") {
-            return Err(BuildError::Prerequisite(
-                "the build host must run Linux containers".into(),
-            ));
+            return Err(BuildError::Unsupported {
+                blocker: BuildBlocker::Platform,
+                detail: "the build host must run Linux containers".into(),
+            });
         }
         if info
             .get("CgroupVersion")
             .and_then(serde_json::Value::as_str)
             != Some("2")
         {
-            return Err(BuildError::Prerequisite(
-                "Ployz Builds require cgroup v2 on the build host".into(),
-            ));
+            return Err(BuildError::Unsupported {
+                blocker: BuildBlocker::CgroupV2,
+                detail: "Ployz Builds require cgroup v2 on the build host".into(),
+            });
         }
         let native = format!("linux/{architecture}");
         self.docker.run(
@@ -331,9 +338,10 @@ impl<'a> Builder<'a> {
                                 .any(|platform| crate::covers(platform, requested))
                         })
             }) {
-                return Err(BuildError::Prerequisite(format!(
-                    "the running BuildKit worker cannot build {requested}"
-                )));
+                return Err(BuildError::Unsupported {
+                    blocker: BuildBlocker::Platform,
+                    detail: format!("the running BuildKit worker cannot build {requested}"),
+                });
             }
         }
         Ok(native)
@@ -1218,7 +1226,7 @@ impl Lock {
         // Either access's builder may have run in this slot last.
         let builders = [Access::Full, Access::Free].map(|access| access.builder(self.slot));
         let quarantined = |observed: String| {
-            BuildError::UncertainTermination(format!(
+            BuildError::Quarantined(format!(
                 "builder {name} stays quarantined: the Build that last used it never confirmed its end, and {observed}. A later Build, daemon start or cache clear recovers it once that changes; its mark is {}",
                 path.display()
             ))
@@ -2145,7 +2153,7 @@ esac
         drop(lock);
         assert!(matches!(
             Lock::try_acquire_in(&directory),
-            Err(BuildError::UncertainTermination(_))
+            Err(BuildError::Quarantined(_))
         ));
         fs::remove_dir_all(directory).unwrap();
     }

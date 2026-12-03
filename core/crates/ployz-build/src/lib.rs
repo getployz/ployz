@@ -315,6 +315,9 @@ pub struct ImageContext {
     pub source: ployz_core::ImageIngestDestination,
 }
 
+const INSPECT_CONTEXT: &str = "inspect Docker context";
+const INSPECT_IMAGE_STORE: &str = "inspect the image store";
+
 /// Why a Build Attempt did not produce the image it was asked for.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum BuildError {
@@ -325,7 +328,7 @@ pub enum BuildError {
         failure: Box<BuildError>,
     },
     /// Another attempt owns the retained builder state.
-    #[error("the Machine builder is busy; retry after the active Build finishes")]
+    #[error("the builder is busy; retry after the active Build finishes")]
     Busy,
     /// Cancellation was requested and termination was confirmed.
     #[error("the Build was cancelled and terminated")]
@@ -351,6 +354,15 @@ pub enum BuildError {
     /// The attempt stopped, but its termination could not be observed.
     #[error("build resource cleanup could not be confirmed: {0}")]
     UncertainTermination(String),
+    /// [`Self::UncertainTermination`] of an earlier Build, which holds the builder until
+    /// its processes are gone.
+    #[error("build resource cleanup could not be confirmed: {0}")]
+    Quarantined(String),
+    #[error("{detail}")]
+    Unsupported {
+        blocker: remote::BuildBlocker,
+        detail: String,
+    },
     /// The build finished, but its result is not the image it claims.
     #[error("{0}")]
     Result(String),
@@ -363,9 +375,11 @@ impl BuildError {
         match self {
             Self::AtStage { stage, .. } => *stage,
             Self::Busy => Stage::Admission,
-            Self::Prerequisite(_) | Self::Request(_) => Stage::Preparation,
+            Self::Prerequisite(_) | Self::Request(_) | Self::Unsupported { .. } => {
+                Stage::Preparation
+            }
             Self::Result(_) => Stage::Output,
-            Self::UncertainTermination(_) => Stage::Cleanup,
+            Self::UncertainTermination(_) | Self::Quarantined(_) => Stage::Cleanup,
             Self::Cancelled | Self::TimedOut(_) | Self::Docker { .. } | Self::Step { .. } => {
                 Stage::Building
             }
@@ -376,15 +390,42 @@ impl BuildError {
     pub fn is_unknown(&self) -> bool {
         match self {
             Self::AtStage { failure, .. } => failure.is_unknown(),
-            Self::UncertainTermination(_) => true,
+            Self::UncertainTermination(_) | Self::Quarantined(_) => true,
             Self::Busy
             | Self::Cancelled
             | Self::Prerequisite(_)
+            | Self::Unsupported { .. }
             | Self::Request(_)
             | Self::Docker { .. }
             | Self::Step { .. }
             | Self::TimedOut(_)
             | Self::Result(_) => false,
+        }
+    }
+    pub(crate) fn unanswered(self) -> Self {
+        let Self::Docker { .. } = self else {
+            return self;
+        };
+        Self::Unsupported {
+            blocker: remote::BuildBlocker::DockerUnavailable,
+            detail: self.to_string(),
+        }
+    }
+    #[must_use]
+    pub fn blocker(&self) -> Option<remote::BuildBlocker> {
+        match self {
+            Self::AtStage { failure, .. } => failure.blocker(),
+            Self::Busy => Some(remote::BuildBlocker::Busy),
+            Self::Quarantined(_) => Some(remote::BuildBlocker::Quarantined),
+            Self::Unsupported { blocker, .. } => Some(*blocker),
+            Self::Cancelled
+            | Self::Prerequisite(_)
+            | Self::Request(_)
+            | Self::Docker { .. }
+            | Self::Step { .. }
+            | Self::TimedOut(_)
+            | Self::UncertainTermination(_)
+            | Self::Result(_) => None,
         }
     }
     fn with_later_failure(self, later: Self) -> Self {
@@ -1009,8 +1050,8 @@ fn verify(
             Streams::Captured,
         )
         .map_err(|error| match error {
-            BuildError::Cancelled | BuildError::TimedOut(_) | BuildError::UncertainTermination(_) => error,
-            error @ (BuildError::AtStage { .. } | BuildError::Busy | BuildError::Prerequisite(_) | BuildError::Request(_) | BuildError::Docker { .. } | BuildError::Step { .. } | BuildError::Result(_)) => BuildError::Result(format!(
+            BuildError::Cancelled | BuildError::TimedOut(_) | BuildError::UncertainTermination(_) | BuildError::Quarantined(_) => error,
+            error @ (BuildError::AtStage { .. } | BuildError::Busy | BuildError::Prerequisite(_) | BuildError::Unsupported { .. } | BuildError::Request(_) | BuildError::Docker { .. } | BuildError::Step { .. } | BuildError::Result(_)) => BuildError::Result(format!(
                 "the completed image {reference} is not in the local image store, which Ployz Builds require Docker's containerd image store to provide: {error}"
             ))
         })?;
@@ -1172,11 +1213,8 @@ impl<'a> Docker<'a> {
         }
         // Resolve currentContext before any builder mutation.
         if self
-            .run(
-                "inspect Docker context",
-                &["context", "show"],
-                Streams::Captured,
-            )?
+            .run(INSPECT_CONTEXT, &["context", "show"], Streams::Captured)
+            .map_err(BuildError::unanswered)?
             .trim()
             != "default"
         {

@@ -74,6 +74,7 @@ pub(crate) fn start(
                 stage: *stage,
                 message: message.into(),
                 work: Default::default(),
+                blocker: None,
             },
             Outcome::Failed { stage, .. } => failed(*stage, message),
             Outcome::CapabilitiesChecked { .. }
@@ -493,6 +494,7 @@ async fn attempt(
                 stage,
                 message,
                 work,
+                ..
             } => failed(stage, format!("{reason}; {message}")).with_work(work),
         },
         Err(_) => Outcome::Unknown {
@@ -501,6 +503,7 @@ async fn attempt(
             message: format!(
                 "{reason}; termination was not confirmed; builder ownership is retained"
             ),
+            blocker: None,
         },
     };
     // Unknown holds no opened value: one a builder still running staged is taken back.
@@ -718,6 +721,7 @@ fn joined(result: Result<Outcome, tokio::task::JoinError>) -> Outcome {
         work: Default::default(),
         stage: Stage::Cleanup,
         message: "Build task failed; termination cannot be confirmed".into(),
+        blocker: None,
     })
 }
 /// Open the Build's Sealed record. The message names a variable at most, never what
@@ -761,17 +765,29 @@ fn failed(stage: Stage, message: impl Into<String>) -> Outcome {
         work: Default::default(),
         stage,
         message: message.into(),
+        blocker: None,
     }
 }
 fn failure(stage: Stage, error: BuildError) -> Outcome {
+    let (work, message, blocker) = (
+        Default::default(),
+        ployz_core::error_chain::inline(&error),
+        error.blocker(),
+    );
     if error.is_unknown() {
         Outcome::Unknown {
-            work: Default::default(),
+            work,
             stage,
-            message: ployz_core::error_chain::inline(&error),
+            message,
+            blocker,
         }
     } else {
-        failed(stage, ployz_core::error_chain::inline(&error))
+        Outcome::Failed {
+            work,
+            stage,
+            message,
+            blocker,
+        }
     }
 }
 

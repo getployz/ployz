@@ -835,6 +835,10 @@ if [ -f "$root/oversized-error" ] && [ "$1 $2" = 'info --format' ]; then
   /usr/bin/head -c 262144 /dev/zero | /usr/bin/tr '\000' x >&2
   exit 1
 fi
+if [ -f "$root/no-containerd" ] && [ "$1 $2 $3" = 'info --format {{{{json .}}}}' ]; then
+  printf '%s\n' '{{"OSType":"linux","CgroupVersion":"2","Architecture":"x86_64","DriverStatus":[]}}'
+  exit 0
+fi
 if [ "$1 $2 $3" = 'info --format {{{{.DockerRootDir}}}}' ]; then
   if [ -f "$root/root-unreadable" ]; then exit 1; fi
   # procfs has no free blocks.
@@ -1117,7 +1121,7 @@ async fn queued_disconnect_cancellation_expiry_and_full_queue_never_upload() {
         ));
         let (_full, mut rejected) = fixture.request(Output::Load).await;
         assert!(
-            matches!(terminal(&mut rejected).await, Outcome::Failed { stage: Stage::Queued, message, work } if message.contains("full") && work.0.get("api") == Some(&ployz_build::TargetEvidence::Unattempted))
+            matches!(terminal(&mut rejected).await, Outcome::Failed { stage: Stage::Queued, message, work, .. } if message.contains("full") && work.0.get("api") == Some(&ployz_build::TargetEvidence::Unattempted))
         );
         match action {
             "disconnect" => drop(waiting),
@@ -1136,6 +1140,7 @@ async fn queued_disconnect_cancellation_expiry_and_full_queue_never_upload() {
             stage: Stage::Queued,
             message,
             work,
+            ..
         } = terminal(&mut queued).await
         else {
             panic!("queued work ran")
