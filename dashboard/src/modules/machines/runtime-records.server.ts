@@ -5,6 +5,7 @@ import { InngestClient } from "#/modules/inngest/client";
 import { recordDepartedServers } from "#/modules/machines/departed-servers.server";
 import { recordMachineNames } from "#/modules/machines/machine-names.server";
 import { requestSealingKeyEnsure } from "#/modules/sealing/sealing-ensure.server";
+import { recordMachineAddresses } from "#/modules/runtime/connections.server";
 import { makeOrganizationRuntimeLive, type RuntimeRecord } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
 import { redactedLoggers } from "#/server/log-redaction";
@@ -12,10 +13,6 @@ import { SecretEncryption } from "#/utils/encrypted-secret.server";
 
 const SEALING_ENSURE_TIMEOUT = "10 seconds";
 
-/**
- * The Machine names the rows report, the Sealing Key ensure their holders call for, then the Servers they no longer
- * list; each recorded apart. With them, the hubs' hook asks for a Cluster Domain sync when the Ingress Proxy moves.
- */
 export const runtimeRecords = Effect.gen(function* () {
   const database = yield* Database;
   const inngest = yield* InngestClient;
@@ -47,11 +44,14 @@ export const runtimeRecords = Effect.gen(function* () {
       Effect.provideService(InngestClient, inngest),
     ),
   };
+  const addresses: RuntimeRecord = {
+    write: (organizationId, generation, rows) => Effect.sync(() => recordMachineAddresses(organizationId, generation, rows)).pipe(Effect.as("settled" as const)),
+  };
   const hook = clusterDomainSyncHook((request) => Effect.runFork(request.pipe(
     Effect.provideService(InngestClient, inngest),
     Effect.provideService(Logger.CurrentLoggers, redactedLoggers),
   )));
-  return { records: [names, sealing, departed], hook };
+  return { records: [names, sealing, departed, addresses], hook };
 });
 
 /** The Organization Runtime, recording what Machines keeps of the Machine rows its folds hold. */

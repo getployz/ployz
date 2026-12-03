@@ -503,6 +503,11 @@ impl LocalMachine {
     }
 
     #[cfg(test)]
+    pub(crate) fn create_lock_handles_for_test(&self) -> usize {
+        self.owner.claims().create_lock_handles_for_test()
+    }
+
+    #[cfg(test)]
     pub(crate) async fn hold_mutation_for_test(
         &self,
         started: std::sync::Arc<tokio::sync::Notify>,

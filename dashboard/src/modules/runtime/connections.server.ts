@@ -1,10 +1,12 @@
 import "@tanstack/react-start/server-only";
-import type { Connection } from "@ployz/sdk";
+import type { Connection, MachineRow, RuntimeView } from "@ployz/sdk";
+import { isIP } from "node:net";
 import { and, asc, count, desc, eq } from "drizzle-orm";
-import { Data, Effect } from "effect";
+import { Data, Effect, Schema } from "effect";
 import { sha256Hex } from "#/lib/hash.server";
 import type { EncryptedSecretValue } from "#/db/tables";
-import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
+import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
+import { clusterSealingKey, enrollmentAllocation, organizationMachine } from "#/modules/machines/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { Database } from "#/server/database.server";
@@ -134,6 +136,46 @@ export const releasingExpectation = Effect.fn("MachineConnections.releasingExpec
   return sealingPublicKey === null ? null : { sealingPublicKey, allowUnverified: true };
 });
 
+const seenAddresses = new Map<string, { readonly generation: string; readonly addresses: ReadonlyMap<string, readonly string[]> }>();
+
+export const machineAddresses = ({ public_ip, advertised_endpoints }: MachineRow["machine"]) => [...new Set([
+  ...(public_ip === null ? [] : [public_ip]),
+  ...advertised_endpoints.map((endpoint) => endpoint.slice(0, endpoint.lastIndexOf(":")).replace(/^\[(.*)\]$/u, "$1")),
+])].filter((address) => isIP(address) !== 0);
+
+export const recordMachineAddresses = (organizationId: string, generation: string, rows: Pick<RuntimeView, "machines">) => {
+  seenAddresses.set(organizationId, { generation, addresses: new Map(rows.machines.map(({ machine }) => [machine.id, machineAddresses(machine)])) });
+};
+
+const hasAddresses = Schema.is(Schema.Struct({
+  machine: Schema.Struct({ id: Schema.String, public_ip: Schema.NullOr(Schema.String), advertised_endpoints: Schema.Array(Schema.String) }),
+}));
+
+const storedAddresses = Effect.fn("MachineConnections.storedAddresses")(function* (organizationId: string, generation: string) {
+  const { drizzle } = yield* Database;
+  const [allocation] = yield* drizzle.select({ assignments: enrollmentAllocation.assignments }).from(enrollmentAllocation)
+    .where(and(eq(enrollmentAllocation.organizationId, organizationId), eq(enrollmentAllocation.clusterKey, generation)));
+  const [domain] = yield* drizzle.select({ traffic: organizationClusterDomain.traffic }).from(organizationClusterDomain)
+    .where(eq(organizationClusterDomain.organizationId, organizationId));
+  const stored = new Map((allocation?.assignments ?? []).filter(hasAddresses).map(({ machine }): [string, string[]] => [machine.id, machineAddresses(machine)]));
+  const traffic = domain?.traffic?.kind === "probed" ? domain.traffic : undefined;
+  for (const { machineId, address } of [
+    ...traffic?.reachable ?? [], ...traffic?.unreachable ?? [], ...traffic?.taken ?? [],
+    ...traffic?.down ?? [], ...traffic?.unchecked ?? [], ...traffic?.offline ?? [],
+  ]) {
+    stored.set(machineId, [...new Set([...stored.get(machineId) ?? [], address])]);
+  }
+  return stored;
+});
+
+export const knownAddresses = (organizationId: string, generation: string) => {
+  const seen = seenAddresses.get(organizationId);
+  return seen?.generation === generation ? Effect.succeed(seen.addresses) : storedAddresses(organizationId, generation);
+};
+
+export const withAddresses = <C extends Connection>(connection: C, addresses: readonly string[] = []): C =>
+  addresses.length === 0 ? connection : { ...connection, addresses };
+
 /**
  * Protected candidates are scoped to the current pairing and never browser projections. Each carries its Server's
  * name where Cloud holds one, so a failed connection names the Server.
@@ -147,11 +189,12 @@ export const loadOrganizationConnections = Effect.fn("MachineConnections.load")(
       eq(organizationMachine.organizationId, organizationId),
       eq(organizationMachine.clusterKey, generation),
     )).orderBy(desc(organizationMachine.isDialEntry), asc(organizationMachine.createdAt), asc(organizationMachine.machineId));
+    const known = yield* knownAddresses(organizationId, generation);
     const connections: Connection[] = yield* Effect.forEach(candidates, (candidate) => Effect.gen(function* () {
       const management = yield* decryptPairingSecret(candidate.encryptedCapability);
-      return candidate.machineName === null
+      return withAddresses(candidate.machineName === null
         ? { management, machine_id: candidate.machineId }
-        : { management, machine_id: candidate.machineId, name: candidate.machineName };
+        : { management, machine_id: candidate.machineId, name: candidate.machineName }, known.get(candidate.machineId));
     }));
     // The current pairing's own key only: an Organization key from an earlier pairing names another Cluster.
     const sealingPublicKey = (yield* readSealingPublicKey(organizationId, generation)) ?? null;

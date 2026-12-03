@@ -527,9 +527,39 @@ pub struct DeploySnapshot {
     /// Fresh telemetry by Machine, or `None` for snapshot paths that cannot create endpoints.
     pub capacity: Option<BTreeMap<MachineId, BridgeEndpointCapacity>>,
     pub known_namespace_holders: Option<BTreeSet<MachineId>>,
+    /// Servers of `machines` this snapshot didn't list because the Deploy touches nothing
+    /// on them. Neither empty nor a gap: no work is placed there, and what they hold is
+    /// unknown, so only a [`Census`] can show a Service absent from them.
+    pub unasked: BTreeSet<MachineId>,
+    /// The read of the Namespace on every Server, taken beside a snapshot with Servers
+    /// unasked. `None` when the snapshot listed every Server.
+    pub census: Option<Census>,
+    /// Servers the entry's rows say take calls that this full snapshot's listing didn't
+    /// cover, or the entry when those rows are unread. A prune skips on any.
+    pub prune_unread: BTreeMap<MachineId, RpcError>,
+}
+
+/// A read of a Namespace on every Server that invites a call, made alongside a plan that
+/// listed only the Servers it touches. The plan doesn't wait for it: a Server with
+/// neither an answer by the time the plan was made nor a listing of its own is
+/// unanswered, and the prune is skipped.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Census {
+    /// The Namespace's Containers, as each Server that answered listed them, redacted.
+    pub containers: Vec<ContainerObservation>,
+    /// Each Server whose Namespace the plan couldn't read, and why. A prune skips on any.
+    pub unanswered: BTreeMap<MachineId, RpcError>,
 }
 
 impl DeploySnapshot {
+    pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
+        self.census
+            .iter()
+            .flat_map(|census| &census.unanswered)
+            .chain(&self.prune_unread)
+            .map(|(machine, error)| (*machine, error))
+    }
+
     pub(crate) fn machine(&self, id: MachineId) -> Option<&MachineObservation> {
         self.machines
             .iter()
@@ -559,7 +589,10 @@ impl DeploySnapshot {
     #[must_use]
     pub fn empty_ingress(&self) -> Vec<EmptyIngress<'_>> {
         self.ingress_eligible()
-            .filter(|machine| self.unobserved(machine.machine.id).is_none())
+            .filter(|machine| {
+                !self.unasked.contains(&machine.machine.id)
+                    && self.unobserved(machine.machine.id).is_none()
+            })
             .filter_map(|machine| {
                 let held: Vec<_> = self
                     .containers

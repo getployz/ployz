@@ -195,26 +195,48 @@ export async function startGithubBuilds(
   return started;
 }
 
+const START_LOOK_NOW = "1s";
+
+/** A `github-open` step memoized before it returned when it looked: its walk keeps the old start limit, the first look. */
+export const UNTIMED = "untimed";
+
+/**
+ * One wait of a walk with the start limit's look `limitOwed`, opened at `opened`: how long it waits, and whether the
+ * look after it is the start limit, given whether the run's event `woke` it.
+ */
+export function startLimitWait(opened: number | typeof UNTIMED, startBy: number | null, limitOwed: boolean) {
+  const inWindow = limitOwed && startBy !== null && opened !== UNTIMED && opened < startBy;
+  const timeout: string | Date = !limitOwed ? GITHUB_CHECK_INTERVAL
+    : opened === UNTIMED ? `${START_WITHIN_MINUTES}m`
+    : inWindow && startBy !== null ? new Date(startBy) : START_LOOK_NOW;
+  return { timeout, startLimit: (woke: boolean) => limitOwed && !(inWindow && woke) };
+}
+
 /**
  * One build's go on GitHub, before the runner claims the Deployment: start it, then wait for its run while the runner
  * checks in and pushes. Each wait first reads whether a final report already ended it; each timeout also asks GitHub,
- * which catches a completion that landed between waits. With a Builder after GitHub, the first wait is the start limit.
+ * which catches a completion that landed between waits.
  * Whatever GitHub doesn't build, the runner builds on the servers when the walk has them next, or fails with why.
  */
-async function walkGithub(
+export async function walkGithub(
   organizationId: string, target: StoreGithubTarget, started: StoreGithubStart | undefined, attempt: string, step: Step,
   runEffect: EffectRunner<StoreServices>,
 ): Promise<string | null> {
   const key = target.service;
   if (started?.kind !== "dispatched") return null;
+  let startBy: number | null = null;
+  let limitOwed = target.hasNext;
   for (let check = 0; ; check += 1) {
-    if (!(await step.run(`github-open-${key}-${check}`, () => runEffect(storeGithubBuildOpen(target))))) return null;
-    const startLimit = check === 0 && target.hasNext;
-    const ended = await step.waitForEvent(`github-wait-${key}-${check}`, {
-      event: githubBuildRunCompleted.name, if: `async.data.runId == ${started.runId}`,
-      timeout: startLimit ? `${START_WITHIN_MINUTES}m` : GITHUB_CHECK_INTERVAL,
+    const open: number | boolean = await step.run(`github-open-${key}-${check}`, () => runEffect(storeGithubBuildOpen(target).pipe(Effect.map((held) => held && Date.now()))));
+    if (open === false) return null;
+    const opened = open === true ? UNTIMED : open;
+    if (check === 0 && opened !== UNTIMED) startBy = opened + START_WITHIN_MINUTES * 60_000;
+    const wait = startLimitWait(opened, startBy, limitOwed);
+    const woke = await step.waitForEvent(`github-wait-${key}-${check}`, {
+      event: githubBuildRunCompleted.name, if: `async.data.runId == ${started.runId}`, timeout: wait.timeout,
     });
-    const seen = { ended: ended !== null, startLimit };
+    const seen = { startLimit: wait.startLimit(woke !== null) };
+    if (seen.startLimit) limitOwed = false;
     const runId = started.runId;
     const found = await step.run(`github-check-${key}-${check}`, () => runEffect(checkStoreGithubBuild(organizationId, target, seen, attempt, runId)));
     if (found === "done") return null;

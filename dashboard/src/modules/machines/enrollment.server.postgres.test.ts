@@ -1288,12 +1288,14 @@ describe("organization enrollment coordinator", () => {
     expect(await fake.coordinator.completeFounding(candidate)).toMatchObject({ success: { machineId: candidate.machineId } });
     expect(await fake.coordinator.completeFounding(candidate)).toMatchObject({ success: { machineId: candidate.machineId } });
     expect(fake.connected).toHaveLength(dialsBeforeCompletion);
-    expect(fake.connected).toContainEqual(expect.objectContaining({ connections: [{ management: "ployz1:replacement", machine_id: candidate.machineId }] }));
+    expect(fake.connected).toContainEqual(expect.objectContaining({ connections: [{
+      management: "ployz1:replacement", machine_id: candidate.machineId, addresses: ["203.0.113.2", "10.0.0.2"],
+    }] }));
     expect((await harness.pool.query("select founder_machine_id, founder_claim_machine_id from organization_pairing")).rows)
       .toEqual([{ founder_machine_id: founder.machineId, founder_claim_machine_id: founder.machineId }]);
     await harness.pool.query("update organization_machine set is_dial_entry = (machine_id = $1)", [candidate.machineId]);
     expect(await fake.coordinator.connections()).toEqual({ kind: "ready", generation: hashEnrollmentToken(founder.pairingCredential), connections: [
-      { management: "ployz1:replacement", machine_id: candidate.machineId, name: "node-1" },
+      { management: "ployz1:replacement", machine_id: candidate.machineId, name: "node-1", addresses: ["203.0.113.2", "10.0.0.2"] },
       { management: capability, machine_id: founder.machineId, name: "node-0" },
     ], sealingPublicKey: null });
     expect(await fake.coordinator.open()).toMatchObject({ status: "connected" });

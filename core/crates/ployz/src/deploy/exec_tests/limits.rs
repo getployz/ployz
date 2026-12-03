@@ -292,6 +292,7 @@ async fn cancelling_an_in_place_deploy_does_not_wait_for_the_live_ack() {
         &cancel,
         Some(tx),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let cancel_at_live = async {

@@ -1296,6 +1296,9 @@ pub(crate) fn snapshot_from_partial(
         container_omissions,
         capacity: Some(capacity),
         known_namespace_holders: None,
+        unasked: BTreeSet::new(),
+        census: None,
+        prune_unread: BTreeMap::new(),
     })
 }
 
@@ -1987,6 +1990,44 @@ pub(crate) async fn list_on_machine(
             machine_id,
             error: unanswered_kept(error),
         })
+}
+
+pub(crate) async fn list_namespace_on(
+    mut client: Client,
+    machine_id: MachineId,
+    namespace: ployz_core::Namespace,
+) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
+    let listed = client
+        .call::<op::ListContainers>(
+            ListContainersRequest {
+                environment: EnvironmentValues::Redacted,
+                namespace: Some(namespace.clone()),
+            },
+            Call::target_read(&MachineTarget::from(&machine_id)),
+        )
+        .await
+        .map_err(unanswered_kept)?;
+    only_this_namespace_from(machine_id, &namespace, listed.containers)
+}
+
+fn only_this_namespace_from(
+    machine_id: MachineId,
+    namespace: &ployz_core::Namespace,
+    listed: Vec<ployz_core::ContainerObservation>,
+) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
+    if let Some(stray) = listed
+        .iter()
+        .find(|container| container.machine_id != machine_id)
+    {
+        return Err(RpcError::internal(format!(
+            "Container listing from Machine {machine_id} named Container {} of Machine {}",
+            stray.container_id, stray.machine_id
+        )));
+    }
+    Ok(listed
+        .into_iter()
+        .filter(|container| container.namespace == *namespace)
+        .collect())
 }
 
 /// [`rpc_error`] in its own words, marked unanswered when the router or this client's
