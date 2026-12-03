@@ -168,7 +168,7 @@ impl SystemConnector {
         match connection.transport() {
             Transport::Management(capability) => tokio::time::timeout(
                 MANAGEMENT_DIAL_TIMEOUT,
-                connect_management(capability, &self.relay),
+                connect_management(capability, connection.address_hints(), &self.relay),
             )
             .await
             .map_err(|_| {
@@ -236,7 +236,7 @@ impl Connector for SystemConnector {
         match connection.transport() {
             Transport::Management(capability) => tokio::time::timeout(
                 MANAGEMENT_DIAL_TIMEOUT,
-                dial_tunnel(capability, &self.relay, address),
+                dial_tunnel(capability, connection.address_hints(), &self.relay, address),
             )
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "tunnel open timed out"))?,

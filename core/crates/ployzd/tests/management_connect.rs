@@ -5,13 +5,14 @@ use std::{
     collections::HashSet,
     convert::Infallible,
     future::Future,
+    net::Ipv4Addr,
     pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use iroh::{
@@ -169,6 +170,183 @@ async fn a_held_session_with_a_silent_relay_does_not_stall_the_next_dial() {
     drop(held);
     shutdown.cancel();
     server.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_public_address_does_not_slow_the_relay_dial() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating().await;
+    let capability = local
+        .set_management_client(SetManagementClientRequest::Set { label: cloud() })
+        .await
+        .unwrap()
+        .capability
+        .unwrap();
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let black_hole = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let connector = SystemConnector::default().with_management_relay(
+        ManagementRelay::custom(relay_url, CaTlsConfig::insecure_skip_verify())
+            .management_port(black_hole.local_addr().unwrap().port()),
+    );
+    let stale = connection(&capability).with_address_hints(vec![Ipv4Addr::LOCALHOST.into()]);
+    activate(connector.connect(&connection(&capability)).await.unwrap()).await;
+    let mut relay_only = Duration::ZERO;
+    let mut with_stale = Duration::ZERO;
+    for _ in 0..3 {
+        for (dialed, spent) in [
+            (connection(&capability), &mut relay_only),
+            (stale.clone(), &mut with_stale),
+        ] {
+            let started = Instant::now();
+            let channel = connector.connect(&dialed).await.unwrap();
+            describe(channel).await.unwrap();
+            *spent = (*spent).max(started.elapsed());
+        }
+    }
+    assert!(
+        with_stale < relay_only + Duration::from_secs(1),
+        "a stale address held the dial up: {with_stale:?} against {relay_only:?} with none"
+    );
+    shutdown.cancel();
+    server.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_address_reaches_the_server_while_the_relay_is_down() {
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay_url: iroh::RelayUrl = format!("https://{}", dead.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    drop(dead);
+    let (_dir, owner, local) = participating().await;
+    let capability = local
+        .set_management_client(SetManagementClientRequest::Set { label: cloud() })
+        .await
+        .unwrap()
+        .capability
+        .unwrap();
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let port = endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(std::net::SocketAddr::is_ipv4)
+        .unwrap()
+        .port();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let connector = SystemConnector::default().with_management_relay(
+        ManagementRelay::custom(relay_url, CaTlsConfig::insecure_skip_verify())
+            .management_port(port),
+    );
+    let direct = connection(&capability).with_address_hints(vec![Ipv4Addr::LOCALHOST.into()]);
+    let channel = tokio::time::timeout(Duration::from_secs(10), connector.connect(&direct))
+        .await
+        .expect("the direct dial waited on the dead relay")
+        .unwrap();
+    describe(channel).await.unwrap();
+    shutdown.cancel();
+    server.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_address_now_held_by_another_server_does_not_fail_the_dial() {
+    let (_map, relay_url, _relay) = run_relay_server().await.unwrap();
+    let (_dir, owner, local) = participating().await;
+    let capability = local
+        .set_management_client(SetManagementClientRequest::Set { label: cloud() })
+        .await
+        .unwrap()
+        .capability
+        .unwrap();
+    let endpoint = management::bind(
+        local.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(management::serve(
+        endpoint,
+        local.clone(),
+        MachineApi::builder(owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let (_other_dir, other_owner, other) = participating().await;
+    let other_endpoint = management::bind(
+        other.record().management_secret(),
+        &ManagementConfig {
+            relay: management::Relay::Only(relay_url.clone()),
+            port: 0,
+            relay_tls: CaTlsConfig::insecure_skip_verify(),
+        },
+    )
+    .await
+    .unwrap();
+    let other_port = other_endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(std::net::SocketAddr::is_ipv4)
+        .unwrap()
+        .port();
+    let other_server = tokio::spawn(management::serve(
+        other_endpoint,
+        other.clone(),
+        MachineApi::builder(other_owner).build(),
+        Arc::default(),
+        shutdown.clone(),
+    ));
+    let connector = SystemConnector::default().with_management_relay(
+        ManagementRelay::custom(relay_url, CaTlsConfig::insecure_skip_verify())
+            .management_port(other_port),
+    );
+    let stale = connection(&capability).with_address_hints(vec![Ipv4Addr::LOCALHOST.into()]);
+    for _ in 0..3 {
+        let channel = tokio::time::timeout(Duration::from_secs(20), connector.connect(&stale))
+            .await
+            .expect("the dial hung")
+            .expect("another Server at the stale address failed the dial");
+        describe(channel).await.unwrap();
+    }
+    shutdown.cancel();
+    server.await.unwrap();
+    other_server.await.unwrap();
 }
 
 /// A TCP proxy in front of a relay. [`Self::freeze`] silences every connection open so
