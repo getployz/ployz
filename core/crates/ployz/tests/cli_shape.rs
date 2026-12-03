@@ -1526,6 +1526,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "text the build runner composes from the Build Grant Cloud signed",
     ),
     (
+        "BuildCommandError::StateLeft.0",
+        "Docker's or the local build state's error, read on this computer",
+    ),
+    (
         "BuildCommandError::Unbuilt.0",
         "Service names Ployz Cloud's check-in gave this run",
     ),
