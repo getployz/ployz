@@ -65,6 +65,8 @@ enum BuildCommandError {
     StateLeft(String),
     #[error("the image was pushed, but Ployz Cloud did not take its report: {0}")]
     Unreported(String),
+    #[error("{0}")]
+    Refused(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -192,7 +194,6 @@ fn build_under_rule(
                         &body,
                     ),
                 ))
-                .map(drop)
         };
         let service = (builds.len() > 1).then_some(&checked_in.service);
         let built = isolation.around(&stop, &grace, || {
@@ -209,9 +210,13 @@ fn build_under_rule(
             let reported = report(&pushed.platforms, Some(&token));
             let printed = pushed.print(Some(&token), service);
             export_cache(&runtime, build, &stop);
-            Ok(printed.and(
-                reported.map_err(|error| BuildCommandError::Unreported(error.to_string()).into()),
-            ))
+            let reported = reported
+                .map_err(|error| BuildCommandError::Unreported(error.to_string()).into())
+                .and_then(|answer| match answer.get("refused").and_then(Value::as_str) {
+                    Some(why) => Err(BuildCommandError::Refused(why.to_owned()).into()),
+                    None => Ok(()),
+                });
+            Ok(printed.and(reported))
         });
         match built {
             Ok(done) => done,

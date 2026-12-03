@@ -359,11 +359,11 @@ it.live("a Store build's start, check-in and finish reach a Server of the pairin
     expect(errors.count()).toBe(2);
     expect(yield* provided(recordStoreGithubBuildSteps(runner("steps"), BUILD, JSON.stringify({ from: 0, events: [] }))))
       .toEqual({ received: 1 });
-    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, { runner: ATTEMPT, runId: RUN, reader: null });
+    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, { runner: ATTEMPT, runId: RUN, reader: null, unminted: false });
     expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, { ...target, installationId: 7 }, { startLimit: false }, ATTEMPT, RUN)))
       .toBe("done");
     expect(githubFinish).toHaveBeenCalledTimes(2);
-    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, { runner: ATTEMPT, runId: RUN, reader: null });
+    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, { runner: ATTEMPT, runId: RUN, reader: null, unminted: false });
   }), 60_000);
 
 it.live("a GitHub run's end wakes the walk once when its runner's report, GitHub's workflow_run and a disconnect's stop race", () =>

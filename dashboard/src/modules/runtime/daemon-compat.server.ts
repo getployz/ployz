@@ -36,11 +36,12 @@ const recordedName = (organizationId: string, machineId: MachineId) => Effect.ge
   return row?.name ?? "one of your servers";
 }).pipe(Effect.orElseSucceed(() => "one of your servers"));
 
-/** Whether a Server of the Organization's Cluster lists the capability; false when Cloud can't read them. */
+/** Whether a Server of the Organization's Cluster lists the capability; null when Cloud can't read every Server. */
 export const someServerSupports = (organizationId: string, requirement: Requirement) => Effect.gen(function* () {
   const read = yield* (yield* OrganizationRuntime).rows(organizationId);
-  if (read.kind !== "rows") return false;
+  if (read.kind === "unpaired") return false;
+  if (read.kind === "unreachable" || incompleteKeys(read.view, "machine").length > 0) return null;
   return viewServers(read.view).some((machine) => serverSupports(machine, requirement) === true);
-}).pipe(withClusterBudget(SERVERS_CHECK_CLUSTER_BUDGET_MS), Effect.orElseSucceed(() => false));
+}).pipe(withClusterBudget(SERVERS_CHECK_CLUSTER_BUDGET_MS), Effect.orElseSucceed(() => null));
 
 export const serversLackingEnsure = (organizationId: string) => serversLackingIn(organizationId, requirements.ensureContainer);

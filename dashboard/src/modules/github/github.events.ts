@@ -103,6 +103,15 @@ export const githubBuildRunCompleted = defineEvent({
 export const createGithubBuildRunCompletedEvent = ({ id, runId }: { id: string; runId: number }) =>
   ({ id, ...githubBuildRunCompleted.create({ runId }) }) as const;
 
+/** A build reported Built while no Server that can check its image answered: check it again while its token lasts. */
+export const githubBuildCheckDue = defineEvent({
+  name: "github/build.check-due",
+  schema: Schema.Struct({ organizationId: Schema.String, build: Schema.String, attempt: Schema.String, runId: Schema.Number }),
+});
+
+export const createGithubBuildCheckDueEvent = ({ id, ...data }: { id: string } & typeof githubBuildCheckDue.schema.Type) =>
+  ({ id, ...githubBuildCheckDue.create(data) }) as const;
+
 /** A walk over several builds stops for good when one build's end reaches it twice (https://github.com/inngest/inngest/issues/5216). */
 export const githubRunEndedId = (runId: number) => `github-run-${runId}`;
 

@@ -18,7 +18,7 @@ import { verifyGithubOidcToken } from "#/modules/github/github-oidc.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { installationRefusal } from "#/modules/github/github-token.server";
 import { sendEventAtMostOnce } from "#/modules/inngest/outbox.server";
-import { createGithubBuildRunCompletedEvent, githubRunEndedId } from "#/modules/github/github.events";
+import { createGithubBuildCheckDueEvent, createGithubBuildRunCompletedEvent, githubRunEndedId } from "#/modules/github/github.events";
 import type { ConfigDeploymentAdmittedEventData } from "#/modules/config-store/config-store.events";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
@@ -450,7 +450,12 @@ const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => E
     const store = yield* cloudStore;
     const runId = ask.run.run_id;
     const claim = yield* storeTry(() => store.githubClaimRerun(runId, ask.from));
-    if (claim.won) yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId });
+    // GitHub may have taken a rerun it never answered: read the run's attempt before giving up on it.
+    if (claim.won) {
+      yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId }).pipe(
+        Effect.catch((error) => Effect.logWarning("GitHub didn't answer a rerun of a push's run.", error)),
+      );
+    }
     const deadline = Date.now() + RERUN_WAIT_MS;
     for (;;) {
       const now = yield* githubRunAttempt({ access, repositoryId: ask.repositoryId, runId });
@@ -582,11 +587,15 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   const finish = (look: "start_limit" | "budget" | "ended") => Effect.gen(function* () {
     const reader = yield* builtReader(store, build);
     const finished = yield* dialedStore(organizationId, ({ connections, expect }) =>
-      store.githubFinish(target.build, look, connections, expect, { runner: attempt, runId, reader })).pipe(
+      store.githubFinish(target.build, look, connections, expect, { runner: attempt, runId, ...reader })).pipe(
       // A newer attempt owns the Deployment: it follows the build now.
       Effect.catchIf(newerAttempt, () => Effect.succeed(null)),
     );
     if (finished === "waiting") return "waiting" as const;
+    if (finished === "checking") {
+      yield* checkLater(organizationId, target.build, attempt, runId);
+      return "waiting" as const;
+    }
     if (finished?.ended.owed) yield* cancelOwed([{ build: target.build, run: build.run }]);
     return "done" as const;
   });
@@ -600,21 +609,66 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   return "waiting" as const;
 });
 
-export const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
-  const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
+/** The token a Server reads a private source's branch head with: null for public sources, `unminted` when Cloud couldn't mint it. */
+const readerFor = Effect.fn("StoreDeployment.readerFor")(function* (store: ConfigStore, deploymentId: string) {
+  const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => null));
+  if (sources === null) return "unminted" as const;
   for (const source of sources) {
     if (source.access.type === "public") continue;
     const authority = yield* GithubAuthority;
     return yield* authority.readToken(source.access.installationId, { repositoryIds: [source.repository_id], permissions: { contents: "read" } }).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
+      Effect.retry({ times: 2, schedule: Schedule.exponential("500 millis") }),
+      Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as("unminted" as const))),
     );
   }
   return null;
 });
 
+export const headReader = (store: ConfigStore, deploymentId: string) =>
+  readerFor(store, deploymentId).pipe(Effect.map((reader) => reader === "unminted" ? null : reader));
+
 /** A head reader for a Server's early check of the image a build reported Built with its token; none otherwise. */
 const builtReader = (store: ConfigStore, build: GithubBuild) =>
-  build.ended?.end === "built" && build.ended.image_token !== undefined ? headReader(store, deploymentOfBuild(build.id)) : Effect.succeed(null);
+  build.ended?.end === "built" && build.ended.image_token !== undefined
+    ? readerFor(store, deploymentOfBuild(build.id)).pipe(Effect.map((reader) => reader === "unminted" ? { reader: null, unminted: true } : { reader, unminted: false }))
+    : Effect.succeed({ reader: null, unminted: false });
+
+/** How often, and how many times, a build no capable Server answered for is checked again: past a GitHub token's life. */
+export const GITHUB_CHECK_AGAIN = "20s";
+export const GITHUB_CHECK_LOOKS = 16;
+
+const checkLater = (organizationId: string, build: string, attempt: string, runId: number) =>
+  sendEventAtMostOnce(createGithubBuildCheckDueEvent({ id: `github-check-${build}-${runId}`, organizationId, build, attempt, runId })).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not schedule another check of a GitHub build.", error)),
+  );
+
+/** Once no build of run `runId` is still open, wake the walks that follow it. */
+const wakeRunIfEnded = (runId: number) => Effect.gen(function* () {
+  const store = yield* cloudStore;
+  const open = yield* storeTry(() => store.githubRunOpen(runId)).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
+  );
+  if (open) return;
+  yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(runId), runId })).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not wake the walk for a reported GitHub build.", error)),
+  );
+});
+
+/** Check a build no capable Server answered for again: `checking` while it still waits on one. */
+export const checkGithubBuildAgain = Effect.fn("StoreGithub.checkAgain")(function* (organizationId: string, buildId: string, attempt: string, runId: number) {
+  const store = yield* cloudStore;
+  const build = yield* heldGithubBuild(buildId);
+  if (build === null || build.status !== "building" || build.run.run_id !== runId) return "done" as const;
+  const reader = yield* builtReader(store, build);
+  const finished = yield* dialedStore(organizationId, ({ connections, expect }) =>
+    store.githubFinish(buildId, "ended", connections, expect, { runner: attempt, runId, ...reader })).pipe(
+    Effect.catchIf(newerAttempt, () => Effect.succeed(null)),
+  );
+  if (finished === "checking" || finished === "waiting") return "checking" as const;
+  if (finished?.ended.owed) yield* cancelOwed([{ build: buildId, run: build.run }]);
+  yield* wakeRunIfEnded(runId);
+  return "done" as const;
+});
 
 /** Whether a build GitHub holds is still on GitHub: a final report may settle it before a wait begins. */
 export const storeGithubBuildOpen = Effect.fn("StoreGithub.open")(function* (target: StoreGithubTarget) {
@@ -688,23 +742,21 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
     const build = yield* guardHeldBuild(yield* heldGithubBuild(buildId));
     const reported = yield* storeTry(() => store.githubReport(buildId, claims, report));
     const attempt = build.run.attempt;
+    let refused: string | undefined;
     if (reported.ended && attempt !== undefined) {
       // The walk's next look ends it otherwise. It ends it as the attempt whose run holds it, for that run alone.
       const ended = yield* heldGithubBuild(buildId).pipe(Effect.orElseSucceed(() => null));
-      const reader = ended === null ? null : yield* builtReader(store, ended);
-      yield* dialedStore(build.organization, ({ connections, expect }) =>
-        store.githubFinish(buildId, "ended", connections, expect, { runner: attempt, runId: build.run.run_id, reader })).pipe(
-        Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error)),
+      const reader = ended === null ? { reader: null, unminted: false } : yield* builtReader(store, ended);
+      const finished = yield* dialedStore(build.organization, ({ connections, expect }) =>
+        store.githubFinish(buildId, "ended", connections, expect, { runner: attempt, runId: build.run.run_id, ...reader })).pipe(
+        Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error).pipe(Effect.as(null))),
       );
+      if (finished === "checking") yield* checkLater(build.organization, buildId, attempt, build.run.run_id);
+      const failed = finished !== null && finished !== "waiting" && finished !== "checking" && finished.ended.status === "failed";
+      if (failed && ended?.ended?.end === "built") refused = "Ployz didn't take the image it pushed. Its build log in Ployz Cloud says why.";
     }
-    const open = reported.ended && (yield* storeTry(() => store.githubRunOpen(build.run.run_id)).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
-    ));
-    if (reported.ended && !open) {
-      yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id), runId: build.run.run_id })).pipe(
-        Effect.catch((error) => Effect.logWarning("Could not wake the walk for a reported GitHub build.", error)),
-      );
-    }
+    if (reported.ended) yield* wakeRunIfEnded(build.run.run_id);
+    if (refused !== undefined) return { received: reported.received, refused };
     return { received: reported.received };
   }).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
 });
@@ -746,14 +798,21 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
 const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
   const deadline = Date.now() + RULE_CHECK_IN_WAIT_MS;
-  const verifies = new Map<string, boolean>();
+  // What Cloud read of each Organization's Servers. One it couldn't read stays out, so the close names it to read again.
+  const verifies: Record<string, boolean> = {};
+  const read = (organizations: readonly string[]) => Effect.forEach(organizations, (organization) => Effect.gen(function* () {
+    if (Object.hasOwn(verifies, organization)) return;
+    const supports = yield* someServerSupports(organization, requirements.ruleBuildVerify);
+    if (supports !== null) verifies[organization] = supports;
+  }), { discard: true });
+  yield* read(yield* storeTry(() => store.githubRunOrganizations(Number(claims.run_id))));
   for (;;) {
-    for (const organization of yield* storeTry(() => store.githubRunOrganizations(Number(claims.run_id)))) {
-      if (!verifies.has(organization)) verifies.set(organization, yield* someServerSupports(organization, requirements.ruleBuildVerify));
-    }
-    const verifying = [...verifies].filter(([, verifies]) => verifies).map(([organization]) => organization);
-    const cohort = yield* storeTry(() => store.githubCloseCohort(claims, commit, Date.now() >= deadline, verifying));
+    const cohort = yield* storeTry(() => store.githubCloseCohort(claims, commit, Date.now() >= deadline, verifies));
     if (cohort.kind === "closed") return { ids: cohort.builds, cohort: cohort.timed_out ? "timed_out" as const : "closed" as const };
+    if (cohort.kind === "probe") {
+      yield* read(cohort.organizations);
+      if (cohort.organizations.every((organization) => Object.hasOwn(verifies, organization))) continue;
+    }
     yield* Effect.sleep(RULE_CHECK_IN_LOOK);
   }
 });
