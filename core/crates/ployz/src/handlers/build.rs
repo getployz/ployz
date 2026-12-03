@@ -186,7 +186,7 @@ fn build_under_rule(
                 out_of_time: token.is_none() && stop.is_cancelled() && !cancellation.is_cancelled(),
             };
             runtime.block_on(until_cancelled(
-                &grace,
+                &grace.ended,
                 cloud.post::<Value>(
                     &oidc,
                     &format!("/api/builds/{}/steps", checked_in.build),
@@ -195,7 +195,7 @@ fn build_under_rule(
             ))
         };
         let service = (builds.len() > 1).then_some(&checked_in.service);
-        let built = isolation.around(&stop, &grace, || {
+        let built = isolation.around(&runtime, (&stop, &grace), || {
             let (pushed, token, build) = built_under_rule(
                 checked_in,
                 commit,
@@ -204,11 +204,11 @@ fn build_under_rule(
                 &cloud,
                 &events,
                 &runtime,
-                (&stop, &grace),
+                (&stop, &grace.ended),
             )?;
             let reported = report(&pushed.platforms, Some(&token));
             let printed = pushed.print(Some(&token), service);
-            runtime.block_on(pushed.untag(&grace));
+            runtime.block_on(pushed.untag(&grace.ended));
             export_cache(&runtime, build, &stop);
             Ok(printed.and(
                 reported
@@ -260,14 +260,38 @@ const GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 /// The line a build's log ends with when the run's budget stopped it mid-build.
 const OUT_OF_BUDGET: &str = "Stopped: the run used its build budget before this build finished";
 
-/// A token cancelled `GRACE` after `stop`.
-fn after_grace(runtime: &tokio::runtime::Runtime, stop: &CancellationToken) -> CancellationToken {
-    let grace = CancellationToken::new();
-    let (stop, ended) = (stop.clone(), grace.clone());
+/// The one point, `GRACE` after the run is told to stop, past which nothing it does after
+/// building may run.
+#[derive(Clone)]
+struct Grace {
+    stop: CancellationToken,
+    at: Arc<std::sync::OnceLock<std::time::Instant>>,
+    /// Cancelled at `at`.
+    ended: CancellationToken,
+}
+
+impl Grace {
+    /// `at`, once the run was told to stop.
+    fn until(&self) -> Option<std::time::Instant> {
+        self.stop
+            .is_cancelled()
+            .then(|| *self.at.get_or_init(|| std::time::Instant::now() + GRACE))
+    }
+}
+
+fn after_grace(runtime: &tokio::runtime::Runtime, stop: &CancellationToken) -> Grace {
+    let grace = Grace {
+        stop: stop.clone(),
+        at: Arc::default(),
+        ended: CancellationToken::new(),
+    };
+    let ending = grace.clone();
     runtime.spawn(async move {
-        stop.cancelled().await;
-        tokio::time::sleep(GRACE).await;
-        ended.cancel();
+        ending.stop.cancelled().await;
+        if let Some(at) = ending.until() {
+            tokio::time::sleep_until(at.into()).await;
+        }
+        ending.ended.cancel();
     });
     grace
 }
@@ -370,16 +394,16 @@ impl Isolation {
     /// earlier removal failed. The removal after it runs until `grace`.
     fn around<T>(
         &mut self,
-        stop: &CancellationToken,
-        grace: &CancellationToken,
+        runtime: &tokio::runtime::Runtime,
+        (stop, grace): (&CancellationToken, &Grace),
         build: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.clear(&ployz_build::Cancellation::from(stop.clone()));
+        self.clear(runtime, stop, None);
         let built = match &self.left {
             None => build(),
             Some(left) => Err(BuildCommandError::StateLeft(left.clone()).into()),
         };
-        self.clear(&ployz_build::Cancellation::from(grace.clone()));
+        self.clear(runtime, &grace.ended, grace.until());
         built
     }
 
@@ -391,12 +415,25 @@ impl Isolation {
         }
     }
 
-    fn clear(&mut self, cancellation: &ployz_build::Cancellation) {
-        if self.left.is_none() {
-            self.left = ployz_build::forget_local_state(Path::new("docker"), cancellation)
-                .err()
-                .map(|error| error.to_string());
+    /// Remove the local build state off the runtime's thread, which keeps driving the
+    /// grace's timer meanwhile.
+    fn clear(
+        &mut self,
+        runtime: &tokio::runtime::Runtime,
+        cancellation: &CancellationToken,
+        until: Option<std::time::Instant>,
+    ) {
+        if self.left.is_some() {
+            return;
         }
+        let cancellation = ployz_build::Cancellation::from(cancellation.clone());
+        let forgotten = runtime.block_on(tokio::task::spawn_blocking(move || {
+            ployz_build::forget_local_state(Path::new("docker"), &cancellation, until)
+        }));
+        self.left = match forgotten {
+            Ok(forgotten) => forgotten.err().map(|error| error.to_string()),
+            Err(error) => Some(error.to_string()),
+        };
     }
 }
 

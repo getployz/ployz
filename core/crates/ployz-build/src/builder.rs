@@ -832,19 +832,21 @@ fn release(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
 ///
 /// # Errors
 /// Refuses a container Ployz did not create holding the worker's name, and reports a
-/// worker or volume Docker did not confirm gone. The slot stays marked then, and the
-/// caller must not build on it.
+/// worker or volume Docker did not confirm gone, or any of it past `until`. The slot
+/// stays marked then, and the caller must not build on it.
 pub fn forget_local_state(
     docker: &std::path::Path,
     cancellation: &crate::Cancellation,
+    until: Option<std::time::Instant>,
 ) -> Result<(), BuildError> {
-    forget_state_in(&directory(), docker, cancellation)
+    forget_state_in(&directory(), docker, cancellation, until)
 }
 
 fn forget_state_in(
     directory: &std::path::Path,
     docker: &std::path::Path,
     cancellation: &crate::Cancellation,
+    until: Option<std::time::Instant>,
 ) -> Result<(), BuildError> {
     let mut lock = Lock::acquire_in(directory, docker, cancellation)?;
     lock.quarantine()?;
@@ -855,7 +857,10 @@ fn forget_state_in(
         program: docker,
         environment: &environment,
         working_dir: &working,
-        deadline: crate::Deadline::starting_now(crate::CLEANUP_TIMEOUT),
+        deadline: until.map_or_else(
+            || crate::Deadline::starting_now(crate::CLEANUP_TIMEOUT),
+            crate::Deadline::until,
+        ),
         cancellation: Some(cancellation),
         progress: None,
         recorder: Some(&recorder),
@@ -1987,7 +1992,13 @@ esac
     #[test]
     fn forgetting_local_state_removes_the_worker_and_its_cache_volume() {
         let (directory, docker) = forgetting(false);
-        forget_state_in(directory.path(), &docker, &crate::Cancellation::default()).unwrap();
+        forget_state_in(
+            directory.path(),
+            &docker,
+            &crate::Cancellation::default(),
+            None,
+        )
+        .unwrap();
         let calls = fs::read_to_string(directory.path().join("calls")).unwrap();
         let worker = container(&crate::builder_name());
         assert!(
@@ -2004,9 +2015,38 @@ esac
     #[test]
     fn a_cache_volume_still_listed_after_its_removal_fails_closed_and_keeps_the_slot_marked() {
         let (directory, docker) = forgetting(true);
-        let error = forget_state_in(directory.path(), &docker, &crate::Cancellation::default())
-            .unwrap_err();
+        let error = forget_state_in(
+            directory.path(),
+            &docker,
+            &crate::Cancellation::default(),
+            None,
+        )
+        .unwrap_err();
         assert!(error.is_unknown(), "{error}");
+        assert!(Lock::marked_in(directory.path(), 0));
+    }
+
+    #[test]
+    fn a_removal_past_its_callers_deadline_stops_there_and_keeps_the_slot_marked() {
+        let (directory, docker) = forgetting(false);
+        let script = fs::read_to_string(&docker).unwrap().replacen(
+            "#!/bin/sh\n",
+            "#!/bin/sh\n[ \"$1\" = stop ] && sleep 30\n",
+            1,
+        );
+        crate::tests::executable(&docker, &script);
+        let started = std::time::Instant::now();
+        let error = forget_state_in(
+            directory.path(),
+            &docker,
+            &crate::Cancellation::default(),
+            Some(started + std::time::Duration::from_secs(2)),
+        )
+        .unwrap_err();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{error}"
+        );
         assert!(Lock::marked_in(directory.path(), 0));
     }
 

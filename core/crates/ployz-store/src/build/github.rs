@@ -1623,8 +1623,12 @@ pub(crate) fn github_report(
                 &log,
                 row.stage.github(),
             )?;
+            let message = match report.ended {
+                Some(RunEnd::OutOfTime) => ployz_decide::github_build::Why::RanOutOfTime.message(),
+                _ => STOPPED_BEFORE_GRANT,
+            };
             let end = GithubEnd::Failed {
-                message: STOPPED_BEFORE_GRANT.to_owned(),
+                message: message.to_owned(),
             };
             github_end(tx, id, Some(run_id), &end)?;
             return Ok(report.lines.len() as u64);
