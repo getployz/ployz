@@ -122,15 +122,15 @@ pub(in crate::handlers) fn sign(
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
         return Ok(None);
     };
-    let (probe, evidence, plan) = std::thread::scope(|scope| {
+    let (decide, decided) = std::sync::mpsc::channel();
+    let evidence = {
+        let matches = matches.clone();
+        std::thread::spawn(move || evidence(&matches, &decided))
+    };
+    let (probe, plan) = std::thread::scope(|scope| {
         let probe = scope.spawn(|| probe(matches));
-        let evidence = scope.spawn(|| evidence(matches));
         let plan = store.read(&plan_query);
-        (
-            probe.join().unwrap_or(Probe::Unknown),
-            evidence.join().ok().flatten(),
-            plan,
-        )
+        (probe.join().unwrap_or(Probe::Unknown), plan)
     });
     let enforcing = match probe {
         Probe::Unknown => {
@@ -175,8 +175,11 @@ pub(in crate::handlers) fn sign(
             error,
         )
     })?;
-    let evidence = evidence.filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
-    if evidence.is_none() && target.iter().any(named_mounts) {
+    let mounts = target.iter().any(named_mounts);
+    let _ = decide.send(mounts);
+    let evidence = (evidence.join().ok().flatten())
+        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
+    if evidence.is_none() && mounts {
         crate::ui::warn(
             "Couldn't read your servers' keys and containers over a route that answers for \
              itself, so every volume shows in full and data from before births is refused. \
@@ -190,7 +193,7 @@ pub(in crate::handlers) fn sign(
         &evidence,
         enforcing.cluster,
     );
-    let held = evidence.map(|evidence| {
+    let held = evidence.filter(|_| mounts).map(|evidence| {
         let unanswered = unanswered(&enforcing, &evidence);
         Held::of(&namespace, &evidence.containers, unanswered)
     });
@@ -741,15 +744,15 @@ struct Evidence {
 
 /// The [`Evidence`] a mount's line is checked against, or `None` when no Full route
 /// answered, or its entry doesn't answer for itself, as through Ployz Cloud's Server Access.
-fn evidence(matches: &ArgMatches) -> Option<Evidence> {
+fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> Option<Evidence> {
     let context = matches
         .try_get_one::<String>("context")
         .ok()
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    runtime.block_on(async {
-        let (client, machines, details) = tokio::time::timeout(PROBE_TIMEOUT, async {
+    let (client, machines, details) = runtime.block_on(async {
+        tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
             let entry = client.entry_machine()?;
@@ -767,31 +770,32 @@ fn evidence(matches: &ArgMatches) -> Option<Evidence> {
         })
         .await
         .ok()
-        .flatten()?;
-        // Each Server's listing ends on its own deadline, so one that doesn't answer is
-        // kept as unanswered beside the others' replies.
-        let live = client
-            .live_services_from(&machines, EnvironmentValues::Redacted)
-            .await
-            .ok()?
-            .containers;
-        Some(Evidence {
-            entry: Member::of(details),
-            answered: live
-                .successes
-                .iter()
-                .map(|success| success.machine_id)
-                .collect(),
-            names: (machines.into_iter())
-                .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
-                .collect(),
-            containers: live
-                .successes
-                .into_iter()
-                .flat_map(|success| success.value)
-                .collect(),
-        })
-    })
+        .flatten()
+    })?;
+    let mut evidence = Evidence {
+        entry: Member::of(details),
+        answered: BTreeSet::new(),
+        names: (machines.iter())
+            .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
+            .collect(),
+        containers: Vec::new(),
+    };
+    if !decided.recv().unwrap_or(false) {
+        return Some(evidence);
+    }
+    // Each Server's listing ends on its own deadline, so one that doesn't answer is
+    // kept as unanswered beside the others' replies.
+    let live = runtime
+        .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
+        .ok()?
+        .containers;
+    evidence.answered = (live.successes.iter())
+        .map(|success| success.machine_id)
+        .collect();
+    evidence.containers = (live.successes.into_iter())
+        .flat_map(|success| success.value)
+        .collect();
+    Some(evidence)
 }
 
 /// Each Service of `target`'s last approved version, checked against `evidence`'s keys
