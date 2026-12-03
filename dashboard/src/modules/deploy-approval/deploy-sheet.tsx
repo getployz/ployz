@@ -13,7 +13,7 @@ import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, signVersions, withAnswer } from "./deploy-tap";
 import { ChangeList } from "./change-summary";
-import { RuleSummaryList, ruleTrigger } from "./rule-summary";
+import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 
 /** A Deploy that was not sent: refused before any prompt, stale, or cancelled. Whoever said why already showed it. */
@@ -188,12 +188,12 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
         <AlertDialogHeader>
           <AlertDialogTitle>Deploy to {ask.namespace}</AlertDialogTitle>
           <AlertDialogDescription>
-            {summary === undefined ? null : `${ruleTrigger(summary).then} `}
+            {summary === undefined ? null : `${ruleApproves(summary)}. `}
             You're deploying to <span className="text-foreground">{ask.namespace}</span>:
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ChangeList draft={ask.draft} names={ask.names}
-          rule={summary === undefined ? undefined : { label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />
+          rule={summary === undefined ? undefined : { label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
         {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>

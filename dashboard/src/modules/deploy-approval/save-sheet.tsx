@@ -8,7 +8,7 @@ import { useStoreWriter } from "#/modules/config-store/store-write";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { ChangeList } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
-import { RuleSummaryList, ruleTrigger } from "./rule-summary";
+import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule, signRule, type TurnOn } from "./save-tap";
 
@@ -47,7 +47,7 @@ export function useSaveTap(organizationSlug: string) {
     },
   };
 
-  /** Saves `command`; with `on`, the Deploy every push switch's Save, which turns the rule on for that branch. */
+  /** Saves `command`; with `on`, Approve again's Save, which signs the rule for that branch or repository. */
   const save = (command: Publish, handles: readonly string[] = [], on?: TurnOn) => saveWith(steps, command, handles, on);
 
   function close(sheet: Open, failed: Error | null) {
@@ -87,13 +87,13 @@ export function useSaveTap(organizationSlug: string) {
     <AlertDialog open onOpenChange={(next) => { if (!next && busy === null) close(open, new SaveNotSent()); }}>
       <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle>Deploy {ruleTrigger(summary).every}</AlertDialogTitle>
+          <AlertDialogTitle>Approve automatic deploys</AlertDialogTitle>
           <AlertDialogDescription>
-            {ruleTrigger(summary).then}
+            {ruleApproves(summary)}.
             {open.ask.stops === null ? null : ` Moves it off ${open.ask.stops}.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <ChangeList draft={open.ask.draft} names={new Map()} rule={{ label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />
+        <ChangeList draft={open.ask.draft} names={new Map()} rule={{ label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
         {open.problem === null ? null : <p role="alert" className="text-sm text-destructive">{open.problem}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy !== null}>Cancel</AlertDialogCancel>

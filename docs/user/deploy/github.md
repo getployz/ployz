@@ -83,7 +83,8 @@ on the branch to require reviews before a merge.
 
 **Auto-deploy** is on for every new service. Each push to the service's Git branch deploys it, in
 every environment that follows that Git branch. Turn **Auto-deploy** off under **Settings →
-Source** to deploy only when you choose. It applies at once, with no deploy.
+Source** to deploy only when you choose. It applies at once, with no deploy, and changes no
+approval: **Deploy** still builds the branch's newest commit.
 
 A push deploys like **Deploy**: it ships every change you
 [saved](deployments.md#deploy-your-changes) in the environment, and staged changes you haven't
@@ -143,8 +144,8 @@ every future push, so each approval is its own prompt.
 In the dashboard, connect a service to its repository and click **Save**. Save shows the
 repository and branch, the builder, the servers and each service's settings, and **Save with
 passkey** signs the rule with what you save, in one prompt. A later Save asks again only when it
-changes something the rule covers. The rule covers every service that builds from GitHub with
-**Auto-deploy** on. If they build from different branches, it keeps the branch the rule already
+changes something the rule covers. The rule covers every service that builds from GitHub, whatever
+its **Auto-deploy**. If they build from different branches, it keeps the branch the rule already
 covers, and the other services save without it.
 
 **Deploy** does the same: when no rule approves what it saves, even before you have one, its
@@ -165,10 +166,9 @@ deployment says why.
 When your servers need an approved device, a service builds from GitHub only when the rule you
 keep, or the one the deploy signs, covers it. When neither does, `ployz deploy` stops before it
 signs:
-`No automatic deploy rule covers web as it stands, so your servers won't build it. Turn on Deploy every push, then deploy again.`
+`No automatic deploy rule covers web as it stands, so your servers won't build it. Nothing deployed.`
 **Deploy** in the dashboard starts, and the deployment fails at that service's build. Your servers
-refuse it with `This server runs only builds an approved device starts.` When you turned automatic
-deploys off, **Deploy** stops before it starts instead.
+refuse it with `This server runs only builds an approved device starts.`
 
 A deploy that waits at a link, from a computer with no device key or for an owner or admin in a
 Protected Environment, signs the rule on its [approval page](deployments.md#deploy-with-no-key):
@@ -177,33 +177,27 @@ it, says why, and your servers refuse the builds only the rule covers. If the ru
 the tap, the deploy is refused:
 `Automatic deploys changed since you looked. Check them, then try again.`
 
-To turn automatic deploys on yourself, open the environment's **Settings**, find **Automatic
-deploys** and turn on **Deploy every push**. That's a Save that signs the rule: the same sheet
-shows the rule, and **Save** signs it in one prompt. Save or discard any staged
-changes first. When the services build from several branches, pick one under **Branch**: only
-pushes to it deploy, and a Save leaves the rule on its branch. Picking another branch while the
-rule is on signs a new rule for that branch the same way. When every service with **Auto-deploy**
-on moves to one other branch, a Save signs a rule for that branch instead. Either way the sheet
-says the approval moves off `main`. Services that follow `main` keep their **Auto-deploy**
-setting, so turn it off there if pushes to `main` should start nothing.
+The environment's **Settings → Automatic deploys** shows the rule. **Approve again** signs its
+next generation in one prompt, for the services, settings and servers as they are now. Use it when
+pushes to the branch are on hold, after you add a server, or when a push is refused. Save or
+discard any staged changes first. When every service moves to one other branch, a Save signs a
+rule for that branch instead, and the sheet says the approval moves off `main`. Approving again
+pins Ployz's own builder.
 
-While the rule is on, **Approve again** signs its next generation in one prompt, for the services,
-settings and servers as they are now. Use it when pushes to the branch are on hold, after you add a
-server, or when a push is refused. Turning the rule on or approving it again pins Ployz's own
-builder.
-
-After you turn it off, Save and Deploy never turn it back on: only the switch does. If the rule
-changed after the page loaded, for example in another tab, nothing is turned off:
+**Revoke** ends the rule with one prompt. Your servers then build nothing under it, and a Save
+never approves it again. A **Deploy** of a service the rule built shows the rule again, as
+`Approves pushes from acme/web on main`, and your passkey signs it with the deploy. **Approve
+again** does the same without deploying. If the rule changed after the page loaded, for example
+in another tab, nothing is revoked:
 `The rule changed since this page loaded. Reload.`
-A deploy signed while the rule was on, and sent after you turned it off, deploys nothing:
-`Automatic deploys are off for web. Turn on Deploy every push to deploy it.`
+A deploy signed before you revoked the rule, and sent after, deploys nothing:
+`Automatic deploys were revoked for web. Deploy again to approve it.`
 
 When Save or Deploy can't ask your passkey for the rule, for example because a server is offline,
 your servers don't trust your passkey, or a server runs an older `ployz`, it goes on without the
 rule and tells you why. Pushes then hold until a Deploy signs the rule. If you can stage changes but
 not deploy them, Save never asks: it tells you when pushes hold until someone who can deploy
-approves the rule. The switch, **Branch** and **Approve again** save nothing when they can't sign
-the rule, and say why. When none of your servers checks approvals, pushes deploy without a rule:
+approves the rule. **Approve again** saves nothing when it can't sign the rule, and says why. When none of your servers checks approvals, pushes deploy without a rule:
 `None of your servers checks approvals, so pushes deploy without a rule.`
 
 There's no separate command to approve a rule. From the CLI, `ployz deploy` signs it with your
@@ -224,7 +218,7 @@ Approving automatic deploys for production:
 ```
 
 `ployz github rule approve` is gone, from an older CLI too:
-`ployz github rule approve is gone. Turn on Deploy every push in Ployz Cloud.`
+`ployz github rule approve is gone. Deploy from Ployz Cloud or with ployz deploy to approve automatic deploys.`
 
 A volume a service mounts shows as its own line, the way [`ployz deploy`](deployments.md#deploy-from-an-approved-device) shows it, such as `mounts managed volume uploads at /app/uploads, read-write: a new volume`. A volume only services outside the rule mount stays as it was.
 
@@ -236,7 +230,8 @@ yes to them. `ployz deploy` lists them and asks before it signs; answer no and n
 
 The rule lists every setting it pins that isn't Ployz's default, including the start command and how GitHub builds each service, so read them before you rely on it. A value with anything but letters, digits and `-_./:@+` shows in double quotes, with line breaks and other control characters escaped, so `X="a, Y=b"` is one build arg and `X=a, Y=b` is two.
 
-From then on every push to that branch deploys with no prompt, force pushes included. GitHub
+From then on every push to that branch deploys the services with **Auto-deploy** on with no
+prompt, force pushes included, and **Deploy** builds the others with no prompt. GitHub
 Actions builds it with Ployz's pinned builder, and each server checks that the image is the one
 built for the branch's current head, under these settings. The repository needs Ployz's rule
 workflow as `.github/workflows/ployz-build.yml` on the rule's branch. **Organization → Builds**
@@ -288,8 +283,10 @@ deploy of another environment from it builds on your servers.
   approved for. A service with a volume, a folder from its server or other host access runs only
   on those, so after you [add a server](../servers/add-a-server.md), click **Approve again**
   under **Automatic deploys**, or deploy: either signs the rule again for every server. A service that keeps nothing on its server runs on any server.
-- **Stop it** by turning off **Deploy every push**, or with `ployz github rule end`. Pushes no
-  longer deploy on those servers.
+- **Pause pushes** for one service by turning off its **Auto-deploy**. The rule stands, so
+  **Deploy** still builds the branch's newest commit with no prompt.
+- **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. Pushes no longer
+  deploy on those servers, until a deploy approves the rule again.
 - **A server checks the approval's time.** It refuses a rule approved more than 10 minutes ahead
   of its own clock. Fix the clock on the device or the server, and pushes deploy again.
 - **An older approval stops starting containers.** Once a server has seen a newer approval of

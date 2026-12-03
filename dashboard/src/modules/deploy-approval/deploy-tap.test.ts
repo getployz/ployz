@@ -1,11 +1,13 @@
 import type { PlanView, SavedRule } from "@ployz/sdk";
+import { autoDeployRuleEndBody } from "@ployz/sdk/authority";
 import { describe, expect, it, vi } from "vitest";
 import { StoreRefused } from "#/lib/refusal";
 import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type Answer, type Ask, type DeploySteps, deployWith, prepareDeploy, sendAnswer } from "./deploy-tap";
-import { ready, view } from "./rule-view.test-fixture";
+import type { DeploySource } from "./deploy-tap.server";
+import { kept, ready, view } from "./rule-view.test-fixture";
 
 const here = { project: "shop", environment: "production" };
 const plan = (version: string) => async () => ({
@@ -46,6 +48,20 @@ describe("prepareDeploy", () => {
     expect(await prepareDeploy(admitDeploy(here, "d7"), read, async () => ({ ownerId: 7 }))).toMatchObject({
       kind: "ask", ask: { services: [], draft: { steps: [], source: { summary: { source: { branch: "main" } } } } },
     });
+  });
+
+  // Catches a revoked rule leaving a Deploy of a new push nothing to build under, and a Deploy reviving it unseen.
+  it("signs a revoked rule again only as the Source step of the Deploy's own tap", async () => {
+    const revoked = view({ body: autoDeployRuleEndBody(view(kept()), { issued_at: 2_000, signer: "passkey" }).body, signatures: [] });
+    const read = (source: DeploySource) => async () => ({
+      kind: "plan" as const, plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [{ service: "web", needs: "rule" }], target: revoked.target }),
+      tap: ready, source,
+    });
+
+    expect(await prepareDeploy(admitDeploy(here, "d8"), read({ kind: "sign", view: revoked, unchecked: false, on: { repository_id: 11, branch: "main" } }), async () => ({ ownerId: 7 }))).toMatchObject({
+      kind: "ask", ask: { prior: { generation: 2 }, draft: { source: { summary: { generation: 3, ended: false, source: { branch: "main" } } } } },
+    });
+    expect(await prepareDeploy(admitDeploy(here, "d9"), read({ kind: "sign", view: revoked, unchecked: false }), async () => ({ ownerId: 7 }))).toMatchObject({ kind: "admit" });
   });
 
   it("deploys without the rule and says why when GitHub can't name its owner", async () => {

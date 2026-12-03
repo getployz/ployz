@@ -50,11 +50,11 @@ export type SavePrepared =
 
 /** Why a stage-only member's Save holds pushes. */
 const ASK_DEPLOYER = "Ask someone who can deploy to approve the rule.";
-/** Why the switch can't turn the rule on for this person here. */
-const NOT_HERE = "An owner or admin turns on automatic deploys here.";
-/** Why the switch signs nothing when no Server checks approvals. */
+/** Why Approve again can't sign the rule for this person here. */
+const NOT_HERE = "An owner or admin approves automatic deploys here.";
+/** Why Approve again signs nothing when no Server checks approvals. */
 const NO_CHECK = "None of your servers checks approvals, so pushes deploy without a rule.";
-/** Why the switch signs nothing once someone else changed the Environment. */
+/** Why Approve again signs nothing once someone else changed the Environment. */
 const MOVED = "This environment changed since the page loaded. Reload.";
 
 /** Cloud's read of what a Save saves; with `gate`, also what asking for a passkey needs. */
@@ -117,7 +117,7 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
   }, view, gate.members, ownerOf, on);
   if (drafted.kind === "held") return held(drafted.reason, drafted.drafted);
   const signed = drafted.draft;
-  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on ? `No service deploys on push from ${on.branch}.`
+  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on ? `No service builds from ${on.branch}.`
     : `No service runs an image from ${on.registry.host}/${on.registry.repository}.`);
   return {
     kind: "ask",

@@ -41,17 +41,10 @@ pub struct RuleSourceView {
     pub branch: Option<String>,
     pub root_dir: String,
     pub build: ServiceBuildConfig,
-    /// Whether a push to its branch deploys it: its Auto-deploy is on.
-    #[serde(default = "pushes")]
-    pub on_push: bool,
     /// The Saved Services that run its image, which a rule covering it covers too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub shared_by: Vec<ServiceName>,
-}
-
-const fn pushes() -> bool {
-    true
 }
 
 /// A Saved Service that runs an image from a registry rather than building one.
@@ -280,14 +273,14 @@ impl RuleBasis {
     }
 
     /// The Services a rule approved in the dashboard deploys: every one that builds from
-    /// GitHub with its Auto-deploy on, when they all build from one branch. When they
+    /// GitHub, whatever its Auto-deploy, when they all build from one branch. When they
     /// build from several, those on the kept rule's branch, if any still do. Otherwise
     /// every one, so drafting names the branches that keep them from one rule.
     #[must_use]
     pub fn branch_services(&self) -> Vec<ServiceName> {
-        let pushed = || self.sources.iter().filter(|source| source.on_push);
-        let all = || pushed().map(|source| source.service.clone());
-        let mut branches = pushed().map(|source| (source.repository_id, source.branch.as_deref()));
+        let all = || self.sources.iter().map(|source| source.service.clone());
+        let mut branches =
+            (self.sources.iter()).map(|source| (source.repository_id, source.branch.as_deref()));
         let first = branches.next();
         if branches.all(|branch| Some(branch) == first) {
             return all().collect();
@@ -295,7 +288,7 @@ impl RuleBasis {
         let Some(kept) = self.kept().and_then(|kept| kept.source.github().cloned()) else {
             return all().collect();
         };
-        let on_kept: Vec<ServiceName> = pushed()
+        let on_kept: Vec<ServiceName> = (self.sources.iter())
             .filter(|source| {
                 source.repository_id == kept.repository_id
                     && source.branch.as_deref() == Some(kept.branch.as_str())

@@ -69,10 +69,10 @@ pub struct SourceAsked {
     /// the person turns the rule on.
     #[serde(default)]
     pub builder: Option<Builder>,
-    /// The branch or registry repository the person turns automatic deploys on for, or
-    /// approves again. Only Automatic deploys names one: it always signs the next
-    /// generation, a rule they ended starts again, and with several branches or
-    /// repositories it follows this one.
+    /// The branch or registry repository the person approves automatic deploys for:
+    /// Automatic deploys' Approve again, or a Deploy that builds what only a new rule
+    /// covers, as [`reopens`] names it. It always signs the next generation, a rule they
+    /// ended starts again, and with several branches or repositories it follows this one.
     #[serde(default)]
     pub on: Option<SourceOn>,
 }
@@ -86,7 +86,7 @@ pub enum SourceOn {
 }
 
 /// A branch a rule follows: the repository's GitHub ID and the branch's name.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PushBranch {
     pub repository_id: u64,
@@ -102,8 +102,8 @@ pub struct PushImages {
 
 impl SourceAsked {
     /// The rule the tap signs as its step at `place`, or none when the kept rule still
-    /// approves every Service a push deploys on every Server it may place one on. A rule
-    /// the person ended stays ended: only turning it on again signs one.
+    /// approves every Service of its branch on every Server it may place one on. A rule
+    /// the person ended stays ended unless `on` names a branch.
     fn draft(
         self,
         (cluster, namespace, volumes): (SealingPublicKey, &Namespace, &PlannedVolumes),
@@ -151,8 +151,8 @@ impl SourceAsked {
 }
 
 /// The rule a tap signs as its Source step for what `basis` reads, under `terms`, or none
-/// when the kept rule still approves every Service a push deploys on every Server it may
-/// place one on. A rule the person ended stays ended unless `on` turns it on again. With
+/// when the kept rule still approves every Service of its branch on every Server it may
+/// place one on. A rule the person ended stays ended unless `on` names a branch. With
 /// `on` the person asked for the rule, so it is signed even when the kept one approves.
 /// `terms.new_rule` names the rule when none is kept, and seeds the births it mints.
 ///
@@ -198,7 +198,7 @@ impl Covered {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceNeed {
-    /// No Source step: the rule was ended, no Service's push deploys from one branch, or
+    /// No Source step: the rule was ended, no Services build from one branch, or
     /// the kept rule approves what a push deploys wherever it may place it.
     None,
     /// The kept rule approves the settings, and only the Servers it names may be out of
@@ -240,10 +240,10 @@ pub fn source_need(basis: &RuleBasis) -> SourceNeed {
     }
 }
 
-/// The Services a Source step covers: those whose push deploys, on the one branch they
-/// build from, or on `on` when the person turns the rule on for it. Without `on`, none
-/// when the person ended the rule, which stays ended until they turn it on again, or when
-/// they build from several branches, where the person picks one.
+/// The Services a Source step covers: every one that builds from GitHub, whatever its
+/// Auto-deploy, on the one branch they build from, or on `on`. Without `on`, none when the
+/// person ended the rule, which stays ended until a tap names its branch again, or when
+/// they build from several branches.
 ///
 /// A registry rule is signed only on Automatic deploys: `on` names its repository, and
 /// the image Services of that repository are covered. Without `on`, a kept registry rule
@@ -272,8 +272,7 @@ fn branch_eligible(basis: &RuleBasis, on: Option<&PushBranch>) -> Option<Vec<Ser
     if let Some(on) = on {
         let names: Vec<ServiceName> = (basis.sources.iter())
             .filter(|source| {
-                source.on_push
-                    && source.repository_id == on.repository_id
+                source.repository_id == on.repository_id
                     && source.branch.as_deref() == Some(on.branch.as_str())
             })
             .map(|source| source.service.clone())
@@ -293,6 +292,34 @@ fn branch_eligible(basis: &RuleBasis, on: Option<&PushBranch>) -> Option<Vec<Ser
         .map(|source| (source.repository_id, source.branch.as_deref()))
         .collect();
     (!names.is_empty() && branches.len() == 1).then_some(names)
+}
+
+/// The branch a Deploy that builds `building` signs a rule for, when only a new rule
+/// builds them: none is kept, or the person ended it. The kept rule's branch when one of
+/// them builds from it, else the first one's. None while a live rule is kept: a Save or
+/// Deploy signs its next generation without naming a branch.
+#[must_use]
+pub fn reopens(basis: &RuleBasis, building: &[ServiceName]) -> Option<PushBranch> {
+    let kept = basis.kept();
+    if kept.as_ref().is_some_and(|kept| !kept.ended) {
+        return None;
+    }
+    let kept = kept.as_ref().and_then(|kept| kept.source.github());
+    let branches: Vec<PushBranch> = (basis.sources.iter())
+        .filter(|source| building.contains(&source.service))
+        .filter_map(|source| {
+            Some(PushBranch {
+                repository_id: source.repository_id,
+                branch: source.branch.clone()?,
+            })
+        })
+        .collect();
+    let on_kept = branches.iter().find(|branch| {
+        kept.is_some_and(|kept| {
+            kept.repository_id == branch.repository_id && kept.branch == branch.branch
+        })
+    });
+    on_kept.or(branches.first()).cloned()
 }
 
 /// Whether `kept` approves what `next` would: on, with the same rule, branch, builder and

@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
-import { type Against, sourceNeed } from "@ployz/sdk/authority";
+import { type Against, type PushBranch, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { Actor } from "#/modules/identity/actor";
@@ -47,10 +47,11 @@ export type DeployTap =
 /**
  * The automatic deploy rule a Deploy may sign with its tap when the kept rule doesn't approve what it saves: the staged
  * rule view to draft it from, or why the tap can't sign it, so the Deploy goes without it and pushes wait. `unchecked`
- * marks a rule only the Servers it names may leave behind, or one Cloud couldn't check: a push may not wait.
+ * marks a rule only the Servers it names may leave behind, or one Cloud couldn't check: a push may not wait. `on` is the
+ * branch it signs the rule for when none is kept or the person revoked it.
  */
 export type DeploySource =
-  | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean }
+  | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean; readonly on?: PushBranch }
   | { readonly kind: "held"; readonly reason: string; readonly unchecked: boolean };
 
 /** The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. */
@@ -83,7 +84,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   const plan = read.value;
   const unsigned = (plan.unsigned ?? []).filter((entry) => !underRule(entry));
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
-  // A Service only a digest or Deploy every push can cover refuses before any lookup, unless nothing enforces.
+  // A Service only a digest can cover refuses before any lookup, unless nothing enforces.
   const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
     .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
@@ -100,7 +101,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
-  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan.version, actor.userId, signer === null);
+  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, signer === null);
   const versions = unsigned.length === 0 || asks ? Effect.succeed<DeployTap>({ kind: "off" })
     : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: SIGNS });
   let tap: DeployTap;
@@ -125,11 +126,14 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
 });
 
 /**
- * What a Deploy at review `version` of `environment` needs for its Source step, read from the staged rule view alone,
- * before any Server or passkey is reached: null when it needs none, when nothing builds from GitHub, when the review
- * moved, or when a protector decides the member's writes here, unless `classify`: someone else approves it then.
+ * What a Deploy of `plan` in `environment` needs for its Source step, read from the staged rule view and the Services the
+ * plan builds only under a new rule, before any Server or passkey is reached: null when it needs none, when nothing
+ * builds from GitHub, when the review moved, or when a protector decides the member's writes here, unless `classify`:
+ * someone else approves it then.
  */
-const sourceOf = Effect.fn("DeployTap.source")(function* (access: Access, environment: EnvironmentRef, version: string, userId: string, classify: boolean) {
+const sourceOf = Effect.fn("DeployTap.source")(function* (
+  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources">, userId: string, classify: boolean,
+) {
   const read = yield* callStore(access.organization.id, userId, {
     operation: "read", query: { query: "rule", environment, staged: true },
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment });
@@ -137,13 +141,16 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (access: Access, enviro
   if (!read.ok) return unread;
   const view = read.value;
   // Read with the view: a protection Cloud couldn't read never reads as none.
-  if (view.sources.length === 0 || view.version !== version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
+  if (view.sources.length === 0 || view.version !== plan.version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
   let need: ReturnType<typeof sourceNeed>;
+  let on: PushBranch | null;
   try {
+    on = reopens(view, plan.sources ?? []);
     need = sourceNeed(view);
   } catch {
     return unread;
   }
+  if (on !== null) return { kind: "sign", view, unchecked: false, on } satisfies DeploySource;
   if (need === "none") return null;
   return { kind: "sign", view, unchecked: need === "servers" } satisfies DeploySource;
 });

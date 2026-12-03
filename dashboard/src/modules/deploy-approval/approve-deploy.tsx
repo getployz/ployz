@@ -20,7 +20,7 @@ import { type Prepared, prepareDeploy, signVersions } from "./deploy-tap";
 import { ChangeList } from "./change-summary";
 import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
-import { RuleSummaryList, ruleTrigger } from "./rule-summary";
+import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup } from "./source-step";
 
 type Page =
@@ -144,7 +144,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         <CardTitle>Deploy {places} to {proposal.project}/{proposal.environment}</CardTitle>
         <CardDescription>
           {proposal.asker ? `Asked by ${proposal.asker}${proposal.connection === null ? "" : ` from ${proposal.connection}`}.` : ""}
-          {summary === undefined ? "" : ` ${ruleTrigger(summary).then}`}
+          {summary === undefined ? "" : ` ${ruleApproves(summary)}.`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
       </CardHeader>
@@ -152,7 +152,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         {review !== undefined && <ReviewDestroys review={review} />}
         {prepared.kind === "ask" && (
           <ChangeList draft={prepared.ask.draft} names={prepared.ask.names}
-            rule={summary === undefined ? undefined : { label: ruleTrigger(summary).every, details: <RuleSummaryList summary={summary} /> }} />
+            rule={summary === undefined ? undefined : { label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
         )}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       </CardContent>

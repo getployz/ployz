@@ -305,6 +305,22 @@ pub fn source_need(view: &str) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
+/// The branch a Deploy that builds `building`, Service names, signs a rule for when none
+/// is kept or the person ended it, as [`version_draft::reopens`] reads the Store's rule
+/// `view`: `null` while a live rule is kept or nothing it builds has a branch.
+///
+/// # Errors
+/// Rejects a malformed view or name.
+#[wasm_bindgen]
+pub fn reopens(view: &str, building: &str) -> Result<String, JsError> {
+    let view: RuleBasis =
+        serde_json::from_str(view).map_err(|error| JsError::new(&error.to_string()))?;
+    let building: Vec<ployz_core::ServiceName> =
+        serde_json::from_str(building).map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&version_draft::reopens(&view, &building))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
 /// The key an install line carries for `passkey`, as `ployz key add` and the installer read
 /// it: the passkey a fresh Server trusts to found or join its Cluster.
 ///

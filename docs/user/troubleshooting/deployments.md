@@ -669,6 +669,9 @@ this release. Stop the command and deploy again.
 ## My push didn't deploy
 
 - **Auto-deploy** is off under **Settings → Source**, or the push went to another Git branch.
+  **Deploy** still builds the branch's newest commit.
+- You revoked automatic deploys under **Settings → Automatic deploys**. The next **Deploy** of
+  the service shows `Approves pushes from acme/web on main` and signs the rule again with it.
 - **Watch paths** are set and the push changed none of those files.
 - **Wait for CI** is on: the deployment reads **Waiting for CI** until the checks pass, or
   **CI failed** when one failed. If no checks ran, it waits for your next push. Re-run the check

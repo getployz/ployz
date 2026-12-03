@@ -1389,7 +1389,7 @@ fn a_status_or_conclusion_github_adds_later_reads_other() {
 }
 
 /// Sign `generation` of an automatic deploy rule over web's and api's settings and keep it
-/// with a Save of what is staged, as turning on Deploy every push does.
+/// with a Save of what is staged, as a Save's tap signs it.
 fn approve_rule(
     store: &ConfigStore,
     who: &Actor,
@@ -1553,7 +1553,7 @@ fn a_save_that_keeps_a_rule_without_its_review_saves_nothing_staged_after_the_ta
     assert_eq!(staged_version(&store, &who), moved, "nothing was saved");
 }
 
-/// End rule 9 at `generation`, as turning off Deploy every push does.
+/// End rule 9 at `generation`, as Revoke does.
 fn end_rule(store: &ConfigStore, who: &Actor, generation: u64) {
     use ployz_core::authority::{Signed, Signer};
     let mut rule = signed_rule(store, who, (9, generation, "main"), false)
@@ -1859,7 +1859,7 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
     assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
     assert_eq!(
         refused.message,
-        "Automatic deploys are off for api, web. Turn on Deploy every push to deploy them."
+        "Automatic deploys were revoked for api, web. Deploy again to approve them."
     );
     assert_eq!(staged_version(&store, &who), version, "nothing was saved");
     let kept: ployz_store::RuleView = store
@@ -2048,7 +2048,7 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
             ("api".to_owned(), Needs::Rebuild)
         ]
     );
-    // Once the person turns automatic deploys off, only the switch turns them on again.
+    // Once the person revokes the rule, only a Deploy that signs it again builds them.
     end_rule(&store, &who, 3);
     assert_eq!(
         unsigned(&store, &who),
@@ -2057,13 +2057,69 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
             ("api".to_owned(), Needs::Rule)
         ]
     );
-    assert_eq!(
-        serde_json::to_value(&plan(&store, &who).unsigned).unwrap(),
-        json!([
-            { "service": "web", "needs": "rule", "ended": true },
-            { "service": "api", "needs": "rule", "ended": true }
-        ]),
-        "a client that predates `ended` still reads the need"
+    assert_eq!(sources(&store, &who, &[]), ["web", "api"]);
+}
+
+// Catches a revoked rule leaving a Deploy no Source step to sign, so a new push can't be
+// deployed at all; and a Deploy without one turning the rule back on.
+#[test]
+fn a_deploy_signs_a_revoked_rule_again_only_with_its_own_source_step() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    end_rule(&store, &who, 2);
+    assert_eq!(sources(&store, &who, &[]), ["web", "api"]);
+
+    set(&store, &who, "web.env.GREETING", json!("hello"));
+    publish(&store, &who);
+    assert_eq!(kept_rule(&store, &who), Some((9, 2, "main".to_owned())));
+    let ended = store
+        .read(
+            &who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: false,
+            },
+        )
+        .unwrap()
+        .rule
+        .unwrap()
+        .open()
+        .unwrap();
+    assert!(ended.ended, "a Save with no Source step leaves it revoked");
+
+    set(&store, &who, "web.env.GREETING", json!("again"));
+    let version = staged_version(&store, &who);
+    let signed = signed_rule(&store, &who, (9, 3, "main"), true);
+    deploy_with_rule(&store, &who, &version, (signed, Some((9, 2)))).unwrap();
+    assert_eq!(kept_rule(&store, &who), Some((9, 3, "main".to_owned())));
+    assert_eq!(sources(&store, &who, &[]), Vec::<String>::new());
+}
+
+// Catches turning a Service's Auto-deploy off dropping it from the rule the next Save or
+// Deploy signs, so a Deploy of its new push has no rule to build under.
+#[test]
+fn turning_auto_deploy_off_keeps_the_service_in_the_rule_a_tap_drafts() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    set(&store, &who, "web.autoDeploy", json!("false"));
+
+    let view = store
+        .read(
+            &who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: true,
+            },
+        )
+        .unwrap();
+
+    let services = view.basis().branch_services();
+    let names: Vec<&str> = services.iter().map(ServiceName::as_str).collect();
+    assert!(
+        names.contains(&"web") && names.contains(&"api"),
+        "{names:?}"
     );
 }
 
@@ -2198,8 +2254,9 @@ fn a_rule_approved_on_its_own_is_refused_and_says_where_to_turn_it_on() {
         .unwrap_err();
 
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
-    assert!(
-        refused.message.contains("Turn on Deploy every push"),
+    assert_eq!(
+        refused.message,
+        ployz_store::RULE_APPROVE_GONE,
         "{refused:?}"
     );
     assert_eq!(kept_rule(&store, &who), None);

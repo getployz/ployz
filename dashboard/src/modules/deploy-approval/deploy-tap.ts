@@ -52,9 +52,10 @@ export function namesReview(current: string, given: string) {
 
 /**
  * Whether `entry`'s Service builds from source under the automatic deploy rule, so no passkey signs a version of it. The
- * Deploy's tap may sign the rule with it, and each Server checks the build against the rule that stands.
+ * Deploy's tap may sign the rule with it, a revoked one included, and each Server checks the build against the rule
+ * that stands.
  */
-export const underRule = ({ needs, ended }: Unsigned) => (needs === "rule" || needs === "rebuild") && ended !== true;
+export const underRule = ({ needs }: Unsigned) => needs === "rule" || needs === "rebuild";
 
 /**
  * The automatic deploy rule a Deploy carries to the Store: none, so the live rule stands, or one a passkey signed, with
@@ -101,8 +102,7 @@ export function admission(input: {
 
 /** Why a Service no passkey can sign keeps the Deploy from asking, or null when a passkey can sign each of `unsigned`. */
 export function blocked(unsigned: readonly Unsigned[]) {
-  for (const { service, needs, ended } of unsigned) {
-    if (ended === true) return `Automatic deploys are off for ${service}. Turn on Deploy every push to deploy it.`;
+  for (const { service, needs } of unsigned) {
     if (needs === "digest") return `${service} pulls a private tag. Write its image by digest (image@sha256:…).`;
   }
   return null;
@@ -172,7 +172,7 @@ export async function prepareDeploy(
   };
   let draft: VersionsDraft | null = null;
   try {
-    const drafted = rule === null || ownerOf === undefined ? null : await draftSource(asked, rule.view, gate.members, ownerOf);
+    const drafted = rule === null || ownerOf === undefined ? null : await draftSource(asked, rule.view, gate.members, ownerOf, rule.on);
     if (drafted?.kind === "drafted") draft = drafted.draft;
     else {
       // Without the rule, only a push placed on a Server the kept rule doesn't name waits, unless the draft named more.

@@ -179,12 +179,11 @@ pub(crate) fn approve(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<R
 }
 
 /// What an older CLI's `ployz github rule approve` is told, and this one's hidden verb.
-pub const RULE_APPROVE_GONE: &str =
-    "ployz github rule approve is gone. Turn on Deploy every push in Ployz Cloud.";
+pub const RULE_APPROVE_GONE: &str = "ployz github rule approve is gone. Deploy from Ployz Cloud or with ployz deploy to approve automatic deploys.";
 
 /// Keep the rule a Save's or Deploy's tap signed, once it saved under `environment`'s
 /// lock, unless the rule kept moved since the tap read it. A rule the person ended since
-/// stays ended: only the Deploy every push switch turns it on again.
+/// stays ended: only a tap that read it ended signs it again.
 pub(crate) fn keep_saved(
     tx: &mut dyn Tx,
     who: &Actor,
@@ -206,7 +205,7 @@ pub(crate) fn keep_saved(
                     .collect();
                 let them = if names.len() == 1 { "it" } else { "them" };
                 format!(
-                    "Automatic deploys are off for {}. Turn on Deploy every push to deploy {them}.",
+                    "Automatic deploys were revoked for {}. Deploy again to approve {them}.",
                     names.join(", ")
                 )
             }
@@ -323,16 +322,7 @@ fn view_of(
             None,
         ),
     };
-    let mut sources = saved.as_ref().map(sources).unwrap_or_default();
-    if let Some(saved) = &saved {
-        for source in &mut sources {
-            let service = (saved.services.iter())
-                .find(|service| service.config.private_dns == source.service);
-            if let Some(service) = service {
-                source.on_push = crate::policy::load(tx, id, &service.id)?.auto_deploy;
-            }
-        }
-    }
+    let sources = saved.as_ref().map(sources).unwrap_or_default();
     let images = saved.as_ref().map(images).unwrap_or_default();
     let target = match (trusted, &saved) {
         (Some(trusted), Some(saved)) => {
@@ -439,7 +429,6 @@ pub(crate) fn sources(saved: &SavedEnvironmentIntent) -> Vec<RuleSourceView> {
                 branch: crate::git::branch_name(branch).map(str::to_owned),
                 root_dir: root_dir.clone(),
                 build: service.config.build.clone(),
-                on_push: true,
                 shared_by: shared_by(service),
             }),
             ServiceSource::Image { .. }

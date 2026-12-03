@@ -1318,7 +1318,6 @@ pub(crate) fn unsigned(
         .as_ref()
         .and_then(crate::auto_rule::opened);
     let ruled = ruled(stored.as_ref());
-    let ended = stored.as_ref().is_some_and(|rule| rule.ended);
     let approved: Vec<ServiceName> = match stored.as_ref().filter(|rule| !rule.ended) {
         Some(rule) => crate::auto_rule::approved(rule, namespace, saved, target),
         None => Vec::new(),
@@ -1369,7 +1368,6 @@ pub(crate) fn unsigned(
         unsigned.push(crate::Unsigned {
             service: spec.name.clone(),
             needs,
-            ended: needs == Needs::Rule && ended,
         });
     }
     Ok(unsigned)
@@ -1461,8 +1459,8 @@ fn saved_service<'a>(
 
 /// Each Service of `target`, by the name it runs under, that builds from a Git repository
 /// and that the live automatic deploy rule doesn't approve as it stands, whether or not it
-/// reaches data: only a Source step signed with the Deploy builds it. None while the
-/// rule is ended, since a person turns automatic deploys back on first.
+/// reaches data: only a Source step signed with the Deploy builds it, and signs the rule
+/// again when the person ended it.
 ///
 /// # Errors
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
@@ -1475,10 +1473,8 @@ pub(crate) fn unsourced(
     use ployz_core::config::ServiceSource;
     let stored = crate::auto_rule::stored(tx, environment)?
         .as_ref()
-        .and_then(crate::auto_rule::opened);
-    if stored.as_ref().is_some_and(|rule| rule.ended) {
-        return Ok(Vec::new());
-    }
+        .and_then(crate::auto_rule::opened)
+        .filter(|rule| !rule.ended);
     let approved = stored.map_or_else(Vec::new, |rule| {
         crate::auto_rule::approved(&rule, namespace, saved, target)
     });

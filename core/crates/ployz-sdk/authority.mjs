@@ -1,4 +1,4 @@
-import { auto_deploy_rule_end_body, commit_approval_body, device_code, install_key, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, preview_rule_body, private_access_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, source_need, trash_approval_body, version_steps } from '#wasm';
+import { auto_deploy_rule_end_body, commit_approval_body, device_code, install_key, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, preview_rule_body, private_access_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, version_steps } from '#wasm';
 
 export function autoDeployRuleEndBody(view, terms) {
   return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, issued_at: terms.issued_at, signer: terms.signer })));
@@ -38,6 +38,10 @@ export function versionSteps(asked) {
 
 export function sourceNeed(view) {
   return JSON.parse(source_need(JSON.stringify(view)));
+}
+
+export function reopens(view, building) {
+  return JSON.parse(reopens_branch(JSON.stringify(view), JSON.stringify(building)));
 }
 
 export function installKey(passkey) {

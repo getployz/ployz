@@ -129,8 +129,8 @@ it takes over containers from a server that left. Changing a setting the rule co
 until you click **Approve again**. Saving or deploying never approves it for you. Turning the switch
 on for another repository replaces the approval, and servers refuse images from the old one once
 they receive the new approval.
-Turning on **Deploy every push** for a branch turns this off, and the reverse: an environment keeps
-one rule. The switch only appears for an image on a public
+An environment keeps one rule: to approve pushes to a branch instead, turn this off, then
+deploy. The switch only appears for an image on a public
 registry: `localhost`, an IP address or a Ployz host can't be approved. Servers older than this
 release refuse a deploy under the rule and say to upgrade them.
 
