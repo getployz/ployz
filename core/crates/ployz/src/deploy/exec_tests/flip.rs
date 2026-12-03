@@ -4974,14 +4974,33 @@ enum FenceClaim {
     Nothing,
 }
 
-fn scaled_to_one(client: &Scripted, first: FenceClaim) -> crate::deploy::DeployPlan {
+/// `targets` are the container ports `api.example.test` routes to on every copy.
+fn scaled_to_one(
+    client: &Scripted,
+    first: FenceClaim,
+    targets: &[u16],
+) -> crate::deploy::DeployPlan {
     let mut snapshot = client.snapshot();
     let copies = u32::try_from(snapshot.containers.len()).unwrap();
+    let ports: Vec<ployz_core::PortPublication> = targets
+        .iter()
+        .map(|port| {
+            serde_json::from_value(serde_json::json!({
+                "mode": "ingress",
+                "hostname": "api.example.test",
+                "load_balancer_port": 443,
+                "container_port": port,
+                "http_protocol": "http",
+            }))
+            .unwrap()
+        })
+        .collect();
     for copy in &mut snapshot.containers {
         copy.try_update(|parts| {
             parts.resolved_spec.mode = ployz_core::ServiceMode::Replicated {
                 replicas: std::num::NonZeroU32::new(copies).unwrap(),
             };
+            parts.resolved_spec.ports.clone_from(&ports);
         })
         .unwrap();
     }
@@ -4995,29 +5014,36 @@ fn scaled_to_one(client: &Scripted, first: FenceClaim) -> crate::deploy::DeployP
             FenceClaim::Nothing => BTreeSet::new(),
         };
     }
+    let mut api = unchanged_api();
+    api.ports = ports;
     let intent = crate::deploy::DeployIntent::apply_one(
         test_namespace(),
-        unchanged_api(),
+        api,
         crate::deploy::PlanOptions::default(),
     );
-    crate::deploy::plan_deploy(&intent, &snapshot).unwrap()
+    let roster = crate::deploy::planning::fencing_roster(&snapshot.machines, true);
+    crate::deploy::plan_deploy(&intent, &snapshot)
+        .unwrap()
+        .with_fencing_roster(roster)
 }
 
 #[test]
 fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait() {
-    let cases = [
-        (5, FenceClaim::Fence, true),
-        (6, FenceClaim::Fence, false),
-        (5, FenceClaim::Lacks, false),
-        (5, FenceClaim::Nothing, false),
+    let cases: [(u32, FenceClaim, &[u16], bool); 6] = [
+        (5, FenceClaim::Fence, &[], true),
+        (6, FenceClaim::Fence, &[], false),
+        (5, FenceClaim::Lacks, &[], false),
+        (5, FenceClaim::Nothing, &[], false),
+        (5, FenceClaim::Fence, &[8080], true),
+        (5, FenceClaim::Fence, &[8080, 9090], false),
     ];
-    for (copies, first, skips_wait) in cases {
+    for (copies, first, targets, skips_wait) in cases {
         let mut client = Scripted::new(Vec::new());
         for index in 1..=copies {
             let hex = char::from_digit(index, 16).unwrap();
             client = client.with_copy(&machine(hex), &container(hex), CopyRotation::In);
         }
-        let plan = scaled_to_one(&client, first);
+        let plan = scaled_to_one(&client, first, targets);
         let removals = plan
             .operations()
             .iter()
@@ -5027,7 +5053,7 @@ fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait(
         assert_eq!(
             plan.facts().skips_proxy_wait.contains_key(&api()),
             skips_wait,
-            "{copies} copies, first Server claims {first:?}"
+            "{copies} copies, first Server claims {first:?}, targets {targets:?}"
         );
     }
 }
@@ -5096,7 +5122,7 @@ async fn a_scale_down_skips_the_wait_only_where_every_server_fences() {
         }
         .with_copy(&first_server, &removed, CopyRotation::In)
         .with_copy(&second, &kept, CopyRotation::In);
-        let plan = scaled_to_one(&client, first);
+        let plan = scaled_to_one(&client, first, &[]);
 
         let outcome = super::super::execute_operation_sequence(
             &plan,
@@ -5153,9 +5179,20 @@ async fn a_fenced_replace_waits_when_another_writer_took_the_old_copy_out_first(
     client.assert_done();
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Unsure {
+    FourGoneCopiesListed,
+    ProxyThePlanNeverSaw,
+    BudgetNotLoaded,
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies() {
-    for unseen_proxy in [false, true] {
+    for unsure in [
+        Unsure::FourGoneCopiesListed,
+        Unsure::ProxyThePlanNeverSaw,
+        Unsure::BudgetNotLoaded,
+    ] {
         let (first_server, second) = (machine('1'), machine('2'));
         let (kept, removed) = (container('a'), container('b'));
         let mut client = Scripted {
@@ -5167,7 +5204,7 @@ async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies(
         }
         .with_copy(&first_server, &removed, CopyRotation::In)
         .with_copy(&second, &kept, CopyRotation::In);
-        if !unseen_proxy {
+        if let Unsure::FourGoneCopiesListed = unsure {
             for gone in ['c', 'd', 'e', 'f'].map(container) {
                 client = client.with_copy(&first_server, &gone, CopyRotation::Out);
                 client
@@ -5180,10 +5217,16 @@ async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies(
                 client.lingering.get_mut().unwrap().insert(gone, usize::MAX);
             }
         }
-        let plan = scaled_to_one(&client, FenceClaim::Fence);
+        let plan = scaled_to_one(&client, FenceClaim::Fence, &[]);
         assert!(plan.facts().skips_proxy_wait.contains_key(&api()));
-        if unseen_proxy {
-            client.acks.insert(machine('9'), Ack::Prompt);
+        match unsure {
+            Unsure::FourGoneCopiesListed => {}
+            Unsure::ProxyThePlanNeverSaw => {
+                client.acks.insert(machine('9'), Ack::Prompt);
+            }
+            Unsure::BudgetNotLoaded => {
+                client.retries_unloaded.insert(second);
+            }
         }
 
         let outcome = super::super::execute_operation_sequence(
@@ -5197,7 +5240,7 @@ async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies(
 
         assert!(
             !matches!(outcome, DeployOutcome::Success { .. }),
-            "unseen proxy {unseen_proxy}: {outcome:?}"
+            "{unsure:?}: {outcome:?}"
         );
         assert_eq!(client.rotation(&removed), Some(CopyRotation::Out));
         assert_eq!(client.rotation(&kept), Some(CopyRotation::In));

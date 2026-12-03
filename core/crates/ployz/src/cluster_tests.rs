@@ -1586,6 +1586,7 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
                     RpcRequestBody::ListMachines(_) => RpcResponse::from(ployz_core::MachineList {
                         enrollment: None,
                         machines,
+                        complete: false,
                     }),
                     RpcRequestBody::ListImages(_) => RpcResponse::from(MachineImages {
                         containerd_store: true,

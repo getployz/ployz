@@ -472,10 +472,10 @@ pub(crate) struct Unwaited {
     pub(crate) retiring: BTreeSet<ContainerId>,
 }
 
-/// Whether every proxy `read` names runs on a Server in `fencing` and lists at most
-/// [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it retries past all of them: those
-/// it lists that were neither planned In nor among `new`, and every copy this Deploy
-/// retires.
+/// Whether every proxy `read` names runs on a Server in `fencing`, has loaded the fenced
+/// retry budget, and lists at most [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it
+/// retries past all of them: those it lists that were neither planned In nor among `new`,
+/// and every copy this Deploy retires.
 pub(crate) fn retries_cover(
     read: &RoutesRead,
     fencing: &BTreeSet<MachineId>,
@@ -485,6 +485,7 @@ pub(crate) fn retries_cover(
     read.complete
         && read.routes.iter().all(|(machine, listed)| {
             fencing.contains(machine)
+                && read.fenced_retries.contains(machine)
                 && listed.as_ref().is_some_and(|listed| {
                     let stale: BTreeSet<&ContainerId> = listed
                         .iter()

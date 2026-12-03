@@ -301,6 +301,7 @@ fn admin_membership_evidence_survives_machine_wire_roundtrip_and_absence_stays_u
         let response = MachineList {
             enrollment: None,
             machines: synthesize_membership(vec![entry.clone(), peer.clone()], &entry.id, &states),
+            complete: false,
         };
         let decoded: MachineList =
             serde_json::from_value(serde_json::to_value(response).unwrap()).unwrap();

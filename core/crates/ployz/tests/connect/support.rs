@@ -800,6 +800,7 @@ impl FakeMachine for DiscoveryService {
                     doors: None,
                 }),
             machines,
+            complete: false,
         })
     }
 
@@ -1278,6 +1279,7 @@ impl FakeMachine for DiscoveryService {
                 .collect(),
             complete,
             down,
+            fenced_retries: Default::default(),
         })
     }
     async fn read_routed_addresses(

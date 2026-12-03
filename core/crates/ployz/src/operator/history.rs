@@ -115,6 +115,7 @@ mod tests {
                         RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                             enrollment: None,
                             machines,
+                            complete: false,
                         }),
                         RpcRequestBody::ListContainers(_) => {
                             RpcResponse::from(ContainerList { containers })

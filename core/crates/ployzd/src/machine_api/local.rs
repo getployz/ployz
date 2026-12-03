@@ -1024,6 +1024,7 @@ impl MachineRpc for MachineService {
             routes,
             complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
+            fenced_retries: replicated.fenced_retry_proxies().await.unwrap_or_default(),
         })
     }
 
@@ -1058,6 +1059,7 @@ impl MachineRpc for MachineService {
             services,
             complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
+            fenced_retries: replicated.fenced_retry_proxies().await.unwrap_or_default(),
         })
     }
 

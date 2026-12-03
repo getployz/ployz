@@ -334,6 +334,7 @@ mod tests {
                                 )
                             })
                             .collect(),
+                        complete: false,
                     };
                     Ok(tonic::Response::new(
                         ployz_core::RpcResponse::from(list).encode().unwrap(),

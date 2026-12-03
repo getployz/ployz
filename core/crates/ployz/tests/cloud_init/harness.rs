@@ -941,6 +941,7 @@ impl FakeMachine for JoinDaemon {
                 doors: None,
             }),
             machines,
+            complete: false,
         })
     }
     async fn list_containers(

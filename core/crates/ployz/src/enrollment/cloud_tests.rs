@@ -165,6 +165,7 @@ async fn readiness_refuses_another_machine_of_the_selection() {
                             fallback,
                             MembershipObservation::Up,
                         )],
+                        complete: false,
                     }),
                     other => panic!("unexpected RPC: {other:?}"),
                 };
@@ -227,6 +228,7 @@ async fn readiness_waits_through_the_enrollment_connection() {
                     RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                         enrollment: None,
                         machines: vec![MachineObservation::new(machine, MembershipObservation::Up)],
+                        complete: false,
                     }),
                     other => panic!("unexpected RPC: {other:?}"),
                 };
@@ -373,6 +375,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
                     RpcResponse::from(MachineList {
                         enrollment: None,
                         machines,
+                        complete: false,
                     })
                 } else {
                     following.notify_one();

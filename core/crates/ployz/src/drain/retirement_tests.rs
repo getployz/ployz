@@ -263,6 +263,7 @@ impl CopyLifecycle for Cluster {
             services,
             complete: true,
             down: self.down.clone(),
+            fenced_retries: Default::default(),
         })
     }
 }

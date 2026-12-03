@@ -352,6 +352,7 @@ async fn restarting_cluster_store(
                                 machine,
                                 ployz_core::MembershipObservation::Up,
                             )],
+                            complete: false,
                         })
                     }
                 }
@@ -448,6 +449,7 @@ fn join_readiness_stderr(test: &str, joining_first: bool) -> Option<String> {
                             machine,
                             ployz_core::MembershipObservation::Up,
                         )],
+                        complete: false,
                     }),
                     request => panic!("unexpected readiness request: {request:?}"),
                 })

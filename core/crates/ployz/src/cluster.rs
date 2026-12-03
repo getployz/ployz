@@ -887,6 +887,13 @@ impl Client {
             .map(|list| list.machines)
     }
 
+    /// [`Self::machines`], and whether the entry listed every Machine row in full.
+    pub(crate) async fn roster(&mut self) -> Result<(Vec<MachineObservation>, bool), ConnectError> {
+        self.capped_list(ListMachinesRequest::OMITTED)
+            .await
+            .map(|list| (list.machines, list.complete))
+    }
+
     /// The entry Machine's listing of the Cluster narrowed to `projection`.
     pub async fn machine_list(
         &mut self,

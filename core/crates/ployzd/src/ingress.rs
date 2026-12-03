@@ -331,6 +331,9 @@ where
     let mut load = CaddyLoad::Unapplied;
     let mut acked = BTreeMap::new();
     let mut proxy = ProxyRow::Unread;
+    // Whether this process wrote its proxy row's fenced-retries evidence since it last wrote
+    // the row without it.
+    let mut evidenced = false;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
     // row or copy frees no name.
@@ -471,6 +474,7 @@ where
                         return Ok(());
                     }
                     proxy = wanted;
+                    evidenced = false;
                     let published = if drop_acks {
                         acked.clear();
                         Some(BTreeMap::new())
@@ -479,7 +483,7 @@ where
                             .iter()
                             .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                             .collect();
-                        publish_route_acks(&replicated, &machine.id, &mut acked, acks)
+                        publish_route_acks(&replicated, &machine.id, &mut acked, acks, false)
                             .await
                             .then_some(published)
                     };
@@ -504,6 +508,7 @@ where
                     {
                         Ok(()) => {
                             proxy = ProxyRow::Serving;
+                            evidenced = false;
                             continue;
                         }
                         Err(error) => {
@@ -630,6 +635,7 @@ where
                     .claim(through_admin, no_caddy)
                     .map(|served| (Some(served.addresses), Some(served.dials)))
                     .unwrap_or_default();
+                let confirmed = dials.is_some();
                 route_publishes.send_if_modified(|publishes| {
                     let changed = publishes.addresses != addresses || publishes.dials != dials;
                     publishes.addresses = addresses;
@@ -653,7 +659,9 @@ where
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                     .collect();
-                if publish_route_acks(&replicated, &machine.id, &mut acked, acks).await {
+                let evidence = confirmed && !evidenced;
+                if publish_route_acks(&replicated, &machine.id, &mut acked, acks, evidence).await {
+                    evidenced |= evidence;
                     route_publishes.send_modify(|publishes| {
                         publishes.count += 1;
                         publishes.routes = published;
@@ -798,6 +806,7 @@ async fn publish_route_acks(
     machine_id: &MachineId,
     acked: &mut BTreeMap<QualifiedService, Option<IngressRouteAck>>,
     acks: BTreeMap<QualifiedService, IngressRouteAck>,
+    fenced_retries: bool,
 ) -> bool {
     let mut changes: BTreeMap<_, _> = acked
         .keys()
@@ -810,7 +819,7 @@ async fn publish_route_acks(
         }
     }
     match replicated
-        .publish_ingress_routes(machine_id, &changes)
+        .publish_ingress_routes(machine_id, &changes, fenced_retries)
         .await
     {
         Ok(()) => {

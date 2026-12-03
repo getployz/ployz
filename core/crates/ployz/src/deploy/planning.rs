@@ -6,10 +6,10 @@ use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
     CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
     IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss,
-    PlanMode, PreservedVolume, PruneRefusal, QualifiedService, Region, RequestedServiceSpec,
-    RpcError, ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
-    ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
-    explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
+    PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService, Region,
+    RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId, ServiceMode,
+    ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder, VolumeToCreate,
+    WaitingReplicas, explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
 };
 
 use super::{
@@ -157,21 +157,42 @@ pub(super) struct Facts {
     pub(super) fencing_servers: BTreeSet<MachineId>,
 }
 
-fn skips_proxy_wait(
-    operations: &[DeployOperation],
-    snapshot: &DeploySnapshot,
-    namespace: &Namespace,
-) -> BTreeMap<QualifiedService, super::cleanup::Unwaited> {
-    let every_server_fences = snapshot.machines.iter().all(|machine| {
+/// The Servers a skip of the proxy wait checks every proxy against: every Machine, when the
+/// entry listed each in full and each advertises [`ployz_core::GONE_FENCED_CAPABILITY`].
+pub(super) fn fencing_roster(
+    machines: &[MachineObservation],
+    complete: bool,
+) -> Option<BTreeSet<MachineId>> {
+    let every_server_fences = machines.iter().all(|machine| {
         machine
             .machine
             .runtime
             .claim(ployz_core::GONE_FENCED_CAPABILITY)
             == ployz_core::Claim::Advertises
     });
-    if !every_server_fences {
-        return BTreeMap::new();
-    }
+    (complete && every_server_fences)
+        .then(|| machines.iter().map(|machine| machine.machine.id).collect())
+}
+
+/// A hostname routed to two target ports lists each copy twice in one upstream pool, so its
+/// fenced copies could outnumber what a proxy retries past.
+fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
+    let mut targets = BTreeMap::new();
+    spec.ports.iter().all(|port| match port {
+        PortPublication::Ingress {
+            hostname,
+            container_port,
+            ..
+        } => *targets.entry(hostname).or_insert(container_port) == container_port,
+        PortPublication::Host { .. } => true,
+    })
+}
+
+fn skips_proxy_wait(
+    operations: &[DeployOperation],
+    snapshot: &DeploySnapshot,
+    namespace: &Namespace,
+) -> BTreeMap<QualifiedService, super::cleanup::Unwaited> {
     let services: BTreeMap<ContainerId, QualifiedService> = snapshot
         .containers
         .iter()
@@ -205,9 +226,37 @@ fn skips_proxy_wait(
             retired.entry(service).or_default().insert(copy);
         }
     }
+    let specs: Vec<(QualifiedService, &ResolvedServiceSpec)> = snapshot
+        .containers
+        .iter()
+        .map(|copy| (copy.identity(), &copy.resolved_spec))
+        .chain(operations.iter().filter_map(|operation| match operation {
+            DeployOperation::ReplaceContainer(replacement) => Some((
+                QualifiedService::new(namespace.clone(), replacement.spec.name.clone()),
+                &replacement.spec,
+            )),
+            DeployOperation::RunContainer { spec, .. } => Some((
+                QualifiedService::new(namespace.clone(), spec.name.clone()),
+                spec,
+            )),
+            DeployOperation::RemoveContainer { .. }
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        }))
+        .collect();
     retired
         .into_iter()
         .filter(|(_, retiring)| retiring.len() <= ployz_core::FENCED_RETIREMENTS)
+        .filter(|(service, _)| {
+            specs
+                .iter()
+                .all(|(of, spec)| of != service || one_target_per_hostname(spec))
+        })
         .map(|(service, retiring)| {
             let planned_in = snapshot
                 .containers
@@ -350,6 +399,16 @@ impl DeployPlan {
     pub(super) fn with_acks_unwritten(mut self, machines: &[MachineId]) -> Self {
         self.facts.unobserved_containers.extend(machines);
         self.facts.acks_unwritten.extend(machines);
+        self
+    }
+
+    /// Skips the proxy wait only against `roster`, from [`fencing_roster`].
+    #[must_use]
+    pub(super) fn with_fencing_roster(mut self, roster: Option<BTreeSet<MachineId>>) -> Self {
+        match roster {
+            Some(roster) => self.facts.fencing_servers = roster,
+            None => self.facts.skips_proxy_wait.clear(),
+        }
         self
     }
 
@@ -969,11 +1028,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             skips_proxy_wait,
-            fencing_servers: snapshot
-                .machines
-                .iter()
-                .map(|machine| machine.machine.id)
-                .collect(),
+            fencing_servers: BTreeSet::new(),
             strays: planned.strays,
         },
         unasked_weighed,

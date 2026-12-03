@@ -3337,6 +3337,7 @@ impl WatchState {
             .last()
             .expect("an ack transaction was written")
             .iter()
+            .filter(|statement| !statement.query.starts_with("INSERT INTO cluster"))
             .map(|statement| {
                 assert!(
                     statement.query.contains("ingress_routes"),

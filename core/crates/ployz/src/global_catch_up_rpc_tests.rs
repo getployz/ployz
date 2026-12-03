@@ -84,6 +84,7 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
                                 MachineObservation::new(machine, MembershipObservation::Up)
                             })
                             .collect(),
+                        complete: false,
                     }),
                     RpcRequestBody::ListContainers(_)
                         if busy.as_ref().map(|busy| busy.id.as_str()) == selected.as_deref() =>
@@ -235,6 +236,7 @@ async fn a_target_that_does_not_answer_its_listing_is_named_in_the_refusal() {
                                 MachineObservation::new(machine, MembershipObservation::Up)
                             })
                             .collect(),
+                        complete: false,
                     })
                 } else {
                     assert!(

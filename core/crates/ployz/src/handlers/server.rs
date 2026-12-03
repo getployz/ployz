@@ -1058,6 +1058,7 @@ mod tests {
                                 } else {
                                     stale
                                 }],
+                                complete: false,
                             }),
                             other => panic!("unexpected RPC: {other:?}"),
                         };
@@ -1216,6 +1217,7 @@ mod tests {
                             RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                                 enrollment: None,
                                 machines: vec![listed],
+                                complete: false,
                             }),
                             other => panic!("unexpected RPC: {other:?}"),
                         };
@@ -1307,6 +1309,7 @@ mod tests {
                         RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                             enrollment: None,
                             machines: vec![off],
+                            complete: false,
                         }),
                         RpcRequestBody::ListContainers(_) => {
                             RpcResponse::from(ContainerList { containers: doors })
@@ -1418,6 +1421,7 @@ mod tests {
                                 RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                                     enrollment: None,
                                     machines: vec![stale],
+                                    complete: false,
                                 }),
                                 other => panic!("unexpected RPC: {other:?}"),
                             };

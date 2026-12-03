@@ -1035,6 +1035,7 @@ impl FakeMachine for DeployService {
         reply(MachineList {
             enrollment: None,
             machines,
+            complete: false,
         })
     }
 
@@ -1727,6 +1728,7 @@ impl FakeMachine for DeployService {
                 .collect(),
             complete,
             down,
+            fenced_retries: Default::default(),
         })
     }
     async fn read_routed_addresses(

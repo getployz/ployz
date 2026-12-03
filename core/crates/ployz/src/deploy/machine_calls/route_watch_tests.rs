@@ -42,6 +42,7 @@ impl Machine {
                 .collect(),
             complete: true,
             down: BTreeSet::new(),
+            fenced_retries: Default::default(),
         })
     }
 

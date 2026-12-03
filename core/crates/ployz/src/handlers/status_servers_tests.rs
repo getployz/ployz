@@ -64,6 +64,7 @@ fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) ->
             .collect(),
         complete: true,
         down: down.iter().map(|machine| machine.id).collect(),
+        fenced_retries: Default::default(),
     }
 }
 

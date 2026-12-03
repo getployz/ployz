@@ -383,6 +383,10 @@ pub struct MachineList {
     #[serde(default)]
     pub enrollment: Option<crate::EnrollmentSnapshot>,
     pub machines: Vec<MachineObservation>,
+    /// The Entry Machine read every Machine row in full, so `machines` names every
+    /// Machine. `false` from older daemons.
+    #[serde(default)]
+    pub complete: bool,
 }
 
 /// Read the Cluster Name on the target Machine's replica.
