@@ -9,7 +9,9 @@ fn image(name: &str, image: &str) -> RequestedServiceSpec {
     serde_json::from_value(serde_json::json!({
         "name": name,
         "mode": { "mode": "replicated", "replicas": 1 },
-        "container": { "image": image, "pull_policy": "always" }
+        "container": { "image": image, "pull_policy": "always" },
+        "ports": [{ "mode": "ingress", "hostname": "web.example.com", "load_balancer_port": 443,
+                    "container_port": 80, "http_protocol": "http" }],
     }))
     .unwrap()
 }

@@ -747,7 +747,9 @@ async fn ctrl_c_during_cleanup_prints_each_copy_left_running_and_exits_non_zero(
     let earlier = serde_json::from_value(serde_json::json!({
         "name": "web",
         "mode": { "mode": "replicated", "replicas": 1 },
-        "container": { "image": "web:1", "pull_policy": "always" }
+        "container": { "image": "web:1", "pull_policy": "always" },
+        "ports": [{ "mode": "ingress", "hostname": "web.example.com", "load_balancer_port": 443,
+                    "container_port": 80, "http_protocol": "http" }],
     }))
     .unwrap();
     let mut old = running_container_in(&entry, &earlier, "shop-production", '1');
@@ -783,6 +785,7 @@ async fn ctrl_c_during_cleanup_prints_each_copy_left_running_and_exits_non_zero(
     for args in [
         &["project", "new", "shop"][..],
         &["service", "add", "web", "--image", "web:2"],
+        &["domain", "add", "web", "web.example.com", "--port", "80"],
     ] {
         let output = command(args).output().await.unwrap();
         assert!(output.status.success(), "{output:?}");
