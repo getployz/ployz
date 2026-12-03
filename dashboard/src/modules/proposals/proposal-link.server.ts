@@ -107,9 +107,8 @@ const storeWriteTitle = (command: ConfigCommand, place: string, shipped: readonl
 };
 
 const latestTitle = (at: Readonly<Record<string, string>> | undefined, services: readonly string[], place: string) => {
-  const picked = Object.entries(at ?? {});
-  return picked.length === 0 ? `Deploy the latest ${services.join(", ")} to ${place}`
-    : `Deploy ${picked.map(([service, digest]) => `${service} at ${digest.replace(/^sha256:/, "").slice(0, 7)}`).join(", ")} to ${place}`;
+  const named = services.map((service) => at?.[service] === undefined ? service : `${service} at ${at[service].replace(/^sha256:/, "").slice(0, 7)}`);
+  return at === undefined || Object.keys(at).length === 0 ? `Deploy the latest ${named.join(", ")} to ${place}` : `Deploy ${named.join(", ")} to ${place}`;
 };
 
 /**

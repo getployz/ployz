@@ -659,19 +659,14 @@ fn latest(
             spec.container.image.clone_from(&picked.image);
         }
     }
-    let unsigned = deployment::versions::unsigned(
-        tx,
-        (id, who.organization.as_str(), &frozen.namespace),
-        &saved.intent,
-        (&frozen.nodes, &lowered),
-    )?;
-    let ruled = deployment::versions::ruled_now(tx, id)?;
+    let covered = deployment::versions::registry_covered(tx, (id, &frozen.namespace), &lowered)?;
     if let Some(service) = saved.intent.services.iter().find(|service| {
         matches!(service.config.source, ServiceSource::Image { .. })
-            && !ruled.contains(&service.config.private_dns)
-            && unsigned.iter().any(|unsigned| {
-                unsigned.service == service.config.private_dns
-                    && unsigned.needs == crate::Needs::Version
+            && !covered.contains(&service.config.private_dns)
+            && lowered.iter().any(|spec| {
+                spec.name == service.config.private_dns
+                    && ployz_core::authority::reach(spec, crate::registry::uses_login(service))
+                        .is_some()
             })
     }) {
         let name = &service.slug;
@@ -707,7 +702,7 @@ fn latest(
         &frozen,
     )?;
     deployment::admitted_by_user(tx, &summary.id, trusted)?;
-    let fresh = saved
+    let latest = saved
         .intent
         .services
         .iter()
@@ -721,7 +716,7 @@ fn latest(
         .map(|service| service.config.private_dns.clone())
         .collect();
     deployment::versions::pick(tx, &summary.id, picks)?;
-    deployment::versions::resolve_fresh(tx, &summary.id, fresh)?;
+    deployment::versions::pin_latest(tx, &summary.id, latest)?;
     Ok(summary)
 }
 
