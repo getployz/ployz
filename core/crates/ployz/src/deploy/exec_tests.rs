@@ -682,6 +682,7 @@ impl Scripted {
                 listed
                     .try_update(|parts| {
                         parts.handed_off.clone_from(&copy.handed_off);
+                        parts.replaced_by = copy.replaced_by;
                         if let Some(deploy) = &copy.deploy {
                             parts.labels.insert(
                                 ployz_core::labels::DEPLOYMENT_ID.into(),

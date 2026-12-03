@@ -3501,6 +3501,36 @@ async fn a_deploy_stopped_for_several_services_names_each() {
 }
 
 #[tokio::test]
+async fn a_deploy_after_the_last_one_switched_to_its_new_copy_restores_nothing() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let machine = machine('1');
+    let (old, made, new) = (container('a'), container('c'), container('b'));
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, made), running()),
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Remove(machine, old)),
+        ok(Call::Remove(machine, made)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
+    .with_copy(&machine, &made, CopyRotation::In)
+    .with_deploy(&made, &dead)
+    .with_handoff(&old, &dead);
+    client.record(old, |copy| {
+        copy.stopped = true;
+        copy.replaced_by = Some(made);
+    });
+
+    let outcome = deploy_new_image(&client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
 async fn a_deploy_with_no_copy_a_stopped_deploy_left_restores_nothing() {
     let machine = machine('1');
     let (old, new) = (container('a'), container('b'));

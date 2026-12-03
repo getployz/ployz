@@ -788,6 +788,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 }
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
+    let not_switched = super::cleanup::Handoffs::not_switched(&snapshot.containers);
     let placed_on = placed_on(&planned, snapshot, namespace);
     let moves = moves(&planned, snapshot, namespace);
     let preview = DeployPreview {
@@ -883,6 +884,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
             handed_off: snapshot
                 .containers
                 .iter()
+                .filter(|copy| not_switched.holds(copy))
                 .filter_map(|copy| {
                     Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
                 })
