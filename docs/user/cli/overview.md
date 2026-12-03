@@ -359,7 +359,10 @@ Then it follows the deploy as usual. If no one approves within 10 minutes, it st
 hasn't started by then, or Cloud stops answering, it says so with the link. A denied deploy
 stops with the reason given. With `--json` or `--detach`, or with no person at a terminal, as in
 CI or when a coding agent runs it, it returns the link at once and exits 4, and `--json` also gives the
-`proposal_id`. A denied deploy, or one nobody approved in time, exits 4. An upload from `ployz up` is kept for a day, so approving it after that deploys
+`proposal_id`. A denied deploy, or one nobody approved in time, exits 4. When you have no passkey to approve it with,
+`deploy` without an upload doesn't wait, even with `--approve link`: it exits 4 at once, keeps the link for someone
+who has one, and names `ployz device approve --this-device --connect ssh://root@HOST`, which
+approves this computer on the server you connect to. Run it once for each server. An upload from `ployz up` is kept for a day, so approving it after that deploys
 nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
@@ -368,7 +371,7 @@ A deploy that needs a person's yes asks at the terminal. With no terminal to ask
 and names `--approve link` as the next step. With `--approve link`, or `PLOYZ_APPROVE=link` set
 once for a script or agent, it doesn't ask, even at a terminal: it prints a link, waits up to 10
 minutes for a person to approve it with their passkey, then follows the deploy, even with
-`--json`. `--forget-older` still needs this computer's yes, which a link can't give: answer at
+`--json`. With no device key here and no passkey of yours, it stops at once instead, as above. `--forget-older` still needs this computer's yes, which a link can't give: answer at
 the terminal, or pass `--yes`. This also works with a device key or `PLOYZ_KEY`, for a deploy
 the key can't sign alone.
 
