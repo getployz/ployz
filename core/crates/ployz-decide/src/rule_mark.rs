@@ -1,6 +1,5 @@
 //! An automatic deploy rule's mark on one Machine: the newest generation it has seen of
-//! the rule, and whether that generation ends it. At one generation an end beats a live
-//! body, so a refresh signed beside a Revoke never turns the rule back on.
+//! the rule, and whether that generation ends it.
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Mark {

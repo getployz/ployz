@@ -14,7 +14,7 @@ import type { SaveTap } from "./deploy-tap.server";
 import { draftSource, movedFrom, type OwnerOf, priorOf, type SourceOn } from "./source-step";
 
 /** The branch or repository Automatic deploys signs the rule for, and the rule the page showed when the person clicked. */
-export type ApproveFor = SourceOn & { readonly shown: SavedRule["prior"] };
+export type ApproveFor = { readonly source: SourceOn; readonly shown: SavedRule["prior"] };
 
 /** Whether two reads name the same kept rule at the same generation. */
 const samePrior = (a: SavedRule["prior"], b: SavedRule["prior"]) =>
@@ -111,11 +111,11 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
     cluster: gate.cluster, namespace: view.namespace, volumes: view.volumes, services: [],
     operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
     seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against,
-  }, view, gate.members, ownerOf, on);
+  }, view, gate.members, ownerOf, on?.source);
   if (drafted.kind === "held") return held(drafted.reason, drafted.drafted);
   const signed = drafted.draft;
-  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on ? `No service builds from ${on.branch}.`
-    : `No service runs an image from ${on.registry.host}/${on.registry.repository}.`);
+  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on.source ? `No service builds from ${on.source.branch}.`
+    : `No service runs an image from ${on.source.registry.host}/${on.source.registry.repository}.`);
   return {
     kind: "ask",
     ask: {

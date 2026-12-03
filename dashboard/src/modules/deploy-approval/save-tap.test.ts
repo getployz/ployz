@@ -63,7 +63,7 @@ describe("prepareSave", () => {
 
   // Catches the switch sending a Save with no rule, which reads as on to no one and stages nothing new.
   it("turning automatic deploys on saves nothing when it can't sign the rule", async () => {
-    const main = { repository_id: 11, branch: "main", shown: null };
+    const main = { source: { repository_id: 11, branch: "main" }, shown: null };
 
     expect(await prepareSave(save, reads(view(), { kind: "off" }), owner, 1_000, main)).toMatchObject({ kind: "refused" });
     expect(await prepareSave({ ...save, version: "v0" }, reads(view(), ready), owner, 1_000, main)).toMatchObject({ kind: "refused" });
@@ -71,16 +71,15 @@ describe("prepareSave", () => {
 
   // Catches a stale tab's Approve again turning back on a rule another tab ended or moved since it loaded.
   it("turning automatic deploys on signs nothing once the kept rule changed since the page showed it", async () => {
-    const stale = { repository_id: 11, branch: "main", shown: null };
+    const stale = { source: { repository_id: 11, branch: "main" }, shown: null };
 
     expect(await prepareSave(save, reads(view(kept()), ready), owner, 1_000, stale))
       .toEqual({ kind: "refused", message: "This environment changed since the page loaded. Reload." });
   });
 
-  // Catches Approve again drafting with the page's shown rule beside the branch, which the draft refuses outright.
   it("turning automatic deploys on for the rule the page showed asks for it", async () => {
     const shown = view(kept(), { ...placed(), name: "web" });
-    const main = { repository_id: 11, branch: "main", shown: priorOf(shown) };
+    const main = { source: { repository_id: 11, branch: "main" }, shown: priorOf(shown) };
 
     expect(await prepareSave(save, reads(shown, ready), owner, 1_000, main)).toMatchObject({ kind: "ask" });
   });

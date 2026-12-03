@@ -61,7 +61,7 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   const held = on ? view.changed : [];
   const approve = (source: { repository_id: number; branch: string } | { registry: RegistrySource }) => {
     if (clean === null) return;
-    saveTap.save({ command: "publish", environment, version: clean, accept_volume_loss: [], message: null }, [], { ...source, shown: priorOf(view) })
+    saveTap.save({ command: "publish", environment, version: clean, accept_volume_loss: [], message: null }, [], { source, shown: priorOf(view) })
       .catch(() => undefined);
   };
   const deploysImages = (repository: Repository) => imagesOn && keptImages !== null

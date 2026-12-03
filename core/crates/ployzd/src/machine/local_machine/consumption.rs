@@ -1280,9 +1280,7 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// The newest generation of `rule` this Machine has seen and whether it ends the rule,
-    /// and `None` when it has seen none.
-    pub(crate) async fn rule_generation<E: From<LogUnavailable> + Send + 'static>(
+    pub(crate) async fn newest_rule_mark<E: From<LogUnavailable> + Send + 'static>(
         &self,
         rule: RuleId,
         map_io: fn(io::Error) -> E,

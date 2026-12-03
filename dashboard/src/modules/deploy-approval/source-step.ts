@@ -43,7 +43,7 @@ export async function draftSource(asked: Asked, view: RuleView, members: readonl
     const source: SourceAsked = {
       rule: view.rule ?? null, sources: view.sources, images: view.images ?? [], target: view.target, machines: [...members], owner_id: ownerId,
     };
-    if (on !== undefined) source.on = "registry" in on ? { registry: on.registry } : { repository_id: on.repository_id, branch: on.branch };
+    if (on !== undefined) source.on = on;
     return versionSteps({ ...asked, source });
   };
   let unowned: VersionsDraft | null;

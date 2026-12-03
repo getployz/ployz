@@ -1513,7 +1513,6 @@ fn a_revoke_signed_at_the_generation_a_refresh_took_ends_the_rule_and_the_refres
     let (store, who) = shop();
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
-    // A refresh and a Revoke, each signed as the generation after 1; the refresh landed first.
     let refresh = signed_rule(&store, &who, (9, 2, "main"), true);
     save_with_rule(
         &store,

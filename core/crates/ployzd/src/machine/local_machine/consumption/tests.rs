@@ -202,8 +202,6 @@ async fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() 
     );
 }
 
-/// A Revoke and a refresh signed at one generation: whichever arrives first, the end
-/// stands, so a replayed refresh can't turn automatic deploys back on.
 #[tokio::test]
 async fn an_end_beats_a_live_rule_at_the_same_generation() {
     use ployz_core::authority::{AutoDeployRule, RegistrySource, RuleId, RuleSource, SignerKey};
@@ -248,7 +246,7 @@ async fn an_end_beats_a_live_rule_at_the_same_generation() {
             .await;
         assert!(superseded(replayed), "live first: {live_first}");
         assert_eq!(
-            log.rule_generation(at(false).rule, Error::ApprovalRecord)
+            log.newest_rule_mark(at(false).rule, Error::ApprovalRecord)
                 .await
                 .unwrap(),
             Some(ployz_decide::rule_mark::Mark {

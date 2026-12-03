@@ -913,7 +913,7 @@ async fn a_moved_volume_starts_under_a_verified_rule_only_where_the_rule_places_
         fixture
             .machine
             .approvals
-            .rule_generation(rule.rule, Error::ApprovalRecord)
+            .newest_rule_mark(rule.rule, Error::ApprovalRecord)
             .await
             .unwrap(),
         Some(ployz_decide::rule_mark::Mark {
