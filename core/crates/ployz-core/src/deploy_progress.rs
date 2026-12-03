@@ -199,9 +199,9 @@ impl FailedAt {
                 Some(Self::Health)
             }
             ExecutionError::Hook { .. } => Some(Self::Hook),
+            ExecutionError::TakenBack { cause, .. } => Self::of(cause, last),
             ExecutionError::NewerServing { .. }
             | ExecutionError::StoppedPartway { .. }
-            | ExecutionError::TakenBack { .. }
             | ExecutionError::Unrecognized => None,
             ExecutionError::Cancelled => from_phase(),
         }
@@ -974,34 +974,43 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             | OperationPhase::Unrecognized => None,
             OperationPhase::Compensating => last,
         },
-        OperationStatus::Failed { error } => match error {
-            ExecutionError::Health { container_id, .. }
-            | ExecutionError::Hook { container_id, .. } => Some(*container_id),
-            ExecutionError::Machine { action, .. } => match action {
-                MachineAction::StopContainer
-                | MachineAction::RemoveContainer
-                | MachineAction::UpdateContainerLimits
-                | MachineAction::UpdateContainerPlacement => row.operation.container_id(),
-                MachineAction::InspectContainer => last,
-                MachineAction::CreateContainer
-                | MachineAction::StartContainer
-                | MachineAction::PrepareVolumes
-                | MachineAction::RemoveVolume
-                | MachineAction::PullImage
-                | MachineAction::ListContainers
-                | MachineAction::ReadRoutes => None,
-            },
-            ExecutionError::DependencyHealth { .. }
-            | ExecutionError::NewerServing { .. }
-            | ExecutionError::StoppedPartway { .. }
-            | ExecutionError::TakenBack { .. }
-            | ExecutionError::Cancelled
-            | ExecutionError::Unrecognized => None,
-        },
+        OperationStatus::Failed { error } => failed_container(error, row, last),
         OperationStatus::Completed => last,
         OperationStatus::Pending | OperationStatus::Unexecuted | OperationStatus::Unrecognized => {
             None
         }
+    }
+}
+
+fn failed_container(
+    error: &ExecutionError,
+    row: &OperationRow,
+    last: Option<ContainerId>,
+) -> Option<ContainerId> {
+    match error {
+        ExecutionError::Health { container_id, .. } | ExecutionError::Hook { container_id, .. } => {
+            Some(*container_id)
+        }
+        ExecutionError::Machine { action, .. } => match action {
+            MachineAction::StopContainer
+            | MachineAction::RemoveContainer
+            | MachineAction::UpdateContainerLimits
+            | MachineAction::UpdateContainerPlacement => row.operation.container_id(),
+            MachineAction::InspectContainer => last,
+            MachineAction::CreateContainer
+            | MachineAction::StartContainer
+            | MachineAction::PrepareVolumes
+            | MachineAction::RemoveVolume
+            | MachineAction::PullImage
+            | MachineAction::ListContainers
+            | MachineAction::ReadRoutes => None,
+        },
+        ExecutionError::TakenBack { cause, .. } => failed_container(cause, row, last),
+        ExecutionError::DependencyHealth { .. }
+        | ExecutionError::NewerServing { .. }
+        | ExecutionError::StoppedPartway { .. }
+        | ExecutionError::Cancelled
+        | ExecutionError::Unrecognized => None,
     }
 }
 
