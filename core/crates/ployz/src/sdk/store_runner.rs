@@ -196,6 +196,10 @@ async fn run_deployment_in(
     let span = root.span.clone();
     async move {
         let claimed = run.claim(operator).await?;
+        let claimed = match run.pin_tags(claimed).await? {
+            Ok(claimed) => claimed,
+            Err(failure) => return run.not_executed(failure).await,
+        };
         let builder_of = match super::preparation::image_builders(&claimed.input) {
             Ok(builder_of) => builder_of,
             Err(error) => return run.unbuilt(Unbuilt::Failed(error.message)).await,
@@ -485,6 +489,44 @@ impl Run {
             admitted_prune,
         });
         Ok(claimed)
+    }
+
+    /// Pin each tag `claimed` left unpinned to the digest its registry serves now, and
+    /// record it before any Server is asked: every Server, retry, rollback and drain then
+    /// runs that one image. A registry that can't say fails the Deploy, which runs nothing.
+    async fn pin_tags(&self, mut claimed: Claimed) -> Result<Result<Claimed, Failure>, RpcError> {
+        if claimed.tags.is_empty() {
+            return Ok(Ok(claimed));
+        }
+        let lookups = claimed
+            .tags
+            .iter()
+            .map(|(service, tag)| async move { (service, crate::image::pin_public(tag).await) });
+        let mut pins = BTreeMap::new();
+        for (service, found) in futures_util::future::join_all(lookups).await {
+            match found {
+                Ok(pinned) => {
+                    pins.insert(service.clone(), pinned.as_str().to_owned());
+                }
+                Err(error) => {
+                    return Ok(Err(Failure {
+                        reason: format!("Couldn't pin {service}'s image to a digest: {error}"),
+                        cause: error_chain::causes(&error),
+                        same_again: false,
+                    }));
+                }
+            }
+        }
+        let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
+        let runs = self
+            .store_call(move |store| store.pin_tags(&deployment, &runner, &pins))
+            .await?;
+        for (service, ran) in runs {
+            if let Some(pinned) = claimed.ran.get_mut(&service) {
+                pinned.ran = ran;
+            }
+        }
+        Ok(Ok(claimed))
     }
 
     async fn execute(

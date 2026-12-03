@@ -119,6 +119,7 @@ impl Shop {
                         Vec::new()
                     },
                     rule: None,
+                    at: Default::default(),
                 }),
                 &Trusted::default(),
             )

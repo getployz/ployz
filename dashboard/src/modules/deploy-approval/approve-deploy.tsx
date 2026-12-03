@@ -59,7 +59,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     const stop = (message: string, deniable = true) => live && setPage({ kind: "stopped", message, deniable });
     const plan = async () => {
       const planned = await prepareDeployTapServerFn({
-        data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true },
+        data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, at: command.at },
       });
       // Each Pending value is made and sealed here, and lands only on the revision this Deploy was asked at. Cloud binds
       // the filled Deploy to the Store's review then, so the page reads the proposal again and plans that.

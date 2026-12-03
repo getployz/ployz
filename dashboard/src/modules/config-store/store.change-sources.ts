@@ -116,6 +116,8 @@ export const storeViewRefreshedBy = {
   parent: ["store_environment", "store_deployment"],
   // What a Service runs now is the newest applied Deployment's spec, with the signed versions kept for it.
   running: ["store_environment", "store_deployment"],
+  // Each image Service's tag, the pin its applied Deployment ran, and what Cloud last read of the tag.
+  images: ["store_environment", "store_deployment"],
   // The start-from's Saved Services and secrets, beside the plan's kept rule.
   preview_rule: ["store_project", "store_environment"],
 } satisfies Record<ConfigQuery["query"], readonly StoreViewName[]>;

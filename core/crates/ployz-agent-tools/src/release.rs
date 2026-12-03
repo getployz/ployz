@@ -242,6 +242,10 @@ tool_input! {
         /// When every Service deploys, keep running Services that are not in the Environment.
         #[serde(default)]
         no_prune: bool,
+        /// Run the one Service named at this digest of its image's repository, `sha256:` and 64 hex, whatever its tag points to. Its saved image keeps the tag.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern("^sha256:[0-9a-f]{64}$"))]
+        at: Option<ployz_core::ImageDigest>,
         @place(named),
     }
 }
@@ -295,6 +299,19 @@ impl Tool for DeployInput {
                 },
             }));
         }
+        let at = match (self.at, self.services.as_slice()) {
+            (None, _) => std::collections::BTreeMap::new(),
+            (Some(digest), [service]) => {
+                std::collections::BTreeMap::from([(service.clone(), digest)])
+            }
+            (Some(_), _) => {
+                return Err(Refusal::invalid(
+                    "at deploys one Service: name only that one",
+                    "services",
+                )
+                .into());
+            }
+        };
         let here = cx.one(&ServicesQuery {
             environment: scope.clone(),
         })?;
@@ -312,6 +329,7 @@ impl Tool for DeployInput {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at,
         }))?;
         Ok(json!({
             "at": here.environment.to_string(),

@@ -1,0 +1,215 @@
+//! A public tag runs as the one digest its Deployment pinned first: every attempt, retry
+//! and rollback of it runs that digest, a new Deploy pins the tag again, and a picked
+//! digest runs whatever the tag points to while Saved State keeps the tag.
+#![expect(
+    clippy::indexing_slicing,
+    reason = "Fixed results use indexing; missing entries must fail the test."
+)]
+
+use std::collections::BTreeMap;
+
+use ployz_core::{ImageDigest, ServiceName};
+use ployz_store::{
+    Actor, Admit, Claimed, ConfigStore, CreateProject, CreateService, Deploy, DeploymentId,
+    EnvironmentId, EnvironmentRef, ImagesQuery, OrganizationId, ProjectId, ProjectName, Retry,
+    RunEvidence, RunnerId, ServiceLineageId,
+};
+
+use ployz_store::testing::backend;
+
+const TAG: &str = "ghcr.io/acme/web:1";
+
+fn who() -> Actor {
+    Actor::system(OrganizationId::parse("org").unwrap())
+}
+
+fn web() -> ServiceName {
+    ServiceName::parse("web").unwrap()
+}
+
+fn digest(hex: char) -> String {
+    format!("sha256:{}", hex.to_string().repeat(64))
+}
+
+fn shop(store: &ConfigStore) {
+    store
+        .write(
+            &who(),
+            &CreateProject {
+                id: ProjectId::parse("00000000-0000-4000-8000-000000000001").unwrap(),
+                name: ProjectName::parse("shop").unwrap(),
+                default_environment: EnvironmentId::parse("00000000-0000-4000-8000-000000000002")
+                    .unwrap(),
+                region: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who(),
+            &CreateService {
+                id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000003").unwrap(),
+                environment: EnvironmentRef::default(),
+                name: web(),
+                image: Some(TAG.into()),
+                template: None,
+            },
+        )
+        .unwrap();
+}
+
+fn deploy(store: &ConfigStore, n: u8, at: BTreeMap<ServiceName, ImageDigest>) -> DeploymentId {
+    let id = DeploymentId::parse(format!("00000000-0000-4000-8000-0000000001{n:02}")).unwrap();
+    store
+        .write_trusted(
+            &who(),
+            &Admit::Deploy(Deploy {
+                id: id.clone(),
+                environment: EnvironmentRef::default(),
+                services: if at.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![web()]
+                },
+                version: None,
+                upload: None,
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions: Vec::new(),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at,
+            }),
+            &ployz_store::Trusted::default(),
+        )
+        .unwrap();
+    id
+}
+
+fn runner(name: &str) -> RunnerId {
+    RunnerId::parse(name).unwrap()
+}
+
+fn runs(claimed: &Claimed) -> Option<String> {
+    claimed
+        .ran
+        .get(&web())?
+        .ran
+        .pin
+        .as_ref()
+        .map(|pin| pin.image.clone())
+}
+
+#[test]
+fn every_attempt_and_retry_runs_the_digest_its_deployment_pinned_first() {
+    let store = backend::open();
+    shop(&store);
+    let first = deploy(&store, 1, BTreeMap::new());
+    let claimed = store.claim(&first, &runner("a")).unwrap();
+    assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
+    assert_eq!(runs(&claimed), None);
+    let pinned = format!("{TAG}@{}", digest('a'));
+    let ran = store
+        .pin_tags(
+            &first,
+            &runner("a"),
+            &BTreeMap::from([(web(), pinned.clone())]),
+        )
+        .unwrap();
+    assert_eq!(ran[&web()].pin.as_ref().unwrap().image, pinned);
+
+    // The same runner claiming again, and a later lookup that found another digest, run
+    // the first pin.
+    let again = store.claim(&first, &runner("a")).unwrap();
+    assert!(again.tags.is_empty());
+    assert_eq!(runs(&again).as_deref(), Some(pinned.as_str()));
+    let moved = format!("{TAG}@{}", digest('b'));
+    let ran = store
+        .pin_tags(&first, &runner("a"), &BTreeMap::from([(web(), moved)]))
+        .unwrap();
+    assert_eq!(ran[&web()].pin.as_ref().unwrap().image, pinned);
+
+    // Another tag's digest is never taken for this one.
+    let other = format!("ghcr.io/acme/web:2@{}", digest('c'));
+    assert!(
+        store
+            .pin_tags(&first, &runner("a"), &BTreeMap::from([(web(), other)]))
+            .is_err()
+    );
+
+    store
+        .record(&first, &runner("a"), RunEvidence::Abandoned)
+        .unwrap();
+    let retry = DeploymentId::parse("00000000-0000-4000-8000-000000000199").unwrap();
+    store
+        .write_trusted(
+            &who(),
+            &Admit::Retry(Retry {
+                id: retry.clone(),
+                deployment: first,
+                rolls_back: None,
+                version: None,
+                accept_volume_loss: Vec::new(),
+                versions: Vec::new(),
+                copies: Vec::new(),
+            }),
+            &ployz_store::Trusted::default(),
+        )
+        .unwrap();
+    let retried = store.claim(&retry, &runner("b")).unwrap();
+    assert!(retried.tags.is_empty());
+    assert_eq!(runs(&retried).as_deref(), Some(pinned.as_str()));
+    store
+        .record(&retry, &runner("b"), RunEvidence::Abandoned)
+        .unwrap();
+
+    // A new Deploy asks the registry again.
+    let next = deploy(&store, 2, BTreeMap::new());
+    let claimed = store.claim(&next, &runner("c")).unwrap();
+    assert_eq!(claimed.tags, BTreeMap::from([(web(), TAG.to_owned())]));
+}
+
+#[test]
+fn a_picked_digest_runs_whatever_the_tag_points_to_and_saved_state_keeps_the_tag() {
+    let store = backend::open();
+    shop(&store);
+    let picked = ImageDigest::parse(digest('d')).unwrap();
+    let id = deploy(&store, 1, BTreeMap::from([(web(), picked.clone())]));
+    let claimed = store.claim(&id, &runner("a")).unwrap();
+    assert!(claimed.tags.is_empty());
+    assert_eq!(runs(&claimed), Some(format!("ghcr.io/acme/web@{picked}")));
+    let images = store.read(&who(), &ImagesQuery::default()).unwrap();
+    assert_eq!(images.images.len(), 1);
+    assert_eq!(images.images[0].tag, TAG);
+}
+
+#[test]
+fn a_tag_that_moved_since_it_was_pinned_reads_as_a_new_image() {
+    let store = backend::open();
+    shop(&store);
+    let id = deploy(&store, 1, BTreeMap::new());
+    store.claim(&id, &runner("a")).unwrap();
+    let pinned = format!("{TAG}@{}", digest('a'));
+    store
+        .pin_tags(&id, &runner("a"), &BTreeMap::from([(web(), pinned)]))
+        .unwrap();
+    let organization = OrganizationId::parse("org").unwrap();
+    let images = store.read(&who(), &ImagesQuery::default()).unwrap();
+    let latest = images.images[0].latest.clone().unwrap();
+    assert_eq!(latest.digest, digest('a'));
+    assert!(!images.images[0].stale);
+    store
+        .observe_images(
+            &organization,
+            &BTreeMap::from([(TAG.to_owned(), digest('b'))]),
+        )
+        .unwrap();
+    let images = store.read(&who(), &ImagesQuery::default()).unwrap();
+    assert_eq!(
+        images.images[0].latest.as_ref().unwrap().digest,
+        digest('b')
+    );
+}

@@ -428,6 +428,7 @@ fn staged_by_store(edits: &[(&str, Value)]) -> Vec<ployz_store::NodeChange> {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
             }),
             &Trusted::default(),
         )
@@ -489,6 +490,7 @@ fn staged_by_store(edits: &[(&str, Value)]) -> Vec<ployz_store::NodeChange> {
                 services: Vec::new(),
                 target: false,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap()

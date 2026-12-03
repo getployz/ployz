@@ -21,6 +21,7 @@ pub mod followup;
 mod git;
 mod github;
 mod id;
+mod image_freshness;
 mod names;
 mod old_cli;
 mod permission;
@@ -77,9 +78,9 @@ pub use deployment::{
     CiVerdict, Claimed, CleanupStatus, DeployedNode, DeploymentStatus, DeploymentStep,
     DeploymentSummary, DeploymentView, DeploymentWarning, FailedAt, Failure, GitPush,
     IngressAction, IngressFailure, IngressRepair, NodeLabel, NodeOutcome, NodeStatus, Outcome,
-    Parent, ParentQuery, ParentView, Pinned, PostedVersion, RowPhase, RowState, RowTracker,
-    RowTransition, RunEvidence, Running, RunningQuery, RunningView, ServerProgress, ServerRow,
-    StepName, StoppedBy, TagPin, Unclaimed, UploadBase, UploadedSource, VersionsFields,
+    Parent, ParentQuery, ParentView, Pinned, PostedVersion, RanService, RowPhase, RowState,
+    RowTracker, RowTransition, RunEvidence, Running, RunningQuery, RunningView, ServerProgress,
+    ServerRow, StepName, StoppedBy, TagPin, Unclaimed, UploadBase, UploadedSource, VersionsFields,
     VersionsQuery, VersionsView, WaitingService,
 };
 pub use domain::{
@@ -94,6 +95,7 @@ pub use github::{
     GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
 };
 pub use id::*;
+pub use image_freshness::{ImageFreshness, ImageObservation, ImagesQuery, ImagesView};
 pub use permission::Permission;
 /// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;
@@ -483,6 +485,40 @@ impl ConfigStore {
     /// Returns a storage error.
     pub fn unclaimed(&self, before: i64) -> Result<Vec<Unclaimed>, RpcError> {
         self.storage.read(|tx| deployment::unclaimed(tx, before))
+    }
+
+    /// Record each of `pins`, a tag Deployment `deployment`'s claim left for `runner` to
+    /// pin (`Claimed::tags`) and the `tag@sha256:…` its registry resolved it to, as what
+    /// that Service runs, and keep it as what the tag points to now. A Service already
+    /// pinned keeps its pin, so every attempt runs the first one. Returns what each runs.
+    /// In-process only.
+    ///
+    /// # Errors
+    /// Returns `conflict` once `runner` no longer holds it or prepared it,
+    /// `invalid_argument` for a pin of another tag, or a storage error.
+    pub fn pin_tags(
+        &self,
+        deployment: &DeploymentId,
+        runner: &RunnerId,
+        pins: &std::collections::BTreeMap<ployz_core::ServiceName, String>,
+    ) -> Result<std::collections::BTreeMap<ployz_core::ServiceName, deployment::RanService>, RpcError>
+    {
+        self.storage
+            .write(|tx| deployment::versions::pin_tags(tx, deployment, runner, pins))
+    }
+
+    /// Keep each of `observed`, a public tag and the `sha256:…` digest Cloud read from its
+    /// registry, as what that tag points to for `organization` now. In-process only.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed digest, or a storage error.
+    pub fn observe_images(
+        &self,
+        organization: &OrganizationId,
+        observed: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| image_freshness::observe_all(tx, organization.as_str(), observed))
     }
 
     /// The Git Services Deployment `deployment` builds, each with its pinned commit,

@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{RpcErrorCode, error_chain};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentSummary,
-    NamespaceQuery,
+    ImageFreshness, ImagesQuery, NamespaceQuery,
 };
 use serde::Serialize;
 
@@ -172,6 +172,17 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             }
         }
     }
+    if let (Some(store), Some(_)) = (&store, &diff)
+        && let Ok(view) = store.try_read(&ImagesQuery {
+            environment: scope.at(),
+        })
+    {
+        attention.extend(
+            view.images
+                .iter()
+                .filter_map(|image| new_image(matches, image)),
+        );
+    }
     let staged = diff.as_ref().map(|diff| Staged {
         changes: diff.review_count(),
         saved: diff.published,
@@ -208,6 +219,31 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         return Err(Error::partial());
     }
     Ok(done)
+}
+
+/// What `status` says of `image` when its tag points to another digest than the one it
+/// runs, and since when.
+fn new_image(matches: &ArgMatches, image: &ImageFreshness) -> Option<Attention> {
+    let latest = image.latest.as_ref()?;
+    if image.running.as_deref()? == latest.digest {
+        return None;
+    }
+    let since = chrono::DateTime::from_timestamp(latest.changed_at, 0)?;
+    Some(
+        Attention::new(
+            Some(Subject::NewImage {
+                service: image.service.clone(),
+                tag: image.tag.clone(),
+            }),
+            "new_image",
+            format!(
+                "new image for {} ({})",
+                image.tag,
+                crate::ui::ago(since, chrono::Utc::now())
+            ),
+        )
+        .next(next(matches, &["deploy", image.service.as_str()])),
+    )
 }
 
 /// How long `status` waits for this host's daemon to say whether it still runs a Machine.
@@ -345,11 +381,18 @@ fn status_record(status: &Status) -> Fields {
                 | Subject::DiskFull { machine, .. }
                 | Subject::UnderBuildFloor { machine, .. },
             ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),
+            Some(Subject::NewImage { service, .. }) => {
+                Cow::Owned(crate::ui::escaped(service.as_str()))
+            }
             Some(Subject::Unanswered { .. }) | None => Cow::Borrowed("needs attention"),
+        };
+        let tone = match attention.subject() {
+            Some(Subject::NewImage { .. }) => Tone::Change,
+            _ => Tone::Bad,
         };
         record.push(
             label,
-            Cell::status(crate::ui::escaped(attention.message()), Tone::Bad),
+            Cell::status(crate::ui::escaped(attention.message()), tone),
         );
     }
     record

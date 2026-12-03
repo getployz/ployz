@@ -6,6 +6,8 @@
 use ployz_core::authority::{CopyStep, Signed};
 use ployz_core::config::canonicalize_environment_intent;
 use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent};
+use std::collections::BTreeMap;
+
 use ployz_core::{Namespace, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -120,6 +122,11 @@ pub struct Deploy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, as = "Option<crate::auto_rule::SavedRule>")]
     pub rule: Option<Box<crate::auto_rule::SavedRule>>,
+    /// A digest of its Saved image's repository for Services it names, each run at that
+    /// digest whatever its tag points to. Saved State keeps the tag.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, String>>")]
+    pub at: BTreeMap<ServiceName, ployz_core::ImageDigest>,
 }
 
 /// Redeploy an ended Deployment: its Saved revision, targets, Namespace,
@@ -440,6 +447,7 @@ fn deploy(
     let id = &environment.summary.id;
     let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
     let saved_intent = canonicalize_environment_intent(environment.working.clone());
+    let picks = deployment::versions::picks(&saved_intent, &admit.services, &admit.at)?;
     gate(
         tx,
         who,
@@ -540,6 +548,7 @@ fn deploy(
     if let Some(grant) = pruning.grant(trusted.running.as_ref()) {
         deployment::grant_prune(tx, &summary.id, grant)?;
     }
+    deployment::versions::pick(tx, &summary.id, picks)?;
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
     deployment::versions::recreate(tx, &summary.id, &admit.recreate)?;
     Ok(summary)

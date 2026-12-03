@@ -86,6 +86,10 @@ struct Record {
     /// unchanged.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     recreate: BTreeSet<ServiceName>,
+    /// Services a person picked an image of their Saved repository for, by digest, and
+    /// that image: each runs it, whatever its tag points to.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    at: BTreeMap<ServiceName, TagPin>,
 }
 
 /// Where a Service a Deployment names no pin for takes one from when it is claimed.
@@ -206,6 +210,19 @@ pub(crate) fn post(
                 json!({ "service": body.service, "image": pin.image }),
             ));
         }
+        let pin = match (pin, record.at.get(&body.service)) {
+            (Some(pin), Some(picked)) if pin != picked => {
+                return Err(error::invalid(
+                    format!(
+                        "{}'s signed version runs {}, not {}, which this deploy picked",
+                        body.service, pin.image, picked.image
+                    ),
+                    json!({ "service": body.service, "image": pin.image }),
+                ));
+            }
+            (None, Some(picked)) => Some(picked.clone()),
+            (pin, _) => pin.clone(),
+        };
         let text = json_text(statement)?;
         let hash = hex::encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()));
         let parent = body.parent.map(|parent| parent.to_string());
@@ -230,7 +247,7 @@ pub(crate) fn post(
             body.service,
             RanService {
                 digest: body.digest,
-                pin: pin.clone(),
+                pin,
             },
         );
         births.extend(
@@ -253,7 +270,7 @@ pub(crate) fn post(
 
 /// What a retry or rollback of `source` that ships the runtime Services `ships` records
 /// before it is claimed, as JSON for its `ran` column: its source, and which of `ships`
-/// the source recreates. Its claim reads what `source` ran, after what the retry itself
+/// the source recreates or picked an image for. Its claim reads what `source` ran, after what the retry itself
 /// posted. A retry of a retry copies its source's copy.
 ///
 /// # Errors
@@ -264,10 +281,16 @@ pub(super) fn replaying(
     source: &DeploymentId,
     ships: &BTreeSet<&ServiceName>,
 ) -> Result<String, RpcError> {
-    let recreate = record_of(tx, source)?
+    let replayed = record_of(tx, source)?;
+    let recreate = replayed
         .recreate
         .into_iter()
         .filter(|service| ships.contains(service))
+        .collect();
+    let at = replayed
+        .at
+        .into_iter()
+        .filter(|(service, _)| ships.contains(service))
         .collect();
     json_text(&Record {
         origin: Origin::Replay {
@@ -275,6 +298,7 @@ pub(super) fn replaying(
         },
         services: Ran::new(),
         recreate,
+        at,
     })
 }
 
@@ -850,18 +874,21 @@ fn free_receipt(
 /// What each Service of `target` runs in Deployment `id`, written back so a retry of `id`
 /// runs the same, with the versions kept for each digest. A Service runs, in order: what
 /// `id` already records, which is the version posted with it or what an earlier claim
-/// resolved; for a Deploy, what the Deployment that last applied it ran, when the spec
-/// differs from that one only in run fields; for a retry or rollback, what its source
-/// ran; else its Saved image as written, which is all a Deployment from before records
-/// ever gets.
+/// resolved; the image a person picked for it; for a Deploy, what the Deployment that last
+/// applied it ran, when the spec differs from that one only in run fields and a signed
+/// version covers it; for a retry or rollback, what its source ran; else its Saved image as
+/// written, which is all a Deployment from before records ever gets. A tag it runs as
+/// written on a public registry is its runner's to pin, once: see [`unpinned`].
 ///
 /// # Errors
-/// Returns a storage error, or `corrupt` for a record that doesn't read.
+/// Returns `conflict` for a picked image whose Service's Saved image changed since, a
+/// storage error, or `corrupt` for a record that doesn't read.
 pub(super) fn pinned(
     tx: &mut dyn Tx,
     (id, environment, namespace): (&DeploymentId, &str, &Namespace),
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<BTreeMap<ServiceName, Pinned>, RpcError> {
+    let organization = organization(tx, id)?;
     let recorded = record_of(tx, id)?;
     let mut record = recorded.clone();
     let replays = match &record.origin {
@@ -878,10 +905,16 @@ pub(super) fn pinned(
         if record.services.contains_key(&spec.name) {
             continue;
         }
-        let ran = match &record.origin {
-            Origin::Own => would_run(tx, environment, (nodes, spec), namespace)?,
-            Origin::Legacy => written(spec, namespace),
-            Origin::Replay { .. } => replays
+        let ran = match (record.at.get(&spec.name), &record.origin) {
+            (Some(picked), _) => Some(runs_picked(spec, picked, namespace)?),
+            (None, Origin::Own) => deployed(
+                tx,
+                (environment, organization.as_str()),
+                (nodes, spec),
+                namespace,
+            )?,
+            (None, Origin::Legacy) => written(spec, namespace),
+            (None, Origin::Replay { .. }) => replays
                 .get(&spec.name)
                 .cloned()
                 .or_else(|| written(spec, namespace)),
@@ -893,7 +926,6 @@ pub(super) fn pinned(
     if record != recorded {
         write_record(tx, id, &record)?;
     }
-    let organization = organization(tx, id)?;
     record
         .services
         .into_iter()
@@ -904,6 +936,249 @@ pub(super) fn pinned(
             Ok((service, Pinned { ran, versions }))
         })
         .collect()
+}
+
+/// What `spec` runs with `picked`, the image a person picked for its tag.
+fn runs_picked(
+    spec: &RequestedServiceSpec,
+    picked: &TagPin,
+    namespace: &Namespace,
+) -> Result<RanService, RpcError> {
+    if picked.tag != spec.container.image {
+        return Err(error::conflict(
+            format!(
+                "{}'s image is {} now, not {}. Pick its version again.",
+                spec.name, spec.container.image, picked.tag
+            ),
+            json!({ "service": spec.name }),
+        ));
+    }
+    let mut runs = spec.clone();
+    runs.container.image.clone_from(&picked.image);
+    let digest = PayloadDigest::of(&runs, namespace).map_err(|_| error::corrupt("Picked image"))?;
+    Ok(RanService {
+        digest,
+        pin: Some(picked.clone()),
+    })
+}
+
+/// What a Deploy of its own Saved revision runs for `spec`: as [`would_run`] says, unless
+/// the pin it would reuse is one no signed version covers, which Cloud resolved: then
+/// `spec` as written, so the tag is pinned again to what it points to now.
+fn deployed(
+    tx: &mut dyn Tx,
+    (environment, organization): (&str, &str),
+    (nodes, spec): (&[TargetNode], &RequestedServiceSpec),
+    namespace: &Namespace,
+) -> Result<Option<RanService>, RpcError> {
+    let Some(ran) = would_run(tx, environment, (nodes, spec), namespace)? else {
+        return Ok(None);
+    };
+    if ran.pin.is_none() {
+        return Ok(Some(ran));
+    }
+    let last = nodes
+        .iter()
+        .find_map(|node| match node {
+            TargetNode::Service { id, runtime, .. } if *runtime == spec.name => Some(id),
+            TargetNode::Service { .. }
+            | TargetNode::Retire { .. }
+            | TargetNode::Volume { .. }
+            | TargetNode::Config { .. } => None,
+        })
+        .map(|node| last_applied(tx, environment, node.as_str(), &spec.name))
+        .transpose()?
+        .flatten();
+    let signed = match last {
+        Some((_, last)) => {
+            !versions_for(tx, organization, (namespace, &spec.name), last.digest)?.is_empty()
+        }
+        None => true,
+    };
+    Ok(if signed {
+        Some(ran)
+    } else {
+        written(spec, namespace)
+    })
+}
+
+/// Each Service of `ran` that runs its Saved image as written, a tag on a public registry
+/// it pulls with no login, that no signed version covers: its runner asks the registry for
+/// the tag's digest and records it with [`pin_tags`], so every Server runs that image, and
+/// so does every retry, rollback and drain of the Deployment. A private tag runs as
+/// written: Cloud can't read it.
+pub(super) fn unpinned(
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    ran: &BTreeMap<ServiceName, Pinned>,
+) -> BTreeMap<ServiceName, String> {
+    use ployz_core::config::ServiceSource;
+    target
+        .iter()
+        .filter(|spec| {
+            ran.get(&spec.name)
+                .is_some_and(|pinned| pinned.ran.pin.is_none() && pinned.versions.is_empty())
+        })
+        .filter(|spec| !content_addressed(&spec.container.image))
+        .filter(|spec| ployz_core::registry_image(&spec.container.image).is_ok())
+        .filter(|spec| {
+            saved_service(saved, nodes, spec).is_some_and(|service| {
+                matches!(service.config.source, ServiceSource::Image { .. })
+                    && !crate::registry::uses_login(service)
+            })
+        })
+        .map(|spec| (spec.name.clone(), spec.container.image.clone()))
+        .collect()
+}
+
+/// Record each of `pins`, a tag [`unpinned`] named and the `tag@sha256:…` its runner
+/// resolved it to, as what that Service of Deployment `stored` runs, and observe it as
+/// what the tag points to now. A Service already pinned keeps its pin: a runner that took
+/// the Deployment over runs what was recorded first. Returns what each Service of `pins`
+/// runs.
+///
+/// # Errors
+/// Returns `conflict` once `runner` no longer holds the Deployment or prepared it,
+/// `invalid_argument` for a pin of another tag, or of a Service it doesn't run, or a
+/// storage error.
+pub(crate) fn pin_tags(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    runner: &crate::RunnerId,
+    pins: &BTreeMap<ServiceName, String>,
+) -> Result<BTreeMap<ServiceName, RanService>, RpcError> {
+    let stored = super::locked(tx, id)?;
+    let holds = matches!(
+        stored.summary.status,
+        super::DeploymentStatus::Running | super::DeploymentStatus::Cancelling
+    ) && stored.summary.runner.as_ref() == Some(runner)
+        && stored.run.preview.is_none();
+    if !holds {
+        return Err(error::conflict(
+            "This runner no longer holds this Deployment before it runs",
+            json!({ "deployment": id }),
+        ));
+    }
+    let saved = super::held_revision(tx, &stored)?;
+    let target = super::lowered(tx, &stored, &saved)?.intent.target;
+    let organization = organization(tx, id)?;
+    let mut record = record_of(tx, id)?;
+    let mut runs = BTreeMap::new();
+    for (service, image) in pins {
+        let spec = target
+            .iter()
+            .find(|spec| spec.name == *service)
+            .ok_or_else(|| {
+                error::invalid(
+                    format!("This Deployment doesn't run {service}"),
+                    json!({ "service": service }),
+                )
+            })?;
+        let digest = image
+            .strip_prefix(spec.container.image.as_str())
+            .and_then(|rest| rest.strip_prefix('@'))
+            .filter(|_| content_addressed(image))
+            .ok_or_else(|| {
+                error::invalid(
+                    format!("{image} doesn't pin {}", spec.container.image),
+                    json!({ "service": service, "image": image }),
+                )
+            })?;
+        crate::image_freshness::observe(tx, organization.as_str(), &spec.container.image, digest)?;
+        let ran = match record.services.get(service) {
+            Some(ran) if ran.pin.is_some() => ran.clone(),
+            _ => runs_picked(
+                spec,
+                &TagPin {
+                    tag: spec.container.image.clone(),
+                    image: image.clone(),
+                },
+                stored.namespace(),
+            )?,
+        };
+        record.services.insert(service.clone(), ran.clone());
+        runs.insert(service.clone(), ran);
+    }
+    write_record(tx, id, &record)?;
+    Ok(runs)
+}
+
+/// What each Service `at` names runs when a person picks a digest of its Saved image's
+/// repository, by the name it runs under: its tag, and that repository at the digest.
+///
+/// # Errors
+/// Returns `invalid_argument` for a Service `services` doesn't name or that doesn't run
+/// an image, and what naming it refuses.
+pub(crate) fn picks(
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    services: &[ServiceName],
+    at: &BTreeMap<ServiceName, ployz_core::ImageDigest>,
+) -> Result<BTreeMap<ServiceName, TagPin>, RpcError> {
+    use ployz_core::config::ServiceSource;
+    at.iter()
+        .map(|(name, digest)| {
+            let service = services
+                .contains(name)
+                .then(|| {
+                    saved
+                        .services
+                        .iter()
+                        .find(|service| service.slug.as_str() == name.as_str())
+                })
+                .flatten()
+                .ok_or_else(|| {
+                    error::invalid(
+                        format!("Name {name} to deploy it at {digest}"),
+                        json!({ "service": name }),
+                    )
+                })?;
+            let ServiceSource::Image { image, .. } = &service.config.source else {
+                return Err(error::invalid(
+                    format!("{name} doesn't run an image, so it has no digest to deploy at"),
+                    json!({ "service": name }),
+                ));
+            };
+            let repository = ployz_core::image_repository(image);
+            Ok((
+                crate::scope::service_name(service)?,
+                TagPin {
+                    tag: image.clone(),
+                    image: format!("{repository}@{digest}"),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Record that Deployment `id` runs each of `picked`, an image a person picked for a
+/// Service's tag, whatever its tag points to.
+///
+/// # Errors
+/// Returns a storage error, or `corrupt` for a record that doesn't read.
+pub(crate) fn pick(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    picked: BTreeMap<ServiceName, TagPin>,
+) -> Result<(), RpcError> {
+    if picked.is_empty() {
+        return Ok(());
+    }
+    let mut record = record_of(tx, id)?;
+    record.at.extend(picked);
+    write_record(tx, id, &record)
+}
+
+/// The image a Service of `id` last ran when it pinned a tag, by the Service node its
+/// Applied State row names.
+///
+/// # Errors
+/// Returns a storage error, or `corrupt` for a record that doesn't read.
+pub(crate) fn applied_pin(
+    tx: &mut dyn Tx,
+    environment: &str,
+    (node, service): (&str, &ServiceName),
+) -> Result<Option<TagPin>, RpcError> {
+    Ok(last_applied(tx, environment, node, service)?.and_then(|(_, ran)| ran.pin))
 }
 
 /// A Device's deploy approval as `config_deployment.deploy_approval` kept it before signed

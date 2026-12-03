@@ -147,6 +147,7 @@ fn try_admit(store: &ConfigStore, n: u8) -> Result<DeploymentId, RpcError> {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
         }),
         &ployz_store::Trusted::default(),
     )?;
@@ -396,6 +397,7 @@ fn a_credential_lost_from_the_store_says_to_set_it_again() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
             }),
             &ployz_store::Trusted::default(),
         )

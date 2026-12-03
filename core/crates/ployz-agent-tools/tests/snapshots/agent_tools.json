@@ -1782,6 +1782,11 @@
             },
             "type": "array"
           },
+          "at": {
+            "description": "Run the one Service named at this digest of its image's repository, `sha256:` and 64 hex, whatever its tag points to. Its saved image keeps the tag.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
           "environment": {
             "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",

@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigCommand, ConfigCommitted, ConfigQuery, ConfigTrusted, ConfigWritten, DeploymentSummary, EnvironmentRef as StoreEnvironmentRef, PullRequestRef, SystemEvent } from "@ployz/sdk";
+import type { ConfigCommand, ConfigCommitted, ConfigQuery, ConfigTrusted, ConfigWritten, DeploymentSummary, EnvironmentRef as StoreEnvironmentRef, ImagesView, PullRequestRef, SystemEvent } from "@ployz/sdk";
 import { eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { gatherDomainEvidence, systemDomainEvidence } from "#/modules/config-store/domain-evidence.server";
@@ -14,6 +14,7 @@ import { resolvePreferredBuilders } from "#/modules/config-store/preferred-build
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { cancelDeploymentOwedRuns } from "#/modules/config-store/store-github-builds.server";
 import { githubMembers } from "#/modules/config-store/store-sources.server";
+import { freshImages } from "#/modules/config-store/store-images.server";
 import { commandEnvironments, isResealPending, MAX_SHOWN_VIEWS } from "#/modules/config-store/store.contract";
 import { StoreRefused } from "#/lib/refusal";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
@@ -232,7 +233,14 @@ export const callStore = <C extends StoreCall>(
     const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read), ...gate };
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
     if (userId !== null) trusted.user = userId;
-    if (call.operation === "read") return { ok: true, value: yield* storeTry(() => store.read(organizationId, call.query, trusted)) };
+    if (call.operation === "read") {
+      const value = yield* storeTry(() => store.read(organizationId, call.query, trusted));
+      // A tag's last answer from its registry goes stale: Cloud asks it again before it answers.
+      if (call.query.query !== "images") return { ok: true, value };
+      const reread = storeTry(() => store.read(organizationId, call.query, trusted));
+      // SAFETY: an `images` query answers with the images view, read again by the same query.
+      return { ok: true, value: yield* freshImages(store, organizationId, value as ImagesView, reread as Effect.Effect<ImagesView, StoreRefused>) };
+    }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");
     const principal = yield* principalFor(userId).pipe(Effect.orDie);

@@ -69,6 +69,10 @@ pub struct PlanQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deployment: Option<DeploymentId>,
+    /// As [`crate::Deploy::at`]: `target` runs each picked digest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, String>>")]
+    pub at: BTreeMap<ServiceName, ployz_core::ImageDigest>,
 }
 
 /// The authored review of a Deploy. What only the Servers can decide is `unresolved`.
@@ -401,7 +405,13 @@ pub(crate) fn plan(
             // The specs of the Services it ships, for a Device to approve before it
             // admits the Deploy.
             trusted.writes(&environment.summary.id)?;
-            let lowered = saved_target(tx, who, trusted, (&environment, &target), &services)?;
+            let picks = deployment::versions::picks(&target, &query.services, &query.at)?;
+            let mut lowered = saved_target(tx, who, trusted, (&environment, &target), &services)?;
+            for spec in &mut lowered {
+                if let Some(picked) = picks.get(&spec.name) {
+                    spec.container.image.clone_from(&picked.image);
+                }
+            }
             let unsigned = deployment::versions::unsigned(
                 tx,
                 (

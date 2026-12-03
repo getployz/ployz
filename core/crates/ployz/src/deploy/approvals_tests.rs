@@ -142,6 +142,7 @@ async fn a_drained_free_copy_carries_the_receipt_of_the_image_it_runs() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
             }),
         )
         .unwrap();

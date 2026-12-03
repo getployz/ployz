@@ -322,6 +322,7 @@ pub fn registry_worker(store: &ConfigStore, who: &Actor) -> String {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
             }),
             &Trusted::default(),
         )

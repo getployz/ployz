@@ -96,6 +96,7 @@ pub(super) fn up(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
         matches,
         &store,
         Request {
+            at: std::collections::BTreeMap::new(),
             environment: environment.clone(),
             services: Vec::new(),
             version: matches.get_one::<String>("expect-version").cloned(),

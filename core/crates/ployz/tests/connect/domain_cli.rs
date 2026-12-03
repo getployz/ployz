@@ -91,6 +91,7 @@ fn applied(store: &Path) {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
     });
     local
         .write_trusted(&who, &deploy, &Trusted::default())

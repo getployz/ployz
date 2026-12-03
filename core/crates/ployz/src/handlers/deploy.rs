@@ -106,6 +106,16 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 ),
         )
         .arg(
+            value("at", None)
+                .value_name("DIGEST")
+                .requires("service")
+                .conflicts_with_all(["plan", "skip-deploy", "upload", "image"])
+                .help(
+                    "Run the Service at this digest of its image's repository, like \
+                     sha256:…, whatever its tag points to. Its saved image keeps the tag",
+                ),
+        )
+        .arg(
             switch("show-signed", None)
                 .conflicts_with_all(["plan", "skip-deploy", "upload"])
                 .help("Print every detail and the exact text your key signs"),
@@ -266,9 +276,11 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
     if matches.get_flag("plan") {
         return plan(matches, &store, services, no_prune, out.answer());
     }
+    let at = picked(matches, &services)?;
     let events = open_events(matches)?;
     let request = Request {
         environment: environment(matches)?,
+        at,
         services,
         version: matches.get_one::<String>("expect-version").cloned(),
         source,
@@ -276,6 +288,29 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         no_prune,
     };
     upload_and_ship(matches, &store, request, events, &out)?.finish(out.answer())
+}
+
+/// `deploy SERVICE --at DIGEST`: the one Service it names, at that digest.
+fn picked(
+    matches: &ArgMatches,
+    services: &[ServiceName],
+) -> Result<BTreeMap<ServiceName, ployz_core::ImageDigest>, Error> {
+    let Some(digest) = matches.get_one::<String>("at") else {
+        return Ok(BTreeMap::new());
+    };
+    let [service] = services else {
+        return Err(Error::coded(
+            RpcErrorCode::InvalidArgument,
+            "--at deploys one Service: name only that one.",
+        ));
+    };
+    let digest = ployz_core::ImageDigest::parse(digest.as_str()).map_err(|_| {
+        Error::coded(
+            RpcErrorCode::InvalidArgument,
+            format!("{digest} isn't a digest. Write it as sha256: and 64 hex characters."),
+        )
+    })?;
+    Ok(BTreeMap::from([(service.clone(), digest)]))
 }
 
 /// The Services whose running Containers `deploy --recreate` replaces: those it names,
@@ -296,6 +331,7 @@ fn recreates(
         services: Vec::new(),
         target: true,
         deployment: None,
+        at: Default::default(),
     })?;
     Ok(plan
         .target
@@ -350,6 +386,8 @@ fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done
 pub(super) struct Request {
     pub(super) environment: EnvironmentRef,
     pub(super) services: Vec<ServiceName>,
+    /// The digest each Service it names runs at, as `deploy --at` picks it.
+    pub(super) at: BTreeMap<ServiceName, ployz_core::ImageDigest>,
     pub(super) version: Option<String>,
     pub(super) source: Option<PathBuf>,
     pub(super) message: Option<String>,
@@ -368,6 +406,7 @@ pub(super) fn upload_and_ship(
     let Request {
         environment,
         services,
+        at,
         version,
         source,
         message,
@@ -393,7 +432,7 @@ pub(super) fn upload_and_ship(
     // An upload builds an image no Device can name before it exists.
     let device = match &listing {
         Some(_) => None,
-        None => match approve::sign(matches, store, (&environment, &services), edits) {
+        None => match approve::sign(matches, store, (&environment, &services, &at), edits) {
             // Unsigned, so Cloud makes a link a person approves and this waits on it.
             Err(error) if link && wants_a_person(matches, &error) => None,
             Err(error) if wants_a_person(matches, &error) => {
@@ -448,6 +487,7 @@ pub(super) fn upload_and_ship(
                     rule: (device.as_ref())
                         .and_then(|device| device.rule.clone())
                         .map(Box::new),
+                    at: at.clone(),
                 }))
                 .or_else(|refused| linked::admitted(out, store, refused, &id, approval))
         })
@@ -1617,6 +1657,7 @@ fn plan(
         services,
         target: false,
         deployment: None,
+        at: Default::default(),
     })?;
     let hint = store
         .again()

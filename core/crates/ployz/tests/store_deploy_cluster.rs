@@ -474,6 +474,7 @@ async fn builds_git_services_then_retries() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
                     }),
                     &ployz_store::Trusted::default(),
                 )
@@ -752,6 +753,7 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
                     }),
                     &Trusted::default(),
                 )
@@ -1116,6 +1118,7 @@ async fn builds_an_upload_then_reuses_it() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
                     }),
                     &ployz_store::Trusted::default(),
                 )

@@ -43,6 +43,7 @@ fn a_follow_read_error_cannot_detach_owned_work_even_when_cancel_is_refused() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
             }),
         )
         .unwrap();
@@ -140,6 +141,7 @@ fn following_returns_when_the_owned_runner_ends_not_at_the_next_poll() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
             }),
         )
         .unwrap();

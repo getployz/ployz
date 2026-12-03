@@ -104,6 +104,11 @@ pub(in crate::handlers) enum Subject {
         machine: String,
         addresses: Vec<ContainerAddress>,
     },
+    /// Its tag points to an image newer than the one it runs.
+    NewImage {
+        service: ployz_core::ServiceName,
+        tag: String,
+    },
     /// The Servers that didn't answer, by name where known.
     Unanswered {
         servers: Vec<String>,

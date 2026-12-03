@@ -61,6 +61,7 @@ fn staged_after_refusal(image: Option<&str>) -> Vec<serde_json::Value> {
         matches,
     );
     let request = Request {
+        at: std::collections::BTreeMap::new(),
         environment: EnvironmentRef::default(),
         services: vec![web],
         version: None,
