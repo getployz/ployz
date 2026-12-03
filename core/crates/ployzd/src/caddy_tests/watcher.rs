@@ -1846,7 +1846,6 @@ async fn routed_addresses_are_empty_on_a_machine_that_takes_no_ingress() {
         || std::future::ready(Ok(None::<TestAdmin>)),
     ));
 
-    wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
     timeout(
         Duration::from_secs(5),
         published.wait_for(|published| published.addresses == Some(BTreeMap::new())),
@@ -1854,6 +1853,7 @@ async fn routed_addresses_are_empty_on_a_machine_that_takes_no_ingress() {
     .await
     .expect("no Caddy runs here, so this Machine routes nothing")
     .unwrap();
+    assert!(crate::ingress::caddy::is_closed(&caddyfile));
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -3048,6 +3048,9 @@ async fn watcher_fixture() -> WatcherFixture {
         lose_next_transaction_response: Arc::new(AtomicBool::new(false)),
         fail_queries: Arc::new(AtomicBool::new(false)),
         machine: Arc::new(Mutex::new(Some(machine.clone()))),
+        proxy: Arc::new(Mutex::new(None)),
+        config_file: Arc::new(Mutex::new(None)),
+        at_disable: Arc::new(Mutex::new(None)),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -3212,6 +3215,8 @@ async fn settle() {
     }
 }
 
+type AtDisable = (String, Vec<String>);
+
 #[derive(Clone)]
 struct WatchState {
     containers: Arc<Mutex<Vec<ContainerObservation>>>,
@@ -3229,6 +3234,12 @@ struct WatchState {
     lose_next_transaction_response: Arc<AtomicBool>,
     fail_queries: Arc<AtomicBool>,
     machine: Arc<Mutex<Option<Machine>>>,
+    /// This Machine's `proxy:` row.
+    proxy: Arc<Mutex<Option<String>>>,
+    /// The config file the watcher writes, read when its proxy row says disabled.
+    config_file: Arc<Mutex<Option<PathBuf>>>,
+    /// That config file, and the transaction that wrote the row, when it said disabled.
+    at_disable: Arc<Mutex<Option<AtDisable>>>,
 }
 
 impl WatchState {
@@ -3431,6 +3442,20 @@ async fn query(State(state): State<WatchState>, body: Bytes) -> Response {
         )
     } else if statement.query == "SELECT key AS name FROM cluster WHERE key LIKE ?" {
         events(&["name"], std::iter::empty::<Vec<Value>>())
+    } else if statement.query == "SELECT value FROM cluster WHERE key = ?" {
+        let proxy = state.proxy.lock().unwrap();
+        events(&["value"], proxy.iter().map(|row| vec![json!(row)]))
+    } else if statement.query == "SELECT id, info FROM machines ORDER BY name" {
+        let machine = state.machine.lock().unwrap();
+        events(
+            &["id", "info"],
+            machine.iter().map(|machine| {
+                vec![
+                    json!(machine.id),
+                    json!(serde_json::to_string(machine).unwrap()),
+                ]
+            }),
+        )
     } else if statement.query == "SELECT hostname, body FROM certificates ORDER BY hostname" {
         let certificates = state.certificates.lock().unwrap();
         events(
@@ -3499,6 +3524,24 @@ async fn transact(State(state): State<WatchState>, body: Bytes) -> Response {
             .iter()
             .map(|statement| (Sent::Transaction, statement.query.clone())),
     );
+    for statement in &statements {
+        if statement.query.starts_with("INSERT INTO cluster")
+            && let Some(row) = statement.params.get(1).and_then(Value::as_str)
+        {
+            if row.contains("\"disabled\":true")
+                && let Some(path) = state.config_file.lock().unwrap().as_ref()
+            {
+                *state.at_disable.lock().unwrap() = Some((
+                    std::fs::read_to_string(path).unwrap_or_default(),
+                    statements
+                        .iter()
+                        .map(|statement| statement.query.clone())
+                        .collect(),
+                ));
+            }
+            *state.proxy.lock().unwrap() = Some(row.to_owned());
+        }
+    }
     let results = vec![json!({"rows_affected": 1, "time": 0.0}); statements.len()];
     state.transactions.lock().unwrap().push(statements);
     state.recorded.send_replace(());
@@ -3545,4 +3588,200 @@ async fn caddyfile_where(path: &Path, what: &str, done: impl Fn(&str) -> bool) -
     })
     .await
     .unwrap_or_else(|_| panic!("{what}"))
+}
+
+/// The fixture's Machine as a Server without ingress whose Ingress Proxy is gone, in a
+/// Cluster where every Server advertises `served`.
+fn without_ingress(state: &WatchState, served: BTreeSet<String>) {
+    let mut row = state.machine.lock().unwrap();
+    let row = row.as_mut().expect("watch fixture has a Machine row");
+    row.accepts_ingress = false;
+    row.runtime.capabilities = served;
+    state
+        .containers
+        .lock()
+        .unwrap()
+        .retain(|container| !container.is_system_ingress());
+}
+
+fn written(state: &WatchState) -> Vec<String> {
+    state
+        .transactions
+        .lock()
+        .unwrap()
+        .iter()
+        .flatten()
+        .map(|statement| statement.query.clone())
+        .collect()
+}
+
+fn proxy_disabled(state: &WatchState) -> Option<bool> {
+    let row = state.proxy.lock().unwrap().clone()?;
+    serde_json::from_str::<Value>(&row).unwrap()["disabled"].as_bool()
+}
+
+#[tokio::test]
+async fn a_server_without_ingress_closes_its_caddy_config_before_saying_its_proxy_is_disabled() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    without_ingress(&state, ployz_core::served_capabilities());
+    let config_file = directory.join(CONFIG_FILE);
+    *state.config_file.lock().unwrap() = Some(config_file.clone());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine,
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        config_file.clone(),
+        watch::channel(Default::default()).0,
+        shutdown.clone(),
+        || std::future::ready(Ok(None::<TestAdmin>)),
+    ));
+
+    state
+        .wait_until("the proxy was never disabled", |state| {
+            proxy_disabled(state) == Some(true)
+        })
+        .await;
+    let (config, transaction) = state.at_disable.lock().unwrap().clone().unwrap();
+    assert!(crate::ingress::caddy::is_closed(&config_file), "{config}");
+    assert!(!config.contains("10.210.1.2:80"), "{config}");
+    assert!(
+        transaction
+            .iter()
+            .any(|query| query == "DELETE FROM ingress_routes WHERE machine_id = ?"),
+        "{transaction:?}"
+    );
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_disabled_proxy_keeps_acking_its_routes_while_a_server_lacks_the_disable() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let mut older = ployz_core::served_capabilities();
+    older.remove(ployz_core::INGRESS_DISABLE_CAPABILITY);
+    without_ingress(&state, older);
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine,
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        watch::channel(Default::default()).0,
+        shutdown.clone(),
+        || std::future::ready(Ok(None::<TestAdmin>)),
+    ));
+
+    state.wait_for_ack_transactions(1).await;
+    assert_eq!(proxy_disabled(&state), Some(true));
+    let written = written(&state);
+    assert!(
+        !written
+            .iter()
+            .any(|query| query == "DELETE FROM ingress_routes WHERE machine_id = ?"),
+        "{written:?}"
+    );
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    *state.proxy.lock().unwrap() = Some(r#"{"v":1,"disabled":true}"#.to_owned());
+    let config_file = directory.join(CONFIG_FILE);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(&config_file, crate::ingress::caddy::closed_config(&machine)).unwrap();
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine,
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        config_file.clone(),
+        watch::channel(Default::default()).0,
+        shutdown.clone(),
+        || std::future::ready(Ok(None::<TestAdmin>)),
+    ));
+
+    state.wait_for_ack_transactions(1).await;
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    state.wait_for_ack_transactions(2).await;
+
+    assert_eq!(proxy_disabled(&state), Some(false));
+    assert!(crate::ingress::caddy::is_closed(&config_file));
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    *state.proxy.lock().unwrap() = Some(r#"{"v":1,"disabled":true}"#.to_owned());
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let admin = TestAdmin::new(load_tx);
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine,
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        watch::channel(Default::default()).0,
+        shutdown.clone(),
+        {
+            let state = state.clone();
+            move || {
+                assert_ne!(
+                    proxy_disabled(&state),
+                    Some(true),
+                    "Caddy was asked before the proxy counted again"
+                );
+                std::future::ready(Ok(Some(admin.clone())))
+            }
+        },
+    ));
+
+    let loaded = timeout(Duration::from_secs(5), load_rx.recv())
+        .await
+        .expect("the re-enabled proxy never loaded")
+        .unwrap();
+    assert!(loaded.contains("10.210.1.2:80"), "{loaded}");
+    assert_eq!(proxy_disabled(&state), Some(false));
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
 }

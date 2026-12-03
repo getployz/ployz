@@ -4,5 +4,5 @@
 mod lifecycle;
 mod observe;
 
-pub(crate) use lifecycle::{participating, retire_ingress_proxy};
+pub(crate) use lifecycle::{participating, retire_ingress_proxy, retire_once_listed_off};
 pub(crate) use observe::{Live, ServerNames};

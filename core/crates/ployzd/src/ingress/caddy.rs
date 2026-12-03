@@ -8,7 +8,7 @@ use ployz_core::{
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     future::Future,
     io,
@@ -301,6 +301,30 @@ pub(crate) fn write_config(path: &Path, config: &str) -> Result<(), Error> {
     atomic_write(path, config.as_bytes(), 0o640)?;
     set_ployz_group(path)?;
     Ok(())
+}
+
+/// The config a Caddy on a Server that serves no web traffic starts from: its admin and
+/// logs, and no `http` app, so nothing listens on 80, 443 or the origin socket.
+pub(crate) fn closed_config(machine: &Machine) -> String {
+    let mut config = config(&IngressProjection {
+        machine: machine.clone(),
+        sites: Vec::new(),
+        traces: BTreeMap::new(),
+    });
+    if let Some(config) = config.as_object_mut() {
+        config.remove("apps");
+    }
+    config.to_string()
+}
+
+/// Whether the config file at `path` is a [`closed_config`]. A file that can't be read,
+/// though it exists, counts as closed, so a Caddy starting from it opens nothing.
+pub(crate) fn is_closed(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .is_ok_and(|config| config.pointer("/apps/http").is_none()),
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    }
 }
 
 /// Caddy's JSON config for one projection: the public HTTP and HTTPS listeners and the
