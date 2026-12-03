@@ -632,7 +632,6 @@ async fn plan_gathered(
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
     };
     let entry = client.entry_machine();
-    let mut carried = BTreeMap::new();
     let (rows, pruning_through) = match planning::scopable(intent)
         .and(entry.ok_or(planning::Widen::NoEntry))
     {
@@ -644,14 +643,7 @@ async fn plan_gathered(
             let census = CensusLane::start(client, &machines, &intent.namespace);
             let rows = Box::pin(read_rows(client)).await;
             let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
-            let scoped = plan_scoped(
-                client,
-                &machines,
-                intent,
-                (census, &mut carried),
-                pruning_through,
-                &rows,
-            );
+            let scoped = plan_scoped(client, &machines, intent, census, pruning_through, &rows);
             match Box::pin(scoped).await {
                 Ok(plan) => {
                     tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
@@ -674,7 +666,6 @@ async fn plan_gathered(
         intent,
         rows,
         pruning_through,
-        &carried,
     ))
     .await?;
     let mut plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
@@ -686,7 +677,7 @@ async fn plan_scoped(
     client: &mut Client,
     machines: &[MachineObservation],
     intent: &DeployIntent,
-    (census, carried): (CensusLane, &mut BTreeMap<MachineId, Listed>),
+    census: CensusLane,
     pruning_through: Option<MachineId>,
     rows: &Rows,
 ) -> Result<(DeployPlan, CensusTail), planning::Widen> {
@@ -707,24 +698,6 @@ async fn plan_scoped(
     }
     let (cut, ends) = census.cut();
     let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
-    let timed_out = cut
-        .missed
-        .iter()
-        .filter(|(_, why)| why.timed_out() || why.stalled())
-        .map(|(machine, why)| {
-            let listing = if listed(&snapshot, machine) {
-                Ok(snapshot
-                    .containers
-                    .iter()
-                    .filter(|container| container.machine_id == *machine)
-                    .cloned()
-                    .collect())
-            } else {
-                Err(why.clone())
-            };
-            (*machine, listing)
-        })
-        .collect::<BTreeMap<_, _>>();
     let tail = CensusTail::of(&snapshot, &cut, ends);
     let unlisted = unlisted(&snapshot, &cut);
     let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
@@ -740,11 +713,7 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
-    planning::hooks_run_alone(&plan, &snapshot, &unlisted).inspect_err(|widen| {
-        if matches!(widen, planning::Widen::Unheard { .. }) {
-            *carried = timed_out;
-        }
-    })?;
+    planning::hooks_run_alone(&plan, &snapshot, &unlisted)?;
     let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
         view.containers()
             .chain(&snapshot.containers)
@@ -799,7 +768,7 @@ async fn read_scope(
         .filter(|machine| scope.contains(&machine.machine.id))
         .cloned()
         .collect();
-    let mut snapshot = read_live(client, asked, intent, &BTreeMap::new())
+    let mut snapshot = read_live(client, asked, intent)
         .await
         .map_err(|error| planning::Widen::Unread(Box::new(error)))?;
     snapshot.machines = machines
@@ -1169,9 +1138,8 @@ async fn gather_deploy_snapshot(
     intent: &DeployIntent,
     rows: Option<Rows>,
     pruning_through: Option<MachineId>,
-    carried: &BTreeMap<MachineId, Listed>,
 ) -> Result<DeploySnapshot, DeployError> {
-    let mut snapshot = read_live(client, machines, intent, carried).await?;
+    let mut snapshot = read_live(client, machines, intent).await?;
     if let Some(rows) = &rows {
         snapshot.prune_unread = uncovered(
             &snapshot,
@@ -1197,7 +1165,6 @@ async fn read_live(
     client: &mut Client,
     mut machines: Vec<MachineObservation>,
     intent: &DeployIntent,
-    carried: &BTreeMap<MachineId, Listed>,
 ) -> Result<DeploySnapshot, DeployError> {
     // Import recovery must precede Docker volume reads, whose plugin Get needs the Pool.
     let mut storage_capacity = std::collections::BTreeMap::new();
@@ -1227,22 +1194,8 @@ async fn read_live(
         }
         client.observe_machine_storage(&mut machines).await;
     }
-    let skipped = carried.keys().copied().collect();
-    let mut snapshot = client
-        .deploy_snapshot_skipping_containers(machines, &skipped)
-        .await?;
+    let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
-    for (machine, listing) in carried {
-        match listing {
-            Ok(containers) => snapshot.containers.extend(containers.iter().cloned()),
-            Err(why) => snapshot
-                .container_failures
-                .push(ployz_core::MachineFailure {
-                    machine_id: *machine,
-                    error: why.clone(),
-                }),
-        }
-    }
     Ok(snapshot)
 }
 

@@ -665,7 +665,7 @@ mod scoped {
     }
 
     #[tokio::test]
-    async fn a_hook_while_a_server_is_silent_waits_out_its_deadline_once() {
+    async fn a_hook_while_a_server_is_silent_reads_every_server_within_two_deadlines() {
         let homes = homes(8).await;
         let held = homes
             .values()
@@ -686,94 +686,47 @@ mod scoped {
         assert!(runs_a_hook(&plan), "{:?}", plan.operations());
         assert!(names(&plan, &silent), "{:?}", plan.preview().warnings);
         assert!(
-            took < crate::connect::TARGET_RPC_TIMEOUT * 3 / 2,
+            took < crate::connect::TARGET_RPC_TIMEOUT * 5 / 2,
             "{took:?}"
         );
-        assert!(!asked(&ledger, "list_containers", false).contains(&silent));
+        assert!(asked(&ledger, "list_containers", false).contains(&silent));
     }
 
     #[tokio::test]
-    async fn a_hook_widen_keeps_the_listing_of_a_server_only_its_census_missed() {
+    async fn a_hook_widen_stops_a_hook_only_the_full_read_finds() {
         let homes = homes(8).await;
-        let held = homes
-            .values()
-            .copied()
-            .map(server)
-            .chain(["m1".to_owned()])
-            .collect::<BTreeSet<_>>();
-        let silent = (0..8)
-            .map(|index| format!("m{index}"))
-            .find(|name| !held.contains(name))
-            .unwrap();
-        let home = *homes.get("web").unwrap();
         let mut file = fleet(8, &homes);
-        file.machines
+        let away = file
+            .machines
             .iter_mut()
-            .find(|machine| machine.id == home)
-            .unwrap()
-            .containers
-            .push(
-                serde_json::from_value(json!({
-                    "id": "web-hook", "namespace": "shop", "service": "web", "image": "web:1",
-                    "state": "exited", "hook": true,
-                }))
-                .unwrap(),
-            );
+            .find(|machine| {
+                !homes.values().any(|home| *home == machine.id)
+                    && !["m0", "m1"].contains(&machine.name.as_str())
+            })
+            .unwrap();
+        away.containers.push(
+            serde_json::from_value(json!({
+                "id": "web-hook", "namespace": "shop", "service": "web", "image": "web:1",
+                "state": "running", "hook": true, "unrowed": true,
+            }))
+            .unwrap(),
+        );
+        let away = away.id;
         let stalled = json!({"faults": [
-            {"fault": "stall", "machine": silent, "command": "list_containers"},
-            {"fault": "stall", "machine": server(home), "command": "list_containers", "nth": 1},
+            {"fault": "stall", "machine": server(away), "command": "list_containers", "nth": 1},
         ]});
 
         let (plan, _, _) = plan_on(file, stalled, &migrating(1)).await;
 
-        let old_hooks = plan
-            .operations()
-            .iter()
-            .find_map(|operation| {
-                let DeployOperation::RunHook {
-                    old_hook_containers,
-                    ..
-                } = operation
-                else {
-                    return None;
-                };
-                Some(old_hook_containers.clone())
-            })
-            .unwrap();
-        assert_eq!(old_hooks, [(home, container_id("web-hook"))]);
-    }
-
-    #[tokio::test]
-    async fn a_scale_up_widen_reads_a_server_its_census_missed_again() {
-        let homes = homes(8).await;
-        let grown = adding(&[
-            kept("web", 2, None),
-            kept("api", 1, None),
-            kept("worker", 1, None),
-        ]);
-        let (plan, _, _) = plan_on(fleet(8, &homes), json!({}), &grown).await;
-        let [(_, pick)] = started(&plan)[..] else {
-            panic!("{:?}", plan.operations());
-        };
-        let read = homes
-            .values()
-            .copied()
-            .chain([pick])
-            .map(server)
-            .chain(["m1".to_owned()])
-            .collect::<BTreeSet<_>>();
-        let silent = (0..8)
-            .map(|index| format!("m{index}"))
-            .find(|name| !read.contains(name))
-            .unwrap();
-        let stalled = json!({"faults": [
-            {"fault": "stall", "machine": silent, "command": "list_containers"},
-            {"fault": "stall", "machine": server(pick), "command": "list_containers", "nth": 2},
-        ]});
-
-        let (_, ledger, _) = plan_on(fleet(8, &homes), stalled, &grown).await;
-
-        assert!(asked(&ledger, "list_containers", false).contains(&silent));
+        assert!(
+            plan.operations().iter().any(|operation| matches!(
+                operation,
+                DeployOperation::StopHook { machine_id, container_id: hook }
+                    if *machine_id == away && *hook == container_id("web-hook")
+            )),
+            "{:?}",
+            plan.operations()
+        );
     }
 
     #[tokio::test]
@@ -832,15 +785,7 @@ mod scoped {
         let machines = client.machines().await.unwrap();
         let census = super::CensusLane::start(&client, &machines, &intent.namespace);
         let rows = super::read_rows(&client).await;
-        super::plan_scoped(
-            &mut client,
-            &machines,
-            intent,
-            (census, &mut BTreeMap::new()),
-            None,
-            &rows,
-        )
-        .await
+        super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
     }
 
     fn names(plan: &DeployPlan, server: &str) -> bool {

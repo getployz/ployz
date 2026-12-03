@@ -1203,22 +1203,8 @@ impl Client {
         &self,
         machines: Vec<MachineObservation>,
     ) -> Result<DeploySnapshot, ConnectError> {
-        self.deploy_snapshot_skipping_containers(machines, &BTreeSet::new())
-            .await
-    }
-
-    pub(crate) async fn deploy_snapshot_skipping_containers(
-        &self,
-        machines: Vec<MachineObservation>,
-        skipped: &BTreeSet<MachineId>,
-    ) -> Result<DeploySnapshot, ConnectError> {
-        let listed = machines
-            .iter()
-            .filter(|machine| !skipped.contains(&machine.machine.id))
-            .cloned()
-            .collect::<Vec<_>>();
         let (live, volumes, capacity) = tokio::join!(
-            self.live_services_from(&listed, EnvironmentValues::Included),
+            self.live_services_from(&machines, EnvironmentValues::Included),
             self.list_volumes(&machines),
             capacity::observe(self, &machines),
         );
