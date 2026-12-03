@@ -329,6 +329,7 @@ impl MachineRpc for MachineService {
     type EnsurePinnedContainerStream = ProgressStream;
     type PrepareVolumesStream = ProgressStream;
     type RemoveVolumeStream = ProgressStream;
+    type TakeHookStream = ProgressStream;
     type PullImageStream = ProgressStream;
     type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
@@ -548,10 +549,14 @@ impl MachineRpc for MachineService {
         )
     }
 
-    async fn take_hook(&self, request: Request<OpaquePayload>) -> Answer {
+    async fn take_hook(&self, request: Request<OpaquePayload>) -> Progressed {
         let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
         let request = expect::<op::TakeHook>(request)?;
-        finish(local.take_hook(request).await)
+        Ok(served(&local.clone(), asked, async move {
+            crate::progress::phase(ployz_core::ServerPhase::Removing);
+            finish(local.take_hook(request).await)
+        }))
     }
 
     async fn update_container_placement(&self, request: Request<OpaquePayload>) -> Answer {

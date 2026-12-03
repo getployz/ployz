@@ -1690,6 +1690,7 @@ macro_rules! fleet_service {
             type EnsurePinnedContainerStream = FrameStream;
             type PrepareVolumesStream = FrameStream;
             type RemoveVolumeStream = FrameStream;
+            type TakeHookStream = FrameStream;
             type PullImageStream = FrameStream;
             type PullFreeImageStream = FrameStream;
             type PullImageFromMachineStream = FrameStream;
