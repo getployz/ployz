@@ -179,6 +179,7 @@ enum Person {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Starting {
     Idle,
+    Waiting,
     Refused,
     Started,
     Routed { after_refusal: bool },
@@ -188,6 +189,10 @@ enum Starting {
 impl Starting {
     const fn started(self) -> bool {
         matches!(self, Self::Started | Self::Routed { .. } | Self::Unrouted)
+    }
+
+    const fn holds_switch(self) -> bool {
+        matches!(self, Self::Waiting | Self::Started)
     }
 }
 
@@ -224,6 +229,8 @@ pub(crate) struct State {
     new_theirs: bool,
     other_made: bool,
     starting: Starting,
+    taken_over: bool,
+    lost: bool,
     fenced: Option<Fenced>,
 }
 
@@ -246,6 +253,7 @@ pub(crate) enum Action {
     OtherCreate,
     PersonStart,
     PersonIn,
+    TakeOver,
     Crash,
     Boot,
 }
@@ -269,6 +277,8 @@ pub(crate) enum Mutation {
     AdoptedInFencesTheLabel,
     PersonStartFencedAsRun,
     PersonStartSkipsOpenRestore,
+    UntaggedStartWaits,
+    RemoveSkipsMark,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -552,7 +562,9 @@ impl StopFirstRestore {
             }),
             Act::Remove => Some(match state.new {
                 None => false,
+                _ if !state.marked && !self.has(Mutation::RemoveSkipsMark) => true,
                 Some(new) if new.rot.removable() => {
+                    state.lost |= state.taken_over;
                     state.new = None;
                     false
                 }
@@ -627,6 +639,14 @@ impl StopFirstRestore {
             state.starting = Starting::Refused;
             return;
         }
+        if Self::open(state) && !self.has(Mutation::PersonStartSkipsOpenRestore) {
+            state.starting = if self.has(Mutation::UntaggedStartWaits) {
+                Starting::Waiting
+            } else {
+                Starting::Refused
+            };
+            return;
+        }
         if let Some(old) = state.old.as_mut() {
             old.running = true;
         }
@@ -656,6 +676,18 @@ impl StopFirstRestore {
         state.starting = Starting::Routed {
             after_refusal: state.refused,
         };
+    }
+
+    fn take_over(state: &mut State) {
+        state.taken_over = true;
+        let Some(old) = state.old else {
+            return;
+        };
+        let Some(to) = old.rot.moved(&RotationTarget::Out) else {
+            return;
+        };
+        state.old = Some(Container { rot: to, ..old });
+        Self::end_mark_by_write(state, to);
     }
 
     fn person_stop(self, state: &mut State, read_running: bool) {
@@ -710,6 +742,8 @@ impl Model for StopFirstRestore {
                 new_theirs: false,
                 other_made: false,
                 starting: Starting::Idle,
+                taken_over: false,
+                lost: false,
                 fenced: None,
             })
             .collect()
@@ -749,7 +783,9 @@ impl Model for StopFirstRestore {
             }
             Process::Reading { .. } => actions.push(Action::Read),
             Process::Acting { act, .. } => {
-                actions.push(Action::Act { healthy: true });
+                if act != Act::Start || !state.starting.holds_switch() {
+                    actions.push(Action::Act { healthy: true });
+                }
                 if act == Act::BringIn {
                     actions.push(Action::Act { healthy: false });
                 }
@@ -789,14 +825,26 @@ impl Model for StopFirstRestore {
             actions.push(Action::OtherCreate);
         }
         match state.starting {
-            Starting::Idle
-                if state.old.is_some_and(|old| old.rot == Rot::Held)
-                    && (!Self::open(state) || self.has(Mutation::PersonStartSkipsOpenRestore)) =>
-            {
+            Starting::Idle if state.old.is_some_and(|old| old.rot == Rot::Held) => {
                 actions.push(Action::PersonStart);
             }
+            Starting::Waiting if !Self::open(state) => actions.push(Action::PersonStart),
             Starting::Started => actions.push(Action::PersonIn),
-            Starting::Idle | Starting::Refused | Starting::Routed { .. } | Starting::Unrouted => {}
+            Starting::Idle
+            | Starting::Waiting
+            | Starting::Refused
+            | Starting::Routed { .. }
+            | Starting::Unrouted => {}
+        }
+        if !state.taken_over
+            && state.refused
+            && state.marked
+            && state
+                .old
+                .is_some_and(|old| old.rot == Rot::Held && !old.running)
+            && state.new.is_some_and(|new| new.rot == Rot::Pending)
+        {
+            actions.push(Action::TakeOver);
         }
     }
 
@@ -928,6 +976,7 @@ impl Model for StopFirstRestore {
             }
             Action::PersonStart => self.person_start(&mut state),
             Action::PersonIn => self.person_in(&mut state),
+            Action::TakeOver => Self::take_over(&mut state),
             Action::Crash => {
                 state.crashes += 1;
                 state.booting = true;
@@ -974,6 +1023,17 @@ impl Model for StopFirstRestore {
                 !(state.refused && state.marked) || state.booting || state.process != Process::Idle
             }),
             Property::always(BOUNDED, |_, state: &State| state.process.acts() <= MAX_ACTS),
+            Property::always(NO_CROSSED_WAIT, |_, state: &State| {
+                !(state.starting == Starting::Waiting
+                    && matches!(
+                        state.process,
+                        Process::Acting {
+                            act: Act::Start,
+                            ..
+                        }
+                    ))
+            }),
+            Property::always(TAKEOVER_KEPT, |_, state: &State| !state.lost),
             Property::always(USER_STOP_WINS, |_, state: &State| !state.undone),
             Property::always(ONLY_WHEN_ASKED, |_, state: &State| {
                 !state.acted || state.asks > 0
@@ -1061,6 +1121,14 @@ impl Model for StopFirstRestore {
             Property::sometimes(PERSON_STARTS_AFTER_REFUSAL, |_, state: &State| {
                 person_restarted(state)
             }),
+            Property::sometimes(PERSON_START_REFUSED_WHILE_OPEN, |_, state: &State| {
+                state.starting == Starting::Refused && Self::open(state)
+            }),
+            Property::sometimes(RELEASED_AFTER_TAKEOVER, |_, state: &State| {
+                state.taken_over
+                    && state.new.is_some()
+                    && state.process.releasing() == Some(Outcome::Released)
+            }),
         ]
     }
 }
@@ -1070,6 +1138,9 @@ const NO_LATE_EFFECT: &str = "no Held, stop, create, start or In of R lands afte
 const OBLIGATION_OWNED: &str =
     "a mark of a refused run always has a Restore working on it, or a boot that resumes one";
 const BOUNDED: &str = "a Restore takes at most four steps per copy";
+const NO_CROSSED_WAIT: &str =
+    "no start holding the switch waits on a Restore whose start of O waits for the switch";
+const TAKEOVER_KEPT: &str = "a Restore never removes an N after a newer run took O Out";
 const USER_STOP_WINS: &str = "no Restore starts or routes O after a person's stop of it";
 const ONLY_WHEN_ASKED: &str = "no Restore acts unless someone asked for one";
 const RESTORED_SERVES: &str = "a Restore ends Restored only with O In and running";
@@ -1096,6 +1167,10 @@ const LATE_PENDING_RESTART_REFUSED: &str =
     "R's restart of a Pending O it stopped is refused after the refusal";
 const PERSON_STARTS_AFTER_REFUSAL: &str =
     "a person's start brings back In an O they stopped after R's refusal";
+const PERSON_START_REFUSED_WHILE_OPEN: &str =
+    "a start no run sends is refused at once while a Restore of O is open";
+const RELEASED_AFTER_TAKEOVER: &str =
+    "a Restore ends Released and leaves N after a newer run took O Out";
 
 fn person_restarted(state: &State) -> bool {
     state.starting
@@ -1129,10 +1204,11 @@ fn story(path: &[(State, Option<Action>)]) -> String {
         led_by = *action;
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    O={} N={}{} marked={} refused={} next={:?} create={:?} restore={:?} person={:?} start={:?}{}",
+            "{n:2}. {what}\n    O={} N={}{}{} marked={} refused={} next={:?} create={:?} restore={:?} person={:?} start={:?}{}",
             container_words(state.old),
             container_words(state.new),
             if state.new_theirs { "(theirs)" } else { "" },
+            if state.taken_over { "(taken over)" } else { "" },
             state.marked,
             state.refused,
             state.run,
@@ -1168,8 +1244,11 @@ fn reads_as(action: Action) -> String {
         Action::DropRequest => "the Restore's caller stops waiting".to_owned(),
         Action::Resend => "a resend of R's create lands and adopts N".to_owned(),
         Action::OtherCreate => "another run's create makes and starts N in R's slot".to_owned(),
-        Action::PersonStart => "a person's start of O starts it".to_owned(),
-        Action::PersonIn => "a person's start of O writes it In".to_owned(),
+        Action::PersonStart => {
+            "a start no run sends (a person's, or a Move's holding the switch) starts O".to_owned()
+        }
+        Action::PersonIn => "that start writes O In and lets go of the switch".to_owned(),
+        Action::TakeOver => "a newer run takes O Out and adopts N".to_owned(),
         Action::Crash => "the daemon crashes".to_owned(),
         Action::Boot => "the daemon boots; its boot pass runs".to_owned(),
     }
@@ -1295,11 +1374,21 @@ mod tests {
     }
 
     #[test]
-    fn a_persons_start_waits_out_an_open_restore() {
+    fn a_persons_start_is_refused_while_a_restore_is_open() {
         breaks(
             mutated(Mutation::PersonStartSkipsOpenRestore),
             RESTORED_CLEARS,
         );
+    }
+
+    #[test]
+    fn a_start_no_run_sends_never_waits_on_a_restore() {
+        breaks(mutated(Mutation::UntaggedStartWaits), NO_CROSSED_WAIT);
+    }
+
+    #[test]
+    fn the_removal_rechecks_the_mark() {
+        breaks(mutated(Mutation::RemoveSkipsMark), TAKEOVER_KEPT);
     }
 
     #[test]
