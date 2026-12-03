@@ -53,8 +53,6 @@ pub(crate) struct GithubOnline {
 }
 
 impl GithubOnline {
-    /// The daemon's one client, so every grant shares the cached key set. `None` when the
-    /// HTTPS client could not be built, which refuses every rule grant.
     pub(crate) fn shared() -> Option<&'static Self> {
         static SHARED: std::sync::OnceLock<Option<GithubOnline>> = std::sync::OnceLock::new();
         SHARED
@@ -85,7 +83,6 @@ impl GithubOnline {
     }
 }
 
-/// The fake GitHub a verify lab names in this file, in place of GitHub's issuer and API.
 #[cfg(feature = "verify-faults")]
 fn lab_github() -> Option<url::Url> {
     let origin = std::fs::read_to_string("/etc/default/ployz-verify-github").ok()?;

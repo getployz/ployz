@@ -237,11 +237,10 @@ fn claim_refusal(refusal: &AuthorityRefusal) -> String {
     }
 }
 
-/// GitHub's token keys, fetched over TLS from the fixed issuer and cached. A token naming
-/// a key the cache lacks fetches the set again, at most once a minute.
 pub struct IssuerKeys {
     client: reqwest::Client,
-    issuer: String,
+    #[cfg(feature = "verify-faults")]
+    issuer: Option<String>,
     url: Url,
     refetch_floor: Duration,
     cached: Mutex<Cached>,
@@ -271,11 +270,6 @@ impl IssuerKeys {
         Ok(Self::with(client, url, REFETCH_FLOOR))
     }
 
-    /// Keys from a verify lab's fake GitHub at `origin`, the issuer its tokens name, over
-    /// plain HTTP.
-    ///
-    /// # Errors
-    /// Returns [`KeysError::Fetch`] when the HTTP client cannot be built.
     #[cfg(feature = "verify-faults")]
     pub fn lab(origin: &Url) -> Result<Self, KeysError> {
         let client = reqwest::Client::builder()
@@ -287,7 +281,7 @@ impl IssuerKeys {
             .join("/.well-known/jwks")
             .expect("a path joins any origin");
         Ok(Self {
-            issuer: origin.as_str().trim_end_matches('/').to_owned(),
+            issuer: Some(origin.as_str().trim_end_matches('/').to_owned()),
             ..Self::with(client, url, REFETCH_FLOOR)
         })
     }
@@ -295,7 +289,8 @@ impl IssuerKeys {
     fn with(client: reqwest::Client, url: Url, refetch_floor: Duration) -> Self {
         Self {
             client,
-            issuer: ISSUER.to_owned(),
+            #[cfg(feature = "verify-faults")]
+            issuer: None,
             url,
             refetch_floor,
             cached: Mutex::new(Cached::default()),
@@ -311,7 +306,11 @@ impl IssuerKeys {
     pub async fn verify(&self, token: &str, now: Timestamp) -> Result<GithubClaims, TokenRefusal> {
         let kid = parse(token)?.kid;
         let keys = self.keys_naming(&kid).await?;
-        verify_issued(token, &keys, now, &self.issuer)
+        #[cfg(feature = "verify-faults")]
+        if let Some(issuer) = &self.issuer {
+            return verify_issued(token, &keys, now, issuer);
+        }
+        verify(token, &keys, now)
     }
 
     /// Verify `token` at `now` and check its claims against `rule` for a build under

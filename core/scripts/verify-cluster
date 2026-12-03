@@ -236,8 +236,6 @@ def dashboard_state(dashboard):
 
 
 def pair_cloud(private, commands, owns, rule_builds=False):
-    """Start this checkout's dashboard verify instance, or attach to the one that started this run. With
-    `rule_builds`, its fake GitHub runs each rule build's `ployz build --cloud` with this run's CLI."""
     if owns:
         environment = {key: value for key, value in os.environ.items() if key != "SERVERS"}
         if rule_builds:
@@ -250,8 +248,6 @@ def pair_cloud(private, commands, owns, rule_builds=False):
 
 
 def attach_fake_github(run, backend, nodes):
-    """Point each Machine's rule grants at the dashboard's fake GitHub, through a reverse forward of its port, so
-    they check the fake's tokens and branch heads. Only a verify-faults daemon reads the file."""
     environment = (Path(run["cloud"]["dashboard"]) / ".verify" / "run" / "env").read_text().splitlines()
     origin = next(line.split("=", 1)[1] for line in environment if line.startswith("PLOYZ_VERIFY_GITHUB_ORIGIN="))
     run["fake_github"] = origin
