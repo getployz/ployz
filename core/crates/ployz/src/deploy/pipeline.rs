@@ -605,8 +605,6 @@ pub(crate) async fn plan_namespace(
     plan_gathered(client, machines, intent).await
 }
 
-/// Plan `intent` from live listings of only the Servers it touches when the plan does
-/// only what those listings witness, and from every Server's listing otherwise.
 async fn plan_gathered(
     client: &mut Client,
     machines: Vec<MachineObservation>,
@@ -625,12 +623,6 @@ async fn plan_gathered(
     preview_gathered(client, &snapshot, intent).await
 }
 
-/// The plan from a snapshot that lists only the Servers `intent` touches, as
-/// [`planning::scope`] reads them from the entry's runtime rows. A census lists the
-/// Namespace on every Server alongside and takes what has answered once the plan's own
-/// reads are done; the plan never waits for the rest. A Server it finds holding the
-/// Namespace that the rows missed makes the plan read every Server, and one that hadn't
-/// answered is a listing gap, as in a snapshot of every Server.
 async fn plan_scoped(
     client: &mut Client,
     machines: &[MachineObservation],
@@ -638,13 +630,39 @@ async fn plan_scoped(
 ) -> Result<DeployPlan, planning::Widen> {
     planning::scopable(intent)?;
     let census = CensusLane::start(client, machines, &intent.namespace);
-    let view = tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
+    let view = read_rows(client)
+        .await
+        .map_err(planning::Widen::RowsUnread)?;
+    let scope = planning::scope(intent, &view, machines)?;
+    let mut snapshot = read_scope(client, machines, &scope, intent).await?;
+    vouch_for_unasked(&mut snapshot, census.cut(), &scope)?;
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps && intent.options.removals.is_empty() {
+        snapshot.known_namespace_holders = namespace_holders(&view, intent);
+    }
+    let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
+    let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
+    planning::witnessed(&plan, &snapshot, intent)?;
+    finish_preview(client, &snapshot, intent, plan)
+        .await
+        .map_err(refused)
+}
+
+async fn read_rows(client: &Client) -> Result<ployz_core::RuntimeView, RpcError> {
+    tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
         .await
         .unwrap_or_else(|_| {
             Err(RpcError::unavailable("the entry's store didn't answer in time").timed_out_call())
         })
-        .map_err(planning::Widen::RowsUnread)?;
-    let scope = planning::scope(intent, &view, machines)?;
+}
+
+async fn read_scope(
+    client: &mut Client,
+    machines: &[MachineObservation],
+    scope: &BTreeSet<MachineId>,
+    intent: &DeployIntent,
+) -> Result<DeploySnapshot, planning::Widen> {
     let asked = machines
         .iter()
         .filter(|machine| scope.contains(&machine.machine.id))
@@ -669,7 +687,14 @@ async fn plan_scoped(
         .map(|machine| machine.machine.id)
         .filter(|machine| !scope.contains(machine))
         .collect();
-    let census = census.cut();
+    Ok(snapshot)
+}
+
+fn vouch_for_unasked(
+    snapshot: &mut DeploySnapshot,
+    census: super::Census,
+    scope: &BTreeSet<MachineId>,
+) -> Result<(), planning::Widen> {
     if let Some(holder) = census
         .containers
         .iter()
@@ -689,21 +714,9 @@ async fn plan_scoped(
             }),
     );
     snapshot.census = Some(census);
-    let gaps = snapshot.listing_gaps().next().is_some()
-        || snapshot.volume_snapshot.gaps().next().is_some();
-    if gaps && intent.options.removals.is_empty() {
-        snapshot.known_namespace_holders = namespace_holders(&view, intent);
-    }
-    let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
-    let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
-    planning::witnessed(&plan, &snapshot, intent)?;
-    finish_preview(client, &snapshot, intent, plan)
-        .await
-        .map_err(refused)
+    Ok(())
 }
 
-/// The census of a Namespace, one call per Server that invites one, each with the
-/// ordinary read deadline.
 struct CensusLane {
     calls: tokio::task::JoinSet<(
         MachineId,
@@ -730,7 +743,6 @@ impl CensusLane {
         Self { calls, required }
     }
 
-    /// What answered by now. Every other call is dropped and its Server unanswered.
     fn cut(mut self) -> super::Census {
         let mut census = super::Census {
             containers: Vec::new(),
@@ -807,8 +819,6 @@ async fn gather_deploy_snapshot(
     Ok(snapshot)
 }
 
-/// Every Container, Docker Volume and bridge budget on `machines`, with their storage
-/// when the target mounts a Provisioned Volume.
 async fn read_live(
     client: &mut Client,
     mut machines: Vec<MachineObservation>,
@@ -851,13 +861,7 @@ async fn stored_namespace_holders(
     client: &Client,
     intent: &DeployIntent,
 ) -> Option<BTreeSet<MachineId>> {
-    let view = tokio::time::timeout(crate::connect::target_read_timeout(), async {
-        client.runtime_rows().await
-    })
-    .await
-    .ok()?
-    .ok()?;
-    namespace_holders(&view, intent)
+    namespace_holders(&read_rows(client).await.ok()?, intent)
 }
 
 fn namespace_holders(

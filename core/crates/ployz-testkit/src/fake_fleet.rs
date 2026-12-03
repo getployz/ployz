@@ -57,7 +57,6 @@ const GIB: u64 = 1 << 30;
 const POOL_BYTES: u64 = 100 * GIB;
 const VOLUME_BYTES: NonZeroU64 = NonZeroU64::new(10 * GIB).expect("10 GiB is not zero");
 const USED_BYTES: u64 = GIB;
-/// Each Machine's bridge, as a fresh `/24` holds it.
 const BRIDGE_ENDPOINTS: u64 = 250;
 const FIRST_LOG_NANOS: i64 = 1_700_000_000_000_000_000;
 const LOG_STEP_NANOS: i64 = 1_000_000_000;
@@ -108,7 +107,6 @@ pub struct FleetContainer {
     pub logs: Vec<String>,
     #[serde(default)]
     pub rotation: CopyRotation,
-    /// A copy the entry's runtime rows haven't caught up with: listings show it, rows don't.
     #[serde(default)]
     pub unrowed: bool,
 }
@@ -165,7 +163,6 @@ pub enum Fault {
         machine: MachineName,
         command: String,
     },
-    /// Never answer any such request, as a Server that hangs.
     Stall {
         machine: MachineName,
         command: String,
@@ -615,7 +612,6 @@ enum Reply {
     },
     /// The entry's runtime changes, served live from the fleet.
     RuntimeChanges(MachineId),
-    /// No answer, ever.
     Stalled,
 }
 

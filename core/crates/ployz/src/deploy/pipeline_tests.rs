@@ -69,9 +69,6 @@ mod scoped {
 
     const SERVICES: [&str; 3] = ["web", "api", "worker"];
 
-    /// `servers` Servers, each running a Container of another Namespace. Each of the
-    /// Namespace's three Services runs on its home, where a Deploy of the three would
-    /// place it, and `m1` runs a Service the Namespace no longer declares.
     fn fleet(servers: usize, homes: &BTreeMap<String, MachineId>) -> FleetFile {
         let machines = (0..servers)
             .map(|index| {
@@ -101,7 +98,6 @@ mod scoped {
         serde_json::from_value(json!({ "machines": machines })).unwrap()
     }
 
-    /// Where a first Deploy of the three Services places each on `servers` Servers.
     async fn homes(servers: usize) -> BTreeMap<String, MachineId> {
         let sockets = tempfile::tempdir().unwrap();
         let fleet = FakeFleet::start(
@@ -209,7 +205,6 @@ mod scoped {
             .collect()
     }
 
-    /// The Servers asked for `command`, and whether the ask named a Namespace.
     fn asked(ledger: &[LedgerEntry], command: &str, namespaced: bool) -> BTreeSet<String> {
         ledger
             .iter()

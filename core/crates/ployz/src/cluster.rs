@@ -1922,9 +1922,6 @@ pub(crate) async fn list_on_machine(
         })
 }
 
-/// `namespace`'s Containers on `machine_id`, redacted. A daemon that predates the
-/// Namespace filter lists every Namespace, so the answer is filtered here too, and an
-/// answer naming a Container of another Server is refused rather than trusted.
 pub(crate) async fn list_namespace_on(
     mut client: Client,
     machine_id: MachineId,
@@ -1940,8 +1937,16 @@ pub(crate) async fn list_namespace_on(
         )
         .await
         .map_err(unanswered_kept)?;
+    only_this_namespace_from(machine_id, &namespace, listed.containers)
+}
+
+/// A daemon that predates the Namespace filter lists every Namespace.
+fn only_this_namespace_from(
+    machine_id: MachineId,
+    namespace: &ployz_core::Namespace,
+    listed: Vec<ployz_core::ContainerObservation>,
+) -> Result<Vec<ployz_core::ContainerObservation>, RpcError> {
     if let Some(stray) = listed
-        .containers
         .iter()
         .find(|container| container.machine_id != machine_id)
     {
@@ -1951,9 +1956,8 @@ pub(crate) async fn list_namespace_on(
         )));
     }
     Ok(listed
-        .containers
         .into_iter()
-        .filter(|container| container.namespace == namespace)
+        .filter(|container| container.namespace == *namespace)
         .collect())
 }
 
