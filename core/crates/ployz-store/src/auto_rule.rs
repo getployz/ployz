@@ -21,6 +21,7 @@ use ts_rs::TS;
 use crate::id::{BranchName, RepositoryId};
 use crate::storage::Tx;
 use crate::{Actor, EnvironmentId, EnvironmentRef, EnvironmentSummary, Trusted, error, scope};
+use ployz_decide::rule_mark::Mark;
 
 /// Keep the generation a Device or passkey signed to turn an Environment's rule off. Cloud
 /// checks only that it fits the Environment; the Machines check the signature. A rule that
@@ -165,7 +166,9 @@ pub(crate) fn approve(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<R
         .and_then(opened);
     let ends_kept = opened(&c.rule).is_some_and(|rule| {
         kept.as_ref().is_some_and(|kept| {
-            kept.rule == rule.rule && kept.generation.checked_add(1) == Some(rule.generation)
+            kept.rule == rule.rule
+                && (kept.generation.checked_add(1) == Some(rule.generation)
+                    || (kept.generation == rule.generation && !kept.ended))
         })
     });
     if !ends_kept {
@@ -243,7 +246,14 @@ fn keep(
     }
     if let Some(kept) = stored(tx, &id)?.as_ref().and_then(opened)
         && kept.rule == rule.rule
-        && kept.generation >= rule.generation
+        && !(Mark {
+            generation: kept.generation,
+            ended: kept.ended,
+        })
+        .rises_to(Mark {
+            generation: rule.generation,
+            ended: rule.ended,
+        })
     {
         return Err(error::conflict(
             "A newer approval of this rule is already kept. Approve it again.",

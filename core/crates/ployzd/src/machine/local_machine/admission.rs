@@ -213,7 +213,9 @@ impl Standing {
                 issued_at,
             } => match self.rules.rule_generation(*rule, unread).await? {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
-                Some(newest) if newest == *generation => stands(*issued_at, floor(service).await?),
+                Some(newest) if newest.admits(*generation) => {
+                    stands(*issued_at, floor(service).await?)
+                }
                 Some(_) => Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::Generation,
                 }),

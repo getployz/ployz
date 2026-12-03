@@ -202,6 +202,63 @@ async fn a_registry_hook_under_an_older_approval_says_a_newer_one_replaced_it() 
     );
 }
 
+/// A Revoke and a refresh signed at one generation: whichever arrives first, the end
+/// stands, so a replayed refresh can't turn automatic deploys back on.
+#[tokio::test]
+async fn an_end_beats_a_live_rule_at_the_same_generation() {
+    use ployz_core::authority::{AutoDeployRule, RegistrySource, RuleId, RuleSource, SignerKey};
+    let at = |ended| AutoDeployRule {
+        cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+        rule: RuleId::from_bytes([0x11; 16]),
+        generation: 3,
+        namespace: ployz_core::Namespace::parse("app").unwrap(),
+        machines: Vec::new(),
+        source: RuleSource::Registry(RegistrySource {
+            host: "ghcr.io".to_owned(),
+            repository: "acme/web".to_owned(),
+        }),
+        services: Vec::new(),
+        issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
+        ended,
+        signer: SignerKey::Device(ployz_core::DeviceKey::from_bytes([1; 32])),
+        proposal: None,
+        preview: None,
+    };
+    let superseded = |result: Result<(), Error>| {
+        matches!(
+            result,
+            Err(Error::DeployRefused(AuthorityRefusal::Mismatch {
+                field: MismatchField::Generation
+            }))
+        )
+    };
+    for live_first in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ConsumptionLog::spawn(dir.path()).unwrap();
+        if live_first {
+            log.mark_rule(&at(false), Admit::Record, Error::DeployRefused)
+                .await
+                .unwrap();
+        }
+        log.mark_rule(&at(true), Admit::Record, Error::DeployRefused)
+            .await
+            .unwrap();
+        let replayed = log
+            .mark_rule(&at(false), Admit::Record, Error::DeployRefused)
+            .await;
+        assert!(superseded(replayed), "live first: {live_first}");
+        assert_eq!(
+            log.rule_generation(at(false).rule, Error::ApprovalRecord)
+                .await
+                .unwrap(),
+            Some(ployz_decide::rule_mark::Mark {
+                generation: 3,
+                ended: true
+            })
+        );
+    }
+}
+
 struct Held {
     release: std_mpsc::Sender<()>,
     answer: oneshot::Receiver<Result<(), Error>>,

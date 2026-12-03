@@ -701,6 +701,7 @@ impl AutoDeployRule {
         RuleIdentity {
             rule: self.rule,
             generation: self.generation,
+            ended: self.ended,
             repository_id,
             branch,
             registry,
@@ -715,6 +716,7 @@ impl AutoDeployRule {
 pub struct RuleIdentity<'a> {
     pub rule: RuleId,
     pub generation: u64,
+    pub ended: bool,
     /// GitHub's repository ID, or 0 for a registry rule.
     pub repository_id: u64,
     /// The GitHub branch, or empty for a registry rule.
