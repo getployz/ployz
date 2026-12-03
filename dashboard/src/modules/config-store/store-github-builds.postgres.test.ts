@@ -10,10 +10,11 @@ import { asTestDouble } from "#/lib/test-double";
 import { callStore, gatherTrusted } from "#/modules/config-store/config-store.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import {
-  cancelStoreGithubBuilds, checkInRuleBuild, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
+  START_WITHIN_MINUTES, cancelStoreGithubBuilds, checkInRuleBuild, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
   stopGithubInstallationBuilds, storeGithubBuildOpen,
 } from "#/modules/config-store/store-github-builds.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
+import { walkGithub } from "#/modules/config-store/store-deployment.inngest";
 import { failStoreDeploymentUnrun, recordStoreDeploymentRun } from "#/modules/config-store/store-deployment.server";
 import { GithubOidcKeys } from "#/modules/github/github-oidc.server";
 import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
@@ -66,15 +67,15 @@ const dispatchedRun = (runId: number): GithubDispatchedBuild =>
 
 /**
  * GitHub with `acme/web` (42) through installation 7: its build workflow as `workflow` says on each look, and each
- * dispatch starting the run `dispatch` names. Every run is in progress and takes a cancel.
+ * dispatch starting the run `dispatch` names. Every run is in progress until `completed` says it completed, and takes a cancel.
  */
-function acmeGithub(answers: { workflow: () => GithubBuildWorkflowFile; dispatch?: () => number; completed?: boolean }) {
+function acmeGithub(answers: { workflow: () => GithubBuildWorkflowFile; dispatch?: () => number; completed?: () => boolean }) {
   const { dispatch } = answers;
   const api = fakeGithubApi({ "/repos/acme/web": { id: 42, full_name: "acme/web" } });
   const authority = fakeGithubAuthority({
     buildWorkflow: () => Effect.sync(answers.workflow),
     dispatchBuild: () => dispatch === undefined ? Effect.die("no dispatch in this test") : Effect.sync(() => dispatchedRun(dispatch())),
-    buildRun: ({ runId }) => Effect.succeed({ id: runId, url: dispatchedRun(runId).runUrl, headSha: HEAD, event: "workflow_dispatch", ...(answers.completed ? { status: "completed", conclusion: "success" } : { status: "in_progress", conclusion: null }) }),
+    buildRun: ({ runId }) => Effect.succeed({ id: runId, url: dispatchedRun(runId).runUrl, headSha: HEAD, event: "workflow_dispatch", ...(answers.completed?.() ? { status: "completed", conclusion: "success" } : { status: "in_progress", conclusion: null }) }),
     cancelBuild: () => Effect.void,
   });
   const cancelsOf = (runId: number) => authority.calls.filter((call) => call.operation === "cancelBuild" && call.input.runId === runId).length;
@@ -310,7 +311,7 @@ it.live("a build that checked in reports its steps until its Organization discon
 
 it.live("a Store build's start, check-in and finish reach a Server of the pairing's Cluster once its Sealing Key is known, as a Deploy does, and log one they left", () =>
   Effect.gen(function* () {
-    const services = yield* storeTestCloud(acmeGithub({ workflow: () => activeWorkflow, completed: true }).services);
+    const services = yield* storeTestCloud(acmeGithub({ workflow: () => activeWorkflow, completed: () => true }).services);
     const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(
       Effect.provide(services),
       Effect.provideService(GithubOidcKeys, { keys: Effect.succeed([jwk]) }),
@@ -433,6 +434,55 @@ it.live("a wake for a run GitHub still runs, and the Store hasn't seen end, leav
     expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: false }, ATTEMPT, RUN))).toBe("waiting");
     expect(githubFinish).not.toHaveBeenCalled();
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toMatchObject({ held: { status: "building" } });
+  }), 60_000);
+
+/**
+ * A Deployment's walk over a build GitHub holds with no check-in, the next Builder after GitHub, every wait woken at once
+ * and each look real: `openedAt` is when its first `github-open` looked, and GitHub completes the run at the second wait.
+ */
+const walkWokenEarly = (openedAt: number) => Effect.gen(function* () {
+  let completed = false;
+  const services = yield* storeTestCloud(acmeGithub({ workflow: () => activeWorkflow, completed: () => completed }).services);
+  const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(Effect.provide(services));
+  const githubFinish = vi.spyOn(yield* provided(cloudStore), "githubFinish").mockResolvedValue({ ended: { status: "pending", owed: false } });
+  yield* provided(Effect.all([seedStoreOrganization(ORGANIZATION), enrollStoreServer(ORGANIZATION)]));
+  const store = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
+  yield* Effect.promise(() => store.write(ORGANIZATION, {
+    command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
+  }, acmeWeb()));
+  yield* Effect.promise(() => store.githubBegin(DEPLOYMENT, ATTEMPT));
+  yield* Effect.promise(() => store.pinSources(DEPLOYMENT, { web: HEAD }, ATTEMPT));
+  yield* Effect.promise(() => store.githubDispatched(BUILD, {
+    run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
+  }));
+  const waits: Array<[string, unknown]> = [];
+  const step = asTestDouble<Parameters<typeof walkGithub>[4]>()({
+    run: async <A>(id: string, fn: () => Promise<A>) => id === "github-open-web-0" ? openedAt : fn(),
+    waitForEvent: async (id: string, options: { timeout: unknown }) => {
+      waits.push([id, options.timeout]);
+      completed = waits.length > 1;
+      return null;
+    },
+  });
+  const target = { build: BUILD, service: "web", repository: "acme/web", repositoryId: 42, installationId: 7, hasNext: true };
+  yield* Effect.promise(() => walkGithub(ORGANIZATION, target, { kind: "dispatched", runId: RUN }, ATTEMPT, step,
+    (effect) => Effect.runPromise(provided(effect))));
+  return { waits, looks: githubFinish.mock.calls.map(([, look]) => look) };
+});
+
+it.live("a wake that proves nothing inside the start window waits out the rest of it, and GitHub's end then ends the build", () =>
+  Effect.gen(function* () {
+    const openedAt = Date.now();
+    const { waits, looks } = yield* walkWokenEarly(openedAt);
+    const startBy = new Date(openedAt + START_WITHIN_MINUTES * 60_000);
+    expect(waits).toEqual([["github-wait-web-0", startBy], ["github-wait-web-1", startBy]]);
+    expect(looks).toEqual(["ended"]);
+  }), 60_000);
+
+it.live("a build whose start window ran out is passed on at the first look, woken or not", () =>
+  Effect.gen(function* () {
+    const { looks } = yield* walkWokenEarly(Date.now() - START_WITHIN_MINUTES * 60_000 - 1);
+    expect(looks).toEqual(["start_limit"]);
   }), 60_000);
 
 it.live("a build GitHub passed on before its run checked in is no longer GitHub's, even once the next Builder claims it", () =>
