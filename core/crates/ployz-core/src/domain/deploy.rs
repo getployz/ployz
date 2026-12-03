@@ -1753,7 +1753,7 @@ pub struct PartwayService {
     pub service: ServiceName,
     /// Every Restore brought the old version back.
     pub restored: bool,
-    /// Each Server whose Restore failed, by name, with the Server's words.
+    /// Each Server whose Restore failed, by name, with why.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, String>>")]
     pub failed_on: BTreeMap<String, String>,
@@ -1786,7 +1786,6 @@ fn stopped_partway(services: &[PartwayService]) -> String {
 }
 
 impl ExecutionError {
-    /// This step's failure once a Restore took the run back from `service`.
     #[must_use]
     pub fn taken_back(self, service: ServiceName) -> Self {
         if matches!(self, Self::TakenBack { .. }) {
