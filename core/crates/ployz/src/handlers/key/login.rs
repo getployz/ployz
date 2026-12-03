@@ -51,19 +51,23 @@ impl LoginKey {
     pub(in crate::handlers) fn read(config: &Path) -> Result<Self, Error> {
         let own = key::path(config);
         let request = key::request_path(config);
-        if let Some(secret) = key::load(&own)? {
-            return Ok(Self::Own(key::public(&secret)));
+        loop {
+            if let Some(secret) = key::load(&own)? {
+                return Ok(Self::Own(key::public(&secret)));
+            }
+            key::store(&request, &key::generate())?;
+            let Some(secret) = key::load(&request)? else {
+                continue;
+            };
+            if key::load(&own)?.is_some() {
+                continue;
+            }
+            return Ok(Self::Requested {
+                secret,
+                own,
+                request,
+            });
         }
-        key::store(&request, &key::generate())?;
-        let secret = key::load(&request)?.ok_or_else(|| key::KeyError::Write {
-            path: request.clone(),
-            source: std::io::ErrorKind::NotFound.into(),
-        })?;
-        Ok(Self::Requested {
-            secret,
-            own,
-            request,
-        })
     }
 
     pub(in crate::handlers) fn public(&self) -> DeviceKey {
@@ -206,6 +210,7 @@ pub(in crate::handlers) async fn trust_this_device(
         .map(|member| member.key)
         .collect();
     missing.sort_by_key(|member| member.id);
+    let trusted = missing.len() < roster.members.len();
     let cluster = roster.cluster()?;
     file(credential, key, Some((cluster, &missing))).await?;
     let unread = std::mem::take(&mut roster.gaps);
@@ -215,12 +220,12 @@ pub(in crate::handlers) async fn trust_this_device(
         } else {
             "partial"
         };
-        return Ok(step(status, !roster.members.is_empty(), Vec::new(), unread));
+        return Ok(step(status, trusted, Vec::new(), unread));
     }
     if !wait {
         return Ok(DeviceStep {
             url: Some(url),
-            ..step("pending", false, Vec::new(), unread)
+            ..step("pending", trusted, Vec::new(), unread)
         });
     }
     if !shown {
@@ -253,7 +258,7 @@ pub(in crate::handlers) async fn trust_this_device(
     };
     Ok(step(
         status,
-        !answers.is_empty(),
+        trusted || !answers.is_empty(),
         answered(&roster.reach, answers),
         gaps,
     ))
