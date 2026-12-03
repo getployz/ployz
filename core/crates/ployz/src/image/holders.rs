@@ -32,6 +32,12 @@ pub(super) fn pinned(image: &str) -> Option<PinnedImage> {
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Pool {
+    Hinted,
+    Everyone,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) enum ImageHints {
     #[default]
@@ -76,7 +82,7 @@ pub(crate) struct ImageHolders {
     stores: Mutex<BTreeMap<String, Arc<Stores>>>,
     hinted: Mutex<BTreeMap<(String, String), Arc<Stores>>>,
     /// Keyed by image and destination architecture, since a holder serves the variant it holds.
-    sources: Mutex<BTreeMap<(String, String), Arc<Sources>>>,
+    sources: Mutex<BTreeMap<(String, String, Pool), Arc<Sources>>>,
 }
 
 impl ImageHolders {
@@ -111,12 +117,13 @@ impl ImageHolders {
         &self,
         image: &str,
         architecture: &str,
+        pool: Pool,
         listed: impl FnOnce() -> Vec<(MachineId, String)>,
     ) -> Arc<Sources> {
         self.sources
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry((image.to_owned(), architecture.to_owned()))
+            .entry((image.to_owned(), architecture.to_owned(), pool))
             .or_insert_with(|| Arc::new(Sources::new(listed())))
             .clone()
     }

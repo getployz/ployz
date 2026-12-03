@@ -1077,6 +1077,80 @@ async fn a_stale_hint_leaves_a_missing_image_to_the_registry_and_a_never_image_t
 }
 
 #[tokio::test]
+async fn a_failed_registry_pull_after_a_stale_hint_copies_from_any_peer() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    let stale = running_on('b', "stale", "x86_64");
+    let peer = running_on('c', "peer", "x86_64");
+    builds
+        .stores
+        .lock()
+        .unwrap()
+        .insert(peer.machine.id, store(&["linux/amd64"]));
+    let (client, server) = connected(
+        service
+            .with_machines(vec![destination.clone(), stale.clone(), peer.clone()])
+            .fail_pulls_on(destination.machine.id),
+    )
+    .await;
+
+    crate::image::pull_cluster_image(
+        &client,
+        &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
+            &image,
+            [stale.machine.id],
+        )),
+        &destination.machine.id,
+        &image,
+        ployz_core::PullPolicy::Missing,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(builds.opened.lock().unwrap().as_slice(), [peer.machine.id]);
+    assert_eq!(builds.pulls.lock().unwrap().len(), 1);
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_never_image_reads_every_server_whatever_the_hints() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    let runner = running_on('b', "runner", "x86_64");
+    let peer = running_on('c', "peer", "x86_64");
+    builds.stores.lock().unwrap().extend([
+        (runner.machine.id, store(&["linux/amd64"])),
+        (peer.machine.id, store(&["linux/amd64"])),
+    ]);
+    let (client, server) =
+        connected(service.with_machines(vec![destination.clone(), runner.clone(), peer.clone()]))
+            .await;
+
+    crate::image::ensure_cluster_image(
+        &client,
+        &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
+            &image,
+            [runner.machine.id],
+        )),
+        &destination.machine.id,
+        &image,
+        ployz_core::PullPolicy::Never,
+    )
+    .await
+    .unwrap();
+
+    let listed = builds.listed.lock().unwrap().clone();
+    assert!(listed.contains(&peer.machine.id), "{listed:?}");
+    assert_eq!(builds.pulls.lock().unwrap().len(), 1);
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn builder_selection_filters_observations_without_using_service_policy_or_cpu_architecture() {
     let (root, service, builds) = fixture();
     let mut builder = machine('a', "builder");

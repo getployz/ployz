@@ -174,6 +174,45 @@ pub(crate) async fn ensure_cluster_image(
     dest: &MachineId,
     image: &str,
     policy: PullPolicy,
+) -> Result<Looked, RpcError> {
+    let hinted = match policy {
+        PullPolicy::Missing => {
+            holders::pinned(image).and_then(|pinned| holders.hints.owners(&pinned))
+        }
+        PullPolicy::Always | PullPolicy::Never => None,
+    };
+    let Some(owners) = hinted else {
+        return from_peers(client, holders, dest, image, policy, Peers::Everyone)
+            .await
+            .map(|()| Looked::Everywhere);
+    };
+    match from_peers(client, holders, dest, image, policy, Peers::Hinted(&owners)).await {
+        Ok(()) => Ok(Looked::ByHints),
+        Err(_) => from_peers(client, holders, dest, image, policy, Peers::Everyone)
+            .await
+            .map(|()| Looked::Everywhere),
+    }
+}
+
+/// Where a pull looked for a peer that holds its image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Looked {
+    Everywhere,
+    ByHints,
+}
+
+enum Peers<'owners> {
+    Hinted(&'owners std::collections::BTreeSet<MachineId>),
+    Everyone,
+}
+
+async fn from_peers(
+    client: &Client,
+    holders: &ImageHolders,
+    dest: &MachineId,
+    image: &str,
+    policy: PullPolicy,
+    peers: Peers<'_>,
 ) -> Result<(), RpcError> {
     match policy {
         PullPolicy::Always => return Ok(()),
@@ -208,25 +247,24 @@ pub(crate) async fn ensure_cluster_image(
     {
         return Ok(());
     }
-    let hinted = match holders::pinned(image).and_then(|pinned| holders.hints.owners(&pinned)) {
-        Some(owners) => Some(
-            hinted_variants(
+    let (pool, listed) = match peers {
+        Peers::Hinted(owners) => {
+            let found = hinted_variants(
                 client,
                 holders,
                 machines,
-                &owners,
+                owners,
                 &filter,
                 image,
                 architecture,
             )
-            .await,
-        ),
-        None => None,
-    };
-    let listed = match (hinted, policy) {
-        (Some(hinted_holders), _) if !hinted_holders.is_empty() => hinted_holders,
-        (Some(_stale), PullPolicy::Missing) => return Ok(()),
-        (Some(_) | None, _) => {
+            .await;
+            if found.is_empty() {
+                return Ok(());
+            }
+            (holders::Pool::Hinted, found)
+        }
+        Peers::Everyone => {
             let stores = holders.stores(image);
             let stores = stores
                 .get_or_init(|| {
@@ -241,10 +279,13 @@ pub(crate) async fn ensure_cluster_image(
                     )
                 })
                 .await;
-            variants(stores, image, architecture)
+            (
+                holders::Pool::Everyone,
+                variants(stores, image, architecture),
+            )
         }
     };
-    let sources = holders.sources(image, architecture, || listed);
+    let sources = holders.sources(image, architecture, pool, || listed);
     let mut lent = loop {
         let Some(lent) = sources.lend(dest).await else {
             return Ok(());
@@ -398,9 +439,24 @@ pub(crate) async fn pull_cluster_image(
                 }) => {}
             pulled => return pulled,
         }
-    } else {
-        ensure_cluster_image(client, holders, dest, image, policy).await?;
+        return registry_pull(client, dest, image, policy, registry_login).await;
     }
+    let looked = ensure_cluster_image(client, holders, dest, image, policy).await?;
+    let pulled = registry_pull(client, dest, image, policy, registry_login.clone()).await;
+    if looked == Looked::ByHints && pulled.is_err() {
+        from_peers(client, holders, dest, image, policy, Peers::Everyone).await?;
+        return registry_pull(client, dest, image, policy, registry_login).await;
+    }
+    pulled
+}
+
+async fn registry_pull(
+    client: &Client,
+    dest: &MachineId,
+    image: &str,
+    policy: PullPolicy,
+    registry_login: Option<SealedLogin>,
+) -> Result<ImagePulled, RpcError> {
     client
         .clone()
         .call::<op::PullImage>(
@@ -410,7 +466,7 @@ pub(crate) async fn pull_cluster_image(
                 registry_auth: None,
                 registry_login,
             },
-            Call::keyed().to(&target),
+            Call::keyed().to(&MachineTarget::from(dest)),
         )
         .await
         .or_else(|error| pulls_on_create(answered_by(dest, error).pulling(image, policy)))
