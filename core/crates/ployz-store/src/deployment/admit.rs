@@ -36,6 +36,9 @@ pub enum Admit {
     ShutDown(ShutDown),
     /// Ship some Services again as they run, under the Cluster Domain now.
     Reapply(Reapply),
+    /// Deploy some Git Services as Saved State holds them, at their branches' newest
+    /// commit.
+    Latest(Latest),
 }
 
 impl Admit {
@@ -48,6 +51,7 @@ impl Admit {
             Self::Remove(removal) => &removal.id,
             Self::ShutDown(shut_down) => &shut_down.id,
             Self::Reapply(reapply) => &reapply.id,
+            Self::Latest(latest) => &latest.id,
         }
     }
 }
@@ -204,6 +208,22 @@ pub struct Reapply {
     pub message: Option<String>,
 }
 
+/// Deploy Git Services at their branches' newest commit, as Saved State holds them. It
+/// saves nothing, so what Working State stages stays staged.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct Latest {
+    pub id: DeploymentId,
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+    /// Each by its name in Saved State.
+    pub services: Vec<ServiceName>,
+    /// As [`Deploy::message`].
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub message: Option<String>,
+}
+
 /// Cancel a Deployment: a queued one never runs, and a running one stops.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -275,6 +295,7 @@ pub(crate) fn admit(
         Admit::ShutDown(shut_down) => crate::removal::shut_down(tx, who, shut_down, trusted),
         Admit::Deploy(deploy) => self::deploy(tx, who, deploy, trusted),
         Admit::Reapply(reapply) => self::reapply(tx, who, reapply, trusted),
+        Admit::Latest(latest) => self::latest(tx, who, latest, trusted),
     }
 }
 
@@ -542,6 +563,105 @@ fn deploy(
     }
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
     deployment::versions::recreate(tx, &summary.id, &admit.recreate)?;
+    Ok(summary)
+}
+
+fn latest(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    admit: &Latest,
+    trusted: &Trusted,
+) -> Result<DeploymentSummary, RpcError> {
+    trusted.runnable()?;
+    let environment = scope::lock(tx, who, &admit.environment)?;
+    let id = &environment.summary.id;
+    trusted.writes(id)?;
+    crate::removal::marked(tx, &environment)?;
+    let Some(saved) = review::latest_saved(tx, id)? else {
+        return Err(error::not_found(
+            format!("{} has nothing deployed yet.", environment.summary.name),
+            json!({}),
+        ));
+    };
+    let mut services = Vec::new();
+    for name in &admit.services {
+        let service = saved
+            .intent
+            .services
+            .iter()
+            .find(|service| service.slug.as_str() == name.as_str())
+            .ok_or_else(|| {
+                error::not_found(
+                    format!("{name} isn't deployed in {}.", environment.summary.name),
+                    json!({ "service": name }),
+                )
+            })?;
+        let follows = crate::git::built_from(&service.config.source)
+            .is_some_and(|(_, branch)| crate::git::branch_name(branch).is_some());
+        if !follows {
+            return Err(error::invalid(
+                format!("{name} doesn't deploy from a Git branch."),
+                json!({ "service": name }),
+            ));
+        }
+        if !services.contains(name) {
+            services.push(name.clone());
+        }
+    }
+    if services.is_empty() {
+        return Err(error::invalid("Name a service to deploy.", json!({})));
+    }
+    deployment::ship_shared_images(&saved.intent, &mut services)?;
+    let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
+    let cluster_domain = trusted
+        .domains
+        .cluster_domain
+        .as_ref()
+        .map(|cluster| &cluster.name);
+    gate(
+        tx,
+        who,
+        (&environment, &saved.intent),
+        (cluster_domain, &namespace),
+        trusted,
+    )?;
+    let head = deployment::head(tx, &environment)?;
+    let landing = deployment::Landing::of(&head);
+    let opening = deployment::Opening::of(tx, id, &namespace)?;
+    let frozen = deployment::freeze(
+        id,
+        &who.organization,
+        &saved.intent,
+        &landing,
+        deployment::Scope::of(&services, &[]),
+        namespace,
+        cluster_domain,
+        opening.as_ref(),
+    )?;
+    let mut shipped = Vec::new();
+    for service in &saved.intent.services {
+        if frozen.targets(&service.id) {
+            shipped.push(crate::scope::service_name(service)?);
+        }
+    }
+    review::approve_latest(tx, who, (&environment, &shipped), trusted)?;
+    let summary = deployment::admit(
+        tx,
+        who,
+        (
+            deployment::Admission::New {
+                id: &admit.id,
+                push: None,
+            },
+            &services,
+            None,
+            admit.message.clone(),
+        ),
+        &environment,
+        saved.revision,
+        &frozen,
+    )?;
+    deployment::admitted_by_user(tx, &summary.id, trusted)?;
     Ok(summary)
 }
 

@@ -13,27 +13,21 @@ use crate::sealing_key::KeyFile;
 /// What this Machine observes of itself live: published on its row, never held in
 /// its record.
 pub struct LiveRuntime {
-    running_builds: tokio::sync::watch::Receiver<u32>,
-    pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
+    building: tokio::sync::watch::Receiver<bool>,
     storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
-    memory_available_bytes: tokio::sync::watch::Receiver<Option<u64>>,
-    docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>>,
+    docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
 }
 
 impl LiveRuntime {
     #[must_use]
     pub fn new(
-        running_builds: tokio::sync::watch::Receiver<u32>,
-        pool_committable_bytes: tokio::sync::watch::Receiver<Option<u64>>,
+        building: tokio::sync::watch::Receiver<bool>,
         storage: tokio::sync::watch::Receiver<Option<ployz_core::StorageReading>>,
-        memory_available_bytes: tokio::sync::watch::Receiver<Option<u64>>,
-        docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskReading>>,
+        docker_disk: tokio::sync::watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
     ) -> Self {
         Self {
-            running_builds,
-            pool_committable_bytes,
+            building,
             storage,
-            memory_available_bytes,
             docker_disk,
         }
     }
@@ -41,9 +35,7 @@ impl LiveRuntime {
     #[cfg(test)]
     pub(crate) fn unobserved() -> Self {
         Self::new(
-            tokio::sync::watch::channel(0).1,
-            tokio::sync::watch::channel(None).1,
-            tokio::sync::watch::channel(None).1,
+            tokio::sync::watch::channel(false).1,
             tokio::sync::watch::channel(None).1,
             tokio::sync::watch::channel(None).1,
         )
@@ -51,10 +43,8 @@ impl LiveRuntime {
 
     fn mark_seen(&mut self, sealing: Option<ployz_core::Sealing>) -> RuntimeOverlay {
         RuntimeOverlay {
-            running_builds: *self.running_builds.borrow_and_update(),
-            pool_committable_bytes: *self.pool_committable_bytes.borrow_and_update(),
+            building: *self.building.borrow_and_update(),
             storage: *self.storage.borrow_and_update(),
-            memory_available_bytes: *self.memory_available_bytes.borrow_and_update(),
             docker_disk: *self.docker_disk.borrow_and_update(),
             sealing,
         }
@@ -62,10 +52,8 @@ impl LiveRuntime {
 
     fn current(&self, sealing: Option<ployz_core::Sealing>) -> RuntimeOverlay {
         RuntimeOverlay {
-            running_builds: *self.running_builds.borrow(),
-            pool_committable_bytes: *self.pool_committable_bytes.borrow(),
+            building: *self.building.borrow(),
             storage: *self.storage.borrow(),
-            memory_available_bytes: *self.memory_available_bytes.borrow(),
             docker_disk: *self.docker_disk.borrow(),
             sealing,
         }
@@ -74,10 +62,8 @@ impl LiveRuntime {
     async fn changed(&mut self) {
         // A closed channel (no Build runner, no storage observer) never changes again.
         tokio::select! {
-            Ok(()) = self.running_builds.changed() => {}
-            Ok(()) = self.pool_committable_bytes.changed() => {}
+            Ok(()) = self.building.changed() => {}
             Ok(()) = self.storage.changed() => {}
-            Ok(()) = self.memory_available_bytes.changed() => {}
             Ok(()) = self.docker_disk.changed() => {}
             else => std::future::pending().await,
         }

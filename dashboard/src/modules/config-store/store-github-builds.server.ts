@@ -16,7 +16,7 @@ import { deploymentOfBuild, githubBuildId } from "#/modules/github/github-build-
 import { verifyGithubOidcToken } from "#/modules/github/github-oidc.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { installationRefusal } from "#/modules/github/github-token.server";
-import { enqueueEventOnce } from "#/modules/inngest/outbox.server";
+import { sendEventAtMostOnce } from "#/modules/inngest/outbox.server";
 import { createGithubBuildRunCompletedEvent, githubRunEndedId } from "#/modules/github/github.events";
 import type { ConfigDeploymentAdmittedEventData } from "#/modules/config-store/config-store.events";
 import { requirements } from "#/modules/runtime/daemon-compat";
@@ -147,7 +147,7 @@ export const stopGithubInstallationBuilds = Effect.fn("ConfigStore.stopGithubIns
         const github = yield* heldGithubBuild(`${deploymentId}.${build.service}`).pipe(
           Effect.catchIf(refusedWith("not_found"), () => Effect.succeed(null)));
         if (github === null || github.status !== "building" || github.run.installation_id !== installationId) continue;
-        yield* enqueueEventOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(github.run.run_id), runId: github.run.run_id }));
+        yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(github.run.run_id), runId: github.run.run_id }));
         stopped.push(github.id);
       }
     }
@@ -667,7 +667,7 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
       Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
     ));
     if (reported.ended && !open) {
-      yield* enqueueEventOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id), runId: build.run.run_id })).pipe(
+      yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id), runId: build.run.run_id })).pipe(
         Effect.catch((error) => Effect.logWarning("Could not wake the walk for a reported GitHub build.", error)),
       );
     }

@@ -67,7 +67,7 @@ const dispatchedRun = (runId: number): GithubDispatchedBuild =>
 
 /**
  * GitHub with `acme/web` (42) through installation 7: its build workflow as `workflow` says on each look, and each
- * dispatch starting the run `dispatch` names. Every run is in progress until `completed` says it completed, and takes a cancel.
+ * dispatch starting the run `dispatch` names.
  */
 function acmeGithub(answers: { workflow: () => GithubBuildWorkflowFile; dispatch?: () => number; completed?: () => boolean }) {
   const { dispatch } = answers;
@@ -479,11 +479,6 @@ it.live("a wake for a run GitHub still runs, and the Store hasn't seen end, leav
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toMatchObject({ held: { status: "building" } });
   }), 60_000);
 
-/**
- * A Deployment's walk over a build GitHub holds with no check-in, the next Builder after GitHub, and each look real.
- * `opens` answers the `github-open` steps it names, as Inngest's memo would; every wait is woken by the run's event, and
- * GitHub completes the run at wait `completesAt`.
- */
 const walkWoken = (opens: Record<string, number | boolean>, completesAt = 2) => Effect.gen(function* () {
   let completed = false;
   const services = yield* storeTestCloud(acmeGithub({ workflow: () => activeWorkflow, completed: () => completed }).services);

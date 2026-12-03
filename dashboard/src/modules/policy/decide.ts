@@ -447,6 +447,7 @@ export const storeChange = (command: ConfigCommand): StoreChange | null => {
     case "cancel":
       return command.command;
     case "admit":
+      if (command.admit === "latest") return "deploy";
       return command.admit === "deploy" || command.admit === "retry" || command.admit === "shut_down" ? command.admit : null;
     default:
       return null;

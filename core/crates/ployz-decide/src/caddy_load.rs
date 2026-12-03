@@ -14,12 +14,16 @@
 pub trait Input {
     /// What names the Caddy that served the input.
     type Caddy: Eq;
+    /// What Caddy's running config carries of the load that put it there.
+    type Marker: Eq;
 
     /// Whether `other` serves what this does.
     fn serves_as(&self, other: &Self) -> bool;
 
     /// The newest local ingress container the input was applied to, `None` without one.
     fn caddy(&self) -> Option<&Self::Caddy>;
+
+    fn marker(&self) -> &Self::Marker;
 }
 
 /// Whether the config file a restarted Caddy reads holds what its admin loaded.
@@ -53,37 +57,50 @@ pub enum CaddyLoad<I, A> {
 
 /// How a pass left Caddy, as [`CaddyLoad::after`] reads it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PassOutcome<I, A> {
+pub enum PassOutcome<I: Input, A> {
     /// [`CaddyLoad::skip`] held through the admin, so nothing was loaded.
-    Cached { addresses: A },
+    Cached {
+        addresses: A,
+    },
     /// Without the admin, the Caddyfile holds `input`.
-    Written { input: I },
-    /// `connect` failed, or a write without the admin did.
-    Unknown,
-    /// `apply_caddy` through the admin, and `find_refused` after a refusal.
+    Written {
+        input: I,
+    },
+    WriteFailed,
+    /// The Caddyfile was written while a Caddy came up, which may serve the file it replaced.
+    CaddyStarted,
+    Unanswered,
     Loaded {
         input: I,
         addresses: A,
         applied: Applied,
+        marker_after: Option<I::Marker>,
     },
 }
 
-impl<I, A> PassOutcome<I, A> {
+#[derive(Clone, Copy, Debug)]
+pub enum Through<'a, M> {
+    Admin { live: Option<&'a M> },
+    File,
+}
+
+impl<I: Input, A> PassOutcome<I, A> {
     #[must_use]
     pub fn through_admin(&self) -> bool {
         matches!(self, Self::Cached { .. } | Self::Loaded { .. })
     }
 
-    /// The probe found Caddy refusing a certificate, so the pass derives its input again
-    /// without it.
+    /// The pass derives its input again: without a certificate the probe found Caddy
+    /// refusing, or through the admin of a Caddy that started.
     #[must_use]
-    pub fn found_refusal(&self) -> bool {
+    pub fn derives_again(&self) -> bool {
         matches!(
             self,
-            Self::Loaded {
-                applied: Applied::BeforeServing(Probe::Refused),
-                ..
-            }
+            Self::CaddyStarted
+                | Self::Loaded {
+                    applied: Applied::BeforeServing(Probe::Refused),
+                    ..
+                }
         )
     }
 }
@@ -92,6 +109,7 @@ impl<I, A> PassOutcome<I, A> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Applied {
     Ok,
+    MayHaveLanded,
     AfterServing(CaddyFile),
     BeforeServing(Probe),
 }
@@ -109,13 +127,18 @@ pub enum Probe {
 
 impl<I: Input, A> CaddyLoad<I, A> {
     /// Caddy already serves `input`, so the pass loads nothing. Through the admin, its last
-    /// load is `input` and the files hold it; without, the Caddyfile was written from it.
+    /// load is `input`, the files hold it and Caddy still runs its marker; without, the
+    /// Caddyfile was written from it.
     #[must_use]
-    pub fn skip(&self, input: &I, through_admin: bool) -> bool {
-        match self {
-            Self::Loaded { input: loaded, .. } => through_admin && loaded.serves_as(input),
-            Self::Written { input: written } => !through_admin && written.serves_as(input),
-            Self::Unapplied | Self::Served { .. } => false,
+    pub fn skip(&self, input: &I, through: Through<'_, I::Marker>) -> bool {
+        match (self, through) {
+            (Self::Loaded { input: loaded, .. }, Through::Admin { live }) => {
+                live == Some(loaded.marker()) && loaded.serves_as(input)
+            }
+            (Self::Written { input: written }, Through::File) => written.serves_as(input),
+            (Self::Loaded { .. }, Through::File)
+            | (Self::Written { .. }, Through::Admin { .. })
+            | (Self::Unapplied | Self::Served { .. }, _) => false,
         }
     }
 
@@ -128,13 +151,16 @@ impl<I: Input, A> CaddyLoad<I, A> {
                 Self::Unapplied | Self::Written { .. } | Self::Served { .. } => self,
             },
             PassOutcome::Written { input } => Self::Written { input },
-            PassOutcome::Unknown => Self::Unapplied,
+            PassOutcome::WriteFailed | PassOutcome::CaddyStarted => Self::Unapplied,
+            PassOutcome::Unanswered => self,
             PassOutcome::Loaded {
                 input,
                 addresses,
                 applied,
+                marker_after,
             } => match applied {
                 Applied::Ok => Self::Loaded { input, addresses },
+                Applied::MayHaveLanded => Self::Unapplied,
                 Applied::AfterServing(file) => Self::Served {
                     input,
                     addresses,
@@ -142,14 +168,15 @@ impl<I: Input, A> CaddyLoad<I, A> {
                 },
                 Applied::BeforeServing(Probe::Unchanged) => self.refused_by(input.caddy()),
                 Applied::BeforeServing(Probe::Reloaded | Probe::Refused) => Self::Unapplied,
-            },
+            }
+            .read_back(marker_after.as_ref()),
         }
     }
 
     /// A refused load leaves Caddy serving its last load, and a restart under the same id
     /// serves the Caddyfile, so the load stands only for the newest ingress container and
     /// while the file holds it. A new Caddy serves its Caddyfile, which may predate this
-    /// watcher. A restart between the load and the Caddyfile write goes unseen (#2787).
+    /// watcher.
     #[must_use]
     pub fn refused_by(self, caddy: Option<&I::Caddy>) -> Self {
         let stands = match &self {
@@ -167,6 +194,21 @@ impl<I: Input, A> CaddyLoad<I, A> {
             } => false,
         };
         if stands { self } else { Self::Unapplied }
+    }
+}
+
+impl<I: Input, A> CaddyLoad<I, A> {
+    fn read_back(self, live: Option<&I::Marker>) -> Self {
+        match &self {
+            Self::Loaded { input, .. } | Self::Served { input, .. }
+                if Some(input.marker()) != live =>
+            {
+                Self::Unapplied
+            }
+            Self::Unapplied | Self::Written { .. } | Self::Loaded { .. } | Self::Served { .. } => {
+                self
+            }
+        }
     }
 }
 
@@ -201,6 +243,7 @@ mod tests {
 
     impl Input for Pass {
         type Caddy = u8;
+        type Marker = u8;
 
         fn serves_as(&self, other: &Self) -> bool {
             self.caddy == other.caddy
@@ -208,6 +251,10 @@ mod tests {
 
         fn caddy(&self) -> Option<&u8> {
             self.caddy.as_ref()
+        }
+
+        fn marker(&self) -> &u8 {
+            &self.page
         }
     }
 
@@ -250,6 +297,7 @@ mod tests {
             input,
             addresses: 9,
             applied,
+            marker_after: Some(0),
         }
     }
 
@@ -265,23 +313,36 @@ mod tests {
             (served(X, CaddyFile::Current), true, false),
             (served(X, CaddyFile::Stale), false, false),
         ];
+        let through = |admin: bool| {
+            if admin {
+                Through::Admin {
+                    live: Some(&X.page),
+                }
+            } else {
+                Through::File
+            }
+        };
         for (load, through_admin, skips) in table {
             assert_eq!(
-                load.skip(&X, through_admin),
+                load.skip(&X, through(through_admin)),
                 skips,
                 "{load:?} {through_admin}"
             );
         }
         assert!(
-            loaded(X).skip(&X_NEW_PAGE, true),
+            loaded(X).skip(&X_NEW_PAGE, through(true)),
             "the page's value is not compared"
         );
-        assert!(!loaded(X).skip(&Y, true));
+        assert!(!loaded(X).skip(&Y, through(true)));
+        assert!(
+            !loaded(X).skip(&X, Through::Admin { live: Some(&1) }),
+            "Caddy runs another load's marker"
+        );
     }
 
     #[test]
     fn a_pass_leaves_the_load_its_outcome_names() {
-        let table: [(Load, PassOutcome<Pass, u8>, Load); 14] = [
+        let table: [(Load, PassOutcome<Pass, u8>, Load); 17] = [
             (
                 loaded(X),
                 PassOutcome::Cached { addresses: 9 },
@@ -305,7 +366,19 @@ mod tests {
                 PassOutcome::Written { input: Y },
                 CaddyLoad::Written { input: Y },
             ),
-            (loaded(X), PassOutcome::Unknown, CaddyLoad::Unapplied),
+            (loaded(X), PassOutcome::WriteFailed, CaddyLoad::Unapplied),
+            (loaded(X), PassOutcome::CaddyStarted, CaddyLoad::Unapplied),
+            (loaded(X), PassOutcome::Unanswered, loaded(X)),
+            (
+                CaddyLoad::Unapplied,
+                PassOutcome::Loaded {
+                    input: Y,
+                    addresses: 9,
+                    applied: Applied::Ok,
+                    marker_after: Some(1),
+                },
+                CaddyLoad::Unapplied,
+            ),
             (
                 CaddyLoad::Unapplied,
                 pass(Y, Applied::Ok),
@@ -405,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_probe_refusal_derives_again() {
+    fn a_refusal_or_a_caddy_started_mid_write_derives_again() {
         for (applied, derives) in [
             (Applied::Ok, false),
             (Applied::AfterServing(CaddyFile::Stale), false),
@@ -413,9 +486,10 @@ mod tests {
             (Applied::BeforeServing(Probe::Reloaded), false),
             (Applied::BeforeServing(Probe::Refused), true),
         ] {
-            assert_eq!(pass(X, applied).found_refusal(), derives, "{applied:?}");
+            assert_eq!(pass(X, applied).derives_again(), derives, "{applied:?}");
         }
-        assert!(!PassOutcome::<Pass, u8>::Unknown.found_refusal());
+        assert!(!PassOutcome::<Pass, u8>::WriteFailed.derives_again());
+        assert!(PassOutcome::<Pass, u8>::CaddyStarted.derives_again());
         assert!(PassOutcome::<Pass, u8>::Cached { addresses: 0 }.through_admin());
         assert!(!PassOutcome::<Pass, u8>::Written { input: X }.through_admin());
     }

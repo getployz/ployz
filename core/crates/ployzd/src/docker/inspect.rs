@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use bollard::{
     Docker,
     errors::Error as DockerError,
-    models::{ContainerInspectResponse, HealthConfig},
+    models::{ContainerInspectResponse, HealthConfig, RestartPolicyNameEnum},
 };
 use ployz_core::{ContainerId, labels};
 use serde::Deserialize;
@@ -104,6 +104,13 @@ pub(crate) struct RawHostConfig {
     pub(super) nano_cpus: Option<i64>,
     pub(super) memory: Option<i64>,
     pub(super) memory_reservation: Option<i64>,
+    pub(super) restart_policy: Option<RawRestartPolicy>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(crate) struct RawRestartPolicy {
+    pub(super) name: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -232,6 +239,22 @@ impl Inspected {
 
     pub(crate) fn network_mode(&self) -> Option<&str> {
         self.host_config.as_ref()?.network_mode.as_deref()
+    }
+
+    pub(crate) fn restart_policy(&self) -> Option<RestartPolicyNameEnum> {
+        let name = self
+            .host_config
+            .as_ref()?
+            .restart_policy
+            .as_ref()?
+            .name
+            .as_deref()?;
+        let policy = name.parse().ok()?;
+        Some(if policy == RestartPolicyNameEnum::EMPTY {
+            RestartPolicyNameEnum::NO
+        } else {
+            policy
+        })
     }
 
     /// Whether Docker lists the Container on the network `name`.

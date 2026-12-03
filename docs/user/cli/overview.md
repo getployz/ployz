@@ -544,6 +544,11 @@ sign-in or token also waits while Cloud sets up your access on each server.
 `ployz status` fails with exit code 1 if the Ployz config exists but cannot be read or parsed.
 The error names the file and keeps the underlying error as its cause. A missing config is allowed.
 
+When a service that builds from a Git branch runs an older commit than the branch's newest,
+`ployz status` adds a line such as `web = 3 commits behind main (9c1d0e4, 2h ago)` and suggests
+`ployz deploy web --latest`. With `--json` these are the `behind` rows. See
+[See what's behind](../deploy/github.md#see-whats-behind).
+
 `ployz status` works signed out too. It shows what it can and says `signed in as no one`.
 
 Run on a server whose daemon is running, with `sudo`, `ployz status` also shows a **wireguard key** line.

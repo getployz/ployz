@@ -303,6 +303,7 @@ impl Fleet {
                 },
                 dir.join("Caddyfile"),
                 dir.join("admin.sock"),
+                None,
                 {
                     let (sender, receiver) = watch::channel(PublishedRoutes::default());
                     publishes.push(receiver);

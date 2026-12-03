@@ -103,6 +103,7 @@ pub(super) async fn connect_full(
     let mut access = cloud::account::server_access(&credential, false).await?;
     let as_this_device;
     (access.connections, as_this_device) = as_device(access.connections, &key)?;
+    access.connections = annotated(std::mem::take(&mut access.connections), &access);
     let connections = access.connections.clone();
     dial(matches, access)
         .await
@@ -584,7 +585,7 @@ async fn answering(
     }
     let held = held_servers(&access.connections);
     let refused = access.refused.is_empty();
-    let connections = named(std::mem::take(&mut access.connections), &access.names);
+    let connections = annotated(std::mem::take(&mut access.connections), &access);
     match dial_connections(matches, connections).await {
         Ok(client) => Ok(Some(client)),
         Err(ConnectError::AllFailed { reached: false, .. }) if refused => Ok(None),
@@ -604,7 +605,7 @@ pub(super) async fn entries(
     let direct = crate::cli::connection(matches);
     let signed_out = match access(matches, context).await? {
         Access::Cloud(credential) => {
-            let access = cloud::account::server_access(&credential, false).await?;
+            let mut access = cloud::account::server_access(&credential, false).await?;
             if access.connections.is_empty() {
                 return Err(
                     if access.unreachable.is_empty() && access.refused.is_empty() {
@@ -616,7 +617,7 @@ pub(super) async fn entries(
             }
             return Ok(SelectedConnections {
                 source: ConnectionSource::Cloud,
-                connections: named(access.connections, &access.names),
+                connections: annotated(std::mem::take(&mut access.connections), &access),
             });
         }
         Access::Direct { signed_out } => signed_out,
@@ -650,7 +651,7 @@ async fn dial_held(
         return Err(no_server_access(access, Vec::new(), None));
     }
     let held = held_servers(&access.connections);
-    let connections = named(std::mem::take(&mut access.connections), &access.names);
+    let connections = annotated(std::mem::take(&mut access.connections), &access);
     match dial_connections(matches, connections.clone()).await {
         Ok(client) => Ok(Some((client, connections))),
         Err(error @ ConnectError::AllFailed { reached: false, .. })
@@ -683,20 +684,22 @@ fn held_servers(connections: &[crate::context::Connection]) -> Vec<ployz_core::M
         .collect()
 }
 
-/// Cloud's `connections`, each carrying its Server's name where Cloud holds one.
-fn named(
+fn annotated(
     connections: Vec<crate::context::Connection>,
-    names: &BTreeMap<ployz_core::MachineId, String>,
+    access: &cloud::account::ServerAccess,
 ) -> Vec<crate::context::Connection> {
     connections
         .into_iter()
         .map(|connection| {
-            match connection
-                .machine_id()
-                .and_then(|id| names.get(id))
-                .cloned()
-            {
-                Some(name) => connection.with_name(name),
+            let Some(id) = connection.machine_id().copied() else {
+                return connection;
+            };
+            let connection = match access.names.get(&id) {
+                Some(name) => connection.with_name(name.clone()),
+                None => connection,
+            };
+            match access.address_hints.get(&id) {
+                Some(hints) => connection.with_address_hints(hints.clone()),
                 None => connection,
             }
         })
@@ -975,6 +978,7 @@ mod tests {
                 "box-node-7".to_owned(),
             )]
             .into(),
+            address_hints: BTreeMap::new(),
         };
         let dialed = dial(leaf_matches(&matches), access(Vec::new())).await;
         assert!(dialed.unwrap().is_none());
@@ -1013,6 +1017,7 @@ mod tests {
                 "web-1".to_owned(),
             )]
             .into(),
+            address_hints: BTreeMap::new(),
         };
         let Err(error) = dial(leaf_matches(&matches), access).await else {
             panic!("dialed a Server that is not there");
@@ -1096,6 +1101,7 @@ mod tests {
             unreachable: vec![ployz_core::MachineId::parse("b".repeat(32)).unwrap()],
             refused: Vec::new(),
             names: BTreeMap::new(),
+            address_hints: BTreeMap::new(),
         };
         assert!(answering(matches, unprovisioned).await.unwrap().is_none());
 

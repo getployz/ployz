@@ -1464,7 +1464,7 @@ fn servers(names: &[(&str, char)]) -> Value {
         .map(|(name, letter)| {
             json!({
                 "machine": machine(*letter), "name": name, "state": "online",
-                "release": null, "upgrade": null, "draining": false, "disk": null,
+                "release": null, "upgrade": null, "draining": false,
                 "namespaces": [],
             })
         })

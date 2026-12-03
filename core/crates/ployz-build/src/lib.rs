@@ -668,6 +668,11 @@ fn execute_produce(
         let native = builder
             .native_platform(request.targets, &admission.resources)
             .map_err(|error| error.at(Stage::Preparation))?;
+        if request.sealed
+            && let Some(cgroup) = builder.cgroup()
+        {
+            admission.staging.solved_in(cgroup.clone());
+        }
         preparation = railpack::prepare(
             &docker,
             request,

@@ -397,7 +397,7 @@ async fn cloud_answers_read_the_same_through_every_entry_point() {
         (transcript.lines().count(), digest.as_str()),
         (
             1357,
-            "817ea0c9811fea300f1f3d5b0fdf3bb698edef674fca00eb9f92d4dcbdaa1de8"
+            "6ab936e5af0653d9d0750072d067d325b4052e3ad6709dd55e34f1b24861baef"
         ),
         "the transcript changed"
     );
