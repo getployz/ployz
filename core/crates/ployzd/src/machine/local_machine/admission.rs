@@ -1,9 +1,9 @@
-//! Which specs this Machine makes a Container from. A spec that reaches data needs a
-//! signature this Machine checks itself: a signed version a trusted key signed, an
-//! automatic deploy rule's proof of its build, or a caller at Full access.
-//! A spec that reaches no data runs for any caller. Who admitted a Container, and when, is
-//! kept with it, and an Operator's start of it is checked against the keys trusted then and
-//! its Service's floor. A hook runs once, when it is created.
+//! Which specs this Machine makes a Container from. Every spec needs a signature this
+//! Machine checks itself: a signed version a trusted key signed, an automatic deploy
+//! rule's proof of its build, or a caller at Full access. Short of one, only a Free
+//! Build's image whose receipt holds, in a spec that reaches no data, runs. Who admitted a
+//! Container, and when, is kept with it, and an Operator's start of it is checked against
+//! the keys trusted then and its Service's floor. A hook runs once, when it is created.
 
 use std::{io, sync::Arc};
 
@@ -58,7 +58,8 @@ pub(crate) enum AdmittedBy {
         service: QualifiedService,
         at: Timestamp,
     },
-    /// A spec that reaches no data.
+    /// A spec that reaches no data, created with no signature: a Free Build's image, or
+    /// a Container from before every creation needed one. It still stops, starts and goes.
     Free,
 }
 
@@ -606,16 +607,18 @@ impl LocalMachine {
                 })
             })?;
             self.full_access(full, service.clone(), reach).await?
-        } else if let Some(reach) = needs_signature(
-            creation(new),
-            new.registry_auth.is_some() || new.registry_login.is_some(),
-        ) {
-            return Err(refused(
-                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature { reach }),
-            ));
-        } else {
-            // A spec that reaches no data runs whatever came with it.
+        } else if new.free_receipt.is_some()
+            && needs_signature(
+                creation(new),
+                new.registry_auth.is_some() || new.registry_login.is_some(),
+            )
+            .is_none()
+        {
             AdmittedBy::Free
+        } else {
+            return Err(refused(
+                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
+            ));
         };
         if self.name_refuses(&by, new.slot.kind, &service).await? {
             return Err(refused(
@@ -1102,10 +1105,8 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             Some(text) => text,
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
-        AuthorityRefusal::NeedsSignature { reach } => {
-            return format!(
-                "This service {reach}, so this server runs it only from a deploy an approved device signed."
-            );
+        AuthorityRefusal::NeedsSignature => {
+            "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule."
         }
         AuthorityRefusal::SignedName { service } => {
             return format!(

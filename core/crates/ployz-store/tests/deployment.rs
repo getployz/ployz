@@ -11099,38 +11099,23 @@ fn unsigned(store: &ConfigStore, who: &Actor) -> Vec<(String, ployz_store::Needs
 }
 
 #[test]
-fn a_plan_asks_to_sign_a_service_that_reaches_data_until_a_kept_version_covers_its_run() {
+fn a_plan_asks_to_sign_each_service_until_a_kept_version_covers_its_run() {
     let (store, who) = shop();
     data_volume(&store, &who);
-    // api reaches nothing a Server keeps from Cloud.
+    let api = ("api".to_owned(), ployz_store::Needs::Version);
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api.clone()]
     );
     admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
     apply(&store, 1);
     // web runs its tag as #1 pinned it, which its kept version covers.
     set_replicas(&store, &who, "api", 2);
-    assert_eq!(unsigned(&store, &who), []);
+    assert_eq!(unsigned(&store, &who), std::slice::from_ref(&api));
     set(&store, &who, "web.env.GREETING", json!("hello"));
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
-    );
-}
-
-/// Once a person signed web, every Server keeps its name for a signed Container, so a
-/// later Deploy asks to sign it even though it reaches no data.
-#[test]
-fn a_plan_asks_to_sign_a_service_that_ran_signed_though_it_reaches_no_data() {
-    let (store, who) = shop();
-    assert_eq!(unsigned(&store, &who), []);
-    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
-    apply(&store, 1);
-    set(&store, &who, "web.env.GREETING", json!("hello"));
-    assert_eq!(
-        unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api]
     );
 }
 
@@ -11143,14 +11128,15 @@ fn a_plan_asks_for_a_digest_for_a_tag_pulled_with_a_login() {
         "web.registryCredential",
         ployz_store::testing::sealed_login("pull-token"),
     );
+    let api = ("api".to_owned(), ployz_store::Needs::Version);
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Digest)]
+        [("web".to_owned(), ployz_store::Needs::Digest), api.clone()]
     );
     set(&store, &who, "web.image", json!(P1));
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api]
     );
 }
 

@@ -169,10 +169,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: an older daemon pulls when it creates the Container",
     ),
     (
-        "ployz.image.pull-free.v1",
-        "falls back: an older daemon answers unsupported, and the client sends ployz.image.pull.v1",
-    ),
-    (
         "ployz.ingress.tunnel.v1",
         "gated: `ployz ingress use tunnel` checks each Machine's contract first and names a Server whose daemon lacks it as needing an upgrade; an older daemon refuses the Tunnel Door as unsupported",
     ),

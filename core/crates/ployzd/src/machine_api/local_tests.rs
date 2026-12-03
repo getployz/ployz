@@ -425,57 +425,6 @@ async fn a_pulled_image_answers_only_after_docker_holds_it() {
     std::fs::remove_dir_all(data_dir).unwrap();
 }
 
-/// A Full creation runs the tag by name, so a Full caller's pull, such as a direct
-/// Device's before its Deploy creates anything, must leave the tag naming what the
-/// registry serves: on a Server that lacks it, and over an older one when pulled `always`.
-#[tokio::test]
-async fn a_full_callers_pull_leaves_the_tag_its_creation_runs() {
-    let image = "example.test/api:1";
-    let served = format!("sha256:{}", "e".repeat(64));
-    for (held, policy) in [
-        (None, ployz_core::PullPolicy::Missing),
-        (
-            Some(format!("sha256:{}", "b".repeat(64))),
-            ployz_core::PullPolicy::Always,
-        ),
-    ] {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-full-pull").await;
-        fake.images
-            .lock()
-            .unwrap()
-            .insert(image.into(), held.clone());
-        fake.registry
-            .lock()
-            .unwrap()
-            .insert(image.into(), served.clone());
-        service
-            .pull_free_image(Request::new(
-                op::PullFreeImage::into_request(ployz_core::PullFreeImageRequest {
-                    image: image.into(),
-                    policy,
-                    registry_auth: None,
-                    registry_login: None,
-                })
-                .encode()
-                .unwrap(),
-            ))
-            .answered()
-            .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap()
-            .decode::<op::PullFreeImage>()
-            .unwrap();
-        assert_eq!(
-            fake.images.lock().unwrap().get(image),
-            Some(&Some(served.clone())),
-            "held {held:?}"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-}
-
 #[tokio::test]
 async fn keyed_creation_replays_conflicts_and_obeys_new_work_admission() {
     use serde_json::json;
@@ -7204,32 +7153,7 @@ mod ensure_container {
 
         #[tokio::test]
         #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_operator_runs_a_spec_that_reaches_no_data_with_no_signature() {
-            let mut fixture = enforced("ployzd-free-spec").await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let free = spec(PUBLIC);
-            let seen = requests(&fixture.fake).len();
-
-            // The caller's word that the image is already here is not taken.
-            let mut first = new_want("service_container", "k1", &free);
-            first["container"]["new"]["image_prepared"] = json!(true);
-            present(&deploy_ensure(service, first, None).await.unwrap());
-            let second = new_want("service_container", "k2", &free);
-            present(&deploy_ensure(service, second, None).await.unwrap());
-
-            assert_eq!(creates(&fixture.fake, seen), 2);
-            assert_eq!(
-                pulls(&fixture.fake, seen),
-                1,
-                "this Machine pulls the image itself, once"
-            );
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_operator_spec_that_reaches_data_is_refused_with_no_signature() {
+        async fn an_operator_spec_is_refused_with_no_signature() {
             let fixture = enforced("ployzd-data-spec").await;
             let service = &fixture.service;
             let cluster = crate::sealed_env::test_support::Cluster::new();
@@ -7250,22 +7174,23 @@ mod ensure_container {
             );
             let seen = requests(&fixture.fake).len();
 
-            for (spec, reach) in [
-                (sealed, "opens a secret"),
-                (volume, "mounts a volume"),
-                (reaching(PUBLIC), "reaches its server"),
-            ] {
-                deploy_refused(
-                    deploy_ensure(service, new_want("service_container", "k1", &spec), None).await,
-                    reach,
-                );
-            }
             let mut login = new_want("service_container", "k1", &spec(PUBLIC));
             login["container"]["new"]["registry_auth"] = json!({"password": "p"});
-            deploy_refused(
-                deploy_ensure(service, login, None).await,
-                "pulls its image with a login",
-            );
+            let mut prepared = new_want("service_container", "k1", &spec(PUBLIC));
+            prepared["container"]["new"]["image_prepared"] = json!(true);
+            for want in [
+                new_want("service_container", "k1", &spec(PUBLIC)),
+                prepared,
+                new_want("service_container", "k1", &sealed),
+                new_want("service_container", "k1", &volume),
+                new_want("service_container", "k1", &reaching(PUBLIC)),
+                login,
+            ] {
+                deploy_refused(
+                    deploy_ensure(service, want, None).await,
+                    "Nothing signed this deploy",
+                );
+            }
             assert_eq!(creates(&fixture.fake, seen), 0, "nothing reached Docker");
             assert_eq!(pulls(&fixture.fake, seen), 0, "nothing reached Docker");
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
@@ -7322,7 +7247,7 @@ mod ensure_container {
                         None,
                     )
                     .await,
-                    "reaches its server",
+                    "Nothing signed this deploy",
                 );
             }
 
@@ -7433,56 +7358,6 @@ mod ensure_container {
                 json!({"nofile": {"soft": -1, "hard": -1}});
 
             present(&ensure(&fixture.service, run_new("k1", unlimited)).await);
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_unsigned_creation_follows_its_pull_policy() {
-            let mut fixture = enforced("ployzd-free-pull-policy").await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let with_policy = |image: &str, policy: &str| {
-                let mut spec = spec(image);
-                spec["container"]["pull_policy"] = json!(policy);
-                spec
-            };
-            let seen = requests(&fixture.fake).len();
-
-            // `always` asks the registry each time: a tag may have moved.
-            for key in ["k1", "k2"] {
-                let always = with_policy(PUBLIC, "always");
-                deploy_ensure(service, new_want("service_container", key, &always), None)
-                    .await
-                    .unwrap();
-            }
-            assert_eq!(pulls(&fixture.fake, seen), 2);
-
-            // `never` runs only an image this Machine already pulled itself.
-            let here = with_policy(PUBLIC, "never");
-            deploy_ensure(service, new_want("service_container", "k3", &here), None)
-                .await
-                .unwrap();
-            let absent = "8.8.8.8/api@sha256:00000000000000000000000000000000000000000000000000000000000000cc";
-            fixture
-                .fake
-                .images
-                .lock()
-                .unwrap()
-                .insert(absent.into(), None);
-            let elsewhere = with_policy(absent, "never");
-            let refused = deploy_ensure(
-                service,
-                new_want("service_container", "k4", &elsewhere),
-                None,
-            )
-            .await
-            .unwrap();
-            assert!(
-                format!("{refused:?}").contains("its pull policy is never"),
-                "{refused:?}"
-            );
-            assert_eq!(pulls(&fixture.fake, seen), 2);
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
         }
 

@@ -117,14 +117,10 @@ async fn destination_and_holder(
                 RpcRequestBody::PullImageFromMachine(_) if silent == Silent::PeerPull => {
                     return Err(powered_off());
                 }
-                RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_)
-                    if silent == Silent::RegistryPull =>
-                {
+                RpcRequestBody::PullImage(_) if silent == Silent::RegistryPull => {
                     return Err(powered_off());
                 }
-                RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_)
-                    if silent == Silent::ClusterDown =>
-                {
+                RpcRequestBody::PullImage(_) if silent == Silent::ClusterDown => {
                     return Err(Status::unavailable("Cluster is not available"));
                 }
                 RpcRequestBody::ListContainers(_) | RpcRequestBody::EnsureContainer(_)
@@ -395,7 +391,7 @@ async fn live_and_second(
                     })
                 }
                 RpcRequestBody::ListImages(_) => RpcResponse::from(images("alpine:3.23.3", true)),
-                RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_) => {
+                RpcRequestBody::PullImage(_) => {
                     RpcResponse::from(ployz_core::ImagePulled::default())
                 }
                 RpcRequestBody::ListContainers(_) if target == Some(machine('2')) => {

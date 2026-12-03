@@ -1792,7 +1792,6 @@ macro_rules! fleet_service {
             type RemoveVolumeStream = FrameStream;
             type RemoveVolumeExactStream = FrameStream;
             type PullImageStream = FrameStream;
-            type PullFreeImageStream = FrameStream;
             type PullImageFromMachineStream = FrameStream;
             type RestoreHandoffStream = FrameStream;
 

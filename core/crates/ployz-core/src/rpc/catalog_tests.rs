@@ -527,14 +527,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Progress",
     ),
     (
-        "PullFreeImage",
-        "pull_free_image",
-        "ployz.image.pull-free.v1",
-        "Container",
-        "Operator",
-        "Progress",
-    ),
-    (
         "PullImageFromMachine",
         "pull_image_from_machine",
         "ployz.image.pull-from-machine.v1",

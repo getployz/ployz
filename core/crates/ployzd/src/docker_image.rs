@@ -98,17 +98,13 @@ pub enum FreeImageRefusal {
     NotThisCluster(ployz_core::ImageDigest),
     #[error("image {0} isn't on this Server; copy it here, then create the Container again")]
     Absent(ployz_core::ImageDigest),
+    #[error("nothing signed the spec, and it carries no Free receipt")]
+    NoReceipt,
     #[error("the image ID {pinned} and the Free receipt's image {receipt} differ; send one")]
     Conflicts {
         pinned: ployz_core::ImageDigest,
         receipt: ployz_core::ImageDigest,
     },
-}
-
-/// `image`'s repository, registry and port kept, pinned to `id`: `repo:tag` becomes
-/// `repo@sha256:…`.
-pub(crate) fn pinned_reference(image: &str, id: &ployz_core::ImageDigest) -> String {
-    format!("{}@{id}", ployz_core::image_repository(image))
 }
 
 /// Make an image the daemon runs for itself present as `policy` asks, pulling with `auth`
@@ -516,55 +512,16 @@ fn last_part(image: &str) -> &str {
     image.rsplit('/').next().unwrap_or(image)
 }
 
-/// Why this Machine does not run an image under a spec nothing signed.
+/// Why this Machine does not run an image under a spec nothing signed, or under a
+/// registry rule.
 #[derive(Debug, thiserror::Error)]
 pub enum UnsignedImage {
-    #[error("this Server could not pull the image with no login")]
-    Pull(#[source] Error),
     #[error("the image's registry {0} could not be found")]
     Unresolved(String, #[source] std::io::Error),
     #[error("the image's registry {0} answers on a local or private address")]
     Private(String),
-    #[error("the registry named no digest for the image")]
-    NoDigest,
     #[error("the image changed while its Container was created")]
     Moved,
-    #[error("this Server has not pulled it, and its pull policy is never")]
-    NeverPulled,
-}
-
-/// Pull `image` from a public registry with no login, whatever is here under its name,
-/// and answer the ID of the image that pull placed. A tag is resolved to its digest first,
-/// with no login, and only the digest is pulled: the pull writes no name, so a tag here
-/// keeps naming what a caller with Full access put under it.
-pub(crate) async fn pull_public(
-    docker: &Docker,
-    flights: &Flights,
-    image: &str,
-) -> Result<String, UnsignedImage> {
-    require_public_registry(image).await?;
-    let pinned = match ployz_core::ImageRef::new(image).digest {
-        Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
-        None => {
-            let digest = docker
-                .inspect_registry_image(&tagged(image), None)
-                .await
-                .map_err(UnsignedImage::Pull)?
-                .descriptor
-                .digest
-                .ok_or(UnsignedImage::NoDigest)?;
-            format!("{}@{digest}", ployz_core::image_repository(image))
-        }
-    };
-    pull_image(docker, flights, &pinned, None)
-        .await
-        .map_err(UnsignedImage::Pull)?;
-    docker
-        .inspect_image(&pinned)
-        .await
-        .map_err(UnsignedImage::Pull)?
-        .id
-        .ok_or(UnsignedImage::NoDigest)
 }
 
 /// Why this Machine does not run an image under a registry rule.

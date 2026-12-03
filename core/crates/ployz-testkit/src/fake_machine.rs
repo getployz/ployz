@@ -189,7 +189,6 @@ macro_rules! fake_machine {
             type RemoveVolumeStream = FakeStream;
             type RemoveVolumeExactStream = FakeStream;
             type PullImageStream = FakeStream;
-            type PullFreeImageStream = FakeStream;
             type PullImageFromMachineStream = FakeStream;
             type RestoreHandoffStream = FakeStream;
 

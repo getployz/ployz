@@ -332,7 +332,6 @@ impl MachineRpc for MachineService {
     type RemoveVolumeStream = ProgressStream;
     type RemoveVolumeExactStream = ProgressStream;
     type PullImageStream = ProgressStream;
-    type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
     type RestoreHandoffStream = ProgressStream;
 
@@ -876,18 +875,6 @@ impl MachineRpc for MachineService {
                 return respond(RpcError::invalid_argument("image is required"));
             }
             finish(local.pull_image(request).await)
-        }))
-    }
-
-    async fn pull_free_image(&self, request: Request<OpaquePayload>) -> Progressed {
-        let local = self.at(&request);
-        let asked = request.get_ref().asks_progress();
-        let request = expect::<op::PullFreeImage>(request)?;
-        Ok(served(&local.clone(), asked, async move {
-            if request.image.is_empty() {
-                return respond(RpcError::invalid_argument("image is required"));
-            }
-            finish(local.pull_free_image(request).await)
         }))
     }
 

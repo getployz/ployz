@@ -1321,8 +1321,9 @@ fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanServ
         .map(|digest| RanService { digest, pin: None })
 }
 
-/// Each Service of `target` that reaches data and that no signed version kept for what a
-/// claim would run covers, with what it needs before a person's Deploy can run it.
+/// Each Service of `target` that no signed version kept for what a claim would run covers,
+/// with what it needs before a person's Deploy can run it. An upload's Free Build is the
+/// one Service that runs with no signature.
 ///
 /// A built Service is left to its automatic deploy rule while the rule is live, tracks
 /// the Service's branch and approves its spec. So is an image Service a live registry rule
@@ -1348,12 +1349,14 @@ pub(crate) fn unsigned(
     for spec in target {
         let service = saved_service(saved, nodes, spec);
         let login = service.is_some_and(crate::registry::uses_login);
-        if runs_unsigned(
-            tx,
-            (environment, organization, namespace),
-            &ruled,
-            (spec, login),
-        )? {
+        if service.is_some_and(uploaded)
+            && runs_unsigned(
+                tx,
+                (environment, organization, namespace),
+                &ruled,
+                (spec, login),
+            )?
+        {
             continue;
         }
         let reused = reused(tx, environment.as_str(), (nodes, spec), namespace)?;
@@ -1422,17 +1425,8 @@ fn runs_unsigned(
         && !signed_before(tx, keys, &spec.name)?)
 }
 
-pub(crate) fn runs_free(
-    tx: &mut dyn Tx,
-    keys: (&crate::id::EnvironmentId, &str, &Namespace),
-    rules: &[AutoDeployRule],
-    spec: (&RequestedServiceSpec, bool),
-) -> Result<bool, RpcError> {
-    runs_unsigned(tx, keys, &ruled(rules), spec)
-}
-
-/// Each Service of `target`, by the name it runs under, that a Server builds, from Git or
-/// an upload, and that runs unsigned: its build is a free Build, whose image an unsigned
+/// Each Service of `target`, by the name it runs under, that a Server builds from an
+/// upload, and that runs unsigned: its build is a free Build, whose image an unsigned
 /// creation runs by its receipt, and needs nobody's approval.
 ///
 /// # Errors
@@ -1443,7 +1437,6 @@ pub(crate) fn free_builds(
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<BTreeSet<ServiceName>, RpcError> {
-    use ployz_core::config::ServiceSource;
     let ruled = ruled(&crate::auto_rule::kept(tx, keys.0)?);
     let mut free = BTreeSet::new();
     for spec in target {
@@ -1451,13 +1444,19 @@ pub(crate) fn free_builds(
             continue;
         };
         let login = crate::registry::uses_login(service);
-        if !matches!(service.config.source, ServiceSource::Image { .. })
-            && runs_unsigned(tx, keys, &ruled, (spec, login))?
-        {
+        if uploaded(service) && runs_unsigned(tx, keys, &ruled, (spec, login))? {
             free.insert(spec.name.clone());
         }
     }
     Ok(free)
+}
+
+/// Whether `service` builds from an upload.
+fn uploaded(service: &ployz_core::config::SavedServiceIntent) -> bool {
+    matches!(
+        service.config.source,
+        ployz_core::config::ServiceSource::Empty { .. }
+    )
 }
 
 /// The Saved Service `nodes` lowered into `spec`.
@@ -1485,22 +1484,16 @@ fn saved_service<'a>(
 
 pub(crate) fn unsourced(
     tx: &mut dyn Tx,
-    (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
+    (environment, namespace): (&crate::id::EnvironmentId, &Namespace),
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<Vec<ServiceName>, RpcError> {
     use ployz_core::config::ServiceSource;
     let rules = crate::auto_rule::kept(tx, environment)?;
     let approved = crate::auto_rule::approved_by(&rules, namespace, saved, target);
-    let free = free_builds(
-        tx,
-        (environment, organization, namespace),
-        saved,
-        (nodes, target),
-    )?;
     Ok(target
         .iter()
-        .filter(|spec| !approved.contains(&spec.name) && !free.contains(&spec.name))
+        .filter(|spec| !approved.contains(&spec.name))
         .filter(|spec| {
             saved_service(saved, nodes, spec)
                 .is_some_and(|service| matches!(service.config.source, ServiceSource::Git { .. }))

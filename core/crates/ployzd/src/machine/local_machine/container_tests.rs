@@ -1730,18 +1730,30 @@ esac
     /// waited for its turn: it reads the name again in that turn, and makes nothing.
     #[tokio::test]
     async fn a_free_create_reads_the_kept_name_again_in_its_turn() {
+        let cluster = crate::sealed_env::test_support::Cluster::new();
         let Settling {
             local,
             fake,
             data_dir,
-        } = settling().await;
+        } = settling_with(
+            FakeDocker {
+                named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
+                ..Default::default()
+            },
+            Some(cluster.dir.0.clone()),
+        )
+        .await;
         let (local, _replica) = with_replica(local).await;
-        fake.images.lock().unwrap().insert(
-            "nginx:1.29-alpine".into(),
-            Some(format!("sha256:{}", "b".repeat(64))),
-        );
+        let image = ployz_core::ImageDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap();
         let mut new = new_container("settled");
-        new.resolved_spec.container.image = "nginx:1.29-alpine".into();
+        new.free_receipt = Some(
+            local
+                .docker()
+                .unwrap()
+                .sealing()
+                .free_receipt(&image)
+                .unwrap(),
+        );
         let want = run(new);
         let admitted = local
             .clone()
@@ -1812,117 +1824,6 @@ esac
                 .unwrap()
         );
         std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_operator_pinned_start_runs_the_pinned_image_not_the_tag() {
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        let (want, pin) = pinned_run();
-        // The tag names another public image here by now.
-        fake.images.lock().unwrap().insert(
-            "nginx:1.29-alpine".into(),
-            Some(format!("sha256:{}", "b".repeat(64))),
-        );
-        let admitted = local
-            .clone()
-            .at_operator_scope()
-            .admit_spec(&want, None, &[], crate::machine::Admit::Record)
-            .await
-            .unwrap();
-        assert!(admitted.as_ref().is_some_and(|spec| !spec.signed()));
-
-        let reply = local.ensure_container(want, admitted).await.unwrap();
-
-        let EnsuredContainer::Ensured {
-            now: ContainerNow::Present(observed),
-            ..
-        } = reply
-        else {
-            panic!("expected the pinned Container, got {reply:?}");
-        };
-        let containers = fake.named_containers.as_ref().unwrap().lock().unwrap();
-        let made = containers
-            .values()
-            .find(|container| container["Id"] == observed.container_id.as_str())
-            .unwrap();
-        assert_eq!(made["Image"], pin.as_str());
-        drop(containers);
-        // Nothing signed it, so the Machine pulled exactly that image itself.
-        assert!(
-            fake.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(_, path)| { path.ends_with("/images/create") })
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    /// A tag built or pulled with Full access is what a later Full start runs, with the
-    /// Service's data. An Operator's start pulls its own image and must leave that tag.
-    #[tokio::test]
-    async fn an_operator_start_runs_its_own_pull_and_leaves_the_tag() {
-        for policy in [
-            ployz_core::PullPolicy::Missing,
-            ployz_core::PullPolicy::Always,
-        ] {
-            let Settling {
-                local,
-                fake,
-                data_dir,
-            } = settling().await;
-            let (local, _replica) = with_replica(local).await;
-            let built = Some(format!("sha256:{}", "b".repeat(64)));
-            let served = format!("sha256:{}", "e".repeat(64));
-            fake.images
-                .lock()
-                .unwrap()
-                .insert("nginx:1.29-alpine".into(), built.clone());
-            fake.registry
-                .lock()
-                .unwrap()
-                .insert("nginx:1.29-alpine".into(), served.clone());
-            let mut new = new_container("settled");
-            new.resolved_spec.update.monitor_millis = Some(0);
-            new.resolved_spec.container.image = "nginx:1.29-alpine".into();
-            new.resolved_spec.container.pull_policy = policy;
-            let want = run(new);
-            let admitted = local
-                .clone()
-                .at_operator_scope()
-                .admit_spec(&want, None, &[], crate::machine::Admit::Record)
-                .await
-                .unwrap();
-            assert!(admitted.as_ref().is_some_and(|spec| !spec.signed()));
-
-            let reply = local.ensure_container(want, admitted).await.unwrap();
-
-            let EnsuredContainer::Ensured {
-                now: ContainerNow::Present(observed),
-                ..
-            } = reply
-            else {
-                panic!("{policy:?}: expected the Container, got {reply:?}");
-            };
-            let containers = fake.named_containers.as_ref().unwrap().lock().unwrap();
-            let made = containers
-                .values()
-                .find(|container| container["Id"] == observed.container_id.as_str())
-                .unwrap();
-            assert_eq!(made["Image"], served.as_str(), "{policy:?}");
-            drop(containers);
-            assert_eq!(
-                fake.images.lock().unwrap().get("nginx:1.29-alpine"),
-                Some(&built),
-                "{policy:?}: the tag moved"
-            );
-            std::fs::remove_dir_all(data_dir).unwrap();
-        }
     }
 
     fn volume_start(
@@ -2279,7 +2180,14 @@ esac
                 ployz_core::ImageDigest::parse(format!("sha256:{}", hex.repeat(64))).unwrap(),
             )
         };
-        let new = new_container("settled");
+        let mut new = new_container("settled");
+        new.free_receipt = Some(
+            serde_json::from_value(serde_json::json!({
+                "image": format!("sha256:{}", "a".repeat(64)),
+                "mac": "0".repeat(64),
+            }))
+            .unwrap(),
+        );
         let admitted = local
             .clone()
             .at_operator_scope()

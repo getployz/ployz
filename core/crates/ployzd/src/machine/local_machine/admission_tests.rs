@@ -660,8 +660,8 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
     assert!(floor().await.is_some(), "the start itself keeps the forget");
 }
 
-/// An Operator's unsigned create of a Service that reaches no data runs, and so does a
-/// create through this Server's own socket, until its name has run signed: then both are
+/// An Operator's unsigned create runs only a Free Build's image, and a create through
+/// this Server's own socket runs too, until its name has run signed: then both are
 /// refused, with no signed copy left running. The socket's copy would answer for nothing.
 #[tokio::test]
 async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
@@ -678,7 +678,24 @@ async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
     });
     let operator = machine.clone().at_operator_scope();
     let socket = machine.clone().on_local_socket();
-    let want = want(&plain);
+    let mut want = want(&plain);
+    assert!(matches!(
+        operator.admit_spec(&want, None, &[], Admit::Check).await,
+        Err(Error::DeployRefused(AuthorityRefusal::NeedsSignature))
+    ));
+    if let ContainerWant::Running {
+        container: RunTarget::New(new),
+        ..
+    } = &mut want
+    {
+        new.free_receipt = Some(
+            serde_json::from_value(json!({
+                "image": format!("sha256:{}", "a".repeat(64)),
+                "mac": "0".repeat(64),
+            }))
+            .unwrap(),
+        );
+    }
     assert!(matches!(
         operator
             .admit_spec(&want, None, &[], Admit::Check)

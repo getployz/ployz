@@ -188,7 +188,7 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         }
         Err(error) => return Err(error),
     };
-    let sources = build::routed(tx, &stored, &saved, &intent.target)?;
+    let sources = build::routed(tx, &stored, &saved)?;
     let owner = organization(tx, &id)?;
     // A Service built from an upload lowers only once the runner built it, so it is
     // judged here as its upload builds it.
