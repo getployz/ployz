@@ -607,10 +607,13 @@ impl Started {
 
 /// Start Container `container` on `machine`, then wait until it is healthy or past its
 /// healthcheck deadline. A copy that serves is brought back into rotation once healthy.
+/// A copy a deploy stopped partway comes back through a Restore of that deploy, which
+/// can then no longer change the Service on `machine`.
 ///
 /// # Errors
-/// Returns the Machine's refusal, a Conflict for a copy out of rotation (deploy again),
-/// or the transport's error when it did not answer.
+/// Returns the Machine's refusal, a Conflict for a copy out of rotation (deploy again)
+/// or one left stopped because that deploy's new copy serves, or the transport's error
+/// when it did not answer.
 pub async fn start_one(
     session: &Session,
     machine: MachineId,
@@ -621,7 +624,12 @@ pub async fn start_one(
         .until_closed(async {
             Ok(
                 match cleanup::user_start(&client, &machine, &container).await? {
-                    UserStarted::In => Started::Serving,
+                    UserStarted::In | UserStarted::Restored => Started::Serving,
+                    UserStarted::KeptReplacement(replacement) => {
+                        return Err(RpcError::conflict(format!(
+                            "Container {container} stays stopped: the deploy's new copy {replacement} is serving."
+                        )));
+                    }
                     UserStarted::NotIn(Some(verdict)) if verdict != HealthVerdict::Healthy => {
                         Started::Unhealthy
                     }

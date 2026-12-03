@@ -9,16 +9,16 @@ use futures_util::future::join_all;
 pub(crate) use ployz_core::global_creation_key;
 use ployz_core::{
     BridgeEndpointCapacity, ContainerAction, ContainerId, ContainerObservation, ContainerWant,
-    CopyRole, DataLoss, DataLossConfirmation, Departed, DescribeContractRequest, DockerVolumeId,
-    DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest, Forgotten,
-    IngressDoorsSet, InspectRequest, InspectStorageRequest, LeaveRequest, Left,
+    CopyRole, DataLoss, DataLossConfirmation, Departed, DeploymentLogId, DescribeContractRequest,
+    DockerVolumeId, DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest,
+    Forgotten, IngressDoorsSet, InspectRequest, InspectStorageRequest, LeaveRequest, Left,
     ListContainersRequest, ListImagesRequest, ListMachinesRequest, ListVolumesRequest,
     ListedProjection, LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY,
     Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
     MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
     NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
-    RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError,
-    RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
+    QualifiedService, RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc,
+    RpcError, RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
     StopOptions, StorageCapacity, UnconfirmedDataLoss, VolumeInventory, VolumeRemoval,
     VolumeRemovalOutcome, derive_live_services, op,
 };
@@ -36,7 +36,7 @@ use crate::{
     },
     context::{Connection, ConnectionSource},
     deploy::{
-        DeploySnapshot, VolumeSnapshot,
+        CopyLifecycle, DeploySnapshot, VolumeSnapshot,
         cleanup::{self, UserStarted},
     },
 };
@@ -1134,6 +1134,9 @@ impl Client {
         })
     }
 
+    /// Apply `action` to each of the Service's copies. A start brings back the copies a
+    /// Deploy stopped partway through one Restore of that Deploy per Server, which also
+    /// takes the copies that Deploy made there for its new version.
     pub async fn change_observed_service(
         &self,
         service: &ployz_core::ServiceObservation,
@@ -1141,13 +1144,32 @@ impl Client {
         signal: Option<String>,
         grace_period_seconds: Option<u16>,
         cancellation: &CancellationToken,
-    ) -> PartialResult<ContainerId, ContainerOperationFailure> {
+    ) -> PartialResult<ChangedCopy, ContainerOperationFailure> {
+        let copies = service
+            .containers_for(action)
+            .map(|container| container.as_observation())
+            .collect::<Vec<_>>();
+        let mut marked = BTreeMap::<_, Vec<ContainerId>>::new();
+        if action == ContainerAction::Start {
+            for copy in &copies {
+                if let Some(run) = &copy.handed_off {
+                    marked
+                        .entry((copy.machine_id, run.clone()))
+                        .or_default()
+                        .push(copy.container_id);
+                }
+            }
+        }
+        let runs = marked.keys().cloned().collect::<BTreeSet<_>>();
         let mut tasks = JoinSet::new();
         let mut task_targets = HashMap::new();
-        for container in service.containers_for(action) {
-            let observation = container.as_observation();
-            let machine_id = observation.machine_id;
-            let container_id = observation.container_id;
+        for copy in copies {
+            if action == ContainerAction::Start
+                && (copy.handed_off.is_some() || cleanup::restore_owns(copy, &runs))
+            {
+                continue;
+            }
+            let (machine_id, container_id) = (copy.machine_id, copy.container_id);
             let handle = tasks.spawn(change_on_machine(
                 self.clone(),
                 machine_id,
@@ -1159,7 +1181,18 @@ impl Client {
                 },
                 cancellation.clone(),
             ));
-            task_targets.insert(handle.id(), (machine_id, container_id));
+            task_targets.insert(handle.id(), vec![(machine_id, container_id)]);
+        }
+        for ((machine_id, run), olds) in marked {
+            let targets = olds.iter().map(|old| (machine_id, *old)).collect();
+            let handle = tasks.spawn(hand_back(
+                self.clone(),
+                machine_id,
+                run,
+                service.identity.clone(),
+                olds,
+            ));
+            task_targets.insert(handle.id(), targets);
         }
         let mut outcomes = PartialResult {
             successes: Vec::new(),
@@ -1168,16 +1201,31 @@ impl Client {
         };
         while let Some(joined) = tasks.join_next_with_id().await {
             match joined {
-                Ok((id, Ok(success))) => {
+                Ok((id, changed)) => {
                     task_targets.remove(&id);
-                    outcomes.successes.push(success);
-                }
-                Ok((id, Err(failure))) => {
-                    task_targets.remove(&id);
-                    outcomes.failures.push(failure);
+                    for (machine_id, container_id, changed) in changed {
+                        match changed {
+                            Ok(handed_back) => outcomes.successes.push(MachineSuccess {
+                                machine_id,
+                                value: ChangedCopy {
+                                    container_id,
+                                    handed_back,
+                                },
+                            }),
+                            Err(error) => outcomes.failures.push(MachineFailure {
+                                machine_id,
+                                error: ContainerOperationFailure {
+                                    container_id,
+                                    error,
+                                },
+                            }),
+                        }
+                    }
                 }
                 Err(error) => {
-                    if let Some((machine_id, container_id)) = task_targets.remove(&error.id()) {
+                    for (machine_id, container_id) in
+                        task_targets.remove(&error.id()).unwrap_or_default()
+                    {
                         outcomes.failures.push(MachineFailure {
                             machine_id,
                             error: ContainerOperationFailure {
@@ -1936,6 +1984,9 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     }
 }
 
+/// What an action did to one copy on its Machine.
+type Changed = (MachineId, ContainerId, Result<Option<HandedBack>, RpcError>);
+
 async fn change_on_machine(
     client: Client,
     machine_id: MachineId,
@@ -1943,8 +1994,8 @@ async fn change_on_machine(
     action: ContainerAction,
     stop: StopOptions,
     cancellation: CancellationToken,
-) -> Result<MachineSuccess<ContainerId>, MachineFailure<ContainerOperationFailure>> {
-    match change_container_rpc(
+) -> Vec<Changed> {
+    let changed = change_container_rpc(
         &client,
         &machine_id,
         &container_id,
@@ -1952,20 +2003,30 @@ async fn change_on_machine(
         stop,
         &cancellation,
     )
+    .await;
+    vec![(machine_id, container_id, changed)]
+}
+
+/// Start each of `olds`, the copies `run` stopped partway on `machine_id`, through one
+/// Restore of that run.
+async fn hand_back(
+    client: Client,
+    machine_id: MachineId,
+    run: DeploymentLogId,
+    service: QualifiedService,
+    olds: Vec<ContainerId>,
+) -> Vec<Changed> {
+    let restored = client.restore_handoff(&machine_id, &run, &service).await;
+    join_all(olds.into_iter().map(|old| {
+        let (client, restored) = (&client, &restored);
+        async move {
+            let started = cleanup::after_restore(client, &machine_id, &old, restored)
+                .await
+                .and_then(admitted);
+            (machine_id, old, started)
+        }
+    }))
     .await
-    {
-        Ok(()) => Ok(MachineSuccess {
-            machine_id,
-            value: container_id,
-        }),
-        Err(error) => Err(MachineFailure {
-            machine_id,
-            error: ContainerOperationFailure {
-                container_id,
-                error,
-            },
-        }),
-    }
 }
 
 async fn change_container_rpc(
@@ -1975,7 +2036,7 @@ async fn change_container_rpc(
     action: ContainerAction,
     stop: StopOptions,
     cancellation: &CancellationToken,
-) -> Result<(), RpcError> {
+) -> Result<Option<HandedBack>, RpcError> {
     match action {
         ContainerAction::Start => cleanup::user_start(client, machine_id, container_id)
             .await
@@ -1986,17 +2047,23 @@ async fn change_container_rpc(
                 .and_then(admitted)
         }
         ContainerAction::Stop => {
-            cleanup::user_stop(client, machine_id, container_id, stop, cancellation).await
+            cleanup::user_stop(client, machine_id, container_id, stop, cancellation)
+                .await
+                .map(|()| None)
         }
         ContainerAction::Remove => {
-            cleanup::user_remove(client, machine_id, container_id, cancellation).await
+            cleanup::user_remove(client, machine_id, container_id, cancellation)
+                .await
+                .map(|()| None)
         }
     }
 }
 
-fn admitted(started: UserStarted) -> Result<(), RpcError> {
+fn admitted(started: UserStarted) -> Result<Option<HandedBack>, RpcError> {
     match started {
-        UserStarted::In | UserStarted::Running => Ok(()),
+        UserStarted::In | UserStarted::Running => Ok(None),
+        UserStarted::Restored => Ok(Some(HandedBack::Restored)),
+        UserStarted::KeptReplacement(_) => Ok(Some(HandedBack::KeptReplacement)),
         UserStarted::NotIn(health) => Err(RpcError::unavailable("The Container started but did not pass its healthcheck, so proxies do not route to it.").with_details(health
                 .and_then(ployz_core::HealthVerdict::into_failure)
                 .map_or(Value::Null, |failure| json!(failure)))),
@@ -2006,6 +2073,24 @@ fn admitted(started: UserStarted) -> Result<(), RpcError> {
 #[cfg(test)]
 #[path = "cluster_tests.rs"]
 mod tests;
+
+/// A copy a Service action changed.
+#[derive(Clone, Debug)]
+pub struct ChangedCopy {
+    pub container_id: ContainerId,
+    /// How a start ended for a copy a Deploy stopped partway.
+    pub handed_back: Option<HandedBack>,
+}
+
+/// How a start ended for a copy a Deploy stopped partway.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandedBack {
+    /// The old version runs again, healthy and routed.
+    Restored,
+    /// That Deploy's new copy is routed, so it stays and the old copy stays stopped.
+    KeptReplacement,
+}
 
 #[derive(Clone, Debug)]
 pub struct ContainerOperationFailure {

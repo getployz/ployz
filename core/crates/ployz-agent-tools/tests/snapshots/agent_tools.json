@@ -2611,7 +2611,7 @@
       "title": "Restart a Service"
     },
     {
-      "description": "Start a Service's stopped containers. Running ones are left as they are.",
+      "description": "Start a Service's stopped containers. Running ones are left as they are. After a deploy stopped partway, it brings the old version back instead, and that deploy can no longer change the Service on those Servers.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

@@ -4,10 +4,11 @@ use std::time::Duration;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
-    CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
-    StopOptions, Unacked,
+    CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HandoffOutcome, HandoffsRestored,
+    HealthVerdict, MachineId, QualifiedService, RestoreStep, RoutesRead, RpcError, RpcErrorCode,
+    RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
 };
+use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -720,6 +721,10 @@ pub(crate) enum UserStarted {
     /// Started outside rotation; its health is the caller's to wait for.
     Running,
     NotIn(Option<HealthVerdict>),
+    /// A Restore of the Deploy that stopped it put it back, healthy and In.
+    Restored,
+    /// A Restore left it stopped, since that Deploy's new copy is In.
+    KeptReplacement(ContainerId),
 }
 
 pub(crate) async fn user_stop<C: CopyLifecycle>(
@@ -768,17 +773,92 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
     stopped(client, &copy, stop).await
 }
 
+/// Start a copy. One a Deploy stopped partway for its new copy comes back through a
+/// Restore of that Deploy, after which the copy's Machine refuses that Deploy for good.
 pub(crate) async fn user_start<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
     container_id: &ContainerId,
 ) -> Result<UserStarted, RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
-    let copy = Copy::observed(&observed);
-    if !routable(&observed) {
+    let Some(run) = observed.handed_off.clone() else {
+        return start_observed(client, &observed).await;
+    };
+    let restored = client
+        .restore_handoff(machine_id, &run, &observed.identity())
+        .await;
+    after_restore(client, machine_id, container_id, &restored).await
+}
+
+/// Start `old` once a Restore of the Deploy that stopped it answered `restored`. A copy
+/// the Restore left to someone else's stop or Out starts as any copy does.
+pub(crate) async fn after_restore<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    old: &ContainerId,
+    restored: &Result<HandoffsRestored, RpcError>,
+) -> Result<UserStarted, RpcError> {
+    let restored = restored
+        .as_ref()
+        .map_err(|error| not_brought_back(old, error.clone()))?;
+    let outcome = restored
+        .copies
+        .iter()
+        .find(|copy| copy.old == *old)
+        .map(|copy| &copy.outcome);
+    match outcome {
+        Some(HandoffOutcome::Restored) => Ok(UserStarted::Restored),
+        Some(HandoffOutcome::KeptReplacement { replacement }) => {
+            Ok(UserStarted::KeptReplacement(*replacement))
+        }
+        Some(HandoffOutcome::Failed { step, message }) => {
+            let error = match step {
+                RestoreStep::RemoveReplacement => RpcError::conflict(message.clone()),
+                RestoreStep::StartOld | RestoreStep::BringOldIn => {
+                    RpcError::unavailable(message.clone())
+                }
+            };
+            Err(not_brought_back(
+                old,
+                error.with_details(json!({ "step": step })),
+            ))
+        }
+        Some(HandoffOutcome::Released) | None => {
+            start_observed(client, &observe(client, machine_id, old).await?).await
+        }
+    }
+}
+
+/// Whether a Restore of a run in `marked`, each beside the Machine it stopped a copy on,
+/// also takes `copy`: one that run made there for its new version and hasn't routed.
+pub(crate) fn restore_owns(
+    copy: &ContainerObservation,
+    marked: &BTreeSet<(MachineId, DeploymentLogId)>,
+) -> bool {
+    copy.handed_off.is_none()
+        && *copy.rotation() != CopyRotation::In
+        && copy
+            .deploy_label()
+            .is_some_and(|run| marked.contains(&(copy.machine_id, run)))
+}
+
+fn not_brought_back(container_id: &ContainerId, error: RpcError) -> RpcError {
+    let message = with_reason(
+        format_args!("Container {container_id} was not brought back"),
+        &error.message,
+    );
+    error.with_message(message)
+}
+
+async fn start_observed<C: CopyLifecycle>(
+    client: &C,
+    observed: &ContainerObservation,
+) -> Result<UserStarted, RpcError> {
+    let copy = Copy::observed(observed);
+    if !routable(observed) {
         return run_pending(client, &copy).await;
     }
-    if never_in(&observed) {
+    if never_in(observed) {
         run_pending(client, &copy).await?;
         return Err(not_admitted(&copy));
     }

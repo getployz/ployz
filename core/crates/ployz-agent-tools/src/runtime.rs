@@ -436,7 +436,7 @@ service_act_tool!(
     ServiceVerb::Start,
     Gate::Never,
     idempotent = true,
-    "Start a Service's stopped containers. Running ones are left as they are."
+    "Start a Service's stopped containers. Running ones are left as they are. After a deploy stopped partway, it brings the old version back instead, and that deploy can no longer change the Service on those Servers."
 );
 service_act_tool!(
     ServiceStop,

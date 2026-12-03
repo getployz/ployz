@@ -100,6 +100,8 @@ enum Call {
     /// Limits of a running Container changed in place.
     UpdateLimits(MachineId, ContainerId),
     UpdatePlacement(MachineId, ContainerId),
+    /// A Restore of this run's hand-offs on the Machine.
+    Restore(MachineId, DeploymentLogId),
 }
 
 #[derive(Clone)]
@@ -147,6 +149,8 @@ struct Recorded {
     /// The copy its Machine recorded as made to take this one's place, as a Server
     /// advertising the replacement record keeps it.
     replaced_by: Option<ContainerId>,
+    /// The run that handed it off to a stop-first replacement, as its owner marks it.
+    handed_off: Option<DeploymentLogId>,
 }
 
 impl Recorded {
@@ -163,6 +167,7 @@ impl Recorded {
             stopped: false,
             present: true,
             replaced_by: observed.replaced_by,
+            handed_off: observed.handed_off.clone(),
         }
     }
 
@@ -436,6 +441,7 @@ impl Scripted {
                 stopped: false,
                 present: true,
                 replaced_by: None,
+                handed_off: None,
             },
         );
         self
@@ -517,6 +523,17 @@ impl Scripted {
         self
     }
 
+    /// `run` stopped the copy for a stop-first replacement, and its owner marked it.
+    fn with_handoff(mut self, container_id: &ContainerId, run: &DeploymentLogId) -> Self {
+        self.copies
+            .get_mut()
+            .unwrap()
+            .get_mut(container_id)
+            .expect("hand-off on a recorded copy")
+            .handed_off = Some(run.clone());
+        self
+    }
+
     /// The copy was created in a slot keyed `key`, as the daemon labels it.
     fn with_key(mut self, container_id: &ContainerId, key: &str) -> Self {
         self.copies
@@ -594,12 +611,13 @@ impl Scripted {
             .entry(observed.container_id)
             .or_insert_with(|| Recorded::of(&observed));
         let (rotation, r#gen, deploy) = (copy.rotation.clone(), copy.r#gen, copy.deploy.clone());
-        let replaced_by = copy.replaced_by;
+        let (replaced_by, handed_off) = (copy.replaced_by, copy.handed_off.clone());
         observed
             .try_update(|parts| {
                 parts.rotation = Some(rotation);
                 parts.r#gen = Some(r#gen);
                 parts.replaced_by = replaced_by;
+                parts.handed_off = handed_off;
                 if let Some(deploy) = deploy {
                     parts
                         .labels
@@ -1207,6 +1225,7 @@ impl Scripted {
                     stopped: false,
                     present: true,
                     replaced_by: None,
+                    handed_off: None,
                 },
             );
         }
@@ -1271,7 +1290,8 @@ impl Scripted {
                 | Call::Inspect(..)
                 | Call::RemoveVolume(_)
                 | Call::UpdateLimits(..)
-                | Call::UpdatePlacement(..) => {}
+                | Call::UpdatePlacement(..)
+                | Call::Restore(..) => {}
             }
         }
         answer
@@ -1534,6 +1554,59 @@ impl CopyLifecycle for Scripted {
                 panic!("scripted inspect requires Observed or Error")
             }
         }
+    }
+
+    /// As an owner restores: a copy `run` made that is In stays, and each copy `run`
+    /// handed off is left as it is; otherwise those copies go and each handed-off copy
+    /// runs In again.
+    async fn restore_handoff(
+        &self,
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<ployz_core::HandoffsRestored, RpcError> {
+        unit(self.next(Call::Restore(*machine_id, run.clone())))?;
+        let mut copies = self.copies.lock().unwrap();
+        let here = |copy: &Recorded| {
+            copy.present && copy.machine_id == *machine_id && copy.service == *service
+        };
+        let replacement = copies
+            .iter()
+            .find(|(_, copy)| {
+                here(copy) && copy.deploy.as_ref() == Some(run) && copy.rotation == CopyRotation::In
+            })
+            .map(|(id, _)| *id);
+        let olds = copies
+            .iter()
+            .filter(|(_, copy)| here(copy) && copy.handed_off.as_ref() == Some(run))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        if replacement.is_none() {
+            for copy in copies.values_mut() {
+                if here(copy) && copy.deploy.as_ref() == Some(run) {
+                    copy.present = false;
+                }
+            }
+        }
+        let restored = olds
+            .into_iter()
+            .map(|old| {
+                let copy = copies.get_mut(&old).unwrap();
+                copy.handed_off = None;
+                let outcome = match replacement {
+                    Some(replacement) => {
+                        ployz_core::HandoffOutcome::KeptReplacement { replacement }
+                    }
+                    None => {
+                        copy.rotation = CopyRotation::In;
+                        copy.stopped = false;
+                        ployz_core::HandoffOutcome::Restored
+                    }
+                };
+                ployz_core::HandoffRestored { old, outcome }
+            })
+            .collect();
+        Ok(ployz_core::HandoffsRestored { copies: restored })
     }
 
     async fn read_routes_batch(

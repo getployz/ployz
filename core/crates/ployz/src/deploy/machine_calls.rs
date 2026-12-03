@@ -6,14 +6,14 @@ use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
-    DockerVolumeId, EnsuredContainer, EnvironmentValues, HealthVerdict, ImagePulled,
-    IngressDoorsSet, InspectContainerRequest, ListContainersRequest, MachineFailure, MachineId,
-    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    ObservationGap, ObservationGapReason, ObservationKind, PartialResult, PrivateAccessSet,
-    QualifiedService, ReadRoutesBatchRequest, RemoveVolumeRequest, ResolvedServiceSpec,
-    RoutesBatch, RoutesRead, RpcError, RunTarget, SealedLogin, SetIngressDoorsRequest,
-    SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
-    UpdateContainerPlacementRequest, op,
+    DeploymentLogId, DockerVolumeId, EnsuredContainer, EnvironmentValues, HandoffsRestored,
+    HealthVerdict, ImagePulled, IngressDoorsSet, InspectContainerRequest, ListContainersRequest,
+    MachineFailure, MachineId, MachineName, MachineObservation, MachineTarget,
+    MembershipObservation, Namespace, ObservationGap, ObservationGapReason, ObservationKind,
+    PartialResult, PrivateAccessSet, QualifiedService, ReadRoutesBatchRequest, RemoveVolumeRequest,
+    ResolvedServiceSpec, RestoreHandoffRequest, RoutesBatch, RoutesRead, RpcError, RunTarget,
+    SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
+    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
@@ -149,6 +149,15 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         container_id: &ContainerId,
     ) -> Result<ContainerDetails, RpcError>;
+    /// Ask `machine_id` to put back each copy of `service` that `run` stopped for a
+    /// stop-first replacement there, refusing that run's later changes to the Service on
+    /// it for good.
+    async fn restore_handoff(
+        &self,
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<HandoffsRestored, RpcError>;
     /// What each Machine's proxy routes for each of `services`, as `observer` reads it
     /// under one membership sample: the entry Machine this client reaches when `None`.
     async fn read_routes_batch(
@@ -425,6 +434,23 @@ impl CopyLifecycle for Client {
         )
         .await
         .map_err(crate::connect::rpc_error)
+    }
+
+    async fn restore_handoff(
+        &self,
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<HandoffsRestored, RpcError> {
+        self.call_shared::<op::RestoreHandoff>(
+            RestoreHandoffRequest {
+                run: run.clone(),
+                service: service.clone(),
+            },
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(|error| crate::cluster::answered_by(machine_id, error))
     }
 
     async fn read_routes_batch(
@@ -806,6 +832,15 @@ impl CopyLifecycle for Approved {
         self.client
             .inspect_container(machine_id, container_id)
             .await
+    }
+
+    async fn restore_handoff(
+        &self,
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<HandoffsRestored, RpcError> {
+        self.client.restore_handoff(machine_id, run, service).await
     }
 
     async fn read_routes_batch(

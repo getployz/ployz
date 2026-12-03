@@ -14,7 +14,7 @@ use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cluster::HealthWaitError,
+    cluster::{ChangedCopy, HandedBack, HealthWaitError},
     ui::{Cell, Gaps, Table, Tone},
 };
 use ployz_core::EnvironmentValues;
@@ -584,6 +584,8 @@ struct ChangedContainer {
     service: QualifiedService,
     machine_id: MachineId,
     container_id: ContainerId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handed_back: Option<HandedBack>,
 }
 
 #[derive(Serialize)]
@@ -663,20 +665,35 @@ async fn apply_service_action(
             .change_observed_service(service, action, signal.clone(), timeout, cancellation)
             .await;
         for success in outcomes.successes {
-            crate::ui::stream(format_args!(
-                "{} {} on {}.",
-                past(action),
-                service.identity,
-                server(names, &success.machine_id)
-            ));
+            let on = server(names, &success.machine_id);
+            let ChangedCopy {
+                container_id,
+                handed_back,
+            } = success.value;
+            match handed_back {
+                Some(HandedBack::Restored) => crate::ui::stream(format_args!(
+                    "Brought back the old version of {} on {on}.",
+                    service.identity
+                )),
+                Some(HandedBack::KeptReplacement) => crate::ui::stream(format_args!(
+                    "Kept the new version of {} on {on}: it was already serving.",
+                    service.identity
+                )),
+                None => crate::ui::stream(format_args!(
+                    "{} {} on {on}.",
+                    past(action),
+                    service.identity
+                )),
+            }
             rows.push(ChangedContainer {
                 action: action.to_string(),
                 service: service.identity.clone(),
                 machine_id: success.machine_id,
-                container_id: success.value,
+                container_id,
+                handed_back,
             });
-            if service_container_ids.contains(&success.value) {
-                changed.push((success.machine_id, success.value));
+            if handed_back.is_none() && service_container_ids.contains(&container_id) {
+                changed.push((success.machine_id, container_id));
             }
         }
         for failure in outcomes.failures {
@@ -838,7 +855,9 @@ pub(super) fn restart_command(command: Command) -> Command {
 }
 
 pub(super) fn start_command(command: Command) -> Command {
-    super::store::scoped(base(command, "Start a Service's stopped containers")).arg(services())
+    super::store::scoped(base(command, "Start a Service's stopped containers"))
+        .long_about("Start a Service's stopped containers. After a deploy stopped partway, it brings the old version back instead, and that deploy can no longer change the Service on those Servers, even if it is still running.")
+        .arg(services())
 }
 
 pub(super) fn stop_command(command: Command) -> Command {

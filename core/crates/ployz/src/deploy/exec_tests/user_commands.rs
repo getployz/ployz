@@ -77,6 +77,15 @@ impl CopyLifecycle for Recording {
         self.fake.inspect_container(machine_id, container_id).await
     }
 
+    async fn restore_handoff(
+        &self,
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<ployz_core::HandoffsRestored, RpcError> {
+        self.fake.restore_handoff(machine_id, run, service).await
+    }
+
     async fn read_routes_batch(
         &self,
         observer: Option<&MachineId>,
@@ -1168,4 +1177,99 @@ async fn a_user_command_whose_proxy_wait_fails_says_so_word_for_word() {
         );
         assert_eq!(error.message, message, "{command:?} {rotation:?}");
     }
+}
+
+/// The copy a stop-first Deploy stopped partway, `old`, beside that Deploy's own copy
+/// `new` on the same Server.
+fn stopped_partway(run: &DeploymentLogId, new: CopyRotation, steps: Vec<Step>) -> Recording {
+    let (machine, old, made) = (machine('a'), container('1'), container('2'));
+    let fake = Scripted::new(steps)
+        .with_copy(&machine, &old, CopyRotation::Held(run.clone()))
+        .with_copy(&machine, &made, new)
+        .with_deploy(&made, run)
+        .with_handoff(&old, run);
+    fake.record(old, |copy| copy.stopped = true);
+    Recording::of(fake)
+}
+
+fn inspected_stopped() -> Step {
+    observed(Call::Inspect(machine('a'), container('1')), exited(0))
+}
+
+/// Starting it beside the Deploy's unrouted new copy would leave two copies writing one
+/// Volume, so it comes back through a Restore of that Deploy, which removes the new copy.
+#[tokio::test(start_paused = true)]
+async fn start_restores_a_copy_a_deploy_stopped_partway_rather_than_start_it_beside_the_new_one() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let steps = vec![
+        inspected_stopped(),
+        ok(Call::Restore(machine('a'), run.clone())),
+    ];
+
+    let ran = run_command(
+        Command::Start,
+        stopped_partway(&run, CopyRotation::Pending, steps),
+    )
+    .await;
+
+    assert_eq!(ran.answer.unwrap(), Some(UserStarted::Restored));
+    assert!(
+        ran.wants.is_empty(),
+        "nothing starts it beside the new copy: {:?}",
+        ran.wants
+    );
+    assert_eq!(ran.rotation, Some(CopyRotation::In));
+    assert_eq!(ran.fake.rotation(&container('2')), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_keeps_a_copy_stopped_once_the_deploy_that_stopped_it_routes_its_new_copy() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let steps = vec![
+        inspected_stopped(),
+        ok(Call::Restore(machine('a'), run.clone())),
+    ];
+
+    let ran = run_command(
+        Command::Start,
+        stopped_partway(&run, CopyRotation::In, steps),
+    )
+    .await;
+
+    assert_eq!(
+        ran.answer.unwrap(),
+        Some(UserStarted::KeptReplacement(container('2')))
+    );
+    assert!(ran.wants.is_empty(), "{:?}", ran.wants);
+    assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
+    assert_eq!(ran.fake.rotation(&container('2')), Some(CopyRotation::In));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restore_that_fails_starts_nothing_and_says_the_copy_was_not_brought_back() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let steps = vec![
+        inspected_stopped(),
+        failed(
+            Call::Restore(machine('a'), run.clone()),
+            "the Server restarted",
+        ),
+    ];
+
+    let ran = run_command(
+        Command::Start,
+        stopped_partway(&run, CopyRotation::Pending, steps),
+    )
+    .await;
+
+    let error = ran.answer.unwrap_err();
+    assert_eq!(
+        error.message,
+        format!(
+            "Container {} was not brought back: the Server restarted",
+            container('1')
+        )
+    );
+    assert!(ran.wants.is_empty(), "{:?}", ran.wants);
+    assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
 }
