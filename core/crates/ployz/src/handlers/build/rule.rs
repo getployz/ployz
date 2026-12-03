@@ -62,6 +62,9 @@ impl CheckedIn {
 pub(super) enum CheckIns {
     Every {
         builds: Vec<CheckedIn>,
+        /// How long the run may still build, as Cloud counts it from the check-in.
+        #[serde(default, rename = "budgetMs")]
+        budget_ms: Option<u64>,
         #[serde(default)]
         failed: Vec<Unstartable>,
     },
@@ -75,12 +78,33 @@ pub(super) struct Unstartable {
     pub(super) message: String,
 }
 
+/// What a run's check-in answered.
+pub(super) struct Taken {
+    pub(super) builds: Vec<CheckedIn>,
+    pub(super) failed: Vec<Unstartable>,
+    pub(super) budget: std::time::Duration,
+}
+
 impl CheckIns {
-    /// The builds to run, and the ones the run took that failed before they could.
-    pub(super) fn builds(self) -> (Vec<CheckedIn>, Vec<Unstartable>) {
+    /// The builds the run took, the ones that failed before they could start, and how
+    /// long it may build; an older Cloud says nothing of the last, and the run takes
+    /// `fallback`.
+    pub(super) fn taken(self, fallback: std::time::Duration) -> Taken {
         match self {
-            Self::Every { builds, failed } => (builds, failed),
-            Self::One(build) => (vec![*build], Vec::new()),
+            Self::Every {
+                builds,
+                budget_ms,
+                failed,
+            } => Taken {
+                builds,
+                failed,
+                budget: budget_ms.map_or(fallback, std::time::Duration::from_millis),
+            },
+            Self::One(build) => Taken {
+                builds: vec![*build],
+                failed: Vec::new(),
+                budget: fallback,
+            },
         }
     }
 }

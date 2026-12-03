@@ -996,6 +996,9 @@ struct StepsReport {
     /// A rule build's image token, in its final report.
     #[serde(default)]
     image_token: Option<String>,
+    /// A final report with no image whose run stopped it at its build budget.
+    #[serde(default)]
+    out_of_time: bool,
 }
 
 #[derive(Deserialize)]
@@ -1044,6 +1047,7 @@ pub async fn github_report(
             None
         }
         (None, platforms) => platforms.map(|platforms| match platforms.is_empty() {
+            true if report.out_of_time => RunEnd::OutOfTime,
             true => RunEnd::Failed,
             false => RunEnd::Built {
                 platforms,
@@ -1150,6 +1154,7 @@ pub async fn github_finish(
             let ended = build.ended.as_ref().map(|ended| match ended {
                 RunEnd::Built { platforms, .. } => EndedRun::Built(platforms),
                 RunEnd::Failed => EndedRun::Failed,
+                RunEnd::OutOfTime => EndedRun::OutOfTime,
             });
             let Some(ending) = github_build::after_read(ended, look, read) else {
                 return Ok(GithubFinish::Waiting);

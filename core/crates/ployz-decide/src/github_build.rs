@@ -51,6 +51,8 @@ pub enum GrantRead {
 pub enum EndedRun<B> {
     Built(B),
     Failed,
+    /// The run stopped it at its build budget.
+    OutOfTime,
 }
 
 /// Why a build is passed on when a sealed value needs a newer Ployz than the runner or
@@ -167,6 +169,7 @@ pub fn after_read<B>(
     Some(match (pushed, ended) {
         (Some(pushed), Some(EndedRun::Built(run))) => Ending::Built { pushed, run },
         (_, Some(EndedRun::Failed)) => Ending::Failed(Why::StepFailed),
+        (_, Some(EndedRun::OutOfTime)) => Ending::Failed(Why::RanOutOfTime),
         _ if look == GithubLook::Budget => Ending::Skipped(Why::RanOutOfTime),
         _ => Ending::Skipped(Why::EndedWithoutPushing),
     })

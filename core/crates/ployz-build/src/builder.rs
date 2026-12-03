@@ -856,7 +856,7 @@ fn forget_state_in(
         environment: &environment,
         working_dir: &working,
         deadline: crate::Deadline::starting_now(crate::CLEANUP_TIMEOUT),
-        cancellation: None,
+        cancellation: Some(cancellation),
         progress: None,
         recorder: Some(&recorder),
     };
