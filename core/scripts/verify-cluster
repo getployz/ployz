@@ -257,10 +257,13 @@ def attach_fake_github(run, backend, nodes):
     origin = next(line.split("=", 1)[1] for line in environment if line.startswith("PLOYZ_VERIFY_GITHUB_ORIGIN="))
     run["fake_github"] = origin
     for node in nodes:
-        backend.tunnel(node, urllib.parse.urlsplit(origin).port)
+        reaches = lambda: not backend.exec(node, ["curl", "-fsS", "-o", "/dev/null", origin + "/.well-known/jwks"],  # noqa: E731
+                                           check=False, timeout=10).returncode
+        if not reaches():
+            backend.tunnel(node, urllib.parse.urlsplit(origin).port)
         backend.exec(node, ["sh", "-ec", 'echo "$1" > /etc/default/ployz-verify-github', "attach", origin])
         deadline = time.monotonic() + 30
-        while backend.exec(node, ["curl", "-fsS", "-o", "/dev/null", origin + "/.well-known/jwks"], check=False, timeout=10).returncode:
+        while not reaches():
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"{node['name']} cannot reach the fake GitHub at {origin} through its forward")
             time.sleep(1)
