@@ -388,14 +388,20 @@ where
                     caddy,
                     marker: Marker::fresh(),
                 };
-                let mut caddy_started_mid_write = false;
                 let (pass, result) = match connect().await {
                     Ok(Some(admin)) => match admin.marker().await {
                         Err(error) => (
                             PassOutcome::Unanswered,
                             Err(ApplyError::BeforeServing(error)),
                         ),
-                        Ok(live) if load.skip(&input, Through::Admin(live.as_ref())) => {
+                        Ok(live)
+                            if load.skip(
+                                &input,
+                                Through::Admin {
+                                    live: live.as_ref(),
+                                },
+                            ) =>
+                        {
                             (PassOutcome::Cached { addresses }, Ok(()))
                         }
                         Ok(_) => {
@@ -406,7 +412,6 @@ where
                                 Some(&admin),
                             )
                             .await;
-                            // A failure after the load leaves its certificates loaded.
                             let applied = match &result {
                                 Ok(()) => {
                                     certificates.accept(&input.projection);
@@ -423,16 +428,16 @@ where
                                 }
                                 Err(ApplyError::BeforeServing(
                                     caddy::Error::Http(_) | caddy::Error::Superseded,
-                                )) => Applied::Unknown,
+                                )) => Applied::MayHaveLanded,
                                 Err(ApplyError::BeforeServing(
                                     caddy::Error::Io(_)
                                     | caddy::Error::Json(_)
                                     | caddy::Error::Unconfirmed(_),
                                 )) => Applied::BeforeServing(Probe::Unchanged),
                             };
-                            let live = admin.marker().await.ok().flatten();
+                            let marker_after = admin.marker().await.ok().flatten();
                             let result = match result {
-                                Ok(()) if live.as_ref() != Some(&input.marker) => {
+                                Ok(()) if marker_after.as_ref() != Some(&input.marker) => {
                                     Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
                                         "Caddy restarted or took another load before its config file was written",
                                     )))
@@ -443,7 +448,7 @@ where
                                 input,
                                 addresses,
                                 applied,
-                                live,
+                                marker_after,
                             };
                             (pass, result)
                         }
@@ -455,12 +460,12 @@ where
                         let validated = certificates.loaded_only(&input.projection);
                         let applied =
                             apply_caddy::<A>(&validated, &input.marker, &config_file, None).await;
-                        caddy_started_mid_write =
-                            applied.is_ok() && !matches!(connect().await, Ok(None));
-                        let pass = if applied.is_ok() && !caddy_started_mid_write {
-                            PassOutcome::Written { input }
-                        } else {
-                            PassOutcome::Unknown
+                        let pass = match applied {
+                            Err(_) => PassOutcome::WriteFailed,
+                            Ok(()) if matches!(connect().await, Ok(None)) => {
+                                PassOutcome::Written { input }
+                            }
+                            Ok(()) => PassOutcome::CaddyStarted,
                         };
                         (pass, applied)
                     }
@@ -470,7 +475,7 @@ where
                     ),
                 };
                 let through_admin = pass.through_admin();
-                let refused = pass.found_refusal();
+                let derives_again = pass.derives_again();
                 load = load.after(pass);
                 let addresses = load.claim(through_admin, no_caddy);
                 route_publishes.send_if_modified(|publishes| {
@@ -478,8 +483,7 @@ where
                     publishes.addresses = addresses;
                     changed
                 });
-                // Derive again without the refused.
-                if refused || caddy_started_mid_write {
+                if derives_again {
                     continue;
                 }
                 if let Err(error) = result {
@@ -545,7 +549,7 @@ fn route_acks(
         .iter()
         .filter_map(|site| Some(&site.publication.as_ref()?.owner))
         .collect();
-    let mut dialed = dials(projection, routes, Listeners::All);
+    let mut dialed = dials(projection, routes, Listeners::WithDoor);
     routes
         .iter()
         .map(|(service, route)| {
@@ -570,12 +574,10 @@ fn routed_addresses(projection: &IngressProjection, routes: &ProxyRoutes) -> Rou
     dials(projection, routes, Listeners::Public)
 }
 
-/// Which of Caddy's listeners count: the public ones `ployz status` shows, or every one,
-/// since a copy the Tunnel door dials must not stop either.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Listeners {
     Public,
-    All,
+    WithDoor,
 }
 
 fn dials(
@@ -591,7 +593,11 @@ fn dials(
             let endpoints = [HttpProtocol::Http, HttpProtocol::Https]
                 .into_iter()
                 .filter_map(|protocol| site.proxied(protocol))
-                .chain((listeners == Listeners::All).then(|| site.door()).flatten())
+                .chain(
+                    (listeners == Listeners::WithDoor)
+                        .then(|| site.door())
+                        .flatten(),
+                )
                 .flatten();
             Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
         })
