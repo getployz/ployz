@@ -220,7 +220,7 @@ export const actOnContainer = Effect.fn("ServiceAct.leg")(function* (
     if (!(yield* write(leg, "sent"))) return legs;
     const sent: Effect.Effect<readonly [LegStep, string | null], PloyzSdkError> = side === "stop"
       ? session.connected.stopContainer(leg.machine, leg.container).pipe(Effect.as(["done", leg.reason] as const))
-      : session.connected.startContainer(leg.machine, leg.container).pipe(
+      : session.connected.startContainer(leg.machine, leg.container, row.verb === "start" ? "start" : "restart").pipe(
         Effect.map((started) => STARTED[started](leg)),
       );
     const [step, reason] = yield* sent.pipe(

@@ -171,8 +171,11 @@ export interface PloyzSession {
   /** Every copy of every Volume the Cluster's Servers hold, read over this session. */
   readonly observeCopies: () => Effect.Effect<CopyObservation, PloyzSdkError>;
   readonly stopContainer: (machine: string, container: string) => Effect.Effect<void, PloyzSdkError>;
-  /** How a started Container ended up: past its healthcheck and serving, unconfirmed, or failing its healthcheck. */
-  readonly startContainer: (machine: string, container: string) => Effect.Effect<"serving" | "unconfirmed" | "unhealthy", PloyzSdkError>;
+  /**
+   * How a started Container ended up: past its healthcheck and serving, unconfirmed, or failing its healthcheck. Only a
+   * `start` brings back a copy a deploy stopped to replace.
+   */
+  readonly startContainer: (machine: string, container: string, of: "start" | "restart") => Effect.Effect<"serving" | "unconfirmed" | "unhealthy", PloyzSdkError>;
   readonly removeContainer: (machine: string, container: string) => Effect.Effect<void, PloyzSdkError>;
   readonly copyContainerImage: (
     source: MachineTarget,
@@ -423,7 +426,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     observeNamespace: (namespace) => sdkPromise("observe namespace", () => client.observeNamespace(namespace)),
     observeCopies: () => sdkPromise("observe copies", () => client.observeCopies()),
     stopContainer: (machine, container) => sdkPromise("stop container", () => client.stopContainer(machine, container)),
-    startContainer: (machine, container) => sdkPromise("start container", () => client.startContainer(machine, container)),
+    startContainer: (machine, container, of) => sdkPromise("start container", () => client.startContainer(machine, container, of)),
     removeContainer: (machine, container) => sdkPromise("remove container", () => client.removeContainer(machine, container)),
     copyContainerImage: (source, container, dest) =>
       sdkPromise("copy container image", () => client.copyContainerImage(source, container, dest)),

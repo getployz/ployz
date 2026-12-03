@@ -605,25 +605,40 @@ impl Started {
     }
 }
 
+/// The command a start of one copy is part of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartOf {
+    /// A start, which brings back a copy a deploy stopped to replace through a Restore of
+    /// that deploy.
+    Start,
+    /// The start half of a restart, which starts the copy as it is.
+    Restart,
+}
+
 /// Start Container `container` on `machine`, then wait until it is healthy or past its
 /// healthcheck deadline. A copy that serves is brought back into rotation once healthy.
-/// A copy a deploy stopped partway comes back through a Restore of that deploy, which
-/// can then no longer change the Service on `machine`.
+/// For a [`StartOf::Start`], a copy a deploy stopped to replace comes back through a
+/// Restore of that deploy, which can then no longer change the Service on `machine`.
 ///
 /// # Errors
 /// Returns the Machine's refusal, a Conflict for a copy out of rotation (deploy again)
-/// or one left stopped because that deploy's new copy serves, or the transport's error
-/// when it did not answer.
+/// or one left stopped because that deploy already switched to its new copy, or the
+/// transport's error when it did not answer.
 pub async fn start_one(
     session: &Session,
     machine: MachineId,
     container: ContainerId,
+    of: StartOf,
 ) -> Result<Started, RpcError> {
     let client = session.client()?;
     session
         .until_closed(async {
+            let started = match of {
+                StartOf::Start => cleanup::user_start(&client, &machine, &container).await?,
+                StartOf::Restart => cleanup::start_as_is(&client, &machine, &container).await?,
+            };
             Ok(
-                match cleanup::user_start(&client, &machine, &container).await? {
+                match started {
                     UserStarted::In | UserStarted::HandedBack(HandedBack::Restored) => {
                         Started::Serving
                     }

@@ -183,17 +183,28 @@ impl Client {
             .map_err(rpc_to_napi)
     }
 
-    /// Start Container `container` on `machine` and wait for its healthcheck the way a
-    /// Deploy does. Answers `serving` when it passed or there is none, `unconfirmed` when
-    /// its health could not be read, or `unhealthy` when it failed its healthcheck or did
-    /// not pass it in time.
+    /// Start Container `container` on `machine` for a `start` or a `restart`, and wait for
+    /// its healthcheck the way a Deploy does. Only a `start` brings back a copy a deploy
+    /// stopped to replace, through a Restore of that deploy. Answers `serving` when it
+    /// passed or there is none, `unconfirmed` when its health could not be read, or
+    /// `unhealthy` when it failed its healthcheck or did not pass it in time.
     ///
     /// # Errors
     /// Returns the Machine's refusal, or the transport's error when it did not answer.
     #[napi(ts_return_type = "Promise<'serving' | 'unconfirmed' | 'unhealthy'>")]
-    pub async fn start_container(&self, machine: String, container: String) -> Result<String> {
+    pub async fn start_container(
+        &self,
+        machine: String,
+        container: String,
+        #[napi(ts_arg_type = "'start' | 'restart'")] of: String,
+    ) -> Result<String> {
         let (machine, container) = ids(&machine, &container)?;
-        ployz::sdk::agent::start_one(&self.inner, machine, container)
+        let of = match of.as_str() {
+            "start" => ployz::sdk::agent::StartOf::Start,
+            "restart" => ployz::sdk::agent::StartOf::Restart,
+            other => return Err(invalid_argument(format!("{other} is not start or restart"))),
+        };
+        ployz::sdk::agent::start_one(&self.inner, machine, container, of)
             .await
             .map(|started| started.as_str().to_owned())
             .map_err(rpc_to_napi)

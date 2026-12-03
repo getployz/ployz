@@ -796,6 +796,15 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     after_restore(client, machine_id, container_id, &restored).await
 }
 
+/// Start the copy as it is, never through a Restore.
+pub(crate) async fn start_as_is<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+) -> Result<UserStarted, RpcError> {
+    start_observed(client, &observe(client, machine_id, container_id).await?).await
+}
+
 pub(crate) async fn after_restore<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
