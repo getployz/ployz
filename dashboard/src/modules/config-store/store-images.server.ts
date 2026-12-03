@@ -11,7 +11,7 @@ import { pinImageDigests } from "#/modules/runtime/ployz.server";
 export const freshImages = Effect.fn("ConfigStore.freshImages")(function* <V extends ImagesView, E, R>(
   store: ConfigStore, organizationId: string, view: V, reread: Effect.Effect<V, E, R>,
 ) {
-  const stale = [...new Set(view.images.filter((image) => image.stale).map((image) => image.tag))];
+  const stale = [...new Set(view.images.filter((image) => image.stale && image.running !== undefined).map((image) => image.tag))];
   if (stale.length === 0) return view;
   const found = yield* Effect.forEach(stale, (tag) => pinImageDigests([tag]).pipe(
     Effect.map((pinned) => pinned.flatMap(({ tag, image }) => {

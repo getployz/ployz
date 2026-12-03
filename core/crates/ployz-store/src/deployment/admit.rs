@@ -697,6 +697,8 @@ fn reapply(
     let mut kept = BTreeMap::new();
     for service in &running {
         crate::build::pin_running(tx, (id, &summary.id), service)?;
+    }
+    for service in &shipping.services {
         let ServiceSource::Image { image, .. } = &service.config.source else {
             continue;
         };
