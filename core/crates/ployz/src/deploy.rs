@@ -512,9 +512,11 @@ pub struct DeploySnapshot {
     /// unknown, so only a [`Census`] can show a Service absent from them.
     pub unasked: BTreeSet<MachineId>,
     /// The read of the Namespace on every Server, taken beside a snapshot with Servers
-    /// unasked, or what a re-read roster shows a full snapshot couldn't read. `None`
-    /// when the snapshot listed every Server and nothing else needs reading.
+    /// unasked. `None` when the snapshot listed every Server.
     pub census: Option<Census>,
+    /// Servers the entry's rows say take calls that this full snapshot's listing didn't
+    /// cover, or the entry when those rows are unread. A prune skips on any.
+    pub prune_unread: BTreeMap<MachineId, RpcError>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -534,6 +536,7 @@ impl DeploySnapshot {
         self.census
             .iter()
             .flat_map(|census| &census.unanswered)
+            .chain(&self.prune_unread)
             .map(|(machine, error)| (*machine, error))
     }
 

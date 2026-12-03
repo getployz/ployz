@@ -647,19 +647,17 @@ async fn plan_scoped(
     intent: &DeployIntent,
     census: CensusLane,
     pruning_through: Option<MachineId>,
-    rows: &Result<ployz_core::RuntimeView, RpcError>,
+    rows: &Rows,
 ) -> Result<DeployPlan, planning::Widen> {
-    let view = rows
-        .as_ref()
-        .map_err(|error| planning::Widen::RowsUnread(error.clone()))?;
+    let view = match rows {
+        Rows::Read(view) => view,
+        Rows::Unsupported => return Err(planning::Widen::PredatesRows),
+        Rows::Unread(error) => return Err(planning::Widen::RowsUnread(error.clone())),
+    };
     let scope = planning::scope(intent, view, machines)?;
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
     let cut = vouch_for_unasked(census.cut(), &scope)?;
-    let unanswered = uncovered(
-        &snapshot,
-        &cut,
-        pruning_through.map(|entry| (entry, roster_in(rows, entry))),
-    );
+    let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
     snapshot.census = Some(super::Census {
         containers: cut.containers,
         unanswered,
@@ -677,12 +675,23 @@ async fn plan_scoped(
         .map_err(refused)
 }
 
-async fn read_rows(client: &Client) -> Result<ployz_core::RuntimeView, RpcError> {
-    tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
+enum Rows {
+    Read(ployz_core::RuntimeView),
+    Unsupported,
+    Unread(RpcError),
+}
+
+async fn read_rows(client: &Client) -> Rows {
+    let read = tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
         .await
         .unwrap_or_else(|_| {
             Err(RpcError::unavailable("the entry's store didn't answer in time").timed_out_call())
-        })
+        });
+    match read {
+        Ok(view) => Rows::Read(view),
+        Err(error) if error.code == ployz_core::RpcErrorCode::Unsupported => Rows::Unsupported,
+        Err(error) => Rows::Unread(error),
+    }
 }
 
 async fn read_scope(
@@ -733,21 +742,42 @@ fn vouch_for_unasked(
     }
 }
 
-/// The roster as the entry's rows hold it. The rows are read after the census starts,
-/// so they show every Server that began taking calls before then.
-fn roster_in(
-    rows: &Result<ployz_core::RuntimeView, RpcError>,
-    entry: MachineId,
-) -> Result<Vec<MachineObservation>, RpcError> {
-    let view = rows.as_ref().map_err(Clone::clone)?;
+/// The roster a prune checks its receipts against.
+enum Roster {
+    /// The Deploy prunes nothing.
+    Unchecked,
+    Read(Vec<MachineObservation>),
+    Unread {
+        entry: MachineId,
+        why: RpcError,
+    },
+    /// The entry has no rows to hold one beyond the roster its listing used.
+    PredatesRows,
+}
+
+fn roster_in(rows: &Rows, pruning_through: Option<MachineId>) -> Roster {
+    let Some(entry) = pruning_through else {
+        return Roster::Unchecked;
+    };
+    let view = match rows {
+        Rows::Read(view) => view,
+        Rows::Unsupported => return Roster::PredatesRows,
+        Rows::Unread(why) => {
+            return Roster::Unread {
+                entry,
+                why: why.clone(),
+            };
+        }
+    };
     if view
         .incomplete(ployz_core::RowKind::Machine)
         .next()
         .is_some()
     {
-        return Err(RpcError::unavailable(
-            "the entry holds Server rows it can't decode",
-        ));
+        return Roster::Unread {
+            entry,
+            why: RpcError::unavailable("the entry holds Server rows it can't decode"),
+        };
     }
     let roster = view
         .machines()
@@ -757,28 +787,30 @@ fn roster_in(
             machine
         })
         .collect::<Vec<_>>();
-    // An entry with no membership sample serves every other Server Unknown.
+    if unsampled(&roster, entry) {
+        return Roster::Unread {
+            entry,
+            why: RpcError::unavailable(
+                "its rows held no membership sample when the deploy was planned",
+            ),
+        };
+    }
+    Roster::Read(roster)
+}
+
+fn unsampled(roster: &[MachineObservation], entry: MachineId) -> bool {
     let mut peers = roster
         .iter()
         .filter(|machine| machine.machine.id != entry)
         .peekable();
-    if peers.peek().is_some()
+    peers.peek().is_some()
         && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)
-    {
-        return Err(RpcError::unavailable(
-            "its rows held no membership sample when the deploy was planned",
-        ));
-    }
-    Ok(roster)
 }
 
-/// Each Server a prune can't read: one the first roster or `roster` says takes calls
-/// that has neither a full listing nor a census receipt, or the entry when `roster` is
-/// unread. Without a roster, the census's misses outside the listing.
 fn uncovered(
     snapshot: &DeploySnapshot,
     cut: &CensusCut,
-    roster: Option<(MachineId, Result<Vec<MachineObservation>, RpcError>)>,
+    roster: Roster,
 ) -> BTreeMap<MachineId, RpcError> {
     let named_gap = snapshot
         .unobserved_required()
@@ -799,11 +831,9 @@ fn uncovered(
             .map(|(machine, error)| (*machine, error.clone()))
             .collect::<BTreeMap<_, _>>()
     };
-    let Some((entry, roster)) = roster else {
-        return missed();
-    };
     match roster {
-        Ok(roster) => snapshot
+        Roster::Unchecked | Roster::PredatesRows => missed(),
+        Roster::Read(roster) => snapshot
             .machines
             .iter()
             .chain(&roster)
@@ -821,7 +851,7 @@ fn uncovered(
                 (machine, why)
             })
             .collect(),
-        Err(why) => {
+        Roster::Unread { entry, why } => {
             let mut missed = missed();
             missed.insert(entry, why);
             missed
@@ -925,26 +955,16 @@ async fn gather_deploy_snapshot(
     client: &mut Client,
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
-    rows: Option<Result<ployz_core::RuntimeView, RpcError>>,
+    rows: Option<Rows>,
     pruning_through: Option<MachineId>,
 ) -> Result<DeploySnapshot, DeployError> {
     let mut snapshot = read_live(client, machines, intent).await?;
-    // An entry that predates runtime rows has no roster beyond the one the listing used.
-    let carried = pruning_through.zip(rows.as_ref().filter(
-        |rows| !matches!(rows, Err(error) if error.code == ployz_core::RpcErrorCode::Unsupported),
-    ));
-    if let Some((entry, rows)) = carried {
-        let unanswered = uncovered(
+    if let Some(rows) = &rows {
+        snapshot.prune_unread = uncovered(
             &snapshot,
             &CensusCut::default(),
-            Some((entry, roster_in(rows, entry))),
+            roster_in(rows, pruning_through),
         );
-        if !unanswered.is_empty() {
-            snapshot.census = Some(super::Census {
-                containers: Vec::new(),
-                unanswered,
-            });
-        }
     }
     let gaps = snapshot.listing_gaps().next().is_some()
         || snapshot.volume_snapshot.gaps().next().is_some();
@@ -953,8 +973,9 @@ async fn gather_deploy_snapshot(
             Some(rows) => rows,
             None => read_rows(client).await,
         };
-        snapshot.known_namespace_holders =
-            rows.ok().and_then(|view| namespace_holders(&view, intent));
+        if let Rows::Read(view) = rows {
+            snapshot.known_namespace_holders = namespace_holders(&view, intent);
+        }
     }
     Ok(snapshot)
 }

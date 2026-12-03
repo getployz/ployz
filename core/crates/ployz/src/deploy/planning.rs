@@ -1058,6 +1058,8 @@ pub(super) enum Widen {
     Removals,
     #[error("the client hasn't entered a Server")]
     NoEntry,
+    #[error("the entry predates runtime rows")]
+    PredatesRows,
     #[error("the entry's runtime rows didn't read: {0}")]
     RowsUnread(RpcError),
     #[error("the entry holds runtime rows it can't decode")]
@@ -1229,9 +1231,6 @@ fn replaces_a_serving_copy_there(operation: &DeployOperation, snapshot: &DeployS
     })
 }
 
-/// Another Namespace's publisher of the hostname may not have reached the entry's rows,
-/// so only a copy that already publishes it as this Service, with the claim's signing
-/// priority, vouches for the claim.
 fn claims_a_hostname_anew(
     operation: &DeployOperation,
     snapshot: &DeploySnapshot,
@@ -1240,7 +1239,7 @@ fn claims_a_hostname_anew(
     let Some(spec) = operation.spec() else {
         return false;
     };
-    let predecessor = snapshot.containers.iter().find(|copy| {
+    let vouching_copy = snapshot.containers.iter().find(|copy| {
         Some(copy.container_id) == operation.container_id()
             && copy.machine_id == operation.machine_id()
             && copy.namespace == intent.namespace
@@ -1248,7 +1247,7 @@ fn claims_a_hostname_anew(
             && copy.signed() == intent.options.signs(&spec.name)
     });
     explicit_ingress_hosts(&spec.ports).any(|hostname| {
-        !predecessor.is_some_and(|copy| {
+        !vouching_copy.is_some_and(|copy| {
             explicit_ingress_hosts(&copy.resolved_spec.ports).any(|held| held == hostname)
         })
     })

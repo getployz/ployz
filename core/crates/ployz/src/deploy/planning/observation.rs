@@ -156,8 +156,6 @@ pub(super) fn warnings(
             });
         }
     }
-    // The census asked these only for what the prune may remove, so their silence
-    // skips the prune and leaves this Deploy's work whole.
     warnings.extend(snapshot.census_misses().map(|(machine_id, error)| {
         DeployWarning::ObservationFailed {
             gap: None,

@@ -1297,6 +1297,7 @@ pub(crate) fn snapshot_from_partial(
         known_namespace_holders: None,
         unasked: BTreeSet::new(),
         census: None,
+        prune_unread: BTreeMap::new(),
     })
 }
 
@@ -1940,7 +1941,6 @@ pub(crate) async fn list_namespace_on(
     only_this_namespace_from(machine_id, &namespace, listed.containers)
 }
 
-/// A daemon that predates the Namespace filter lists every Namespace.
 fn only_this_namespace_from(
     machine_id: MachineId,
     namespace: &ployz_core::Namespace,
