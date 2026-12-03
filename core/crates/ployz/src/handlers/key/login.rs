@@ -56,8 +56,15 @@ impl LoginKey {
                 return Ok(Self::Own(key::public(&secret)));
             }
             key::store(&request, &key::generate())?;
-            let Some(secret) = key::load(&request)? else {
-                continue;
+            let secret = match key::load(&request) {
+                Ok(Some(secret)) => secret,
+                Ok(None) => continue,
+                Err(key::KeyError::Read { source, .. })
+                    if source.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
             };
             if key::load(&own)?.is_some() {
                 continue;
@@ -77,12 +84,12 @@ impl LoginKey {
         }
     }
 
-    /// Make a requested key this computer's Device key once `step` says it may sign with it.
-    /// A Device key already there is never replaced.
+    /// Make a requested key this computer's Device key, once a Server trusts it or there is
+    /// none to refuse it. A Device key already there is never replaced.
     ///
     /// # Errors
     /// Fails when a key can't be written or the request removed.
-    pub(in crate::handlers) fn keep(&self, step: &DeviceStep) -> Result<(), Error> {
+    pub(in crate::handlers) fn keep(&self) -> Result<(), Error> {
         let Self::Requested {
             secret,
             own,
@@ -91,9 +98,6 @@ impl LoginKey {
         else {
             return Ok(());
         };
-        if !step.keeps_key {
-            return Ok(());
-        }
         if !key::store(own, secret)? && key::load(own)?.as_ref() != Some(secret) {
             return Ok(());
         }
@@ -115,8 +119,6 @@ impl LoginKey {
 pub(in crate::handlers) struct DeviceStep {
     code: CheckCode,
     status: &'static str,
-    #[serde(skip)]
-    keeps_key: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -149,9 +151,10 @@ impl DeviceStep {
     }
 }
 
-/// File this computer's Device `key` with Cloud for the Servers that don't trust it yet,
-/// then, unless every Server already does or `wait` is false, wait for a passkey's approval
-/// on the sign-in page and hand it to each of them. `shown` says the page link was already
+/// File this computer's Device `login` key with Cloud for the Servers that don't trust it
+/// yet, then, unless every Server already does or `wait` is false, wait for a passkey's
+/// approval on the sign-in page and hand it to each of them. The key is kept as this
+/// computer's Device key once a Server trusts it. `shown` says the page link was already
 /// printed with the sign-in.
 ///
 /// # Errors
@@ -160,11 +163,12 @@ impl DeviceStep {
 pub(in crate::handlers) async fn trust_this_device(
     leaf: &clap::ArgMatches,
     signed_in: &SignedIn,
-    key: DeviceKey,
+    login: &LoginKey,
     shown: bool,
     wait: bool,
     out: &ui::Follow,
 ) -> Result<DeviceStep, Error> {
+    let key = login.public();
     let code = key.check_code();
     let credential = &Credential::Device(signed_in.clone());
     let url = format!(
@@ -172,10 +176,9 @@ pub(in crate::handlers) async fn trust_this_device(
         page(&format!("{}/device", signed_in.cloud), key),
         signed_in.organization.slug
     );
-    let step = |status, keeps_key, servers, gaps| DeviceStep {
+    let step = |status, servers, gaps| DeviceStep {
         code,
         status,
-        keeps_key,
         url: None,
         servers,
         gaps,
@@ -187,20 +190,21 @@ pub(in crate::handlers) async fn trust_this_device(
                 "{} This computer isn't approved on your servers.",
                 error.report().message
             ));
-            return Ok(step("skipped", false, Vec::new(), Gaps::default()));
+            return Ok(step("skipped", Vec::new(), Gaps::default()));
         }
         Err(error) if error.report().code == RpcErrorCode::Unavailable => {
             ui::note(format_args!(
                 "{} This computer isn't approved on your servers yet; run ployz login again once one is back.",
                 error.report().message
             ));
-            return Ok(step("unreachable", false, Vec::new(), Gaps::default()));
+            return Ok(step("unreachable", Vec::new(), Gaps::default()));
         }
         Err(error) => return Err(error),
     };
     let Some(mut client) = client else {
         file(credential, key, None).await?;
-        return Ok(step("no_servers", true, Vec::new(), Gaps::default()));
+        login.keep()?;
+        return Ok(step("no_servers", Vec::new(), Gaps::default()));
     };
     let mut roster = Roster::read(&mut client).await?;
     let mut missing: Vec<KeyMember> = roster
@@ -210,9 +214,11 @@ pub(in crate::handlers) async fn trust_this_device(
         .map(|member| member.key)
         .collect();
     missing.sort_by_key(|member| member.id);
-    let trusted = missing.len() < roster.members.len();
     let cluster = roster.cluster()?;
     file(credential, key, Some((cluster, &missing))).await?;
+    if missing.len() < roster.members.len() {
+        login.keep()?;
+    }
     let unread = std::mem::take(&mut roster.gaps);
     if missing.is_empty() {
         let status = if unread.is_complete() {
@@ -220,12 +226,12 @@ pub(in crate::handlers) async fn trust_this_device(
         } else {
             "partial"
         };
-        return Ok(step(status, trusted, Vec::new(), unread));
+        return Ok(step(status, Vec::new(), unread));
     }
     if !wait {
         return Ok(DeviceStep {
             url: Some(url),
-            ..step("pending", trusted, Vec::new(), unread)
+            ..step("pending", Vec::new(), unread)
         });
     }
     if !shown {
@@ -256,12 +262,10 @@ pub(in crate::handlers) async fn trust_this_device(
     } else {
         "partial"
     };
-    Ok(step(
-        status,
-        trusted || !answers.is_empty(),
-        answered(&roster.reach, answers),
-        gaps,
-    ))
+    if !answers.is_empty() {
+        login.keep()?;
+    }
+    Ok(step(status, answered(&roster.reach, answers), gaps))
 }
 
 async fn file(

@@ -107,9 +107,7 @@ pub(super) fn login(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::
             "Signed in to {} as {} in Organization {}.",
             signed_in.cloud, signed_in.account.email, signed_in.organization.slug
         ));
-        let device =
-            trust_this_device(matches, &signed_in, key.public(), shown, wait, &out).await?;
-        key.keep(&device)?;
+        let device = trust_this_device(matches, &signed_in, &key, shown, wait, &out).await?;
         let report = SignInReport {
             status: "signed_in",
             cloud: &signed_in.cloud,
