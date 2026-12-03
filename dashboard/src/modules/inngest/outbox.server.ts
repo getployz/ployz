@@ -40,8 +40,7 @@ const deliver = (eventId: string) =>
 
 /**
  * Writes `event` in the caller's transaction and sends it once that commits. A send that fails leaves the row for
- * the sweep; the request stays committed either way. `detach` answers without waiting for the send. An id already
- * written sends nothing more, so of two callers racing with one id only the first sends.
+ * the sweep; the request stays committed either way. `detach` answers without waiting for the send.
  */
 export const enqueueEvent = Effect.fn("Outbox.enqueue")(function* (event: OutboxEvent, delivery: "await" | "detach" = "await") {
   const { drizzle } = yield* Database;

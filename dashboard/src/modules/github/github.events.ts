@@ -105,7 +105,8 @@ export const createGithubBuildRunCompletedEvent = ({ id, runId }: { id: string; 
 
 /**
  * The id of a run attempt's end, the same from its runner's final report and from GitHub's `workflow_run`, so Inngest
- * keeps the first: a walk over several builds stops for good when one build's end reaches it twice at once.
+ * keeps the first: a walk over several builds stops for good when one build's end reaches it twice at once
+ * (https://github.com/inngest/inngest/issues/5216).
  */
 export const githubRunEndedId = (runId: number, runAttempt: number) => `github-run-${runId}-${runAttempt}`;
 

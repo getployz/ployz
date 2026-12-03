@@ -365,7 +365,6 @@ it.live("a Store build's start, check-in and finish reach a Server of the pairin
     expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, ATTEMPT, RUN);
   }), 60_000);
 
-// A walk over several builds stops for good when one build's end reaches it twice at once.
 it.live("a run attempt's end wakes the walk once when its runner's report and GitHub's workflow_run arrive together", () =>
   Effect.gen(function* () {
     const inngest = new Inngest({ id: "store-github-run-ended" });

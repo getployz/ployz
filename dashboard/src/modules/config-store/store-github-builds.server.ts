@@ -593,7 +593,7 @@ const runnerClaims = Effect.fn("StoreGithub.claims")(function* (request: Request
   if (!token) return yield* new Unauthorized();
   const claims = yield* verifyGithubOidcToken(token, config.app.url.origin).pipe(Effect.mapError(() => new Unauthorized()));
   const runner = { repository_id: claims.repository_id, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
-  return { claims: runner, runAttempt: Number(claims.run_attempt) };
+  return { claims: runner, runAttempt: claims.run_attempt };
 });
 
 const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder." });
