@@ -191,6 +191,7 @@ mod tests {
                 log_driver: log_driver.map(str::to_owned),
                 admission: None,
                 replaced_by: None,
+                handed_off: None,
             })
             .unwrap()
         };

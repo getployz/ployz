@@ -1060,6 +1060,11 @@ impl Observation {
             .ok_or_else(|| Error::SpecNotFound(*container_id))?;
         let rotation = rotation.unwrap_or_default();
         let replaced_by = self.specs.replaced_by(container_id).await?;
+        let handed_off = self
+            .specs
+            .handoff(container_id)
+            .await?
+            .map(|handoff| handoff.run);
         let r#gen = labels::generation(labels);
 
         let environment = inspected.config.as_ref().and_then(inspected_environment);
@@ -1152,6 +1157,7 @@ impl Observation {
                     .and_then(|log| log.typ.clone()),
                 admission: Some(admission),
                 replaced_by,
+                handed_off,
             })?;
         let oom_killed = inspected.oom_killed();
         Ok(InspectedRun {
