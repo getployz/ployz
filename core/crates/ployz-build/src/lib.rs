@@ -317,6 +317,7 @@ pub struct ImageContext {
 
 const INSPECT_CONTEXT: &str = "inspect Docker context";
 const INSPECT_IMAGE_STORE: &str = "inspect the image store";
+const REACH_DAEMON: &str = "reach the Docker daemon";
 
 /// Why a Build Attempt did not produce the image it was asked for.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
@@ -1213,8 +1214,7 @@ impl<'a> Docker<'a> {
         }
         // Resolve currentContext before any builder mutation.
         if self
-            .run(INSPECT_CONTEXT, &["context", "show"], Streams::Captured)
-            .map_err(BuildError::unanswered)?
+            .run(INSPECT_CONTEXT, &["context", "show"], Streams::Captured)?
             .trim()
             != "default"
         {

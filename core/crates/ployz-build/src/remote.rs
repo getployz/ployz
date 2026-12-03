@@ -169,15 +169,19 @@ impl BuildBlocker {
     pub const fn public(self) -> &'static str {
         match self {
             Self::Quarantined => {
-                "its builder waits for an earlier build's processes to stop. Stop them, or run ployz server build-cache-clear on it"
+                "an earlier build left its builder unrecovered. Check Docker is running on it, then run ployz server build-cache-clear there"
             }
             Self::Busy => "it's busy with another build. Deploy again once that finishes",
             Self::DockerUnavailable => "Docker isn't answering. Check Docker is running on it",
             Self::ContainerdStore => {
                 "Docker doesn't use the containerd image store. Turn it on, then deploy again"
             }
-            Self::CgroupV2 => "it doesn't run cgroup v2, which builds need",
-            Self::Platform => "it can't build for this service's platform",
+            Self::CgroupV2 => {
+                "it doesn't run cgroup v2, which builds need. Turn it on, or build on another server"
+            }
+            Self::Platform => {
+                "it can't build for this service's platform. Build on a server that can"
+            }
         }
     }
 }

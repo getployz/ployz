@@ -1530,6 +1530,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "text the build runner composes from the Build Grant Cloud signed",
     ),
     (
+        "CapabilityCheckError::Blocked.message",
+        "text a Server's daemon sent",
+    ),
+    (
         "CapabilityCheckError::RefusedByEnforcement.0",
         "text a Server's daemon sent",
     ),

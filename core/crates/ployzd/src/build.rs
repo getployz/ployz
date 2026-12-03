@@ -7,7 +7,7 @@ use crate::logs::RpcStream;
 use crate::sealed_env::{SealedRecord, SealingKeyStore};
 use ployz_build::{
     Access, Admission, BuildError, HostPolicy, Output, Progress, Stage,
-    remote::{self, Definition, Event, Input, Outcome},
+    remote::{self, BuildBlocker, Definition, Event, Input, Outcome},
 };
 use ployz_core::{BuildConcurrency, MachineId, OpaquePayload, OpenedSealed};
 use std::{
@@ -70,13 +70,18 @@ pub(crate) fn start(
         .await;
         let message = "Build terminal report exceeds the response size limit";
         let fallback = match &outcome {
-            Outcome::Unknown { stage, .. } => Outcome::Unknown {
+            Outcome::Unknown { stage, blocker, .. } => Outcome::Unknown {
                 stage: *stage,
                 message: message.into(),
                 work: Default::default(),
-                blocker: None,
+                blocker: *blocker,
             },
-            Outcome::Failed { stage, .. } => failed(*stage, message),
+            Outcome::Failed { stage, blocker, .. } => Outcome::Failed {
+                stage: *stage,
+                message: message.into(),
+                work: Default::default(),
+                blocker: *blocker,
+            },
             Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
             | Outcome::FreeImages { .. }
@@ -255,11 +260,11 @@ async fn attempt(
                     frame = requests.next() => return Err(failed(Stage::Queued, left_queue(frame)).with_work(work.clone())),
                     admitted = runner.admit(waiting) => match admitted {
                         Ok(permit) => permit,
-                        Err(reason) => return Err(failed(Stage::Queued, reason.to_string()).with_work(work.clone())),
+                        Err(reason) => return Err(queue_failed(&reason).with_work(work.clone())),
                     },
                 }
             }
-            Err(reason) => return Err(failed(Stage::Queued, reason.to_string()).with_work(work.clone())),
+            Err(reason) => return Err(queue_failed(&reason).with_work(work.clone())),
         };
         // Startup may still be cleaning abandoned slots. That is a queue wait:
         // the client hears Queued, so it waits past its initial deadline.
@@ -760,6 +765,17 @@ fn left_queue(frame: Option<Result<OpaquePayload, Status>>) -> &'static str {
     }
 }
 
+fn queue_failed(reason: &queue::QueueError) -> Outcome {
+    Outcome::Failed {
+        work: Default::default(),
+        stage: Stage::Queued,
+        message: reason.to_string(),
+        blocker: match reason {
+            queue::QueueError::Full | queue::QueueError::Expired => Some(BuildBlocker::Busy),
+            queue::QueueError::Stopping => None,
+        },
+    }
+}
 fn failed(stage: Stage, message: impl Into<String>) -> Outcome {
     Outcome::Failed {
         work: Default::default(),

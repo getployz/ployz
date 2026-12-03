@@ -835,6 +835,10 @@ if [ -f "$root/oversized-error" ] && [ "$1 $2" = 'info --format' ]; then
   /usr/bin/head -c 262144 /dev/zero | /usr/bin/tr '\000' x >&2
   exit 1
 fi
+if [ -f "$root/docker-down" ] && [ "$1" = info ]; then
+  echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2
+  exit 1
+fi
 if [ -f "$root/no-containerd" ] && [ "$1 $2 $3" = 'info --format {{{{json .}}}}' ]; then
   printf '%s\n' '{{"OSType":"linux","CgroupVersion":"2","Architecture":"x86_64","DriverStatus":[]}}'
   exit 0
