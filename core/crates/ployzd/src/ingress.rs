@@ -366,8 +366,10 @@ where
             (Ok(names), Ok(containers), Ok(rows)) => {
                 kept.keep(names);
                 kept.keep_signed(&containers.observations);
+                let incomplete = containers.incomplete_ids.into_iter().collect();
                 let containers = service_containers(containers.observations);
-                let (routes, projection) = next_pass(&machine, &containers, &rows, &reach, &kept);
+                let (routes, projection) =
+                    next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
                 let projection = certificates.quarantine(projection);
                 Ok((
                     newest_local_ingress(&machine, &containers),
@@ -534,11 +536,12 @@ where
 fn next_pass(
     machine: &Machine,
     containers: &[ServiceContainer],
+    incomplete: &BTreeSet<ContainerId>,
     certificates: &BTreeMap<CertificateHost, CertificateRow>,
     reach: &Reach,
     kept: &KeptNames,
 ) -> (ProxyRoutes, IngressProjection) {
-    let pass = reach.pass(containers, kept);
+    let pass = reach.pass(containers, incomplete, kept);
     let projection = IngressProjection::derive(machine, &pass.view, certificates, &pass.reachable);
     (pass.routes, projection)
 }

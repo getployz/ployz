@@ -929,7 +929,7 @@ fn a_routed_copy_withdrawn_for_its_stop_does_not_answer() {
 }
 
 #[test]
-fn a_routed_copy_out_of_view_keeps_answering() {
+fn a_routed_copy_whose_row_is_incomplete_keeps_answering_until_it_is_deleted() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let remote = MachineId::parse("b".repeat(32)).unwrap();
     let service = ServiceId::parse("d".repeat(32)).unwrap();
@@ -947,7 +947,7 @@ fn a_routed_copy_out_of_view_keeps_answering() {
     pending
         .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
         .unwrap();
-    inputs.observations = vec![observation(
+    let routed = observation(
         1,
         &remote,
         &service,
@@ -955,15 +955,22 @@ fn a_routed_copy_out_of_view_keeps_answering() {
         ContainerKind::ServiceContainer,
         running(HealthObservation::Healthy),
         Some([10, 210, 2, 2]),
-    )];
+    );
+    let routed_id = routed.container_id;
+    inputs.observations = vec![routed];
     let answers = |inputs: &mut ProjectionInputs| {
         addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A))
     };
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
 
     inputs.observations = vec![pending];
+    inputs.incomplete = BTreeSet::from([routed_id]);
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
+
+    inputs.incomplete.clear();
+
+    assert!(answers(&mut inputs).is_empty());
 }
 
 #[test]
@@ -1077,6 +1084,7 @@ fn a_name_that_ran_signed_answers_only_its_signed_copies_in_every_form() {
     inputs.load(Snapshot {
         observations: vec![signed, free, app],
         cluster: Some(ClusterName::parse("acme").unwrap()),
+        incomplete: BTreeSet::new(),
         kept: KeptNames::default(),
     });
     let projection = inputs.build();
@@ -1132,6 +1140,7 @@ fn a_name_stays_kept_after_its_signed_copy_is_gone() {
     from_row.load(Snapshot {
         observations: vec![free(2)],
         cluster: None,
+        incomplete: BTreeSet::new(),
         kept,
     });
     assert_nxdomain(plan(&from_row.build(), "db.app.internal.", RecordType::A));
@@ -1149,11 +1158,13 @@ fn a_name_stays_kept_after_its_signed_copy_is_gone() {
             Some([10, 210, 1, 1]),
         )],
         cluster: None,
+        incomplete: BTreeSet::new(),
         kept: KeptNames::default(),
     });
     seen.load(Snapshot {
         observations: vec![free(2)],
         cluster: None,
+        incomplete: BTreeSet::new(),
         kept: KeptNames::default(),
     });
     assert_nxdomain(plan(&seen.build(), "db.app.internal.", RecordType::A));
@@ -1180,6 +1191,7 @@ fn a_route_carried_from_before_a_name_was_kept_drops_its_unsigned_copy() {
     inputs.load(Snapshot {
         observations: vec![free.clone()],
         cluster: None,
+        incomplete: BTreeSet::new(),
         kept: KeptNames::default(),
     });
     assert_eq!(
@@ -1206,6 +1218,7 @@ fn a_route_carried_from_before_a_name_was_kept_drops_its_unsigned_copy() {
     inputs.load(Snapshot {
         observations: vec![free, pending],
         cluster: None,
+        incomplete: BTreeSet::new(),
         kept,
     });
     assert_nxdomain(plan(&inputs.build(), "db.app.internal.", RecordType::A));

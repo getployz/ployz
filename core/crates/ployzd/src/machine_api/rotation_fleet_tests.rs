@@ -1652,6 +1652,7 @@ async fn stale_evidence_keeps_in_copy_routed() {
     let routed_before = dns_reach
         .pass(
             &service_containers(fleet.store.containers().await.unwrap().observations),
+            &BTreeSet::new(),
             &KeptNames::default(),
         )
         .routes;
@@ -1668,6 +1669,7 @@ async fn stale_evidence_keeps_in_copy_routed() {
     let dns_routes = dns_reach
         .pass(
             &service_containers(fleet.store.containers().await.unwrap().observations),
+            &BTreeSet::new(),
             &KeptNames::default(),
         )
         .routes;
