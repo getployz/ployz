@@ -3074,7 +3074,7 @@ fn push_run(run_id: u64) -> ployz_store::GithubRun {
     ployz_store::GithubRun {
         run_id,
         run_url: format!("https://github.com/acme/web/actions/runs/{run_id}"),
-        workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+        workflow_ref: "getployz/build/.github/workflows/build.yml@refs/tags/v1".into(),
         repository: backend::repo_name("acme/web"),
         installation_id: 7,
         push: Some(true),
@@ -3085,7 +3085,8 @@ fn push_run(run_id: u64) -> ployz_store::GithubRun {
 fn push_claims(run_id: u64) -> ployz_store::GithubClaims {
     ployz_store::GithubClaims {
         repository_id: "11".into(),
-        job_workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+        workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+        job_workflow_ref: "getployz/build/.github/workflows/build.yml@refs/tags/v1".into(),
         run_id: run_id.to_string(),
         event_name: "push".into(),
     }

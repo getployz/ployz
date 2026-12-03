@@ -458,8 +458,11 @@ const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => E
     }
     const deadline = Date.now() + RERUN_WAIT_MS;
     for (;;) {
-      const now = yield* githubRunAttempt({ access, repositoryId: ask.repositoryId, runId });
-      if (now.attempt !== null && now.attempt > claim.from) {
+      // A read GitHub didn't answer is read again until the deadline.
+      const now = yield* githubRunAttempt({ access, repositoryId: ask.repositoryId, runId }).pipe(
+        Effect.catch((error) => Effect.logWarning("Could not read a push run's attempt.", error).pipe(Effect.as(null))),
+      );
+      if (now !== null && now.attempt !== null && now.attempt > claim.from) {
         return now.completed ? skipped(ask.build, UNSEEN_RERUN, attempt) : ran({ ...ask.run, attempt });
       }
       if (Date.now() >= deadline) return skipped(ask.build, UNSEEN_RERUN, attempt);
@@ -615,7 +618,7 @@ const runnerClaims = Effect.fn("StoreGithub.claims")(function* (request: Request
   const token = bearerToken(request.headers);
   if (!token) return yield* new Unauthorized();
   const claims = yield* verifyGithubOidcToken(token, config.app.url.origin).pipe(Effect.mapError(() => new Unauthorized()));
-  return { repository_id: claims.repository_id, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
+  return { repository_id: claims.repository_id, workflow_ref: claims.workflow_ref, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
 });
 
 const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder.", reason: "passed_on", userFacing: true });

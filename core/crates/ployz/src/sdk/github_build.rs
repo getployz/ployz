@@ -1895,6 +1895,7 @@ mod tests {
         let id = GithubBuildId::parse("00000000-0000-4000-8000-000000000001.web").unwrap();
         let claims = GithubClaims {
             repository_id: "1".into(),
+            workflow_ref: "acme/app/.github/workflows/ployz.yml@refs/heads/main".into(),
             job_workflow_ref: "acme/app/.github/workflows/ployz.yml@refs/heads/main".into(),
             run_id: "1".into(),
             event_name: "workflow_dispatch".into(),
@@ -1964,6 +1965,7 @@ mod tests {
         let (store, web, api) = held_by_one_run();
         let claims = GithubClaims {
             repository_id: "11".into(),
+            workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
             job_workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
             run_id: "77".into(),
             event_name: "push".into(),
