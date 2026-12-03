@@ -1121,23 +1121,20 @@ pub(crate) fn github_proven(
     .is_some())
 }
 
-/// The GitHub build run `run_id` holds while it builds, if any: a rule build's runner
-/// checks in naming only its run.
-pub(crate) fn github_by_run(
-    tx: &mut dyn Tx,
-    run_id: u64,
-) -> Result<Option<GithubBuildId>, RpcError> {
+/// Every GitHub build run `run_id` holds while it builds, by Deployment and then Service.
+fn held_by_run(tx: &mut dyn Tx, run_id: u64) -> Result<Vec<(GithubBuildId, Hold)>, RpcError> {
     // The run's JSON starts with its id, so this matches only that run, and the decode
     // below confirms it.
     let pattern = format!("%\"run_id\":{run_id},%");
     let rows = tx.query(
         "SELECT deployment_id, service, github FROM config_build \
-         WHERE status = ?1 AND github LIKE ?2",
+         WHERE status = ?1 AND github LIKE ?2 ORDER BY deployment_id, service",
         &[
             name_of(BuildStatus::Building).as_str().into(),
             pattern.as_str().into(),
         ],
     )?;
+    let mut held = Vec::new();
     for row in &rows {
         let Some(github) = row.optional_text(2)? else {
             continue;
@@ -1145,13 +1142,35 @@ pub(crate) fn github_by_run(
         let hold: GithubHold =
             serde_json::from_str(github).map_err(|_| error::corrupt("GitHub build"))?;
         if hold.run().run_id == run_id {
-            return Ok(Some(GithubBuildId {
+            let id = GithubBuildId {
                 deployment: row.parse(0, "build")?,
                 service: row.parse(1, "build")?,
-            }));
+            };
+            held.push((id, hold.hold()));
         }
     }
-    Ok(None)
+    Ok(held)
+}
+
+/// Whether run `run_id` still holds a build that has not had its final report: a run
+/// that builds several wakes their walks once, after the last.
+pub(crate) fn github_run_open(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {
+    Ok(held_by_run(tx, run_id)?
+        .iter()
+        .any(|(_, hold)| *hold != Hold::Reported))
+}
+
+/// The first GitHub build, by Deployment and then Service, that run `run_id` holds and
+/// that has not checked in: an older rule build's runner checks in naming only its run,
+/// and builds what this answers.
+pub(crate) fn github_by_run(
+    tx: &mut dyn Tx,
+    run_id: u64,
+) -> Result<Option<GithubBuildId>, RpcError> {
+    Ok(held_by_run(tx, run_id)?
+        .into_iter()
+        .find(|(_, hold)| *hold == Hold::Dispatched)
+        .map(|(id, _)| id))
 }
 
 /// What a GitHub build builds.
@@ -1253,6 +1272,10 @@ pub(crate) fn github_check_in(
     )
 }
 
+/// Why a build fails when its runner stopped it before taking its Build Grant; the log
+/// it sent says what stopped it.
+const STOPPED_BEFORE_GRANT: &str = "The runner stopped this build before it started";
+
 /// Take a batch of run `run_id`'s log after it checked in, until its final report.
 /// Lines already taken (a retried batch) are skipped. Returns how many it took.
 pub(crate) fn github_report(
@@ -1266,6 +1289,26 @@ pub(crate) fn github_report(
     let row = github_row(tx, &stored, id)?;
     let (run, started) = match row.building_on(run_id) {
         Some(GithubHold::CheckedIn { run, started }) => (run, started),
+        // A runner that stops a build before its grant reports that in its final report.
+        Some(GithubHold::Dispatched { .. }) if report.ended == Some(RunEnd::Failed) => {
+            let mut log = row.log.clone();
+            for line in &report.lines {
+                append(&mut log, line);
+            }
+            save_github(
+                tx,
+                id,
+                BuildStatus::Building,
+                row.message.as_deref(),
+                &log,
+                row.stage.github(),
+            )?;
+            let end = GithubEnd::Failed {
+                message: STOPPED_BEFORE_GRANT.to_owned(),
+            };
+            github_end(tx, id, Some(run_id), &end)?;
+            return Ok(report.lines.len() as u64);
+        }
         Some(GithubHold::Dispatched { .. }) => {
             return Err(error::conflict("This build has not checked in", json!({})));
         }

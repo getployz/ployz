@@ -413,6 +413,49 @@ it.live("a GitHub run's end wakes the walk once when its runner's report, GitHub
     expect(ended).toEqual([{ id: `github-run-${RUN}`, name: "github/build-run.completed", data: { runId: RUN } }]);
   }), 60_000);
 
+it.live("a run that builds two Services wakes their walks once, after the last one's report, and a failure before a grant ends only its own build", () =>
+  Effect.gen(function* () {
+    const inngest = new Inngest({ id: "store-github-two-builds" });
+    const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    const services = yield* storeTestCloud({ ...github.services, inngest });
+    const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(
+      Effect.provide(services),
+      Effect.provideService(GithubOidcKeys, { keys: Effect.succeed([jwk]) }),
+    );
+    vi.spyOn(yield* provided(cloudStore), "githubFinish").mockResolvedValue({ ended: { status: "failed", owed: false } });
+    yield* provided(Effect.all([seedStoreOrganization(ORGANIZATION), enrollStoreServer(ORGANIZATION)]));
+    const store = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
+    yield* Effect.promise(() => store.write(ORGANIZATION, {
+      command: "create_git_service", id: "00000000-0000-4000-8000-00000000b005", environment: here, name: "api", repository: "acme/web", branch: null,
+    }, acmeWeb()));
+    yield* Effect.promise(() => store.write(ORGANIZATION, {
+      command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
+    }, acmeWeb()));
+    yield* Effect.promise(() => store.githubBegin(DEPLOYMENT, ATTEMPT));
+    yield* Effect.promise(() => store.pinSources(DEPLOYMENT, { web: HEAD, api: HEAD }, ATTEMPT));
+    const API = `${DEPLOYMENT}.api`;
+    for (const build of [BUILD, API]) {
+      yield* Effect.promise(() => store.githubDispatched(build, {
+        run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
+      }));
+    }
+    const failed = (build: string) => recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${build}/steps`, {
+      method: "POST", headers: { authorization: `Bearer ${oidcToken()}` },
+    }), build, JSON.stringify({ from: 0, events: [{ at: 0, event: { Build: { Output: [104, 105, 10] } } }], platforms: [] }));
+    const wakes = () => sent.mock.calls.map(([event]) => event).filter((event) => !Array.isArray(event) && event.name === "github/build-run.completed");
+
+    // api's runner stopped before its grant: api fails, web still builds, and nothing wakes the run's walks.
+    yield* provided(failed(API));
+    const view = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: DEPLOYMENT }));
+    expect(view.builds.map(({ service, status }) => ({ service, status }))).toEqual(expect.arrayContaining([
+      { service: "api", status: "failed" }, { service: "web", status: "building" },
+    ]));
+    expect(wakes()).toEqual([]);
+
+    yield* provided(failed(BUILD));
+    expect(wakes()).toEqual([{ id: `github-run-${RUN}`, name: "github/build-run.completed", data: { runId: RUN } }]);
+  }), 60_000);
+
 it.live("a wake for a run GitHub still runs, and the Store hasn't seen end, leaves the build building", () =>
   Effect.gen(function* () {
     const services = yield* storeTestCloud(github.services);

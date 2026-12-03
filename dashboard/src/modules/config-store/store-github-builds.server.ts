@@ -643,7 +643,8 @@ const MAX_STEPS_REPORT_BYTES = 16 * 1024 * 1024;
 
 /**
  * A runner's batch of Build Steps for a Store build, into its build log. The final one (with `platforms`) ends the
- * build at once, its grant ended and its receipt written, and wakes the walk.
+ * build at once, its grant ended and its receipt written. The run's last final report wakes its walks: one wake per
+ * run, as GitHub's own end would bring, so a report never reads as the run ending for a build still on it.
  */
 export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(function* (request: Request, buildId: string, text: string) {
   const claims = yield* runnerClaims(request);
@@ -661,7 +662,11 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
         Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error)),
       );
     }
-    if (reported.ended) {
+    // Unread reads as open: the walks' own looks find the run's end.
+    const open = reported.ended && (yield* storeTry(() => store.githubRunOpen(build.run.run_id)).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
+    ));
+    if (reported.ended && !open) {
       yield* enqueueEventOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id), runId: build.run.run_id })).pipe(
         Effect.catch((error) => Effect.logWarning("Could not wake the walk for a reported GitHub build.", error)),
       );
@@ -730,7 +735,7 @@ export const grantRuleBuild = Effect.fn("StoreGithub.ruleGrant")(function* (requ
       Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a rule build.", error).pipe(Effect.as(null))),
     );
     const { machine } = yield* withDeployDial(build.organization, ({ connections, expect }) =>
-      store.githubRuleGrant(claims, ask, reader, connections, expect));
+      store.githubRuleGrant(buildId, claims, ask, reader, connections, expect));
     return { machine };
   }).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
 });

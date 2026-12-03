@@ -707,12 +707,20 @@ impl ConfigStore {
         self.storage.read(|tx| build::github_proven(tx, id, image))
     }
 
-    /// The GitHub build run `run_id` holds while it builds, if any.
+    /// The first GitHub build run `run_id` holds that has not checked in, if any.
     ///
     /// # Errors
     /// Returns a storage error.
     pub fn github_by_run(&self, run_id: u64) -> Result<Option<GithubBuildId>, RpcError> {
         self.storage.read(|tx| build::github_by_run(tx, run_id))
+    }
+
+    /// Whether run `run_id` still holds a build without its final report.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_run_open(&self, run_id: u64) -> Result<bool, RpcError> {
+        self.storage.read(|tx| build::github_run_open(tx, run_id))
     }
 
     /// What GitHub build `id` builds. In-process only: only the authorized runner

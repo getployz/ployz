@@ -460,7 +460,7 @@ pub async fn github_rule_check_in(
     connections: Vec<Connection>,
     expect: Option<ClusterExpectation>,
 ) -> Result<Dialed<RuleCheckIn>, RpcError> {
-    let (id, rule, built) = rule_build(&store, &claims, &commit).await?;
+    let (id, rule, built) = rule_build(&store, &claims, None, &commit).await?;
     let session = session(connections, expect).await?;
     let foreign = session.foreign();
     let contract = session.about().await;
@@ -507,21 +507,24 @@ pub struct RuleGranted {
     pub machine: String,
 }
 
-/// Relay a rule build's grant `ask` to a Machine with the build's Sealed values, still
-/// sealed, and `reader` for its head read. The Machine checks the token, the rule and the
-/// head before anything opens. Recorded as the run's check-in.
+/// Relay a rule build's grant `ask` for build `id`, which the run must hold, to a Machine
+/// with the build's Sealed values, still sealed, and `reader` for its head read. The
+/// Machine checks the token, the rule and the head before anything opens. Recorded as the
+/// run's check-in on that build.
 ///
 /// # Errors
-/// As [`github_rule_check_in`], plus the Machine's refusal.
+/// As [`github_rule_check_in`], plus `unauthenticated` for a build of another repository,
+/// workflow or run, and the Machine's refusal.
 pub async fn github_rule_grant(
     store: Arc<ConfigStore>,
+    id: GithubBuildId,
     claims: GithubClaims,
     ask: RuleAsk,
     reader: Option<ployz_core::GithubToken>,
     connections: Vec<Connection>,
     expect: Option<ClusterExpectation>,
 ) -> Result<Dialed<RuleGranted>, RpcError> {
-    let (id, rule, built) = rule_build(&store, &claims, &ask.commit.to_string()).await?;
+    let (id, rule, built) = rule_build(&store, &claims, Some(id), &ask.commit.to_string()).await?;
     if ask.service != id.service {
         return Err(ployz_core::RpcError::conflict(
             "The grant asks for another Service than its build's",
@@ -595,11 +598,12 @@ pub async fn github_rule_grant(
     })
 }
 
-/// The build run `claims` names holds, authorized, with its rule and inputs, once it
-/// pins `commit` and has no grant yet.
+/// Build `id`, or without one the first the run `claims` names holds, authorized for
+/// that run, with its rule and inputs, once it pins `commit` and has no grant yet.
 async fn rule_build(
     store: &Arc<ConfigStore>,
     claims: &GithubClaims,
+    id: Option<GithubBuildId>,
     commit: &str,
 ) -> Result<
     (
@@ -613,9 +617,12 @@ async fn rule_build(
     let claims = claims.clone();
     let commit = commit.to_owned();
     store_call(store, move |store| {
-        let id = store
-            .github_by_run(run_id)?
-            .ok_or_else(|| RpcError::not_found("No build holds this run yet".to_owned()))?;
+        let id = match id {
+            Some(id) => id,
+            None => store
+                .github_by_run(run_id)?
+                .ok_or_else(|| RpcError::not_found("No build holds this run yet".to_owned()))?,
+        };
         let build = store.github_authorize(&id, &claims)?;
         if build.status != BuildStatus::Building || build.grant.is_some() {
             return Err(ployz_core::RpcError::conflict(

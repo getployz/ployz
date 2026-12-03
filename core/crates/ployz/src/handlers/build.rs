@@ -154,7 +154,8 @@ fn build_under_rule(
         &runtime,
         &cancellation,
     );
-    // The build's one report, its end: Cloud reads the image token from it.
+    // The build's one report, its end: Cloud reads the image token from it. A failure
+    // before the grant ends the build too, with the log saying why.
     let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
         let body = FinalReport {
             from: 0,
@@ -162,22 +163,28 @@ fn build_under_rule(
             platforms,
             image_token: token.map(ployz_core::GithubToken::as_str),
         };
-        let sent = runtime.block_on(cloud.post::<Value>(
-            &oidc,
-            &format!("/api/builds/{}/steps", checked_in.build),
-            &body,
-        ));
-        if let Err(error) = sent {
-            crate::ui::warn_cause("Ployz Cloud did not take the build's report", &error);
-        }
+        runtime
+            .block_on(cloud.post::<Value>(
+                &oidc,
+                &format!("/api/builds/{}/steps", checked_in.build),
+                &body,
+            ))
+            .map(drop)
     };
     match built {
         Ok((pushed, token)) => {
-            report(&pushed.platforms, Some(&token));
-            pushed.print(Some(&token), out)
+            let reported = report(&pushed.platforms, Some(&token));
+            let done = pushed.print(Some(&token), out)?;
+            // The image is on the Server, but Cloud holds no end: the run fails so its
+            // walk settles the build from what the Server received.
+            reported
+                .map_err(|error| error.context("Ployz Cloud did not take the build's report"))?;
+            Ok(done)
         }
         Err(error) => {
-            report(&[], None);
+            if let Err(unreported) = report(&[], None) {
+                crate::ui::warn_cause("Ployz Cloud did not take the build's report", &unreported);
+            }
             Err(error)
         }
     }
@@ -417,7 +424,12 @@ impl Events {
     fn to(path: Option<&String>, reports: bool) -> std::io::Result<Self> {
         Ok(Self {
             file: path
-                .map(std::fs::File::create)
+                .map(|path| {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                })
                 .transpose()?
                 .map(std::sync::Mutex::new),
             recorded: (reports && path.is_some()).then(|| std::sync::Mutex::new(Vec::new())),
