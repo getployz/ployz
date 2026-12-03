@@ -104,6 +104,17 @@ pub(crate) fn pull_refused(error: crate::docker_image::RegistryPull) -> Error {
 }
 
 impl RuleDeployRefusal {
+    /// Why, when the build's GitHub token had expired: only a new build mints another.
+    pub(crate) fn reason(&self) -> Option<ployz_core::GateReason> {
+        matches!(
+            self,
+            Self::Proof(crate::github::oidc::ProofRefusal::Token(
+                crate::github::oidc::TokenRefusal::Lifetime(AuthorityRefusal::Expired)
+            ))
+        )
+        .then_some(ployz_core::GateReason::ProofExpired)
+    }
+
     /// What a person runs next, when approving the rule again is what fixes it: a stale,
     /// swapped or replayed proof is Cloud's to fix, not theirs.
     pub(crate) fn next(&self) -> Option<&'static str> {
