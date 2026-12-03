@@ -1100,6 +1100,135 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+/// Runs this fixture's Ingress Proxy copy from `spec`.
+fn wire_proxy(
+    state: &WatchState,
+    spec: impl FnOnce(ployz_core::ServiceId) -> ployz_core::ResolvedServiceSpec,
+) {
+    let mut containers = state.containers.lock().unwrap();
+    let proxy = containers
+        .iter_mut()
+        .find(|container| container.is_system_ingress())
+        .expect("watch fixture has an Ingress Proxy copy");
+    let spec = spec(proxy.resolved_spec.service_id);
+    proxy
+        .try_update(|parts| parts.resolved_spec = spec)
+        .unwrap();
+}
+
+/// The fenced-retries evidence each proxy row write carried, in order.
+fn evidence_writes(state: &WatchState) -> Vec<bool> {
+    state
+        .transactions
+        .lock()
+        .unwrap()
+        .iter()
+        .flatten()
+        .filter(|statement| statement.query.starts_with("INSERT INTO cluster"))
+        .map(|statement| {
+            let row: Value = serde_json::from_str(statement.params[1].as_str().unwrap()).unwrap();
+            row["fenced_retries"].as_bool().unwrap_or(false)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn only_a_caddy_that_restarts_from_the_json_config_publishes_fenced_retry_evidence() {
+    for joined in [true, false] {
+        let WatcherFixture {
+            machine,
+            state,
+            address,
+            server,
+            directory,
+        } = watcher_fixture().await;
+        wire_proxy(&state, |id| {
+            if joined {
+                crate::images::DoorSpecs::public(id).proxy
+            } else {
+                crate::images::legacy_caddy_for_tests("caddy:2")
+                    .to_resolved(id, ployz_core::ResolvedUpdateConfig::default())
+                    .unwrap()
+            }
+        });
+        let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+        let admin = TestAdmin::new(load_tx);
+        let shutdown = CancellationToken::new();
+        let watcher = tokio::spawn(watch_caddy(
+            machine.clone(),
+            ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+            no_down,
+            directory.join(CONFIG_FILE),
+            tokio::sync::watch::channel(Default::default()).0,
+            shutdown.clone(),
+            move || std::future::ready(Ok(Some(admin.clone()))),
+        ));
+
+        next_load(&mut load_rx).await;
+        state.wait_for_ack_transactions(1).await;
+        let expected: &[bool] = if joined { &[true] } else { &[] };
+        assert_eq!(evidence_writes(&state), expected, "joined: {joined}");
+
+        shutdown.cancel();
+        watcher.await.unwrap().unwrap();
+        server.abort();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_caddy_restarted_in_place_withdraws_its_fenced_retry_evidence_until_loaded_again() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    wire_proxy(&state, |id| crate::images::DoorSpecs::public(id).proxy);
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let admin = RestartsMidApply {
+        loads: load_tx,
+        running: Arc::default(),
+        restart_next: Arc::default(),
+    };
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        tokio::sync::watch::channel(Default::default()).0,
+        shutdown.clone(),
+        {
+            let admin = admin.clone();
+            move || std::future::ready(Ok(Some(admin.clone())))
+        },
+    ));
+    next_load(&mut load_rx).await;
+    state.wait_for_ack_transactions(1).await;
+    assert_eq!(evidence_writes(&state), [true]);
+
+    admin.restart_next.store(true, Ordering::SeqCst);
+    state.containers.lock().unwrap().push(observation(
+        2,
+        &machine.id,
+        "api",
+        Some([10, 210, 1, 3]),
+        vec![ingress("example.com", 80, HttpProtocol::Http)],
+    ));
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    next_load(&mut load_rx).await;
+    next_load(&mut load_rx).await;
+    state.wait_for_ack_transactions(3).await;
+    assert_eq!(evidence_writes(&state), [true, false, true]);
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
 #[tokio::test]
 async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
     let WatcherFixture {

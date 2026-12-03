@@ -258,17 +258,23 @@ fn skips_proxy_wait(
                 .all(|(of, spec)| of != service || one_target_per_hostname(spec))
         })
         .map(|(service, retiring)| {
-            let planned_in = snapshot
-                .containers
-                .iter()
-                .filter(|copy| copy.identity() == service && *copy.rotation() == CopyRotation::In)
+            let copies = || {
+                snapshot
+                    .containers
+                    .iter()
+                    .filter(|copy| copy.identity() == service)
+            };
+            let planned_in = copies()
+                .filter(|copy| *copy.rotation() == CopyRotation::In)
                 .map(|copy| copy.container_id)
                 .collect();
+            let known = copies().map(|copy| copy.container_id).collect();
             (
                 service,
                 super::cleanup::Unwaited {
                     planned_in,
                     retiring,
+                    known,
                 },
             )
         })
@@ -414,9 +420,33 @@ impl DeployPlan {
 
     #[cfg(test)]
     pub(super) fn with_skips_proxy_wait(mut self, services: &[QualifiedService]) -> Self {
+        let known: BTreeSet<ContainerId> = self
+            .operations
+            .iter()
+            .filter_map(|operation| match operation {
+                DeployOperation::ReplaceContainer(replacement) => {
+                    Some(replacement.old_container_id)
+                }
+                DeployOperation::RemoveContainer { container_id, .. } => Some(*container_id),
+                DeployOperation::PrepareVolumes { .. }
+                | DeployOperation::WaitHealthy { .. }
+                | DeployOperation::RunContainer { .. }
+                | DeployOperation::StopContainer { .. }
+                | DeployOperation::UpdateContainer(_)
+                | DeployOperation::StopHook { .. }
+                | DeployOperation::RunHook { .. }
+                | DeployOperation::RemoveVolume { .. } => None,
+            })
+            .collect();
         self.facts.skips_proxy_wait = services
             .iter()
-            .map(|service| (service.clone(), super::cleanup::Unwaited::default()))
+            .map(|service| {
+                let unwaited = super::cleanup::Unwaited {
+                    known: known.clone(),
+                    ..Default::default()
+                };
+                (service.clone(), unwaited)
+            })
             .collect();
         self.facts.fencing_servers = self.facts.machine_names.keys().copied().collect();
         self

@@ -5184,6 +5184,7 @@ enum Unsure {
     FourGoneCopiesListed,
     ProxyThePlanNeverSaw,
     BudgetNotLoaded,
+    CopyThePlanNeverSaw,
 }
 
 #[tokio::test(start_paused = true)]
@@ -5192,6 +5193,7 @@ async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies(
         Unsure::FourGoneCopiesListed,
         Unsure::ProxyThePlanNeverSaw,
         Unsure::BudgetNotLoaded,
+        Unsure::CopyThePlanNeverSaw,
     ] {
         let (first_server, second) = (machine('1'), machine('2'));
         let (kept, removed) = (container('a'), container('b'));
@@ -5204,23 +5206,26 @@ async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies(
         }
         .with_copy(&first_server, &removed, CopyRotation::In)
         .with_copy(&second, &kept, CopyRotation::In);
-        if let Unsure::FourGoneCopiesListed = unsure {
-            for gone in ['c', 'd', 'e', 'f'].map(container) {
-                client = client.with_copy(&first_server, &gone, CopyRotation::Out);
-                client
-                    .copies
-                    .get_mut()
-                    .unwrap()
-                    .get_mut(&gone)
-                    .unwrap()
-                    .present = false;
-                client.lingering.get_mut().unwrap().insert(gone, usize::MAX);
-            }
+        let gone = match unsure {
+            Unsure::FourGoneCopiesListed => &['c', 'd', 'e', 'f'][..],
+            Unsure::CopyThePlanNeverSaw => &['c'][..],
+            Unsure::ProxyThePlanNeverSaw | Unsure::BudgetNotLoaded => &[][..],
+        };
+        for gone in gone.iter().copied().map(container) {
+            client = client.with_copy(&first_server, &gone, CopyRotation::Out);
+            client
+                .copies
+                .get_mut()
+                .unwrap()
+                .get_mut(&gone)
+                .unwrap()
+                .present = false;
+            client.lingering.get_mut().unwrap().insert(gone, usize::MAX);
         }
         let plan = scaled_to_one(&client, FenceClaim::Fence, &[]);
         assert!(plan.facts().skips_proxy_wait.contains_key(&api()));
         match unsure {
-            Unsure::FourGoneCopiesListed => {}
+            Unsure::FourGoneCopiesListed | Unsure::CopyThePlanNeverSaw => {}
             Unsure::ProxyThePlanNeverSaw => {
                 client.acks.insert(machine('9'), Ack::Prompt);
             }

@@ -470,12 +470,14 @@ impl ProxyWait {
 pub(crate) struct Unwaited {
     pub(crate) planned_in: BTreeSet<ContainerId>,
     pub(crate) retiring: BTreeSet<ContainerId>,
+    /// The Service's copies in the plan's snapshot, whose specs the plan checked.
+    pub(crate) known: BTreeSet<ContainerId>,
 }
 
 /// Whether every proxy `read` names runs on a Server in `fencing`, has loaded the fenced
-/// retry budget, and lists at most [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it
-/// retries past all of them: those it lists that were neither planned In nor among `new`,
-/// and every copy this Deploy retires.
+/// retry budget, lists only copies the plan knows or `new`, and at most
+/// [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it retries past all of them: those it
+/// lists that were neither planned In nor among `new`, and every copy this Deploy retires.
 pub(crate) fn retries_cover(
     read: &RoutesRead,
     fencing: &BTreeSet<MachineId>,
@@ -487,6 +489,12 @@ pub(crate) fn retries_cover(
             fencing.contains(machine)
                 && read.fenced_retries.contains(machine)
                 && listed.as_ref().is_some_and(|listed| {
+                    if !listed
+                        .iter()
+                        .all(|copy| unwaited.known.contains(copy) || new.contains(copy))
+                    {
+                        return false;
+                    }
                     let stale: BTreeSet<&ContainerId> = listed
                         .iter()
                         .filter(|copy| !unwaited.planned_in.contains(copy) && !new.contains(copy))
