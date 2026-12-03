@@ -70,7 +70,7 @@ export function useVolumeCopies(organizationSlug: string, environment: Environme
     running,
     owed,
     copies,
-    holders: holdersOf(volume.id, members, lens.status === "observed" ? lens.machines : null, lens.volumeCopies),
+    holders: holdersOf(members, lens.status === "observed" ? lens.machines : null),
     servers: lens.machines.filter((machine) => machine.acceptsServices),
     accepting: members?.filter((member) => accepting.has(member.machine.id)).map((member) => member.machine.id) ?? [],
     floorless: members?.filter((member) => floorless.has(member.machine.id)).map((member) => member.machine.id) ?? [],
