@@ -90,6 +90,12 @@ pub(crate) fn env_token() -> Option<Result<String, LoginError>> {
     })
 }
 
+/// Whether `PLOYZ_TOKEN`, which no longer acts, is set while `PLOYZ_KEY` isn't.
+pub(crate) fn retired_token_set() -> bool {
+    env_token().is_none()
+        && std::env::var(crate::env::TOKEN).is_ok_and(|token| !token.trim().is_empty())
+}
+
 fn pasted(token: Option<String>) -> Option<String> {
     token
         .map(|token| token.trim().to_owned())

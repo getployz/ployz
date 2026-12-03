@@ -692,3 +692,35 @@ fn help_never_prints_the_cloud_urls_value() {
         assert!(!help.contains("EXAMPLE"), "{command:?}: {help}");
     }
 }
+
+/// CI that still sets only the 0.3 `PLOYZ_TOKEN` hears that it no longer works and how to
+/// make the CI key that replaces it, not that it should sign in.
+#[test]
+fn a_pre_04_ci_token_alone_names_the_ci_key_that_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ployz"))
+        .args([
+            "--ployz-config",
+            dir.path().join("config.yaml").to_str().unwrap(),
+        ])
+        .args(["org", "ls", "--json"])
+        .env("PLOYZ_TOKEN", "ployz_0123456789")
+        .env_remove("PLOYZ_KEY")
+        .env_remove("PLOYZ_LOGIN")
+        .output()
+        .unwrap();
+
+    let json = json_of(&output);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        json.pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap()
+            .starts_with("PLOYZ_TOKEN no longer works."),
+        "{json}"
+    );
+    assert_eq!(
+        json.pointer("/error/details/next").unwrap(),
+        "ployz key add --ci --env ENV --project PROJECT"
+    );
+}

@@ -193,7 +193,17 @@ pub(in crate::handlers) async fn trust_this_device(
         login.keep()?;
         return Ok(step("no_servers", Vec::new(), Gaps::default()));
     };
-    let mut roster = Roster::read(&mut client).await?;
+    let mut roster = match Roster::survey(&mut client).await? {
+        Ok(roster) => roster,
+        Err(outdated) => {
+            ui::warn(format!(
+                "{} need an upgrade before this computer can be approved on them. Run {}, then ployz login again.",
+                outdated.names(),
+                outdated.upgrade()
+            ));
+            return Ok(step("outdated", Vec::new(), Gaps::default()));
+        }
+    };
     let mut missing: Vec<KeyMember> = roster
         .members
         .iter()

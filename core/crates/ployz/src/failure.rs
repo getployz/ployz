@@ -494,6 +494,13 @@ impl From<LoginError> for Failure {
         {
             return Self::command(refused);
         }
+        let error = if matches!(error, LoginError::SignedOut)
+            && crate::cloud::account::retired_token_set()
+        {
+            LoginError::RetiredToken
+        } else {
+            error
+        };
         let hints = error.hints();
         hints
             .into_iter()

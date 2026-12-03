@@ -75,9 +75,24 @@ impl Roster {
     /// among the gaps.
     ///
     /// # Errors
-    /// Refuses naming the Members too old for scoped keys, and when the Members name no
-    /// Cluster key or two.
+    /// Refuses naming the Members too old for scoped keys, and when the Members can't be
+    /// listed.
     pub(in crate::handlers) async fn read(client: &mut Client) -> Result<Self, Error> {
+        Self::survey(client).await?.map_err(|outdated| {
+            Error::conflict(format!(
+                "{} need an upgrade for CI and agent keys. Nothing changed.",
+                outdated.names()
+            ))
+        })
+    }
+
+    /// [`Self::read`], or the Members too old for scoped keys when any is.
+    ///
+    /// # Errors
+    /// Refuses when the Members can't be listed.
+    pub(in crate::handlers) async fn survey(
+        client: &mut Client,
+    ) -> Result<Result<Self, Outdated>, Error> {
         let reach = Reach::every_member(client).await?;
         let (answers, gaps) = reach
             .fan_out(|machine_id| inspect(client.clone(), machine_id))
@@ -94,17 +109,14 @@ impl Roster {
             }
         }
         if !outdated.is_empty() {
-            return Err(Error::conflict(format!(
-                "{} need an upgrade for CI and agent keys. Nothing changed.",
-                outdated.join(", ")
-            )));
+            return Ok(Err(Outdated(outdated)));
         }
         let gaps = reach.named(gaps);
-        Ok(Self {
+        Ok(Ok(Self {
             members,
             gaps,
             reach,
-        })
+        }))
     }
 
     /// Refuse unless every Member answered: a key change must reach them all.
@@ -166,6 +178,20 @@ impl Roster {
             .map(|member| member.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+/// The Members too old for scoped keys, by name.
+pub(in crate::handlers) struct Outdated(Vec<String>);
+
+impl Outdated {
+    pub(in crate::handlers) fn names(&self) -> String {
+        self.0.join(", ")
+    }
+
+    /// The command that upgrades them.
+    pub(in crate::handlers) fn upgrade(&self) -> String {
+        format!("ployz server upgrade stable {}", self.0.join(" "))
     }
 }
 

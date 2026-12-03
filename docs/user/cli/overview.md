@@ -440,7 +440,7 @@ deploy, and [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-age
 Always pass `--project` in CI. Ployz ignores spaces and newlines around `PLOYZ_KEY`, as a paste
 into a secret or `.env` file often leaves. A value that isn't a key fails, and Ployz never prints
 it. A key made before Ployz 0.4 isn't known to Cloud, and an Organization Token (`ployz_…`) no
-longer works: make a CI key instead.
+longer works, in `PLOYZ_KEY` or the old `PLOYZ_TOKEN`: make a CI key instead.
 
 The key's Cloud token lasts 365 days. It stops working at once if you leave the organization, are
 removed from it, or the organization is deleted. `ployz key rm` stops trusting the key on every
