@@ -106,8 +106,8 @@ pub(super) async fn restore_group<C: MachineOperations>(
                 (None, false)
             } else {
                 match restore_old(client, progress, old, spec, shared, cleanup).await {
-                    Restore::Attempted { attempt, may_run } => (Some(attempt), may_run),
-                    Restore::TakenBack => (Some(RestoreAttempt::Restored), true),
+                    Ok(restore) => (Some(restore.attempt), restore.may_run),
+                    Err(TakenBack) => (Some(RestoreAttempt::Restored), true),
                 }
             };
             let why = match &attempt {
@@ -646,11 +646,11 @@ pub(super) async fn compensate<C: MachineOperations>(
     let compensation = match held_old {
         Some((spec, old)) => {
             match restore_old(client, progress, &old, &spec, shared, cancellation).await {
-                Restore::Attempted { attempt, .. } => ReplacementCompensation::OldStopped {
+                Ok(restore) => ReplacementCompensation::OldStopped {
                     stop_new_container,
-                    restore_old_container: attempt,
+                    restore_old_container: restore.attempt,
                 },
-                Restore::TakenBack => {
+                Err(TakenBack) => {
                     return ExecutionError::TakenBack {
                         service: operation.spec.name.clone(),
                     }
@@ -674,14 +674,13 @@ pub(super) async fn compensate<C: MachineOperations>(
 /// A restore that failed may still have started the old copy: `may_run`
 /// stays true unless the Machine refused it. An error, even one the Machine
 /// answered, can come after the copy already runs.
-pub(super) enum Restore {
-    Attempted {
-        attempt: RestoreAttempt<ExecutionError>,
-        may_run: bool,
-    },
-    /// A Restore of this run took the old copy back first.
-    TakenBack,
+pub(super) struct Restore {
+    pub(super) attempt: RestoreAttempt<ExecutionError>,
+    pub(super) may_run: bool,
 }
+
+/// A Restore of this run took the old copy back first.
+pub(super) struct TakenBack;
 
 pub(super) async fn restore_old<C: MachineOperations>(
     client: &C,
@@ -690,8 +689,8 @@ pub(super) async fn restore_old<C: MachineOperations>(
     spec: &ResolvedServiceSpec,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
-) -> Restore {
-    let ended = |attempt, may_run| Restore::Attempted { attempt, may_run };
+) -> Result<Restore, TakenBack> {
+    let ended = |attempt, may_run| Ok(Restore { attempt, may_run });
     let failed = |error| RestoreAttempt::Failed { error };
     match &old.rotation {
         CopyRotation::Out => return ended(RestoreAttempt::NotServing, false),
@@ -732,7 +731,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
         Ok(Err(NotIn::Refused(refusal)))
             if refusal.reason == ContainerRefusalReason::RunRestored =>
         {
-            return Restore::TakenBack;
+            return Err(TakenBack);
         }
         Ok(Err(NotIn::Refused(refusal))) => {
             return ended(
