@@ -14,7 +14,11 @@
 //! into two tokens (#4592). The span masks more when an `@` follows the authority, as in
 //! `https://host/path?email=a@b`, which prints `https://<USER>@b`.
 
-use std::{borrow::Cow, ops::Range};
+use std::{
+    borrow::Cow,
+    io::{self, Write},
+    ops::Range,
+};
 
 use serde_json::{Map, Value};
 
@@ -26,12 +30,13 @@ const SPECIAL: [&[u8]; 6] = [b"http", b"https", b"ws", b"wss", b"ftp", b"file"];
 
 /// Whether `byte` ends a token. A stream holds back the bytes after the last one, since
 /// they may still become a URL with user info.
-pub(crate) const fn ends_token(byte: u8) -> bool {
+const fn ends_token(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }
 
 /// `text` with the user info of every URL in it masked.
-pub(crate) fn mask(text: &str) -> Cow<'_, str> {
+#[must_use]
+pub fn mask(text: &str) -> Cow<'_, str> {
     let mut spans = spans(text.as_bytes()).peekable();
     if spans.peek().is_none() {
         return Cow::Borrowed(text);
@@ -50,7 +55,8 @@ pub(crate) fn mask(text: &str) -> Cow<'_, str> {
 }
 
 /// [`mask`] over bytes, which need not be UTF-8.
-pub(crate) fn mask_bytes(text: &[u8]) -> Cow<'_, [u8]> {
+#[must_use]
+pub fn mask_bytes(text: &[u8]) -> Cow<'_, [u8]> {
     let mut spans = spans(text).peekable();
     if spans.peek().is_none() {
         return Cow::Borrowed(text);
@@ -68,7 +74,7 @@ pub(crate) fn mask_bytes(text: &[u8]) -> Cow<'_, [u8]> {
 
 /// Every string in `value`, keys included, [`mask`]ed. Two keys that mask alike stay
 /// two fields: the later one gains ` (2)`, ` (3)` and so on.
-pub(crate) fn mask_json(value: &mut Value) {
+pub fn mask_json(value: &mut Value) {
     match value {
         Value::String(text) => {
             if let Cow::Owned(masked) = mask(text) {
@@ -99,6 +105,59 @@ fn unused(fields: &Map<String, Value>, key: String) -> String {
         count += 1;
     }
     unused
+}
+
+/// Text for a person, masked token by token before it is passed on. The token after the
+/// last space, tab or line break may still become a URL with user info, so it waits,
+/// through any flush, for the next one or for the drop. A line ending in `\r` goes out
+/// whole.
+pub struct Masked<W: Write> {
+    inner: W,
+    token: Vec<u8>,
+}
+
+impl<W: Write> Masked<W> {
+    pub fn new(inner: W) -> Self {
+        Self {
+            inner,
+            token: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn written(&self) -> &[u8]
+    where
+        W: AsRef<[u8]>,
+    {
+        self.inner.as_ref()
+    }
+
+    fn pass(&mut self, through: usize) -> io::Result<()> {
+        let rest = self.token.split_off(through);
+        let tokens = std::mem::replace(&mut self.token, rest);
+        self.inner.write_all(&mask_bytes(&tokens))
+    }
+}
+
+impl<W: Write> Write for Masked<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.token.extend_from_slice(buf);
+        if let Some(end) = self.token.iter().rposition(|&byte| ends_token(byte)) {
+            self.pass(end + 1)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: Write> Drop for Masked<W> {
+    fn drop(&mut self) {
+        let _ = self.pass(self.token.len());
+        let _ = self.inner.flush();
+    }
 }
 
 /// Each span of `text` to mask, in order, with what replaces it.

@@ -112,8 +112,9 @@ impl LogExcerpt {
     ///
     /// Order matters: frames are joined first so a value split across two is still matched;
     /// then each Sealed value's exact, base64 and url-encoded forms become `[secret NAME]`,
-    /// longest first; then secret-shaped patterns become `[redacted]`; caps apply last, so a
-    /// cut never exposes the prefix of a value it would otherwise have matched.
+    /// longest first; then any URL's user info is masked; then secret-shaped patterns become
+    /// `[redacted]`; caps apply last, so a cut never exposes the prefix of a value it would
+    /// otherwise have matched.
     #[must_use]
     pub fn scrub(
         frames: impl IntoIterator<Item = String>,
@@ -123,7 +124,7 @@ impl LogExcerpt {
         let text: String = frames.into_iter().collect();
         let mut redacted = 0;
         let text = SealedForms::compile(sealed).scrub(&text, &mut redacted);
-        let text = scrub_patterns(&text, &mut redacted);
+        let text = scrub_patterns(&crate::userinfo::mask(&text), &mut redacted);
         let (lines, cut) = capped(&text, cap);
         Self {
             lines,

@@ -118,6 +118,16 @@ fn secret_shaped_patterns_are_redacted() {
 }
 
 #[test]
+fn a_line_cut_inside_a_password_keeps_none_of_it() {
+    let password = format!("SENTINEL/{}", "x".repeat(LINE_BYTES));
+    let out = scrub_text(
+        &format!("connect postgres://app:{password}@db:5432/app"),
+        &secrets(&[]),
+    );
+    assert_eq!(joined(&out), "connect postgres://[redacted]@db:5432/app");
+}
+
+#[test]
 fn pem_block_is_redacted_across_lines() {
     let raw = "loading\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\nqwerty\n-----END RSA PRIVATE KEY-----\ndone";
     let out = scrub_text(raw, &secrets(&[]));
