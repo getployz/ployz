@@ -1,15 +1,20 @@
 use std::collections::BTreeMap;
 
 use futures_util::future::join_all;
-use ployz_core::{ExecutionError, HandoffOutcome, ServiceName};
+use ployz_core::{ExecutionError, HandoffOutcome, PartwayService, ServiceName};
 
 use super::{MachineOperations, Progress, Shared};
+
+pub(super) struct StopAt {
+    pub(super) operation: usize,
+    pub(super) error: ExecutionError,
+}
 
 pub(super) async fn restore_stopped_partway<C: MachineOperations>(
     client: &C,
     progress: &Progress,
     shared: &Shared<'_>,
-) -> Option<(usize, ExecutionError)> {
+) -> Option<StopAt> {
     let mut first: BTreeMap<ServiceName, usize> = BTreeMap::new();
     for index in 0..shared.plan.operations.len() {
         if let Some(service) = progress.service_of(index) {
@@ -27,51 +32,51 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
                 && first.contains_key(&service.name)
         })
         .collect::<Vec<_>>();
-    if held.is_empty() {
-        return None;
-    }
+    let operation = held
+        .iter()
+        .filter_map(|(_, service, _)| first.get(&service.name).copied())
+        .min()?;
     let answers = join_all(held.iter().map(|(machine_id, service, run)| {
         client.restore_and_fence_handoff(machine_id, run, service)
     }))
     .await;
-    let mut ended: BTreeMap<&ServiceName, (bool, BTreeMap<String, String>)> = BTreeMap::new();
+    let mut ended: BTreeMap<&ServiceName, PartwayService> = BTreeMap::new();
     for ((machine_id, service, _), answer) in held.iter().zip(answers) {
-        let (restored, not_back) = ended
+        let partway = ended
             .entry(&service.name)
-            .or_insert_with(|| (true, BTreeMap::new()));
+            .or_insert_with(|| PartwayService {
+                service: service.name.clone(),
+                restored: true,
+                not_back: BTreeMap::new(),
+            });
         let server = shared.report.machine_name(machine_id);
         let copies = match answer {
             Ok(answer) => answer.copies,
             Err(error) => {
-                *restored = false;
-                not_back.insert(server, shared.report.failed_on(*machine_id, error).0);
+                partway.restored = false;
+                let (reason, _) = shared.report.failed_on(*machine_id, error);
+                partway.not_back.insert(server, reason);
                 continue;
             }
         };
-        *restored &= !copies.is_empty();
+        partway.restored &= !copies.is_empty();
         for copy in copies {
             match copy.outcome {
                 HandoffOutcome::Restored => {}
                 HandoffOutcome::Failed { message, .. } => {
-                    *restored = false;
-                    not_back.insert(server.clone(), message);
+                    partway.restored = false;
+                    partway.not_back.insert(server.clone(), message);
                 }
                 HandoffOutcome::KeptReplacement { .. } | HandoffOutcome::Released => {
-                    *restored = false;
+                    partway.restored = false;
                 }
             }
         }
     }
-    let (index, service, (restored, not_back)) = first
-        .iter()
-        .filter_map(|(service, index)| Some((*index, service, ended.remove(service)?)))
-        .min_by_key(|(index, ..)| *index)?;
-    Some((
-        index,
-        ExecutionError::StoppedPartway {
-            service: service.clone(),
-            restored,
-            not_back,
-        },
-    ))
+    let mut services = ended.into_values().collect::<Vec<_>>();
+    services.sort_by_key(|partway| first.get(&partway.service).copied());
+    Some(StopAt {
+        operation,
+        error: ExecutionError::StoppedPartway { services },
+    })
 }

@@ -3440,6 +3440,37 @@ async fn removing_a_service_first_brings_back_what_its_stopped_deploy_left() {
 }
 
 #[tokio::test]
+async fn a_deploy_stopped_for_several_services_names_each() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let web = QualifiedService::new(test_namespace(), ServiceName::parse("web").unwrap());
+    let (machine, old_web) = (machine('1'), container('d'));
+    let client = stopped_partway(
+        &dead,
+        vec![
+            ok(Call::Restore(machine, dead.clone())),
+            ok(Call::Restore(machine, dead.clone())),
+        ],
+    )
+    .with_copy_at(
+        &web,
+        &machine,
+        &old_web,
+        CopyRotation::Held(dead.clone()),
+        Gen::FIRST,
+    )
+    .with_handoff(&old_web, &dead);
+    client.record(old_web, |copy| copy.stopped = true);
+
+    let outcome = remove_everything(&client).await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        "api's last deploy stopped partway. Its old version is back. web's last deploy stopped partway. Its old version is back. Deploy again."
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
 async fn a_deploy_with_no_copy_a_stopped_deploy_left_restores_nothing() {
     let machine = machine('1');
     let (old, new) = (container('a'), container('b'));

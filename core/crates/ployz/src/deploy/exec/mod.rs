@@ -311,13 +311,13 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
     let shared = Shared::new(plan, run, start);
-    if let Some((index, error)) =
+    if let Some(partway::StopAt { operation, error }) =
         partway::restore_stopped_partway(&client, &progress, &shared).await
     {
-        progress.fail(index, error.clone());
+        progress.fail(operation, error.clone());
         progress.settle_unexecuted();
         let stop = Stop {
-            index,
+            index: operation,
             error,
             compensation: None,
         };
