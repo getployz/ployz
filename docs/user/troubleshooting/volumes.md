@@ -94,6 +94,14 @@ beside it. Let `web-1` run the service again, by its labels, region or `--accept
 free space on it when the message says it has no room. Since the volume holds no data yet, you can
 also remove it and add it again, and its next deploy picks a server afresh.
 
+If you removed that server, the message gives its ID:
+
+```
+Volume data was placed on a Server you removed (id 3f9c1e7a5b2d4c8e9a0f6b1d2c3e4f5a). Check that Server held no data in data before you remove data and add it again.
+```
+
+Forgetting the server doesn't free the volume. Remove `data` and add it again.
+
 If a deploy fails with "Another deploy placed volume data on a different server first. Deploy
 again.", two deploys chose a server for it at once. Deploy again, and it starts where the first
 one chose.

@@ -119,7 +119,7 @@ fn unavailable_named_volume_blocks_only_a_dependent_service() {
         [(
             "api".to_owned(),
             "first did not answer, so whether it holds Docker volume data is unknown. \
-             Bring first back, or deploy the other services by name"
+             Bring first back, or forget it with ployz server forget first if it's gone for good. Until then, deploy the other services by name"
                 .to_owned()
         )]
     );
@@ -208,12 +208,12 @@ fn a_service_whose_only_candidates_went_unread_blocks_only_itself() {
         (
             false,
             "machine-3 did not answer, so whether it holds Docker volume data is unknown. \
-             Bring machine-3 back, or deploy the other services by name",
+             Bring machine-3 back, or forget it with ployz server forget machine-3 if it's gone for good. Until then, deploy the other services by name",
         ),
         (
             true,
             "machine-3 did not answer, so Volume data's copies are unknown. \
-             Bring machine-3 back, or deploy the other services by name",
+             Bring machine-3 back, or forget it with ployz server forget machine-3 if it's gone for good. Until then, deploy the other services by name",
         ),
     ] {
         let mut pinned = replicated("api");
@@ -284,7 +284,7 @@ fn a_managed_volume_whose_holder_listing_failed_blocks_only_its_service() {
         [(
             "mu".to_owned(),
             "machine-3 did not answer, so Volume data's copies are unknown. \
-             Bring machine-3 back, or deploy the other services by name"
+             Bring machine-3 back, or forget it with ployz server forget machine-3 if it's gone for good. Until then, deploy the other services by name"
                 .to_owned()
         )]
     );
@@ -413,7 +413,7 @@ fn a_docker_volume_whose_inspect_failed_is_never_created_elsewhere() {
         [(
             "dv".to_owned(),
             "machine-3 did not answer, so whether it holds Docker volume data is unknown. \
-             Bring machine-3 back, or deploy the other services by name"
+             Bring machine-3 back, or forget it with ployz server forget machine-3 if it's gone for good. Until then, deploy the other services by name"
                 .to_owned()
         )]
     );
@@ -2029,7 +2029,7 @@ fn a_silent_machine_leaves_the_writer_unknown_instead_of_naming_a_copy() {
 
         assert_eq!(
             rpc.message,
-            "third did not answer, so Volume data's copies are unknown. Bring third back, or deploy the other services by name",
+            "third did not answer, so Volume data's copies are unknown. Bring third back, or forget it with ployz server forget third if it's gone for good. Until then, deploy the other services by name",
             "{case}"
         );
         assert_eq!(rpc.code, RpcErrorCode::Unavailable, "{case}");
@@ -2151,7 +2151,7 @@ fn a_deployed_docker_volume_whose_server_is_down_is_not_attempted() {
     assert_eq!(
         only_blocked(&preview).message,
         "holder did not answer, so whether it holds Docker volume echo is unknown. \
-         Bring holder back, or deploy the other services by name"
+         Bring holder back, or forget it with ployz server forget holder if it's gone for good. Until then, deploy the other services by name"
     );
 }
 
@@ -2316,7 +2316,7 @@ fn assert_holder_unknown(preview: &DeployPreview) {
     assert_eq!(
         only_blocked(preview).message,
         "holder did not answer, so whether it holds Docker volume echo is unknown. \
-         Bring holder back, or deploy the other services by name"
+         Bring holder back, or forget it with ployz server forget holder if it's gone for good. Until then, deploy the other services by name"
     );
 }
 
@@ -2390,7 +2390,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     let rpc = only_blocked(&preview);
     assert_eq!(
         rpc.message,
-        "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>"
+        "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>. If the data is gone, run ployz volume rm echo to delete the Volume's record, then add it again and deploy"
     );
     assert_eq!(rpc.details.get("reason").unwrap(), "no_writer");
 }
@@ -3873,7 +3873,7 @@ fn a_global_service_with_an_unread_server_keeps_its_replicas() {
             [(
                 "api".to_owned(),
                 "machine-3 did not answer, so whether it holds Docker volume data is unknown. \
-                 Bring machine-3 back, or deploy the other services by name"
+                 Bring machine-3 back, or forget it with ployz server forget machine-3 if it's gone for good. Until then, deploy the other services by name"
                     .to_owned()
             )]
         );
@@ -3973,7 +3973,7 @@ fn a_first_copy_waits_for_the_server_it_was_placed_on() {
         };
     }
     let unlisted_refusal = format!(
-        "Volume data was placed on {id}, which the server running this deploy doesn't list. Bring {id} back. If it's gone for good, check it held no data in data before you remove data and add it again.",
+        "Volume data was placed on a Server you removed (id {id}). Check that Server held no data in data before you remove data and add it again.",
         id = machine_id('2')
     );
     for (case, snapshot, refusal) in [

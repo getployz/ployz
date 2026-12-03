@@ -6,8 +6,8 @@ use ployz_core::{KnownCopy, NoWriterCase, Operator, no_writer_observation};
 
 /// The refusal a plain Deploy of Volume `name` reads when no Server can mount its writer:
 /// what was observed, then the way back `operator` can take. Moves are Cloud's: the CLI alone
-/// is told that stopping one needs Cloud. With no Move under way, the CLI alone is told to
-/// restore, and that `ployz volume rm` starts over empty.
+/// is told that stopping one needs Cloud. With no Move under way, the CLI alone is told that
+/// `ployz volume rm` starts over empty, unless no copy is left, when both are.
 #[must_use]
 pub(crate) fn no_writer_message(name: &str, copies: &[KnownCopy], operator: Operator) -> String {
     let observed = no_writer_observation(name, copies);
@@ -19,12 +19,8 @@ pub(crate) fn no_writer_message(name: &str, copies: &[KnownCopy], operator: Oper
         (NoWriterCase::MidMove, Operator::Cli) => {
             format!("{observed}; stopping it needs Ployz Cloud")
         }
-        (NoWriterCase::NoCopy, Operator::Cloud) => format!(
-            "{observed}. If a Server you removed still holds its data, add that Server back, then run ployz volume restore {name} --from <server>"
-        ),
-        (NoWriterCase::NoCopy, Operator::Cli) => format!(
-            "{observed}. If a Server you removed still holds its data, add that Server back, then run ployz volume restore {name} --from <server>. {}",
-            start_over(name)
+        (NoWriterCase::NoCopy, _) => format!(
+            "{observed}. If a Server you removed still holds its data, add that Server back, then run ployz volume restore {name} --from <server>. If the data is gone, run ployz volume rm {name} to delete the Volume's record, then add it again and deploy"
         ),
         (NoWriterCase::OneCopy(only), Operator::Cloud) => format!(
             "{observed}. Make it the writer: ployz volume restore {name} --from {}",
@@ -97,7 +93,7 @@ mod tests {
         assert!(!several.contains("mirror rm"), "{several}");
         assert_eq!(
             no_writer_message("data", &[], Operator::Cloud),
-            "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>"
+            "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data to delete the Volume's record, then add it again and deploy"
         );
     }
 
@@ -109,7 +105,7 @@ mod tests {
         );
         assert_eq!(
             no_writer_message("data", &[], Operator::Cli),
-            "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. To start over with an empty Volume instead, run ployz volume rm data, which deletes its data, then add it again and deploy"
+            "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. If the data is gone, run ployz volume rm data to delete the Volume's record, then add it again and deploy"
         );
         assert_eq!(
             no_writer_message(

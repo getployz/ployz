@@ -1059,8 +1059,8 @@ pub enum PlanError {
     },
     /// A Managed Volume no Server holds yet was placed on a Server that can't take it now.
     #[error(
-        "Volume {volume} was placed on {machine}, which {}. {}",
-        unfit.why(),
+        "Volume {volume} was placed on {}. {}",
+        unfit.place(machine),
         unfit.remedy(volume, machine)
     )]
     FirstCopyUnfit {
@@ -1173,7 +1173,7 @@ pub enum PlanError {
     },
     /// No observed copy is a writer, and a silent Machine may hold it.
     #[error(
-        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or deploy the other services by name"
+        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
     )]
     CopiesUnknown {
         /// The Volume, as its owner named it.
@@ -1184,7 +1184,7 @@ pub enum PlanError {
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error(
-        "{machine} did not answer, so whether it holds Docker volume {name} is unknown. Bring {machine} back, or deploy the other services by name"
+        "{machine} did not answer, so whether it holds Docker volume {name} is unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
     )]
     VolumeHolderUnknown {
         /// The Volume, as its owner named it.
@@ -1362,11 +1362,11 @@ pub enum Unfit {
 }
 
 impl Unfit {
-    fn why(self) -> &'static str {
+    fn place(self, machine: &str) -> String {
         match self {
-            Self::Unlisted => "the server running this deploy doesn't list",
-            Self::Excluded => "can't run this service",
-            Self::Full => "has no room for it",
+            Self::Unlisted => format!("a Server you removed (id {machine})"),
+            Self::Excluded => format!("{machine}, which can't run this service"),
+            Self::Full => format!("{machine}, which has no room for it"),
         }
     }
 
@@ -1376,7 +1376,7 @@ impl Unfit {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
             Self::Unlisted => format!(
-                "Bring {machine} back. If it's gone for good, check it held no data in {volume} before you remove {volume} and add it again."
+                "Check that Server held no data in {volume} before you remove {volume} and add it again."
             ),
             Self::Excluded => format!("Let {machine} run it, or {reset}"),
             Self::Full => format!("Free space on {machine}, or {reset}"),
