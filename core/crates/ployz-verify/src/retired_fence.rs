@@ -13,8 +13,8 @@
 //!   restart forgets the set and the allocator's notes, then `Retired::rebuild` reads the
 //!   chain back less every address a Container holds, and `apply_firewall_rules` installs.
 //!   A reboot also empties the kernel's chain.
-//! - The firewall keeper: `Installed::reapply`, which declares PLOYZ-RETIRED from the set
-//!   only when the chain is missing and puts the DOCKER-USER hook back first. Outside
+//! - The firewall keeper: `Installed::reapply`, which rewrites PLOYZ-RETIRED from the set
+//!   and puts the DOCKER-USER hook back first. Outside
 //!   Ployz, a flush deletes the chain and the hook (firewalld's reload), or with
 //!   `flush_keeps_chain` empties both and leaves the chain declared (`iptables -F`).
 //! - A stale proxy: it dials any address, and carries its route across passes from the
@@ -62,6 +62,8 @@ pub(crate) struct Broken {
     pub(crate) hand_out_unlocked: bool,
     /// `Installed::reapply` copies the set and drops its lock before `writer()`.
     pub(crate) reapply_snapshot_released: bool,
+    /// `install` writes PLOYZ-RETIRED only when the chain is missing.
+    pub(crate) reapply_declares_only_when_missing: bool,
     /// `rebuild` keeps every address the chain lists, live Containers' too.
     pub(crate) rebuild_keeps_held: bool,
     /// `Reach::pass` carries the last route whole, without `carried_in_view`.
@@ -84,6 +86,7 @@ pub(crate) const AS_SHIPPED: RetiredFence = RetiredFence {
         keeps_failed_fence: false,
         hand_out_unlocked: false,
         reapply_snapshot_released: false,
+        reapply_declares_only_when_missing: false,
         rebuild_keeps_held: false,
         carry_keeps_deleted: false,
     },
@@ -344,6 +347,18 @@ impl State {
         }
     }
 
+    /// `install`'s PLOYZ-RETIRED document and its hook.
+    fn install(&mut self, fenced: BTreeSet<Ipv4Addr>, model: &RetiredFence) {
+        if self.chain.is_none() {
+            self.took = Some(Took::ReappliedChain);
+        }
+        if self.chain.is_none() || !model.broken.reapply_declares_only_when_missing {
+            self.chain = Some(fenced);
+        }
+        self.hooked = true;
+        self.flushed = false;
+    }
+
     fn crash(&mut self) {
         self.up = false;
         self.set.clear();
@@ -569,7 +584,7 @@ impl Model for RetiredFence {
                 } else {
                     Action::Snapshot
                 });
-            } else if state.chain.is_none() || !state.hooked {
+            } else {
                 actions.push(Action::Reapply);
             }
         } else {
@@ -710,7 +725,7 @@ impl Model for RetiredFence {
                 } else if fenced.iter().any(|address| !state.held().contains(address)) {
                     state.took = Some(Took::StartKeptFence);
                 }
-                if state.chain.is_none() {
+                if state.chain.is_none() || state.flushed {
                     state.owed.clear();
                 }
                 state.write(fenced);
@@ -735,22 +750,13 @@ impl Model for RetiredFence {
                 state.flushed = true;
             }
             Action::Reapply => {
-                if state.chain.is_none() {
-                    state.chain = Some(state.set.clone());
-                    state.took = Some(Took::ReappliedChain);
-                }
-                state.hooked = true;
-                state.flushed = false;
+                let fenced = state.set.clone();
+                state.install(fenced, self);
             }
             Action::Snapshot => state.snapshot = Some(state.set.clone()),
             Action::Install => {
                 let snapshot = state.snapshot.take().expect("a snapshot");
-                if state.chain.is_none() {
-                    state.chain = Some(snapshot);
-                    state.took = Some(Took::ReappliedChain);
-                }
-                state.hooked = true;
-                state.flushed = false;
+                state.install(snapshot, self);
             }
             Action::See(id) => {
                 state.container_mut(id).row = Row::Seen {
@@ -1166,11 +1172,7 @@ mod tests {
                 .iter()
                 .any(|creating| after.fences(creating.at))
         );
-        for action in [
-            Action::Snapshot,
-            Action::Flush(Flush::Deleted),
-            Action::Install,
-        ] {
+        for action in [Action::Snapshot, Action::Install] {
             assert!(took_action(&path, action), "{action:?} is taken");
         }
     }
@@ -1255,27 +1257,42 @@ mod tests {
         }
     }
 
-    /// A finding: a flush that empties PLOYZ-RETIRED and leaves it declared. The re-apply
-    /// declares the chain only when it is missing, so it puts the hook back in front of an
-    /// empty chain, and every fenced address answers a stale dial with a timeout until the
-    /// next arm or hand-out rewrites the chain. The other properties hold.
+    /// A flush that empties PLOYZ-RETIRED and leaves it declared, as `iptables -F` does:
+    /// the re-apply rewrites the chain from the set, so the fence comes back with the hook.
+    /// A daemon start before that re-apply rebuilds from the emptied chain, as from a
+    /// deleted one, and loses the fence.
     #[test]
-    fn finding_a_flush_that_keeps_the_chain_empties_the_fence() {
+    fn a_flush_that_keeps_the_chain_is_refilled() {
         let model = RetiredFence {
             flush_keeps_chain: true,
             ..AS_SHIPPED
         };
-        let path = breaks(model, STALE_DIAL_RESET);
-        let after = last(&path);
-        dial_unreset_while_owed(&after);
-        assert!(!after.flushed);
-        assert!(took_action(&path, Action::Flush(Flush::Emptied)));
-        assert!(took_action(&path, Action::Reapply));
         let checker = check(model);
         println!(
             "flush keeping the chain: {} states",
             checker.unique_state_count()
         );
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn reapply_declares_only_when_missing_leaves_an_emptied_chain_empty() {
+        let model = RetiredFence {
+            flush_keeps_chain: true,
+            ..broken(Broken {
+                reapply_declares_only_when_missing: true,
+                ..Broken::default()
+            })
+        };
+        let path = breaks(model, STALE_DIAL_RESET);
+        let after = last(&path);
+        dial_unreset_while_owed(&after);
+        assert!(!after.flushed);
+        assert!(after.hooked);
+        assert_eq!(after.chain, Some(BTreeSet::new()));
+        assert!(took_action(&path, Action::Flush(Flush::Emptied)));
+        assert!(took_action(&path, Action::Reapply));
+        let checker = check(model);
         for property in [NO_LIVE_FENCED, NO_FENCED_BODY, DELETED_NEVER_ROUTED] {
             assert!(checker.discovery(property).is_none(), "{property} fails");
         }
