@@ -298,10 +298,16 @@ pub(super) fn remove_fence_files(systemd_dir: &Path, data_dir: &Path) -> Result<
 }
 
 pub(super) fn remove_unknown_fences(data_dir: &Path, running: &RunningDaemon) -> Result<(), Error> {
-    crate::network::remove_unknown_retired(&running.0).map_err(|error| Error::Command {
-        stage: "remove reset fence".into(),
-        message: ployz_core::error_chain::inline(&error),
-    })?;
+    let retired =
+        crate::network::remove_unknown_retired(&running.0).map_err(|error| Error::Command {
+            stage: "remove reset fence".into(),
+            message: ployz_core::error_chain::inline(&error),
+        });
+    let fence = remove_unknown_fence(data_dir);
+    retired.and(fence)
+}
+
+pub(super) fn remove_unknown_fence(data_dir: &Path) -> Result<(), Error> {
     crate::network::remove_unknown_fence(data_dir).map_err(|error| Error::Command {
         stage: "remove container network fence".into(),
         message: ployz_core::error_chain::inline(&error),

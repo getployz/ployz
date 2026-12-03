@@ -572,12 +572,6 @@ async fn run_worker_case(root: &Path, case: &str) {
                     .unwrap()
                     .contains("-C DOCKER-USER -o ployz -j PLOYZ-FENCE"),
             );
-            assert!(
-                fs::read_to_string(root.join("iptables.log"))
-                    .unwrap()
-                    .contains("-C DOCKER-USER -o ployz -j PLOYZ-RETIRED"),
-                "1.2.2 doesn't advertise the reset fence the failed release put in"
-            );
             assert_eq!(reloads(root), 2, "the release's activation and the restore");
             // The restored release's uninstall stays: it removes a superset of the units.
             assert_eq!(

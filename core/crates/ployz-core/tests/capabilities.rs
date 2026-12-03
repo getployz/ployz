@@ -134,7 +134,7 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     ),
     (
         "ployz.container.retired-fence.v1",
-        "gated: an upgrade that leaves a Server on a release lacking it, by a downgrade or by putting the previous release back, takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
+        "gated: a downgrade to a release lacking it takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
     ),
     (
         "ployz.volume.remove-exact.v1",
