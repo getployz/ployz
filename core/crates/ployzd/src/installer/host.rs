@@ -268,7 +268,6 @@ pub(super) fn activate_units() -> Result<(), Error> {
     Ok(())
 }
 
-/// The daemon keeps bridge filtering on itself, so it may write the bridge's sysctls.
 fn machine_daemon_service_unit(bin_dir: &Path) -> String {
     let bin = bin_dir.display();
     let socket = Unit::PloyzSocket.name();
@@ -376,11 +375,7 @@ RestrictNamespaces=true
     )
 }
 
-/// The daemon writes the Observe Store as a runtime unit, which a
-/// leftover `/etc` copy would shadow.
-/// An earlier release's boot unit that put the volume fence back before Docker started, and
-/// the drop-in that made Docker require it. Removed, never stopped: stopping the unit would
-/// stop Docker with it. The daemon takes the fence itself out of iptables.
+/// Removed, never stopped: stopping the unit would stop Docker with it.
 fn remove_legacy_fence_unit(systemd_dir: &Path) -> Result<(), Error> {
     for path in [
         systemd_dir
@@ -402,6 +397,8 @@ fn remove_legacy_fence_unit(systemd_dir: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// The daemon writes the Observe Store as a runtime unit, which a
+/// leftover `/etc` copy would shadow.
 fn remove_legacy_observe_unit(systemd_dir: &Path) -> Result<(), Error> {
     for path in [
         systemd_dir

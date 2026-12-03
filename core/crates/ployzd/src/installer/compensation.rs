@@ -103,9 +103,6 @@ async fn soak(paths: &InstallPaths, target: &MachineVersion) -> Result<(), Insta
         .map(drop)
 }
 
-/// The unit files `install-units` writes, as an attempt found them, each with its mode: `None`
-/// for a file that was not there. Compensation owns these files, because the release that
-/// failed rewrote them.
 struct UnitSnapshot(Vec<(PathBuf, Option<Vec<u8>>, u32)>);
 
 impl UnitSnapshot {

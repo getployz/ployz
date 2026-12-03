@@ -1359,8 +1359,6 @@ impl Lifecycle {
             .await
     }
 
-    /// Force-remove every managed Container in `namespace`, keeping their Volumes.
-    ///
     /// # Errors
     /// Returns the Docker error of a list or removal that fails.
     pub(crate) async fn remove_namespace(&self, namespace: &Namespace) -> Result<(), Error> {
@@ -1555,10 +1553,8 @@ impl Lifecycle {
 }
 
 impl super::LocalDocker {
-    /// Connects a Container that lost its bridge endpoint at a new address, holding the
-    /// gate until Docker records it so no create takes the same one.
     async fn join_bridge(&self, container_id: &ContainerId, ipv6: bool) -> Result<(), Error> {
-        let mut handed = self.endpoint_creates.lock().await;
+        let mut handed = self.handed.lock().await;
         let address = self.bridge().await?.take(&mut handed)?;
         let cleared = match self.retired.hand_out(address).await {
             Ok(cleared) => cleared,
@@ -1581,8 +1577,6 @@ impl super::LocalDocker {
         connected.map_err(|error| docker_error(container_id, error))
     }
 
-    /// Creates a Container, at a new address when it joins the bridge. A Container in
-    /// another's network, or on the host's, takes no address.
     pub(super) async fn create_container(
         &self,
         options: Option<bollard::query_parameters::CreateContainerOptions>,
@@ -1596,7 +1590,7 @@ impl super::LocalDocker {
         // Handed out under the lock, which Docker's create runs without: on a slow disk
         // it takes seconds, and other creates take their addresses meanwhile.
         let address = if on_bridge {
-            let mut handed = self.endpoint_creates.lock().await;
+            let mut handed = self.handed.lock().await;
             let bridge = self.bridge().await?;
             if bridge.capacity.free_endpoints() == 0 {
                 return Err(Error::EndpointCapacity);
@@ -1625,7 +1619,7 @@ impl super::LocalDocker {
             crate::trace::docker("create", self.client.create_container(options, body)).await;
         drop(creating);
         if let Some(address) = address {
-            self.endpoint_creates.lock().await.settle(address);
+            self.handed.lock().await.settle(address);
         }
         Ok(created?)
     }
@@ -1850,8 +1844,6 @@ mod tests {
         );
     }
 
-    /// A Container and a hook that mounts its Service's Volume each take a static address
-    /// on the bridge.
     #[tokio::test]
     async fn a_container_joins_the_bridge_at_a_static_address() {
         let namespace = Namespace::parse("app").unwrap();

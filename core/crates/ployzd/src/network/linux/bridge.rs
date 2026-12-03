@@ -69,7 +69,6 @@ pub(crate) fn base_endpoint(ipv6: bool) -> Option<bollard::models::EndpointSetti
     })
 }
 
-/// The static address each member takes: the one it holds or is pinned to, or a new one.
 pub(super) fn addresses<'a>(
     members: impl IntoIterator<Item = &'a BridgeMember>,
     mut taken: BTreeSet<Ipv4Addr>,
@@ -803,13 +802,6 @@ impl NetworkPlane {
             .await?)
     }
 
-    /// Every Container on the bridge holds a static address, so Docker can't hand a
-    /// Container's address to another when it starts them all at boot. One without
-    /// keeps the address it has, or takes a free one. A container created on the
-    /// bridge that lost its endpoint, such as one a readdress detached, joins it again.
-    /// One Ployz doesn't manage is pinned too, since a dynamic one could take a
-    /// pinned address at boot, and it rejoins with its own aliases and options. A
-    /// detached member takes back the address `pins` holds for it, if any.
     async fn pin_members(&self, stopped: &mut Stopped, mut pins: Pins) {
         let containers = match self.bridge_containers().await {
             Ok(containers) => containers,

@@ -3152,8 +3152,6 @@ pub(crate) fn place_one(
     Ok(machine.machine.id)
 }
 
-/// The Machines that could take one more Container of a running replicated Service:
-/// eligible, with a free bridge endpoint and its host ports. Never empty.
 pub(crate) fn destinations<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,

@@ -83,31 +83,29 @@ pub(crate) fn taken(containers: &[ContainerSummary]) -> BTreeSet<Ipv4Addr> {
         .collect()
 }
 
-/// The last address handed out, so a freed address is reused last, once routes to the
-/// Container that held it are long gone, and the addresses handed to creates Docker hasn't
-/// answered yet, which no listing shows taken.
 #[derive(Debug, Default)]
-pub(crate) struct Handed(Option<Ipv4Addr>, BTreeSet<Ipv4Addr>);
+pub(crate) struct Handed {
+    last: Option<Ipv4Addr>,
+    unanswered: BTreeSet<Ipv4Addr>,
+}
 
 impl Handed {
-    /// A free address, noted as handed out: the first after the last one handed out,
-    /// wrapping. With none handed out yet the search starts past the highest address taken.
     pub(crate) fn take(
         &mut self,
         subnet: MachineSubnet,
         taken: &BTreeSet<Ipv4Addr>,
     ) -> Result<Ipv4Addr, NoAddress> {
-        let taken = taken.union(&self.1).copied().collect();
-        let address = next(subnet, &taken, self.0).ok_or(NoAddress::Full)?;
-        self.0 = Some(address);
-        self.1.insert(address);
+        let taken = taken.union(&self.unanswered).copied().collect();
+        let address = next(subnet, &taken, self.last).ok_or(NoAddress::Full)?;
+        self.last = Some(address);
+        self.unanswered.insert(address);
         Ok(address)
     }
 
     /// `address`'s create has been answered, so a listing shows it taken if Docker made
     /// the Container.
     pub(crate) fn settle(&mut self, address: Ipv4Addr) {
-        self.1.remove(&address);
+        self.unanswered.remove(&address);
     }
 }
 
@@ -116,11 +114,7 @@ fn next(
     taken: &BTreeSet<Ipv4Addr>,
     after: Option<Ipv4Addr>,
 ) -> Option<Ipv4Addr> {
-    // A Machine Subnet is a /24 whose first host is the gateway.
-    let gateway = u32::from(subnet.gateway().0);
-    let hosts = (gateway + 1..gateway + 254)
-        .map(Ipv4Addr::from)
-        .collect::<Vec<_>>();
+    let hosts = subnet.container_hosts().collect::<Vec<_>>();
     let after = after.or_else(|| {
         taken
             .iter()

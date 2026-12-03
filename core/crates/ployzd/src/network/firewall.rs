@@ -216,8 +216,6 @@ enum Place {
     /// MASQUERADE each time it creates a network or restarts, so its moves are
     /// recorded apart.
     BehindDockerNat,
-    /// At the top of its chain, in its table's section of its family's restore (see
-    /// [`sections`]), below the chain's earlier [`Place::First`] hooks in [`hooks`]' order.
     First,
     /// First in its chain, in its family's restore, while the install keeps the fence
     /// (see [`keeps_fence`]). Removed while its chain exists.
@@ -257,7 +255,7 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     }));
     hooks.push(mss_clamp());
     hooks.push(container_mesh_fence());
-    hooks.push(bridge_ipv6_drop());
+    hooks.push(retired_bridge_ipv6_drop());
     hooks
 }
 
@@ -340,7 +338,7 @@ pub(super) fn rebuild_retired(
     Ok(())
 }
 
-/// Docker 29 and later drop routed traffic to a Container port nothing publishes, so a
+/// Docker 28.0 and later drop routed traffic to a Container port nothing publishes, so a
 /// peer's Containers reach this Server's only through this accept.
 fn mesh_into_bridge() -> Hook {
     Hook {
@@ -352,8 +350,7 @@ fn mesh_into_bridge() -> Hook {
     }
 }
 
-/// Earlier releases kept Containers apart over IPv6 on the bridge here.
-fn bridge_ipv6_drop() -> Hook {
+fn retired_bridge_ipv6_drop() -> Hook {
     Hook {
         program: "ip6tables",
         table: "filter",
@@ -363,14 +360,10 @@ fn bridge_ipv6_drop() -> Hook {
     }
 }
 
-/// The chains an earlier release fenced the bridge with: PLOYZ-FENCE, PLOYZ-PREVIEW and
-/// each preview Namespace's `PLOYZ-PV-<digest>`.
 fn fence_chain(name: &str) -> bool {
     matches!(name, "PLOYZ-FENCE" | "PLOYZ-PREVIEW") || name.starts_with("PLOYZ-PV-")
 }
 
-/// One restore section per table for `program`'s [`Place::First`] hooks, and in filter the
-/// retired chains, each from a listing of its table read now.
 fn sections(
     program: &str,
     hooks: &[Hook],
@@ -403,11 +396,6 @@ fn sections(
     Ok(document)
 }
 
-/// `table`'s restore section, given its `-S` listing: `first` goes to the top of each chain
-/// in its order, and in the same commit every retired chain comes out with each rule that
-/// jumps to one. So a Server that ran the volume fence accepts the mesh into the bridge in
-/// the commit that takes the fence away, and mesh traffic never meets Docker's drop between
-/// the two. Empty when nothing changes. A `first` hook that moves is recorded in `moved`.
 fn table_section(table: &str, listing: &str, first: &[&Hook], moved: &mut Vec<String>) -> String {
     let rules: Vec<(&str, &str)> = listing
         .lines()
@@ -918,7 +906,6 @@ fn ipv4_fence(fence: &ployz_build::Fence) -> Vec<String> {
 
 fn ipv6_fence(fence: &ployz_build::Fence) -> Vec<String> {
     let mesh = mesh_cidr();
-    // A Build reaches the image servers for its image contexts.
     let allowed = vec![format!("-d {mesh} -p tcp --dport {UNREGISTRY_PORT}")];
     let drops = [format!("-d {mesh}")];
     fenced(fence, "::1/128", allowed, &drops, &PRIVATE_V6)
@@ -1016,7 +1003,6 @@ impl Chain {
         }
     }
 
-    /// The chains every install writes, in the order a removal takes them down.
     fn installed() -> [Self; 3] {
         [Self::input(), Self::build_forward(), Self::tunnel_forward()]
     }
@@ -1130,8 +1116,6 @@ pub(super) fn restore(program: &str, document: &str) -> Result<(), NetworkError>
     }
 }
 
-/// Remove the firewall, and what an earlier release left of its own, and retire the
-/// [`Installed`] one so no re-apply puts it back.
 pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), NetworkError> {
     let mut generation = writer();
     *generation += 1;
@@ -1444,10 +1428,6 @@ mod tests {
         );
     }
 
-    /// A Server upgraded from a release that ran the volume fence. Its first install accepts
-    /// the mesh into the bridge in the same commit that takes the fence's jumps and chains
-    /// away, so traffic from other Servers' Containers never meets Docker's drop between the
-    /// two, and an install after that changes nothing.
     #[test]
     fn the_first_install_on_a_fenced_server_swaps_the_fence_for_the_mesh_accept_in_one_commit() {
         let fenced = "\
@@ -1563,7 +1543,6 @@ COMMIT
         std::env::var_os("PLOYZ_TEARDOWN_CHILD").is_some()
     }
 
-    /// DOCKER-USER as Docker's iptables backend leaves it: FORWARD jumps to it.
     fn docker_user_chain_forwarded() {
         for program in ["iptables", "ip6tables"] {
             xtables(program, &["-N", "DOCKER-USER"]).unwrap();
@@ -1571,8 +1550,6 @@ COMMIT
         }
     }
 
-    /// A Server an earlier release fenced: its first install leaves the mesh's accept first
-    /// in DOCKER-USER and nothing of the fence in either family.
     #[test]
     #[ignore = "needs root and ip netns"]
     fn the_first_install_takes_an_earlier_releases_fence_away() {

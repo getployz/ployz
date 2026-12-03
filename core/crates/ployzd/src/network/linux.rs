@@ -292,7 +292,6 @@ impl NetworkPlane {
         Arc::clone(&self.retired)
     }
 
-    /// Undoes what this start created.
     async fn rollback_start(&mut self, docker_created: bool, wireguard_created: bool) {
         if wireguard_created && self.wireguard.remove_interface().is_ok() {
             let _ = remove_firewall(self.machine.subnet).await;
@@ -303,8 +302,6 @@ impl NetworkPlane {
     }
 }
 
-/// Where an earlier release kept the volume fence for the boot to restore. The first
-/// install takes the fence out of iptables, so the file goes with it.
 fn remove_fence_file(data_dir: &Path) {
     match std::fs::remove_file(data_dir.join("fence.rules")) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {

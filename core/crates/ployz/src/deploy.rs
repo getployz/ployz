@@ -1094,7 +1094,6 @@ pub enum PlanError {
     HostPortConflict { service: ServiceName },
     #[error("capacity unknown: an eligible Machine did not return fresh bridge telemetry")]
     CapacityUnknown,
-    /// The eligible Servers lack free addresses for the Service's new copies.
     #[error(
         "Not enough free addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
     )]

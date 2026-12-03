@@ -588,9 +588,6 @@ fn serves_healthy(runtime: &ContainerRuntimeObservation) -> bool {
     )
 }
 
-/// The Server for one more Container of `spec`. A spec whose image is a tag moves only
-/// to a Server that copies its image by ID, so a Server whose row lacks the pinned route
-/// is left out; when only such Servers fit, they need upgrading.
 pub(crate) fn destination(
     spec: &ResolvedServiceSpec,
     requested: &RequestedServiceSpec,

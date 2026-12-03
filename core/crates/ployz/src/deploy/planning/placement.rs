@@ -1804,7 +1804,7 @@ fn reserve_replicated_service_demand(
                 observed
                     .into_iter()
                     .flat_map(|service| &service.hook_containers)
-                    .filter(|hook| CapacityBudget::frees(hook.as_observation().address))
+                    .filter(|hook| hook.as_observation().address.is_some())
                     .map(|hook| hook.as_observation().machine_id),
             );
             for machine_id in &credited_hooks {
@@ -1857,7 +1857,7 @@ fn release_hooks<'a>(
 ) {
     for hook in hooks {
         let hook = hook.as_observation();
-        if CapacityBudget::frees(hook.address) {
+        if hook.address.is_some() {
             capacity.release(&hook.machine_id);
         }
     }

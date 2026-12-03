@@ -18,7 +18,6 @@ pub struct BridgeEndpointCapacity {
 }
 
 impl BridgeEndpointCapacity {
-    /// Build counts from live usable and attached endpoints.
     #[must_use]
     pub fn new(usable_endpoints: u64, attached_endpoints: u64) -> Self {
         Self {

@@ -1594,8 +1594,6 @@ fn a_member_keeps_its_address_and_one_without_takes_a_new_one_or_stays_off() {
         .map(|(member, ipv4)| (member.id.as_str(), ipv4.map(|address| address.octets()[3])))
         .collect::<Vec<_>>()
     };
-    // Running members keep their addresses, managed or not, so no dynamic address is
-    // left to take a pinned one at boot; the others take free ones past the highest.
     assert_eq!(
         last(taken),
         [

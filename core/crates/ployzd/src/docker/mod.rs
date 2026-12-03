@@ -106,8 +106,7 @@ pub const TUNNEL_NETWORK_NAME: &str = "ployz-tunnel";
 #[derive(Clone)]
 pub struct LocalDocker {
     client: Docker,
-    /// Serializes bridge endpoint creates, and holds the last bridge address handed out.
-    endpoint_creates: Arc<Mutex<crate::network::bridge::address::Handed>>,
+    handed: Arc<Mutex<crate::network::bridge::address::Handed>>,
     /// Counts container creates, so a stranded ingress retry can tell a newer
     /// container may have appeared since its scan, or be appearing still.
     creates: Arc<Creates>,
@@ -189,7 +188,7 @@ impl LocalDocker {
     fn from_client(client: Docker, host: String) -> Self {
         Self {
             client,
-            endpoint_creates: Arc::default(),
+            handed: Arc::default(),
             creates: Arc::default(),
             peer_pulls: Arc::new(peer_pull::PeerPulls::new("docker".into(), host, None)),
             flights: crate::docker_image::Flights::default(),

@@ -53,8 +53,6 @@ spend_first_key() {
     sync "$(dirname "$file")" 2>/dev/null || sync
 }
 
-# Take an earlier release's container network fence out of the host firewall: both jumps to
-# PLOYZ-FENCE, then its chain, PLOYZ-PREVIEW and each preview's PLOYZ-PV-* chain.
 remove_fence() {
     if command -v iptables >/dev/null 2>&1; then
         while iptables -w -t filter -D DOCKER-USER -o ployz -j PLOYZ-FENCE 2>/dev/null; do :; done

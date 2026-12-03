@@ -1,16 +1,11 @@
 //! Address-capacity filtering and plan-wide budgeting.
-//!
-//! A new Container takes an address on its Server's bridge. The copy it replaces keeps its
-//! own address until the Deploy's single traffic switch has passed and the copy is removed,
-//! whether it stopped first or not, so a replacement spends an address for the whole Deploy
-//! just as a new copy does. Removals free nothing a later Service of the same Deploy can use.
 
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
 };
 
-use ployz_core::{ContainerAddress, MachineId};
+use ployz_core::MachineId;
 
 use super::{DeploySnapshot, PlanError};
 
@@ -51,9 +46,6 @@ impl EndpointDemand {
     }
 }
 
-/// Free endpoints per Machine. A count goes negative when a reservation's credit for an
-/// old hook is taken back after the addresses it freed were spent: the Machine is in debt,
-/// and later refunds pay the debt before they free anything.
 #[derive(Clone)]
 pub(super) struct CapacityBudget<'unasked> {
     free: Option<BTreeMap<MachineId, Free>>,
@@ -109,12 +101,6 @@ impl<'unasked> CapacityBudget<'unasked> {
         if let Some(Free::Unasked) = self.free.as_ref().and_then(|free| free.get(machine_id)) {
             self.unasked_weighed.borrow_mut().insert(*machine_id);
         }
-    }
-
-    /// Whether removing an old Container observed at `address` frees one. An address
-    /// nobody observed frees nothing.
-    pub(super) fn frees(address: Option<ContainerAddress>) -> bool {
-        address.is_some()
     }
 
     pub(super) fn fits(&self, machine_id: &MachineId, count: u64) -> bool {

@@ -23,7 +23,6 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
-    /// A new address, which `handed` notes as handed out.
     pub(super) fn take(
         &self,
         handed: &mut crate::network::bridge::address::Handed,
