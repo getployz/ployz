@@ -3,7 +3,7 @@ import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { InngestClient } from "#/modules/inngest/client";
 import { volumeRunRequested } from "#/modules/volume-run/volume-run.events";
-import { enqueueEvent, sweepOutbox } from "#/modules/inngest/outbox.server";
+import { enqueueEvent, sendEventAtMostOnce, sweepOutbox } from "#/modules/inngest/outbox.server";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -51,5 +51,19 @@ describe("operation outbox", () => {
 
     expect(send.mock.calls.at(-1)).toEqual([[event("a"), event("b")]]);
     expect(await unsent()).toEqual([]);
+  });
+
+  it("an at-most-once event whose send fails is never sent again, while a retrying one still is", async () => {
+    send.mockRejectedValueOnce(new Error("inngest down")).mockRejectedValueOnce(new Error("inngest down"));
+    const once = { ...event("once"), id: "github-run-1" };
+    await run(sendEventAtMostOnce(once));
+    await enqueue("retried");
+    expect(send.mock.calls).toEqual([[once], [event("retried")]]);
+
+    await harness.pool.query(`update operation_outbox set created_at = created_at - interval '1 minute'`);
+    expect(await run(sweepOutbox())).toBe(1);
+    expect(send.mock.calls.at(-1)).toEqual([event("retried")]);
+    await run(sendEventAtMostOnce(once));
+    expect(send).toHaveBeenCalledTimes(3);
   });
 });

@@ -85,6 +85,8 @@ export type Connection = (
   readonly machine_id?: MachineId;
   /** The Server's name, where Cloud knows it: a failed connection names the Server by it. */
   readonly name?: string;
+  /** The Server's public IPs, where Cloud knows them: a Management dial tries each beside the relay. */
+  readonly addresses?: readonly string[];
 };
 export type ConnectOptions = {
   readonly connections: readonly Connection[];

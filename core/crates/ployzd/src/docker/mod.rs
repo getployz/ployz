@@ -264,6 +264,19 @@ impl LocalDocker {
         .await
     }
 
+    /// Whether an Ingress Proxy container runs here, paused or restarting included.
+    pub(crate) async fn runs_ingress_proxy(&self) -> Result<bool, Error> {
+        let ingress = QualifiedService::system_ingress();
+        Ok(!self
+            .running_labelled(vec![
+                labels::MANAGED.to_owned(),
+                format!("{}={}", labels::NAMESPACE, ingress.namespace),
+                format!("{}={}", labels::SERVICE_NAME, ingress.name),
+            ])
+            .await?
+            .is_empty())
+    }
+
     async fn service_containers(
         &self,
         service: &QualifiedService,

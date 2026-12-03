@@ -2,7 +2,7 @@
 //! Capability it holds on each, what forgetting them lets go of, and Cloud's removal of
 //! one.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, net::IpAddr, time::Duration};
 
 use ployz_core::{MachineId, MachineName, RpcError};
 use reqwest::{Method, StatusCode};
@@ -27,6 +27,12 @@ pub(crate) struct ServerAccess {
     /// The names enrollment gave the Organization's Servers, where Cloud holds one.
     #[serde(default, deserialize_with = "text_names")]
     pub(crate) names: BTreeMap<MachineId, String>,
+    #[serde(
+        default,
+        rename = "addresses",
+        deserialize_with = "lenient_address_hints"
+    )]
+    pub(crate) address_hints: BTreeMap<MachineId, Vec<IpAddr>>,
 }
 
 /// A Server that gave Cloud no holder for a reason other than silence, with that reason.
@@ -47,6 +53,25 @@ fn text_names<'de, D: serde::Deserializer<'de>>(
     Ok(names
         .into_iter()
         .filter_map(|(id, name)| Some((MachineId::parse(id).ok()?, name.as_str()?.to_owned())))
+        .collect())
+}
+
+fn lenient_address_hints<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<MachineId, Vec<IpAddr>>, D::Error> {
+    let serde_json::Value::Object(addresses) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(addresses
+        .into_iter()
+        .filter_map(|(id, addresses)| {
+            let addresses = addresses
+                .as_array()?
+                .iter()
+                .filter_map(|address| address.as_str()?.parse().ok())
+                .collect();
+            Some((MachineId::parse(id).ok()?, addresses))
+        })
         .collect())
 }
 
@@ -438,6 +463,26 @@ mod tests {
         .unwrap();
 
         assert!(access.names.is_empty());
+    }
+
+    #[test]
+    fn an_address_that_does_not_parse_still_leaves_the_connections_to_dial() {
+        let held = "a".repeat(32);
+        let access: ServerAccess = serde_json::from_value(serde_json::json!({
+            "connections": [{ "machine_id": held, "tcp": "127.0.0.1:1" }],
+            "unreachable": [],
+            "addresses": { held.clone(): ["203.0.113.7", "not-an-ip", 7], "x": ["192.0.2.1"] },
+        }))
+        .unwrap();
+
+        assert_eq!(access.connections.len(), 1);
+        assert_eq!(
+            access.address_hints,
+            BTreeMap::from([(
+                MachineId::parse(held).unwrap(),
+                vec!["203.0.113.7".parse::<IpAddr>().unwrap()]
+            )])
+        );
     }
 
     #[tokio::test]
