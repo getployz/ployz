@@ -1078,9 +1078,9 @@ pub(super) enum Widen {
     OffScope(MachineId),
     #[error("Server {0} lists the Namespace, but the entry's runtime rows don't show it yet")]
     Unrowed(MachineId),
-    #[error("{service}: {operation}")]
+    #[error("{}: {operation}", service.as_ref().map_or("", ServiceName::as_str))]
     Unwitnessed {
-        service: String,
+        service: Option<ServiceName>,
         operation: &'static str,
     },
 }
@@ -1199,10 +1199,7 @@ pub(super) fn witnessed(
             unwitnessed_because(operation)
         };
         return Err(Widen::Unwitnessed {
-            service: operation
-                .service_name()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
+            service: operation.service_name().cloned(),
             operation: because,
         });
     }

@@ -60,8 +60,8 @@ impl Client {
         &mut self,
         intent: DeployIntent,
     ) -> Result<(DeployPlan, CensusTail), DeployError> {
-        let machines = self.machines().await?;
-        plan_gathered(self, machines, &intent).await
+        let machines = Box::pin(self.machines()).await?;
+        Box::pin(plan_gathered(self, machines, &intent)).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
@@ -620,7 +620,7 @@ pub(crate) async fn plan_namespace(
     intent: &DeployIntent,
     machines: Vec<MachineObservation>,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
-    plan_gathered(client, machines, intent).await
+    Box::pin(plan_gathered(client, machines, intent)).await
 }
 
 async fn plan_gathered(
@@ -641,9 +641,10 @@ async fn plan_gathered(
         }
         Ok(entry) => {
             let census = CensusLane::start(client, &machines, &intent.namespace);
-            let rows = read_rows(client).await;
+            let rows = Box::pin(read_rows(client)).await;
             let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
-            match plan_scoped(client, &machines, intent, census, pruning_through, &rows).await {
+            let scoped = plan_scoped(client, &machines, intent, census, pruning_through, &rows);
+            match Box::pin(scoped).await {
                 Ok(plan) => {
                     tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
                     return Ok(plan);
@@ -655,11 +656,16 @@ async fn plan_gathered(
             }
         }
     };
-    let snapshot = gather_deploy_snapshot(client, machines, intent, rows, pruning_through).await?;
-    Ok((
-        preview_gathered(client, &snapshot, intent).await?,
-        CensusTail::default(),
+    let snapshot = Box::pin(gather_deploy_snapshot(
+        client,
+        machines,
+        intent,
+        rows,
+        pruning_through,
     ))
+    .await?;
+    let plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    Ok((plan, CensusTail::default()))
 }
 
 async fn plan_scoped(
