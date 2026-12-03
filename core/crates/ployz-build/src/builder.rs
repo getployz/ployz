@@ -1959,8 +1959,6 @@ esac
         }
     }
 
-    /// A slot whose worker Ployz made and whose cache volume Docker removes, unless
-    /// `stuck` keeps it listed.
     fn forgetting(stuck: bool) -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(

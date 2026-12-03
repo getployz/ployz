@@ -2195,13 +2195,7 @@ async fn rule_proofs(
     proofs
 }
 
-/// The proof each Service built under `claimed`'s automatic deploy rule creates with:
-/// the rule and its build's image token while that token has [`FRESH_FOR`] left, with
-/// the claim its audience names, rebuilt from the rule, the pinned commit, the image the
-/// Machine received, the Cluster's keys, and the generation and authority the token was
-/// built under, so each Server reads the branch head again; else the verified build a
-/// Server issued for the image it runs, with the claim that build covers. A Service
-/// without either gets none, and a Server refuses it.
+/// The proof each Service built under `claimed`'s automatic deploy rule creates with.
 async fn built_proofs(
     session: &Session,
     claimed: &Claimed,
@@ -2213,9 +2207,11 @@ async fn built_proofs(
     let Some(signed) = &claimed.rule else {
         return proofs;
     };
-    let now = std::time::SystemTime::now();
+    let fresh_until = std::time::SystemTime::now() + FRESH_FOR;
     let fresh = |service: &ServiceName| {
-        (claimed.image_tokens.get(service)).is_some_and(|token| fresh_for(&token.token, now))
+        (claimed.image_tokens.get(service))
+            .and_then(|token| unverified_expiry(&token.token))
+            .is_some_and(|expiry| expiry >= fresh_until)
     };
     let mut verified = Vec::new();
     for (service, kept) in &claimed.verified {
@@ -2266,7 +2262,6 @@ async fn built_proofs(
         }
     }
     token_proofs(session, claimed, receipts, run, &mut proofs).await;
-    // A fresh token whose claim couldn't be rebuilt leaves the verified build.
     for (service, proof) in verified {
         if !proofs.contains(&service) {
             proofs.insert(service, KeptRule::built(proof));
@@ -2275,37 +2270,23 @@ async fn built_proofs(
     proofs
 }
 
-/// How long an image token must still live for a Deploy to carry it in place of a
-/// verified build: long enough for each Server to check it online as it creates.
 const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// Whether GitHub's `token` names an expiry at least [`FRESH_FOR`] past `now`. Read
-/// from its own claims, unchecked: each Server checks the token itself, so a wrong read
-/// only picks which proof a Deploy carries.
-fn fresh_for(token: &str, now: std::time::SystemTime) -> bool {
+/// The expiry `token` names in its claims, read without checking its signature.
+fn unverified_expiry(token: &str) -> Option<std::time::SystemTime> {
     use base64::Engine as _;
     #[derive(serde::Deserialize)]
     struct Expiry {
         exp: u64,
     }
-    let Some(claims) = token.split('.').nth(1) else {
-        return false;
-    };
-    let Ok(claims) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims) else {
-        return false;
-    };
-    let Ok(Expiry { exp }) = serde_json::from_slice(&claims) else {
-        return false;
-    };
-    let Ok(now) = now.duration_since(std::time::UNIX_EPOCH) else {
-        return false;
-    };
-    exp >= now.saturating_add(FRESH_FOR).as_secs()
+    let claims = token.split('.').nth(1)?;
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(claims)
+        .ok()?;
+    let Expiry { exp } = serde_json::from_slice(&claims).ok()?;
+    std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(exp))
 }
 
-/// The claim the audience of `token`, GitHub's image token of `service` under `rule`,
-/// names: the rule, the generation and authority the token was built under, `commit`,
-/// `image`, and the Cluster's `keys`. None for a Service the rule builds nothing for.
 pub(super) fn token_claim(
     rule: &ployz_core::authority::AutoDeployRule,
     service: &ServiceName,
@@ -2334,7 +2315,6 @@ pub(super) fn token_claim(
     })
 }
 
-/// Each image token's proof, for a Service `proofs` holds none for.
 async fn token_proofs(
     session: &Session,
     claimed: &Claimed,

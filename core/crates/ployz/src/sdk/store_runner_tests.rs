@@ -2830,10 +2830,9 @@ fn token_expiring(exp: u64) -> String {
 }
 
 #[test]
-fn a_deploy_carries_a_token_only_while_it_outlives_the_servers_checks() {
-    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-    assert!(fresh_for(&token_expiring(1_000_000 + 3_600), now));
-    assert!(!fresh_for(&token_expiring(1_000_000 + 60), now));
-    assert!(!fresh_for(&token_expiring(999_000), now));
-    assert!(!fresh_for("not-a-token", now));
+fn an_image_tokens_expiry_reads_from_its_claims() {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    assert_eq!(unverified_expiry(&token_expiring(1_000_000)), Some(at));
+    assert_eq!(unverified_expiry("not-a-token"), None);
+    assert_eq!(unverified_expiry("header.e30.signature"), None);
 }

@@ -336,7 +336,6 @@ async fn a_build_verified_early_still_deploys_on_its_token_and_its_verified_buil
     let claim = fixture.built(&rule, fixture.attest());
     let proof = fixture.proof(&rule, &claim, token_for(&claim, "early"));
     let verified = fixture.verify(&proof, commit()).await.unwrap();
-    // Verifying spent nothing the deploy's own online check needs.
     fixture
         .deploy(
             want("service_container", "k1", &spec()),
@@ -371,7 +370,6 @@ async fn an_early_check_refuses_what_the_deploy_would_and_keeps_no_newer_generat
     let newer_claim = fixture.built(&newer, fixture.attest());
     let newer_proof = fixture.proof(&newer, &newer_claim, token_for(&newer_claim, "newer"));
     fixture.verify(&newer_proof, commit()).await.unwrap();
-    // The check marked no generation, so the older one still deploys.
     fixture
         .deploy(
             want("service_container", "k1", &spec()),

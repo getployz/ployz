@@ -87,7 +87,6 @@ fn checked_in(rule: &AutoDeployRule, deployment: Value) -> CheckedIn {
     }
 }
 
-/// The cache scope of web's build under the golden rule, with `policy`.
 fn scope(
     policy: &BuildPolicy,
     authority: &CommitAuthority,
@@ -425,14 +424,12 @@ fn a_cache_scope_is_one_services_under_its_rule_generation_secrets_and_attest_ke
     };
     let golden = rule(golden_policy());
     assert_eq!(scope_of(&golden, &web()), honest);
-    // Another Service with the same policy never shares web's cache.
     let api = ServiceName::parse("api").unwrap();
     let mut both = golden.clone();
     let mut second = both.services.first().unwrap().clone();
     second.name = api.clone();
     both.services.insert(0, second);
     assert_ne!(scope_of(&both, &api), honest);
-    // Nor does the rule's next generation, another rule, or another Sealed record.
     let next = AutoDeployRule {
         generation: golden.generation + 1,
         ..golden.clone()

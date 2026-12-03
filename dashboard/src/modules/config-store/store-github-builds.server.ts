@@ -350,6 +350,9 @@ const heldRun = (build: string) => heldGithubBuild(build).pipe(
 );
 const following = (runId: number | null): StoreGithubStart => runId === null ? done : { kind: "dispatched", runId };
 
+/** A push's run that ended before Cloud followed it runs again, unless it already took its cohort without this build. */
+const rerunsGaveUpCheckIn = (completed: boolean, cohortClosed: boolean) => completed && !cohortClosed;
+
 /**
  * Decide how a build starts on GitHub, reading but never asking GitHub to run anything: reuse the Service's latest
  * image when a Machine still holds it for this commit, skip GitHub when it can't take it (no GitHub App access, no
@@ -402,10 +405,8 @@ const prepareStoreGithubBuild = Effect.fn("StoreGithub.prepare")(function* (
         run_id: run.runId, run_url: run.runUrl, workflow_ref: start.workflow_ref, repository: workflow.fullName, installation_id: installationId,
         push: true, attempt: reads.attempt,
       };
-      // A run that ended before Cloud followed it gave up waiting at its check-in: run it again. A run that took its
-      // builds without this one built the others, so the Store skips this one instead.
-      const closed = yield* storeTry(() => store.githubCohortClosed(run.runId));
-      if (run.completed && !closed) return { ...ask, kind: "rerun", run: recorded } satisfies GithubAsk;
+      const cohortClosed = yield* storeTry(() => store.githubCohortClosed(run.runId));
+      if (rerunsGaveUpCheckIn(run.completed, cohortClosed)) return { ...ask, kind: "rerun", run: recorded } satisfies GithubAsk;
       return { kind: "run", build: target.build, run: recorded } satisfies StoreGithubRecord;
     }
     if (start.kind === "approved") {
@@ -584,11 +585,6 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   return "waiting" as const;
 });
 
-/**
- * A token that only reads the contents of the Deployment's GitHub repository, for each Server to read the branch head an
- * automatic deploy rule builds from before it creates under the rule. None for a public repository, and none when
- * GitHub can't mint one: a Server then reads a public head or refuses.
- */
 export const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
   const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
   for (const source of sources) {
@@ -601,14 +597,8 @@ export const headReader = Effect.fn("StoreDeployment.headReader")(function* (sto
   return null;
 });
 
-/**
- * Has a Server check the image rule build `buildId` ended Built with while its token is fresh, so its Deployment still
- * proves the image once the token lapses. A Server too old to check early keeps nothing, and the Deployment carries the
- * token as before.
- */
 const verifyBuilt = Effect.fn("StoreGithub.verifyBuilt")(function* (organizationId: string, buildId: string) {
   const store = yield* cloudStore;
-  // Only a rule build reports an image token; any other has nothing to check.
   const ended = (yield* heldGithubBuild(buildId).pipe(Effect.orElseSucceed(() => null)))?.ended;
   if (ended?.end !== "built" || ended.image_token === undefined) return;
   const reader = yield* headReader(store, deploymentOfBuild(buildId));
@@ -678,9 +668,7 @@ export const checkInStoreGithubBuild = Effect.fn("StoreGithub.checkIn")(function
 const MAX_STEPS_REPORT_BYTES = 16 * 1024 * 1024;
 
 /**
- * A runner's batch of Build Steps for a Store build, into its build log. The final one (with `platforms`) ends the
- * build at once, its grant ended and its receipt written. The run's last final report wakes its walks: one wake per
- * run, as GitHub's own end would bring, so a report never reads as the run ending for a build still on it.
+ * A runner's batch of Build Steps for a Store build, into its build log.
  */
 export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(function* (request: Request, buildId: string, text: string) {
   const claims = yield* runnerClaims(request);
@@ -699,7 +687,6 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
       );
       if (finished !== null && finished !== "waiting" && finished.ended.status === "built") yield* verifyBuilt(build.organization, buildId);
     }
-    // Unread reads as open: the walks' own looks find the run's end.
     const open = reported.ended && (yield* storeTry(() => store.githubRunOpen(build.run.run_id)).pipe(
       Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
     ));
@@ -712,7 +699,6 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
   }).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
 });
 
-/** Worker attempt `attempt` started each of Deployment `deploymentId`'s builds, so a run's check-in need not wait on it. */
 export const recordGithubStarts = Effect.fn("StoreGithub.startsRecorded")(function* (deploymentId: string, attempt: string) {
   const store = yield* cloudStore;
   yield* storeTry(() => store.githubStartsRecorded(deploymentId, attempt));
@@ -744,10 +730,6 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
   }
 });
 
-/**
- * The builds the run takes in its one check-in: once every Deployment that builds the commit recorded how its builds
- * started, so each followed the run first, or once the wait runs out. No build follows the run after.
- */
 const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
   const deadline = Date.now() + RULE_CHECK_IN_WAIT_MS;
@@ -766,7 +748,6 @@ const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: Gith
 
 const UNREACHED = "Ployz couldn't reach your servers to start this build. Deploy again once they're online.";
 
-/** `checkInRuleBuild` for every build the run holds, each Organization's from its own Servers. */
 const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
   const { ids, cohort } = yield* closeCohort(claims, commit);
@@ -784,7 +765,6 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
       store.githubRuleCheckIns(taken, claims, commit, connections, expect)).pipe(
       Effect.catch((error) => Effect.gen(function* () {
         yield* Effect.logWarning("Could not check in an Organization's GitHub builds.", error);
-        // Its builds fail now, each on its own, rather than wait for the run to end.
         for (const id of taken) {
           yield* storeTry(() => store.githubRunFailed(id, Number(claims.run_id), UNREACHED)).pipe(
             Effect.catch((ended) => Effect.logWarning("Could not fail a GitHub build its run couldn't start.", ended)),
@@ -799,9 +779,7 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
 });
 
 /**
- * A rule build's check-in, on the run its push started: the rule, the Cluster's keys and its one-Service deployment,
- * Sealed values sealed. Cloud relays them; the runner and the grant Machine check each. A runner that asks for
- * `every` build gets one check-in per build the run holds.
+ * A rule build's check-in, on the run its push started: the rule, the Cluster's keys and its one-Service deployment.
  */
 export const checkInRuleBuild = Effect.fn("StoreGithub.ruleCheckIn")(function* (request: Request, text: string) {
   const claims = yield* runnerClaims(request);

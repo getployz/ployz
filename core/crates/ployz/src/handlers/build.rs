@@ -61,6 +61,8 @@ enum BuildCommandError {
     Unbuilt(String),
     #[error("the local build state could not be cleared, so no Service builds here: {0}")]
     StateLeft(String),
+    #[error("the image was pushed, but Ployz Cloud did not take its report: {0}")]
+    Unreported(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -168,42 +170,21 @@ fn build_under_rule(
     if builds.is_empty() {
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
-    // Each Service builds on a worker and build state of its own, removed after it
-    // whatever it did: BuildKit keeps no secret in its cache keys. A state not confirmed
-    // gone fails this build and every one after it.
-    let mut fresh = Ok(());
+    let mut isolation = Isolation::default();
     let ended = each_until(&stop, &builds, |checked_in| {
         let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
-        if fresh.is_ok() {
-            fresh = ployz_build::forget_local_state(
-                Path::new("docker"),
-                &ployz_build::Cancellation::from(stop.clone()),
-            );
-        }
-        let built = fresh
-            .as_ref()
-            .map_err(|error| Error::command(BuildCommandError::StateLeft(error.to_string())))
-            .and_then(|()| {
-                built_under_rule(
-                    checked_in,
-                    commit,
-                    source.clone(),
-                    &oidc,
-                    &cloud,
-                    &events,
-                    &runtime,
-                    &stop,
-                )
-            });
-        if fresh.is_ok() {
-            fresh = ployz_build::forget_local_state(
-                Path::new("docker"),
-                &ployz_build::Cancellation::default(),
-            );
-        }
-        // The build's one report, its end: Cloud reads the image token from it. A failure
-        // before the grant ends the build too, with the log saying why. Sent even once
-        // the run is stopping; one that doesn't land leaves the build to Cloud.
+        let built = isolation.around(&stop, || {
+            built_under_rule(
+                checked_in,
+                commit,
+                source.clone(),
+                &oidc,
+                &cloud,
+                &events,
+                &runtime,
+                &stop,
+            )
+        });
         let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
             let body = FinalReport {
                 from: 0,
@@ -224,10 +205,7 @@ fn build_under_rule(
             Ok((pushed, token)) => {
                 let reported = report(&pushed.platforms, Some(&token));
                 pushed.print(Some(&token), service)?;
-                // The image is on the Server, but Cloud holds no end: the run fails so its
-                // walk settles the build from what the Server received.
-                reported
-                    .map_err(|error| error.context("Ployz Cloud did not take the build's report"))
+                reported.map_err(|error| BuildCommandError::Unreported(error.to_string()).into())
             }
             Err(error) => {
                 if let Err(unreported) = report(&[], None) {
@@ -331,6 +309,39 @@ fn unbuilt(services: &[&ServiceName], ended: Vec<Ended>, stopped: &str) -> Resul
     Err(BuildCommandError::Unbuilt(why.join("; ")).into())
 }
 
+/// Each Service builds on a worker and build state of its own: BuildKit keeps no secret
+/// in its cache keys. Once that state isn't confirmed gone, no later Service builds here.
+#[derive(Default)]
+struct Isolation {
+    left: Option<String>,
+}
+
+impl Isolation {
+    /// Run `build` between two removals of the local build state, or refuse it when an
+    /// earlier removal failed.
+    fn around<T>(
+        &mut self,
+        cancellation: &CancellationToken,
+        build: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.clear(&ployz_build::Cancellation::from(cancellation.clone()));
+        let built = match &self.left {
+            None => build(),
+            Some(left) => Err(BuildCommandError::StateLeft(left.clone()).into()),
+        };
+        self.clear(&ployz_build::Cancellation::default());
+        built
+    }
+
+    fn clear(&mut self, cancellation: &ployz_build::Cancellation) {
+        if self.left.is_none() {
+            self.left = ployz_build::forget_local_state(Path::new("docker"), cancellation)
+                .err()
+                .map(|error| error.to_string());
+        }
+    }
+}
+
 /// A rule build's last Build Steps report, which carries its image token.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,7 +423,6 @@ fn built_under_rule(
         policy.platforms.iter().cloned().collect(),
         rule::cache_scope(&relayed, &service, &policy, &authority, &checked_in.attest)?,
     );
-    // Cloud refusing a report for the build means it no longer wants it: nothing is pushed.
     let wanted = async {
         let still = cloud
             .post::<Value>(
@@ -449,9 +459,6 @@ fn built_under_rule(
     Ok((pushed, token))
 }
 
-/// Build `build` locally, push it through `grant` once `wanted` agrees, and export its
-/// cache, stopping at `cancellation`. The Build's staged values and capture are gone when
-/// this returns.
 async fn run(
     build: CapturedBuild,
     grant: &BuildGrant,
@@ -493,9 +500,7 @@ struct Pushed {
 }
 
 impl Pushed {
-    /// The Cloud runner's fixed result line, on stdout in every mode. A rule build adds
-    /// its image token, which names the image and the attest key its secrets opened with,
-    /// and the `service` it built when its run builds several.
+    /// The Cloud runner's fixed result line, on stdout in every mode.
     fn print(
         &self,
         image_token: Option<&ployz_core::GithubToken>,
