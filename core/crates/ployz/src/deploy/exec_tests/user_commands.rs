@@ -842,7 +842,7 @@ async fn a_refused_hold_leaves_the_copy_as_it_was_and_says_only_why() {
 async fn a_stop_goes_on_when_a_restore_refused_the_run_that_made_the_copy() {
     let restored = DeploymentLogId::parse("deploy-r").unwrap();
     let fake = Scripted {
-        runs_refused_by_restore: BTreeSet::from([restored.clone()]),
+        runs_refused_by_restore: Mutex::new(BTreeSet::from([restored.clone()])),
         ..Scripted::new(vec![inspected(), copy_call(Call::Stop)])
     }
     .with_copy(&machine('a'), &container('1'), CopyRotation::Pending)

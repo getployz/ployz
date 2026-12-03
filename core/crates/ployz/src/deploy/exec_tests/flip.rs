@@ -1450,11 +1450,8 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
     client.assert_done();
 }
 
-#[tokio::test]
-async fn a_deploy_whose_old_version_was_brought_back_while_it_ran_says_so() {
-    let machine = machine('1');
-    let (old, new) = (container('a'), container('b'));
-    let withdrawn = HealthVerdict::Failed {
+fn withdrawn_by_restore() -> HealthVerdict {
+    HealthVerdict::Failed {
         observation: ContainerRuntimeObservation::Running {
             health: HealthObservation::Stopping,
         },
@@ -1462,13 +1459,19 @@ async fn a_deploy_whose_old_version_was_brought_back_while_it_ran_says_so() {
         oom_killed: false,
         last_exit_code: None,
         departing: None,
-    };
+    }
+}
+
+#[tokio::test]
+async fn a_deploy_whose_old_version_was_brought_back_while_it_ran_says_so() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
     let client = Scripted::new(vec![
         observed(Call::Inspect(machine, old), running()),
         ok(Call::Stop(machine, old)),
         Step(
             Call::Run(machine, ContainerKind::ServiceContainer),
-            Reply::Settled(new, withdrawn),
+            Reply::Settled(new, withdrawn_by_restore()),
         ),
         ok(Call::Discard(machine, new)),
         Step(
@@ -1489,6 +1492,39 @@ async fn a_deploy_whose_old_version_was_brought_back_while_it_ran_says_so() {
         stopped_with(&outcome),
         "api's old version was brought back while this deploy ran. This deploy stopped."
     );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_rollback_that_finds_its_old_copy_already_back_says_the_old_version_came_back() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let client = Scripted {
+        restored_after_create: Some(old),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Stop(machine, old)),
+            Step(
+                Call::Run(machine, ContainerKind::ServiceContainer),
+                Reply::Settled(new, withdrawn_by_restore()),
+            ),
+            ok(Call::Discard(machine, new)),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_with(
+        &[replacement(&machine, &old, UpdateOrder::StopFirst)],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        "api's old version was brought back while this deploy ran. This deploy stopped."
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
     client.assert_done();
 }
 

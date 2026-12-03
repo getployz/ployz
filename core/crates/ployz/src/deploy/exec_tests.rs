@@ -301,7 +301,10 @@ struct Scripted {
     /// A Held ask on this copy is refused before the Machine acts, as under Device
     /// enforcement.
     refused_held: BTreeSet<ContainerId>,
-    runs_refused_by_restore: BTreeSet<DeploymentLogId>,
+    runs_refused_by_restore: Mutex<BTreeSet<DeploymentLogId>>,
+    /// A Restore that lands once a run creates a copy: it routes this old copy
+    /// back In and refuses the run.
+    restored_after_create: Option<ContainerId>,
     /// The reason an unanswered In or Held ask fails with.
     unanswered_reason: &'static str,
     /// This many route reads fail before the next one answers.
@@ -383,7 +386,8 @@ impl Scripted {
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
             refused_held: BTreeSet::new(),
-            runs_refused_by_restore: BTreeSet::new(),
+            runs_refused_by_restore: Mutex::new(BTreeSet::new()),
+            restored_after_create: None,
             unanswered_reason: "no answer before the deadline",
             failed_route_reads: Mutex::new(0),
             read_latency: false,
@@ -931,8 +935,8 @@ impl Scripted {
         expect: Option<CopyRotation>,
         allow_empty: bool,
     ) -> Result<EnsuredContainer, RpcError> {
-        if let RotationTarget::Held(run) = &target
-            && self.runs_refused_by_restore.contains(run)
+        if let RotationTarget::Held(run) | RotationTarget::In { run: Some(run) } = &target
+            && self.runs_refused_by_restore.lock().unwrap().contains(run)
         {
             return Ok(EnsuredContainer::Refused {
                 now: self.now(machine_id, &container_id),
@@ -1204,6 +1208,16 @@ impl Scripted {
             (created, container_id)
         {
             let mut copies = self.copies.lock().unwrap();
+            if let (Some(old), Some(run)) = (self.restored_after_create, &deploy)
+                && let Some(old) = copies.get_mut(&old)
+            {
+                old.rotation = CopyRotation::In;
+                old.stopped = false;
+                self.runs_refused_by_restore
+                    .lock()
+                    .unwrap()
+                    .insert(run.clone());
+            }
             // The Machine records the copy a new one replaces only when it is of the same
             // Service and kind, In or Held, and no other copy claimed it.
             if let Some(old) = replaces.and_then(|old| copies.get_mut(&old))
