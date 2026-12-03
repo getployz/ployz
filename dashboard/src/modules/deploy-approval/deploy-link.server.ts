@@ -44,9 +44,10 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
   if (place === null) return null;
-  const isProtected = yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
-    Effect.catchTag("StoreRefused", () => Effect.succeed(true)),
+  const read = yield* environmentProtected(caller.organization.id, place.environment.project, place.environment.id).pipe(
+    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
+  const isProtected = read ?? true;
   const guarded = protectorOnly(caller, place.environment.id) !== null && isProtected;
   // An agent's Deploy, and one an Organization rule asks about here, waits on a person.
   const rules = yield* organizationRules(caller.organization.id);
@@ -99,7 +100,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     ({ command: bound, review } = reviewed);
   }
   const presented = yield* presentDeployProposal(caller, { ...place.environment, namespace: place.namespace }, { asked: command, bound, review });
-  const prefix = guarded ? protectedPrefix(caller, `${place.environment.project}/${place.environment.name}`) : undefined;
+  const prefix = guarded && read === true ? protectedPrefix(caller, `${place.environment.project}/${place.environment.name}`) : undefined;
   return presented.refused === undefined ? yield* linked(caller, presented, prefix) : { refused: presented.refused };
 });
 

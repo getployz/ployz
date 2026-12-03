@@ -165,7 +165,7 @@ A merge into a Protected environment's deploy branch still deploys. To control w
 
 Only an owner or admin can make a CI key for a Protected environment. A member who tries
 sees "production is Protected; only an owner or admin can make a CI key for it." Its deploys
-there wait for an owner or admin to approve them, even when an owner made the key. In CI, the
+there wait for an owner or admin to approve them, even when an owner made the key. In CI, by default, the
 deploy stops at once with exit 4 and the approval link:
 `shop/production is Protected, so a CI key's deploys there wait for an owner or admin to approve them.` It syncs
 there without waiting, and cancels a deploy someone else started. A CI key can't destroy, so a deploy that would remove something is refused, even
