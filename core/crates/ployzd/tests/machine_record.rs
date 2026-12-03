@@ -54,7 +54,8 @@ fn machine_record_is_created_once_and_reopened_with_private_permissions() {
 async fn initialize_commits_policy_in_the_first_participating_record() {
     let dir = TestDir::new("ployzd-initialize-policy");
     let local =
-        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap());
+        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap())
+            .without_docker_or_volume_plugin();
     let request = serde_json::from_value(serde_json::json!({
         "as": {
             "kind": "founder",
@@ -95,7 +96,8 @@ async fn initialize_and_join_persist_the_only_supported_transitions() {
     let first_dir = TestDir::new("ployzd-initialize");
     let first = LocalMachine::new(
         RecordOwner::spawn(LocalMachineStore::open(&first_dir.0).unwrap()).unwrap(),
-    );
+    )
+    .without_docker_or_volume_plugin();
     first
         .enroll(EnrollRequest {
             role: EnrollAs::Founder {
@@ -150,7 +152,8 @@ async fn initialize_and_join_persist_the_only_supported_transitions() {
     let second_dir = TestDir::new("ployzd-join");
     let second = LocalMachine::new(
         RecordOwner::spawn(LocalMachineStore::open(&second_dir.0).unwrap()).unwrap(),
-    );
+    )
+    .without_docker_or_volume_plugin();
     let original = second.record().clone();
     let assigned = sample_machine(original.id(), original.private_key().public_key());
     assert!(matches!(
@@ -184,7 +187,8 @@ fn cloud() -> ManagementClientLabel {
 
 async fn participating(dir: &TestDir) -> LocalMachine {
     let local =
-        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap());
+        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap())
+            .without_docker_or_volume_plugin();
     local
         .enroll(EnrollRequest {
             role: EnrollAs::Founder {
@@ -363,7 +367,8 @@ async fn set_management_client_before_initialize_is_not_participating() {
 async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
     let dir = TestDir::new("ployzd-runtime-refresh");
     let local =
-        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap());
+        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap())
+            .without_docker_or_volume_plugin();
     local
         .enroll(EnrollRequest {
             role: EnrollAs::Founder {
@@ -418,7 +423,8 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
 async fn machine_update_is_atomic_and_durable() {
     let dir = TestDir::new("ployzd-update");
     let local =
-        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap());
+        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap())
+            .without_docker_or_volume_plugin();
     local
         .enroll(EnrollRequest {
             role: EnrollAs::Founder {
@@ -573,7 +579,8 @@ async fn leave_resent_to_a_resetting_machine_answers_left() {
     let dir = TestDir::new("ployzd-state");
     let mut store = LocalMachineStore::open(&dir.0).unwrap();
     store.begin_reset().unwrap();
-    let local = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+    let local =
+        LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
 
     let left = local.leave(LeaveRequest::default()).await.unwrap();
 
@@ -1325,7 +1332,8 @@ async fn a_founding_keeps_what_granted_it_across_reopens() {
             .unwrap();
         let local = LocalMachine::new(
             RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap(),
-        );
+        )
+        .without_docker_or_volume_plugin();
         local
             .enroll(EnrollRequest {
                 role: EnrollAs::Founder {

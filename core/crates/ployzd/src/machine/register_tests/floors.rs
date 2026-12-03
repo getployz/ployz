@@ -66,7 +66,9 @@ async fn a_server_still_joining_takes_a_forget() {
     let join_dir = tempfile::tempdir().unwrap();
     let joiner = LocalMachine::new(
         RecordOwner::spawn(LocalMachineStore::open(join_dir.path()).unwrap()).unwrap(),
-    );
+    )
+    .with_empty_storage()
+    .await;
     let mut joining = request("joiner", joiner.record().private_key().public_key());
     joining.machine_id = joiner.record().id();
     joining.capabilities = vec![

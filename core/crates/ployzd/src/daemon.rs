@@ -319,6 +319,10 @@ impl Daemon {
             plugin.clone(),
             link.as_ref(),
         );
+        let serving_local = match config.containers {
+            ContainerMode::Absent => serving_local.without_docker_or_volume_plugin(),
+            ContainerMode::Auto => serving_local,
+        };
         let ingest = ImageIngest::new(
             config.containerd_socket.clone(),
             containers.as_ref().map(ContainerRuntime::local_docker),

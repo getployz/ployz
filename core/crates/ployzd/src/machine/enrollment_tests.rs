@@ -374,7 +374,9 @@ async fn join_preserves_identity_rejects_wrong_inputs_and_resumes_after_lost_res
         ..member(registration, Some(cluster.pin()))
     };
     let request = with_mtu(registration.clone(), Some(1380));
-    let local = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+    let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
+        .with_empty_storage()
+        .await;
     let mut restart_observation = local.owner().restart_requested();
     for wrong_id in [true, false] {
         let mut invalid = registration.clone();

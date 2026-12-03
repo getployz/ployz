@@ -1878,7 +1878,7 @@ async fn participating() -> (tempfile::TempDir, RecordOwner, LocalMachine) {
 async fn participating_in(network: &str) -> (tempfile::TempDir, RecordOwner, LocalMachine) {
     let dir = tempfile::tempdir().unwrap();
     let owner = RecordOwner::spawn(LocalMachineStore::open(dir.path()).unwrap()).unwrap();
-    let local = LocalMachine::new(owner.clone());
+    let local = LocalMachine::new(owner.clone()).without_docker_or_volume_plugin();
     local
         .enroll(EnrollRequest {
             role: EnrollAs::Founder {
