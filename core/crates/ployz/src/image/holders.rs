@@ -16,40 +16,52 @@ const PULLS_PER_HOLDER: usize = 2;
 /// Each answering Machine's image store, listed once for one image.
 pub(super) type Stores = OnceCell<Vec<(MachineId, MachineImages)>>;
 
-/// The Servers whose runtime rows, as the plan read them, show a Container of each image
-/// pinned to a repository digest. A row only says whom a miss asks: that Server's own
-/// listing decides whether it holds the image.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct PinnedImage {
+    host: String,
+    repository: String,
+    digest: ImageDigest,
+}
+
+pub(super) fn pinned(image: &str) -> Option<PinnedImage> {
+    let named = ployz_core::registry_image(image).ok()?;
+    Some(PinnedImage {
+        host: named.host,
+        repository: named.repository,
+        digest: named.digest?,
+    })
+}
+
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ImageHints(BTreeMap<(String, String, ImageDigest), BTreeSet<MachineId>>);
+pub(crate) enum ImageHints {
+    #[default]
+    Unread,
+    Read(BTreeMap<PinnedImage, BTreeSet<MachineId>>),
+}
 
 impl ImageHints {
     pub(crate) fn of(view: &RuntimeView) -> Self {
         let mut hints = BTreeMap::<_, BTreeSet<_>>::new();
         for container in view.containers() {
-            if let Some(key) = pinned(&container.resolved_spec.container.image) {
-                hints.entry(key).or_default().insert(container.machine_id);
+            if let Some(image) = pinned(&container.resolved_spec.container.image) {
+                hints.entry(image).or_default().insert(container.machine_id);
             }
         }
-        Self(hints)
+        Self::Read(hints)
     }
 
     #[cfg(test)]
     pub(crate) fn running(image: &str, machines: impl IntoIterator<Item = MachineId>) -> Self {
-        let key = pinned(image).expect("a test hints a pinned image");
-        Self(BTreeMap::from([(key, machines.into_iter().collect())]))
+        let image = pinned(image).expect("a test hints a pinned image");
+        Self::Read(BTreeMap::from([(image, machines.into_iter().collect())]))
     }
 
-    /// The Servers the rows show running `image`, or `None` when no digest pins it, so
-    /// no row can say who holds it.
-    pub(super) fn owners(&self, image: &str) -> Option<BTreeSet<MachineId>> {
-        let key = pinned(image)?;
-        Some(self.0.get(&key).cloned().unwrap_or_default())
+    pub(super) fn owners(&self, image: &PinnedImage) -> Option<BTreeSet<MachineId>> {
+        match self {
+            Self::Unread => None,
+            Self::Read(hints) => Some(hints.get(image).cloned().unwrap_or_default()),
+        }
     }
-}
-
-fn pinned(image: &str) -> Option<(String, String, ImageDigest)> {
-    let named = ployz_core::registry_image(image).ok()?;
-    Some((named.host, named.repository, named.digest?))
 }
 
 /// Which Servers hold each image, as one Deploy's pulls see them: the Machines are
@@ -60,17 +72,15 @@ fn pinned(image: &str) -> Option<(String, String, ImageDigest)> {
 #[derive(Default)]
 pub(crate) struct ImageHolders {
     pub(super) machines: OnceCell<Vec<MachineObservation>>,
-    /// `None` when the plan read no runtime rows, so every miss lists every Server.
-    pub(super) hints: Option<ImageHints>,
+    pub(super) hints: ImageHints,
     stores: Mutex<BTreeMap<String, Arc<Stores>>>,
-    /// The hinted Servers' stores, listed once per image and destination architecture.
     hinted: Mutex<BTreeMap<(String, String), Arc<Stores>>>,
     /// Keyed by image and destination architecture, since a holder serves the variant it holds.
     sources: Mutex<BTreeMap<(String, String), Arc<Sources>>>,
 }
 
 impl ImageHolders {
-    pub(crate) fn hinted_by(hints: Option<ImageHints>) -> Self {
+    pub(crate) fn hinted_by(hints: ImageHints) -> Self {
         Self {
             hints,
             ..Self::default()

@@ -152,8 +152,7 @@ fn select_targets(
     Ok(resolve_machine_selectors(&machines, &selectors)?)
 }
 
-/// How many Servers a miss of a pinned image asks, of those the runtime rows show running it.
-const HINTED_SOURCES: usize = 2;
+const MAX_HINTED_LISTINGS: usize = 2;
 
 /// Pull a missing image from a cluster peer that demonstrably holds it.
 ///
@@ -162,13 +161,9 @@ const HINTED_SOURCES: usize = 2;
 /// architecture runs, selected by [`available_variant`]. `Missing` without such
 /// a peer leaves the registry pull to the destination. `Never` without one
 /// leaves the destination to fail if the image is absent. The destination is asked
-/// first, so an image it holds costs one listing. For an image pinned to a digest, a
-/// miss then lists up to [`HINTED_SOURCES`] Servers of the destination's architecture
-/// that the plan's runtime rows show running it. Otherwise, or when none of those holds
-/// it under `Never`, the rest of the Cluster is listed, once per image in `holders`.
-/// Each holder serves a few pulls at a time and the rest wait for the next free one; a
-/// destination that pulled joins the holders, so one Deploy's pulls spread as a tree
-/// rather than all reading one peer.
+/// first, so an image it holds costs one listing. Each holder serves a few pulls at a
+/// time and the rest wait for the next free one; a destination that pulled joins the
+/// holders, so one Deploy's pulls spread as a tree rather than all reading one peer.
 ///
 /// # Errors
 ///
@@ -213,58 +208,31 @@ pub(crate) async fn ensure_cluster_image(
     {
         return Ok(());
     }
-    let variants = |stores: &[(MachineId, MachineImages)]| {
-        stores
-            .iter()
-            .filter_map(|(machine_id, store)| {
-                available_variant(store, image, architecture)
-                    .map(|platform| (*machine_id, platform.to_owned()))
-            })
-            .collect::<Vec<_>>()
-    };
-    let list = |targets: Vec<Machine>| {
-        let filter = filter.clone();
-        async move {
-            client
-                .list_images(filter, &targets)
-                .await
-                .successes
-                .into_iter()
-                .map(|success| (success.machine_id, success.value.images))
-                .collect()
-        }
-    };
-    let hinted = match holders.hints.as_ref().and_then(|hints| hints.owners(image)) {
-        Some(owners) => {
-            let stores = holders.hinted_stores(image, architecture);
-            let stores = stores
-                .get_or_init(|| {
-                    list(
-                        machines
-                            .iter()
-                            .filter(|machine| {
-                                machine.invites_rpc()
-                                    && owners.contains(&machine.machine.id)
-                                    && machine.machine.runtime.architecture == architecture
-                            })
-                            .take(HINTED_SOURCES)
-                            .map(|machine| machine.machine.clone())
-                            .collect(),
-                    )
-                })
-                .await;
-            Some(variants(stores))
-        }
+    let hinted = match holders::pinned(image).and_then(|pinned| holders.hints.owners(&pinned)) {
+        Some(owners) => Some(
+            hinted_variants(
+                client,
+                holders,
+                machines,
+                &owners,
+                &filter,
+                image,
+                architecture,
+            )
+            .await,
+        ),
         None => None,
     };
-    let listed = match hinted {
-        Some(found) if !found.is_empty() => found,
-        Some(_) if policy == PullPolicy::Missing => return Ok(()),
-        Some(_) | None => {
+    let listed = match (hinted, policy) {
+        (Some(hinted_holders), _) if !hinted_holders.is_empty() => hinted_holders,
+        (Some(_stale), PullPolicy::Missing) => return Ok(()),
+        (Some(_) | None, _) => {
             let stores = holders.stores(image);
             let stores = stores
                 .get_or_init(|| {
-                    list(
+                    listed_stores(
+                        client,
+                        &filter,
                         machines
                             .iter()
                             .filter(|machine| machine.invites_rpc())
@@ -273,7 +241,7 @@ pub(crate) async fn ensure_cluster_image(
                     )
                 })
                 .await;
-            variants(stores)
+            variants(stores, image, architecture)
         }
     };
     let sources = holders.sources(image, architecture, || listed);
@@ -304,6 +272,65 @@ pub(crate) async fn ensure_cluster_image(
         .map_err(|error| answered_by(dest, error))?;
     lent.served();
     Ok(())
+}
+
+async fn hinted_variants(
+    client: &Client,
+    holders: &ImageHolders,
+    machines: &[ployz_core::MachineObservation],
+    owners: &std::collections::BTreeSet<MachineId>,
+    filter: &Option<String>,
+    image: &str,
+    architecture: &str,
+) -> Vec<(MachineId, String)> {
+    let stores = holders.hinted_stores(image, architecture);
+    let stores = stores
+        .get_or_init(|| {
+            listed_stores(
+                client,
+                filter,
+                machines
+                    .iter()
+                    .filter(|machine| {
+                        machine.invites_rpc()
+                            && owners.contains(&machine.machine.id)
+                            && machine.machine.runtime.architecture == architecture
+                    })
+                    .take(MAX_HINTED_LISTINGS)
+                    .map(|machine| machine.machine.clone())
+                    .collect(),
+            )
+        })
+        .await;
+    variants(stores, image, architecture)
+}
+
+async fn listed_stores(
+    client: &Client,
+    filter: &Option<String>,
+    targets: Vec<Machine>,
+) -> Vec<(MachineId, MachineImages)> {
+    client
+        .list_images(filter.clone(), &targets)
+        .await
+        .successes
+        .into_iter()
+        .map(|success| (success.machine_id, success.value.images))
+        .collect()
+}
+
+fn variants(
+    stores: &[(MachineId, MachineImages)],
+    image: &str,
+    architecture: &str,
+) -> Vec<(MachineId, String)> {
+    stores
+        .iter()
+        .filter_map(|(machine_id, store)| {
+            available_variant(store, image, architecture)
+                .map(|platform| (*machine_id, platform.to_owned()))
+        })
+        .collect()
 }
 
 /// Ask `source` for `image` as a Deploy asks before it creates, so its Image Cleanup

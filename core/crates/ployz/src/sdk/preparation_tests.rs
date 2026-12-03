@@ -943,7 +943,6 @@ async fn deploy_pulls_only_from_a_peer_that_holds_the_destinations_variant() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// `busybox` pinned by digest, and a store holding it for `platforms`.
 fn pinned_busybox() -> (String, impl Fn(&[&str]) -> MachineImages) {
     let image = format!("docker.io/library/busybox@sha256:{}", "4".repeat(64));
     let store = |platforms: &[&str]| MachineImages {
@@ -1004,10 +1003,10 @@ async fn a_pinned_miss_reads_the_servers_running_it_rather_than_every_server() {
 
     crate::image::ensure_cluster_image(
         &client,
-        &crate::image::ImageHolders::hinted_by(Some(crate::image::ImageHints::running(
+        &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
             &image,
             [arm.machine.id, runner.machine.id],
-        ))),
+        )),
         &destination.machine.id,
         &image,
         ployz_core::PullPolicy::Missing,
@@ -1051,10 +1050,10 @@ async fn a_stale_hint_leaves_a_missing_image_to_the_registry_and_a_never_image_t
         async move {
             crate::image::ensure_cluster_image(
                 &client,
-                &crate::image::ImageHolders::hinted_by(Some(crate::image::ImageHints::running(
+                &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
                     &image,
                     [stale.machine.id],
-                ))),
+                )),
                 &destination.machine.id,
                 &image,
                 policy,

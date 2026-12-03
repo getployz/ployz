@@ -657,8 +657,8 @@ async fn plan_gathered(
         }
     };
     let hints = match &rows {
-        Some(Rows::Read(view)) => Some(crate::image::ImageHints::of(view)),
-        Some(Rows::Unsupported | Rows::Unread(_)) | None => None,
+        Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
+        Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::Unread,
     };
     let snapshot = Box::pin(gather_deploy_snapshot(
         client,
@@ -728,7 +728,7 @@ async fn plan_scoped(
     let mut plan = finish_preview(client, &snapshot, intent, plan)
         .await
         .map_err(refused)?;
-    plan.hint_images(Some(crate::image::ImageHints::of(view)));
+    plan.hint_images(crate::image::ImageHints::of(view));
     Ok((plan, tail))
 }
 
