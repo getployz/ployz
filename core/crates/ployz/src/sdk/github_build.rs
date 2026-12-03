@@ -547,27 +547,22 @@ pub async fn github_rule_grant(
     let terms = rule
         .open()
         .map_err(|error| RpcError::internal(error.to_string()))?;
-    let (session, machine) = rule_grant_session(&terms, &service, connections, expect).await?;
-    let foreign = session.foreign();
-    let rule = ployz_core::RuleGrant {
-        rule,
-        proof: ask.proof,
-        service: ask.service,
-        commit: ask.commit,
-        authority: ask.authority,
-        recipient: ask.recipient,
-        reader,
+    let request = MintBuildGrantRequest {
+        repository,
+        holder: Some(ask.holder),
+        sealed,
+        rule: Some(ployz_core::RuleGrant {
+            rule,
+            proof: ask.proof,
+            service: ask.service,
+            commit: ask.commit,
+            authority: ask.authority,
+            recipient: ask.recipient,
+            reader,
+        }),
     };
-    let minted = session
-        .mint_build_grant(MintBuildGrantRequest {
-            repository,
-            holder: Some(ask.holder),
-            sealed,
-            rule: Some(rule),
-        })
-        .await;
-    session.close().await;
-    let minted = minted?;
+    let (machine, minted, foreign) =
+        mint_off_departing(&terms, &service, connections, expect, request).await?;
     let MintedKey::Holder { machine: identity } = minted.key else {
         return Err(ployz_core::RpcError::internal(
             "The Machine returned a grant secret for a held grant",
@@ -703,6 +698,34 @@ async fn rule_grant_session(
             Err(error)
         }
     }
+}
+
+async fn mint_off_departing(
+    rule: &AutoDeployRule,
+    service: &QualifiedService,
+    mut connections: Vec<Connection>,
+    expect: Option<ClusterExpectation>,
+    request: MintBuildGrantRequest,
+) -> Result<(MachineId, ployz_core::BuildGrantMinted, Vec<MachineId>), RpcError> {
+    let mut moved_on = false;
+    loop {
+        let (session, machine) =
+            rule_grant_session(rule, service, connections.clone(), expect).await?;
+        let foreign = session.foreign();
+        let minted = session.mint_build_grant(request.clone()).await;
+        session.close().await;
+        match minted {
+            Err(error) if !moved_on && registered_none_while_leaving(&error) => {
+                moved_on = true;
+                connections.retain(|connection| connection.machine_id() != Some(&machine));
+            }
+            minted => return Ok((machine, minted?, foreign)),
+        }
+    }
+}
+
+fn registered_none_while_leaving(error: &RpcError) -> bool {
+    error.code == RpcErrorCode::Conflict && error.departure().is_some() && !error.reply_lost()
 }
 
 async fn pick_within_stagger(
@@ -1206,6 +1229,15 @@ mod tests {
         sealing: SealingPublicKey,
         shape: fn(&mut Machine),
     ) -> (Connection, Arc<AtomicUsize>, Serving) {
+        let (id, service) = grant_service(hex, sealing, shape);
+        serve_grants(id, service).await
+    }
+
+    fn grant_service(
+        hex: char,
+        sealing: SealingPublicKey,
+        shape: fn(&mut Machine),
+    ) -> (MachineId, DeployService) {
         let mut observed = support::machine(hex, &format!("s{hex}"));
         observed.machine.runtime.daemon_version = "test".into();
         observed.machine.runtime.capabilities = [
@@ -1220,6 +1252,13 @@ mod tests {
         let service = DeployService::new(observed)
             .sealed_with(sealing)
             .minting_grants();
+        (id, service)
+    }
+
+    async fn serve_grants(
+        id: MachineId,
+        service: DeployService,
+    ) -> (Connection, Arc<AtomicUsize>, Serving) {
         let mutations = service.mutating_rpcs();
         let (address, server) = support::listening(service).await;
         (
@@ -1227,6 +1266,97 @@ mod tests {
             mutations,
             server,
         )
+    }
+
+    fn leaving(server: &str) -> RpcError {
+        RpcError::conflict("This server doesn't take that work")
+            .overlapping_leave(&ployz_core::MachineName::parse(server).unwrap())
+    }
+
+    fn grant_request() -> MintBuildGrantRequest {
+        MintBuildGrantRequest {
+            repository: BuildGrantRepository::parse("ployz-build/web").unwrap(),
+            holder: None,
+            sealed: None,
+            rule: None,
+        }
+    }
+
+    /// Mints across Servers whose mint answers `refusals` in [`HEXES`] order, and what
+    /// each Server received.
+    async fn mint_across(
+        service: &QualifiedService,
+        refusals: [Option<RpcError>; 3],
+    ) -> (
+        Result<(MachineId, ployz_core::BuildGrantMinted, Vec<MachineId>), RpcError>,
+        Vec<usize>,
+    ) {
+        let mut servers = Vec::new();
+        for (hex, refusal) in HEXES.into_iter().zip(refusals) {
+            let (id, service) = grant_service(hex, cluster(), |_| {});
+            let service = match refusal {
+                Some(refusal) => service.refusing_mints(refusal),
+                None => service,
+            };
+            servers.push(serve_grants(id, service).await);
+        }
+        let connections = servers.iter().map(|(connection, ..)| connection.clone());
+        let minted = mint_off_departing(
+            &rule_naming(&ids(), false),
+            service,
+            connections.collect(),
+            None,
+            grant_request(),
+        )
+        .await;
+        let mints = servers
+            .into_iter()
+            .map(|(_, mutations, server)| {
+                server.abort();
+                mutations.load(Ordering::SeqCst)
+            })
+            .collect();
+        (minted, mints)
+    }
+
+    #[tokio::test]
+    async fn a_rule_grant_moves_on_once_from_a_server_that_is_leaving() {
+        let (service, first) = service_preferring_a_non_entry_server();
+        let refusals = ids().map(|id| (id == first).then(|| leaving("sa")));
+        let (minted, mints) = mint_across(&service, refusals).await;
+        let (machine, ..) = minted.unwrap();
+        assert_ne!(machine, first, "the leaving Server registered nothing");
+        assert_eq!(mints.iter().sum::<usize>(), 2, "{mints:?}");
+
+        let (minted, mints) = mint_across(&service, ids().map(|_| Some(leaving("sa")))).await;
+        let error = minted.expect_err("every Server is leaving");
+        assert!(error.departure().is_some(), "{error:?}");
+        assert_eq!(mints.iter().sum::<usize>(), 2, "one move only: {mints:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rule_grant_refused_for_any_other_reason_tries_no_other_server() {
+        let (service, first) = service_preferring_a_non_entry_server();
+        let refusals = ids().map(|id| (id == first).then(|| RpcError::conflict("refused")));
+        let (minted, mints) = mint_across(&service, refusals).await;
+        assert_eq!(minted.expect_err("refused").code, RpcErrorCode::Conflict);
+        assert_eq!(mints.iter().sum::<usize>(), 1, "{mints:?}");
+    }
+
+    #[test]
+    fn only_an_answered_leaving_refusal_says_no_grant_was_registered() {
+        let machine = MachineId::random();
+        assert!(registered_none_while_leaving(&leaving("sa")));
+        assert!(!registered_none_while_leaving(
+            &leaving("sa").reply_lost_from(&machine)
+        ));
+        assert!(!registered_none_while_leaving(&RpcError::conflict(
+            "refused"
+        )));
+        assert!(!registered_none_while_leaving(
+            &RpcError::unavailable("timed out")
+                .overlapping_leave(&ployz_core::MachineName::parse("sa").unwrap())
+        ));
     }
 
     const HEXES: [char; 3] = ['a', 'b', 'c'];

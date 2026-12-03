@@ -343,7 +343,10 @@ impl LocalMachine {
     }
 
     /// `work`'s commit claims, with the caller's access checked under them.
-    async fn commit_turn(&self, work: &Work<QualifiedService>) -> Result<ServiceTurn, Error> {
+    pub(crate) async fn commit_turn(
+        &self,
+        work: &Work<QualifiedService>,
+    ) -> Result<ServiceTurn, Error> {
         let claims = self.claim(work.commit()).await;
         Ok(ServiceTurn {
             local: self.clone().checked_under(&claims)?,

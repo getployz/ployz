@@ -386,6 +386,10 @@ pub(crate) async fn mint(
         let ingest = Arc::clone(&ingest);
         Box::pin(async move { ingest.process().await.map_err(Into::into) })
     });
+    // A Leave takes the gate exclusive before it marks this Machine departing, so no grant
+    // registers once a Leave began.
+    let _turn = local.commit_turn(&ployz_decide::order::Work::Free).await?;
+    local.refuse_departing()?;
     Ok(grants.mint(
         local.record().management_secret().public_key(),
         mint,

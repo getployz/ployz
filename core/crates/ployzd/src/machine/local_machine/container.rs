@@ -1063,6 +1063,27 @@ impl LocalMachine {
         .await
     }
 
+    /// Refuse a Build Grant while a Leave removes this Machine or has reset it, naming the
+    /// Server the record still holds. The refusal says no grant was registered.
+    ///
+    /// # Errors
+    /// Returns [`Error::Departing`] while this Machine is leaving.
+    pub(crate) fn refuse_departing(&self) -> Result<(), Error> {
+        let record = self.record();
+        let departing = record.phase() == LocalMachinePhase::Resetting
+            || self
+                .containers
+                .as_ref()
+                .is_some_and(|containers| containers.lifecycle().departing());
+        match record.machine() {
+            Some(machine) if departing => Err(Error::Departing {
+                server: machine.name.clone(),
+                source: Box::new(crate::docker::Error::WorkNotAccepted.into()),
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Start or reconcile image ingest without taking a turn in Machine admission:
     /// a Build Grant mint answers while a Deploy or image transfer runs. The ingest
     /// serializes its own reconciliation, and daemon shutdown removes its helper, so a
