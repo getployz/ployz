@@ -811,10 +811,11 @@ impl DockerVolume {
     }
 }
 
-/// Destroy these Docker Volumes. The list is the confirmation.
+/// Destroy these Docker Volumes. The list is the confirmation: a Volume that names its
+/// copy is destroyed only while its name still designates that copy.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RemoveVolumesRequest {
-    pub volumes: Vec<DockerVolumeId>,
+    pub volumes: Vec<crate::ObservedVolume>,
     /// Force-remove an in-use Docker Volume. Defaults to false.
     #[serde(default)]
     pub force: bool,

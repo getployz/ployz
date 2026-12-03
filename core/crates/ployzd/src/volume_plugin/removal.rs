@@ -75,7 +75,9 @@ impl VolumeStorage {
         if self.marks(&dataset.name).hidden().await? {
             return Ok(None);
         }
-        Ok(Some(PluginVolume::new(name, dataset)))
+        let mut volume = PluginVolume::new(name, dataset);
+        volume.status.guid = self.property(&dataset.name, "guid").await.ok().flatten();
+        Ok(Some(volume))
     }
 
     /// A root that SetVolumeCopy cut into the slot keeps Docker's record for the Volume
@@ -99,6 +101,7 @@ impl VolumeStorage {
             status: VolumePluginStatus {
                 bound_bytes: fs.refquota,
                 used_bytes: fs.referenced_bytes,
+                guid: None,
             },
         }))
     }
@@ -222,6 +225,7 @@ impl PluginVolume {
             status: VolumePluginStatus {
                 bound_bytes: dataset.refquota,
                 used_bytes: dataset.referenced_bytes,
+                guid: None,
             },
         }
     }

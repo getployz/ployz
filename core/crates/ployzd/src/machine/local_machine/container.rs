@@ -21,7 +21,7 @@ use ployz_core::{
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
     PruneImagesRequest, PullFreeImageRequest, PullImageFromMachineRequest, PullImageRequest,
     QualifiedService, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget,
-    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
+    RpcError, RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -41,6 +41,7 @@ use crate::docker_image::{Credential, ImagePull};
 use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
 use crate::images::DoorSpecs;
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
+use ployz_decide::volume_delete::{VolumeDelete, volume_delete};
 
 const IMAGE_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const IMAGE_SWEEP_LIMIT: Duration = Duration::from_secs(60);
@@ -1060,6 +1061,46 @@ impl LocalMachine {
                 .remove_volume(&name, force)
                 .await?;
             Ok(VolumeRemoved {})
+        })
+        .await
+    }
+
+    /// Remove local Docker Volume `name` only while it is still the copy `expected`
+    /// names, reading which copy it is and removing it under the same claims, so no
+    /// create, restore or switch step makes the name another copy between the two.
+    ///
+    /// # Errors
+    ///
+    /// Returns `not_found` when no Volume has the name, `conflict` with reason
+    /// `volume_changed` when it designates another copy, and otherwise as
+    /// [`Self::remove_volume`].
+    pub(crate) async fn remove_volume_exact(
+        &self,
+        name: DockerVolumeName,
+        expected: ployz_core::VolumeIncarnation,
+        force: bool,
+    ) -> Result<VolumeRemoved, Error> {
+        self.finish_volume_delete(move |local| async move {
+            let volumes = local.docker()?.volumes();
+            let found = volumes.designated(&name).await?;
+            match volume_delete(&expected, found.as_ref().map(Option::as_ref)) {
+                VolumeDelete::Gone => Err(RpcError::not_found(format!(
+                    "Docker Volume {name} does not exist"
+                ))
+                .into()),
+                VolumeDelete::Changed => Err(RpcError::conflict(format!(
+                    "Docker Volume {name} was made again after it was checked, so this Server kept it"
+                ))
+                .with_details(serde_json::json!({
+                    "reason": "volume_changed",
+                    "found": found.flatten(),
+                }))
+                .into()),
+                VolumeDelete::Delete => {
+                    volumes.remove_volume(&name, force).await?;
+                    Ok(VolumeRemoved {})
+                }
+            }
         })
         .await
     }

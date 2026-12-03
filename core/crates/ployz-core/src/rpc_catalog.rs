@@ -127,6 +127,7 @@ macro_rules! rpc_catalog {
                 EnsurePinnedContainer: (ensure_pinned_container, EnsureContainerRequest, EnsuredContainer, ENSURE_PINNED_CONTAINER_CAPABILITY, "ployz.container.ensure-pinned.v1", Container, Operator),
                 PrepareVolumes: (prepare_volumes, PrepareVolumesRequest, PreparedVolumes, PREPARE_VOLUMES_CAPABILITY, "ployz.storage.prepare.v1", Container, Operator),
                 RemoveVolume: (remove_volume, RemoveVolumeRequest, VolumeRemoved, REMOVE_VOLUME_CAPABILITY, "ployz.volume.remove.v1", Container, Operator),
+                RemoveVolumeExact: (remove_volume_exact, RemoveVolumeExactRequest, VolumeRemoved, REMOVE_VOLUME_EXACT_CAPABILITY, "ployz.volume.remove-exact.v1", Container, Operator),
                 PullImage: (pull_image, PullImageRequest, ImagePulled, PULL_IMAGE_CAPABILITY, "ployz.image.pull.v1", Container, Operator),
                 PullFreeImage: (pull_free_image, PullFreeImageRequest, ImagePulled, PULL_FREE_IMAGE_CAPABILITY, "ployz.image.pull-free.v1", Container, Operator),
                 PullImageFromMachine: (pull_image_from_machine, PullImageFromMachineRequest, ImagePulled, PULL_IMAGE_FROM_MACHINE_CAPABILITY, "ployz.image.pull-from-machine.v1", Container, Operator),

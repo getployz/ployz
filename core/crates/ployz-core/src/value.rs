@@ -798,6 +798,62 @@ impl fmt::Display for DockerVolumeId {
     }
 }
 
+/// Which copy a Docker Volume name designates on its Machine, as that Machine read it:
+/// `zfs:<guid>` for a Provisioned Volume's root, `docker:<instant>` for a plain Volume.
+/// Only the Machine that minted it reads inside it; everyone else compares it by
+/// equality alone, so a kind added later never breaks an older reader. A copy made
+/// again under the same name never carries an earlier copy's.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+#[serde(transparent)]
+pub struct VolumeIncarnation(String);
+
+impl VolumeIncarnation {
+    /// A Provisioned Volume root, by its dataset's ZFS guid.
+    #[must_use]
+    pub fn zfs(guid: u64) -> Self {
+        Self(format!("zfs:{guid}"))
+    }
+
+    /// A plain Docker Volume, by the instant Docker made it, in Unix time.
+    #[must_use]
+    pub fn docker(seconds: i64, nanos: u32) -> Self {
+        Self(format!("docker:{seconds}.{nanos:09}"))
+    }
+}
+
+impl fmt::Display for VolumeIncarnation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A Docker Volume as one observation saw it. `incarnation` is `None` when the Machine
+/// can't tell copies of the name apart, or the observer read it before it could: a delete
+/// of it then goes by name alone.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
+pub struct ObservedVolume {
+    #[serde(flatten)]
+    pub id: DockerVolumeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub incarnation: Option<VolumeIncarnation>,
+}
+
+impl From<DockerVolumeId> for ObservedVolume {
+    fn from(id: DockerVolumeId) -> Self {
+        Self {
+            id,
+            incarnation: None,
+        }
+    }
+}
+
+impl fmt::Display for ObservedVolume {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.id.fmt(f)
+    }
+}
+
 validated_string_newtype!(
     /// A DNS-label Service selector. It is not a unique identity.
     ServiceName,

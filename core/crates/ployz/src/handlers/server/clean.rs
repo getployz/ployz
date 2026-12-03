@@ -149,10 +149,8 @@ pub(crate) fn clean(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::
             owner.project.as_str(),
         ]))));
     }
-    let Some(found) = unowned
-        .into_iter()
-        .find(|unowned| unowned.namespace == namespace)
-    else {
+    let mut unowned = unowned;
+    if !unowned.any(|unowned| unowned.namespace == namespace) {
         if gaps.failures.is_empty() && gaps.omitted.is_empty() {
             return Err(Error::not_found(format!(
                 "No Server runs Namespace {namespace}"
@@ -164,35 +162,30 @@ pub(crate) fn clean(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::
                  run the same command again."
             ));
         });
-    };
+    }
     let next = retry(root, &namespace);
+    let loss = runtime
+        .block_on(client.data_loss_if_namespace_destroyed(&namespace, VolumeFate::Destroy))?;
+    let volumes = loss
+        .data_loss
+        .iter()
+        .map(|ployz_core::DataLoss::DockerVolume { id }| id.id.clone())
+        .collect::<Vec<_>>();
     crate::yes::ask(
         matches,
-        &deletes(&found.volumes),
+        &deletes(&volumes),
         &format!("Remove Namespace {namespace}?"),
         "Nothing removed.",
         next,
     )?;
-    let (volumes, outcome) = runtime.block_on(async {
+    let confirmation = loss
+        .confirm_names(loss.data_loss.iter().map(ployz_core::DataLoss::name))
+        .map_err(ployz_core::UnconfirmedDataLoss::into_rpc_error)?;
+    let outcome = runtime.block_on(async {
         let token = crate::cancellation::on_ctrl_c();
-        // ponytail: the loss confirmed is the one observed now, which the question
-        // named a moment ago; bind the yes to those Volumes if Volumes ever appear in
-        // an orphaned Namespace between the two.
-        let loss = client
-            .data_loss_if_namespace_destroyed(&namespace, VolumeFate::Destroy)
-            .await?;
-        let confirmation = loss
-            .confirm_names(loss.data_loss.iter().map(ployz_core::DataLoss::name))
-            .map_err(ployz_core::UnconfirmedDataLoss::into_rpc_error)?;
-        let volumes = loss
-            .data_loss
-            .into_iter()
-            .map(|ployz_core::DataLoss::DockerVolume { id }| id)
-            .collect::<Vec<_>>();
-        let outcome = client
+        client
             .destroy_namespace(&namespace, &confirmation, VolumeFate::Destroy, &token, None)
-            .await?;
-        Ok::<_, ployz_core::RpcError>((volumes, outcome))
+            .await
     })?;
     let removed = matches!(outcome, DeployOutcome::Success { .. });
     let report = Cleaned {

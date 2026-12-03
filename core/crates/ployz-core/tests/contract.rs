@@ -1513,6 +1513,7 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
         RpcResponse::from(VolumeInventory {
             volumes: vec![volume.clone()],
             failures: Vec::new(),
+            incarnations: Vec::new(),
         })
         .decode::<op::ListVolumes>()
         .unwrap()
@@ -1797,10 +1798,10 @@ fn remove_volumes_request_identifies_each_volume_by_machine_and_name() {
     .unwrap();
     assert_eq!(
         request.volumes,
-        vec![DockerVolumeId {
+        vec![ployz_core::ObservedVolume::from(DockerVolumeId {
             machine_id: MachineId::parse(MACHINE_ID).unwrap(),
             name: DockerVolumeName::parse("data").unwrap(),
-        }]
+        })]
     );
     assert!(!request.force);
 }

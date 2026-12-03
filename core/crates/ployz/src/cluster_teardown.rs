@@ -182,7 +182,7 @@ fn cluster_volume_loss(snapshot: &DeploySnapshot) -> ObservedDataLoss {
             .volume_snapshot
             .known_ids()
             .cloned()
-            .map(|id| DataLoss::DockerVolume { id })
+            .map(|id| DataLoss::DockerVolume { id: id.into() })
             .collect(),
     }
 }
@@ -218,7 +218,7 @@ mod tests {
 
         assert_eq!(
             cluster_volume_loss(&snapshot).data_loss,
-            [DataLoss::DockerVolume { id }]
+            [DataLoss::DockerVolume { id: id.into() }]
         );
     }
 }

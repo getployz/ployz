@@ -10,7 +10,8 @@ use futures_util::{StreamExt, stream};
 use ployz_core::{
     ContainerId, CreateVolumeRequest, DockerVolume, DockerVolumeId, DockerVolumeName,
     DockerVolumeStorageObservation, MachineId, Namespace, QualifiedService, ResolvedServiceSpec,
-    RpcError, ServiceName, VolumeInventory, VolumeObservationFailure, VolumeSource,
+    RpcError, ServiceName, VolumeIncarnation, VolumeIncarnationEntry, VolumeInventory,
+    VolumeObservationFailure, VolumeSource,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -371,10 +372,11 @@ impl Volumes {
             let observation = if volume.driver == "ployz" {
                 match ployz_list_failure {
                     Some(message) => Err(Error::VolumePluginListFailed(message.to_owned())),
-                    None => self.inspect_volume(machine_id, &id.name).await,
+                    None => self.inspect_copy(machine_id, &id.name).await,
                 }
             } else {
-                docker_volume(machine_id, volume)
+                let incarnation = incarnation(&volume);
+                docker_volume(machine_id, volume).map(|volume| (volume, incarnation))
             };
             Ok::<_, Error>((id, observation))
         }))
@@ -382,7 +384,15 @@ impl Volumes {
         while let Some(observation) = observations.next().await {
             let (id, observation) = observation?;
             match observation {
-                Ok(volume) => inventory.volumes.push(volume),
+                Ok((volume, incarnation)) => {
+                    if let Some(incarnation) = incarnation {
+                        inventory.incarnations.push(VolumeIncarnationEntry {
+                            name: volume.id.name.clone(),
+                            incarnation,
+                        });
+                    }
+                    inventory.volumes.push(volume);
+                }
                 Err(error) => inventory.failures.push(VolumeObservationFailure {
                     id,
                     error: (&error).into(),
@@ -435,6 +445,20 @@ impl Volumes {
         machine_id: &MachineId,
         name: &DockerVolumeName,
     ) -> Result<DockerVolume, Error> {
+        Ok(self.inspect_copy(machine_id, name).await?.0)
+    }
+
+    /// [`Self::inspect_volume`], with the copy the name designates when this Machine can
+    /// tell it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::inspect_volume`].
+    pub(crate) async fn inspect_copy(
+        &self,
+        machine_id: &MachineId,
+        name: &DockerVolumeName,
+    ) -> Result<(DockerVolume, Option<VolumeIncarnation>), Error> {
         let volume = decode_volume(self.docker.client.inspect_volume(name.as_str()).await)?;
         if volume.name != name.as_str() {
             return Err(Error::UnexpectedVolumeName {
@@ -442,7 +466,25 @@ impl Volumes {
                 actual: volume.name,
             });
         }
-        docker_volume(machine_id, volume)
+        let incarnation = incarnation(&volume);
+        Ok((docker_volume(machine_id, volume)?, incarnation))
+    }
+
+    /// The copy the name designates now: `None` when Docker has no Volume by the name,
+    /// `Some(None)` when it has one whose copy this Machine can't tell.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker can't inspect the Volume.
+    pub(crate) async fn designated(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<Option<VolumeIncarnation>>, Error> {
+        match decode_volume(self.docker.client.inspect_volume(name.as_str()).await) {
+            Ok(volume) => Ok(Some(incarnation(&volume))),
+            Err(error) if volume_not_found(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Drop Docker's record of a Volume the plugin no longer serves. A name Docker
@@ -742,6 +784,7 @@ fn volume_status(error: &Error) -> Status {
 struct RawVolume {
     name: String,
     driver: String,
+    created_at: Option<String>,
     #[serde(default)]
     mountpoint: String,
     status: Option<Value>,
@@ -754,6 +797,7 @@ impl From<Volume> for RawVolume {
         Self {
             name: volume.name,
             driver: volume.driver,
+            created_at: volume.created_at,
             mountpoint: volume.mountpoint,
             status: None,
             options: Some(volume.options),
@@ -835,6 +879,20 @@ fn docker_volume(machine_id: &MachineId, volume: RawVolume) -> Result<DockerVolu
         labels: volume.labels.unwrap_or_default().into_iter().collect(),
         storage,
     })
+}
+
+/// The copy `volume`'s name designates: a Provisioned root by the guid its plugin
+/// reports, a plain Volume by the instant Docker made it.
+fn incarnation(volume: &RawVolume) -> Option<VolumeIncarnation> {
+    if volume.driver == "ployz" {
+        let status = serde_json::from_value::<VolumePluginStatus>(volume.status.clone()?).ok()?;
+        return status.guid?.parse().ok().map(VolumeIncarnation::zfs);
+    }
+    let created = chrono::DateTime::parse_from_rfc3339(volume.created_at.as_deref()?).ok()?;
+    Some(VolumeIncarnation::docker(
+        created.timestamp(),
+        created.timestamp_subsec_nanos(),
+    ))
 }
 
 fn docker_volume_id(machine_id: &MachineId, name: &str) -> Result<DockerVolumeId, Error> {

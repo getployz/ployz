@@ -1005,7 +1005,7 @@ async fn a_failed_deploy_keeps_the_services_it_removes() {
             purpose: ployz_core::RemoveContainerPurpose::Retire,
             anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
         },
-        DeployOperation::RemoveVolume { id: volume },
+        DeployOperation::RemoveVolume { id: volume.into() },
     ];
     let api = ServiceName::parse("api").unwrap();
     let groups = vec![

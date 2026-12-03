@@ -64,7 +64,8 @@ async fn dispatches_the_complete_algebra() {
             id: DockerVolumeId {
                 machine_id: first,
                 name: DockerVolumeName::parse("data").unwrap(),
-            },
+            }
+            .into(),
         },
     ];
     let plan = operations.clone();
@@ -476,7 +477,9 @@ async fn standalone_stop_and_remove_tolerate_missing_targets() {
             purpose: ployz_core::RemoveContainerPurpose::Rollout,
             anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
         },
-        DeployOperation::RemoveVolume { id: volume.clone() },
+        DeployOperation::RemoveVolume {
+            id: volume.clone().into(),
+        },
         stop(&machine, &suffix),
     ];
     let client = Scripted::new(vec![
@@ -819,6 +822,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::PrepareVolumes(_)
                     | RpcRequestBody::ListVolumes(_)
                     | RpcRequestBody::RemoveVolume(_)
+                    | RpcRequestBody::RemoveVolumeExact(_)
                     | RpcRequestBody::ListKeptVolumes(_)
                     | RpcRequestBody::RemoveKeptVolumes(_)
                     | RpcRequestBody::InspectVolumeCopy(_)
@@ -1549,7 +1553,9 @@ async fn stop_and_remove_rows_never_read_as_starting() {
             machine_id: machine,
             container_id: hook,
         },
-        DeployOperation::RemoveVolume { id: volume.clone() },
+        DeployOperation::RemoveVolume {
+            id: volume.clone().into(),
+        },
     ];
     let client = Scripted::new(vec![
         observed(Call::Inspect(machine, stopped), running()),

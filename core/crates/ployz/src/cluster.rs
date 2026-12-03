@@ -16,7 +16,7 @@ use ployz_core::{
     ListedProjection, LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY,
     Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
     MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
-    NameMatches, ObservedDataLoss, OpaquePayload, PartialResult, PrivateAccessSet,
+    NameMatches, ObservedDataLoss, ObservedVolume, OpaquePayload, PartialResult, PrivateAccessSet,
     RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError,
     RpcErrorCode, RuntimeChangesRequest, SetIngressDoorsRequest, SetPrivateAccessRequest,
     StopOptions, StorageCapacity, UnconfirmedDataLoss, VolumeInventory, VolumeRemoval,
@@ -1298,28 +1298,86 @@ pub(crate) fn snapshot_from_partial(
     })
 }
 
+impl Client {
+    /// Remove Docker Volume `volume` on its Machine: only the copy it names when it
+    /// names one, else whatever copy has its name. A Machine that named the copy and
+    /// then refuses the route keeps the Volume, never removing it by name instead.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` when no Volume has the name, `conflict` with reason `volume_changed`
+    /// when the name designates another copy, `unsupported` when the Machine can no
+    /// longer remove by copy, and the Machine's or transport's error otherwise.
+    pub(crate) async fn remove_volume_on(
+        &self,
+        volume: &ObservedVolume,
+        force: bool,
+    ) -> Result<(), RpcError> {
+        let ObservedVolume { id, incarnation } = volume;
+        let target = MachineTarget::from(&id.machine_id);
+        let Some(incarnation) = incarnation else {
+            return self
+                .call_shared::<op::RemoveVolume>(
+                    RemoveVolumeRequest {
+                        name: id.name.clone(),
+                        force,
+                    },
+                    Call::once().to(&target),
+                )
+                .await
+                .map(drop)
+                .map_err(crate::connect::rpc_error);
+        };
+        self.call_shared::<op::RemoveVolumeExact>(
+            ployz_core::RemoveVolumeExactRequest {
+                name: id.name.clone(),
+                incarnation: incarnation.clone(),
+                force,
+            },
+            Call::once().to(&target),
+        )
+        .await
+        .map(drop)
+        .map_err(crate::connect::rpc_error)
+        .map_err(|error| {
+            let changed = error.code == RpcErrorCode::Conflict
+                && error
+                    .details
+                    .get("reason")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("volume_changed");
+            if changed {
+                let message = format!(
+                    "{}: kept its data: it was made again after this was checked.",
+                    id.name
+                );
+                return error.with_message(message);
+            }
+            if error.code == RpcErrorCode::Unsupported {
+                let message = format!(
+                    "{}: kept its data: its Server runs an older Ployz that can't check which \
+                     Volume it deletes. Upgrade the Server, then run this again.",
+                    id.name
+                );
+                return error.with_message(message);
+            }
+            error
+        })
+    }
+}
+
 async fn remove_volumes_on(
     client: &Client,
     machines: &[MachineObservation],
     request: RemoveVolumesRequest,
 ) -> Vec<VolumeRemoval> {
     let RemoveVolumesRequest { volumes, force } = request;
-    join_all(volumes.into_iter().map(|id| async move {
+    join_all(volumes.into_iter().map(|volume| async move {
         let outcome = if machines
             .iter()
-            .any(|machine| machine.machine.id == id.machine_id && machine.invites_rpc())
+            .any(|machine| machine.machine.id == volume.id.machine_id && machine.invites_rpc())
         {
-            match client
-                .call_shared::<op::RemoveVolume>(
-                    RemoveVolumeRequest {
-                        name: id.name.clone(),
-                        force,
-                    },
-                    Call::once().to(&MachineTarget::from(&id.machine_id)),
-                )
-                .await
-                .map_err(crate::connect::rpc_error)
-            {
+            match client.remove_volume_on(&volume, force).await {
                 Ok(_)
                 | Err(RpcError {
                     code: RpcErrorCode::NotFound,
@@ -1330,7 +1388,10 @@ async fn remove_volumes_on(
         } else {
             VolumeRemovalOutcome::Omitted
         };
-        VolumeRemoval { id, outcome }
+        VolumeRemoval {
+            id: volume.id,
+            outcome,
+        }
     }))
     .await
 }
@@ -1810,7 +1871,7 @@ fn volumes_lost(inventory: VolumeInventory) -> Vec<DataLoss> {
         .map(|volume| volume.id)
         .chain(inventory.failures.into_iter().map(|failure| failure.id))
         .filter(|id| !ployz_build::is_builder_cache(id.name.as_str()))
-        .map(|id| DataLoss::DockerVolume { id })
+        .map(|id| DataLoss::DockerVolume { id: id.into() })
         .collect()
 }
 

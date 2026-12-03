@@ -10,6 +10,11 @@ pub(crate) struct VolumePluginStatus {
     pub(crate) bound_bytes: u64,
     /// Current referenced ZFS dataset bytes.
     pub(crate) used_bytes: u64,
+    /// The root dataset's ZFS guid, in decimal: a string, since Docker relays the status
+    /// through JSON numbers that would round it. Absent for a cut root and when ZFS
+    /// didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) guid: Option<String>,
 }
 
 /// Where Docker finds the Ployz Volume plugin, and where the daemon reaches it.

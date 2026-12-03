@@ -474,12 +474,13 @@ pub(super) fn prepare_namespace_removal(
     let mut planned = plan_operations(&intent, snapshot)?;
     if volumes == VolumeFate::Destroy && planned.prune_refusal.is_none() {
         let first = planned.operations.len();
-        planned.operations.extend(
-            planned
-                .preserved_volumes
-                .drain(..)
-                .map(|volume| DeployOperation::RemoveVolume { id: volume.id }),
-        );
+        planned
+            .operations
+            .extend(planned.preserved_volumes.drain(..).map(|volume| {
+                DeployOperation::RemoveVolume {
+                    id: snapshot.volume_snapshot.observed(volume.id),
+                }
+            }));
         // Volume removal joins the tail so it runs after every stop, one at a time.
         let range = first..planned.operations.len();
         match planned.groups.last_mut() {
