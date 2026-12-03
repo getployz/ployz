@@ -1622,6 +1622,21 @@ impl ReplicatedStore {
     }
 
     pub(crate) async fn proxy_disabled(&self, machine_id: &MachineId) -> Result<bool, Error> {
+        Ok(self
+            .proxy_row(machine_id)
+            .await?
+            .is_some_and(|row| row.disabled))
+    }
+
+    /// Whether this Machine's proxy row carries the fenced-retries evidence.
+    pub(crate) async fn proxy_fenced_retries(&self, machine_id: &MachineId) -> Result<bool, Error> {
+        Ok(self
+            .proxy_row(machine_id)
+            .await?
+            .is_some_and(|row| row.fenced_retries))
+    }
+
+    async fn proxy_row(&self, machine_id: &MachineId) -> Result<Option<ProxyRow>, Error> {
         let query = self
             .api
             .query(Statement::new(
@@ -1632,8 +1647,7 @@ impl ReplicatedStore {
         Ok(query
             .rows(["value"])?
             .first()
-            .and_then(|[value]| ProxyRow::decode(value))
-            .is_some_and(|row| row.disabled))
+            .and_then(|[value]| ProxyRow::decode(value)))
     }
 
     pub(crate) async fn publish_proxy(

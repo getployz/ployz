@@ -95,10 +95,14 @@ pub(crate) trait CaddyAdmin: Send + Sync {
     fn marker(&self) -> impl Future<Output = Result<Option<Marker>, Error>> + Send;
     /// File stems of the certificates the running config loads.
     fn loaded_certificates(&self) -> impl Future<Output = Result<BTreeSet<String>, Error>> + Send;
+    /// Whether the one Caddy running here restarts in place from the JSON config the daemon
+    /// writes. False whenever that isn't certain.
+    fn restarts_from_json(&self) -> impl Future<Output = bool> + Send;
 }
 
 struct AdminClient {
     client: Client,
+    docker: Option<LocalDocker>,
 }
 
 impl AdminClient {
@@ -114,6 +118,7 @@ impl AdminClient {
                 .timeout(ADMIN_TIMEOUT)
                 .unix_socket(socket)
                 .build()?,
+            docker: None,
         }))
     }
 
@@ -197,6 +202,16 @@ impl CaddyAdmin for AdminClient {
             })
             .collect())
     }
+
+    async fn restarts_from_json(&self) -> bool {
+        match &self.docker {
+            Some(docker) => docker
+                .ingress_proxy_restarts_from_json()
+                .await
+                .unwrap_or(false),
+            None => false,
+        }
+    }
 }
 
 /// Make the directory Caddy binds the origin socket in, since Caddy makes no parent
@@ -251,7 +266,7 @@ where
             let (admin_socket, docker) = (admin_socket.clone(), docker.clone());
             async move {
                 if let Some(admin) = AdminClient::connect_if_available(&admin_socket).await? {
-                    return Ok(Some(admin));
+                    return Ok(Some(AdminClient { docker, ..admin }));
                 }
                 match docker {
                     Some(docker) if docker.runs_ingress_proxy().await.unwrap_or(true) => Err(

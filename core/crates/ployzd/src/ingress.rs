@@ -132,15 +132,6 @@ fn newest_local_ingress(machine: &Machine, containers: &[ServiceContainer]) -> O
     local_ingress(machine, containers).map(|container| container.as_observation().container_id)
 }
 
-/// Whether this Machine's Caddy starts from the JSON config the daemon writes, so a restart
-/// in place keeps the config the watcher loaded.
-fn restarts_from_json(machine: &Machine, containers: &[ServiceContainer]) -> bool {
-    local_ingress(machine, containers).is_some_and(|container| {
-        ployz_core::validate_ingress_service_spec(&container.as_observation().resolved_spec).ok()
-            == Some(ployz_core::IngressWiring::JoinedProxy)
-    })
-}
-
 fn local_ingress<'container>(
     machine: &Machine,
     containers: &'container [ServiceContainer],
@@ -340,9 +331,6 @@ where
     let mut load = CaddyLoad::Unapplied;
     let mut acked = BTreeMap::new();
     let mut proxy = ProxyRow::Unread;
-    // Whether this process wrote its proxy row's fenced-retries evidence since it last wrote
-    // the row without it.
-    let mut evidenced = false;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
     // row or copy frees no name.
@@ -427,7 +415,6 @@ where
                 let projection = certificates.quarantine(projection);
                 Ok((
                     newest_local_ingress(&machine, &containers),
-                    restarts_from_json(&machine, &containers),
                     serves_nothing(&machine.id, takes_ingress, &containers),
                     served(&projection, &routes),
                     projection,
@@ -439,7 +426,7 @@ where
             }
         };
         match input {
-            Ok((caddy, from_json, no_caddy, served, projection, routes)) => {
+            Ok((caddy, no_caddy, served, projection, routes)) => {
                 let acks = route_acks(&projection, &routes);
                 let input = CaddyInput {
                     projection,
@@ -484,7 +471,6 @@ where
                         return Ok(());
                     }
                     proxy = wanted;
-                    evidenced = false;
                     let published = if drop_acks {
                         acked.clear();
                         Some(BTreeMap::new())
@@ -518,7 +504,6 @@ where
                     {
                         Ok(()) => {
                             proxy = ProxyRow::Serving;
-                            evidenced = false;
                             continue;
                         }
                         Err(error) => {
@@ -536,6 +521,10 @@ where
                 let connected = match off {
                     Some(connected) => connected,
                     None => connect().await,
+                };
+                let from_json = match &connected {
+                    Ok(Some(admin)) => admin.restarts_from_json().await,
+                    Ok(None) | Err(_) => false,
                 };
                 let (pass, result) = match connected {
                     Ok(Some(admin)) => match admin.marker().await {
@@ -646,15 +635,13 @@ where
                     .map(|served| (Some(served.addresses), Some(served.dials)))
                     .unwrap_or_default();
                 let certified = dials.is_some() && from_json;
-                if evidenced && !certified {
+                let persisted = replicated.proxy_fenced_retries(&machine.id).await.ok();
+                if !certified && persisted != Some(false) {
                     match replicated
                         .publish_proxy(&machine.id, ProxyState::Serving)
                         .await
                     {
-                        Ok(()) => {
-                            proxy = ProxyRow::Serving;
-                            evidenced = false;
-                        }
+                        Ok(()) => proxy = ProxyRow::Serving,
                         Err(error) => eprintln!(
                             "failed to withdraw this proxy's fenced retry evidence: {error}",
                             error = ployz_core::error_chain::inline(&error),
@@ -684,9 +671,8 @@ where
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                     .collect();
-                let evidence = certified && !evidenced;
+                let evidence = certified && persisted != Some(true);
                 if publish_route_acks(&replicated, &machine.id, &mut acked, acks, evidence).await {
-                    evidenced |= evidence;
                     route_publishes.send_modify(|publishes| {
                         publishes.count += 1;
                         publishes.routes = published;
