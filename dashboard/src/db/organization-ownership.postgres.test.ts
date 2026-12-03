@@ -35,7 +35,7 @@ const notOrganizationOwned = {
   config_sealed_variable: "Which variables an Environment ever sealed, read only when History restores or scrubs; no view reads it, so it needs no change log.",
   config_github_attempt: "Each worker run that began running a Deployment, numbered in order, read only by the Store's own GitHub writes. It cascades from its Deployment, and no view reads it, so it needs no change log.",
   config_github_cancel: "Each GitHub run the Store owes a cancel, and the ones GitHub confirmed, keyed by run ID. It outlives its Deployment so the sweep still cancels the run, and only the sweep, a stop and a cancel read it, so it needs no change log.",
-  config_github_cohort: "Each GitHub run whose runner took its builds in one check-in, keyed by run ID. A run is GitHub's and may hold builds of several Organizations; only the check-in and a build's start read it, so it needs no change log.",
+  config_github_run: "Each GitHub push run a build was handed to: when its runner took its builds in one check-in and the attempt a rerun started from, keyed by run ID. A run is GitHub's and may hold builds of several Organizations; only the check-in, a build's start and a rerun read it, so it needs no change log.",
   operation_outbox: "Events waiting for Inngest, keyed by event id; it belongs to no Organization and no view reads it.",
   uptime_region: "Display names for the probe regions, shared by every Organization and written only by the uptime checker.",
   jwks: "The keys Cloud signs agent access tokens with, shared by every Organization.",

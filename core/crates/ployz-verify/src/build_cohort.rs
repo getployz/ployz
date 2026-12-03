@@ -64,11 +64,15 @@ pub(crate) const NO_END_WHILE_BUILDING: &str =
     "no walk ends a build the runner is still building while the run goes on";
 pub(crate) const ONE_CHECK_IN: &str = "the run checks in once";
 pub(crate) const EVERY_BUILD_ENDS: &str = "every build ends once nothing else can happen";
+pub(crate) const ONE_RERUN: &str = "GitHub is asked to run a push's run again at most once";
+pub(crate) const NONE_HANDED_AFTER_CLOSE: &str =
+    "no build is handed to a run after its check-in closed";
 
 const BOTH_BUILT: &str = "the run builds both Services";
 const LATE_SKIPPED: &str = "a Deployment that follows the run late is skipped";
 const SIBLING_FAILS_ALONE: &str = "one build fails and the other is built";
 const ACCEPTED_UNBUILT: &str = "the run ends before it built a build it took";
+const RERUN_BUILT: &str = "a run that ended before any build followed it builds both once rerun";
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Broken {
@@ -76,6 +80,8 @@ pub(crate) struct Broken {
     pub(crate) early_closure: bool,
     pub(crate) report_as_run_end: bool,
     pub(crate) replay: bool,
+    pub(crate) unlocked_hand_off: bool,
+    pub(crate) rerun_each: bool,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -103,6 +109,8 @@ enum Status {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Walk {
     Admitted,
+    Rerunning,
+    Handing,
     Following,
     Looking { limit_looked: bool },
     Done,
@@ -128,6 +136,7 @@ pub(crate) struct State {
     woken: bool,
     check_ins: u8,
     reran: bool,
+    reruns: u8,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -139,6 +148,8 @@ enum Closure {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
     Follow(Build),
+    Rerun(Build),
+    Hand(Build),
     RecordStarts(Build),
     StartLimit(Build),
     Look(Build),
@@ -152,9 +163,12 @@ pub(crate) enum Action {
 
 impl State {
     fn pending(&self) -> bool {
-        BUILDS
-            .into_iter()
-            .any(|build| matches!(self.walks[build], Walk::Admitted | Walk::Following))
+        BUILDS.into_iter().any(|build| {
+            matches!(
+                self.walks[build],
+                Walk::Admitted | Walk::Rerunning | Walk::Handing | Walk::Following
+            )
+        })
     }
 
     fn hold(&self, build: Build) -> Option<Hold> {
@@ -255,6 +269,7 @@ impl Model for BuildCohort {
             woken: false,
             check_ins: 0,
             reran: false,
+            reruns: 0,
         }]
     }
 
@@ -263,6 +278,8 @@ impl Model for BuildCohort {
         for build in BUILDS {
             match state.walks[build] {
                 Walk::Admitted => actions.push(Action::Follow(build)),
+                Walk::Rerunning => actions.push(Action::Rerun(build)),
+                Walk::Handing => actions.push(Action::Hand(build)),
                 Walk::Following => actions.push(Action::RecordStarts(build)),
                 Walk::Looking { limit_looked } => {
                     if !limit_looked {
@@ -319,10 +336,37 @@ impl Model for BuildCohort {
                         state.status[build] = Status::Skipped;
                         state.walks[build] = Walk::Done;
                     }
+                } else if state.run_ended {
+                    state.walks[build] = Walk::Rerunning;
+                } else if broken.unlocked_hand_off {
+                    state.walks[build] = Walk::Handing;
                 } else {
                     state.rows[build] = Some(Held::Dispatched);
                     state.walks[build] = Walk::Following;
                 }
+            }
+            Action::Rerun(build) => {
+                if state.reruns == 0 || broken.rerun_each {
+                    state.reruns += 1;
+                    state.run_ended = false;
+                    state.runner = Runner::Waiting;
+                    state.woken = false;
+                    state.check_ins = 0;
+                }
+                if state.closed.is_some() {
+                    state.status[build] = Status::Skipped;
+                    state.walks[build] = Walk::Done;
+                } else if state.run_ended {
+                    state.status[build] = Status::Pending;
+                    state.walks[build] = Walk::Done;
+                } else {
+                    state.rows[build] = Some(Held::Dispatched);
+                    state.walks[build] = Walk::Following;
+                }
+            }
+            Action::Hand(build) => {
+                state.rows[build] = Some(Held::Dispatched);
+                state.walks[build] = Walk::Following;
             }
             Action::RecordStarts(build) => {
                 state.walks[build] = Walk::Looking {
@@ -430,6 +474,14 @@ impl Model for BuildCohort {
                 model.actions(state, &mut offered);
                 !offered.is_empty() || !state.status.contains(&Status::Building)
             }),
+            Property::always(ONE_RERUN, |_, state: &State| state.reruns <= 1),
+            Property::always(NONE_HANDED_AFTER_CLOSE, |_, state: &State| {
+                state.closed.is_none()
+                    || BUILDS.into_iter().all(|build| {
+                        state.rows[build] != Some(Held::Dispatched)
+                            || state.status[build] != Status::Building
+                    })
+            }),
             Property::sometimes(BOTH_BUILT, |_, state: &State| {
                 state.status == Both::of(Status::Built)
             }),
@@ -438,6 +490,9 @@ impl Model for BuildCohort {
             }),
             Property::sometimes(SIBLING_FAILS_ALONE, |_, state: &State| {
                 state.status.contains(&Status::Failed) && state.status.contains(&Status::Built)
+            }),
+            Property::sometimes(RERUN_BUILT, |_, state: &State| {
+                state.reruns == 1 && state.status == Both::of(Status::Built)
             }),
             Property::sometimes(ACCEPTED_UNBUILT, |_, state: &State| {
                 state.run_ended
@@ -489,6 +544,12 @@ impl Narrated for BuildCohort {
             };
             let line = match action {
                 Action::Follow(build) => format!("Deployment {build:?}'s walk follows the run"),
+                Action::Rerun(build) => {
+                    format!("Deployment {build:?} asks GitHub to run the ended run again")
+                }
+                Action::Hand(build) => {
+                    format!("Deployment {build:?} hands its build to the run it read open")
+                }
                 Action::RecordStarts(build) => format!("Deployment {build:?} records its starts"),
                 Action::StartLimit(build) => {
                     format!("Deployment {build:?}'s walk looks at the start limit")
@@ -528,6 +589,8 @@ mod tests {
             NO_END_WHILE_BUILDING,
             ONE_CHECK_IN,
             EVERY_BUILD_ENDS,
+            NONE_HANDED_AFTER_CLOSE,
+            ONE_RERUN,
         ] {
             assert!(checker.discovery(property).is_none(), "{property} fails");
         }
@@ -536,6 +599,7 @@ mod tests {
             LATE_SKIPPED,
             SIBLING_FAILS_ALONE,
             ACCEPTED_UNBUILT,
+            RERUN_BUILT,
         ] {
             assert!(
                 checker.discovery(reached).is_some(),
@@ -585,6 +649,28 @@ mod tests {
                 ..Broken::default()
             }),
             ONE_CHECK_IN,
+        );
+    }
+
+    #[test]
+    fn handing_a_build_to_a_run_it_read_open_lets_the_check_in_close_without_it() {
+        breaks(
+            without(Broken {
+                unlocked_hand_off: true,
+                ..Broken::default()
+            }),
+            NONE_HANDED_AFTER_CLOSE,
+        );
+    }
+
+    #[test]
+    fn every_deployment_that_finds_the_run_ended_reruns_it() {
+        breaks(
+            without(Broken {
+                rerun_each: true,
+                ..Broken::default()
+            }),
+            ONE_RERUN,
         );
     }
 }
