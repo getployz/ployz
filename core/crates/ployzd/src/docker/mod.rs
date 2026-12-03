@@ -1449,7 +1449,7 @@ pub enum Error {
     /// The firewall couldn't fence a Container's address before its removal, or clear one
     /// before it was handed out.
     #[error("this Server's firewall could not update the reset fence on its ployz network")]
-    AddressFence(#[source] crate::network::NetworkError),
+    AddressFence(#[source] Box<crate::network::NetworkError>),
     #[error(transparent)]
     Sealed(#[from] crate::sealed_env::OpenError),
     #[error(transparent)]

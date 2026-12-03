@@ -1493,7 +1493,7 @@ impl Lifecycle {
                             .retired
                             .arm(addresses.clone())
                             .await
-                            .map_err(Error::AddressFence)?;
+                            .map_err(|error| Error::AddressFence(Box::new(error)))?;
                         let changing = self.standing.change(*container_id);
                         let removed = crate::trace::docker(
                             "remove",
@@ -1638,7 +1638,7 @@ impl super::LocalDocker {
             Ok(cleared) => cleared,
             Err(error) => {
                 handed.settle(address);
-                return Err(Error::AddressFence(error));
+                return Err(Error::AddressFence(Box::new(error)));
             }
         };
         let connected = self
@@ -1682,7 +1682,7 @@ impl super::LocalDocker {
                 Ok(cleared) => cleared,
                 Err(error) => {
                     handed.settle(address);
-                    return Err(Error::AddressFence(error));
+                    return Err(Error::AddressFence(Box::new(error)));
                 }
             };
             let endpoints = body
