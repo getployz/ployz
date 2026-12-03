@@ -65,7 +65,7 @@ impl LastHealthCheck {
 }
 
 /// The first non-blank line of `output`, with any URL's user info masked, cut to a length a
-/// reason can quote. Ployz Cloud's uptime probes cut their error details with it too.
+/// reason can quote.
 #[must_use]
 pub fn check_output_line(output: &str) -> String {
     let line = output

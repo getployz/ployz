@@ -28,8 +28,6 @@ const USER_AND_PASSWORD: &str = "<USER>:<PASSWORD>";
 /// Schemes whose URLs take user info whether or not slashes follow the `:`.
 const SPECIAL: [&[u8]; 6] = [b"http", b"https", b"ws", b"wss", b"ftp", b"file"];
 
-/// Whether `byte` ends a token. A stream holds back the bytes after the last one, since
-/// they may still become a URL with user info.
 const fn ends_token(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }
