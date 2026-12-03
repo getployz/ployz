@@ -737,6 +737,7 @@ fn observation_json(observation: &MachineObservation) -> Value {
             json!(observation.machine.subnet.gateway().0),
         );
     }
+    crate::enrollment::output::omit_published_pool_usage(value.get_mut("storage"));
     value
 }
 

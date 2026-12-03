@@ -1351,10 +1351,8 @@ stdout:
       "rtt": null,
       "selected_endpoint": null,
       "storage": {
-        "free_bytes": 6969700352,
         "size_bytes": 6979321856,
-        "state": "pool",
-        "used_bytes": 9621504
+        "state": "pool"
       }
     }
   ]

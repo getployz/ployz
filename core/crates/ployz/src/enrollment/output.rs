@@ -20,7 +20,15 @@ pub(crate) fn machine_json(machine: &Machine) -> Value {
             runtime.remove("sealing");
         }
     }
+    omit_published_pool_usage(value.pointer_mut("/runtime/storage/storage"));
     value
+}
+
+pub(crate) fn omit_published_pool_usage(storage: Option<&mut Value>) {
+    if let Some(Value::Object(storage)) = storage {
+        storage.remove("used_bytes");
+        storage.remove("free_bytes");
+    }
 }
 
 pub(crate) fn machine_json_without_capabilities(machine: &Machine) -> Value {

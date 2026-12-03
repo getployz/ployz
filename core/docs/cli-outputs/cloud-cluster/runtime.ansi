@@ -967,10 +967,8 @@ machine-1   ✔ up         Managed volumes available (7.0 GB)   2001:db8::10   1
       "rtt": null,
       "selected_endpoint": null,
       "storage": {
-        "free_bytes": 6969700352,
         "size_bytes": 6979321856,
-        "state": "pool",
-        "used_bytes": 9621504
+        "state": "pool"
       }
     }
   ]
