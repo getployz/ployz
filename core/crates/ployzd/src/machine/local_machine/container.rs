@@ -431,11 +431,14 @@ impl LocalMachine {
         &self,
         container_id: ContainerId,
         switch: Option<SwitchGuard>,
+        acting: Option<DeploymentLogId>,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let service = self.service_of(&container_id).await?;
         self.finish_service(&service.clone(), move |local| async move {
             let _switch = switch;
-            if let Some(refusal) = restored_start(&local, &service, &container_id).await? {
+            if let Some(refusal) =
+                restored_start(&local, &service, &container_id, acting.as_ref()).await?
+            {
                 return Ok(Some(refusal));
             }
             local.start_kept(local.docker()?, &container_id).await?;
@@ -2090,6 +2093,7 @@ impl LocalMachine {
     ) -> Result<EnsuredContainer, Error> {
         let locator = want_locator(&want);
         let fence = start_fence(&want);
+        let acting = acting_run(&want);
         let replan = (!self.in_switch.held()).then(|| want.clone());
         let mut now = self.container_now(&locator).await?;
         // The one image this request may run, settled before any Container serves it:
@@ -2165,10 +2169,10 @@ impl LocalMachine {
                     }
                     Some(_) | None => match fence {
                         Some((run, expect)) => {
-                            self.start_routed(service_of(&now)?, id, run, expect, switch)
+                            self.start_routed(service_of(&now)?, id, (run, expect), acting, switch)
                                 .await?
                         }
-                        None => self.start_container(id, switch).await?,
+                        None => self.start_container(id, switch, acting).await?,
                     },
                 }
             }
@@ -2340,6 +2344,10 @@ impl LocalMachine {
         switch: Option<SwitchGuard>,
     ) -> Result<Made, Error> {
         let service = QualifiedService::new(new.slot.namespace.clone(), new.slot.service.clone());
+        let acting = fence
+            .as_ref()
+            .and_then(|(run, _)| run.clone())
+            .or_else(|| new.deployment_id.clone());
         let outcome = self
             .finish_create(&service.clone(), move |local| async move {
                 crate::progress::phase(ServerPhase::Creating);
@@ -2405,8 +2413,8 @@ impl LocalMachine {
                         &local,
                         &service,
                         &created.container_id,
-                        run,
-                        expect.as_ref(),
+                        (run, expect.as_ref()),
+                        acting.as_ref(),
                     )
                     .await?;
                     return Ok(acted(refusal));
@@ -2414,7 +2422,7 @@ impl LocalMachine {
                 // A create may adopt a Container another request made, so its start is
                 // checked as any other.
                 if let Some(refusal) =
-                    restored_start(&local, &service, &created.container_id).await?
+                    restored_start(&local, &service, &created.container_id, acting.as_ref()).await?
                 {
                     return Ok(acted(Some(refusal)));
                 }
@@ -3004,15 +3012,37 @@ fn start_fence(want: &ContainerWant) -> Option<StartFence> {
     }
 }
 
+fn acting_run(want: &ContainerWant) -> Option<DeploymentLogId> {
+    match want {
+        ContainerWant::Running {
+            rotation: RunRotation::In { run: Some(run), .. },
+            ..
+        } => Some(run.clone()),
+        ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } => new.deployment_id.clone(),
+        ContainerWant::Running {
+            container: RunTarget::Existing(_),
+            ..
+        }
+        | ContainerWant::Stopped { .. }
+        | ContainerWant::Gone { .. }
+        | ContainerWant::Out { .. }
+        | ContainerWant::Held { .. } => None,
+    }
+}
+
 async fn restored_start(
     turn: &ServiceTurn,
     service: &QualifiedService,
     id: &ContainerId,
+    acting: Option<&DeploymentLogId>,
 ) -> Result<Option<ContainerRefusal>, Error> {
     Ok(turn
         .docker()?
         .observation()
-        .restored_start(id, service)
+        .restored_start(id, service, acting)
         .await?
         .map(|run| handoff::refusal(&run)))
 }

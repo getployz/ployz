@@ -11,27 +11,34 @@ pub enum RunEffect<'a> {
     Create {
         deployment: Option<&'a DeploymentLogId>,
     },
-    StartPending {
-        label: Option<&'a DeploymentLogId>,
-    },
-    StartRouted,
     Hold {
         run: &'a DeploymentLogId,
-    },
-    Route {
-        label: Option<&'a DeploymentLogId>,
     },
     Stop {
         by: &'a StopBy,
     },
+    BringUpForRun {
+        run: &'a DeploymentLogId,
+    },
+    PublishPending {
+        created_by: Option<&'a DeploymentLogId>,
+    },
+    BringUpUnclaimed,
 }
 
 impl<'a> RunEffect<'a> {
     #[must_use]
-    pub fn start(label: Option<&'a DeploymentLogId>, rotation: &CopyRotation) -> Self {
-        match rotation {
-            CopyRotation::Pending => Self::StartPending { label },
-            CopyRotation::In | CopyRotation::Held(_) | CopyRotation::Out => Self::StartRouted,
+    pub fn bring_up(
+        acting: Option<&'a DeploymentLogId>,
+        created_by: Option<&'a DeploymentLogId>,
+        rotation: &CopyRotation,
+    ) -> Self {
+        match (acting, rotation) {
+            (Some(run), _) => Self::BringUpForRun { run },
+            (None, CopyRotation::Pending) => Self::PublishPending { created_by },
+            (None, CopyRotation::In | CopyRotation::Held(_) | CopyRotation::Out) => {
+                Self::BringUpUnclaimed
+            }
         }
     }
 
@@ -39,13 +46,13 @@ impl<'a> RunEffect<'a> {
     pub fn fenced_run(self) -> Option<&'a DeploymentLogId> {
         match self {
             Self::Create { deployment } => deployment,
-            Self::StartPending { label } => label,
-            Self::StartRouted | Self::Stop { by: StopBy::Person } => None,
             Self::Hold { run }
+            | Self::BringUpForRun { run }
             | Self::Stop {
                 by: StopBy::Run(run),
             } => Some(run),
-            Self::Route { label } => label,
+            Self::PublishPending { created_by } => created_by,
+            Self::BringUpUnclaimed | Self::Stop { by: StopBy::Person } => None,
         }
     }
 }
@@ -123,9 +130,9 @@ pub fn next<Id: Clone>(
     if !slot.made_by_run {
         return Next::SlotTaken(replacement);
     }
-    match slot.rotation {
-        CopyRotation::In => Next::KeepReplacement(replacement),
-        CopyRotation::Held(_) => Next::TakeOutReplacement(replacement),
+    match &slot.rotation {
+        CopyRotation::Held(held) if held == run => Next::TakeOutReplacement(replacement),
+        CopyRotation::In | CopyRotation::Held(_) => Next::KeepReplacement(replacement),
         CopyRotation::Pending => Next::RemoveReplacement {
             replacement,
             routed: false,

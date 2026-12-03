@@ -686,25 +686,29 @@ impl Observation {
         &self,
         container_id: &ContainerId,
         service: &QualifiedService,
+        acting: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
-        if !self.specs.refuses_any(service).await? {
-            return Ok(None);
-        }
-        let inspected = self.docker.inspect(container_id).await?;
-        let label = inspected
-            .labels()
-            .and_then(|labels| labels.get(labels::DEPLOYMENT_ID))
-            .and_then(|label| ployz_core::DeploymentLogId::parse(label).ok());
-        let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
-        let effect = ployz_decide::handoff::RunEffect::start(label.as_ref(), &rotation);
-        let Some(run) = effect.fenced_run() else {
-            return Ok(None);
+        let run = match acting {
+            Some(run) => run.clone(),
+            None => {
+                if !self.specs.refuses_any(service).await? {
+                    return Ok(None);
+                }
+                let inspected = self.docker.inspect(container_id).await?;
+                let label = inspected
+                    .labels()
+                    .and_then(|labels| labels.get(labels::DEPLOYMENT_ID))
+                    .and_then(|label| ployz_core::DeploymentLogId::parse(label).ok());
+                let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
+                let effect =
+                    ployz_decide::handoff::RunEffect::bring_up(None, label.as_ref(), &rotation);
+                let Some(run) = effect.fenced_run() else {
+                    return Ok(None);
+                };
+                run.clone()
+            }
         };
-        Ok(self
-            .specs
-            .run_refused(run, service)
-            .await?
-            .then(|| run.clone()))
+        Ok(self.specs.run_refused(&run, service).await?.then_some(run))
     }
 
     pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {

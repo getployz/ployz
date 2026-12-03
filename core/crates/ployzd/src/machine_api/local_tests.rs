@@ -3865,11 +3865,21 @@ mod set_volume_copy {
             3,
             "Docker made nothing beside the two holders and the helper"
         );
-        held(service.local.start_container(kept, None).await.unwrap_err());
+        held(
+            service
+                .local
+                .start_container(kept, None, None)
+                .await
+                .unwrap_err(),
+        );
         assert_eq!(running(&fake), 1, "{:?}", holder_status(&fake));
 
         set_exited(&fake, &writer);
-        service.local.start_container(kept, None).await.unwrap();
+        service
+            .local
+            .start_container(kept, None, None)
+            .await
+            .unwrap();
         server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
@@ -3914,10 +3924,18 @@ mod set_volume_copy {
             "{labels}"
         );
 
-        service.local.start_container(shared, None).await.unwrap();
+        service
+            .local
+            .start_container(shared, None, None)
+            .await
+            .unwrap();
         start_holder(&fake, &shared);
         assert_eq!(running(&fake), 2, "{:?}", holder_status(&fake));
-        let refused = service.local.start_container(kept, None).await.unwrap_err();
+        let refused = service
+            .local
+            .start_container(kept, None, None)
+            .await
+            .unwrap_err();
         assert!(
             matches!(
                 refused,

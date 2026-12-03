@@ -58,7 +58,10 @@ impl CopyState {
 enum HandoffWrite {
     None,
     Mark(Handoff),
-    WhileHandedOffTo(DeploymentLogId),
+    WhileHandedOff {
+        old: ContainerId,
+        run: DeploymentLogId,
+    },
 }
 
 struct Routed {
@@ -266,7 +269,29 @@ impl LocalMachine {
             want,
             expect,
             Some(health),
-            HandoffWrite::WhileHandedOffTo(run),
+            HandoffWrite::WhileHandedOff { old, run },
+        )
+        .await
+    }
+
+    pub(super) async fn take_out_replacement(
+        &self,
+        replacement: ContainerId,
+        old: ContainerId,
+        run: DeploymentLogId,
+    ) -> Result<EnsuredContainer, Error> {
+        let locator = ContainerLocator::Id(replacement);
+        let now = self.container_now(&locator).await?;
+        let Some(observed) = now.present() else {
+            return Ok(refused(now, not_found_refusal(&locator)));
+        };
+        let expect = Some(CopyRotation::Held(run.clone()));
+        self.write(
+            CopyState::of(observed),
+            RotationWant::Out { allow_empty: true },
+            expect,
+            None,
+            HandoffWrite::WhileHandedOff { old, run },
         )
         .await
     }
@@ -277,14 +302,21 @@ impl LocalMachine {
         &self,
         service: QualifiedService,
         id: ContainerId,
-        run: Option<DeploymentLogId>,
-        expect: Option<CopyRotation>,
+        (run, expect): (Option<DeploymentLogId>, Option<CopyRotation>),
+        acting: Option<DeploymentLogId>,
         switch: Option<super::SwitchGuard>,
     ) -> Result<Option<ContainerRefusal>, Error> {
         self.finish_service(&service.clone(), move |local| async move {
             let _switch = switch;
             local.refuse_operator_hook(&id).await?;
-            start_fenced(&local, &service, &id, run, expect.as_ref()).await
+            start_fenced(
+                &local,
+                &service,
+                &id,
+                (run, expect.as_ref()),
+                acting.as_ref(),
+            )
+            .await
         })
         .await
     }
@@ -352,12 +384,15 @@ impl LocalMachine {
                         Checked::Refused(refusal) => return Ok(Written::Refused(refusal)),
                         Checked::Allowed(to) => to,
                     };
-                    let effect = match &want {
-                        RotationWant::Held(run) => Some(RunEffect::Hold { run }),
-                        RotationWant::In { .. } => Some(RunEffect::Route {
-                            label: copy.created_by_run.as_ref(),
-                        }),
-                        RotationWant::Out { .. } => None,
+                    let effect = match (&want, &handoff) {
+                        (_, HandoffWrite::WhileHandedOff { .. })
+                        | (RotationWant::Out { .. }, _) => None,
+                        (RotationWant::Held(run), _) => Some(RunEffect::Hold { run }),
+                        (RotationWant::In { run }, _) => Some(RunEffect::bring_up(
+                            run.as_ref(),
+                            copy.created_by_run.as_ref(),
+                            &copy.rotation,
+                        )),
                     };
                     if let Some(run) = effect.and_then(RunEffect::fenced_run)
                         && containers
@@ -370,16 +405,16 @@ impl LocalMachine {
                     let mark = match handoff {
                         HandoffWrite::None => None,
                         HandoffWrite::Mark(mark) => Some(mark),
-                        HandoffWrite::WhileHandedOffTo(run) => {
+                        HandoffWrite::WhileHandedOff { old, run } => {
                             if containers
                                 .observation()
-                                .handoff(&id)
+                                .handoff(&old)
                                 .await?
                                 .is_none_or(|handoff| handoff.run != run)
                             {
                                 return Ok(Written::Refused(refuse(
                                     ContainerRefusalReason::RotationMismatch,
-                                    "the copy's hand-off ended before the Restore routed it",
+                                    "the hand-off ended before this step of the Restore",
                                 )));
                             }
                             None
@@ -750,8 +785,8 @@ pub(super) async fn start_fenced(
     local: &ServiceTurn,
     service: &QualifiedService,
     id: &ContainerId,
-    run: Option<DeploymentLogId>,
-    expect: Option<&CopyRotation>,
+    (run, expect): (Option<DeploymentLogId>, Option<&CopyRotation>),
+    acting: Option<&DeploymentLogId>,
 ) -> Result<Option<ContainerRefusal>, Error> {
     let containers = local.docker()?;
     let turn = containers.lifecycle().rotation_turn(id).await?;
@@ -759,7 +794,7 @@ pub(super) async fn start_fenced(
         Checked::Refused(refusal) => return Ok(Some(refusal)),
         Checked::Met | Checked::Allowed(_) => {}
     }
-    if let Some(refusal) = super::restored_start(local, service, id).await? {
+    if let Some(refusal) = super::restored_start(local, service, id, acting).await? {
         return Ok(Some(refusal));
     }
     local.start_checked(containers, id).await?;

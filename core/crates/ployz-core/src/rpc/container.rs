@@ -164,8 +164,8 @@ pub struct HandoffRestored {
 pub enum HandoffOutcome {
     /// The old copy runs, healthy and In.
     Restored,
-    /// The replacement is In, so it stays, and the old copy is left as it is. In alone
-    /// doesn't say the replacement is healthy.
+    /// The replacement went In, so it stays as it is, and so does the old copy. Being In
+    /// doesn't make the replacement healthy, and another run may hold it since.
     KeptReplacement { replacement: ContainerId },
     /// A person's stop, an Out or a removal ended the hand-off first, so the copy is left
     /// as that left it.

@@ -5,7 +5,7 @@ use ployz_core::{
     RestoreStep, ServerPhase,
 };
 use ployz_decide::handoff::{InSlot, Next, OldCopy, next};
-use ployz_decide::rotation::RotationWant;
+use tracing::Instrument as _;
 
 use super::{ContainerStep, Error, LocalMachine, is_running, starts_provisioned_holder};
 use crate::docker::Handoff;
@@ -27,14 +27,21 @@ impl LocalMachine {
                     .await?)
             })
             .await?;
-        self.wait_for_creates().await;
-        let mut copies = Vec::with_capacity(open.len());
-        for handoff in open {
-            let old = handoff.old;
-            let outcome = self.restore_copy(handoff).await?;
-            copies.push(HandoffRestored { old, outcome });
-        }
-        Ok(HandoffsRestored { copies })
+        let restorer = self.clone().at(Call::daemon_for_operator());
+        tokio::spawn(
+            crate::progress::carried(async move {
+                restorer.wait_for_creates().await;
+                let mut copies = Vec::with_capacity(open.len());
+                for handoff in open {
+                    let old = handoff.old;
+                    let outcome = restorer.restore_copy(handoff).await?;
+                    copies.push(HandoffRestored { old, outcome });
+                }
+                Ok(HandoffsRestored { copies })
+            })
+            .in_current_span(),
+        )
+        .await?
     }
 
     pub(crate) async fn resume_restores(&self) {
@@ -137,12 +144,9 @@ impl LocalMachine {
         handoff: &'a Handoff,
     ) -> BoxFuture<'a, Result<EnsuredContainer, Error>> {
         match act {
-            Act::TakeOut(replacement) => Box::pin(self.rotate(
-                ContainerLocator::Id(replacement),
-                RotationWant::Out { allow_empty: true },
-                None,
-                None,
-            )),
+            Act::TakeOut(replacement) => {
+                Box::pin(self.take_out_replacement(replacement, handoff.old, handoff.run.clone()))
+            }
             Act::Remove {
                 replacement,
                 routed,

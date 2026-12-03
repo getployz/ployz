@@ -304,3 +304,117 @@ async fn the_boot_pass_finishes_a_restore_a_restart_cut_off_and_no_other_hand_of
     );
     assert_eq!(restore(node, RUN, "api").await, Vec::new());
 }
+
+#[tokio::test]
+async fn a_restored_run_cannot_bring_back_a_copy_a_person_stopped() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    ensured(&ask(node, stopped(old)).await);
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+
+    let compensation = into(old, Some(run(RUN)), Some(CopyRotation::Held(run(RUN))));
+    refused(
+        &ask(node, compensation).await,
+        ContainerRefusalReason::RunRestored,
+    );
+    assert!(!node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::Held(run(RUN)));
+}
+
+#[tokio::test]
+async fn a_later_run_brings_in_a_replacement_a_restore_kept() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
+    ask(node, into(new, None, Some(CopyRotation::Pending))).await;
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::KeptReplacement { replacement: new })
+    );
+
+    let later = "deploy-later";
+    ensured(&ask(node, held(new, later, Some(CopyRotation::In))).await);
+    ensured(&ask(node, stopped_for(new, later)).await);
+    let back = ask(
+        node,
+        into(new, Some(run(later)), Some(CopyRotation::Held(run(later)))),
+    )
+    .await;
+    assert_eq!(rotation_of(&back), CopyRotation::In, "{back:?}");
+    assert!(node.running(new));
+}
+
+#[tokio::test]
+async fn a_resent_create_of_a_restored_run_does_not_start_the_copy_it_held() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = routed(&fleet, "api-old", "api").await;
+    let create = made_by("api-new", "api", RUN);
+    let new = present(&ask(node, create.clone()).await);
+    ask(node, into(new, None, Some(CopyRotation::Pending))).await;
+    ensured(&ask(node, held(new, RUN, Some(CopyRotation::In))).await);
+    ensured(&ask(node, stopped_for(new, RUN)).await);
+    assert_eq!(restore(node, RUN, "api").await, Vec::new());
+
+    refused(
+        &ask(node, create).await,
+        ContainerRefusalReason::RunRestored,
+    );
+    assert!(!node.running(new));
+    assert!(node.running(old));
+}
+
+#[tokio::test]
+async fn a_restore_keeps_a_replacement_another_run_holds() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let new = present(&ask(node, made_by("api-new", "api", RUN)).await);
+    ask(node, into(new, None, Some(CopyRotation::Pending))).await;
+    let other = "deploy-other";
+    ensured(&ask(node, held(new, other, Some(CopyRotation::In))).await);
+    ensured(&ask(node, stopped_for(new, other)).await);
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::KeptReplacement { replacement: new })
+    );
+    assert!(node.container(new).is_some());
+    assert_eq!(node.rotation(new).await, CopyRotation::Held(run(other)));
+    assert!(!node.running(old));
+    assert_eq!(node.rotation(old).await, CopyRotation::Held(run(RUN)));
+}
+
+#[tokio::test]
+async fn a_restore_finishes_after_its_caller_stops_waiting() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    let creates = node.service.local.owner().claims().creates_for_test().await;
+    let committed = Box::pin(async {
+        while !node
+            .runtime
+            .observation()
+            .run_refused(&run(RUN), &service("api"))
+            .await
+            .unwrap()
+        {
+            tokio::task::yield_now().await;
+        }
+    });
+    tokio::select! {
+        copies = restore(node, RUN, "api") => panic!("the Restore ended under the create lock: {copies:?}"),
+        () = committed => {}
+    }
+    drop(creates);
+
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !(node.running(old) && node.rotation(old).await == CopyRotation::In) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the Restore ended with its caller");
+}
