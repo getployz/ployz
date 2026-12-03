@@ -52,7 +52,8 @@ use start::{
 };
 pub(crate) use start::{MoveEnd, MoveError, move_container};
 use stop_first::{
-    StopFirstSteps, remove_container, replace_stop_first, restore_group, stop_old_copy,
+    StopFirstSteps, remove_container, replace_stop_first, restore_before_create, restore_group,
+    stop_old_copy,
 };
 
 struct Stop {
@@ -1352,6 +1353,8 @@ async fn execute_operation<C: MachineOperations>(
         } => {
             let slot = slots.slot(ContainerKind::ServiceContainer, spec, index, None);
             let r#gen = shared.gens.r#gen()?;
+            let restored =
+                restore_before_create(client, progress, shared, *machine_id, spec).await?;
             let run = SlotRun {
                 machine_id,
                 slot,
@@ -1359,12 +1362,30 @@ async fn execute_operation<C: MachineOperations>(
                 deploy: Some(shared.plan.run()),
                 r#gen,
                 answer: answer_when(*skip_health_monitor),
-                replaces: None,
+                replaces: restored.as_ref().map(|old| old.container_id),
             };
-            start(&attempt, run, FailedStart::Discard)
-                .await
-                .map(Ran::started)
-                .map_err(Into::into)
+            let Some(old) = restored else {
+                return start(&attempt, run, FailedStart::Discard)
+                    .await
+                    .map(Ran::started)
+                    .map_err(Into::into);
+            };
+            let replacement = ReplacementOperation {
+                machine_id: *machine_id,
+                old_container_id: old.container_id,
+                spec: spec.clone(),
+                skip_health_monitor: *skip_health_monitor,
+            };
+            replace_stop_first(
+                client,
+                row,
+                &replacement,
+                Some(old),
+                run,
+                shared,
+                cancellation,
+            )
+            .await
         }
         DeployOperation::StopContainer {
             machine_id,

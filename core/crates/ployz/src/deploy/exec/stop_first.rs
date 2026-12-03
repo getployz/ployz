@@ -928,19 +928,11 @@ async fn inspect_old<C: MachineOperations>(
 type Place = (MachineId, QualifiedService);
 type OldCopies = BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>;
 
-/// The runs other than this one that stopped a copy partway where a step replaces
-/// copies, and the copies the plan removes there.
+/// The runs other than this one that stopped a copy to replace it where this run makes
+/// copies, and those stopped copies the plan removes.
 struct StepHandoffs {
     runs: BTreeSet<(Place, DeploymentLogId)>,
-    removed: Vec<(Place, ContainerId)>,
-}
-
-/// What the Restores of a step's hand-offs did.
-struct Restored {
-    /// Each copy the plan removes that a Restore started again or left stopped.
-    back: Vec<(Place, ContainerId)>,
-    /// Each Restore, or copy in one, that did not bring the old version back.
-    failed: Vec<(Place, NotBack)>,
+    stopped: Vec<ContainerObservation>,
 }
 
 async fn restore_handed_off<C: MachineOperations>(
@@ -950,19 +942,51 @@ async fn restore_handed_off<C: MachineOperations>(
     tasks: &[(usize, &ReplacementOperation)],
     mut old: OldCopies,
 ) -> OldCopies {
-    let handoffs = handoffs_at(client, shared, tasks, &old).await;
+    let places = tasks
+        .iter()
+        .map(|(_, operation)| place(shared, operation))
+        .collect();
+    let seen = old
+        .values()
+        .filter_map(|observed| observed.as_ref().ok()?.clone())
+        .collect();
+    let handoffs = handoffs_at(client, shared, &places, seen).await;
     if handoffs.runs.is_empty() {
         return old;
     }
-    let restored = restore(client, &handoffs).await;
-    for ((machine_id, service), why) in restored.failed {
-        shared
-            .report
-            .not_brought_back(progress, &service, machine_id, why);
-    }
-    let reread = reread(client, shared, tasks, &handoffs, restored.back, &old).await;
+    restore(client, progress, shared, &handoffs).await;
+    let reread = reread(client, shared, tasks, &handoffs, &old).await;
     old.extend(reread);
     old
+}
+
+/// Before a stop-first create where the plan removes a copy another run stopped to
+/// replace, Restore that run here, so it can't act here again. Returns the copy the
+/// Restore brought back, which the create must stop first.
+pub(super) async fn restore_before_create<C: MachineOperations>(
+    client: &C,
+    progress: &Progress,
+    shared: &Shared<'_>,
+    machine_id: MachineId,
+    spec: &ResolvedServiceSpec,
+) -> Result<Option<ContainerObservation>, ExecutionError> {
+    if !spec.update.order.stops_first() {
+        return Ok(None);
+    }
+    let places = BTreeSet::from([(machine_id, shared.plan.service(&spec.name))]);
+    let handoffs = handoffs_at(client, shared, &places, Vec::new()).await;
+    if handoffs.runs.is_empty() {
+        return Ok(None);
+    }
+    restore(client, progress, shared, &handoffs).await;
+    for stopped in &handoffs.stopped {
+        if let Some(now) = inspect_old(client, &stopped.machine_id, &stopped.container_id).await?
+            && now.runtime.is_running()
+        {
+            return Ok(Some(now));
+        }
+    }
+    Ok(None)
 }
 
 fn place(shared: &Shared<'_>, operation: &ReplacementOperation) -> Place {
@@ -975,13 +999,9 @@ fn place(shared: &Shared<'_>, operation: &ReplacementOperation) -> Place {
 async fn handoffs_at<C: MachineOperations>(
     client: &C,
     shared: &Shared<'_>,
-    tasks: &[(usize, &ReplacementOperation)],
-    old: &OldCopies,
+    places: &BTreeSet<Place>,
+    mut seen: Vec<ContainerObservation>,
 ) -> StepHandoffs {
-    let places = tasks
-        .iter()
-        .map(|(_, operation)| place(shared, operation))
-        .collect::<BTreeSet<_>>();
     let removed = shared
         .plan
         .removals
@@ -995,15 +1015,12 @@ async fn handoffs_at<C: MachineOperations>(
             else {
                 return None;
             };
-            Some(((*machine_id, shared.plan.service(service)), *container_id))
+            places
+                .contains(&(*machine_id, shared.plan.service(service)))
+                .then_some((*machine_id, *container_id))
         })
-        .filter(|(place, _)| places.contains(place))
         .collect::<Vec<_>>();
-    let mut seen = old
-        .values()
-        .filter_map(|observed| observed.as_ref().ok()?.clone())
-        .collect::<Vec<_>>();
-    for ((machine_id, _), container_id) in &removed {
+    for (machine_id, container_id) in &removed {
         if seen.iter().any(|copy| copy.container_id == *container_id) {
             continue;
         }
@@ -1011,62 +1028,68 @@ async fn handoffs_at<C: MachineOperations>(
             seen.push(copy);
         }
     }
-    let runs = seen
-        .iter()
-        .filter_map(|copy| {
-            let run = copy
-                .handed_off
-                .clone()
-                .filter(|run| run != shared.plan.run())?;
-            let at = (copy.machine_id, copy.identity());
-            places.contains(&at).then_some((at, run))
+    let stopped = seen
+        .into_iter()
+        .filter(|copy| {
+            copy.handed_off
+                .as_ref()
+                .is_some_and(|run| run != shared.plan.run())
+                && places.contains(&(copy.machine_id, copy.identity()))
         })
+        .collect::<Vec<_>>();
+    let runs = stopped
+        .iter()
+        .filter_map(|copy| Some(((copy.machine_id, copy.identity()), copy.handed_off.clone()?)))
         .collect();
-    StepHandoffs { runs, removed }
+    let stopped = stopped
+        .into_iter()
+        .filter(|copy| removed.iter().any(|(_, id)| *id == copy.container_id))
+        .collect();
+    StepHandoffs { runs, stopped }
 }
 
-async fn restore<C: MachineOperations>(client: &C, handoffs: &StepHandoffs) -> Restored {
+/// Restore each run, warning for each Restore, or copy in one, that did not bring the
+/// old version back.
+async fn restore<C: MachineOperations>(
+    client: &C,
+    progress: &Progress,
+    shared: &Shared<'_>,
+    handoffs: &StepHandoffs,
+) {
     let answers = join_all(handoffs.runs.iter().map(|((machine_id, service), run)| {
         client.restore_and_fence_handoff(machine_id, run, service)
     }))
     .await;
-    let mut restored = Restored {
-        back: Vec::new(),
-        failed: Vec::new(),
-    };
-    for ((at, _), answer) in handoffs.runs.iter().zip(answers) {
-        let copies = match answer {
-            Ok(answer) => answer.copies,
-            Err(error) => {
-                restored.failed.push((at.clone(), NotBack::Call(error)));
-                continue;
-            }
+    for (((machine_id, service), _), answer) in handoffs.runs.iter().zip(answers) {
+        let failed = match answer {
+            Ok(answer) => answer
+                .copies
+                .into_iter()
+                .filter_map(|copy| match copy.outcome {
+                    HandoffOutcome::Failed { message, .. } => Some(NotBack::Step(message)),
+                    HandoffOutcome::Restored
+                    | HandoffOutcome::KeptReplacement { .. }
+                    | HandoffOutcome::Released => None,
+                })
+                .collect(),
+            Err(error) => vec![NotBack::Call(error)],
         };
-        for copy in copies {
-            match copy.outcome {
-                HandoffOutcome::Restored => {}
-                HandoffOutcome::Failed { message, .. } => {
-                    restored.failed.push((at.clone(), NotBack::Step(message)));
-                }
-                HandoffOutcome::KeptReplacement { .. } | HandoffOutcome::Released => continue,
-            }
-            let back = (at.clone(), copy.old);
-            if handoffs.removed.contains(&back) {
-                restored.back.push(back);
-            }
+        for why in failed {
+            shared
+                .report
+                .not_brought_back(progress, service, *machine_id, why);
         }
     }
-    restored
 }
 
 /// Each task's old copy, read again where a Restore ran. A task whose planned old copy
-/// the Restore removed takes a copy it brought back there instead.
+/// is gone since takes the stopped copy that one was made to replace, whether or not the
+/// Restore's answer arrived.
 async fn reread<C: MachineOperations>(
     client: &C,
     shared: &Shared<'_>,
     tasks: &[(usize, &ReplacementOperation)],
     handoffs: &StepHandoffs,
-    mut back: Vec<(Place, ContainerId)>,
     old: &OldCopies,
 ) -> OldCopies {
     let mut reread = OldCopies::new();
@@ -1075,14 +1098,17 @@ async fn reread<C: MachineOperations>(
         if !handoffs.runs.iter().any(|(restored, _)| *restored == at) {
             continue;
         }
+        let planned = operation.old_container_id;
         let was_there = matches!(old.get(index), Some(Ok(Some(_))));
-        let mut now = inspect_old(client, &operation.machine_id, &operation.old_container_id).await;
+        let mut now = inspect_old(client, &operation.machine_id, &planned).await;
         if was_there
             && matches!(now, Ok(None))
-            && let Some(taken) = back.iter().position(|(restored, _)| *restored == at)
+            && let Some(stopped) = handoffs
+                .stopped
+                .iter()
+                .find(|copy| copy.replaced_by == Some(planned))
         {
-            let ((machine_id, _), copy) = back.remove(taken);
-            now = inspect_old(client, &machine_id, &copy).await;
+            now = inspect_old(client, &stopped.machine_id, &stopped.container_id).await;
         }
         reread.insert(*index, now);
     }
