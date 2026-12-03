@@ -585,11 +585,6 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   return "waiting" as const;
 });
 
-/**
- * A token that only reads the contents of the Deployment's GitHub repository, for each Server to read the branch head an
- * automatic deploy rule builds from before it creates under the rule. None for a public repository, and none when
- * GitHub can't mint one: a Server then reads a public head or refuses.
- */
 export const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
   const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
   for (const source of sources) {
@@ -602,14 +597,8 @@ export const headReader = Effect.fn("StoreDeployment.headReader")(function* (sto
   return null;
 });
 
-/**
- * Has a Server check the image rule build `buildId` ended Built with while its token is fresh, so its Deployment still
- * proves the image once the token lapses. A Server too old to check early keeps nothing, and the Deployment carries the
- * token as before.
- */
 const verifyBuilt = Effect.fn("StoreGithub.verifyBuilt")(function* (organizationId: string, buildId: string) {
   const store = yield* cloudStore;
-  // Only a rule build reports an image token; any other has nothing to check.
   const ended = (yield* heldGithubBuild(buildId).pipe(Effect.orElseSucceed(() => null)))?.ended;
   if (ended?.end !== "built" || ended.image_token === undefined) return;
   const reader = yield* headReader(store, deploymentOfBuild(buildId));

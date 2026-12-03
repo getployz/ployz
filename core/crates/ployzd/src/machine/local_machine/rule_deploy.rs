@@ -238,8 +238,6 @@ impl HookPlace {
     }
 }
 
-/// What a rule's proof is checked for: an Operator's new Container, or a build whose
-/// image no Container runs yet, checked as its deploy would check it online.
 #[derive(Clone, Copy)]
 enum RuleTarget<'a> {
     Create(&'a NewContainer),
@@ -285,13 +283,6 @@ impl LocalMachine {
         .await
     }
 
-    /// Check `proof`'s build of `service` in `namespace` online at `now`, as a deploy of
-    /// its image would, and answer the verified build. It keeps nothing: no generation, no
-    /// floor and no hook's place, so the deploy that follows checks all of them again,
-    /// and the spec it creates.
-    ///
-    /// # Errors
-    /// As [`Self::admit_rule_deploy`], and a refusal of any evidence but GitHub's token.
     pub(crate) async fn verify_rule_build(
         &self,
         proof: &RuleProof,

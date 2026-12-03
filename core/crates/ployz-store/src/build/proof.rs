@@ -144,13 +144,6 @@ pub(crate) fn keep_verified(
     Ok(())
 }
 
-/// Keep what a Server issued for the image GitHub build `id` ended Built with, checked
-/// while its token was fresh, so its Deployment's runner and later ones need no token.
-/// Kept only on a build that ended Built with the image `kept` names, for its own
-/// Service. Answers whether it was kept.
-///
-/// # Errors
-/// Returns `not_found` for an unknown build, or a storage error.
 pub(crate) fn github_keep_verified(
     tx: &mut dyn Tx,
     id: &super::GithubBuildId,
