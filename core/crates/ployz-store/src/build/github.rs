@@ -1157,7 +1157,6 @@ pub(crate) fn github_proven(
     .is_some())
 }
 
-/// Every GitHub build run `run_id` holds while it builds, by Deployment and then Service.
 fn held_by_run(tx: &mut dyn Tx, run_id: u64) -> Result<Vec<(GithubBuildId, Hold)>, RpcError> {
     // The run's JSON starts with its id, so this matches only that run, and the decode
     // below confirms it.
@@ -1188,8 +1187,6 @@ fn held_by_run(tx: &mut dyn Tx, run_id: u64) -> Result<Vec<(GithubBuildId, Hold)
     Ok(held)
 }
 
-/// Whether run `run_id` still holds a build that has not had its final report: a run
-/// that builds several wakes their walks once, after the last.
 pub(crate) fn github_run_open(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {
     Ok(held_by_run(tx, run_id)?
         .iter()
@@ -1350,9 +1347,6 @@ pub(crate) fn github_run_alone(tx: &mut dyn Tx, run_id: u64) -> Result<bool, Rpc
     Ok(false)
 }
 
-/// The first GitHub build, by Deployment and then Service, that run `run_id` holds and
-/// that has not checked in: an older rule build's runner checks in naming only its run,
-/// and builds what this answers.
 pub(crate) fn github_by_run(
     tx: &mut dyn Tx,
     run_id: u64,
@@ -1470,8 +1464,6 @@ pub(crate) fn github_check_in(
     )
 }
 
-/// Why a build fails when its runner stopped it before taking its Build Grant; the log
-/// it sent says what stopped it.
 const STOPPED_BEFORE_GRANT: &str = "The runner stopped this build before it started";
 
 /// Take a batch of run `run_id`'s log after it checked in, until its final report.
@@ -1487,7 +1479,6 @@ pub(crate) fn github_report(
     let row = github_row(tx, &stored, id)?;
     let (run, started) = match row.building_on(run_id) {
         Some(GithubHold::CheckedIn { run, started }) => (run, started),
-        // A runner that stops a build before its grant reports that in its final report.
         Some(GithubHold::Dispatched { .. } | GithubHold::Accepted { .. })
             if report.ended == Some(RunEnd::Failed) =>
         {

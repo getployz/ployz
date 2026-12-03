@@ -450,7 +450,6 @@ it.live("a run that builds two Services wakes their walks once, after the last o
     }), build, JSON.stringify({ from: 0, events: [{ at: 0, event: { Build: { Output: [104, 105, 10] } } }], platforms: [] }));
     const wakes = () => sent.mock.calls.map(([event]) => event).filter((event) => !Array.isArray(event) && event.name === "github/build-run.completed");
 
-    // api's runner stopped before its grant: api fails, web still builds, and nothing wakes the run's walks.
     yield* provided(failed(API));
     const view = yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: DEPLOYMENT }));
     expect(view.builds.map(({ service, status }) => ({ service, status }))).toEqual(expect.arrayContaining([
