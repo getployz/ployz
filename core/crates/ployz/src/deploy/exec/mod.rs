@@ -265,7 +265,17 @@ pub(super) async fn execute_operation_sequence<C: MachineOperations>(
     cancellation: &CancellationToken,
     tx: Option<UnboundedSender<DeployEvent>>,
 ) -> DeployOutcome<ExecutionError> {
-    execute_with_switch_commit(plan, run, client, cancellation, tx, None, test_start()).await
+    execute_with_switch_commit(
+        plan,
+        run,
+        client,
+        cancellation,
+        tx,
+        None,
+        super::pipeline::CensusTail::default(),
+        test_start(),
+    )
+    .await
 }
 
 /// A run that starts at a fixed time with no draw, so its gen is the plan's newest
@@ -278,6 +288,10 @@ pub(super) const fn test_start() -> Start {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the run's caller-owned inputs; the census tail moves in so the run owns its calls"
+)]
 pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     plan: &super::DeployPlan,
     run: &DeploymentLogId,
@@ -285,6 +299,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     cancellation: &CancellationToken,
     tx: Option<UnboundedSender<DeployEvent>>,
     switch_commit: Option<tokio::sync::oneshot::Receiver<crate::deploy::SwitchDecision>>,
+    census: super::pipeline::CensusTail,
     start: Start,
 ) -> DeployOutcome<ExecutionError> {
     // TODO: there is deliberately no persisted "already run" guard at this boundary.
@@ -309,8 +324,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut exposed = BTreeMap::new();
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
-    let shared = Shared::new(plan, run, start);
-    let _census = plan.facts().census_tail.aborting();
+    let shared = Shared::new(plan, run, start, census);
     let mut records: BTreeMap<usize, GroupRecord> = BTreeMap::new();
     let mut stop = None;
     let switches = Switches::new(plan, switch_commit);
@@ -1160,6 +1174,7 @@ fn strength(policy: PullPolicy) -> u8 {
 /// What every task of one Deploy shares.
 struct Shared<'a> {
     plan: PlanFacts<'a>,
+    census: super::pipeline::CensusTail,
     report: Report<'a>,
     gens: Gens<'a>,
     gapped: GappedPublishes,
@@ -1170,10 +1185,16 @@ struct Shared<'a> {
 }
 
 impl<'a> Shared<'a> {
-    fn new(plan: &'a super::DeployPlan, run: &'a DeploymentLogId, start: Start) -> Self {
+    fn new(
+        plan: &'a super::DeployPlan,
+        run: &'a DeploymentLogId,
+        start: Start,
+        census: super::pipeline::CensusTail,
+    ) -> Self {
         let facts = plan.facts();
         Self {
             plan: PlanFacts::new(plan, run),
+            census,
             report: Report::new(&facts.machine_names, &facts.dropped_large_packets),
             gens: Gens::new(facts, start),
             gapped: GappedPublishes::default(),
@@ -1272,10 +1293,6 @@ impl<'a> PlanFacts<'a> {
     /// dropping large packets still acks.
     fn gaps(&self) -> &'a BTreeSet<MachineId> {
         &self.facts.acks_unwritten
-    }
-
-    fn census_tail(&self) -> &'a super::pipeline::CensusTail {
-        &self.facts.census_tail
     }
 
     fn service(&self, name: &ServiceName) -> QualifiedService {

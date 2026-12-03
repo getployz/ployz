@@ -175,6 +175,10 @@ mod scoped {
     }
 
     async fn plan(fleet: &FakeFleet, intent: &DeployIntent) -> DeployPlan {
+        planned(fleet, intent).await.0
+    }
+
+    async fn planned(fleet: &FakeFleet, intent: &DeployIntent) -> (DeployPlan, super::CensusTail) {
         let mut client = entry(fleet).await;
         let machines = client.machines().await.unwrap();
         super::plan_gathered(&mut client, machines, intent)
@@ -480,17 +484,14 @@ mod scoped {
             None,
         )
         .unwrap();
-        let plan = plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+        let (plan, census) = planned(&fleet, &intent(AdmittedPrune::Unbound)).await;
         assert_eq!(
             plan.preview().prune_refusal,
             Some(PruneRefusal::IncompleteSnapshot)
         );
         assert!(plan.facts().acks_unwritten.is_empty());
 
-        assert_eq!(
-            plan.facts().census_tail.silent().await,
-            BTreeSet::from([m7()])
-        );
+        assert_eq!(census.late_gaps().await, BTreeSet::from([m7()]));
     }
 
     #[tokio::test]
@@ -507,7 +508,7 @@ mod scoped {
             None,
         )
         .unwrap();
-        let plan = plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+        let (plan, census) = planned(&fleet, &intent(AdmittedPrune::Unbound)).await;
         assert_eq!(
             plan.preview().prune_refusal,
             Some(PruneRefusal::IncompleteSnapshot)
@@ -515,6 +516,6 @@ mod scoped {
 
         fleet.release_stalls();
 
-        assert!(plan.facts().census_tail.silent().await.is_empty());
+        assert!(census.late_gaps().await.is_empty());
     }
 }

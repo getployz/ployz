@@ -53,6 +53,13 @@ impl Client {
     ///
     /// Returns when snapshot gathering or planning fails.
     pub async fn preview(&mut self, intent: DeployIntent) -> Result<DeployPlan, DeployError> {
+        Ok(self.plan(intent).await?.0)
+    }
+
+    pub(crate) async fn plan(
+        &mut self,
+        intent: DeployIntent,
+    ) -> Result<(DeployPlan, CensusTail), DeployError> {
         let machines = self.machines().await?;
         plan_gathered(self, machines, &intent).await
     }
@@ -263,7 +270,14 @@ impl Client {
         progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     ) -> DeployOutcome<ExecutionError> {
         Approved::new(self.clone(), Approvals::default())
-            .confirm(preview, None, cancellation, progress, None)
+            .confirm(
+                preview,
+                None,
+                cancellation,
+                progress,
+                None,
+                CensusTail::default(),
+            )
             .await
     }
 
@@ -279,8 +293,10 @@ impl Client {
         cancellation: &CancellationToken,
         progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     ) -> Result<DeployOutcome<ExecutionError>, DeployError> {
-        let preview = self.preview(intent).await?;
-        Ok(self.confirm(&preview, cancellation, progress).await)
+        let (preview, census) = self.plan(intent).await?;
+        Ok(Approved::new(self.clone(), Approvals::default())
+            .confirm(&preview, None, cancellation, progress, None, census)
+            .await)
     }
 }
 
@@ -294,6 +310,7 @@ impl Approved {
         cancellation: &CancellationToken,
         progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
         switch_commit: Option<tokio::sync::oneshot::Receiver<crate::deploy::SwitchDecision>>,
+        census: CensusTail,
     ) -> DeployOutcome<ExecutionError> {
         let run = run.unwrap_or_else(super::cleanup::fresh_run);
         Box::pin(super::exec::execute_with_switch_commit(
@@ -303,6 +320,7 @@ impl Approved {
             cancellation,
             progress,
             switch_commit,
+            census,
             super::exec::Start::now(),
         ))
         .await
@@ -601,7 +619,7 @@ pub(crate) async fn plan_namespace(
     client: &mut Client,
     intent: &DeployIntent,
     machines: Vec<MachineObservation>,
-) -> Result<DeployPlan, DeployError> {
+) -> Result<(DeployPlan, CensusTail), DeployError> {
     plan_gathered(client, machines, intent).await
 }
 
@@ -609,7 +627,7 @@ async fn plan_gathered(
     client: &mut Client,
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
-) -> Result<DeployPlan, DeployError> {
+) -> Result<(DeployPlan, CensusTail), DeployError> {
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
     };
@@ -638,7 +656,10 @@ async fn plan_gathered(
         }
     };
     let snapshot = gather_deploy_snapshot(client, machines, intent, rows, pruning_through).await?;
-    preview_gathered(client, &snapshot, intent).await
+    Ok((
+        preview_gathered(client, &snapshot, intent).await?,
+        CensusTail::default(),
+    ))
 }
 
 async fn plan_scoped(
@@ -648,7 +669,7 @@ async fn plan_scoped(
     census: CensusLane,
     pruning_through: Option<MachineId>,
     rows: &Rows,
-) -> Result<DeployPlan, planning::Widen> {
+) -> Result<(DeployPlan, CensusTail), planning::Widen> {
     let view = match rows {
         Rows::Read(view) => view,
         Rows::Unsupported => return Err(planning::Widen::PredatesRows),
@@ -670,13 +691,12 @@ async fn plan_scoped(
         snapshot.known_namespace_holders = namespace_holders(view, intent);
     }
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
-    let plan = plan_deploy(intent, &snapshot)
-        .map_err(|error| refused(error.into()))?
-        .with_census_tail(tail);
+    let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
-    finish_preview(client, &snapshot, intent, plan)
+    let plan = finish_preview(client, &snapshot, intent, plan)
         .await
-        .map_err(refused)
+        .map_err(refused)?;
+    Ok((plan, tail))
 }
 
 enum Rows {
@@ -873,7 +893,6 @@ struct CensusCut {
 type Listed = Result<Vec<ployz_core::ContainerObservation>, RpcError>;
 type CensusEnd = tokio::sync::watch::Receiver<Option<Listed>>;
 
-/// A census call, aborted when the last holder lets it go.
 #[derive(Debug)]
 struct CensusCall(tokio::task::AbortHandle);
 
@@ -904,7 +923,6 @@ impl CensusLane {
         Self { calls }
     }
 
-    /// What answered by now, and every call with its end.
     fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {
         let mut cut = CensusCut::default();
         for (machine, (end, _)) in &self.calls {
@@ -931,12 +949,9 @@ impl CensusLane {
     }
 }
 
-/// The census calls a scoped plan missed on Up Servers its listing skipped, each running
-/// on to its deadline. Every Server's proxy observes routes, so a publish waits on each
-/// one's ack unless its call ends unanswered as a listing that leaves it a gap would.
-#[derive(Clone, Debug, Default)]
-pub(super) struct CensusTail {
-    calls: BTreeMap<MachineId, (MachineObservation, CensusEnd, std::sync::Arc<CensusCall>)>,
+#[derive(Debug, Default)]
+pub(crate) struct CensusTail {
+    calls: BTreeMap<MachineId, (MachineObservation, CensusEnd, CensusCall)>,
 }
 
 impl CensusTail {
@@ -955,29 +970,24 @@ impl CensusTail {
                         observed.membership == ployz_core::MembershipObservation::Up
                     })?;
                     let (end, call) = calls.remove(machine)?;
-                    Some((*machine, (observed.clone(), end, std::sync::Arc::new(call))))
+                    Some((*machine, (observed.clone(), end, call)))
                 })
                 .collect(),
         }
     }
 
-    /// `machine`'s call, with the sender that ends it.
     #[cfg(test)]
     pub(super) fn ending(
         machine: MachineObservation,
     ) -> (Self, tokio::sync::watch::Sender<Option<Listed>>) {
         let (end, ended) = tokio::sync::watch::channel(None);
         let call = CensusCall(tokio::spawn(std::future::pending::<()>()).abort_handle());
-        let calls = BTreeMap::from([(
-            machine.machine.id,
-            (machine, ended, std::sync::Arc::new(call)),
-        )]);
+        let calls = BTreeMap::from([(machine.machine.id, (machine, ended, call))]);
         (Self { calls }, end)
     }
 
-    /// Each Server whose call ended unanswered, once every call has ended.
-    pub(super) async fn silent(&self) -> BTreeSet<MachineId> {
-        let mut silent = BTreeSet::new();
+    pub(super) async fn late_gaps(&self) -> BTreeSet<MachineId> {
+        let mut gaps = BTreeSet::new();
         for (machine, (observed, end, _)) in &self.calls {
             let mut end = end.clone();
             let Ok(ended) = end.wait_for(Option::is_some).await else {
@@ -987,29 +997,10 @@ impl CensusTail {
                 && super::listing_gap(error)
                 && !super::dropped_large_packets(observed, error)
             {
-                silent.insert(*machine);
+                gaps.insert(*machine);
             }
         }
-        silent
-    }
-
-    /// Stops every call still out when dropped, as when the run it serves ends.
-    pub(super) fn aborting(&self) -> CensusAbort<'_> {
-        CensusAbort(self)
-    }
-
-    pub(super) fn abort(&self) {
-        for (_, _, call) in self.calls.values() {
-            call.0.abort();
-        }
-    }
-}
-
-pub(super) struct CensusAbort<'tail>(&'tail CensusTail);
-
-impl Drop for CensusAbort<'_> {
-    fn drop(&mut self) {
-        self.0.abort();
+        gaps
     }
 }
 

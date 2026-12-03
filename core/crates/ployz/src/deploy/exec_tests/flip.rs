@@ -1373,6 +1373,7 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
         &cancel,
         Some(events),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let decide = async {
@@ -2063,8 +2064,6 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
     client.assert_done();
 }
 
-/// An Up Server a scoped plan's census missed, whose daemon is stopped: its call times
-/// out at its deadline, and from then its proxy holds the switch no more than a gap's.
 #[tokio::test(start_paused = true)]
 async fn a_census_call_that_times_out_makes_its_server_a_gap() {
     let (outcome, warnings, took) = census_missed(
@@ -2091,8 +2090,6 @@ async fn a_census_call_that_times_out_makes_its_server_a_gap() {
     );
 }
 
-/// A census call that answers after the plan shows a Server that takes calls, so the
-/// switch waits on its proxy as on any other.
 #[tokio::test(start_paused = true)]
 async fn a_census_call_answered_late_leaves_its_server_waited_on() {
     let (_, _, took) = census_missed(Ok(()), Ack::Never).await;
@@ -2100,7 +2097,6 @@ async fn a_census_call_answered_late_leaves_its_server_waited_on() {
     assert!(took >= cleanup::STRAGGLER_WAIT, "{took:?}");
 }
 
-/// A Server whose Docker listing stalls while its proxy already acks holds nothing.
 #[tokio::test(start_paused = true)]
 async fn a_census_call_still_out_holds_no_switch_its_proxy_confirmed() {
     let (outcome, warnings, took) = census_missed(Ok(()), Ack::Prompt).await;
@@ -2110,8 +2106,6 @@ async fn a_census_call_still_out_holds_no_switch_its_proxy_confirmed() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
-/// A start-first replacement on machine-1 while machine-2's proxy acks as `ack`, and
-/// machine-2's census call ends with `end` at its deadline.
 async fn census_missed(
     end: Result<(), RpcError>,
     ack: Ack,
@@ -2146,17 +2140,34 @@ async fn census_missed(
         test_namespace(),
         crate::deploy::planning::test_groups(&plan),
     )
-    .with_machine_names(&[machine, missed])
-    .with_census_tail(tail);
+    .with_machine_names(&[machine, missed]);
     tokio::spawn(async move {
         tokio::time::sleep(crate::connect::TARGET_RPC_TIMEOUT).await;
         ending.send_replace(Some(end.map(|()| Vec::new())));
     });
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let began = tokio::time::Instant::now();
 
-    let (outcome, warnings) = reported(&plan, &client, &CancellationToken::new()).await;
+    let outcome = super::super::execute_with_switch_commit(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        Some(tx),
+        None,
+        tail,
+        super::super::test_start(),
+    )
+    .await;
 
-    (outcome, warnings, began.elapsed())
+    let took = began.elapsed();
+    let mut warnings = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let DeployEvent::Warning { warning } = event {
+            warnings.push(warning.to_string());
+        }
+    }
+    (outcome, warnings, took)
 }
 
 /// A scale-down's surplus copy is one the undialed Server's proxy may still route.
@@ -3702,6 +3713,7 @@ async fn an_unconfirmed_unlisting_leaves_every_old_copy_of_the_group_running() {
         &cancel,
         Some(tx),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     tokio::pin!(work);
@@ -4891,6 +4903,7 @@ async fn a_listed_dependency_keeps_its_old_copy_until_the_whole_switch_is_acknow
         &cancel,
         Some(tx),
         Some(commit),
+        crate::deploy::pipeline::CensusTail::default(),
         super::super::test_start(),
     );
     let store = async {

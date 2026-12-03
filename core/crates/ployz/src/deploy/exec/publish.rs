@@ -688,8 +688,6 @@ pub(super) async fn route_new<C: MachineOperations>(
     }
 }
 
-/// The entry's wait for `ids`, ending at the plan's gaps. A Server whose census call
-/// ends unanswered first joins them, and the wait starts over with the same deadline.
 async fn wait_new_routes<C: MachineOperations>(
     client: &C,
     service: &QualifiedService,
@@ -699,7 +697,7 @@ async fn wait_new_routes<C: MachineOperations>(
 ) -> Result<cleanup::Waited, RpcError> {
     let deadline = Instant::now() + cleanup::ACK_WAIT;
     let gaps = shared.plan.gaps();
-    let silent = {
+    let late_gaps = {
         let waited = cleanup::wait_listed_until(
             client,
             None,
@@ -714,11 +712,11 @@ async fn wait_new_routes<C: MachineOperations>(
         tokio::select! {
             biased;
             waited = &mut waited => return waited,
-            silent = shared.plan.census_tail().silent() => {
-                if silent.is_empty() {
+            late_gaps = shared.census.late_gaps() => {
+                if late_gaps.is_empty() {
                     return waited.await;
                 }
-                silent
+                late_gaps
             }
         }
     };
@@ -727,7 +725,7 @@ async fn wait_new_routes<C: MachineOperations>(
         None,
         service,
         ids,
-        &gaps.union(&silent).copied().collect(),
+        &gaps.union(&late_gaps).copied().collect(),
         cancellation,
         |_| {},
         deadline,

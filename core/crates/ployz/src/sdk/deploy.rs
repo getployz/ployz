@@ -77,9 +77,8 @@ impl PreparedDeploy {
     /// Release an unconfirmed preparation and its retained images.
     pub fn close(&self) {
         let mut prep = self.prep.lock().expect("prepared deploy lock");
-        if matches!(*prep, Prep::Open(_)) {
+        if matches!(*prep, Prep::Open(..)) {
             *prep = Prep::Closed;
-            self.preview.abort_census();
         }
     }
 
@@ -131,7 +130,7 @@ impl PreparedDeploy {
             return Err(closed());
         }
         let client = session.client()?;
-        let retained = self.prep.lock().expect("prepared deploy lock").confirm()?;
+        let (retained, census) = self.prep.lock().expect("prepared deploy lock").confirm()?;
         let cancel = session.inner.cancel.child_token();
         let (tx, rx) = mpsc::unbounded_channel();
         let free = retained
@@ -158,7 +157,7 @@ impl PreparedDeploy {
             let outcome = tokio::select! {
                 biased;
                 () = session_cancel.cancelled() => return Err(RpcError::unavailable("session closed; in-flight Deploy outcome may be uncertain")),
-                outcome = client.confirm(&preview, deployment_id, &token, Some(tx), switch_commit) => outcome,
+                outcome = client.confirm(&preview, deployment_id, &token, Some(tx), switch_commit, census) => outcome,
             };
             clean_up_unless_session_closes(&client.client, &prune_targets, &events, &session_cancel)
                 .await;
@@ -184,9 +183,17 @@ impl PreparedDeploy {
 
 impl Prep {
     /// Confirm an open preparation, handing over the images it holds.
-    fn confirm(&mut self) -> Result<Vec<crate::build::BuiltService>, RpcError> {
+    fn confirm(
+        &mut self,
+    ) -> Result<
+        (
+            Vec<crate::build::BuiltService>,
+            crate::deploy::pipeline::CensusTail,
+        ),
+        RpcError,
+    > {
         match std::mem::replace(self, Self::Confirmed) {
-            Self::Open(retained) => Ok(retained),
+            Self::Open(retained, census) => Ok((retained, census)),
             Self::Confirmed => Err(RpcError::invalid_argument(
                 "this Deploy Preview already confirmed",
             )),
