@@ -1336,7 +1336,7 @@ pub(crate) fn github_close_cohort(
     if github_cohort_closed(tx, run_id)? {
         return Err(error::conflict("This run already checked in", json!({})));
     }
-    let pending = github_starts_pending(tx, commit)?;
+    let pending = github_starts_pending(tx, claims, commit)?;
     if pending && !late {
         return Ok(GithubCohort::Waiting);
     }
@@ -1430,23 +1430,60 @@ pub(crate) fn github_starts_recorded(
     .map(drop)
 }
 
-fn github_starts_pending(tx: &mut dyn Tx, commit: &str) -> Result<bool, RpcError> {
-    let rows = tx.query(
+/// Whether a Deployment may still hand the run `claims` names a build of `commit`: it
+/// has not recorded its starts, and builds the commit under a push rule whose repository
+/// and workflow are the run's.
+fn github_starts_pending(
+    tx: &mut dyn Tx,
+    claims: &GithubClaims,
+    commit: &str,
+) -> Result<bool, RpcError> {
+    let pending = tx.query(
         &format!(
-            "SELECT 1 FROM config_github_attempt a \
+            "SELECT DISTINCT d.id FROM config_github_attempt a \
              JOIN config_deployment d ON d.id = a.deployment_id \
              WHERE a.starts_recorded_at IS NULL AND d.status IN ('{}', '{}') \
              AND a.number = (SELECT MAX(number) FROM config_github_attempt \
                              WHERE deployment_id = a.deployment_id) \
              AND EXISTS (SELECT 1 FROM config_build b \
-                         WHERE b.deployment_id = d.id AND b.commit_sha = ?1) \
-             LIMIT 1",
+                         WHERE b.deployment_id = d.id AND b.commit_sha = ?1)",
             deployment::DeploymentStatus::Queued.as_str(),
             deployment::DeploymentStatus::Running.as_str(),
         ),
         &[commit.into()],
     )?;
-    Ok(!rows.is_empty())
+    let workflow = claims
+        .job_workflow_ref
+        .split('@')
+        .next()
+        .unwrap_or_default();
+    for row in &pending {
+        let stored = deployment::load(tx, &row.parse::<DeploymentId>(0, "deployment")?)?;
+        for build in rows(tx, &stored.summary.id)? {
+            if build
+                .commit
+                .as_ref()
+                .is_none_or(|pinned| pinned.as_str() != commit)
+            {
+                continue;
+            }
+            let Some(GithubRule::Push(signed)) = rule_of(tx, &stored, &build.service)? else {
+                continue;
+            };
+            let Some(rule) = crate::auto_rule::opened(&signed) else {
+                continue;
+            };
+            let Ok(source) = rule.github() else {
+                continue;
+            };
+            if source.repository_id.to_string() == claims.repository_id
+                && workflow.ends_with(&format!("/{}", source.workflow))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn github_run_alone(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {

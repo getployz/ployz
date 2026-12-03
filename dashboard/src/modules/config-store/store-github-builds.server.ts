@@ -450,7 +450,12 @@ const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => E
     const store = yield* cloudStore;
     const runId = ask.run.run_id;
     const claim = yield* storeTry(() => store.githubClaimRerun(runId, ask.from));
-    if (claim.won) yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId });
+    // GitHub may have taken a rerun it never answered: read the run's attempt before giving up on it.
+    if (claim.won) {
+      yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId }).pipe(
+        Effect.catch((error) => Effect.logWarning("GitHub didn't answer a rerun of a push's run.", error)),
+      );
+    }
     const deadline = Date.now() + RERUN_WAIT_MS;
     for (;;) {
       const now = yield* githubRunAttempt({ access, repositoryId: ask.repositoryId, runId });
