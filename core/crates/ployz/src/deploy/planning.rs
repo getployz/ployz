@@ -97,7 +97,7 @@ struct Planned {
     blocked: Vec<BlockedService>,
     waiting: Vec<WaitingReplicas>,
     strays: BTreeMap<usize, ServiceName>,
-    weighed: BTreeSet<MachineId>,
+    unasked_weighed: BTreeSet<MachineId>,
 }
 
 /// An admitted, immutable sequence of Deploy operations and its informational preview.
@@ -123,9 +123,7 @@ pub struct DeployPlan {
     /// The intent's sealed pull logins, for execution only; never in the preview.
     registry_logins: std::collections::BTreeMap<ployz_core::ServiceName, ployz_core::SealedLogin>,
     facts: Facts,
-    /// The Servers its snapshot left unasked that placement weighed as if empty, so a
-    /// plan holding any rests on room nobody read.
-    weighed: BTreeSet<MachineId>,
+    unasked_weighed: BTreeSet<MachineId>,
 }
 
 /// What the executor reads of the plan's snapshot and removals, never in the preview.
@@ -231,7 +229,7 @@ impl DeployPlan {
             preview: DeployPreview::new(rows, Vec::new(), namespace),
             registry_logins: std::collections::BTreeMap::new(),
             facts: Facts::default(),
-            weighed: BTreeSet::new(),
+            unasked_weighed: BTreeSet::new(),
         }
     }
 
@@ -795,7 +793,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 }
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
-    let weighed = planned.weighed.clone();
+    let unasked_weighed = planned.unasked_weighed.clone();
     let placed_on = placed_on(&planned, snapshot, namespace);
     let moves = moves(&planned, snapshot, namespace);
     let preview = DeployPreview {
@@ -890,7 +888,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .cloned(),
             strays: planned.strays,
         },
-        weighed,
+        unasked_weighed,
     }
 }
 
@@ -1170,9 +1168,7 @@ pub(super) fn scope(
     }
 }
 
-/// The Services `plan` starts more copies of than it moves between Servers: a scale-up,
-/// a new Service, or a start beside no running copy it takes out.
-pub(super) fn adding(plan: &DeployPlan) -> BTreeSet<&ServiceName> {
+pub(super) fn services_gaining_copies(plan: &DeployPlan) -> BTreeSet<&ServiceName> {
     let started = plan.operations().iter().filter_map(|operation| {
         let DeployOperation::RunContainer { spec, .. } = operation else {
             return None;
@@ -1193,11 +1189,9 @@ pub(super) fn adding(plan: &DeployPlan) -> BTreeSet<&ServiceName> {
         .collect()
 }
 
-/// The Servers `snapshot` left unasked that planning `intent` weighs as if empty. Each
-/// is a pick to read before planning again. A plan that fails names none.
 pub(super) fn picks(intent: &DeployIntent, snapshot: &DeploySnapshot) -> BTreeSet<MachineId> {
     plan_operations(intent, snapshot)
-        .map(|planned| planned.weighed)
+        .map(|planned| planned.unasked_weighed)
         .unwrap_or_default()
 }
 
@@ -1213,7 +1207,7 @@ pub(super) fn witnessed(
     if !preview.volumes_to_create.is_empty() {
         return Err(Widen::CreatesVolumes);
     }
-    if let Some(machine_id) = plan.weighed.first() {
+    if let Some(machine_id) = plan.unasked_weighed.first() {
         return Err(Widen::OffScope(*machine_id));
     }
     let mounts = intent
@@ -1260,8 +1254,6 @@ fn retires_by_name(operation: &DeployOperation) -> bool {
     )
 }
 
-/// Why `operation` needs more than the Servers the plan read, if it does. A copy may
-/// start on a Server read live, and a running copy may leave one for another.
 fn unwitnessed(
     operation: &DeployOperation,
     snapshot: &DeploySnapshot,
@@ -1325,9 +1317,6 @@ fn moves_a_running_copy_off(
     })
 }
 
-/// Whether `operation` publishes a hostname that no serving copy of its Service in the
-/// snapshot publishes. A replacement is vouched for by the copy it replaces, and a new
-/// copy by any serving copy of its Service.
 fn claims_a_hostname_anew(
     operation: &DeployOperation,
     snapshot: &DeploySnapshot,
@@ -1717,9 +1706,11 @@ fn assemble_plan(
     let mut volume_plan = VolumePlan::new(snapshot, intent, &target, &requested)?;
     let name_errors_with_service = requested.len() > 1;
     let blocks_unmountable = intent.options.mode().blocks_unmountable();
+    let unasked_weighed = std::cell::RefCell::default();
     let mut reservations = PlacementReservations::new(
         snapshot,
         address_parts(&intent.namespace, &requested, &intent.options),
+        &unasked_weighed,
     );
     let mut blocked =
         volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
@@ -2002,7 +1993,7 @@ fn assemble_plan(
         blocked,
         waiting,
         strays: BTreeMap::new(),
-        weighed: budget.placement.weighed(),
+        unasked_weighed: unasked_weighed.take(),
     })
 }
 
@@ -2349,7 +2340,7 @@ impl<'intent> DependencyWalk<'_, 'intent> {
 #[derive(Clone)]
 struct ServiceBudget<'snapshot> {
     volumes: VolumePlan<'snapshot>,
-    placement: PlacementState,
+    placement: PlacementState<'snapshot>,
 }
 
 /// What a Service blocked once `plan_one_service` placed it does with the budget it spent.

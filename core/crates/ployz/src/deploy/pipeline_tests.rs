@@ -799,9 +799,6 @@ mod picks {
         copy
     }
 
-    /// A Cluster of 3 to 8 Servers in two regions and none, some taking no services or
-    /// labelled apart, with full bridges and another Namespace's host port about, where
-    /// `web` scales up and `cart` arrives.
     fn world(seed: u64) -> (DeploySnapshot, DeployIntent) {
         let mut draw = Draw(seed);
         let machines = (1..=3 + draw.below(6))
@@ -889,7 +886,6 @@ mod picks {
         (snapshot, intent)
     }
 
-    /// `full` as a scoped plan first reads it: only the Servers holding the Namespace.
     fn scoped(full: &DeploySnapshot) -> DeploySnapshot {
         let asked = full
             .containers

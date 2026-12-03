@@ -1212,9 +1212,6 @@ impl Client {
             .map_err(ConnectError::Remote)
     }
 
-    /// A Deploy snapshot of Servers placement picked: every Container each holds, for
-    /// its host ports, and its bridge's free addresses. Their Docker Volumes go unread,
-    /// since a pick takes no copy that mounts one.
     pub(crate) async fn pick_snapshot(
         &self,
         machines: Vec<MachineObservation>,

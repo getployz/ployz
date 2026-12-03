@@ -560,7 +560,6 @@ impl DeploySnapshot {
             .map(|(machine, error)| (*machine, error))
     }
 
-    /// Take in `read`, a live read of Servers this snapshot left unasked.
     pub(crate) fn take_in(&mut self, read: Self) {
         for machine in &read.machines {
             self.unasked.remove(&machine.machine.id);

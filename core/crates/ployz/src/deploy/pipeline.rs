@@ -704,15 +704,14 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
-    // A copy of a Service the rows or a read show anywhere may hide on a Server the
-    // census hasn't heard from, so adding one rests on every Server's answer. One shown
-    // nowhere has no copy to hide.
-    let shown = |service: &&ployz_core::ServiceName| {
+    let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
         view.containers()
             .chain(&snapshot.containers)
             .any(|copy| copy.namespace == intent.namespace && copy.resolved_spec.name == **service)
     };
-    if let Some(service) = planning::adding(&plan).into_iter().find(shown)
+    if let Some(service) = planning::services_gaining_copies(&plan)
+        .into_iter()
+        .find(may_hide_on_an_unheard_server)
         && let Some((machine, why)) = snapshot.census_misses().next()
     {
         return Err(planning::Widen::Unheard {
@@ -779,12 +778,8 @@ async fn read_scope(
     Ok(snapshot)
 }
 
-/// The most rounds of picks a plan reads before it reads every Server instead. A pick
-/// that lacks room or ports sends placement on to the next Server in its order.
 const PICK_ROUNDS: usize = 3;
 
-/// Read live each Server placement weighs that `snapshot` left unasked, and plan again,
-/// until placement weighs only Servers read live.
 async fn read_picks<Read>(
     snapshot: &mut DeploySnapshot,
     intent: &DeployIntent,
