@@ -59,16 +59,17 @@ room.
 
 ## When a deploy stops partway
 
-With **Stop first** or **Rolling**, a deploy that stops before its new replica takes over, for
-example because the computer running `ployz deploy` lost its connection, can leave the old replica
-stopped. `ployz status` says so:
+With **Stop first** or **Rolling**, a deploy stops the old replica before its new one takes over.
+If the deploy stops too, for example because the computer running `ployz deploy` lost its
+connection, the old replica stays stopped. `ployz status` can't tell a running deploy from one that
+stopped, so it says:
 
 ```text
-web = Down: a deploy stopped partway. Run `ployz service start web` to bring the old version back.
+web = Down while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back.
 ```
 
 When other replicas still serve, it names the servers instead:
-``A deploy stopped partway on web-2. Run `ployz service start web` to bring the old version back there.``
+``Stopped on web-2 while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back there.``
 
 To bring the old version back:
 
@@ -77,8 +78,9 @@ ployz service start web
 ```
 
 On each of those servers, Ployz removes the deploy's new replica, starts the old one, and sends it
-requests once it's healthy. That deploy can't change `web` on those servers again, even if it's
-still running. Where it already switched to its new replica, the new replica stays.
+requests once it's healthy. That stops the deploy on those servers, even if it's still running.
+Where the deploy already switched to its new replica, the new replica stays. `ployz service
+restart` never does this.
 
 Your next deploy of `web` brings the old version back the same way before it stops anything. If it
 can't, it warns and carries on:

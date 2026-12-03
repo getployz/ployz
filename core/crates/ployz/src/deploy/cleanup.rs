@@ -725,7 +725,7 @@ pub(crate) enum UserStarted {
     HandedBack(HandedBack),
 }
 
-/// How a start of a copy a deploy stopped partway ended.
+/// How a start of a copy a deploy stopped to replace ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandedBack {
@@ -788,7 +788,7 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
 ) -> Result<UserStarted, RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
     let Some(run) = observed.handed_off.clone() else {
-        return start_observed(client, &observed).await;
+        return start_unless_replaced(client, &observed).await;
     };
     let restored = client
         .restore_and_fence_handoff(machine_id, &run, &observed.identity())
@@ -837,14 +837,38 @@ pub(crate) async fn after_restore<C: CopyLifecycle>(
             ))
         }
         Some(HandoffOutcome::Released) | None => {
-            start_observed(client, &observe(client, machine_id, old).await?).await
+            start_unless_replaced(client, &observe(client, machine_id, old).await?).await
         }
     }
 }
 
-/// The copies each run stopped partway, by the Machine it stopped them on.
+/// A Held copy whose own replacement is In stays as it is: its deploy already switched
+/// to that copy.
+async fn start_unless_replaced<C: CopyLifecycle>(
+    client: &C,
+    observed: &ContainerObservation,
+) -> Result<UserStarted, RpcError> {
+    if matches!(observed.rotation(), CopyRotation::Held(_))
+        && let Some(replacement) = observed.replaced_by
+    {
+        match observe(client, &observed.machine_id, &replacement).await {
+            Ok(now) if *now.rotation() == CopyRotation::In => {
+                return Ok(UserStarted::HandedBack(HandedBack::KeptReplacement));
+            }
+            Err(error) if error.code != RpcErrorCode::NotFound => return Err(error),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    start_observed(client, observed).await
+}
+
+/// The copies each run stopped to replace, by the Machine it stopped them on, and the copies
+/// their Machines record as made to replace them.
 #[derive(Default)]
-pub(crate) struct Handoffs(BTreeMap<(MachineId, DeploymentLogId), Vec<ContainerId>>);
+pub(crate) struct Handoffs {
+    stopped: BTreeMap<(MachineId, DeploymentLogId), Vec<ContainerId>>,
+    replacements: BTreeSet<ContainerId>,
+}
 
 impl Handoffs {
     pub(crate) fn of<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
@@ -852,43 +876,46 @@ impl Handoffs {
         for copy in copies {
             if let Some(run) = &copy.handed_off {
                 handoffs
-                    .0
+                    .stopped
                     .entry((copy.machine_id, run.clone()))
                     .or_default()
                     .push(copy.container_id);
+                handoffs.replacements.extend(copy.replaced_by);
             }
         }
         handoffs
     }
 
-    /// Leaves out each run whose new copy is In on the Machine it stopped copies on.
+    /// Leaves out each copy whose own replacement is In.
     pub(crate) fn open<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
         let copies = copies.into_iter().collect::<Vec<_>>();
-        let taken_over = copies
+        let routed = copies
             .iter()
             .filter(|copy| *copy.rotation() == CopyRotation::In)
-            .filter_map(|copy| Some((copy.machine_id, copy.deploy_label()?)))
+            .map(|copy| copy.container_id)
             .collect::<BTreeSet<_>>();
-        let mut handoffs = Self::of(copies);
-        handoffs.0.retain(|run, _| !taken_over.contains(run));
-        handoffs
+        Self::of(copies.into_iter().filter(|copy| {
+            !copy
+                .replaced_by
+                .is_some_and(|replacement| routed.contains(&replacement))
+        }))
     }
 
-    /// `copy` is one of the copies a run here stopped partway.
+    /// `copy` is one of the copies a run stopped to replace.
     pub(crate) fn holds(&self, copy: &ContainerObservation) -> bool {
-        copy.handed_off
-            .as_ref()
-            .is_some_and(|run| self.0.contains_key(&(copy.machine_id, run.clone())))
+        copy.handed_off.as_ref().is_some_and(|run| {
+            self.stopped
+                .get(&(copy.machine_id, run.clone()))
+                .is_some_and(|stopped| stopped.contains(&copy.container_id))
+        })
     }
 
-    /// `copy` is a run's own copy not yet In beside the copies it stopped partway, which
-    /// that run's Restore removes or keeps, so nothing else starts it.
+    /// `copy` was made to replace a copy a run stopped and is not In, so that run's
+    /// Restore settles it and nothing else starts it.
     pub(crate) fn owns(&self, copy: &ContainerObservation) -> bool {
         copy.handed_off.is_none()
             && *copy.rotation() != CopyRotation::In
-            && copy
-                .deploy_label()
-                .is_some_and(|run| self.0.contains_key(&(copy.machine_id, run)))
+            && self.replacements.contains(&copy.container_id)
     }
 }
 
@@ -898,7 +925,7 @@ impl IntoIterator for Handoffs {
         std::collections::btree_map::IntoIter<(MachineId, DeploymentLogId), Vec<ContainerId>>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        self.stopped.into_iter()
     }
 }
 

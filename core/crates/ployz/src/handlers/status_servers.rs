@@ -452,7 +452,7 @@ fn judge(
         }
     }
     for service in services {
-        let stopped = check.stopped_partway(&service, &down, complete, now, &next);
+        let stopped = check.stopped_for_deploy(&service, &down, complete, &next);
         let left = check.left_pending(&service, &down, &next);
         check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &down, complete, now, &next) {
@@ -880,12 +880,11 @@ impl Check {
                 .any(|unseen| !matches!(unseen, Unseen::RollingOut(_)))
     }
 
-    fn stopped_partway(
+    fn stopped_for_deploy(
         &self,
         service: &ServiceObservation,
         down: &BTreeSet<MachineId>,
         all_seen: bool,
-        now: SystemTime,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let copies = || {
@@ -902,34 +901,33 @@ impl Check {
             return None;
         }
         stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
-        let serving = serving_containers(&service.containers)
-            .iter()
-            .map(ServingContainer::as_observation)
-            .any(|copy| !down.contains(&copy.machine_id) && just_restarted(copy, now).is_none());
-        let is_down = all_seen && !serving && copies().all(|copy| !down.contains(&copy.machine_id));
+        let is_down =
+            all_seen && down.is_empty() && serving_containers(&service.containers).is_empty();
         let name = self.services.authored_of(&service.identity.name);
         let hint = next(&["service", "start", name.as_str()]);
         let start = crate::ui::pasteable(&hint);
         let message = if is_down {
-            format!("Down: a deploy stopped partway. Run `{start}` to bring the old version back.")
+            format!(
+                "Down while a deploy replaces it. If no deploy is running, run `{start}` to bring the old version back."
+            )
         } else {
             let machines = stopped
                 .iter()
                 .map(|copy| copy.machine_id)
                 .collect::<BTreeSet<_>>();
             format!(
-                "A deploy stopped partway on {}. Run `{start}` to bring the old version back there.",
+                "Stopped on {} while a deploy replaces it. If no deploy is running, run `{start}` to bring the old version back there.",
                 self.names(&machines)
             )
         };
         Some(
             Attention::new(
-                Some(Subject::StoppedPartway {
+                Some(Subject::StoppedForDeploy {
                     service: service.identity.clone(),
                     down: is_down,
                     copies: stopped.into_iter().map(|copy| self.copy(copy)).collect(),
                 }),
-                "deploy_stopped_partway",
+                "stopped_for_deploy",
                 message,
             )
             .next(hint),

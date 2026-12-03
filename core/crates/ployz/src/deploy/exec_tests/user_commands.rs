@@ -1247,6 +1247,32 @@ async fn start_keeps_a_copy_stopped_once_the_deploy_that_stopped_it_routes_its_n
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_second_start_leaves_a_copy_stopped_once_its_own_replacement_took_over() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let (machine, old, made) = (machine('a'), container('1'), container('2'));
+    let fake = Scripted::new(vec![
+        inspected_stopped(),
+        observed(Call::Inspect(machine, made), running()),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Held(run.clone()))
+    .with_copy(&machine, &made, CopyRotation::In)
+    .with_deploy(&made, &run);
+    fake.record(old, |copy| {
+        copy.stopped = true;
+        copy.replaced_by = Some(made);
+    });
+
+    let ran = run_command(Command::Start, Recording::of(fake)).await;
+
+    assert_eq!(
+        ran.answer.unwrap(),
+        Some(UserStarted::HandedBack(HandedBack::KeptReplacement))
+    );
+    assert!(ran.wants.is_empty(), "{:?}", ran.wants);
+    assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_restore_that_fails_starts_nothing_and_says_the_copy_was_not_brought_back() {
     let run = DeploymentLogId::parse("stopped-partway").unwrap();
     let steps = vec![

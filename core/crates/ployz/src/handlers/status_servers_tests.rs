@@ -639,6 +639,7 @@ fn stopped_by(
     hex: char,
     run: &DeploymentLogId,
     replicas: u32,
+    replacement: char,
 ) -> ContainerObservation {
     edited(
         web_copy(
@@ -652,6 +653,7 @@ fn stopped_by(
         |parts| {
             parts.stopped = true;
             parts.handed_off = Some(run.clone());
+            parts.replaced_by = Some(container_id(replacement));
         },
     )
 }
@@ -665,10 +667,18 @@ fn made_by(copy: ContainerObservation, run: &DeploymentLogId) -> ContainerObserv
 }
 
 fn judged_web(copies: Vec<ContainerObservation>) -> Check {
+    judged_web_with_down(copies, &[])
+}
+
+fn judged_web_with_down(copies: Vec<ContainerObservation>, down: &[&Machine]) -> Check {
     let [one, two, three] = machines();
+    let up = [&one, &two, &three]
+        .into_iter()
+        .filter(|machine| !down.iter().any(|down| down.id == machine.id))
+        .collect::<Vec<_>>();
     judged_deploying(
         Observed {
-            machines: listed(&[&one, &two, &three], &[]),
+            machines: listed(&up, down),
             copies: Copies::Listed {
                 live: listed_copies(copies),
                 reads: Vec::new(),
@@ -680,11 +690,11 @@ fn judged_web(copies: Vec<ContainerObservation>) -> Check {
 }
 
 #[test]
-fn a_deploy_stopped_partway_with_no_copy_serving_reads_down_and_names_service_start() {
+fn a_copy_a_deploy_stopped_to_replace_with_none_serving_reads_down_and_names_service_start() {
     let [one, ..] = machines();
     let run = DeploymentLogId::parse("dead-run").unwrap();
     let check = judged_web(vec![
-        stopped_by(&one, '1', &run, 1),
+        stopped_by(&one, '1', &run, 1, '2'),
         made_by(
             web_copy(&one, '2', CopyRotation::Pending, healthy(), 1, 2),
             &run,
@@ -695,8 +705,8 @@ fn a_deploy_stopped_partway_with_no_copy_serving_reads_down_and_names_service_st
     assert_eq!(
         attention,
         json!([{
-            "reason": "deploy_stopped_partway",
-            "message": "Down: a deploy stopped partway. Run `ployz service start web` to bring the old version back.",
+            "reason": "stopped_for_deploy",
+            "message": "Down while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back.",
             "next": "ployz service start web",
             "service": "app/web",
             "down": true,
@@ -711,11 +721,11 @@ fn a_deploy_stopped_partway_with_no_copy_serving_reads_down_and_names_service_st
 }
 
 #[test]
-fn a_deploy_stopped_partway_beside_a_serving_copy_names_only_its_servers() {
+fn a_copy_a_deploy_stopped_to_replace_beside_a_serving_copy_names_only_its_servers() {
     let [one, two, _] = machines();
     let run = DeploymentLogId::parse("dead-run").unwrap();
     let check = judged_web(vec![
-        stopped_by(&one, '1', &run, 2),
+        stopped_by(&one, '1', &run, 2, '2'),
         made_by(
             web_copy(&one, '2', CopyRotation::Pending, healthy(), 2, 2),
             &run,
@@ -726,21 +736,81 @@ fn a_deploy_stopped_partway_beside_a_serving_copy_names_only_its_servers() {
     assert_eq!(
         messages(&check),
         [
-            "A deploy stopped partway on machine-1. Run `ployz service start web` to bring the old version back there."
+            "Stopped on machine-1 while a deploy replaces it. If no deploy is running, run `ployz service start web` to bring the old version back there."
         ]
     );
 }
 
 #[test]
-fn a_deploy_whose_new_copy_took_over_is_not_named_stopped_partway() {
+fn a_copy_stopped_to_replace_is_not_called_down_while_a_server_is_down() {
+    let [one, _, three] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web_with_down(
+        vec![
+            stopped_by(&one, '1', &run, 2, '2'),
+            made_by(
+                web_copy(&one, '2', CopyRotation::Pending, healthy(), 2, 2),
+                &run,
+            ),
+        ],
+        &[&three],
+    );
+
+    let stopped = check
+        .attention
+        .iter()
+        .find(|attention| attention.reason() == "stopped_for_deploy")
+        .map(|attention| serde_json::to_value(attention).unwrap());
+    assert_eq!(
+        stopped.as_ref().map(|stopped| &stopped["down"]),
+        Some(&json!(false)),
+        "{:?}",
+        messages(&check)
+    );
+}
+
+#[test]
+fn a_copy_whose_own_replacement_took_over_is_not_named_stopped_for_a_deploy() {
     let [one, ..] = machines();
     let run = DeploymentLogId::parse("dead-run").unwrap();
     let check = judged_web(vec![
-        stopped_by(&one, '1', &run, 1),
+        stopped_by(&one, '1', &run, 1, '2'),
         made_by(web_copy(&one, '2', CopyRotation::In, healthy(), 1, 2), &run),
     ]);
 
     assert!(check.attention.is_empty(), "{:?}", messages(&check));
+}
+
+#[test]
+fn a_copy_is_named_stopped_for_a_deploy_until_its_own_replacement_takes_over() {
+    let [one, ..] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 2, '2'),
+        made_by(web_copy(&one, '2', CopyRotation::In, healthy(), 2, 2), &run),
+        stopped_by(&one, '3', &run, 2, '4'),
+        made_by(
+            web_copy(&one, '4', CopyRotation::Pending, healthy(), 2, 2),
+            &run,
+        ),
+    ]);
+
+    let stopped = check
+        .attention
+        .iter()
+        .find(|attention| attention.reason() == "stopped_for_deploy")
+        .map(|attention| serde_json::to_value(attention).unwrap());
+    assert_eq!(
+        stopped.as_ref().map(|stopped| stopped["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|copy| copy["container"].clone())
+            .collect::<Vec<_>>()),
+        Some(vec![json!("3".repeat(64))]),
+        "{:?}",
+        messages(&check)
+    );
 }
 
 fn left_pending_hint(deployed: &[(&str, &str)], authored: &[&str]) -> Vec<Option<String>> {
@@ -2574,13 +2644,13 @@ fn one_of_each_attention() -> Vec<Attention> {
         )
         .next("ployz deploy web"),
         Attention::new(
-            Some(Subject::StoppedPartway {
+            Some(Subject::StoppedForDeploy {
                 service: qualified("app", "web"),
                 down: true,
                 copies: vec![copy()],
             }),
-            "deploy_stopped_partway",
-            "Down: a deploy stopped partway.",
+            "stopped_for_deploy",
+            "Down while a deploy replaces it.",
         )
         .next("ployz service start web"),
         down_attention(&listed(&[], &[&one]).into_iter().next().unwrap()),
@@ -2621,7 +2691,7 @@ fn every_attention_and_subject_serializes_to_these_bytes() {
             r#"{"reason":"deployment_failed","message":"Deployment 4 did not complete","deployment":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","next":"ployz deploy status"}"#.to_owned(),
             format!(r#"{{"reason":"copies_not_serving","message":"Serving 0 of 1 copy.","next":"ployz logs web","service":"app/web","serving":0,"wanted":1,"copies":[{copy}]}}"#),
             format!(r#"{{"reason":"copies_left_pending","message":"1 copy takes no traffic.","next":"ployz deploy web","service":"app/web","copies":[{copy}]}}"#),
-            format!(r#"{{"reason":"deploy_stopped_partway","message":"Down: a deploy stopped partway.","next":"ployz service start web","service":"app/web","down":true,"copies":[{copy}]}}"#),
+            format!(r#"{{"reason":"stopped_for_deploy","message":"Down while a deploy replaces it.","next":"ployz service start web","service":"app/web","down":true,"copies":[{copy}]}}"#),
             r#"{"reason":"machine_down","message":"Down. Its copies serve again once it's back.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"disk_full","message":"Its disk is nearly full.","machine":"machine-1","free_bytes":30000000}"#.to_owned(),
             r#"{"reason":"no_copies","message":"No copies running. For a global Service, no Server matches its placement.","next":"deploy web","service":"app/web"}"#.to_owned(),
@@ -2642,7 +2712,7 @@ fn every_attention_renders_under_the_label_its_subject_gives() {
          needs attention  Deployment 4 did not complete\n\
          web              Serving 0 of 1 copy.\n\
          web              1 copy takes no traffic.\n\
-         web              Down: a deploy stopped partway.\n\
+         web              Down while a deploy replaces it.\n\
          machine-1        Down. Its copies serve again once it's back.\n\
          machine-1        Its disk is nearly full.\n\
          web              No copies running. For a global Service, no Server matches its placement.\n\

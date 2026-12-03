@@ -856,7 +856,7 @@ pub(super) fn restart_command(command: Command) -> Command {
 
 pub(super) fn start_command(command: Command) -> Command {
     super::store::scoped(base(command, "Start a Service's stopped containers"))
-        .long_about("Start a Service's stopped containers. After a deploy stopped partway, it brings the old version back instead, and that deploy can no longer change the Service on those Servers, even if it is still running.")
+        .long_about("Start a Service's stopped containers. A copy a deploy stopped to replace comes back as the old version, and that stops the deploy holding it on its Server, even if the deploy is still running.")
         .arg(services())
 }
 
