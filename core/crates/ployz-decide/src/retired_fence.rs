@@ -47,33 +47,32 @@ pub const fn disarms(remove: Remove) -> bool {
     matches!(remove, Remove::Failed)
 }
 
-/// What this daemon process's own Ingress Proxy has published since it started.
+/// What this Machine's own Ingress Proxy serves, as this daemon process last confirmed it.
 #[derive(Clone, Copy, Debug)]
-pub struct OwnRoutes<'a> {
-    pub publishes_since_start: u64,
-    pub routes: &'a BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
-    pub caddy_confirmed: bool,
+pub enum OwnProxy<'a> {
+    /// The Machine runs no Ingress Proxy.
+    Absent,
+    /// This process has not confirmed what Caddy serves since it started.
+    Unconfirmed,
+    /// The copies Caddy's confirmed config dials on any listener, by Service.
+    Dials(&'a BTreeMap<QualifiedService, BTreeSet<ContainerId>>),
 }
 
-/// Whether this Machine's own Ingress Proxy has published a config without `copy`, so a
-/// Gone's drain may fence it: always when the Machine runs no Ingress Proxy (`None`). A
-/// proxy with nothing published since this process started, or whose Caddy is
-/// unconfirmed, may still route it.
+/// Whether this Machine's own Ingress Proxy serves a confirmed config without `copy`, so a
+/// Gone's drain may fence it.
 #[must_use]
 pub fn own_proxy_dropped(
-    own: Option<&OwnRoutes<'_>>,
+    own: OwnProxy<'_>,
     service: &QualifiedService,
     copy: &ContainerId,
 ) -> bool {
-    let Some(own) = own else {
-        return true;
-    };
-    own.publishes_since_start > 0
-        && own.caddy_confirmed
-        && own
-            .routes
+    match own {
+        OwnProxy::Absent => true,
+        OwnProxy::Unconfirmed => false,
+        OwnProxy::Dials(dials) => dials
             .get(service)
-            .is_none_or(|routed| !routed.contains(copy))
+            .is_none_or(|dialed| !dialed.contains(copy)),
+    }
 }
 
 /// The fence at daemon start: what the kernel's chain still names, less every address a
@@ -136,33 +135,15 @@ mod own_proxy_tests {
         let listing = BTreeMap::from([(api(), BTreeSet::from([old, new]))]);
         let dropped = BTreeMap::from([(api(), BTreeSet::from([new]))]);
         let disabled = BTreeMap::new();
-        let routes = |publishes_since_start, routes, caddy_confirmed| OwnRoutes {
-            publishes_since_start,
-            routes,
-            caddy_confirmed,
-        };
         let cases = [
-            ("no proxy", None, true),
-            (
-                "nothing published since start",
-                Some(routes(0, &dropped, true)),
-                false,
-            ),
-            ("Caddy unconfirmed", Some(routes(3, &dropped, false)), false),
-            ("still listed", Some(routes(3, &listing, true)), false),
-            ("unlisted", Some(routes(3, &dropped, true)), true),
-            (
-                "disabled, acks dropped",
-                Some(routes(3, &disabled, true)),
-                true,
-            ),
+            ("no proxy", OwnProxy::Absent, true),
+            ("Caddy unconfirmed", OwnProxy::Unconfirmed, false),
+            ("still dialed", OwnProxy::Dials(&listing), false),
+            ("undialed", OwnProxy::Dials(&dropped), true),
+            ("disabled", OwnProxy::Dials(&disabled), true),
         ];
         for (case, own, expected) in cases {
-            assert_eq!(
-                own_proxy_dropped(own.as_ref(), &api(), &old),
-                expected,
-                "{case}"
-            );
+            assert_eq!(own_proxy_dropped(own, &api(), &old), expected, "{case}");
         }
     }
 }

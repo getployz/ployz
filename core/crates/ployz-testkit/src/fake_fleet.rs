@@ -1178,10 +1178,11 @@ impl Fleet {
             .ok_or_else(|| Status::internal("the changed Container vanished"))?;
         let now = ContainerNow::Present(machine.observe(observed)?);
         Ok(match decided {
-            Ok(_) => EnsuredContainer::Ensured {
+            Ok(edge) => EnsuredContainer::Ensured {
                 now,
                 health: None,
                 verified: None,
+                rotation_written: matches!(edge, RotationEdge::Write(_)),
             },
             Err(refusal) => EnsuredContainer::Refused { now, refusal },
         }

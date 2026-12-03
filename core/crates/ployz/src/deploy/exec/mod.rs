@@ -1305,11 +1305,25 @@ impl<'a> PlanFacts<'a> {
         *service != QualifiedService::system_ingress()
     }
 
-    fn proxy_wait(&self, service: &QualifiedService) -> cleanup::ProxyWait {
-        if self.facts.skips_proxy_wait.contains(service) {
-            cleanup::ProxyWait::Skip
-        } else {
-            cleanup::ProxyWait::UntilUnlisted
+    /// Skip only while every proxy `observer` reads retries past what it still lists of
+    /// `service`, with `new` its copies this run brought In.
+    async fn proxy_wait<C: super::machine_calls::CopyLifecycle>(
+        &self,
+        client: &C,
+        observer: Option<&MachineId>,
+        service: &QualifiedService,
+        new: &BTreeSet<ContainerId>,
+    ) -> cleanup::ProxyWait {
+        let Some(unwaited) = self.facts.skips_proxy_wait.get(service) else {
+            return cleanup::ProxyWait::UntilUnlisted;
+        };
+        match client.read_routes(observer, service).await {
+            Ok(read)
+                if cleanup::retries_cover(&read, &self.facts.fencing_servers, unwaited, new) =>
+            {
+                cleanup::ProxyWait::Skip
+            }
+            Ok(_) | Err(_) => cleanup::ProxyWait::UntilUnlisted,
         }
     }
 

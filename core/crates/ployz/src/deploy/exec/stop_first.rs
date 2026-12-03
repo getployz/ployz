@@ -365,7 +365,15 @@ pub(super) async fn remove_container<C: MachineOperations>(
         return Ok(Ran::default());
     }
     let empty = EmptyPolicy::from(purpose);
-    let proxy_wait = shared.plan.proxy_wait(&copy.service);
+    let proxy_wait = shared
+        .plan
+        .proxy_wait(
+            client,
+            Some(&copy.machine_id),
+            &copy.service,
+            &shared.listed.get(&copy.service).unwrap_or_default(),
+        )
+        .await;
     let unreached = shared
         .gens
         .unreached(client, &copy.service, cancellation)

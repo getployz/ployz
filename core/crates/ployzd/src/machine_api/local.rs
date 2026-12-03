@@ -1160,6 +1160,7 @@ impl MachineService {
                     now,
                     health,
                     verified: issued,
+                    rotation_written: false,
                 }
             }
             refused @ ployz_core::EnsuredContainer::Refused { .. } => refused,

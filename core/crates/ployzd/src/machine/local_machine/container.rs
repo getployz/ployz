@@ -789,6 +789,42 @@ impl Installed {
             .inspect_managed(container, &machine_id)
             .await?))
     }
+
+    /// Takes the Service's stop turn around the fence, so no removal of the copy, and no
+    /// create that reuses its address, lands between the read of its address and its arm.
+    async fn fence_once_own_proxy_dropped(
+        &self,
+        containers: &crate::docker::ContainerRuntime,
+        container: &ContainerId,
+        service: &QualifiedService,
+        spread: tokio::time::Instant,
+        cap: tokio::time::Instant,
+    ) -> Result<(), Error> {
+        let mut published = self.published_routes.clone();
+        let dropped = async {
+            tokio::time::sleep_until(spread).await;
+            let Some(published) = published.as_mut() else {
+                return;
+            };
+            while !own_proxy_dropped(Some(&mut *published), service, container) {
+                #[cfg(test)]
+                self.fence_parked.send_modify(|parked| *parked += 1);
+                if published.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        if tokio::time::timeout_at(cap, dropped).await.is_err()
+            && !own_proxy_dropped(published.as_mut(), service, container)
+        {
+            tracing::warn!("drain of {container} ended while this Server's proxy still routed it");
+        }
+        let _turn = self.stop_turn(service).await?;
+        match containers.lifecycle().fence(container).await {
+            Err(crate::docker::Error::ContainerNotFound(_)) => Ok(()),
+            fenced => Ok(fenced?),
+        }
+    }
 }
 
 fn fences_on_stop(target: &RotationTarget, rotation: &CopyRotation) -> bool {
@@ -800,15 +836,16 @@ fn own_proxy_dropped(
     service: &QualifiedService,
     copy: &ContainerId,
 ) -> bool {
-    let published = published.map(|published| published.borrow_and_update());
-    let own = published
-        .as_ref()
-        .map(|published| ployz_decide::retired_fence::OwnRoutes {
-            publishes_since_start: published.count,
-            routes: &published.routes,
-            caddy_confirmed: published.addresses.is_some(),
-        });
-    ployz_decide::retired_fence::own_proxy_dropped(own.as_ref(), service, copy)
+    use ployz_decide::retired_fence::OwnProxy;
+    let Some(published) = published else {
+        return ployz_decide::retired_fence::own_proxy_dropped(OwnProxy::Absent, service, copy);
+    };
+    let published = published.borrow_and_update();
+    let own = match &published.dials {
+        Some(dials) => OwnProxy::Dials(dials),
+        None => OwnProxy::Unconfirmed,
+    };
+    ployz_decide::retired_fence::own_proxy_dropped(own, service, copy)
 }
 
 /// Ends once Docker no longer runs `container`, read every [`STOP_POLL`]. A read that
@@ -844,37 +881,6 @@ impl LocalMachine {
     /// Every Service copy joins the Ployz network, so its pid's tables list only its
     /// own sockets. A copy in the host's namespace would list the host's, and read
     /// busy until the cap.
-    async fn fence_once_own_proxy_dropped(
-        &self,
-        containers: &crate::docker::ContainerRuntime,
-        container: &ContainerId,
-        service: &QualifiedService,
-        spread: tokio::time::Instant,
-        cap: tokio::time::Instant,
-    ) -> Result<(), Error> {
-        let mut published = self.published_routes.clone();
-        let dropped = async {
-            tokio::time::sleep_until(spread).await;
-            let Some(published) = published.as_mut() else {
-                return;
-            };
-            while !own_proxy_dropped(Some(&mut *published), service, container) {
-                #[cfg(test)]
-                self.fence_parked.send_modify(|parked| *parked += 1);
-                if published.changed().await.is_err() {
-                    return;
-                }
-            }
-        };
-        if tokio::time::timeout_at(cap, dropped).await.is_err()
-            && !own_proxy_dropped(published.as_mut(), service, container)
-        {
-            tracing::warn!("drain of {container} ended while this Server's proxy still routed it");
-        }
-        containers.lifecycle().fence(container).await?;
-        Ok(())
-    }
-
     async fn until_idle(
         &self,
         containers: &crate::docker::ContainerRuntime,
@@ -1709,6 +1715,7 @@ impl LocalMachine {
                     now,
                     health: Some(health),
                     verified: None,
+                    rotation_written: false,
                 })
             }
             other => other,
@@ -1765,6 +1772,7 @@ impl LocalMachine {
                 now: ContainerNow::Present(proxy.now),
                 health: None,
                 verified: None,
+                rotation_written: false,
             }),
             (_, failure) => {
                 let message = failure.map_or_else(
@@ -1876,6 +1884,7 @@ impl LocalMachine {
             now: ContainerNow::Present(observed),
             health: Some(health),
             verified: None,
+            rotation_written: false,
         })
     }
 
@@ -2158,6 +2167,7 @@ impl LocalMachine {
                         now: redacted(now),
                         health: None,
                         verified: None,
+                        rotation_written: false,
                     },
                     Some(refusal) => EnsuredContainer::Refused {
                         now: redacted(now),
@@ -2292,6 +2302,7 @@ impl LocalMachine {
                 now,
                 health: None,
                 verified: None,
+                rotation_written: false,
             },
             Some(refusal) => EnsuredContainer::Refused { now, refusal },
         })

@@ -6057,6 +6057,7 @@ mod ensure_container {
                 },
                 health: None,
                 verified: None,
+                rotation_written: false,
             }
         );
         let later = requests_since(&fake, seen);
@@ -6349,6 +6350,7 @@ mod ensure_container {
                 },
                 health: None,
                 verified: None,
+                rotation_written: false,
             }
         );
 

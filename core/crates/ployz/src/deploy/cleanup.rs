@@ -450,10 +450,11 @@ pub(crate) enum ProxyWait {
 }
 
 impl ProxyWait {
-    pub(crate) fn skips(self, copy: &Copy, empty: EmptyPolicy) -> bool {
+    pub(crate) fn skips(self, copy: &Copy, empty: EmptyPolicy, sent: Sent) -> bool {
         self == Self::Skip
             && empty == EmptyPolicy::RequireOtherIn
             && copy.rotation == CopyRotation::In
+            && sent == Sent::Wrote
     }
 
     pub(crate) const fn drain(self) -> Drain {
@@ -462,6 +463,37 @@ impl ProxyWait {
             Self::Skip => Drain::FENCED,
         }
     }
+}
+
+/// A Service's copies a Deploy may retire without the proxy wait, and those its plan found In.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Unwaited {
+    pub(crate) planned_in: BTreeSet<ContainerId>,
+    pub(crate) retiring: BTreeSet<ContainerId>,
+}
+
+/// Whether every proxy `read` names runs on a Server in `fencing` and lists at most
+/// [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it retries past all of them: those
+/// it lists that were neither planned In nor among `new`, and every copy this Deploy
+/// retires.
+pub(crate) fn retries_cover(
+    read: &RoutesRead,
+    fencing: &BTreeSet<MachineId>,
+    unwaited: &Unwaited,
+    new: &BTreeSet<ContainerId>,
+) -> bool {
+    read.complete
+        && read.routes.iter().all(|(machine, listed)| {
+            fencing.contains(machine)
+                && listed.as_ref().is_some_and(|listed| {
+                    let stale: BTreeSet<&ContainerId> = listed
+                        .iter()
+                        .filter(|copy| !unwaited.planned_in.contains(copy) && !new.contains(copy))
+                        .chain(&unwaited.retiring)
+                        .collect();
+                    stale.len() <= ployz_core::FENCED_RETIREMENTS
+                })
+        })
 }
 
 impl From<ployz_core::RemoveContainerPurpose> for EmptyPolicy {
@@ -479,7 +511,7 @@ pub(crate) async fn take_out<C: CopyLifecycle>(
     empty: EmptyPolicy,
     cancellation: &CancellationToken,
 ) -> Result<Rotated, RpcError> {
-    if let Some(refusal) = send_out(client, copy, empty).await? {
+    if let Err(refusal) = send_out(client, copy, empty).await? {
         return Ok(Rotated::Refused(refusal));
     }
     wait_unlisted(
@@ -493,25 +525,38 @@ pub(crate) async fn take_out<C: CopyLifecycle>(
     .map(Rotated::from)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sent {
+    Wrote,
+    /// The copy was Out already, or was never routed.
+    Already,
+}
+
 /// Asks the copy Out without waiting for proxies to drop it, giving the Machine's
 /// refusal when it has one.
 pub(crate) async fn send_out<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     empty: EmptyPolicy,
-) -> Result<Option<ContainerRefusal>, RpcError> {
-    if matches!(copy.rotation, CopyRotation::In | CopyRotation::Held(_)) {
-        let want = ContainerWant::Out {
-            container: copy.locator(),
-            allow_empty: empty == EmptyPolicy::MayEmpty,
-            expect: Some(copy.rotation.clone()),
-        };
-        let answer = client.ensure_unsettled(&copy.machine_id, want).await?;
-        if let EnsuredContainer::Refused { refusal, .. } = answer {
-            return Ok(Some(refusal));
-        }
+) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
+    if !matches!(copy.rotation, CopyRotation::In | CopyRotation::Held(_)) {
+        return Ok(Ok(Sent::Already));
     }
-    Ok(None)
+    let want = ContainerWant::Out {
+        container: copy.locator(),
+        allow_empty: empty == EmptyPolicy::MayEmpty,
+        expect: Some(copy.rotation.clone()),
+    };
+    Ok(
+        match client.ensure_unsettled(&copy.machine_id, want).await? {
+            EnsuredContainer::Ensured {
+                rotation_written: true,
+                ..
+            } => Ok(Sent::Wrote),
+            EnsuredContainer::Ensured { .. } => Ok(Sent::Already),
+            EnsuredContainer::Refused { refusal, .. } => Err(refusal),
+        },
+    )
 }
 
 /// [`send_out`] after the owner was seen to read every proxy listing the new copies. Its
@@ -523,24 +568,24 @@ pub(crate) async fn send_out_listed<C: CopyLifecycle>(
     copy: &Copy,
     cancellation: &CancellationToken,
     deadline: Instant,
-) -> Result<Option<ContainerRefusal>, RpcError> {
+) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
     loop {
         let asked = Instant::now();
-        let refusal = send_out(client, copy, EmptyPolicy::RequireOtherIn).await?;
-        let Some(refusal) = refusal else {
-            return Ok(None);
+        let refusal = match send_out(client, copy, EmptyPolicy::RequireOtherIn).await? {
+            Ok(sent) => return Ok(Ok(sent)),
+            Err(refusal) => refusal,
         };
         if refusal.reason != ContainerRefusalReason::LastIn
             || Instant::now().max(asked + ACK_POLL) >= deadline
         {
-            return Ok(Some(refusal));
+            return Ok(Err(refusal));
         }
         tokio::select! {
             () = tokio::time::sleep_until(asked + ACK_POLL) => {}
-            () = cancellation.cancelled() => return Ok(Some(refusal)),
+            () = cancellation.cancelled() => return Ok(Err(refusal)),
         }
         if cancellation.is_cancelled() || Instant::now() >= deadline {
-            return Ok(Some(refusal));
+            return Ok(Err(refusal));
         }
     }
 }
@@ -579,12 +624,12 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     }
     Ok(
         match send_out_listed(client, copy, cancellation, deadline).await {
-            Ok(None) if proxy_wait.skips(copy, EmptyPolicy::RequireOtherIn) => {
+            Ok(Ok(sent)) if proxy_wait.skips(copy, EmptyPolicy::RequireOtherIn, sent) => {
                 remove(client, copy, proxy_wait.drain(), anonymous_volumes)
                     .await
                     .map(Rotated::from)
             }
-            Ok(None) => {
+            Ok(Ok(_)) => {
                 let out = Copy {
                     rotation: CopyRotation::Out,
                     ..copy.clone()
@@ -599,7 +644,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
                 )
                 .await
             }
-            Ok(Some(refusal)) => Ok(Rotated::Refused(refusal)),
+            Ok(Err(refusal)) => Ok(Rotated::Refused(refusal)),
             Err(error) => Err(error),
         },
     )
@@ -618,15 +663,24 @@ pub(crate) async fn retire<C: CopyLifecycle>(
             .await
             .map(Rotated::from);
     }
-    if proxy_wait.skips(copy, empty) {
-        return match send_out(client, copy, empty).await? {
-            None => remove(client, copy, proxy_wait.drain(), anonymous_volumes)
-                .await
-                .map(Rotated::from),
-            Some(refusal) => Ok(Rotated::Refused(refusal)),
-        };
+    let sent = match send_out(client, copy, empty).await? {
+        Ok(sent) => sent,
+        Err(refusal) => return Ok(Rotated::Refused(refusal)),
+    };
+    if proxy_wait.skips(copy, empty, sent) {
+        return remove(client, copy, proxy_wait.drain(), anonymous_volumes)
+            .await
+            .map(Rotated::from);
     }
-    match take_out(client, copy, empty, cancellation).await? {
+    let unlisted = wait_unlisted(
+        client,
+        &copy.machine_id,
+        &copy.service,
+        &copy.container_id,
+        cancellation,
+    )
+    .await?;
+    match Rotated::from(unlisted) {
         Rotated::Done => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await
             .map(Rotated::from),
@@ -643,10 +697,10 @@ pub(crate) async fn retire_unconfirmed<C: CopyLifecycle>(
     anonymous_volumes: AnonymousVolumes,
 ) -> Result<Rotated, RpcError> {
     match send_out(client, copy, empty).await? {
-        None => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
+        Ok(_) => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await
             .map(Rotated::from),
-        Some(refusal) => Ok(Rotated::Refused(refusal)),
+        Err(refusal) => Ok(Rotated::Refused(refusal)),
     }
 }
 

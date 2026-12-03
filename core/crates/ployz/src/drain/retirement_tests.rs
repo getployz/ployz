@@ -189,6 +189,7 @@ impl CopyLifecycle for Cluster {
                     now: ContainerNow::Present(copy.clone()),
                     health: None,
                     verified: None,
+                    rotation_written: false,
                 })
             }
             ContainerWant::Gone { container, .. } => {
@@ -201,6 +202,7 @@ impl CopyLifecycle for Cluster {
                     now: ContainerNow::Absent { of: container },
                     health: None,
                     verified: None,
+                    rotation_written: false,
                 })
             }
             other @ (ContainerWant::Running { .. }

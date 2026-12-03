@@ -153,14 +153,15 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
-    pub(super) skips_proxy_wait: BTreeSet<QualifiedService>,
+    pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::Unwaited>,
+    pub(super) fencing_servers: BTreeSet<MachineId>,
 }
 
 fn skips_proxy_wait(
     operations: &[DeployOperation],
     snapshot: &DeploySnapshot,
     namespace: &Namespace,
-) -> BTreeSet<QualifiedService> {
+) -> BTreeMap<QualifiedService, super::cleanup::Unwaited> {
     let every_server_fences = snapshot.machines.iter().all(|machine| {
         machine
             .machine
@@ -169,25 +170,27 @@ fn skips_proxy_wait(
             == ployz_core::Claim::Advertises
     });
     if !every_server_fences {
-        return BTreeSet::new();
+        return BTreeMap::new();
     }
     let services: BTreeMap<ContainerId, QualifiedService> = snapshot
         .containers
         .iter()
         .map(|copy| (copy.container_id, copy.identity()))
         .collect();
-    let mut retired: BTreeMap<QualifiedService, usize> = BTreeMap::new();
+    let mut retired: BTreeMap<QualifiedService, BTreeSet<ContainerId>> = BTreeMap::new();
     for operation in operations {
-        let service = match operation {
-            DeployOperation::ReplaceContainer(replacement) => Some(QualifiedService::new(
-                namespace.clone(),
-                replacement.spec.name.clone(),
+        let retiring = match operation {
+            DeployOperation::ReplaceContainer(replacement) => Some((
+                QualifiedService::new(namespace.clone(), replacement.spec.name.clone()),
+                replacement.old_container_id,
             )),
             DeployOperation::RemoveContainer {
                 container_id,
                 purpose: ployz_core::RemoveContainerPurpose::Rollout,
                 ..
-            } => services.get(container_id).cloned(),
+            } => services
+                .get(container_id)
+                .map(|service| (service.clone(), *container_id)),
             DeployOperation::RemoveContainer { .. }
             | DeployOperation::PrepareVolumes { .. }
             | DeployOperation::WaitHealthy { .. }
@@ -198,14 +201,28 @@ fn skips_proxy_wait(
             | DeployOperation::RunHook { .. }
             | DeployOperation::RemoveVolume { .. } => None,
         };
-        if let Some(service) = service {
-            *retired.entry(service).or_default() += 1;
+        if let Some((service, copy)) = retiring {
+            retired.entry(service).or_default().insert(copy);
         }
     }
     retired
         .into_iter()
-        .filter(|(_, copies)| *copies <= ployz_core::FENCED_RETIREMENTS)
-        .map(|(service, _)| service)
+        .filter(|(_, retiring)| retiring.len() <= ployz_core::FENCED_RETIREMENTS)
+        .map(|(service, retiring)| {
+            let planned_in = snapshot
+                .containers
+                .iter()
+                .filter(|copy| copy.identity() == service && *copy.rotation() == CopyRotation::In)
+                .map(|copy| copy.container_id)
+                .collect();
+            (
+                service,
+                super::cleanup::Unwaited {
+                    planned_in,
+                    retiring,
+                },
+            )
+        })
         .collect()
 }
 
@@ -338,7 +355,11 @@ impl DeployPlan {
 
     #[cfg(test)]
     pub(super) fn with_skips_proxy_wait(mut self, services: &[QualifiedService]) -> Self {
-        self.facts.skips_proxy_wait = services.iter().cloned().collect();
+        self.facts.skips_proxy_wait = services
+            .iter()
+            .map(|service| (service.clone(), super::cleanup::Unwaited::default()))
+            .collect();
+        self.facts.fencing_servers = self.facts.machine_names.keys().copied().collect();
         self
     }
 
@@ -948,6 +969,11 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             skips_proxy_wait,
+            fencing_servers: snapshot
+                .machines
+                .iter()
+                .map(|machine| machine.machine.id)
+                .collect(),
             strays: planned.strays,
         },
         unasked_weighed,

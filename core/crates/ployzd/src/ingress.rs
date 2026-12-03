@@ -64,6 +64,9 @@ pub(crate) struct PublishedRoutes {
     /// `None` while this process can't confirm what Caddy serves.
     pub(crate) addresses:
         Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
+    /// The copies Caddy's confirmed config dials on any listener, the Tunnel Door's
+    /// included, by Service. `None` while this process can't confirm what Caddy serves.
+    pub(crate) dials: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
 }
 
 /// Run the Caddy watcher over `link`, with its files under the daemon's `data_dir` and
@@ -184,8 +187,16 @@ impl Input for CaddyInput {
 
 type RoutedAddresses = BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>;
 
-type CaddyLoad = load::CaddyLoad<CaddyInput, RoutedAddresses>;
-type PassOutcome = load::PassOutcome<CaddyInput, RoutedAddresses>;
+/// What a Caddy load serves: the copies its public listeners dial, with their addresses,
+/// and those any listener dials.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Served {
+    addresses: RoutedAddresses,
+    dials: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+}
+
+type CaddyLoad = load::CaddyLoad<CaddyInput, Served>;
+type PassOutcome = load::PassOutcome<CaddyInput, Served>;
 
 /// Certificates by file stem: those Caddy loaded last, and those it refused with its reason.
 /// A stem names one site's material, so new material for a refused site is tried again.
@@ -405,7 +416,7 @@ where
                 Ok((
                     newest_local_ingress(&machine, &containers),
                     serves_nothing(&machine.id, takes_ingress, &containers),
-                    routed_addresses(&projection, &routes),
+                    served(&projection, &routes),
                     projection,
                     routes,
                 ))
@@ -415,7 +426,7 @@ where
             }
         };
         match input {
-            Ok((caddy, no_caddy, addresses, projection, routes)) => {
+            Ok((caddy, no_caddy, served, projection, routes)) => {
                 let acks = route_acks(&projection, &routes);
                 let input = CaddyInput {
                     projection,
@@ -474,6 +485,7 @@ where
                     };
                     route_publishes.send_modify(|publishes| {
                         publishes.addresses = Some(BTreeMap::new());
+                        publishes.dials = Some(BTreeMap::new());
                         if let Some(published) = published {
                             publishes.count += 1;
                             publishes.routes = published;
@@ -524,7 +536,7 @@ where
                                 },
                             ) =>
                         {
-                            (PassOutcome::Cached { addresses }, Ok(()))
+                            (PassOutcome::Cached { addresses: served }, Ok(()))
                         }
                         Ok(_) => {
                             let result = apply_caddy(
@@ -568,7 +580,7 @@ where
                             };
                             let pass = PassOutcome::Loaded {
                                 input,
-                                addresses,
+                                addresses: served,
                                 applied,
                                 marker_after,
                             };
@@ -614,10 +626,14 @@ where
                 let no_caddy = no_caddy
                     && !matches!(pass, PassOutcome::Unanswered | PassOutcome::CaddyStarted);
                 load = load.after(pass);
-                let addresses = load.claim(through_admin, no_caddy);
+                let (addresses, dials) = load
+                    .claim(through_admin, no_caddy)
+                    .map(|served| (Some(served.addresses), Some(served.dials)))
+                    .unwrap_or_default();
                 route_publishes.send_if_modified(|publishes| {
-                    let changed = publishes.addresses != addresses;
+                    let changed = publishes.addresses != addresses || publishes.dials != dials;
                     publishes.addresses = addresses;
+                    publishes.dials = dials;
                     changed
                 });
                 if derives_again {
@@ -718,8 +734,14 @@ fn publishes_owned_hostname(
     })
 }
 
-fn routed_addresses(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresses {
-    dials(projection, routes, Listeners::Public)
+fn served(projection: &IngressProjection, routes: &ProxyRoutes) -> Served {
+    Served {
+        addresses: dials(projection, routes, Listeners::Public),
+        dials: dials(projection, routes, Listeners::WithDoor)
+            .into_iter()
+            .map(|(service, dialed)| (service, dialed.into_keys().collect()))
+            .collect(),
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

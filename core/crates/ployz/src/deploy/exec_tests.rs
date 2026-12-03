@@ -930,6 +930,7 @@ impl Scripted {
                     now: self.now(machine_id, &container_id),
                     health: None,
                     verified: None,
+                    rotation_written: false,
                 });
             }
             Decision::Refused(refusal) => {
@@ -989,6 +990,7 @@ impl Scripted {
                     now: self.now(machine_id, &container_id),
                     health: Some(verdict),
                     verified: None,
+                    rotation_written: false,
                 });
             }
         }
@@ -1018,6 +1020,7 @@ impl Scripted {
             now: self.now(machine_id, &container_id),
             health: routing.then_some(HealthVerdict::Healthy),
             verified: None,
+            rotation_written: true,
         })
     }
 
@@ -1185,6 +1188,7 @@ impl Scripted {
                 now,
                 health,
                 verified: None,
+                rotation_written: false,
             })
         };
         let present = |container_id: &ContainerId| self.now(machine_id, container_id);

@@ -416,12 +416,14 @@ pub(super) async fn publish_group<C: MachineOperations>(
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
     let mut fenced = Vec::new();
-    let proxy_wait = shared.plan.proxy_wait(service);
+    let proxy_wait = shared.plan.proxy_wait(client, None, service, &ids).await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(None) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn) => fenced.push(copy),
-            Ok(None) => unlisting.push(copy),
-            Ok(Some(refusal)) => {
+            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
+                fenced.push(copy);
+            }
+            Ok(Ok(_)) => unlisting.push(copy),
+            Ok(Err(refusal)) => {
                 shared.report.unfinished_removal(
                     progress,
                     &copy,
