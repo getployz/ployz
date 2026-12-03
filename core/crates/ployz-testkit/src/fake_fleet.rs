@@ -87,7 +87,6 @@ pub struct FleetMachine {
     /// A daemon that advertises SetClusterDoors and answers it with a refusal.
     #[serde(default)]
     pub refuses_doors: bool,
-    /// A daemon from before scoped keys, as 0.3 runs: it advertises no Key steps.
     #[serde(default)]
     pub predates_key_steps: bool,
 }
@@ -1424,8 +1423,8 @@ impl MachineState {
         })
     }
 
-    /// What the daemon advertises: every catalogued capability, less SetClusterDoors and
-    /// Key steps for one that predates them.
+    /// What the daemon advertises: every catalogued capability, less SetClusterDoors for
+    /// one that predates it.
     fn capabilities(&self) -> BTreeSet<ployz_core::CapabilityName> {
         [
             CapabilityAdvertisement::Always,

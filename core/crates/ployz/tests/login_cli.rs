@@ -693,8 +693,6 @@ fn help_never_prints_the_cloud_urls_value() {
     }
 }
 
-/// CI that still sets only the 0.3 `PLOYZ_TOKEN` hears that it no longer works and how to
-/// make the CI key that replaces it, not that it should sign in.
 #[test]
 fn a_pre_04_ci_token_alone_names_the_ci_key_that_replaces_it() {
     let dir = tempfile::tempdir().unwrap();

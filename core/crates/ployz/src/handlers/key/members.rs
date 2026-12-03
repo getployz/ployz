@@ -75,24 +75,19 @@ impl Roster {
     /// among the gaps.
     ///
     /// # Errors
-    /// Refuses naming the Members too old for scoped keys, and when the Members can't be
-    /// listed.
+    /// Refuses naming the Members too old for scoped keys, and when the Members name no
+    /// Cluster key or two.
     pub(in crate::handlers) async fn read(client: &mut Client) -> Result<Self, Error> {
-        Self::survey(client).await?.map_err(|outdated| {
-            Error::conflict(format!(
+        match Self::survey(client).await? {
+            Survey::Ready(roster) => Ok(*roster),
+            Survey::Outdated(outdated) => Err(Error::conflict(format!(
                 "{} need an upgrade for CI and agent keys. Nothing changed.",
                 outdated.names()
-            ))
-        })
+            ))),
+        }
     }
 
-    /// [`Self::read`], or the Members too old for scoped keys when any is.
-    ///
-    /// # Errors
-    /// Refuses when the Members can't be listed.
-    pub(in crate::handlers) async fn survey(
-        client: &mut Client,
-    ) -> Result<Result<Self, Outdated>, Error> {
+    pub(in crate::handlers) async fn survey(client: &mut Client) -> Result<Survey, Error> {
         let reach = Reach::every_member(client).await?;
         let (answers, gaps) = reach
             .fan_out(|machine_id| inspect(client.clone(), machine_id))
@@ -109,14 +104,14 @@ impl Roster {
             }
         }
         if !outdated.is_empty() {
-            return Ok(Err(Outdated(outdated)));
+            return Ok(Survey::Outdated(Outdated(outdated)));
         }
         let gaps = reach.named(gaps);
-        Ok(Ok(Self {
+        Ok(Survey::Ready(Box::new(Self {
             members,
             gaps,
             reach,
-        }))
+        })))
     }
 
     /// Refuse unless every Member answered: a key change must reach them all.
@@ -181,7 +176,11 @@ impl Roster {
     }
 }
 
-/// The Members too old for scoped keys, by name.
+pub(in crate::handlers) enum Survey {
+    Ready(Box<Roster>),
+    Outdated(Outdated),
+}
+
 pub(in crate::handlers) struct Outdated(Vec<String>);
 
 impl Outdated {
@@ -189,9 +188,18 @@ impl Outdated {
         self.0.join(", ")
     }
 
-    /// The command that upgrades them.
-    pub(in crate::handlers) fn upgrade(&self) -> String {
-        format!("ployz server upgrade stable {}", self.0.join(" "))
+    pub(in crate::handlers) fn upgrade(&self, matches: &clap::ArgMatches) -> String {
+        let mut words = vec!["server", "upgrade", "stable"];
+        words.extend(self.0.iter().map(String::as_str));
+        let line = crate::cli::Rerun::then(matches, &words)
+            .without("context")
+            .line();
+        if crate::cli::connection(matches).is_none()
+            && std::env::var_os(crate::env::CONTEXT).is_some()
+        {
+            return format!("unset {} && {line}", crate::env::CONTEXT);
+        }
+        line
     }
 }
 
