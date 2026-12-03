@@ -883,9 +883,6 @@ impl LocalMachine {
         let running = created
             .as_ref()
             .is_some_and(|created| created.runtime.is_running());
-        // A resend lands here too when a replacement of the Service runs; only this
-        // Create's own copy is routed. A copy that exited is started again by its In want,
-        // which reports health.
         if !running
             && self
                 .replacement_running(start, created.as_ref(), name)
@@ -907,25 +904,40 @@ impl LocalMachine {
             None,
         ))
         .await?;
-        let error = match ensured {
+        let health = match ensured {
             EnsuredContainer::Ensured {
                 now: ContainerNow::Present(observed),
+                health,
                 ..
-            } if *observed.rotation() == CopyRotation::In => return Ok(()),
+            } if *observed.rotation() == CopyRotation::In => {
+                let health = match health {
+                    None if observed.runtime.is_running() => Some(
+                        self.settle_health(&created.container_id, &created.resolved_spec, None)
+                            .await?,
+                    ),
+                    health => health,
+                };
+                if health == Some(HealthVerdict::Healthy) {
+                    return Ok(());
+                }
+                health
+            }
             EnsuredContainer::Refused { refusal, .. }
                 if refusal.reason == ContainerRefusalReason::OlderThanIn =>
             {
                 return Ok(());
             }
-            EnsuredContainer::Refused { refusal, .. } => refusal.into_error(),
-            EnsuredContainer::Ensured { health, .. } => {
-                not_routed(match health.and_then(HealthVerdict::into_failure) {
-                    Some(failure) => format!("the moved Service is not routed: {failure}"),
-                    None => "the moved Service stopped before it was routed".to_owned(),
-                })
+            EnsuredContainer::Refused { refusal, .. } => {
+                return Err(Error::StoragePreparation(refusal.into_error()));
             }
+            EnsuredContainer::Ensured { health, .. } => health,
         };
-        Err(Error::StoragePreparation(error))
+        Err(Error::StoragePreparation(not_routed(
+            match health.and_then(HealthVerdict::into_failure) {
+                Some(failure) => format!("the moved Service is not routed: {failure}"),
+                None => "the moved Service stopped before it was routed".to_owned(),
+            },
+        )))
     }
 
     /// A preview's Create makes its Container, stopped, from the image `placed` before

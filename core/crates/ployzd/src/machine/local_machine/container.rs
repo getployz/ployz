@@ -1700,7 +1700,7 @@ impl LocalMachine {
         })
     }
 
-    async fn settle_health(
+    pub(super) async fn settle_health(
         &self,
         container_id: &ContainerId,
         spec: &ResolvedServiceSpec,
