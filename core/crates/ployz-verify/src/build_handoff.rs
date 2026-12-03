@@ -76,10 +76,10 @@ use stateright::{Model, Property};
 use crate::harness::{self, everywhere, took};
 
 /// The most looks the walk takes (`for (let check = 0; ; check += 1)`,
-/// `store-deployment.inngest.ts::walkGithub`). Check 0 is the start
-/// limit, and check 1 the later look that ends a run the start limit waited for: with one
-/// look, the rows "after the start limit waited for a run that checked in, …" are never
-/// reached.
+/// `store-deployment.inngest.ts::walkGithub`). The first look after the start window ran out is
+/// the start limit, check 0 unless an early wake moved it to check 1, and the next is the later
+/// look that ends a run the start limit waited for: with one look, the rows "after the start
+/// limit waited for a run that checked in, …" are never reached.
 const MAX_CHECKS: u8 = 2;
 /// How many times Inngest runs a failed step again (`retries: 2`,
 /// `store-deployment.inngest.ts::createRunStoreDeployment`).
@@ -356,11 +356,12 @@ enum Walk {
     /// `github-wait-${check}` (`store-deployment.inngest.ts::walkGithub`). `woken`: the run's event
     /// came while it waited.
     Waiting { check: u8, woken: bool },
-    /// Inside `github-check-${check}` (`store-deployment.inngest.ts::walkGithub`). `ended` is the wait's
-    /// `seen.ended`; `attempt` counts this step's runs before this one.
+    /// Inside `github-check-${check}` (`store-deployment.inngest.ts::walkGithub`). `woken`: the
+    /// wait ended with the run's event, which only schedules this look and proves nothing;
+    /// `attempt` counts this step's runs before this one.
     Checking {
         check: u8,
-        ended: bool,
+        woken: bool,
         attempt: u8,
         at: At,
     },
@@ -534,20 +535,21 @@ enum Branch {
     },
     DeploymentCancelled,
     PastBudget,
-    /// `seen.ended`, or with a grant the `store-github-builds.server.ts::checkStoreGithubBuild` read's `ended`, chose `finish("ended")`.
-    SeenEnded {
-        grant: bool,
-    },
+    /// The run checked in and the `store-github-builds.server.ts::checkStoreGithubBuild` read's `build.ended` is set (its
+    /// final report came), so it chose `finish("ended")` before asking GitHub.
+    ReportedEnded,
     /// The Deployment is queued and nothing ended the look yet.
     StillQueued {
         grant: bool,
     },
-    /// `runEnded` answered `ended`; `down` is GitHub unreachable read as running.
+    /// `runEnded` answered `ended`; `down` is GitHub unreachable read as running; `start_limit`:
+    /// the start window had run out; `woken`: the wait ended with the run's event.
     Asked {
         grant: bool,
         ended: bool,
         down: bool,
         start_limit: bool,
+        woken: bool,
     },
     Cancelled(Canceller),
     Finish {
@@ -635,6 +637,9 @@ struct State {
     cancelled: bool,
     /// GitHub says the run completed.
     completed: bool,
+    /// The start window ran out: `START_WITHIN_MINUTES` after the first `github-open`, which every
+    /// wait inside it times out at (`store-deployment.inngest.ts::walkGithub`).
+    window_over: bool,
     walk: Walk,
     job: Job,
     again: Again,
@@ -880,16 +885,58 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| took(state.took, Branch::PastBudget),
     },
     Coverage {
-        name: "the wait saw the run end, so a run with no grant gets finish(\"ended\")",
+        name: "a wake GitHub doesn't confirm, inside the start window, leaves a run with no grant waiting",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::SeenEnded { grant: false }),
+        reached: |_, state| {
+            matches!(
+                state.took,
+                Some(Branch::Asked {
+                    grant: false,
+                    ended: false,
+                    start_limit: false,
+                    woken: true,
+                    ..
+                })
+            )
+        },
     },
     Coverage {
-        name: "the wait saw the run end, or its final report came, so a run that checked in gets finish(\"ended\")",
+        name: "after a wake that proved nothing, the start limit is a later look, once the window ran out",
         on: everywhere,
         omit: None,
-        reached: |_, state| took(state.took, Branch::SeenEnded { grant: true }),
+        reached: |_, state| {
+            matches!(
+                state.took,
+                Some(Branch::Asked {
+                    grant: false,
+                    ended: false,
+                    start_limit: true,
+                    ..
+                })
+            ) && matches!(state.walk, Walk::Checking { check: 1.., .. })
+        },
+    },
+    Coverage {
+        name: "a run whose end's wake was lost is found ended when the next wait times out",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            matches!(
+                state.took,
+                Some(Branch::Asked {
+                    ended: true,
+                    woken: false,
+                    ..
+                })
+            )
+        },
+    },
+    Coverage {
+        name: "the final report came, so a run that checked in gets finish(\"ended\")",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| took(state.took, Branch::ReportedEnded),
     },
     Coverage {
         name: "runEnded says a run with no grant completed, and it gets finish(\"ended\")",
@@ -1851,30 +1898,34 @@ impl BuildHandoff {
                 };
             }
             Walk::Waiting { check, woken } => {
+                // A wait inside the start window times out at its end; one past it, after GITHUB_CHECK_INTERVAL.
+                if !woken {
+                    state.window_over = true;
+                }
                 state.took = Some(Branch::WaitEnded { woken });
                 state.walk = Walk::Checking {
                     check,
-                    ended: woken,
+                    woken,
                     attempt: 0,
                     at: At::Read,
                 };
             }
             Walk::Checking {
                 check,
-                ended,
+                woken,
                 attempt,
                 at,
             } => {
                 if pick == Pick::Crash {
                     state.crashes += 1;
-                    Self::fail_step(state, check, ended, attempt, true);
+                    Self::fail_step(state, check, woken, attempt, true);
                     return;
                 }
-                let next = self.check(state, check, ended, attempt, at, pick);
+                let next = self.check(state, check, woken, attempt, at, pick);
                 if let Some(at) = next {
                     state.walk = Walk::Checking {
                         check,
-                        ended,
+                        woken,
                         attempt,
                         at,
                     };
@@ -1884,13 +1935,13 @@ impl BuildHandoff {
         }
     }
 
-    fn fail_step(state: &mut State, check: u8, ended: bool, attempt: u8, crash: bool) {
+    fn fail_step(state: &mut State, check: u8, woken: bool, attempt: u8, crash: bool) {
         let retried = attempt < RETRIES;
         state.took = Some(Branch::StepFailed { crash, retried });
         state.walk = if retried {
             Walk::Checking {
                 check,
-                ended,
+                woken,
                 attempt: attempt + 1,
                 at: At::Read,
             }
@@ -1905,7 +1956,7 @@ impl BuildHandoff {
         &self,
         state: &mut State,
         check: u8,
-        ended: bool,
+        woken: bool,
         attempt: u8,
         at: At,
         pick: Pick,
@@ -1952,9 +2003,10 @@ impl BuildHandoff {
                     state.took = Some(Branch::PastBudget);
                     return Some(At::BudgetCancel);
                 }
-                // `store-github-builds.server.ts::checkStoreGithubBuild` read `seen.ended`, the read's `ended`, before GitHub.
-                if ended || (grant && reported) {
-                    state.took = Some(Branch::SeenEnded { grant });
+                // `store-github-builds.server.ts::checkStoreGithubBuild`: with a grant, the read's `build.ended`
+                // before GitHub. A wake proves nothing on its own.
+                if grant && reported {
+                    state.took = Some(Branch::ReportedEnded);
                     return finishing(GithubLook::Ended);
                 }
                 state.took = Some(Branch::StillQueued { grant });
@@ -1976,18 +2028,20 @@ impl BuildHandoff {
                 // `runEnded`.
                 let down = pick == Pick::GithubDown;
                 let says_ended = state.completed && !down;
-                let start_limit = check == 0;
+                // `Date.now() >= deadline` in the step (`store-deployment.inngest.ts::walkGithub`).
+                let start_limit = state.window_over;
                 state.took = Some(Branch::Asked {
                     grant,
                     ended: says_ended,
                     down,
                     start_limit,
+                    woken,
                 });
                 if says_ended {
                     return finishing(GithubLook::Ended);
                 }
-                // `store-github-builds.server.ts::checkStoreGithubBuild`. Check 0 is the start limit, `check === 0 && target.hasNext`
-                // (`store-deployment.inngest.ts::walkGithub`): the model's walk has a next Builder.
+                // `store-github-builds.server.ts::checkStoreGithubBuild`. The start limit is a look once the start window
+                // ran out (`store-deployment.inngest.ts::walkGithub`): the model's walk has a next Builder.
                 if grant || !start_limit {
                     waits(state);
                     return None;
@@ -1998,7 +2052,7 @@ impl BuildHandoff {
                 match self.finish(state, Finisher::Walk, look, at, pick) {
                     Next::At(at) => Some(At::Finishing { look, at }),
                     Next::Returned(Finished::Conflict) => {
-                        Self::fail_step(state, check, ended, attempt, false);
+                        Self::fail_step(state, check, woken, attempt, false);
                         None
                     }
                     Next::Returned(found) => {
@@ -2376,6 +2430,7 @@ impl Model for BuildHandoff {
             lost: false,
             cancelled: false,
             completed: false,
+            window_over: false,
             walk: Walk::Open(0),
             job: Job::Queued,
             again: if self.requests > 1 {
@@ -2612,12 +2667,11 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
             "github-open-{check}: heldGithubBuild finds it no longer building, and walkGithub returns"
         ),
         Branch::WaitEnded { woken: true } => format!(
-            "github-wait-{check} returns the run's event; github-check-{check} starts with seen.ended (`store-deployment.inngest.ts::walkGithub`)"
+            "github-wait-{check} returns the run's event, and github-check-{check} starts (`store-deployment.inngest.ts::walkGithub`)"
         ),
         Branch::WaitEnded { woken: false } => format!(
-            "github-wait-{check} times out after {}; github-check-{check} starts with startLimit {} (`store-deployment.inngest.ts::walkGithub`)",
-            if check == 0 { "START_WITHIN_MINUTES" } else { "GITHUB_CHECK_INTERVAL" },
-            check == 0
+            "github-wait-{check} times out {}; github-check-{check} starts (`store-deployment.inngest.ts::walkGithub`)",
+            if before.window_over { "after GITHUB_CHECK_INTERVAL" } else { "at the end of the start window" },
         ),
         Branch::Looked {
             held: false,
@@ -2642,20 +2696,14 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         ),
         Branch::DeploymentCancelled => "github-check: the Deployment is no longer queued or running, so cancelStoreGithubBuilds runs (`store-github-builds.server.ts::checkStoreGithubBuild`)".to_owned(),
         Branch::PastBudget => "github-check: the run is past GITHUB_RUN_BUDGET_MS since it checked in (`store-github-builds.server.ts::checkStoreGithubBuild`)".to_owned(),
-        Branch::SeenEnded { grant } => format!(
-            "github-check: the Deployment is queued (`store-github-builds.server.ts::checkStoreGithubBuild`); {} so it calls finish(\"ended\")",
-            if grant {
-                "seen.ended or build.ended is set,"
-            } else {
-                "seen.ended is set,"
-            },
-        ),
+        Branch::ReportedEnded => "github-check: the Deployment is queued (`store-github-builds.server.ts::checkStoreGithubBuild`); build.ended is set, so it calls finish(\"ended\")".to_owned(),
         Branch::StillQueued { .. } => "github-check: the Deployment is queued (`store-github-builds.server.ts::checkStoreGithubBuild`), and the installation is usable; runEnded is next".to_owned(),
         Branch::Asked {
             grant,
             ended,
             down,
             start_limit,
+            ..
         } => {
             let read = if down {
                 "GitHub can't be reached, which runEnded reads as running"
@@ -2666,7 +2714,7 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
             };
             let then = match (grant, ended, start_limit) {
                 (false, true, _) => format!("it calls {} (`store-github-builds.server.ts::checkStoreGithubBuild`)", call(GithubLook::Ended)),
-                (false, false, false) => "it is not the start limit, so it returns waiting (`store-github-builds.server.ts::checkStoreGithubBuild`)".to_owned(),
+                (false, false, false) => "the start window hasn't run out, so it returns waiting (`store-github-builds.server.ts::checkStoreGithubBuild`)".to_owned(),
                 (false, false, true) => format!("at the start limit it calls {} (`store-github-builds.server.ts::checkStoreGithubBuild`)", call(GithubLook::StartLimit)),
                 (true, true, _) => format!("it calls {} (`store-github-builds.server.ts::checkStoreGithubBuild`)", call(GithubLook::Ended)),
                 (true, false, _) => "it returns waiting (`store-github-builds.server.ts::checkStoreGithubBuild`)".to_owned(),
