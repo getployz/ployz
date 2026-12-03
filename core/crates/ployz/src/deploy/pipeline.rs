@@ -626,17 +626,18 @@ async fn plan_gathered(
 }
 
 /// The plan from a snapshot that lists only the Servers `intent` touches, as
-/// [`planning::scope`] reads them from the entry's runtime rows. A full prune lists its
-/// Namespace on every Server alongside, and takes what has answered once the plan's own
-/// reads are done; the plan never waits for the rest.
+/// [`planning::scope`] reads them from the entry's runtime rows. A census lists the
+/// Namespace on every Server alongside and takes what has answered once the plan's own
+/// reads are done; the plan never waits for the rest. A Server it finds holding the
+/// Namespace that the rows missed makes the plan read every Server, and one that hadn't
+/// answered is a listing gap, as in a snapshot of every Server.
 async fn plan_scoped(
     client: &mut Client,
     machines: &[MachineObservation],
     intent: &DeployIntent,
 ) -> Result<DeployPlan, planning::Widen> {
     planning::scopable(intent)?;
-    let census = (intent.prune_refusal(true).is_none())
-        .then(|| CensusLane::start(client, machines, &intent.namespace));
+    let census = CensusLane::start(client, machines, &intent.namespace);
     let view = tokio::time::timeout(crate::connect::target_read_timeout(), client.runtime_rows())
         .await
         .unwrap_or_else(|_| {
@@ -668,9 +669,29 @@ async fn plan_scoped(
         .map(|machine| machine.machine.id)
         .filter(|machine| !scope.contains(machine))
         .collect();
-    snapshot.census = census.map(CensusLane::cut);
-    if snapshot.listing_gaps().next().is_some() || snapshot.volume_snapshot.gaps().next().is_some()
+    let census = census.cut();
+    if let Some(holder) = census
+        .containers
+        .iter()
+        .map(|container| container.machine_id)
+        .find(|machine| !scope.contains(machine))
     {
+        return Err(planning::Widen::Unrowed(holder));
+    }
+    snapshot.container_failures.extend(
+        census
+            .unanswered
+            .iter()
+            .filter(|(machine, _)| !scope.contains(*machine))
+            .map(|(machine, error)| ployz_core::MachineFailure {
+                machine_id: *machine,
+                error: error.clone(),
+            }),
+    );
+    snapshot.census = Some(census);
+    let gaps = snapshot.listing_gaps().next().is_some()
+        || snapshot.volume_snapshot.gaps().next().is_some();
+    if gaps && intent.options.removals.is_empty() {
         snapshot.known_namespace_holders = namespace_holders(&view, intent);
     }
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
@@ -681,8 +702,8 @@ async fn plan_scoped(
         .map_err(refused)
 }
 
-/// A full prune's census of its Namespace, one call per Server that invites one, each
-/// with the ordinary read deadline.
+/// The census of a Namespace, one call per Server that invites one, each with the
+/// ordinary read deadline.
 struct CensusLane {
     calls: tokio::task::JoinSet<(
         MachineId,
@@ -713,12 +734,30 @@ impl CensusLane {
     fn cut(mut self) -> super::Census {
         let mut census = super::Census {
             containers: Vec::new(),
-            unanswered: self.required,
+            unanswered: self
+                .required
+                .into_iter()
+                .map(|machine| {
+                    let silent = RpcError::unanswered_target(
+                        ployz_core::RpcErrorCode::Unavailable,
+                        "it didn't answer before the deploy was planned".into(),
+                    );
+                    (machine, silent)
+                })
+                .collect(),
         };
         while let Some(joined) = self.calls.try_join_next() {
-            if let Ok((machine, Ok(containers))) = joined {
-                census.unanswered.remove(&machine);
-                census.containers.extend(containers);
+            let Ok((machine, listed)) = joined else {
+                continue;
+            };
+            match listed {
+                Ok(containers) => {
+                    census.unanswered.remove(&machine);
+                    census.containers.extend(containers);
+                }
+                Err(error) => {
+                    census.unanswered.insert(machine, error);
+                }
             }
         }
         census

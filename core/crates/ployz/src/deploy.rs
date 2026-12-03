@@ -511,20 +511,21 @@ pub struct DeploySnapshot {
     /// on them. Neither empty nor a gap: no work is placed there, and what they hold is
     /// unknown, so only a [`Census`] can show a Service absent from them.
     pub unasked: BTreeSet<MachineId>,
-    /// The prune's own read of the Namespace, taken beside a snapshot with Servers
-    /// unasked. `None` when the snapshot listed every Server, or the Deploy prunes nothing.
+    /// The read of the Namespace on every Server, taken beside a snapshot with Servers
+    /// unasked. `None` when the snapshot listed every Server.
     pub census: Option<Census>,
 }
 
-/// A full prune's read of its Namespace on every Server that invites a call, made
-/// alongside a plan that listed only the Servers it touches. The plan doesn't wait for
-/// it: a Server that hadn't answered by the time the plan was made, or that answered
-/// for another Server, is unanswered, and the prune is skipped.
+/// A read of a Namespace on every Server that invites a call, made alongside a plan that
+/// listed only the Servers it touches. The plan doesn't wait for it: a Server that hadn't
+/// answered by the time the plan was made, or that answered for another Server, is
+/// unanswered, and the prune is skipped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Census {
     /// The Namespace's Containers, as each Server that answered listed them, redacted.
     pub containers: Vec<ContainerObservation>,
-    pub unanswered: BTreeSet<MachineId>,
+    /// Why each Server that didn't list by the cut is missing.
+    pub unanswered: BTreeMap<MachineId, RpcError>,
 }
 
 impl Census {

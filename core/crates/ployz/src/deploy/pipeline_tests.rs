@@ -60,7 +60,7 @@ mod scoped {
 
     use ployz_core::{
         AdmittedPrune, DeployIntent, MachineId, MachineName, Namespace, PlanOptions, PruneRefusal,
-        RemoveContainerPurpose, RequestedServiceSpec,
+        PruneScope, RemoveContainerPurpose, RequestedServiceSpec,
     };
     use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
     use serde_json::{Value, json};
@@ -130,7 +130,7 @@ mod scoped {
     async fn redeploy(
         servers: usize,
         scenario: Value,
-        admitted: AdmittedPrune,
+        intent: DeployIntent,
     ) -> (DeployPlan, Vec<LedgerEntry>, std::time::Duration) {
         let homes = homes(servers).await;
         assert_eq!(homes.len(), 3);
@@ -143,7 +143,7 @@ mod scoped {
         )
         .unwrap();
         let started = std::time::Instant::now();
-        let plan = plan(&fleet, &intent(admitted)).await;
+        let plan = plan(&fleet, &intent).await;
         (plan, fleet.ledger().unwrap(), started.elapsed())
     }
 
@@ -227,7 +227,7 @@ mod scoped {
 
     #[tokio::test]
     async fn a_redeploy_on_256_servers_reads_only_what_it_touches_and_still_prunes() {
-        let (plan, ledger, _) = redeploy(256, json!({}), AdmittedPrune::Unbound).await;
+        let (plan, ledger, _) = redeploy(256, json!({}), intent(AdmittedPrune::Unbound)).await;
 
         assert_eq!(replaced(&plan), 3);
         assert_eq!(plan.preview().prune_refusal, None);
@@ -248,7 +248,8 @@ mod scoped {
         let stalled = json!({"faults": [
             {"fault": "stall", "machine": "m7", "command": "list_containers"},
         ]});
-        let (plan, ledger, took) = redeploy(8, stalled, AdmittedPrune::Unbound).await;
+        let (plan, ledger, took) =
+            redeploy(8, stalled.clone(), intent(AdmittedPrune::Unbound)).await;
 
         assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
         assert_eq!(replaced(&plan), 3);
@@ -258,11 +259,65 @@ mod scoped {
         );
         assert!(retired(&plan).is_empty());
         assert!(asked(&ledger, "list_containers", true).contains("m7"));
+        let gap_on_m7 = |plan: &DeployPlan| {
+            let warnings = &plan.preview().warnings;
+            let named = warnings
+                .iter()
+                .find(|warning| warning.to_string().contains("on Server m7"));
+            assert!(named.is_some(), "{warnings:?}");
+            named
+                .and_then(|warning| warning.observation_gap())
+                .is_some()
+        };
+        assert!(
+            gap_on_m7(&plan),
+            "a prune it skipped may have had more to remove there"
+        );
+
+        let mut keep = intent(AdmittedPrune::Unbound);
+        keep.options.prune = PruneScope::Removals;
+        let (plan, _, took) = redeploy(8, stalled, keep).await;
+        assert!(took < crate::connect::TARGET_RPC_TIMEOUT);
+        assert_eq!(replaced(&plan), 3);
+        assert!(
+            !gap_on_m7(&plan),
+            "a Server the Deploy neither picked nor holds is only named"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_copy_the_rows_miss_makes_the_plan_read_every_server() {
+        let homes = homes(8).await;
+        let mut file = fleet(8, &homes);
+        let hidden = file
+            .machines
+            .iter_mut()
+            .find(|machine| {
+                machine.name.as_str() != "m1" && !homes.values().any(|home| *home == machine.id)
+            })
+            .unwrap();
+        hidden.containers.push(
+            serde_json::from_value(json!({
+                "id": "hidden-web", "namespace": "shop", "service": "web",
+                "image": "web:1", "state": "running", "unrowed": true,
+            }))
+            .unwrap(),
+        );
+        let hidden = hidden.name.to_string();
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
+
+        plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+
+        let read = asked(&fleet.ledger().unwrap(), "list_containers", false);
+        assert!(read.contains(&hidden), "{read:?}");
+        assert_eq!(read.len(), 8);
     }
 
     #[tokio::test]
     async fn a_census_prunes_only_what_the_admission_named() {
-        let (plan, _, _) = redeploy(8, json!({}), AdmittedPrune::Names(BTreeSet::new())).await;
+        let (plan, _, _) =
+            redeploy(8, json!({}), intent(AdmittedPrune::Names(BTreeSet::new()))).await;
 
         assert_eq!(replaced(&plan), 3);
         assert_eq!(plan.preview().prune_refusal, Some(PruneRefusal::Unadmitted));

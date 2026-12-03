@@ -1015,12 +1015,10 @@ fn prune_refusal(
     services: &[ServiceObservation],
     snapshot: &DeploySnapshot,
 ) -> Option<PruneRefusal> {
-    let complete = match &snapshot.census {
-        Some(census) => census.complete(),
-        None if snapshot.unasked.is_empty() => snapshot.is_observer_complete(),
-        // A snapshot that left Servers unasked shows no Service absent from them.
-        None => intent.prune_refusal(true).is_some() && snapshot.is_observer_complete(),
-    };
+    let complete = snapshot
+        .census
+        .as_ref()
+        .map_or_else(|| snapshot.is_observer_complete(), super::Census::complete);
     intent.prune_refusal(complete).or_else(|| {
         intent.options.admitted_prune.refusal(
             &obsolete_services(intent, services)
@@ -1075,6 +1073,8 @@ pub(super) enum Widen {
     Moves,
     #[error("it places work on Server {0}, which it didn't list")]
     OffScope(MachineId),
+    #[error("Server {0} lists the Namespace, but the entry's runtime rows don't show it yet")]
+    Unrowed(MachineId),
     #[error("{service}: {operation}")]
     Unwitnessed {
         service: String,

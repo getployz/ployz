@@ -108,6 +108,9 @@ pub struct FleetContainer {
     pub logs: Vec<String>,
     #[serde(default)]
     pub rotation: CopyRotation,
+    /// A copy the entry's runtime rows haven't caught up with: listings show it, rows don't.
+    #[serde(default)]
+    pub unrowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -1246,6 +1249,7 @@ impl Fleet {
                         deployment: None,
                         logs: Vec::new(),
                         rotation: CopyRotation::default(),
+                        unrowed: false,
                     },
                     id,
                 });
@@ -1339,12 +1343,11 @@ impl Fleet {
                 joined_at: None,
             })));
             if machine.online {
-                rows.extend(
-                    machine
-                        .container_observations()?
-                        .into_iter()
-                        .map(|container| RowOp::Put(ployz_core::Row::Container(container))),
-                );
+                for container in machine.containers.iter().filter(|held| !held.spec.unrowed) {
+                    rows.push(RowOp::Put(ployz_core::Row::Container(
+                        machine.observe(container)?,
+                    )));
+                }
                 rows.extend(
                     machine
                         .docker_volumes()
