@@ -534,26 +534,10 @@ mod scoped {
             .map(|index| format!("m{index}"))
             .find(|name| !read.contains(name))
             .unwrap();
-        let sockets = tempfile::tempdir().unwrap();
-        let stalled = json!({"faults": [
-            {"fault": "stall", "machine": silent, "command": "list_containers"},
-        ]});
-        let fleet = FakeFleet::start(
-            fleet(8, &homes),
-            serde_json::from_value(stalled).unwrap(),
-            sockets.path(),
-            None,
-        )
-        .unwrap();
-        let mut client = entry(&fleet).await;
-        let machines = client.machines().await.unwrap();
-        let mut scoped = async |intent: &DeployIntent| {
-            let census = super::CensusLane::start(&client, &machines, &intent.namespace);
-            let rows = super::read_rows(&client).await;
-            super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
-        };
 
-        let widen = scoped(&grown).await.unwrap_err();
+        let widen = scoped_while_silent(&homes, &silent, &grown)
+            .await
+            .unwrap_err();
         assert!(
             matches!(&widen, super::planning::Widen::Unheard { machine, .. } if server(*machine) == silent),
             "{widen}"
@@ -565,8 +549,64 @@ mod scoped {
             kept("worker", 1, None),
             kept("cart", 1, None),
         ]);
-        let (plan, _) = scoped(&arrives).await.unwrap();
+        let (plan, _) = scoped_while_silent(&homes, &silent, &arrives)
+            .await
+            .unwrap();
         assert_eq!(started(&plan).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_move_while_a_server_is_silent_to_the_census_reads_every_server() {
+        let homes = homes(8).await;
+        let holders = homes
+            .values()
+            .copied()
+            .map(server)
+            .chain(["m1".to_owned()])
+            .collect::<BTreeSet<_>>();
+        let mut unheld = (0..8_u64).filter(|index| !holders.contains(&format!("m{index}")));
+        let (to, silent) = (unheld.next().unwrap(), unheld.next().unwrap());
+        let to = MachineId::parse(format!("{:032x}", to + 1)).unwrap();
+        let mut web = kept("web", 1, None);
+        web.placement.constraints =
+            [ployz_core::PlacementConstraint::parse(format!("node.id == {to}")).unwrap()].into();
+        let moved = adding(&[web, kept("api", 1, None), kept("worker", 1, None)]);
+
+        let (plan, ledger, _) = plan_on(fleet(8, &homes), json!({}), &moved).await;
+        assert_eq!(started(&plan), [("web".to_owned(), to)]);
+        assert_eq!(plan.preview().moves.len(), 1);
+        assert_eq!(asked(&ledger, "list_containers", false).len(), 5);
+
+        let widen = scoped_while_silent(&homes, &format!("m{silent}"), &moved)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&widen, super::planning::Widen::Unheard { machine, .. } if server(*machine) == format!("m{silent}")),
+            "{widen}"
+        );
+    }
+
+    async fn scoped_while_silent(
+        homes: &BTreeMap<String, MachineId>,
+        silent: &str,
+        intent: &DeployIntent,
+    ) -> Result<(DeployPlan, super::CensusTail), super::planning::Widen> {
+        let sockets = tempfile::tempdir().unwrap();
+        let stalled = json!({"faults": [
+            {"fault": "stall", "machine": silent, "command": "list_containers"},
+        ]});
+        let fleet = FakeFleet::start(
+            fleet(8, homes),
+            serde_json::from_value(stalled).unwrap(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let mut client = entry(&fleet).await;
+        let machines = client.machines().await.unwrap();
+        let census = super::CensusLane::start(&client, &machines, &intent.namespace);
+        let rows = super::read_rows(&client).await;
+        super::plan_scoped(&mut client, &machines, intent, census, None, &rows).await
     }
 
     fn names(plan: &DeployPlan, server: &str) -> bool {
@@ -962,6 +1002,58 @@ mod picks {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_move_that_also_drops_a_copy_reads_every_server() {
+        let mut edge = machine('2', "server-2");
+        edge.labels
+            .insert("tier".parse().unwrap(), "edge".parse().unwrap());
+        let home = MachineObservation::new(machine('1', "server-1"), MembershipObservation::Up);
+        let two = service("web", 2, false);
+        let containers = vec![copy(1, &home, "app", &two), copy(2, &home, "app", &two)];
+        let machines = vec![
+            home,
+            MachineObservation::new(edge, MembershipObservation::Up),
+        ];
+        let capacity = machines
+            .iter()
+            .map(|server| {
+                (
+                    server.machine.id,
+                    BridgeEndpointCapacity::new(8, 0, ployz_core::FreeAddresses::each(8)),
+                )
+            })
+            .collect();
+        let snapshot = DeploySnapshot {
+            machines,
+            containers,
+            capacity: Some(capacity),
+            ..DeploySnapshot::default()
+        };
+        let mut web = service("web", 1, false);
+        web.placement.constraints =
+            [PlacementConstraint::parse("node.labels.tier == edge").unwrap()].into();
+        let intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            &[web],
+            PlanOptions::default(),
+        );
+
+        let plan = plan_deploy(&intent, &snapshot).unwrap();
+
+        assert_eq!(plan.preview().moves.len(), 1, "{:?}", plan.operations());
+        let widen = super::planning::witnessed(&plan, &snapshot, &intent).unwrap_err();
+        assert!(
+            matches!(
+                widen,
+                super::planning::Widen::Unwitnessed {
+                    operation: "it takes a copy out",
+                    ..
+                }
+            ),
+            "{widen}"
+        );
     }
 
     #[tokio::test]

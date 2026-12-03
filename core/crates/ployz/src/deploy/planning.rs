@@ -1076,7 +1076,7 @@ pub(super) enum Widen {
     Unread(Box<super::DeployError>),
     #[error("planning the Servers it touches refused: {0}")]
     Refused(Box<super::DeployError>),
-    #[error("{service} adds a copy, and the census hasn't heard from Server {machine}: {why}")]
+    #[error("{service} starts a copy, and the census hasn't heard from Server {machine}: {why}")]
     Unheard {
         service: ServiceName,
         machine: MachineId,
@@ -1168,23 +1168,14 @@ pub(super) fn scope(
     }
 }
 
-pub(super) fn services_gaining_copies(plan: &DeployPlan) -> BTreeSet<&ServiceName> {
-    let started = plan.operations().iter().filter_map(|operation| {
-        let DeployOperation::RunContainer { spec, .. } = operation else {
-            return None;
-        };
-        Some(&spec.name)
-    });
-    started
-        .clone()
-        .filter(|service| {
-            let moved = plan
-                .preview()
-                .moves
-                .iter()
-                .filter(|moved| moved.service == **service)
-                .count();
-            started.clone().filter(|other| other == service).count() > moved
+pub(super) fn services_starting_copies(plan: &DeployPlan) -> BTreeSet<&ServiceName> {
+    plan.operations()
+        .iter()
+        .filter_map(|operation| {
+            let DeployOperation::RunContainer { spec, .. } = operation else {
+                return None;
+            };
+            Some(&spec.name)
         })
         .collect()
 }
@@ -1216,6 +1207,12 @@ pub(super) fn witnessed(
         .filter(|spec| spec.volume_graph().mounted_volumes().next().is_some())
         .map(|spec| &spec.name)
         .collect::<BTreeSet<_>>();
+    let mut unpaired_moves = BTreeMap::<(ServiceName, MachineId), usize>::new();
+    for moved in &preview.moves {
+        *unpaired_moves
+            .entry((moved.service.clone(), moved.from))
+            .or_default() += 1;
+    }
     for operation in plan.operations() {
         if retires_by_name(operation) {
             continue;
@@ -1232,7 +1229,7 @@ pub(super) fn witnessed(
         } else if claims_a_hostname_anew(operation, snapshot, intent) {
             Some("it claims a hostname no running copy of its Service publishes")
         } else {
-            unwitnessed(operation, snapshot, &preview.moves)
+            unwitnessed(operation, snapshot, &mut unpaired_moves)
         };
         if let Some(because) = because {
             return Err(Widen::Unwitnessed {
@@ -1257,7 +1254,7 @@ fn retires_by_name(operation: &DeployOperation) -> bool {
 fn unwitnessed(
     operation: &DeployOperation,
     snapshot: &DeploySnapshot,
-    moves: &[ployz_core::CopyMove],
+    unpaired_moves: &mut BTreeMap<(ServiceName, MachineId), usize>,
 ) -> Option<&'static str> {
     match operation {
         DeployOperation::ReplaceContainer(replacement) => {
@@ -1269,7 +1266,7 @@ fn unwitnessed(
             container_id,
             purpose: ployz_core::RemoveContainerPurpose::Rollout,
             ..
-        } => (!moves_a_running_copy_off(*machine_id, *container_id, snapshot, moves))
+        } => (!moves_a_running_copy_off(*machine_id, *container_id, snapshot, unpaired_moves))
             .then_some("it takes a copy out"),
         DeployOperation::RemoveContainer { .. } => Some("it takes a copy out"),
         DeployOperation::RunContainer { .. }
@@ -1305,16 +1302,23 @@ fn moves_a_running_copy_off(
     machine_id: MachineId,
     container_id: ContainerId,
     snapshot: &DeploySnapshot,
-    moves: &[ployz_core::CopyMove],
+    unpaired_moves: &mut BTreeMap<(ServiceName, MachineId), usize>,
 ) -> bool {
-    snapshot.containers.iter().any(|copy| {
+    let Some(copy) = snapshot.containers.iter().find(|copy| {
         copy.machine_id == machine_id
             && copy.container_id == container_id
             && super::is_active_runtime(&copy.runtime)
-            && moves
-                .iter()
-                .any(|moved| moved.from == machine_id && moved.service == *copy.service_name())
-    })
+    }) else {
+        return false;
+    };
+    let Some(unpaired) = unpaired_moves
+        .get_mut(&(copy.service_name().clone(), machine_id))
+        .filter(|unpaired| **unpaired > 0)
+    else {
+        return false;
+    };
+    *unpaired -= 1;
+    true
 }
 
 fn claims_a_hostname_anew(

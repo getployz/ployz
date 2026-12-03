@@ -709,7 +709,7 @@ async fn plan_scoped(
             .chain(&snapshot.containers)
             .any(|copy| copy.namespace == intent.namespace && copy.resolved_spec.name == **service)
     };
-    if let Some(service) = planning::services_gaining_copies(&plan)
+    if let Some(service) = planning::services_starting_copies(&plan)
         .into_iter()
         .find(may_hide_on_an_unheard_server)
         && let Some((machine, why)) = snapshot.census_misses().next()
