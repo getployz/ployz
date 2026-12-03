@@ -4,7 +4,7 @@ import { Effect, Option, Semaphore } from "effect";
 import { oauthAccessToken, oauthClient, oauthConsent, oauthConsentSession, oauthRefreshToken } from "#/modules/identity/oauth-tables";
 import { session } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { whileLocked } from "#/server/advisory-lock.server";
+import { type Held, whileLocked } from "#/server/advisory-lock.server";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
@@ -22,7 +22,7 @@ const lockAgentGrants = Effect.fn("Identity.lockAgentGrants")(function* (userId:
  * Runs `body`, whose queries each commit on their own, while member `userId`'s grants are locked, so a grant is never
  * forgotten, reused or linked against a stale read of its browsers.
  */
-export const withAgentGrants = <A, E, R>(userId: string, body: Effect.Effect<A, E, R>) =>
+export const withAgentGrants = <A, E, R>(userId: string, body: (held: Held) => Effect.Effect<A, E, R>) =>
   whileLocked(grantHolders, lockAgentGrants(userId), body).pipe(
     Effect.flatMap(Option.match({ onNone: () => Effect.die("a blocking lock answered that it is taken"), onSome: Effect.succeed })),
   );

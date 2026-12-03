@@ -13,7 +13,7 @@ import { volumeRun } from "#/modules/volume-run/tables";
 import { ACTIVE_VOLUME_RUN_STATES, type AnsweredMember, copyName, type MachineRef, type Member, unheardOf } from "#/modules/volume-run/volume-run";
 import { type CopyAnswer, DRAIN_MS, SwitchAttemptError, VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import { requestVolumeRun, rowlessGen } from "#/modules/volume-run/volume-run.rows.server";
-import { whileLocked } from "#/server/advisory-lock.server";
+import { type Held, whileLocked } from "#/server/advisory-lock.server";
 import { Database } from "#/server/database.server";
 
 export type SyncedVolume = {
@@ -188,7 +188,7 @@ const snapshotRound = Effect.fn("MirrorSync.snapshotRound")(function* () {
  * one. With a lane open it says why it does nothing. Otherwise it snapshots the writer and hands each idle mirror the
  * pull, without waiting for it.
  */
-const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string, volume: SyncedVolume) {
+const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string, volume: SyncedVolume, held: Held) {
   const { observe, ask } = yield* VolumeCluster;
   const { drizzle } = yield* Database;
   const answer = answerFor(organizationId, volume);
@@ -246,7 +246,7 @@ const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string,
     const asker = { organizationId, dockerVolume: volume.dockerVolume, volumeName: volume.name, gen };
     const steps: MirrorStep[] = [];
     const named = (member: Member) => copyName(volume.name, member.machine.name);
-    const setCopy = (machine: MachineRef, expect: ExpectedCopy, want: WantedCopy, adds?: SnapshotGuid) => ask(asker, machine, expect, want, adds).pipe(
+    const setCopy = (machine: MachineRef, expect: ExpectedCopy, want: WantedCopy, adds?: SnapshotGuid) => held.pipe(Effect.andThen(ask(asker, machine, expect, want, adds).pipe(
       Effect.catchIf(
         (error) => error instanceof ClusterOutOfTime,
         (error) => Effect.succeed<MirrorAnswer>({ ok: false, reason: error.inFlight ? "unanswered" : "unasked", copy: null, message: "the sync ran out of time" }),
@@ -260,7 +260,7 @@ const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string,
       Effect.catch((error) => Effect.logWarning(`could not open a session to ask ${machine.name}`, { organizationId, volumeId: volume.volumeId, error }).pipe(
         Effect.as<MirrorAnswer>({ ok: false, reason: "unasked", copy: null, message: "Cloud couldn't reach the Cluster" }),
       )),
-    );
+    )));
     /** `adds` is the Writer's snapshot the pull adds to, so the ask knows it can't replace the slot. */
     const pull = (member: SlotMember, copy: Slot, target: string, adds: SnapshotGuid | undefined) =>
       setCopy(member.machine, expectOf(copy), { kind: "mirror", from: writer.address, target, drain: DRAIN_MS }, adds);
@@ -366,7 +366,7 @@ const syncHolders = Semaphore.makeUnsafe(2);
  * the running one just handed off.
  */
 export const syncMirrors = (organizationId: string, volume: SyncedVolume) =>
-  whileLocked(syncHolders, syncLock(volume.volumeId), syncOnce(organizationId, volume)).pipe(Effect.flatMap(Option.match({
+  whileLocked(syncHolders, syncLock(volume.volumeId), (held) => syncOnce(organizationId, volume, held)).pipe(Effect.flatMap(Option.match({
     onSome: Effect.succeed,
     onNone: () => answerFor(organizationId, volume)([], { kind: "running" }),
   })));

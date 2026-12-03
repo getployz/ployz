@@ -111,9 +111,12 @@ export const connectAgent = Effect.fn("Connect.decide")(function* (
     { userId: signedIn.user.id, sessionId: signedIn.session.id, organizationId: membership.organizationId },
   );
   if (!input.accept) return yield* decide;
-  return yield* withAgentGrants(signedIn.user.id, Effect.gen(function* () {
+  return yield* withAgentGrants(signedIn.user.id, (held) => Effect.gen(function* () {
+    yield* held;
     yield* forgetSignedOutGrant(grant);
+    yield* held;
     const decided = yield* decide;
+    yield* held;
     const linked = yield* linkConsentSession(grant, signedIn.session.id);
     // The consent went, or this browser was signed out, before it was recorded, so the code carries a grant that can't act.
     if (!linked) return yield* new Unauthorized();
