@@ -888,7 +888,9 @@ impl ConfigStore {
 
     /// The push run `claims` names, at `commit`, takes every build it holds in its one
     /// check-in, and no later build follows it. Until `late`, it waits while a
-    /// Deployment that builds the commit may still hand it a build.
+    /// Deployment that builds the commit may still hand it a build. Of an Organization
+    /// outside `verifying`, whose Servers can't check a build early, it takes one build
+    /// and passes the others on.
     ///
     /// # Errors
     /// Returns `not_found` when `late` and it holds no build it may take, and
@@ -899,9 +901,25 @@ impl ConfigStore {
         #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
         commit: String,
         late: bool,
+        verifying: Vec<String>,
     ) -> Result<serde_json::Value> {
         let claims = claims_of(claims)?;
-        self.run(move |store| store.github_close_cohort(&claims, &commit, late))
+        let verifying = verifying
+            .into_iter()
+            .map(|organization| OrganizationId::parse(organization).map_err(rpc_to_napi))
+            .collect::<Result<_>>()?;
+        self.run(move |store| store.github_close_cohort(&claims, &commit, late, &verifying))
+            .await
+    }
+
+    /// The Organizations whose builds run `runId` holds.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub async fn github_run_organizations(&self, run_id: i64) -> Result<serde_json::Value> {
+        let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
+        self.run(move |store| store.github_run_organizations(run_id))
             .await
     }
 
@@ -1069,8 +1087,10 @@ impl ConfigStore {
     /// run ended. `"waiting"` while its Machine can't read the grant, or when the start
     /// limit finds the run checked in, else `{ended: GithubSettled}`, whose `owed` says
     /// the run is owed a cancel. A grant Machine of another Cluster than `expect`'s
-    /// fails it at once. Only for run `runId`, the run the caller follows, by worker run
-    /// `runner`, which must own the Deployment.
+    /// fails it at once. A build under a rule ends Built only with what a Server issued
+    /// for its image, checked online with `follows.reader` for the head read, unless no
+    /// Server can check one early. Only for run `follows.runId`, the run the caller
+    /// follows, by worker run `follows.runner`, which must own the Deployment.
     ///
     /// # Errors
     /// Returns a storage error, `conflict` when it ended meanwhile or another run holds
@@ -1082,14 +1102,24 @@ impl ConfigStore {
         #[napi(ts_arg_type = "\"start_limit\" | \"budget\" | \"ended\"")] look: serde_json::Value,
         #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
-        runner: String,
-        run_id: i64,
+        #[napi(ts_arg_type = "{ runner: string; runId: number; reader: string | null }")]
+        follows: serde_json::Value,
     ) -> Result<serde_json::Value> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Follows {
+            runner: String,
+            run_id: u64,
+            reader: Option<String>,
+        }
         let (build, connections) = (github_id(&build)?, parse_connections(connections)?);
         let look = decode(look, "Expected a GitHub look")?;
         let expect = parse_expect(expect)?;
-        let run_id = u64::try_from(run_id)
-            .map_err(|_| napi::Error::from_reason("Expected a GitHub run id"))?;
+        let Follows {
+            runner,
+            run_id,
+            reader,
+        } = decode(follows, "Expected the run a walk follows")?;
         to_json(
             ployz::sdk::github_finish(
                 Arc::clone(&self.store),
@@ -1099,35 +1129,7 @@ impl ConfigStore {
                 expect,
                 runner,
                 run_id,
-            )
-            .await,
-        )
-    }
-
-    /// Check the image `build` ended Built with on a Machine while its token is fresh,
-    /// with `reader` for the Machine's head read, and keep the verified build it issued.
-    /// Resolves to whether it kept one: a build under no rule, or Machines too old to
-    /// check early, keep none.
-    ///
-    /// # Errors
-    /// Returns a storage error, a dial's failure or the Machine's refusal.
-    #[napi(ts_return_type = "Promise<boolean>")]
-    pub async fn github_verify_built(
-        &self,
-        build: String,
-        #[napi(ts_arg_type = "string | null")] reader: Option<String>,
-        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
-        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
-    ) -> Result<serde_json::Value> {
-        let (build, connections) = (github_id(&build)?, parse_connections(connections)?);
-        let expect = parse_expect(expect)?;
-        to_json(
-            ployz::sdk::github_verify_built(
-                Arc::clone(&self.store),
-                build,
                 reader.map(ployz_core::GithubToken::new),
-                connections,
-                expect,
             )
             .await,
         )

@@ -68,7 +68,7 @@ pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, COHORT_CLOSED, GitSource,
     GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubCohort, GithubEnd, GithubGrant,
     GithubHandOff, GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRerun, GithubRule,
-    GithubRun, GithubSettled, ImageToken, RunEnd, UNRESERVED, VerifiedClaim,
+    GithubRun, GithubSettled, ImageToken, ONE_BUILD_UNVERIFIED, RunEnd, UNRESERVED, VerifiedClaim,
 };
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
@@ -417,21 +417,6 @@ impl ConfigStore {
             .write(|tx| build::keep_verified(tx, deployment, runner, kept))
     }
 
-    /// Keep what a Server issued for the image GitHub build `id` ended Built with, once
-    /// it checked the build while its token was fresh. Kept only on a build that ended
-    /// Built with that image; answers whether it was. In-process only.
-    ///
-    /// # Errors
-    /// Returns `not_found` for an unknown build, or a storage error.
-    pub fn github_keep_verified(
-        &self,
-        id: &GithubBuildId,
-        kept: &VerifiedClaim,
-    ) -> Result<bool, RpcError> {
-        self.storage
-            .write(|tx| build::github_keep_verified(tx, id, kept))
-    }
-
     /// Record when steps of Deployment `deployment` ran, replacing what an earlier write
     /// said of the same step. Cloud writes the steps before a runner claims it, and the
     /// runner the rest. In-process only.
@@ -732,7 +717,8 @@ impl ConfigStore {
     }
 
     /// Run `claims` names takes every build it holds that pins `commit` in its one
-    /// check-in, or waits; see `build::github_close_cohort`.
+    /// check-in, or waits; see `build::github_close_cohort`. Of an Organization outside
+    /// `verifying` it takes one build.
     ///
     /// # Errors
     /// `not_found` when `late` and it holds no such build, `conflict` once it checked in.
@@ -741,9 +727,22 @@ impl ConfigStore {
         claims: &GithubClaims,
         commit: &str,
         late: bool,
+        verifying: &BTreeSet<OrganizationId>,
     ) -> Result<GithubCohort, RpcError> {
         self.storage
-            .write(|tx| build::github_close_cohort(tx, claims, commit, late))
+            .write(|tx| build::github_close_cohort(tx, claims, commit, late, verifying))
+    }
+
+    /// The Organizations whose builds run `run_id` holds.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_run_organizations(
+        &self,
+        run_id: u64,
+    ) -> Result<BTreeSet<OrganizationId>, RpcError> {
+        self.storage
+            .read(|tx| build::github_run_organizations(tx, run_id))
     }
 
     /// Which Deployment asks GitHub to run push run `run_id` again from `attempt`; see
@@ -863,9 +862,10 @@ impl ConfigStore {
         end: &GithubEnd,
         attempt: &str,
         owe: bool,
+        verified: Option<&VerifiedClaim>,
     ) -> Result<GithubSettled, RpcError> {
         self.storage
-            .write(|tx| build::github_settle(tx, id, run_id, end, attempt, owe))
+            .write(|tx| build::github_settle(tx, id, run_id, end, attempt, owe, verified))
     }
 
     /// Worker attempt `attempt` begins running Deployment `deployment`: numbered after

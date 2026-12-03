@@ -2207,11 +2207,9 @@ async fn built_proofs(
     let Some(signed) = &claimed.rule else {
         return proofs;
     };
-    let fresh_until = std::time::SystemTime::now() + FRESH_FOR;
+    let now = std::time::SystemTime::now();
     let fresh = |service: &ServiceName| {
-        (claimed.image_tokens.get(service))
-            .and_then(|token| unverified_expiry(&token.token))
-            .is_some_and(|expiry| expiry >= fresh_until)
+        (claimed.image_tokens.get(service)).is_some_and(|token| still_online(&token.token, now))
     };
     let mut verified = Vec::new();
     for (service, kept) in &claimed.verified {
@@ -2270,7 +2268,14 @@ async fn built_proofs(
     proofs
 }
 
-const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// How long an image token must still be valid for a Deploy to carry it to a Server,
+/// which re-reads the branch head with it. GitHub's tokens live five minutes.
+const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
+/// Whether a Server can still check `token` online after `now`, re-reading the head.
+pub(super) fn still_online(token: &str, now: std::time::SystemTime) -> bool {
+    unverified_expiry(token).is_some_and(|expiry| expiry >= now + FRESH_FOR)
+}
 
 /// The expiry `token` names in its claims, read without checking its signature.
 fn unverified_expiry(token: &str) -> Option<std::time::SystemTime> {

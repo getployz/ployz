@@ -1,5 +1,7 @@
 //! Builds handed to a GitHub Actions run, from its dispatch through its check-in and reports to its end.
 
+use std::collections::BTreeSet;
+
 use ployz_core::authority::{
     AutoDeployRule, BuiltImageDigest, CommitApproval, CommitAuthority, Signed,
 };
@@ -841,7 +843,8 @@ pub(crate) fn github_pass_on(
 /// walk's look or the run's final report. Only the attempt that owns the Deployment may,
 /// and only for the build's current run: anything else is `conflict`, and a newer
 /// attempt's `newer`. With `owe`, a run Cloud dispatched is owed a cancel in the same
-/// write: a run past its budget or its start limit.
+/// write: a run past its budget or its start limit. A Built end keeps `verified`, what a
+/// Server issued for its image, in the same write.
 pub(crate) fn github_settle(
     tx: &mut dyn Tx,
     id: &GithubBuildId,
@@ -849,6 +852,7 @@ pub(crate) fn github_settle(
     end: &GithubEnd,
     attempt: &str,
     owe: bool,
+    verified: Option<&super::VerifiedClaim>,
 ) -> Result<GithubSettled, RpcError> {
     let stored = deployment::locked(tx, &id.deployment)?;
     if !owns(tx, &stored, attempt)? {
@@ -857,6 +861,14 @@ pub(crate) fn github_settle(
     let row = github_row(tx, &stored, id)?;
     let run = row.building_on(run_id).map(|hold| hold.run().clone());
     let status = github_end(tx, id, Some(run_id), end)?;
+    if let Some(kept) = verified
+        && !super::github_keep_verified(tx, id, kept)?
+    {
+        return Err(error::conflict(
+            "A Server verified another image than this build's",
+            json!({}),
+        ));
+    }
     let owed = match run.filter(|run| owe && run.cancellable()) {
         Some(run) => self::owe(tx, id, &run).map(|()| true)?,
         None => false,
@@ -1285,14 +1297,32 @@ pub(crate) fn github_claim_rerun(
     })
 }
 
+/// Why a push's build passes on when its Organization's Servers can't check a build
+/// early, so its run builds one Service.
+pub const ONE_BUILD_UNVERIFIED: &str = "Your servers can't check a GitHub build before it deploys, so this push's run builds one service. Update Ployz on your servers to build every service in one run.";
+
+/// The Organizations whose builds run `run_id` holds.
+pub(crate) fn github_run_organizations(
+    tx: &mut dyn Tx,
+    run_id: u64,
+) -> Result<BTreeSet<OrganizationId>, RpcError> {
+    held_by_run(tx, run_id)?
+        .keys()
+        .map(|deployment| deployment::organization(tx, deployment))
+        .collect()
+}
+
 /// The push run `claims` names checks in at `commit`. While a Deployment that builds
 /// the commit may still hand it a build, or none is handed yet, it waits, unless
-/// `late`. Then it takes every build it holds and closes.
+/// `late`. Then it takes every build it holds and closes. Of an Organization outside
+/// `verifying`, whose Servers can't check a build early, it takes the first build alone
+/// and passes the others on.
 pub(crate) fn github_close_cohort(
     tx: &mut dyn Tx,
     claims: &GithubClaims,
     commit: &str,
     late: bool,
+    verifying: &BTreeSet<OrganizationId>,
 ) -> Result<GithubCohort, RpcError> {
     let run_id: u64 = claims
         .run_id
@@ -1318,7 +1348,9 @@ pub(crate) fn github_close_cohort(
     }
     let at = crate::storage::now().unsigned_abs();
     let mut accepted = Vec::new();
+    let mut single = BTreeSet::new();
     for (stored, services) in &locked {
+        let organization = deployment::organization(tx, &stored.summary.id)?;
         for (service, _) in services.iter() {
             let id = GithubBuildId {
                 deployment: stored.summary.id.clone(),
@@ -1336,6 +1368,13 @@ pub(crate) fn github_close_cohort(
                 && github_authorize(tx, &id, claims).is_ok()
                 && github_rule(tx, &id)?.is_some();
             if !takes {
+                continue;
+            }
+            if !verifying.contains(&organization) && !single.insert(organization.clone()) {
+                let end = GithubEnd::Unstarted {
+                    message: ONE_BUILD_UNVERIFIED.to_owned(),
+                };
+                github_end(tx, &id, Some(run_id), &end)?;
                 continue;
             }
             let github = GithubHold::Accepted { run, at };

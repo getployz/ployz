@@ -1080,6 +1080,12 @@ pub enum GithubFinish {
 /// another Cluster fails the build with the connection's sentence, since waiting won't
 /// change it. One that doesn't answer reads as unreachable.
 ///
+/// A build under a rule ends Built only once a Server checked its image online, with
+/// `reader` for the head read, and what the Server issued is kept in the same write.
+/// While no Server that can check it answers, it waits as long as its token can still
+/// be checked; then, or when no Server can check one early, it ends Built on its token
+/// alone. A Server's refusal fails it with why.
+///
 /// Only for run `run_id`, the run the caller follows, and worker attempt `attempt`, which
 /// must own the Deployment: the Store checks both in the write that ends it. A run past
 /// its budget or its start limit is owed a cancel in that write.
@@ -1087,6 +1093,7 @@ pub enum GithubFinish {
 /// # Errors
 /// Returns a storage error; the Store's `conflict` means the build already ended or
 /// another run holds it, and `newer` that another attempt owns the Deployment.
+#[expect(clippy::too_many_arguments, reason = "one look's inputs, passed once")]
 pub async fn github_finish(
     store: Arc<ConfigStore>,
     id: GithubBuildId,
@@ -1095,6 +1102,7 @@ pub async fn github_finish(
     expect: Option<ClusterExpectation>,
     attempt: String,
     run_id: u64,
+    reader: Option<ployz_core::GithubToken>,
 ) -> Result<GithubFinish, RpcError> {
     let build = match store_call(&store, {
         let id = id.clone();
@@ -1140,7 +1148,7 @@ pub async fn github_finish(
             false,
         ),
         First::ReadGrant(grant) => {
-            let read = inspect_grant(grant, connections, expect).await;
+            let read = inspect_grant(grant, connections.clone(), expect).await;
             let ended = build.ended.as_ref().map(|ended| match ended {
                 RunEnd::Built { platforms, .. } => EndedRun::Built(platforms),
                 RunEnd::Failed => EndedRun::Failed,
@@ -1176,15 +1184,34 @@ pub async fn github_finish(
                         },
                         free: None,
                     };
-                    GithubEnd::Built {
+                    let built = GithubEnd::Built {
                         receipt: serde_json::to_value(receipt).expect("a build receipt is JSON"),
+                    };
+                    let checked = Early {
+                        store: &store,
+                        id: &id,
+                        build: &build,
+                        machine: &grant.machine,
+                    };
+                    match checked.check(&pushed, reader, connections, expect).await? {
+                        Checked::Verified(kept) => {
+                            return settle(&store, id, run_id, built, attempt, owe, Some(*kept))
+                                .await;
+                        }
+                        Checked::Refused(why) => GithubEnd::Failed {
+                            message: format!("Your server refused the image GitHub built: {why}"),
+                        },
+                        Checked::Unanswered if checked.still_online() => {
+                            return Ok(GithubFinish::Waiting);
+                        }
+                        Checked::Unanswered | Checked::Unverifiable => built,
                     }
                 }
             };
             (end, false)
         }
     };
-    match settle(&store, id, run_id, end, attempt, owe).await {
+    match settle(&store, id, run_id, end, attempt, owe, None).await {
         // It checked in meanwhile: the next look finds it started. A newer attempt's
         // refusal is not that: the caller no longer follows the build.
         Err(error)
@@ -1198,81 +1225,155 @@ pub async fn github_finish(
     }
 }
 
-/// Check the image GitHub build `id` ended Built with on a Machine of `connections`
-/// while its token is fresh, with `reader` for the Machine's head read, and keep the
-/// verified build it issued for the build's Deployment and later ones. Answers whether
-/// it kept one. A build under no rule, one without a token, and a Machine too old to
-/// check one early keep nothing, and a Deploy carries the token as before.
-///
-/// # Errors
-/// Returns a storage error, a dial's failure or the Machine's refusal.
-pub async fn github_verify_built(
-    store: Arc<ConfigStore>,
-    id: GithubBuildId,
-    reader: Option<ployz_core::GithubToken>,
-    connections: Vec<Connection>,
-    expect: Option<ClusterExpectation>,
-) -> Result<bool, RpcError> {
-    use ployz_core::authority::{BuiltImageDigest, CommitSha, RuleEvidence, RuleProof};
-    let (built, rule) = store_call(&store, {
-        let id = id.clone();
-        move |store| Ok((store.github_input(&id)?, store.github_rule(&id)?))
-    })
-    .await?;
-    let (Some(token), Some(rule)) = (built.image_token, rule) else {
-        return Ok(false);
-    };
-    let signed = rule.signed().clone();
-    let terms = signed
-        .open()
-        .map_err(|error| RpcError::internal(error.to_string()))?;
-    let (Ok(image), Ok(commit)) = (
-        BuiltImageDigest::parse(&token.image),
-        CommitSha::parse(built.commit.as_str()),
-    ) else {
-        return Ok(false);
-    };
-    let namespace = super::preparation::frozen_intent(only(&built.input, &id.service)?)?.namespace;
-    let session = super::dial(connections, Arc::new(SystemConnector::default()), expect)
-        .await
-        .map_err(|error| RpcError::unavailable(error.to_string()))?;
-    let verified = async {
-        let contract = session.about().await?;
-        let (true, Some(ployz_core::Sealing::Held { public_key }), Some(attest)) = (
-            contract.supports(ployz_core::VERIFY_RULE_BUILD_CAPABILITY),
-            contract.sealing,
-            contract.attest,
-        ) else {
-            return Ok(None);
-        };
-        let Some(claim) = super::store_runner::token_claim(
-            &terms,
-            &id.service,
-            (public_key, attest),
-            (commit, image),
-            &token,
-        ) else {
-            return Ok(None);
-        };
-        let request = ployz_core::VerifyRuleBuildRequest {
-            proof: RuleProof {
-                rule: signed,
-                evidence: RuleEvidence::Online(ployz_core::GithubToken::new(token.token.clone())),
-                claim: Some(claim.clone()),
-                reader,
-            },
-            namespace,
-            service: id.service.clone(),
-        };
-        let verified = session.verify_rule_build(request).await?.verified;
-        Ok::<_, RpcError>(Some(ployz_store::VerifiedClaim { claim, verified }))
+/// What checking a build's image early on a Server found.
+enum Checked {
+    Verified(Box<ployz_store::VerifiedClaim>),
+    Refused(String),
+    /// No Server that can check it answered.
+    Unanswered,
+    /// It's under no rule, carries no token, or no Server can check one early.
+    Unverifiable,
+}
+
+/// A GitHub build whose Machine received `pushed`, to check on a Server before it ends.
+struct Early<'a> {
+    store: &'a Arc<ConfigStore>,
+    id: &'a GithubBuildId,
+    build: &'a ployz_store::GithubBuild,
+    /// The Machine that minted its grant, asked first.
+    machine: &'a ployz_core::MachineId,
+}
+
+impl Early<'_> {
+    fn token(&self) -> Option<&str> {
+        match &self.build.ended {
+            Some(RunEnd::Built {
+                image_token: Some(token),
+                ..
+            }) => Some(token.as_str()),
+            _ => None,
+        }
     }
-    .await;
-    session.close().await;
-    let Some(kept) = verified? else {
-        return Ok(false);
-    };
-    store_call(&store, move |store| store.github_keep_verified(&id, &kept)).await
+
+    fn still_online(&self) -> bool {
+        self.token().is_some_and(|token| {
+            super::store_runner::still_online(token, std::time::SystemTime::now())
+        })
+    }
+
+    /// Ask the grant's Machine, then each other Server, to check the image online.
+    async fn check(
+        &self,
+        pushed: &ployz_core::ImageDigest,
+        reader: Option<ployz_core::GithubToken>,
+        connections: Vec<Connection>,
+        expect: Option<ClusterExpectation>,
+    ) -> Result<Checked, RpcError> {
+        use ployz_core::authority::{
+            BuiltImageDigest, CommitAuthority, CommitSha, RuleEvidence, RuleProof,
+        };
+        let Some(token) = self.token() else {
+            return Ok(Checked::Unverifiable);
+        };
+        let (input, rule) = store_call(self.store, {
+            let id = self.id.clone();
+            move |store| Ok((store.github_input(&id)?, store.github_rule(&id)?))
+        })
+        .await?;
+        let Some(rule) = rule else {
+            return Ok(Checked::Unverifiable);
+        };
+        let signed = rule.signed().clone();
+        let terms = signed
+            .open()
+            .map_err(|error| RpcError::internal(error.to_string()))?;
+        let (Ok(image), Ok(commit)) = (
+            BuiltImageDigest::parse(&pushed.to_string()),
+            CommitSha::parse(input.commit.as_str()),
+        ) else {
+            return Ok(Checked::Unverifiable);
+        };
+        let token = ployz_store::ImageToken {
+            token: token.to_owned(),
+            image: pushed.to_string(),
+            generation: terms.generation,
+            authority: input
+                .approval
+                .map_or(CommitAuthority::Head, CommitAuthority::Approved),
+        };
+        let service = &self.id.service;
+        let namespace = super::preparation::frozen_intent(only(&input.input, service)?)?.namespace;
+        let (mut asked, others): (Vec<_>, Vec<_>) = connections
+            .into_iter()
+            .partition(|connection| connection.machine_id() == Some(self.machine));
+        asked.extend(others);
+        let mut unanswered = false;
+        for connection in asked {
+            let connector = Arc::new(SystemConnector::default());
+            let Ok(session) = super::dial(vec![connection], connector, expect).await else {
+                unanswered = true;
+                continue;
+            };
+            let checked = async {
+                let contract = session.about().await?;
+                let (true, Some(ployz_core::Sealing::Held { public_key }), Some(attest)) = (
+                    contract.supports(ployz_core::VERIFY_RULE_BUILD_CAPABILITY),
+                    contract.sealing,
+                    contract.attest,
+                ) else {
+                    return Ok(None);
+                };
+                let Some(claim) = super::store_runner::token_claim(
+                    &terms,
+                    service,
+                    (public_key, attest),
+                    (commit, image),
+                    &token,
+                ) else {
+                    return Ok(None);
+                };
+                let request = ployz_core::VerifyRuleBuildRequest {
+                    proof: RuleProof {
+                        rule: signed.clone(),
+                        evidence: RuleEvidence::Online(ployz_core::GithubToken::new(
+                            token.token.clone(),
+                        )),
+                        claim: Some(claim.clone()),
+                        reader: reader.clone(),
+                    },
+                    namespace: namespace.clone(),
+                    service: service.clone(),
+                };
+                let verified = session.verify_rule_build(request).await?.verified;
+                Ok::<_, RpcError>(Some(ployz_store::VerifiedClaim { claim, verified }))
+            }
+            .await;
+            session.close().await;
+            match checked {
+                Ok(Some(kept)) => return Ok(Checked::Verified(Box::new(kept))),
+                Ok(None) => {}
+                Err(error)
+                    if matches!(
+                        error.code,
+                        RpcErrorCode::Unauthenticated
+                            | RpcErrorCode::InvalidArgument
+                            | RpcErrorCode::Conflict
+                    ) =>
+                {
+                    return Ok(Checked::Refused(error.message));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "a Server could not check a GitHub build early");
+                    unanswered = true;
+                }
+            }
+        }
+        Ok(if unanswered {
+            Checked::Unanswered
+        } else {
+            Checked::Unverifiable
+        })
+    }
 }
 
 async fn settle(
@@ -1282,9 +1383,10 @@ async fn settle(
     end: GithubEnd,
     attempt: String,
     owe: bool,
+    verified: Option<ployz_store::VerifiedClaim>,
 ) -> Result<GithubFinish, RpcError> {
     store_call(store, move |store| {
-        store.github_settle(&id, run_id, &end, &attempt, owe)
+        store.github_settle(&id, run_id, &end, &attempt, owe, verified.as_ref())
     })
     .await
     .map(GithubFinish::Ended)
@@ -2013,6 +2115,7 @@ mod tests {
             None,
             "runner".into(),
             77,
+            None,
         )
         .await
         .unwrap();
@@ -2040,7 +2143,12 @@ mod tests {
             event_name: "push".into(),
         };
         store
-            .github_close_cohort(&claims, ployz_store::testing::shop::H1, true)
+            .github_close_cohort(
+                &claims,
+                ployz_store::testing::shop::H1,
+                true,
+                &[ployz_store::testing::shop::org()].into(),
+            )
             .unwrap();
         let (status, message) = finish(&store, &web).await;
         assert_eq!(

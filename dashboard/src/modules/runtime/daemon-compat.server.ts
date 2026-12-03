@@ -3,7 +3,7 @@ import type { Machine, MachineId, RuntimeView } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { organizationMachine } from "#/modules/machines/tables";
-import { viewServers, requirements, serversLacking, type Requirement } from "#/modules/runtime/daemon-compat";
+import { viewServers, requirements, serversLacking, serverSupports, type Requirement } from "#/modules/runtime/daemon-compat";
 import { OrganizationRuntime, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { entryLackingRuntimeRows } from "#/modules/runtime/ployz.server";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
@@ -35,5 +35,12 @@ const recordedName = (organizationId: string, machineId: MachineId) => Effect.ge
     .where(and(eq(organizationMachine.organizationId, organizationId), eq(organizationMachine.machineId, machineId))).limit(1);
   return row?.name ?? "one of your servers";
 }).pipe(Effect.orElseSucceed(() => "one of your servers"));
+
+/** Whether a Server of the Organization's Cluster lists the capability; false when Cloud can't read them. */
+export const someServerSupports = (organizationId: string, requirement: Requirement) => Effect.gen(function* () {
+  const read = yield* (yield* OrganizationRuntime).rows(organizationId);
+  if (read.kind !== "rows") return false;
+  return viewServers(read.view).some((machine) => serverSupports(machine, requirement) === true);
+}).pipe(withClusterBudget(SERVERS_CHECK_CLUSTER_BUDGET_MS), Effect.orElseSucceed(() => false));
 
 export const serversLackingEnsure = (organizationId: string) => serversLackingIn(organizationId, requirements.ensureContainer);

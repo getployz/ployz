@@ -2836,3 +2836,10 @@ fn an_image_tokens_expiry_reads_from_its_claims() {
     assert_eq!(unverified_expiry("not-a-token"), None);
     assert_eq!(unverified_expiry("header.e30.signature"), None);
 }
+
+#[test]
+fn a_token_github_just_minted_is_still_checked_online() {
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    assert!(still_online(&token_expiring(1_000_300), now));
+    assert!(!still_online(&token_expiring(1_000_060), now));
+}
