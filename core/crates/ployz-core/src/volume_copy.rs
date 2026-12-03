@@ -89,6 +89,11 @@ impl From<CreationKey> for String {
     }
 }
 
+/// The most old copies of one Service a Deploy retires without waiting for every proxy to
+/// drop them. A daemon advertising [`GONE_FENCED_CAPABILITY`] retries a request past that
+/// many fenced upstreams.
+pub const FENCED_RETIREMENTS: usize = 4;
+
 /// How long the Machine keeps a running Container out of ingress before it
 /// stops it. Patience, not a safety wait (DESIGN.md bet 6). The
 /// Machine does not check that any other Machine's proxy reloaded.
@@ -107,8 +112,7 @@ impl Drain {
     /// (evidence/drain/REPORT.md). 3 s is 2.1x and 1.5x those.
     pub const DEFAULT: Drain = Drain(3_000);
     /// What a Deploy sends for an old copy it removes without waiting for every proxy to
-    /// drop it. The owner's own proxy pass can wait 2 s behind the watcher's debounce, then
-    /// behind a pass already running, and take up to 1 s itself at 300 Services.
+    /// drop it.
     pub const FENCED: Drain = Drain(8_000);
     pub const MAX: Drain = Drain(30_000);
 

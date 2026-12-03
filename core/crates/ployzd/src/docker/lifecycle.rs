@@ -1410,9 +1410,6 @@ impl Lifecycle {
         Ok(true)
     }
 
-    /// Fences `container_id`'s addresses on the ployz bridge, its pin among them, while it
-    /// may still run, so a proxy still dialing it is reset at once and retries another copy.
-    /// The fence holds until the allocator hands an address out again.
     pub async fn fence(&self, container_id: &ContainerId) -> Result<(), Error> {
         let inspected = self.observation.ensure_managed(container_id).await?;
         self.docker

@@ -2,7 +2,7 @@ use super::cleanup;
 use super::report::{Left, left_by};
 use super::stop_first::{Withdrawn, leave_unstopped};
 use super::{Shared, machine_error, stop};
-use crate::deploy::cleanup::{EmptyPolicy, OldRoutes};
+use crate::deploy::cleanup::{EmptyPolicy, ProxyWait};
 use crate::deploy::machine_calls::CopyLifecycle;
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::machine_calls::SlotPolicy;
@@ -63,7 +63,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
                 client,
                 &copy,
                 EmptyPolicy::MayEmpty,
-                OldRoutes::Unlisted,
+                ProxyWait::UntilUnlisted,
                 AnonymousVolumes::keep(),
                 cancellation,
             )
@@ -195,7 +195,7 @@ impl LateStrays {
                 client,
                 copy,
                 EmptyPolicy::RequireOtherIn,
-                OldRoutes::Unlisted,
+                ProxyWait::UntilUnlisted,
                 AnonymousVolumes::keep(),
                 cancellation,
             )

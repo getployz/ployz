@@ -703,11 +703,7 @@ impl Installed {
     }
 
     /// Drains before the guard's turn, then stops under it while holding what the
-    /// guard's `check` returned. A copy the guard `fences` drains first until this
-    /// Machine's own Ingress Proxy dropped it, then is fenced while it still runs, and
-    /// drains on until idle within the same cap: new connections from a proxy still
-    /// behind are reset and retried on another copy, and those in flight can finish. A
-    /// fence that fails stops nothing. The guard's `drained` may refuse once the drain ends,
+    /// guard's `check` returned. The guard's `drained` may refuse once the drain ends,
     /// so a refusal it can already see returns the copy to ingress before the turn,
     /// which other work may hold long. A refusal from `withdraw`, `drained` or `check`
     /// stops nothing.
@@ -742,22 +738,9 @@ impl Installed {
             started + WITHDRAWAL_PROPAGATION,
             started + drain.as_duration(),
         );
-        if let Some(service) = guard.fences(&observed) {
-            let mut published = self.published_routes.clone();
-            let dropped = async {
-                tokio::time::sleep_until(spread).await;
-                while !own_proxy_dropped(&mut published, service, container) {
-                    let _ = published.changed().await;
-                }
-            };
-            if tokio::time::timeout_at(cap, dropped).await.is_err()
-                && !own_proxy_dropped(&mut self.published_routes.clone(), service, container)
-            {
-                tracing::warn!(
-                    "drain of {container} ended while this Server's proxy still routed it"
-                );
-            }
-            containers.lifecycle().fence(container).await?;
+        if let Some(service) = guard.fenced_service(&observed) {
+            self.fence_once_own_proxy_dropped(containers, container, service, spread, cap)
+                .await?;
         }
         let _ = tokio::time::timeout_at(cap, self.until_idle(containers, container, spread)).await;
         if let Err(refused) = guard.drained().await? {
@@ -808,28 +791,24 @@ impl Installed {
     }
 }
 
-/// Whether a stop toward `target` fences a copy at `rotation` before it stops: only a
-/// Gone of an Out copy. Out is terminal, so a fenced copy never serves again; a Held or
-/// Stopped copy may come back In, and a Pending one was never routed.
 fn fences_on_stop(target: &RotationTarget, rotation: &CopyRotation) -> bool {
     *target == RotationTarget::Gone && *rotation == CopyRotation::Out
 }
 
-/// Whether this Machine's own Ingress Proxy has published a config without `copy`. A watch
-/// whose sender is gone means this daemon runs no Ingress Proxy watcher.
 fn own_proxy_dropped(
-    published: &mut tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
+    published: Option<&mut tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
     service: &QualifiedService,
     copy: &ContainerId,
 ) -> bool {
-    let running = published.has_changed().is_ok();
-    let published = published.borrow_and_update();
-    let own = ployz_decide::retired_fence::OwnRoutes {
-        count: published.count,
-        routes: &published.routes,
-        confirmed: published.addresses.is_some(),
-    };
-    ployz_decide::retired_fence::own_proxy_dropped(running.then_some(&own), service, copy)
+    let published = published.map(|published| published.borrow_and_update());
+    let own = published
+        .as_ref()
+        .map(|published| ployz_decide::retired_fence::OwnRoutes {
+            publishes_since_start: published.count,
+            routes: &published.routes,
+            caddy_confirmed: published.addresses.is_some(),
+        });
+    ployz_decide::retired_fence::own_proxy_dropped(own.as_ref(), service, copy)
 }
 
 /// Ends once Docker no longer runs `container`, read every [`STOP_POLL`]. A read that
@@ -865,6 +844,37 @@ impl LocalMachine {
     /// Every Service copy joins the Ployz network, so its pid's tables list only its
     /// own sockets. A copy in the host's namespace would list the host's, and read
     /// busy until the cap.
+    async fn fence_once_own_proxy_dropped(
+        &self,
+        containers: &crate::docker::ContainerRuntime,
+        container: &ContainerId,
+        service: &QualifiedService,
+        spread: tokio::time::Instant,
+        cap: tokio::time::Instant,
+    ) -> Result<(), Error> {
+        let mut published = self.published_routes.clone();
+        let dropped = async {
+            tokio::time::sleep_until(spread).await;
+            let Some(published) = published.as_mut() else {
+                return;
+            };
+            while !own_proxy_dropped(Some(&mut *published), service, container) {
+                #[cfg(test)]
+                self.fence_parked.send_modify(|parked| *parked += 1);
+                if published.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        if tokio::time::timeout_at(cap, dropped).await.is_err()
+            && !own_proxy_dropped(published.as_mut(), service, container)
+        {
+            tracing::warn!("drain of {container} ended while this Server's proxy still routed it");
+        }
+        containers.lifecycle().fence(container).await?;
+        Ok(())
+    }
+
     async fn until_idle(
         &self,
         containers: &crate::docker::ContainerRuntime,
@@ -2600,8 +2610,7 @@ trait StopGuard {
 
     /// Whether a stop that ended a run records it.
     fn records(&self) -> bool;
-    /// The Service of a copy this stop fences once this Machine's own proxy dropped it.
-    fn fences(&self, observed: &ContainerObservation) -> Option<&QualifiedService>;
+    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService>;
     /// Takes the copy out of ingress, held until the stop ends.
     async fn withdraw(&self, local: &Installed)
     -> Result<Result<Withdrawal, Self::Refusal>, Error>;
@@ -2631,7 +2640,7 @@ impl<'a> StopGuard for Fence<'a> {
         false
     }
 
-    fn fences(&self, _: &ContainerObservation) -> Option<&QualifiedService> {
+    fn fenced_service(&self, _: &ContainerObservation) -> Option<&QualifiedService> {
         None
     }
 
@@ -2688,7 +2697,7 @@ impl<'a> StopGuard for Leaving<'a> {
         *self.target == RotationTarget::Stopped
     }
 
-    fn fences(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
+    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
         fences_on_stop(self.target, observed.rotation()).then_some(self.service)
     }
 

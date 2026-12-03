@@ -806,7 +806,7 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
         // Passive health checking: an upstream failing max_fails requests within
         // fail_duration is skipped until they expire, so one stray error never ejects a
         // Service's only upstream.
-        "health_checks": {"passive": {"fail_duration": nanos(Duration::from_secs(30)), "max_fails": 2}},
+        "health_checks": {"passive": {"fail_duration": nanos(Duration::from_secs(30)), "max_fails": MAX_FAILS}},
         // A powered-off upstream's Machine never answers the dial; give up fast and retry
         // another. A request sent on an idle kept-alive connection to it still waits about
         // 14s for retransmits. An upstream that accepts but never answers would keep its
@@ -821,14 +821,13 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
     })
 }
 
-/// How many times a request is retried against another available upstream. A fenced
-/// upstream refuses each dial at once and so holds no request, which `least_conn` then
-/// prefers until passive health skips it after its 2nd failure: `d` fenced upstreams fail
-/// `2d` dials before one reaches a live copy. A route of `n` upstreams lists at most `n − 1`
-/// fenced, so `2·(n−1)` retries cover them; a Deploy retires at most 4 copies of a Service
-/// without waiting for proxies to drop them, which the cap of 8 covers.
+const MAX_FAILS: usize = 2;
+
+/// A fenced upstream refuses each dial at once and so holds no request, which `least_conn`
+/// then prefers until passive health skips it after [`MAX_FAILS`] failures: `d` fenced
+/// upstreams fail `MAX_FAILS·d` dials before one reaches a live copy.
 fn retries(upstreams: usize) -> usize {
-    (2 * upstreams.saturating_sub(1)).clamp(3, 8)
+    (MAX_FAILS * upstreams.saturating_sub(1)).clamp(3, MAX_FAILS * ployz_core::FENCED_RETIREMENTS)
 }
 
 /// Caddy reads a bare number as nanoseconds.

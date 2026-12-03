@@ -4967,17 +4967,14 @@ fn recorded(
     steps
 }
 
-/// What a Server's daemon claims of the fence, in its Machine row.
 #[derive(Clone, Copy, Debug)]
-enum Claims {
+enum FenceClaim {
     Fence,
     Lacks,
     Nothing,
 }
 
-/// The plan that scales `client`'s copies of `api`, one per Server, to one, from a
-/// snapshot where the first Server claims `first` and every other claims the fence.
-fn scaled_to_one(client: &Scripted, first: Claims) -> crate::deploy::DeployPlan {
+fn scaled_to_one(client: &Scripted, first: FenceClaim) -> crate::deploy::DeployPlan {
     let mut snapshot = client.snapshot();
     let copies = u32::try_from(snapshot.containers.len()).unwrap();
     for copy in &mut snapshot.containers {
@@ -4989,11 +4986,13 @@ fn scaled_to_one(client: &Scripted, first: Claims) -> crate::deploy::DeployPlan 
         .unwrap();
     }
     for (index, observed) in snapshot.machines.iter_mut().enumerate() {
-        let claims = if index == 0 { first } else { Claims::Fence };
-        observed.machine.runtime.capabilities = match claims {
-            Claims::Fence => BTreeSet::from([ployz_core::GONE_FENCED_CAPABILITY.to_owned()]),
-            Claims::Lacks => BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
-            Claims::Nothing => BTreeSet::new(),
+        let claim = if index == 0 { first } else { FenceClaim::Fence };
+        observed.machine.runtime.capabilities = match claim {
+            FenceClaim::Fence => BTreeSet::from([ployz_core::GONE_FENCED_CAPABILITY.to_owned()]),
+            FenceClaim::Lacks => {
+                BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()])
+            }
+            FenceClaim::Nothing => BTreeSet::new(),
         };
     }
     let intent = crate::deploy::DeployIntent::apply_one(
@@ -5004,18 +5003,15 @@ fn scaled_to_one(client: &Scripted, first: Claims) -> crate::deploy::DeployPlan 
     crate::deploy::plan_deploy(&intent, &snapshot).unwrap()
 }
 
-/// A Deploy stops waiting for proxies to drop a Service's old copies only when every Server
-/// fences a removed copy and the Service retires few enough that a proxy still listing them
-/// all retries onto a live one.
 #[test]
 fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait() {
     let cases = [
-        (5, Claims::Fence, true),
-        (6, Claims::Fence, false),
-        (5, Claims::Lacks, false),
-        (5, Claims::Nothing, false),
+        (5, FenceClaim::Fence, true),
+        (6, FenceClaim::Fence, false),
+        (5, FenceClaim::Lacks, false),
+        (5, FenceClaim::Nothing, false),
     ];
-    for (copies, first, fenced) in cases {
+    for (copies, first, skips_wait) in cases {
         let mut client = Scripted::new(Vec::new());
         for index in 1..=copies {
             let hex = char::from_digit(index, 16).unwrap();
@@ -5029,15 +5025,13 @@ fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait(
             .count();
         assert_eq!(removals, copies as usize - 1, "{copies} copies");
         assert_eq!(
-            plan.facts().fenced.contains(&api()),
-            fenced,
+            plan.facts().skips_proxy_wait.contains(&api()),
+            skips_wait,
             "{copies} copies, first Server claims {first:?}"
         );
     }
 }
 
-/// A proxy that still lists an old copy no longer holds a fenced Service's start-first
-/// replace: the copy goes Out under LastIn, then Gone at once behind the longer drain.
 #[tokio::test(start_paused = true)]
 async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
     let machine = machine('1');
@@ -5048,13 +5042,13 @@ async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
         ..Scripted::new(vec![
             created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
             observed(Call::Inspect(machine, old), running()),
-            ok(Call::Retire(machine, old)),
+            ok(Call::RemoveFenced(machine, old)),
         ])
     }
     .with_copy(&machine, &old, CopyRotation::In);
     let plan = crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
         .with_machine_names(&[machine])
-        .with_fenced(&[api()]);
+        .with_skips_proxy_wait(&[api()]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
     let outcome = super::super::execute_operation_sequence(
@@ -5087,16 +5081,14 @@ async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
     );
 }
 
-/// A scale-down removes the copy a proxy still lists once every Server fences it. While
-/// one Server runs an older daemon, it waits for that proxy as before and leaves the copy.
 #[tokio::test(start_paused = true)]
 async fn a_scale_down_skips_the_wait_only_where_every_server_fences() {
-    for (first, removes) in [(Claims::Fence, true), (Claims::Lacks, false)] {
+    for (first, removes) in [(FenceClaim::Fence, true), (FenceClaim::Lacks, false)] {
         let (first_server, second) = (machine('1'), machine('2'));
         let (kept, removed) = (container('a'), container('b'));
         let mut steps = vec![observed(Call::Inspect(first_server, removed), running())];
         if removes {
-            steps.push(ok(Call::Retire(first_server, removed)));
+            steps.push(ok(Call::RemoveFenced(first_server, removed)));
         }
         let client = Scripted {
             withheld: BTreeMap::from([(api(), usize::MAX)]),
@@ -5127,8 +5119,6 @@ async fn a_scale_down_skips_the_wait_only_where_every_server_fences() {
     }
 }
 
-/// An old copy the group found already Out may have left through a path that never
-/// checked LastIn, so a fenced Service still waits for proxies to drop it.
 #[tokio::test(start_paused = true)]
 async fn a_fenced_replace_waits_on_an_old_copy_it_found_out() {
     let machine = machine('1');
@@ -5142,7 +5132,7 @@ async fn a_fenced_replace_waits_on_an_old_copy_it_found_out() {
     client.lingering.lock().unwrap().insert(old, usize::MAX);
     let plan = crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
         .with_machine_names(&[machine])
-        .with_fenced(&[api()]);
+        .with_skips_proxy_wait(&[api()]);
 
     let (outcome, warnings) = reported(&plan, &client, &CancellationToken::new()).await;
 
@@ -5162,8 +5152,6 @@ async fn a_fenced_replace_waits_on_an_old_copy_it_found_out() {
     client.assert_done();
 }
 
-/// Removing a Service may empty it, so no proxy has another copy to retry: its last
-/// copy waits for every proxy to drop it even when the Service is fenced.
 #[tokio::test(start_paused = true)]
 async fn a_fenced_service_removal_still_waits_for_proxies() {
     let machine = machine('1');
@@ -5181,7 +5169,7 @@ async fn a_fenced_service_removal_still_waits_for_proxies() {
     .with_copy(&machine, &old, CopyRotation::In);
     let plan = crate::deploy::DeployPlan::for_execution_test(plan, test_namespace())
         .with_machine_names(&[machine])
-        .with_fenced(&[api()]);
+        .with_skips_proxy_wait(&[api()]);
 
     let (outcome, _) = reported(&plan, &client, &CancellationToken::new()).await;
 

@@ -1305,11 +1305,11 @@ impl<'a> PlanFacts<'a> {
         *service != QualifiedService::system_ingress()
     }
 
-    fn old_routes(&self, service: &QualifiedService) -> cleanup::OldRoutes {
-        if self.facts.fenced.contains(service) {
-            cleanup::OldRoutes::Fenced
+    fn proxy_wait(&self, service: &QualifiedService) -> cleanup::ProxyWait {
+        if self.facts.skips_proxy_wait.contains(service) {
+            cleanup::ProxyWait::Skip
         } else {
-            cleanup::OldRoutes::Unlisted
+            cleanup::ProxyWait::UntilUnlisted
         }
     }
 

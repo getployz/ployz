@@ -7,8 +7,6 @@ use serde_json::json;
 
 use super::Runs;
 
-/// A Held or Stopped copy may come back In, so only a Gone of an Out copy is fenced
-/// before its stop.
 #[test]
 fn only_a_gone_of_an_out_copy_is_fenced_before_its_stop() {
     use ployz_core::{CopyRotation, DeploymentLogId, RotationTarget};
@@ -2762,8 +2760,6 @@ mod stopped_on_request {
         fixture.finish();
     }
 
-    /// A Gone of `fixture`'s copy, taken Out first, drained by `local` up to `drain`,
-    /// while the copy reads idle.
     async fn gone_out(
         fixture: &Fixture,
         local: &LocalMachine,
@@ -2797,7 +2793,6 @@ mod stopped_on_request {
         })
     }
 
-    /// This Machine's own Ingress Proxy, having published a config routing `copy`.
     fn own_proxy_routing(
         copy: ContainerId,
     ) -> (
@@ -2825,17 +2820,21 @@ mod stopped_on_request {
             .any(|(method, path)| *method == axum::http::Method::POST && path.contains("/stop"))
     }
 
-    /// An idle Out copy stops only once this Server's own proxy has published a config
-    /// without it, so the proxy never dials the removed address and hangs.
     #[tokio::test]
     async fn a_gone_of_an_out_copy_stops_once_its_own_proxy_dropped_it() {
         let fixture = Fixture::start().await;
         let (publish, published) = own_proxy_routing(fixture.id);
         let local = fixture.local.clone().with_published_routes(published);
+        let mut parked = local.fence_parked.subscribe();
 
         let removal = gone_out(&fixture, &local, Drain::FENCED).await;
-        // real-wait: the drain's floor is a real 1 s timer, and an idle copy stops at it.
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            parked.wait_for(|parked| *parked > 0),
+        )
+        .await
+        .expect("the drain waits on this Server's proxy past its floor")
+        .unwrap();
         assert!(
             !stop_sent(&fixture),
             "the copy stopped while this Server's proxy still routed it"
@@ -2853,7 +2852,6 @@ mod stopped_on_request {
         fixture.finish();
     }
 
-    /// A proxy that never drops the copy holds its removal only until the drain's cap.
     #[tokio::test]
     async fn a_gone_whose_own_proxy_never_drops_the_copy_ends_at_the_cap() {
         let fixture = Fixture::start().await;

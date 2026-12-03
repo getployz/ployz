@@ -32,7 +32,7 @@ use ts_rs::TS;
 
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 
-use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, OldRoutes, RotationFailure};
+use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
 use crate::deploy::{
     Approved, DeploySnapshot, MachineOperations, MoveEnd, MoveError, PlanError, PlanOptions,
     destinations, health_error, is_active_runtime, match_copies_to_rows, move_container, place_one,
@@ -1070,7 +1070,7 @@ pub(crate) async fn retire_old<C: MachineOperations>(
             client,
             old,
             &BTreeSet::from([*new]),
-            OldRoutes::Unlisted,
+            ProxyWait::UntilUnlisted,
             AnonymousVolumes::keep(),
             cancellation,
         )
@@ -1095,7 +1095,7 @@ pub(crate) async fn retire_old<C: MachineOperations>(
             client,
             old,
             EmptyPolicy::RequireOtherIn,
-            OldRoutes::Unlisted,
+            ProxyWait::UntilUnlisted,
             AnonymousVolumes::keep(),
             cancellation,
         )

@@ -1,7 +1,7 @@
 use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
-use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, OldRoutes, RotationFailure};
+use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
@@ -9,7 +9,7 @@ use futures_util::FutureExt;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, CopyRotation, Drain, ExecutionError, MachineAction, MachineId,
+    AnonymousVolumes, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
     QualifiedService, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,15 +68,11 @@ impl ListedPublishes {
     }
 }
 
-/// The old copies publishes took out of rotation, or that never went In. They retire
-/// once the Deploy's Outcome is out: each either no proxy routes any more, or, under
-/// [`OldRoutes::Fenced`], its owner drains until its own proxy drops it and resets new
-/// connections from any proxy still behind.
 struct Retirement {
     copy: cleanup::Copy,
     ask: AnonymousVolumes,
     running: bool,
-    drain: Drain,
+    proxy_wait: ProxyWait,
 }
 
 #[derive(Default)]
@@ -128,13 +124,13 @@ impl Retiring {
             join_all(
                 copies
                     .iter()
-                    .map(|Retirement { copy, ask, running, drain }| async {
+                    .map(|Retirement { copy, ask, running, proxy_wait }| async {
                         let (left, known_running) = if cancellation.is_cancelled() {
                             (Some(Left::Interrupted), *running)
                         } else {
                             tokio::select! {
                                 biased;
-                                removed = cleanup::remove(client, copy, *drain, *ask) => {
+                                removed = cleanup::remove(client, copy, proxy_wait.drain(), *ask) => {
                                     (left_unless_done(removed.map(cleanup::Rotated::from)), *running)
                                 }
                                 () = cancellation.cancelled() => (Some(Left::RemovalReplyInterrupted), false),
@@ -420,10 +416,10 @@ pub(super) async fn publish_group<C: MachineOperations>(
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
     let mut fenced = Vec::new();
-    let skips_wait = shared.plan.old_routes(service) == OldRoutes::Fenced;
+    let proxy_wait = shared.plan.proxy_wait(service);
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(None) if skips_wait && copy.rotation == CopyRotation::In => fenced.push(copy),
+            Ok(None) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn) => fenced.push(copy),
             Ok(None) => unlisting.push(copy),
             Ok(Some(refusal)) => {
                 shared.report.unfinished_removal(
@@ -502,11 +498,11 @@ pub(super) async fn publish_group<C: MachineOperations>(
     if switched && !(gone.is_empty() && fenced.is_empty()) {
         retiring(operations, progress, &new);
     }
-    let drains = gone
+    let retirements = gone
         .into_iter()
-        .map(|copy| (copy, Drain::DEFAULT))
-        .chain(fenced.into_iter().map(|copy| (copy, Drain::FENCED)));
-    shared.retiring.add(drains.map(|(copy, drain)| {
+        .map(|copy| (copy, ProxyWait::UntilUnlisted))
+        .chain(fenced.into_iter().map(|copy| (copy, ProxyWait::Skip)));
+    shared.retiring.add(retirements.map(|(copy, proxy_wait)| {
         let ask = asks
             .get(&copy.container_id)
             .copied()
@@ -515,7 +511,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
             running: running_old.contains(&copy.container_id),
             copy,
             ask,
-            drain,
+            proxy_wait,
         }
     }));
     match (unconfirmed, gapped) {

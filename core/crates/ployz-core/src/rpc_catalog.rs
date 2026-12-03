@@ -186,7 +186,7 @@ macro_rules! rpc_catalog {
                 BUILD_GRANT_RULE_CAPABILITY: ("ployz.build.grant.rule.v1", Always),
                 /// A Machine that takes no ingress and runs no Ingress Proxy closes its Caddy config and says so in its `proxy:` row, and `ReadRoutes`, `ReadRoutesBatch`, the LastIn guard and the boot pass skip a Machine whose row says so. It drops its own route acks only once every Machine advertises this.
                 INGRESS_DISABLE_CAPABILITY: ("ployz.ingress.disable.v1", Cluster),
-                /// A `Gone` of an Out copy drains until this daemon's own Ingress Proxy has published a config without it, then resets new TCP connections to its address until the address is handed out again. This Machine's Ingress Proxy retries a refused dial on up to 8 other upstreams.
+                /// A `Gone` of an Out copy drains until this daemon's own Ingress Proxy has published a config without it, then resets new TCP connections to its address until the address is handed out again. This Machine's Ingress Proxy retries a refused dial past [`FENCED_RETIREMENTS`] fenced upstreams.
                 GONE_FENCED_CAPABILITY: ("ployz.container.gone-fenced.v1", Container),
                 /// `SetIngressDoors` takes the Tunnel Door with a `sealed_token`, and places the Tunnel Connector.
                 SET_INGRESS_TUNNEL_CAPABILITY: ("ployz.ingress.tunnel.v1", Cluster),

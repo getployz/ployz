@@ -50,12 +50,9 @@ pub const fn disarms(remove: Remove) -> bool {
 /// What this daemon process's own Ingress Proxy has published since it started.
 #[derive(Clone, Copy, Debug)]
 pub struct OwnRoutes<'a> {
-    /// How many publishes this process made; 0 until its first after a start.
-    pub count: u64,
-    /// The copies its last publish routed, by Service.
+    pub publishes_since_start: u64,
     pub routes: &'a BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
-    /// Whether this process has confirmed what Caddy serves.
-    pub confirmed: bool,
+    pub caddy_confirmed: bool,
 }
 
 /// Whether this Machine's own Ingress Proxy has published a config without `copy`, so a
@@ -71,8 +68,8 @@ pub fn own_proxy_dropped(
     let Some(own) = own else {
         return true;
     };
-    own.count > 0
-        && own.confirmed
+    own.publishes_since_start > 0
+        && own.caddy_confirmed
         && own
             .routes
             .get(service)
@@ -139,10 +136,10 @@ mod own_proxy_tests {
         let listing = BTreeMap::from([(api(), BTreeSet::from([old, new]))]);
         let dropped = BTreeMap::from([(api(), BTreeSet::from([new]))]);
         let disabled = BTreeMap::new();
-        let routes = |count, routes, confirmed| OwnRoutes {
-            count,
+        let routes = |publishes_since_start, routes, caddy_confirmed| OwnRoutes {
+            publishes_since_start,
             routes,
-            confirmed,
+            caddy_confirmed,
         };
         let cases = [
             ("no proxy", None, true),
