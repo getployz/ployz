@@ -104,10 +104,8 @@ type FakeMachine = {
   stateless?: boolean;
   silent?: boolean;
   lacks?: string;
-  /** What its daemon describes itself as serving. */
   capabilities?: string[];
-  /** What the entry's replicated frame lists for it, when that lags `capabilities`. */
-  framed?: string[];
+  replicatedCapabilities?: string[];
   copy: VolumeCopy | null;
   /** Writes since the writer's newest snapshot: a Snapshot takes a new one only while this is above zero. */
   writes?: number;
@@ -427,7 +425,7 @@ describe("volume runs", () => {
       const fault = frameFault?.(++frames) ?? false;
       return fault !== false ? foldRuntimeRows(() => answering(fault), fakeRuntimeRows(), fault === true ? 1 : timeoutMs) : Effect.succeed({
       machines: machines.map((fake) => ({
-        machine: { id: fake.id ?? idOf(fake.name), name: fake.name, labels: fake.region === undefined ? {} : { region: fake.region }, public_key: Array.from({ length: 32 }, (_, index) => index), accepts_services: fake.closed !== true, runtime: { daemon_version: fake.lacks ?? "", capabilities: fake.framed ?? fake.capabilities ?? ON_PLOYZ_04, storage: {
+        machine: { id: fake.id ?? idOf(fake.name), name: fake.name, labels: fake.region === undefined ? {} : { region: fake.region }, public_key: Array.from({ length: 32 }, (_, index) => index), accepts_services: fake.closed !== true, runtime: { daemon_version: fake.lacks ?? "", capabilities: fake.replicatedCapabilities ?? fake.capabilities ?? ON_PLOYZ_04, storage: {
           storage: fake.stateless === true ? { state: "stateless" } : fake.pool ? { state: "pool", size_bytes: 1, used_bytes: 0, free_bytes: 1 } : { state: "ready" },
           observed_at_unix_seconds: 0,
         } } },
@@ -3411,7 +3409,7 @@ describe("volume runs", () => {
 
     describe("when the Cluster's report of fsn-2 still lists keep-written after its Ployz went back to one without it", () => {
       const staleReport = () => {
-        named("fsn-2").framed = ON_PLOYZ_04;
+        named("fsn-2").replicatedCapabilities = ON_PLOYZ_04;
         named("fsn-2").capabilities = withoutKeep;
       };
 
