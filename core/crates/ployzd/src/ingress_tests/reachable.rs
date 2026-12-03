@@ -112,6 +112,16 @@ fn pass(
     down: &[MachineId],
     routed: &ProxyRoutes,
 ) -> Pass {
+    pass_beside(copies, &BTreeSet::new(), down, routed)
+}
+
+/// [`pass`] with `incomplete` rows the replica holds without every column.
+fn pass_beside(
+    copies: impl IntoIterator<Item = ContainerObservation>,
+    incomplete: &BTreeSet<ContainerId>,
+    down: &[MachineId],
+    routed: &ProxyRoutes,
+) -> Pass {
     let containers: Vec<ServiceContainer> = service_containers(copies);
     // The helper marks any Machine Down, even the projection's own, which `Reach` never does.
     let mut reach = Reach::new(machine('f'));
@@ -120,6 +130,7 @@ fn pass(
     let (routes, projection) = next_pass(
         &local(),
         &containers,
+        incomplete,
         &BTreeMap::new(),
         &reach,
         &KeptNames::default(),
@@ -315,14 +326,37 @@ fn a_stopped_copy_on_a_down_machine_stays_in_caddy() {
 }
 
 #[test]
-fn a_routed_copy_out_of_view_stays_in_caddy() {
-    let next = pass(
+fn a_routed_copy_whose_row_is_incomplete_stays_in_caddy() {
+    let routed = copy(1, machine('a'), CopyRotation::In).container_id;
+    let next = pass_beside(
         [copy(2, machine('b'), CopyRotation::Pending)],
+        &BTreeSet::from([routed]),
         &[],
         &first_routed(),
     );
 
     assert_eq!(next.dialed, Some(BTreeSet::from([1])));
+}
+
+/// A proxy carries a copy on a Down Machine while its sibling enters. Once the copy's
+/// row is deleted, as when its Server is removed, no later pass dials it.
+#[test]
+fn a_carried_copy_whose_row_is_deleted_never_comes_back_into_the_route() {
+    let entering = copy(2, machine('b'), CopyRotation::Pending);
+    let carried = pass(
+        [copy(1, machine('a'), CopyRotation::In), entering.clone()],
+        &[machine('a')],
+        &first_routed(),
+    );
+    assert_eq!(carried.dialed, Some(BTreeSet::from([1])));
+
+    let mut routes = carried.routes;
+    for _ in 0..2 {
+        let next = pass([entering.clone()], &[machine('a')], &routes);
+        assert_eq!(routed_ids(&next.routes), BTreeSet::new());
+        assert_eq!(next.dialed, Some(BTreeSet::new()));
+        routes = next.routes;
+    }
 }
 
 /// A name kept by its row alone, after every signed copy of it is gone, still keeps an
@@ -338,6 +372,7 @@ fn an_unsigned_copy_of_a_kept_name_publishes_no_hostname_once_its_signed_copies_
     let (routes, projection) = next_pass(
         &local(),
         &service_containers([free]),
+        &BTreeSet::new(),
         &BTreeMap::new(),
         &Reach::new(machine('a')),
         &kept,

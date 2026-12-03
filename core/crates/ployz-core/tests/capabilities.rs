@@ -225,6 +225,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
     ),
     (
+        "ployz.ingress.disable.v1",
+        "gated: `server set --accepts-ingress=false` removes the web server only when every Server advertises it, and a Server without ingress drops its route acks only then, so an older daemon never waits on acks that were dropped",
+    ),
+    (
         "ployz.serving.routed-addresses.v1",
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
     ),

@@ -116,6 +116,13 @@ fn observed(
             observations: machines.iter().map(|machine| (*machine).clone()).collect(),
             incomplete_ids: Vec::new(),
         },
+        &machines
+            .iter()
+            .filter(|machine| {
+                !machine.accepts_ingress && !routes.keys().any(|(acker, _)| *acker == machine.id)
+            })
+            .map(|machine| machine.id)
+            .collect(),
         &local.id,
         Some(&states),
     );
@@ -930,7 +937,9 @@ async fn a_row_and_an_answer_are_confirmed_alike_by_the_pass_and_the_predicate()
         host.answers.clear();
         host.answers
             .extend(answer.clone().map(|answer| (stored.container_id, answer)));
-        let by_pass = super::confirmed(&host, &stored, Instant::now()).await;
+        let by_pass = super::confirmed(&host, &stored, Instant::now())
+            .await
+            .map(|(spec, _)| spec);
         let by_predicate =
             answer.and_then(|answer| crate::mesh_peer::confirmed_row(&stored, answer));
         assert_eq!(by_pass.is_some(), confirmed);
@@ -1106,6 +1115,129 @@ async fn stale_own_row_does_not_ack() {
         host.wants().is_empty(),
         "this Machine's row predates its power-off, and its ingress has not acked the Service since"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_whose_proxy_is_disabled_holds_nothing_back() {
+    let mut cluster = Cluster::new();
+    cluster.proxy.accepts_ingress = false;
+    let observed = observed(
+        &cluster.local,
+        &[&cluster.local, &cluster.peer, &cluster.proxy],
+        &[],
+        vec![cluster.old.clone(), cluster.new.clone()],
+        routes(&[
+            (&cluster.local, &[&cluster.new]),
+            (&cluster.peer, &[&cluster.new]),
+        ]),
+    );
+
+    assert_eq!(
+        pass(&cluster.local, observed).await,
+        vec![out(&cluster.old)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_without_ingress_that_still_acks_must_ack_the_new_copy() {
+    let mut cluster = Cluster::new();
+    cluster.proxy.accepts_ingress = false;
+    let observed = observed(
+        &cluster.local,
+        &[&cluster.local, &cluster.peer, &cluster.proxy],
+        &[],
+        vec![cluster.old.clone(), cluster.new.clone()],
+        routes(&[
+            (&cluster.local, &[&cluster.new]),
+            (&cluster.peer, &[&cluster.new]),
+            (&cluster.proxy, &[&cluster.old]),
+        ]),
+    );
+
+    assert!(pass(&cluster.local, observed).await.is_empty());
+}
+
+fn exited(copy: &ContainerObservation) -> ContainerObservation {
+    let mut parts = ployz_core::ContainerObservationParts::from(copy.clone());
+    parts.runtime = ContainerRuntimeObservation::Exited { code: 1 };
+    ContainerObservation::try_from(parts).unwrap()
+}
+
+fn without_proxies(newer: impl FnOnce(&Cluster) -> ContainerObservation) -> (Cluster, Observed) {
+    proxyless(|cluster| vec![cluster.old.clone(), newer(cluster)])
+}
+
+fn proxyless(copies: impl FnOnce(&Cluster) -> Vec<ContainerObservation>) -> (Cluster, Observed) {
+    let mut cluster = Cluster::new();
+    for machine in [&mut cluster.local, &mut cluster.peer, &mut cluster.proxy] {
+        machine.accepts_ingress = false;
+    }
+    let observed = observed(
+        &cluster.local,
+        &[&cluster.local, &cluster.peer, &cluster.proxy],
+        &[],
+        copies(&cluster),
+        BTreeMap::new(),
+    );
+    (cluster, observed)
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_proxy_an_exited_old_copy_beside_a_serving_newer_one_retires() {
+    let (cluster, observed) = proxyless(|cluster| vec![exited(&cluster.old), cluster.new.clone()]);
+
+    assert_eq!(
+        pass(&cluster.local, observed).await,
+        vec![out(&cluster.old)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_proxy_a_serving_newer_copy_retires_the_old_one() {
+    let (cluster, observed) = without_proxies(|cluster| cluster.new.clone());
+
+    assert_eq!(
+        pass(&cluster.local, observed).await,
+        vec![out(&cluster.old)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_proxy_an_exited_newer_copy_retires_nothing() {
+    let (cluster, observed) = without_proxies(|cluster| exited(&cluster.new));
+
+    assert!(pass(&cluster.local, observed).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_proxy_a_newer_copy_its_owner_reports_exited_retires_nothing() {
+    let (cluster, observed) = without_proxies(|cluster| cluster.new.clone());
+    let own = own_acks(&cluster.local, &observed);
+    let mut host = FakeHost::new(&cluster.local, observed);
+    host.answers
+        .insert(cluster.new.container_id, exited(&cluster.new));
+
+    run(host.clone(), synced(), published(own)).await;
+
+    assert!(host.wants().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_proxy_a_silent_newest_sibling_blocks_retirement() {
+    let mut twin = None;
+    let (cluster, observed) = proxyless(|cluster| {
+        let copy = newer_image(copy(3, &cluster.proxy, 2));
+        twin = Some(copy.clone());
+        vec![cluster.old.clone(), cluster.new.clone(), copy]
+    });
+    let twin = twin.unwrap();
+    let own = own_acks(&cluster.local, &observed);
+    let mut host = FakeHost::new(&cluster.local, observed);
+    host.answers.remove(&twin.container_id);
+
+    run(host.clone(), synced(), published(own)).await;
+
+    assert!(host.wants().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
