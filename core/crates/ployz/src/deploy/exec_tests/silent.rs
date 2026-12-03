@@ -15,7 +15,7 @@ enum Silent {
     NeverSettles,
 }
 
-fn holder(hex: char) -> Machine {
+pub(super) fn holder(hex: char) -> Machine {
     Machine {
         id: machine(hex),
         name: MachineName::parse(format!("machine-{hex}")).unwrap(),

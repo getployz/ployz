@@ -669,16 +669,9 @@ pub(super) async fn route_new<C: MachineOperations>(
     // must see the new copies acked before it lets that copy Out, is asked on its own
     // before each Out.
     let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
-    let waited = cleanup::wait_listed_beside(
-        client,
-        None,
-        service,
-        &ids,
-        shared.plan.gaps(),
-        cancellation,
-        |_| {},
-    )
-    .await;
+    let gaps = shared.plan.ack_gaps(cancellation).await;
+    let waited =
+        cleanup::wait_listed_beside(client, None, service, &ids, &gaps, cancellation, |_| {}).await;
     if matches!(
         waited,
         Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_))

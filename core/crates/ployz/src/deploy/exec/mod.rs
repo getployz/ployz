@@ -1273,6 +1273,17 @@ impl<'a> PlanFacts<'a> {
         &self.facts.acks_unwritten
     }
 
+    /// [`Self::gaps`] and each Server whose census call, run to its deadline, went
+    /// unanswered the same way.
+    async fn ack_gaps(&self, cancellation: &CancellationToken) -> BTreeSet<MachineId> {
+        let mut gaps = self.gaps().clone();
+        tokio::select! {
+            silent = self.facts.census_tail.silent() => gaps.extend(silent),
+            () = cancellation.cancelled() => {}
+        }
+        gaps
+    }
+
     fn service(&self, name: &ServiceName) -> QualifiedService {
         QualifiedService::new(self.namespace.clone(), name.clone())
     }

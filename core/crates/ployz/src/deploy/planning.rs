@@ -144,6 +144,8 @@ pub(super) struct Facts {
     /// keeps serving its last routes and nothing writes their ack, so no publish waits
     /// on them.
     pub(super) acks_unwritten: BTreeSet<MachineId>,
+    /// The census calls a scoped plan went without, each still running to its deadline.
+    pub(super) census_tail: super::pipeline::CensusTail,
     /// The Namespace's copy at the highest gen the snapshot listed, which every new copy
     /// of this run is numbered above.
     pub(super) newest_copy: Option<ContainerObservation>,
@@ -261,6 +263,11 @@ impl DeployPlan {
                 (*id, name)
             })
             .collect();
+        self
+    }
+
+    pub(super) fn with_census_tail(mut self, tail: super::pipeline::CensusTail) -> Self {
+        self.facts.census_tail = tail;
         self
     }
 
@@ -882,6 +889,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             strays: planned.strays,
+            census_tail: super::pipeline::CensusTail::default(),
         },
     }
 }

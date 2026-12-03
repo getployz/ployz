@@ -175,8 +175,16 @@ mod scoped {
     }
 
     async fn plan(fleet: &FakeFleet, intent: &DeployIntent) -> DeployPlan {
+        let mut client = entry(fleet).await;
+        let machines = client.machines().await.unwrap();
+        super::plan_gathered(&mut client, machines, intent)
+            .await
+            .unwrap()
+    }
+
+    async fn entry(fleet: &FakeFleet) -> crate::connect::Client {
         let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
-        let mut client = crate::connect::connect_selected_with(
+        crate::connect::connect_selected_with(
             crate::context::SelectedConnections {
                 source: crate::context::ConnectionSource::Direct,
                 connections: vec![crate::context::Connection::unix(socket).unwrap()],
@@ -184,11 +192,11 @@ mod scoped {
             std::sync::Arc::new(crate::connect::SystemConnector::default()),
         )
         .await
-        .unwrap();
-        let machines = client.machines().await.unwrap();
-        super::plan_gathered(&mut client, machines, intent)
-            .await
-            .unwrap()
+        .unwrap()
+    }
+
+    fn m7() -> MachineId {
+        MachineId::parse(format!("{:032x}", 8)).unwrap()
     }
 
     fn replaced(plan: &DeployPlan) -> usize {
@@ -456,5 +464,57 @@ mod scoped {
         assert_eq!(replaced(&plan), 3);
         assert_eq!(plan.preview().prune_refusal, Some(PruneRefusal::Unadmitted));
         assert!(retired(&plan).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_census_call_that_times_out_after_the_plan_leaves_a_gap() {
+        let homes = homes(8).await;
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(
+            fleet(8, &homes),
+            serde_json::from_value(json!({
+                "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
+            }))
+            .unwrap(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let plan = plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+        assert!(plan.facts().acks_unwritten.is_empty());
+
+        assert_eq!(
+            plan.facts().census_tail.silent().await,
+            BTreeSet::from([m7()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_census_call_answered_after_the_plan_leaves_no_gap() {
+        let homes = homes(8).await;
+        let sockets = tempfile::tempdir().unwrap();
+        let fleet = FakeFleet::start(
+            fleet(8, &homes),
+            serde_json::from_value(json!({
+                "faults": [{"fault": "stall", "machine": "m7", "command": "list_containers"}],
+            }))
+            .unwrap(),
+            sockets.path(),
+            None,
+        )
+        .unwrap();
+        let plan = plan(&fleet, &intent(AdmittedPrune::Unbound)).await;
+        assert_eq!(
+            plan.preview().prune_refusal,
+            Some(PruneRefusal::IncompleteSnapshot)
+        );
+
+        fleet.release_stalls();
+
+        assert!(plan.facts().census_tail.silent().await.is_empty());
     }
 }

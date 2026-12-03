@@ -656,7 +656,9 @@ async fn plan_scoped(
     };
     let scope = planning::scope(intent, view, machines)?;
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
-    let cut = vouch_for_unasked(census.cut(), &scope)?;
+    let (cut, ends) = census.cut();
+    let cut = vouch_for_unasked(cut, &scope)?;
+    let tail = CensusTail::of(&snapshot, &cut, ends);
     let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
     snapshot.census = Some(super::Census {
         containers: cut.containers,
@@ -668,7 +670,9 @@ async fn plan_scoped(
         snapshot.known_namespace_holders = namespace_holders(view, intent);
     }
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
-    let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
+    let plan = plan_deploy(intent, &snapshot)
+        .map_err(|error| refused(error.into()))?
+        .with_census_tail(tail);
     planning::witnessed(&plan, &snapshot, intent)?;
     finish_preview(client, &snapshot, intent, plan)
         .await
@@ -866,33 +870,36 @@ struct CensusCut {
     missed: BTreeMap<MachineId, RpcError>,
 }
 
+type CensusEnd = tokio::sync::watch::Receiver<Option<Result<(), RpcError>>>;
+
 struct CensusLane {
     calls: tokio::task::JoinSet<(
         MachineId,
         Result<Vec<ployz_core::ContainerObservation>, RpcError>,
     )>,
-    required: BTreeSet<MachineId>,
+    ends: BTreeMap<MachineId, CensusEnd>,
 }
 
 impl CensusLane {
     fn start(client: &Client, machines: &[MachineObservation], namespace: &Namespace) -> Self {
         let mut calls = tokio::task::JoinSet::new();
-        let mut required = BTreeSet::new();
+        let mut ends = BTreeMap::new();
         for machine in machines.iter().filter(|machine| machine.invites_rpc()) {
             let id = machine.machine.id;
-            required.insert(id);
+            let (end, ended) = tokio::sync::watch::channel(None);
+            ends.insert(id, ended);
             let (client, namespace) = (client.clone(), namespace.clone());
             calls.spawn(async move {
-                (
-                    id,
-                    crate::cluster::list_namespace_on(client, id, namespace).await,
-                )
+                let listed = crate::cluster::list_namespace_on(client, id, namespace).await;
+                end.send_replace(Some(listed.as_ref().map(|_| ()).map_err(Clone::clone)));
+                (id, listed)
             });
         }
-        Self { calls, required }
+        Self { calls, ends }
     }
 
-    fn cut(mut self) -> CensusCut {
+    /// What answered by now. The calls still out run on to their own deadlines.
+    fn cut(mut self) -> (CensusCut, BTreeMap<MachineId, CensusEnd>) {
         let mut cut = CensusCut::default();
         while let Some(joined) = self.calls.try_join_next() {
             let Ok((machine, listed)) = joined else {
@@ -908,9 +915,9 @@ impl CensusLane {
                 }
             }
         }
-        for machine in self.required {
-            if !cut.answered.contains(&machine) {
-                cut.missed.entry(machine).or_insert_with(|| {
+        for machine in self.ends.keys() {
+            if !cut.answered.contains(machine) {
+                cut.missed.entry(*machine).or_insert_with(|| {
                     RpcError::unanswered_target(
                         ployz_core::RpcErrorCode::Unavailable,
                         "it didn't answer before the deploy was planned".into(),
@@ -918,7 +925,69 @@ impl CensusLane {
                 });
             }
         }
-        cut
+        self.calls.detach_all();
+        (cut, self.ends)
+    }
+}
+
+/// The census calls a scoped plan missed on Up Servers its listing skipped. Every
+/// Server's proxy observes routes, so a publish waits on each one's ack unless its call
+/// ends unanswered as a listing that leaves it a gap would.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CensusTail {
+    ends: BTreeMap<MachineId, (MachineObservation, CensusEnd)>,
+}
+
+impl CensusTail {
+    fn of(
+        snapshot: &DeploySnapshot,
+        cut: &CensusCut,
+        mut ends: BTreeMap<MachineId, CensusEnd>,
+    ) -> Self {
+        Self {
+            ends: cut
+                .missed
+                .keys()
+                .filter(|machine| snapshot.unasked.contains(machine))
+                .filter_map(|machine| {
+                    let observed = snapshot.machine(*machine).filter(|observed| {
+                        observed.membership == ployz_core::MembershipObservation::Up
+                    })?;
+                    Some((*machine, (observed.clone(), ends.remove(machine)?)))
+                })
+                .collect(),
+        }
+    }
+
+    /// `machine`'s call, with the sender that ends it.
+    #[cfg(test)]
+    pub(super) fn ending(
+        machine: MachineObservation,
+    ) -> (
+        Self,
+        tokio::sync::watch::Sender<Option<Result<(), RpcError>>>,
+    ) {
+        let (end, ended) = tokio::sync::watch::channel(None);
+        let ends = BTreeMap::from([(machine.machine.id, (machine, ended))]);
+        (Self { ends }, end)
+    }
+
+    /// Each Server whose call ended unanswered, once every call has ended.
+    pub(super) async fn silent(&self) -> BTreeSet<MachineId> {
+        let mut silent = BTreeSet::new();
+        for (machine, (observed, end)) in &self.ends {
+            let mut end = end.clone();
+            let Ok(ended) = end.wait_for(Option::is_some).await else {
+                continue;
+            };
+            if let Some(Err(error)) = &*ended
+                && super::listing_gap(error)
+                && !super::dropped_large_packets(observed, error)
+            {
+                silent.insert(*machine);
+            }
+        }
+        silent
     }
 }
 

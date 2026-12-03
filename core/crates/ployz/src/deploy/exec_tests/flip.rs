@@ -2063,6 +2063,84 @@ async fn an_undialed_servers_proxy_does_not_hold_the_switch_and_its_routes_keep_
     client.assert_done();
 }
 
+/// An Up Server a scoped plan's census missed, whose daemon is stopped: its call times
+/// out at its deadline, and from then its proxy holds the switch no more than a gap's.
+#[tokio::test(start_paused = true)]
+async fn a_census_call_that_times_out_makes_its_server_a_gap() {
+    let (outcome, warnings, took) = census_missed(Err(RpcError::unanswered_target(
+        RpcErrorCode::Unavailable,
+        "it didn't answer".into(),
+    )))
+    .await;
+
+    assert!(took < cleanup::STRAGGLER_WAIT, "{took:?}");
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::Unconfirmed)])
+    );
+    assert!(
+        warnings.contains(&left_running(
+            &container('a'),
+            "machine-1",
+            "proxy on machine-2 did not confirm"
+        )),
+        "{warnings:?}"
+    );
+}
+
+/// A census call that answers after the plan shows a Server that takes calls, so the
+/// switch waits on its proxy as on any other.
+#[tokio::test(start_paused = true)]
+async fn a_census_call_answered_late_leaves_its_server_waited_on() {
+    let (_, _, took) = census_missed(Ok(())).await;
+
+    assert!(took >= cleanup::STRAGGLER_WAIT, "{took:?}");
+}
+
+/// A start-first replacement on machine-1 while machine-2's proxy acks nothing, and
+/// machine-2's census call ends with `end` at its deadline.
+async fn census_missed(
+    end: Result<(), RpcError>,
+) -> (
+    DeployOutcome<ExecutionError>,
+    Vec<String>,
+    std::time::Duration,
+) {
+    let (machine, missed) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let client = Scripted {
+        acks: BTreeMap::from([(missed, Ack::Never)]),
+        undialed: BTreeMap::from([(missed, "machine-2")]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let (tail, ending) =
+        crate::deploy::pipeline::CensusTail::ending(ployz_core::MachineObservation::new(
+            super::silent::holder('2'),
+            ployz_core::MembershipObservation::Up,
+        ));
+    let plan = crate::deploy::DeployPlan::for_execution_test_with_groups(
+        plan.clone(),
+        test_namespace(),
+        crate::deploy::planning::test_groups(&plan),
+    )
+    .with_machine_names(&[machine, missed])
+    .with_census_tail(tail);
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::connect::TARGET_RPC_TIMEOUT).await;
+        ending.send_replace(Some(end));
+    });
+    let began = tokio::time::Instant::now();
+
+    let (outcome, warnings) = reported(&plan, &client, &CancellationToken::new()).await;
+
+    (outcome, warnings, began.elapsed())
+}
+
 /// A scale-down's surplus copy is one the undialed Server's proxy may still route.
 #[tokio::test(start_paused = true)]
 async fn an_undialed_servers_proxy_keeps_a_surplus_copy_the_rollout_would_remove() {

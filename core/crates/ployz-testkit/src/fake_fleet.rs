@@ -246,6 +246,7 @@ impl FakeFleet {
                 served: Mutex::new(BTreeMap::new()),
                 socket_dir: socket_dir.into(),
                 changed: tokio::sync::watch::Sender::new(()),
+                released: tokio::sync::watch::Sender::new(false),
             }),
         };
         for name in online {
@@ -289,6 +290,12 @@ impl FakeFleet {
     /// Returns an error when the state lock is poisoned.
     pub fn ledger(&self) -> Result<Vec<LedgerEntry>, FakeFleetError> {
         Ok(self.shared.lock()?.ledger.clone())
+    }
+
+    /// Let every stalled request answer as it would have when it arrived, and stop
+    /// stalling.
+    pub fn release_stalls(&self) {
+        self.shared.released.send_replace(true);
     }
 
     /// Whether `name` is online.
@@ -366,6 +373,8 @@ struct Shared {
     socket_dir: PathBuf,
     /// Bumped after anything that may change the runtime rows.
     changed: tokio::sync::watch::Sender<()>,
+    /// Set once stalled requests may answer.
+    released: tokio::sync::watch::Sender<bool>,
 }
 
 struct Served {
@@ -444,7 +453,8 @@ impl Shared {
             match fault {
                 None => (reply, None),
                 Some(FaultAction::DropReply) => (Err(Status::unavailable("reply dropped")), None),
-                Some(FaultAction::Stall) => (Ok(Reply::Stalled), None),
+                Some(FaultAction::Stall) if *self.released.borrow() => (reply, None),
+                Some(FaultAction::Stall) => (Ok(Reply::Stalled(Box::new(reply))), None),
                 Some(FaultAction::Disconnect) => {
                     let machine = fleet.by_id_mut(target)?;
                     machine.online = false;
@@ -617,7 +627,8 @@ enum Reply {
     },
     /// The entry's runtime changes, served live from the fleet.
     RuntimeChanges(MachineId),
-    Stalled,
+    /// The answer, held until the fleet releases its stalls.
+    Stalled(Box<Result<Reply, Status>>),
 }
 
 enum FaultAction {
@@ -1652,6 +1663,19 @@ impl FleetService {
             .route(routing, self.machine)
     }
 
+    /// The fleet's reply to `body`, once the fleet releases it if it stalled.
+    async fn answer(&self, target: MachineId, body: RpcRequestBody) -> Result<Reply, Status> {
+        let reply = self.shared.handle(target, Received::Body(Box::new(body)))?;
+        let Reply::Stalled(held) = reply else {
+            return Ok(reply);
+        };
+        let mut released = self.shared.released.subscribe();
+        if released.wait_for(|released| *released).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        *held
+    }
+
     fn decode(
         &self,
         request: Request<OpaquePayload>,
@@ -1670,10 +1694,9 @@ impl FleetService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         let (target, body) = self.decode(request)?;
-        match self.shared.handle(target, Received::Body(Box::new(body)))? {
+        match self.answer(target, body).await? {
             Reply::Unary(response) => Ok(Response::new(response.encode().map_err(internal)?)),
-            Reply::Stalled => std::future::pending().await,
-            Reply::Frames { .. } | Reply::RuntimeChanges(_) => {
+            Reply::Stalled(_) | Reply::Frames { .. } | Reply::RuntimeChanges(_) => {
                 Err(Status::internal("a unary command produced a stream"))
             }
         }
@@ -1684,14 +1707,15 @@ impl FleetService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<FrameStream>, Status> {
         let (target, body) = self.decode(request)?;
-        match self.shared.handle(target, Received::Body(Box::new(body)))? {
-            Reply::Stalled => std::future::pending().await,
+        match self.answer(target, body).await? {
             Reply::Frames { frames, hold } => Ok(Response::new(frame_stream(frames, hold))),
             Reply::RuntimeChanges(entry) => Ok(Response::new(runtime_changes(
                 Arc::clone(&self.shared),
                 entry,
             ))),
-            Reply::Unary(_) => Err(Status::internal("a streaming command produced one reply")),
+            Reply::Unary(_) | Reply::Stalled(_) => {
+                Err(Status::internal("a streaming command produced one reply"))
+            }
         }
     }
 
