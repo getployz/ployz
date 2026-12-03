@@ -886,6 +886,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ObserverRelativeHostnameConflict
             | DeployWarning::SkippedDependencyHealth { .. }
             | DeployWarning::ImagePortMismatch { .. }
+            | DeployWarning::NotBroughtBack { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
@@ -1431,6 +1432,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::SkippedDependencyHealth { .. }
                     | DeployWarning::ImagePortMismatch { .. }
                     | DeployWarning::LeftRunning { .. }
+                    | DeployWarning::NotBroughtBack { .. }
                     | DeployWarning::CleanupUnconfirmed { .. }
                     | DeployWarning::MixedAfterReturn { .. }
                     | DeployWarning::MovedOff { .. }

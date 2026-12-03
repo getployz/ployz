@@ -1269,6 +1269,14 @@ pub enum DeployWarning {
         machine: String,
         reason: String,
     },
+    /// A copy of `service` an earlier Deploy stopped partway on `machine` was not brought
+    /// back before this Deploy replaced it, for `reason`.
+    NotBroughtBack {
+        service: QualifiedService,
+        /// The Machine's name when the plan knows it, else its id.
+        machine: String,
+        reason: String,
+    },
     /// Cleanup could not confirm the removal of this copy.
     CleanupUnconfirmed {
         service: QualifiedService,
@@ -1353,6 +1361,7 @@ impl DeployWarning {
             | Self::ObserverRelativeHostnameConflict
             | Self::SkippedDependencyHealth { .. }
             | Self::ImagePortMismatch { .. }
+            | Self::NotBroughtBack { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
@@ -1380,6 +1389,7 @@ impl DeployWarning {
             | Self::SkippedDependencyHealth { .. }
             | Self::ImagePortMismatch { .. }
             | Self::LeftRunning { .. }
+            | Self::NotBroughtBack { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
@@ -1448,6 +1458,14 @@ impl Display for DeployWarning {
                 f,
                 "{service} copy {} left running on {machine} ({reason}). The next deploy cleans it up.",
                 container_id.as_str().get(..12).unwrap_or(container_id.as_str())
+            ),
+            Self::NotBroughtBack {
+                service,
+                machine,
+                reason,
+            } => write!(
+                f,
+                "Couldn't bring back the old version of {service} on {machine} ({reason})."
             ),
             Self::CleanupUnconfirmed {
                 service,

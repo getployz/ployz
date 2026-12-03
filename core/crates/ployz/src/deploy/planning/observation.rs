@@ -111,6 +111,7 @@ pub(super) fn warnings(
             | DeployWarning::SkippedDependencyHealth { .. }
             | DeployWarning::ImagePortMismatch { .. }
             | DeployWarning::LeftRunning { .. }
+            | DeployWarning::NotBroughtBack { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
@@ -245,6 +246,7 @@ pub(super) fn release_unpicked(
             | DeployWarning::SkippedDependencyHealth { .. }
             | DeployWarning::ImagePortMismatch { .. }
             | DeployWarning::LeftRunning { .. }
+            | DeployWarning::NotBroughtBack { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::MovedOff { .. }
@@ -303,6 +305,7 @@ pub(super) fn release_unpicked(
         | DeployWarning::SkippedDependencyHealth { .. }
         | DeployWarning::ImagePortMismatch { .. }
         | DeployWarning::LeftRunning { .. }
+        | DeployWarning::NotBroughtBack { .. }
         | DeployWarning::CleanupUnconfirmed { .. }
         | DeployWarning::CopiesShare { .. }
         | DeployWarning::NotInStore { .. }

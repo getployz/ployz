@@ -155,6 +155,21 @@ impl<'a> Report<'a> {
         });
     }
 
+    pub(super) fn not_brought_back(
+        &self,
+        progress: &Progress,
+        service: &QualifiedService,
+        machine_id: MachineId,
+        error: RpcError,
+    ) {
+        let (reason, _) = self.failed_on(machine_id, error);
+        progress.warn(DeployWarning::NotBroughtBack {
+            service: service.clone(),
+            machine: self.machine_name(&machine_id),
+            reason,
+        });
+    }
+
     /// Names each copy a removal leaves on a Machine it could not reach, once.
     pub(super) fn leave_unreached(&self, progress: &Progress, copies: &[cleanup::Copy]) {
         let mut named = self.unreached.lock().expect("unreached copies lock");

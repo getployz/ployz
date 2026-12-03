@@ -850,7 +850,7 @@ impl<'a> StopFirstSteps<'a> {
                             .await,
                     );
                 }
-                let old = restore_handed_off(client, shared, &step.tasks, old).await;
+                let old = restore_handed_off(client, progress, shared, &step.tasks, old).await;
                 withdraw_step(client, progress, shared, old, &handoffs, cancellation).await
             })
             .await;
@@ -925,19 +925,63 @@ async fn inspect_old<C: MachineOperations>(
     }
 }
 
+type Place = (MachineId, QualifiedService);
+type OldCopies = BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>;
+
+/// The runs other than this one that stopped a copy partway where a step replaces
+/// copies, and the copies the plan removes there.
+struct StepHandoffs {
+    runs: BTreeSet<(Place, DeploymentLogId)>,
+    removed: Vec<(Place, ContainerId)>,
+}
+
+/// What the Restores of a step's hand-offs did.
+struct Restored {
+    /// Each copy the plan removes that a Restore started again or left stopped.
+    back: Vec<(Place, ContainerId)>,
+    /// Each Restore, or copy in one, that did not bring the old version back.
+    failed: Vec<(Place, RpcError)>,
+}
+
 async fn restore_handed_off<C: MachineOperations>(
+    client: &C,
+    progress: &Progress,
+    shared: &Shared<'_>,
+    tasks: &[(usize, &ReplacementOperation)],
+    mut old: OldCopies,
+) -> OldCopies {
+    let handoffs = handoffs_at(client, shared, tasks, &old).await;
+    if handoffs.runs.is_empty() {
+        return old;
+    }
+    let restored = restore(client, &handoffs).await;
+    for ((machine_id, service), error) in restored.failed {
+        shared
+            .report
+            .not_brought_back(progress, &service, machine_id, error);
+    }
+    let reread = reread(client, shared, tasks, &handoffs, restored.back, &old).await;
+    old.extend(reread);
+    old
+}
+
+fn place(shared: &Shared<'_>, operation: &ReplacementOperation) -> Place {
+    (
+        operation.machine_id,
+        shared.plan.service(&operation.spec.name),
+    )
+}
+
+async fn handoffs_at<C: MachineOperations>(
     client: &C,
     shared: &Shared<'_>,
     tasks: &[(usize, &ReplacementOperation)],
-    mut old: BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>,
-) -> BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>> {
-    let place = |(_, operation): &(usize, &ReplacementOperation)| {
-        (
-            operation.machine_id,
-            shared.plan.service(&operation.spec.name),
-        )
-    };
-    let places = tasks.iter().map(place).collect::<BTreeSet<_>>();
+    old: &OldCopies,
+) -> StepHandoffs {
+    let places = tasks
+        .iter()
+        .map(|(_, operation)| place(shared, operation))
+        .collect::<BTreeSet<_>>();
     let removed = shared
         .plan
         .removals
@@ -977,38 +1021,60 @@ async fn restore_handed_off<C: MachineOperations>(
             let at = (copy.machine_id, copy.identity());
             places.contains(&at).then_some((at, run))
         })
-        .collect::<BTreeSet<_>>();
-    if runs.is_empty() {
-        return old;
-    }
-    let answers = join_all(runs.iter().map(|((machine_id, service), run)| {
+        .collect();
+    StepHandoffs { runs, removed }
+}
+
+async fn restore<C: MachineOperations>(client: &C, handoffs: &StepHandoffs) -> Restored {
+    let answers = join_all(handoffs.runs.iter().map(|((machine_id, service), run)| {
         client.restore_and_fence_handoff(machine_id, run, service)
     }))
     .await;
-    let mut back = runs
-        .iter()
-        .zip(answers)
-        .filter_map(|((at, _), answer)| Some((at, answer.ok()?)))
-        .flat_map(|(at, restored)| {
-            restored
-                .copies
-                .into_iter()
-                .filter(|copy| {
-                    matches!(
-                        copy.outcome,
-                        HandoffOutcome::Restored | HandoffOutcome::Failed { .. }
-                    )
-                })
-                .map(move |copy| (at.clone(), copy.old))
-        })
-        .filter(|back| removed.contains(back))
-        .collect::<Vec<_>>();
-    for task in tasks {
-        let at = place(task);
-        if !runs.iter().any(|(restored, _)| *restored == at) {
+    let mut restored = Restored {
+        back: Vec::new(),
+        failed: Vec::new(),
+    };
+    for ((at, _), answer) in handoffs.runs.iter().zip(answers) {
+        let copies = match answer {
+            Ok(answer) => answer.copies,
+            Err(error) => {
+                restored.failed.push((at.clone(), error));
+                continue;
+            }
+        };
+        for copy in copies {
+            match copy.outcome {
+                HandoffOutcome::Restored => {}
+                HandoffOutcome::Failed { step, message } => restored
+                    .failed
+                    .push((at.clone(), cleanup::restore_failed(step, message))),
+                HandoffOutcome::KeptReplacement { .. } | HandoffOutcome::Released => continue,
+            }
+            let back = (at.clone(), copy.old);
+            if handoffs.removed.contains(&back) {
+                restored.back.push(back);
+            }
+        }
+    }
+    restored
+}
+
+/// Each task's old copy, read again where a Restore ran. A task whose planned old copy
+/// the Restore removed takes a copy it brought back there instead.
+async fn reread<C: MachineOperations>(
+    client: &C,
+    shared: &Shared<'_>,
+    tasks: &[(usize, &ReplacementOperation)],
+    handoffs: &StepHandoffs,
+    mut back: Vec<(Place, ContainerId)>,
+    old: &OldCopies,
+) -> OldCopies {
+    let mut reread = OldCopies::new();
+    for (index, operation) in tasks {
+        let at = place(shared, operation);
+        if !handoffs.runs.iter().any(|(restored, _)| *restored == at) {
             continue;
         }
-        let (index, operation) = task;
         let was_there = matches!(old.get(index), Some(Ok(Some(_))));
         let mut now = inspect_old(client, &operation.machine_id, &operation.old_container_id).await;
         if was_there
@@ -1018,9 +1084,9 @@ async fn restore_handed_off<C: MachineOperations>(
             let ((machine_id, _), copy) = back.remove(taken);
             now = inspect_old(client, &machine_id, &copy).await;
         }
-        old.insert(*index, now);
+        reread.insert(*index, now);
     }
-    old
+    reread
 }
 
 /// Withdraw every old copy of a stop-first step together. If one is not

@@ -3359,6 +3359,38 @@ async fn the_next_deploy_restores_a_copy_a_dead_stop_first_run_left_stopped_befo
 }
 
 #[tokio::test]
+async fn the_next_deploy_names_the_server_where_a_restore_of_a_dead_run_failed() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let machine = machine('1');
+    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
+    let client = Scripted::new(vec![
+        observed(Call::Inspect(machine, old), exited(0)),
+        failed(Call::Restore(machine, dead.clone()), "the Server restarted"),
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Stop(machine, old)),
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), exited(0)),
+        ok(Call::Remove(machine, old)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
+    .with_copy(&machine, &unrouted, CopyRotation::Pending)
+    .with_deploy(&unrouted, &dead)
+    .with_handoff(&old, &dead);
+
+    let (_, warnings) =
+        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
+
+    assert!(
+        warnings.contains(&format!(
+            "Couldn't bring back the old version of {} on machine-1 (the Server restarted).",
+            api()
+        )),
+        "{warnings:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_restore_that_removes_the_planned_old_copy_has_the_step_stop_the_copy_it_brought_back() {
     let dead = DeploymentLogId::parse("dead-run").unwrap();
     let machine = machine('1');
