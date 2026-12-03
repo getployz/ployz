@@ -130,6 +130,12 @@ enum Reply {
 
 struct Step(Call, Reply);
 
+#[derive(Clone, Copy)]
+struct LateRestore {
+    old: ContainerId,
+    new_removed: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Recorded {
     machine_id: MachineId,
@@ -302,9 +308,7 @@ struct Scripted {
     /// enforcement.
     refused_held: BTreeSet<ContainerId>,
     runs_refused_by_restore: Mutex<BTreeSet<DeploymentLogId>>,
-    /// A Restore that lands once a run creates a copy: it routes this old copy
-    /// back In and refuses the run.
-    restored_after_create: Option<ContainerId>,
+    restored_after_create: Option<LateRestore>,
     /// The reason an unanswered In or Held ask fails with.
     unanswered_reason: &'static str,
     /// This many route reads fail before the next one answers.
@@ -935,24 +939,35 @@ impl Scripted {
         expect: Option<CopyRotation>,
         allow_empty: bool,
     ) -> Result<EnsuredContainer, RpcError> {
-        if let RotationTarget::Held(run) | RotationTarget::In { run: Some(run) } = &target
-            && self.runs_refused_by_restore.lock().unwrap().contains(run)
-        {
-            return Ok(EnsuredContainer::Refused {
+        let run_restored = || {
+            Ok(EnsuredContainer::Refused {
                 now: self.now(machine_id, &container_id),
                 refusal: refusal(
                     ContainerRefusalReason::RunRestored,
                     "a Restore refused this run",
                 ),
-            });
+            })
+        };
+        let refused = |run| self.runs_refused_by_restore.lock().unwrap().contains(run);
+        if let RotationTarget::Held(run) = &target
+            && refused(run)
+        {
+            return run_restored();
         }
-        let to = match self.decide(
+        let decision = self.decide(
             machine_id,
             container_id,
             &target,
             expect.as_ref(),
             allow_empty,
-        ) {
+        );
+        if let (Decision::Met | Decision::Write(_), RotationTarget::In { run: Some(run) }) =
+            (&decision, &target)
+            && refused(run)
+        {
+            return run_restored();
+        }
+        let to = match decision {
             Decision::Met
                 if matches!(target, RotationTarget::Held(_))
                     && self.unanswered_held.contains(&container_id)
@@ -1208,8 +1223,8 @@ impl Scripted {
             (created, container_id)
         {
             let mut copies = self.copies.lock().unwrap();
-            if let (Some(old), Some(run)) = (self.restored_after_create, &deploy)
-                && let Some(old) = copies.get_mut(&old)
+            if let (Some(restore), Some(run)) = (self.restored_after_create, &deploy)
+                && let Some(old) = copies.get_mut(&restore.old)
             {
                 old.rotation = CopyRotation::In;
                 old.stopped = false;
@@ -1246,6 +1261,12 @@ impl Scripted {
                     handed_off: None,
                 },
             );
+            if let Some(new) = copies.get_mut(&id).filter(|_| {
+                self.restored_after_create
+                    .is_some_and(|restore| restore.new_removed)
+            }) {
+                new.present = false;
+            }
         }
         let ensured = |now, health| {
             Ok(EnsuredContainer::Ensured {

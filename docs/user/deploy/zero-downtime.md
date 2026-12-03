@@ -82,7 +82,7 @@ restart` never does this.
 A deploy that was still running ends with:
 
 ```text
-web's old version was brought back while this deploy ran. This deploy stopped.
+`ployz service start` took web back while this deploy ran. This deploy stopped.
 ```
 
 Your next deploy of `web` brings the old version back the same way, then stops before it changes

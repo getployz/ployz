@@ -326,7 +326,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
         return outcome;
     }
     let mut records: BTreeMap<usize, GroupRecord> = BTreeMap::new();
-    let mut stop = None;
+    let mut stop: Option<Stop> = None;
     let switches = Switches::new(plan, switch_commit);
     let switches = &switches;
     let (listed, mut listings) = tokio::sync::mpsc::unbounded_channel();
@@ -440,7 +440,17 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 schedule.listed(service);
                 continue;
             },
-            Some(()) = restoring.next(), if !restoring.is_empty() => continue,
+            Some(taken_back) = restoring.next(), if !restoring.is_empty() => {
+                let taken_back: Option<(BTreeSet<usize>, ServiceName)> = taken_back;
+                if let Some((tasks, service)) = taken_back
+                    && let Some(stop) = &mut stop
+                    && tasks.contains(&stop.index)
+                {
+                    stop.error = stop.error.clone().taken_back(service);
+                    progress.fail(stop.index, stop.error.clone());
+                }
+                continue;
+            }
             done = inflight.next(), if !inflight.is_empty() => done,
             done = pulling.next(), if !pulling.is_empty() => done,
             () = ack_tick(cancellation, blocked_since), if !blocked.is_empty() => None,
@@ -691,7 +701,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     .stop_first
                     .restore_unclaimed(client, progress, shared, |task| tasks.contains(&task))
                     .await;
-                restore_group(
+                let taken_back = restore_group(
                     client,
                     progress,
                     service.as_ref(),
@@ -699,6 +709,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     shared,
                 )
                 .await;
+                service
+                    .filter(|_| taken_back)
+                    .map(|service| (tasks, service.name))
             });
         }
     }

@@ -679,6 +679,8 @@ pub enum RestoreAttempt<E> {
     NotServing,
     /// A newer Deploy's copy is In, so the old container can never be In again.
     NewerServing,
+    /// A Restore of this run fenced it off the old container; whether it serves again is the Restore's.
+    TakenBack,
     /// The restore, or the wait for the proxies to route the old container, returned `error`.
     Failed { error: E },
 }
@@ -696,6 +698,7 @@ impl<E> RestoreAttempt<E> {
             Self::NewerServing => {
                 "A newer deploy is already serving; the old Container will not serve again."
             }
+            Self::TakenBack => "Left the old Container to `ployz service start`.",
             Self::Failed { .. } => {
                 "Could not restore the old Container. It stays stopped until you deploy the Service again."
             }
@@ -1728,9 +1731,14 @@ pub enum ExecutionError {
         /// In plan order.
         services: Vec<PartwayService>,
     },
-    /// A Restore of this run brought `service`'s old version back, so the run stopped.
-    #[error("{service}'s old version was brought back while this deploy ran. This deploy stopped.")]
-    TakenBack { service: ServiceName },
+    /// A Restore of this run fenced it off `service`; `cause` is how the step itself failed.
+    #[error(
+        "`ployz service start` took {service} back while this deploy ran. This deploy stopped."
+    )]
+    TakenBack {
+        service: ServiceName,
+        cause: Box<ExecutionError>,
+    },
     #[error("deploy cancelled")]
     Cancelled,
     /// Sent by a newer Ployz than this one.
@@ -1778,6 +1786,18 @@ fn stopped_partway(services: &[PartwayService]) -> String {
 }
 
 impl ExecutionError {
+    /// This step's failure once a Restore took the run back from `service`.
+    #[must_use]
+    pub fn taken_back(self, service: ServiceName) -> Self {
+        match self {
+            taken @ Self::TakenBack { .. } => taken,
+            cause => Self::TakenBack {
+                service,
+                cause: Box::new(cause),
+            },
+        }
+    }
+
     /// Whether a cancel stopped the work, rather than the work failing. The
     /// cancel may be the Deployment's own, a takeover's or a failure elsewhere in
     /// the run's. A hook whose stop also failed may still run, so that is a failure.

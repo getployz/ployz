@@ -835,9 +835,13 @@ impl Failure {
                 format!("A newer deploy is already serving {service}"),
                 Vec::new(),
             ),
-            stopped
-            @ (ExecutionError::StoppedPartway { .. } | ExecutionError::TakenBack { .. }) => {
-                (stopped.to_string(), Vec::new())
+            stopped @ ExecutionError::StoppedPartway { .. } => (stopped.to_string(), Vec::new()),
+            ExecutionError::TakenBack { cause, .. } => {
+                let step = Self::on(cause, operations, machine);
+                (
+                    error.to_string(),
+                    std::iter::once(step.reason).chain(step.cause).collect(),
+                )
             }
             ExecutionError::Cancelled => ("Cancelled".to_owned(), Vec::new()),
             ExecutionError::Unrecognized => (
@@ -1001,6 +1005,20 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
     }
 }
 
+fn out_of_memory(error: &ExecutionError) -> Option<OutOfMemory> {
+    match error {
+        ExecutionError::Health { out_of_memory, .. } => *out_of_memory,
+        ExecutionError::TakenBack { cause, .. } => out_of_memory(cause),
+        ExecutionError::Machine { .. }
+        | ExecutionError::DependencyHealth { .. }
+        | ExecutionError::Hook { .. }
+        | ExecutionError::NewerServing { .. }
+        | ExecutionError::StoppedPartway { .. }
+        | ExecutionError::Cancelled
+        | ExecutionError::Unrecognized => None,
+    }
+}
+
 /// The state of one Service's rows on `machine`. A failed row's `log` waits as
 /// unanswered until the runner reads its Container's tail.
 fn state(
@@ -1048,17 +1066,7 @@ fn state(
             }),
             unanswered: matches!(error, ExecutionError::Machine { error, .. }
                 if error.target_unanswered() || error.reply_lost()),
-            out_of_memory: match error {
-                ExecutionError::Health { out_of_memory, .. } => *out_of_memory,
-                ExecutionError::Machine { .. }
-                | ExecutionError::DependencyHealth { .. }
-                | ExecutionError::Hook { .. }
-                | ExecutionError::NewerServing { .. }
-                | ExecutionError::StoppedPartway { .. }
-                | ExecutionError::TakenBack { .. }
-                | ExecutionError::Cancelled
-                | ExecutionError::Unrecognized => None,
-            },
+            out_of_memory: out_of_memory(error),
             stopped_by: StoppedBy::Nothing,
         };
     }

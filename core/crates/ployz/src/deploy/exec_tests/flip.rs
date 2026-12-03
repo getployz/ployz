@@ -1488,10 +1488,7 @@ async fn a_deploy_whose_old_version_was_brought_back_while_it_ran_says_so() {
     )
     .await;
 
-    assert_eq!(
-        stopped_with(&outcome),
-        "api's old version was brought back while this deploy ran. This deploy stopped."
-    );
+    assert_taken_back(&outcome, "Stopped the new Container.");
     client.assert_done();
 }
 
@@ -1500,7 +1497,10 @@ async fn a_rollback_that_finds_its_old_copy_already_back_says_the_old_version_ca
     let machine = machine('1');
     let (old, new) = (container('a'), container('b'));
     let client = Scripted {
-        restored_after_create: Some(old),
+        restored_after_create: Some(LateRestore {
+            old,
+            new_removed: false,
+        }),
         ..Scripted::new(vec![
             observed(Call::Inspect(machine, old), running()),
             ok(Call::Stop(machine, old)),
@@ -1520,11 +1520,173 @@ async fn a_rollback_that_finds_its_old_copy_already_back_says_the_old_version_ca
     )
     .await;
 
-    assert_eq!(
-        stopped_with(&outcome),
-        "api's old version was brought back while this deploy ran. This deploy stopped."
-    );
+    assert_taken_back(&outcome, "Stopped the new Container.");
     assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+    client.assert_done();
+}
+
+fn assert_taken_back(outcome: &DeployOutcome<ExecutionError>, cleanup: &str) -> ExecutionError {
+    let DeployOutcome::Failed {
+        failed:
+            FailedOperation::Replacement {
+                error,
+                compensation,
+                ..
+            },
+        ..
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    let ExecutionError::TakenBack { cause, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        error.to_string(),
+        "`ployz service start` took api back while this deploy ran. This deploy stopped."
+    );
+    assert_eq!(
+        compensation.lines(),
+        [cleanup, "Left the old Container to `ployz service start`."]
+    );
+    (**cause).clone()
+}
+
+#[tokio::test]
+async fn a_taken_back_deploy_keeps_its_own_failure_and_a_failed_cleanup() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let killed = HealthVerdict::Failed {
+        observation: unhealthy(),
+        last_check: None,
+        oom_killed: true,
+        last_exit_code: None,
+        departing: None,
+    };
+    let client = Scripted::new(vec![
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Stop(machine, old)),
+        Step(
+            Call::Run(machine, ContainerKind::ServiceContainer),
+            Reply::Settled(new, killed),
+        ),
+        failed(Call::Discard(machine, new), "Docker could not remove it"),
+        Step(
+            Call::Restart(machine, old),
+            Reply::Refused(ContainerRefusalReason::RunRestored, None),
+        ),
+    ])
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_with(
+        &[replacement(&machine, &old, UpdateOrder::StopFirst)],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    let cause = assert_taken_back(&outcome, "Could not stop the new Container.");
+    assert!(
+        matches!(
+            cause,
+            ExecutionError::Health {
+                out_of_memory: Some(_),
+                ..
+            }
+        ),
+        "{cause:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_publish_whose_new_copy_a_restore_removed_says_the_run_was_taken_back() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let client = Scripted {
+        restored_after_create: Some(LateRestore {
+            old,
+            new_removed: true,
+        }),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Stop(machine, old)),
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_with(
+        &[replacement(&machine, &old, UpdateOrder::StopFirst)],
+        &client,
+        &CancellationToken::new(),
+    )
+    .await;
+
+    let DeployOutcome::Failed {
+        failed:
+            FailedOperation::Operation {
+                error: ExecutionError::TakenBack { cause, .. },
+                ..
+            },
+        ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        matches!(**cause, ExecutionError::Machine { .. }),
+        "{cause:?}"
+    );
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restore_that_takes_one_server_back_leaves_the_others_new_copy_to_come_back() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let plan = vec![
+        global_replacement(&first, &one, UpdateOrder::StopFirst),
+        global_replacement(&second, &two, UpdateOrder::StopFirst),
+    ];
+    let cancellation = CancellationToken::new();
+    let client = Scripted {
+        cancel_on_move: Some((Move::To(new_two, CopyRotation::In), cancellation.clone())),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(first, one), running()),
+            observed(Call::Inspect(second, two), running()),
+            ok(Call::Stop(first, one)),
+            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+            ok(Call::Stop(second, two)),
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+            ok(Call::Stop(first, new_one)),
+            ok(Call::Stop(second, new_two)),
+            Step(
+                Call::Restart(first, one),
+                Reply::Refused(ContainerRefusalReason::RunRestored, None),
+            ),
+            Step(
+                Call::Restart(second, two),
+                Reply::Refused(ContainerRefusalReason::RotationMismatch, None),
+            ),
+            ok(Call::Restart(second, new_two)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let (outcome, _) = execute_reported(&plan, &[first, second], &client, &cancellation).await;
+
+    assert_eq!(
+        client.rotation(&new_two),
+        Some(CopyRotation::In),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        client.rotation(&new_one),
+        Some(CopyRotation::Held(run_id()))
+    );
     client.assert_done();
 }
 

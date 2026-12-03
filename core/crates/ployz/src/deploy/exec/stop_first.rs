@@ -35,7 +35,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
     service: Option<&QualifiedService>,
     record: GroupRecord,
     shared: &Shared<'_>,
-) {
+) -> bool {
     let GroupRecord {
         started,
         stopped,
@@ -62,7 +62,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
             }))
             .await;
         }
-        return;
+        return false;
     }
     // Unconfirmed new copies may serve, so they stay and block their Machine.
     let withdrawn = if unread {
@@ -105,17 +105,16 @@ pub(super) async fn restore_group<C: MachineOperations>(
             let (attempt, may_run) = if blocked {
                 (None, false)
             } else {
-                match restore_old(client, progress, old, spec, shared, cleanup).await {
-                    Ok(restore) => (Some(restore.attempt), restore.may_run),
-                    Err(TakenBack) => (Some(RestoreAttempt::Restored), true),
-                }
+                let restore = restore_old(client, progress, old, spec, shared, cleanup).await;
+                (Some(restore.attempt), restore.may_run)
             };
             let why = match &attempt {
                 None => Some("its new copy may be serving".to_owned()),
                 Some(
                     RestoreAttempt::Restored
                     | RestoreAttempt::NotServing
-                    | RestoreAttempt::NewerServing,
+                    | RestoreAttempt::NewerServing
+                    | RestoreAttempt::TakenBack,
                 ) => None,
                 Some(RestoreAttempt::LeftHeld) => Some("another Deploy holds it".to_owned()),
                 Some(RestoreAttempt::Failed { error }) => Some(error.to_string()),
@@ -127,15 +126,16 @@ pub(super) async fn restore_group<C: MachineOperations>(
                     Left::NotRestored(Box::new(Left::DeployFailed), why),
                 );
             }
-            (
-                old.machine_id,
-                matches!(attempt, Some(RestoreAttempt::Restored)),
-                may_run,
-            )
+            (old.machine_id, attempt, may_run)
         }
     }))
     .await;
-    let restored = restores.iter().any(|(_, restored, _)| *restored);
+    let restored = restores
+        .iter()
+        .any(|(_, attempt, _)| matches!(attempt, Some(RestoreAttempt::Restored)));
+    let taken_back = restores
+        .iter()
+        .any(|(_, attempt, _)| matches!(attempt, Some(RestoreAttempt::TakenBack)));
     let may_run: BTreeSet<MachineId> = restores
         .iter()
         .filter(|(_, _, may_run)| *may_run)
@@ -180,6 +180,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
         })
     }))
     .await;
+    taken_back
 }
 
 pub(super) enum Withdrawn {
@@ -578,11 +579,6 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
             Err(NotIn::OlderThanIn(_)) => {
                 return retire_older(client, progress, copy, shared).await;
             }
-            Err(NotIn::Refused(refusal))
-                if refusal.reason == ContainerRefusalReason::RunRestored =>
-            {
-                None
-            }
             Err(NotIn::Refused(refusal)) => Some(refusal.message),
         },
         Err(error) => Some(error.message),
@@ -634,7 +630,7 @@ pub(super) async fn compensate<C: MachineOperations>(
     if held_old.is_none() && new_container.is_none() {
         return unstarted.into();
     }
-    let error = unstarted.error;
+    let mut error = unstarted.error;
     let Row { progress, .. } = row;
     row.running(OperationPhase::Compensating);
     let stop_new_container = match new_container {
@@ -645,17 +641,16 @@ pub(super) async fn compensate<C: MachineOperations>(
     };
     let compensation = match held_old {
         Some((spec, old)) => {
-            match restore_old(client, progress, &old, &spec, shared, cancellation).await {
-                Ok(restore) => ReplacementCompensation::OldStopped {
-                    stop_new_container,
-                    restore_old_container: restore.attempt,
-                },
-                Err(TakenBack) => {
-                    return ExecutionError::TakenBack {
-                        service: operation.spec.name.clone(),
-                    }
-                    .into();
-                }
+            let restore_old_container =
+                restore_old(client, progress, &old, &spec, shared, cancellation)
+                    .await
+                    .attempt;
+            if matches!(restore_old_container, RestoreAttempt::TakenBack) {
+                error = error.taken_back(operation.spec.name.clone());
+            }
+            ReplacementCompensation::OldStopped {
+                stop_new_container,
+                restore_old_container,
             }
         }
         None => match stop_new_container {
@@ -679,9 +674,6 @@ pub(super) struct Restore {
     pub(super) may_run: bool,
 }
 
-/// A Restore of this run took the old copy back first.
-pub(super) struct TakenBack;
-
 pub(super) async fn restore_old<C: MachineOperations>(
     client: &C,
     progress: &Progress,
@@ -689,8 +681,8 @@ pub(super) async fn restore_old<C: MachineOperations>(
     spec: &ResolvedServiceSpec,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
-) -> Result<Restore, TakenBack> {
-    let ended = |attempt, may_run| Ok(Restore { attempt, may_run });
+) -> Restore {
+    let ended = |attempt, may_run| Restore { attempt, may_run };
     let failed = |error| RestoreAttempt::Failed { error };
     match &old.rotation {
         CopyRotation::Out => return ended(RestoreAttempt::NotServing, false),
@@ -731,7 +723,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
         Ok(Err(NotIn::Refused(refusal)))
             if refusal.reason == ContainerRefusalReason::RunRestored =>
         {
-            return Err(TakenBack);
+            return ended(RestoreAttempt::TakenBack, true);
         }
         Ok(Err(NotIn::Refused(refusal))) => {
             return ended(
