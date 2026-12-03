@@ -326,7 +326,7 @@ async fn wait_routes<C: CopyLifecycle>(
     loop {
         let asked = Instant::now();
         let read = tokio::select! {
-            read = client.read_routes(observer, service) => read,
+            read = client.read_routes_once(observer, service) => read,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         };
         let read = match read {

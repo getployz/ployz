@@ -140,9 +140,9 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 }
 
 impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
-    /// [`CopyLifecycle::read_routes`] from the run's shared rounds. A batch is sent once:
-    /// the route wait owns the patience for a Machine that doesn't answer, so a batch that
-    /// met a closed session only dials the entry again for the next one.
+    /// [`CopyLifecycle::read_routes`] from the run's shared rounds. Each round's batch is
+    /// sent once, so a round a route wait joins never outlasts the wait's own window; a
+    /// batch that met a closed session dials the entry again for the next one.
     async fn watched_routes(
         &self,
         observer: Option<&MachineId>,
@@ -206,7 +206,8 @@ impl<C: Session> Session for RestartTolerant<'_, C> {
 // Each method names its restart policy. `wait` resends while the Machine is
 // restarting, so its daemon side must converge on a resend. `once` sends one
 // time and names why a resend is unsafe. `watched` answers from the run's shared
-// route rounds, each sent as `wait` does. A row without a policy does not parse.
+// route rounds, each read sent again as `wait` does, and `watched_once` sends it once
+// for a caller that waits on its own. A row without a policy does not parse.
 macro_rules! restart_policy {
     ($($trait:ident { $($policy:ident $(($reason:literal))? fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* })*) => {
         $(
@@ -226,6 +227,9 @@ macro_rules! restart_policy {
         $self.inner.$name($($arg),*).await
     };
     (@send watched $self:ident $name:ident $($arg:ident)*) => {
+        $self.waited(|| $self.watched_routes($($arg),*)).await
+    };
+    (@send watched_once $self:ident $name:ident $($arg:ident)*) => {
         $self.watched_routes($($arg),*).await
     };
 }
@@ -243,6 +247,7 @@ restart_policy! {
         wait fn inspect_container(&self, machine_id: &MachineId, container_id: &ContainerId) -> Result<ContainerDetails, RpcError>;
         wait fn read_routes_batch(&self, observer: Option<&MachineId>, services: &BTreeSet<QualifiedService>) -> Result<RoutesBatch, RpcError>;
         watched fn read_routes(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
+        watched_once fn read_routes_once(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
     }
     DeployOperations {
         wait fn prepare_volumes(&self, machine_id: &MachineId, specs: &[ployz_core::ServiceStorageSpec]) -> Result<ployz_core::PreparedVolumes, RpcError>;

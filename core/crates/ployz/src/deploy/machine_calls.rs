@@ -174,6 +174,15 @@ pub(crate) trait CopyLifecycle: Session {
             .await?;
         routes_of(&batch, service)
     }
+    /// [`Self::read_routes`], sent once for a route wait that gives the Machine its own
+    /// window to answer in.
+    async fn read_routes_once(
+        &self,
+        observer: Option<&MachineId>,
+        service: &QualifiedService,
+    ) -> Result<RoutesRead, RpcError> {
+        self.read_routes(observer, service).await
+    }
 }
 
 /// `service`'s routes in `batch`, which a Machine answers for every Service asked.

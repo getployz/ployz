@@ -326,6 +326,7 @@ struct Scripted {
     blipped_entry_reads: Mutex<usize>,
     timed_out_entry_reads: Mutex<usize>,
     unavailable_entry_reads: Mutex<usize>,
+    unavailable_owner_reads: Mutex<usize>,
     entry: Option<MachineId>,
     /// What each proxy last routed, kept by the real rule.
     served: Mutex<BTreeMap<MachineId, ployz_core::ProxyRoutes>>,
@@ -391,6 +392,7 @@ impl Scripted {
             blipped_entry_reads: Mutex::new(0),
             timed_out_entry_reads: Mutex::new(0),
             unavailable_entry_reads: Mutex::new(0),
+            unavailable_owner_reads: Mutex::new(0),
             entry: None,
             served: Mutex::new(BTreeMap::new()),
             store: Store::Empty,
@@ -1514,6 +1516,9 @@ impl CopyLifecycle for Scripted {
     ) -> Result<RoutesBatch, RpcError> {
         if observer.is_none() && take_one(&self.timed_out_entry_reads) {
             return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
+        }
+        if observer.is_some() && take_one(&self.unavailable_owner_reads) {
+            return Err(RpcError::unavailable("the owner is restarting"));
         }
         if (observer.is_none() || observer == self.entry.as_ref())
             && take_one(&self.unavailable_entry_reads)
