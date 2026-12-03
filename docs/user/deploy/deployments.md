@@ -474,14 +474,14 @@ When one runs an older `ployz`, it changes nothing and names the server to upgra
 error: Upgrade web-1 first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.
 ```
 
-### After a server upgrade, deploy each service once
+### After a server upgrade, deploy each unsigned service once
 
-A server starts a container only from a deploy an approved device signed. A container made before the server upgraded has no record of one, so the server won't
-start it again. If a service stops, or a deploy that stops the old copy first fails, the old copy
-stays stopped. The line reads `Could not restore the old Container.`, and a start from the
-dashboard is refused too: `This container was made before this server's upgrade ...`. Deploy
-the service again with a current `ployz`, which signs it, and the new copy runs.
-Deploy each service once after you upgrade its server, so a restart never needs it.
+Containers already running keep starting, stopping and restarting after the upgrade. Only a new
+copy needs a signature: a deploy, more replicas or a move. Redeploy each service that ran
+unsigned before the upgrade, from the dashboard or with `ployz deploy`, so it's signed.
+
+A container from a release that kept no record of who approved it won't start again, and a start
+says `This container was made before this server's upgrade ...`. Deploy that service again.
 
 Upgrading from 0.4.0-beta.2 or earlier, upgrade every server first, then deploy each environment
 once with your passkey or `ployz deploy`. That deploy restarts each service once, including ones

@@ -443,10 +443,6 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0069_selected_commit",
         Step::Sql(include_str!("migrations/0069_selected_commit.sql")),
     ),
-    (
-        "0070_free_receipt_gone",
-        Step::Sql(include_str!("migrations/0070_free_receipt_gone.sql")),
-    ),
 ];
 
 enum Step {

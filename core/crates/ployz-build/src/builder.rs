@@ -730,18 +730,43 @@ fn discard(docker: &Docker<'_>, slot: usize) -> Result<(), BuildError> {
             None => Ok(()),
         }
     })?;
+    remove_retired_cache(docker, slot);
+    Ok(())
+}
+
+/// A retired Free Build's cache in `slot`, removed only when it carries this user's
+/// label, as every cache Ployz made does.
+fn remove_retired_cache(docker: &Docker<'_>, slot: usize) {
     let retired = format!("{}_state", container(&crate::retired_builder(slot)));
-    match docker.run(
-        "remove a retired build cache",
-        &["volume", "rm", &retired],
-        Streams::Captured,
-    ) {
-        Err(BuildError::Docker { diagnostic, .. })
-            if diagnostic.to_ascii_lowercase().contains("no such") =>
-        {
-            Ok(())
-        }
-        removed => removed.map(drop),
+    let removed = docker
+        .run(
+            "list a retired build cache",
+            &[
+                "volume",
+                "ls",
+                "--filter",
+                &format!("label={OWNER_LABEL}={}", owner()),
+                "--filter",
+                &format!("name={retired}"),
+                "--format",
+                "{{.Name}}",
+            ],
+            Streams::Captured,
+        )
+        .and_then(|listed| {
+            if !listed.lines().any(|name| name.trim() == retired) {
+                return Ok(());
+            }
+            docker
+                .run(
+                    "remove a retired build cache",
+                    &["volume", "rm", &retired],
+                    Streams::Captured,
+                )
+                .map(drop)
+        });
+    if let Err(error) = removed {
+        tracing::warn!(%error, volume = %retired, "Could not remove a retired build cache");
     }
 }
 
@@ -2493,8 +2518,8 @@ exit 0
     }
 
     /// What an attempt runs before creating its worker, when it starts in
-    /// none: it removes those of the slot's workers in `owned`, and the retired
-    /// Free Build's cache.
+    /// none: it removes those of the slot's workers in `owned`, and looks for the
+    /// retired Free Build's cache, which none of these slots has.
     fn fresh_calls(directory: &std::path::Path, slot: usize, owned: &[String]) -> Vec<String> {
         let name = crate::slot_builder(slot);
         let mut calls = vec![inspect_owner(&container(&name))];
@@ -2507,7 +2532,8 @@ exit 0
             }
         }
         calls.push(format!(
-            "volume rm {}_state",
+            "volume ls --filter label={OWNER_LABEL}={} --filter name={}_state --format {{{{.Name}}}}",
+            owner(),
             container(&crate::retired_builder(slot))
         ));
         calls.push(format!("buildx rm --keep-state --keep-daemon {name}"));
@@ -2518,6 +2544,50 @@ exit 0
         ));
         calls.push(create_call(directory, &name));
         calls
+    }
+
+    #[test]
+    fn a_retired_build_cache_goes_only_when_it_carries_this_users_label() {
+        let directory = host_slot();
+        let directory = directory.path();
+        let program = directory.join("docker");
+        let environment = BTreeMap::new();
+        let docker = Docker {
+            program: &program,
+            environment: &environment,
+            working_dir: directory,
+            deadline: crate::Deadline::starting_now(crate::EXECUTION_TIMEOUT),
+            cancellation: None,
+            progress: None,
+            recorder: None,
+        };
+        let retired = format!("{}_state", container(&crate::retired_builder(0)));
+        let removal = format!("volume rm {retired}");
+        let attempt = || {
+            Builder::acquire(
+                &docker,
+                Lock::try_acquire_in(directory).unwrap(),
+                &crate::policy::Resources::default(),
+                None,
+                Reuse::Never,
+            )
+            .unwrap()
+            .finish(Ok(()))
+            .unwrap();
+        };
+        let mut seen = 0;
+
+        fs::write(directory.join("volumes"), &retired).unwrap();
+        attempt();
+        assert!(!calls_since(directory, &mut seen).contains(&removal));
+
+        fs::write(directory.join("labelled"), &retired).unwrap();
+        attempt();
+        assert!(calls_since(directory, &mut seen).contains(&removal));
+
+        fs::write(directory.join("fail-volumes"), "").unwrap();
+        attempt();
+        assert!(!calls_since(directory, &mut seen).contains(&removal));
     }
 
     fn inspect_owner(worker: &str) -> String {

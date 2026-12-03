@@ -1249,6 +1249,10 @@ fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanServ
         .map(|digest| RanService { digest, pin: None })
 }
 
+/// An image Service that reaches no data and that a Deploy keeps or scales down is left out:
+/// it ran before every creation needed a signature, and the Deploy makes no copy of it.
+/// Its Servers refuse any copy one would make anyway.
+///
 /// A built Service is left to its automatic deploy rule while the rule is live, tracks
 /// the Service's branch and approves its spec. So is an image Service a live registry rule
 /// approves, once its spec names the image by digest. Its first Deploy still needs a build under
@@ -1280,6 +1284,13 @@ pub(crate) fn unsigned(
         }
         let built = service
             .is_some_and(|service| !matches!(service.config.source, ServiceSource::Image { .. }));
+        if !built
+            && !approved.contains(&spec.name)
+            && ployz_core::authority::reach(spec, login).is_none()
+            && makes_no_copy(tx, environment.as_str(), (nodes, spec), namespace)?
+        {
+            continue;
+        }
         // An image the live registry rule approves runs under it once the spec names its
         // digest: each Server pulls that digest from the registry itself.
         if !built && approved.contains(&spec.name) && content_addressed(&spec.container.image) {
@@ -1429,6 +1440,46 @@ fn reused(
         digest,
         pin: last.pin,
     }))
+}
+
+/// Whether `spec` is the spec its Service last ran in `environment`, at no more replicas,
+/// so a Deploy of it makes no copy.
+fn makes_no_copy(
+    tx: &mut dyn Tx,
+    environment: &str,
+    (nodes, spec): (&[TargetNode], &RequestedServiceSpec),
+    namespace: &Namespace,
+) -> Result<bool, RpcError> {
+    let Some(node) = nodes.iter().find_map(|node| match node {
+        TargetNode::Service { id, runtime, .. } if *runtime == spec.name => Some(id),
+        TargetNode::Service { .. }
+        | TargetNode::Retire { .. }
+        | TargetNode::Volume { .. }
+        | TargetNode::Config { .. } => None,
+    }) else {
+        return Ok(false);
+    };
+    let Some((deployment, last)) = last_applied(tx, environment, node.as_str(), &spec.name)? else {
+        return Ok(false);
+    };
+    let Some(ran) = ran_spec(tx, &deployment, &spec.name, &last) else {
+        return Ok(false);
+    };
+    let mut pinned = spec.clone();
+    if let Some(pin) = &last.pin {
+        if pin.tag != spec.container.image {
+            return Ok(false);
+        }
+        pinned.container.image.clone_from(&pin.image);
+    }
+    let fewer = match (&ran.mode, &spec.mode) {
+        (
+            ployz_core::ServiceMode::Replicated { replicas: ran },
+            ployz_core::ServiceMode::Replicated { replicas },
+        ) => replicas <= ran,
+        _ => false,
+    };
+    Ok(fewer && PayloadDigest::of(&pinned, namespace).is_ok_and(|digest| digest == last.digest))
 }
 
 /// What `source` ran for each of `pending`'s Services: its record, else what the
