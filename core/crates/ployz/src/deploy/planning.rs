@@ -1253,7 +1253,11 @@ pub(super) fn witnessed(
     Ok(())
 }
 
-pub(super) fn hooks_run_alone(plan: &DeployPlan, snapshot: &DeploySnapshot) -> Result<(), Widen> {
+pub(super) fn hooks_run_alone(
+    plan: &DeployPlan,
+    snapshot: &DeploySnapshot,
+    unlisted: &BTreeMap<MachineId, RpcError>,
+) -> Result<(), Widen> {
     let stopped = plan
         .operations()
         .iter()
@@ -1268,11 +1272,11 @@ pub(super) fn hooks_run_alone(plan: &DeployPlan, snapshot: &DeploySnapshot) -> R
         let DeployOperation::RunHook { spec, .. } = operation else {
             continue;
         };
-        if let Some((machine, why)) = snapshot.census_misses().next() {
+        if let Some((machine, why)) = unlisted.iter().next() {
             return Err(Widen::Unheard {
                 service: spec.name.clone(),
                 does: "runs a hook",
-                machine,
+                machine: *machine,
                 why: Box::new(why.clone()),
             });
         }
