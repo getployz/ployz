@@ -124,7 +124,7 @@ pub(crate) fn images(
         let running = crate::deployment::versions::applied_pin(
             tx,
             id.as_str(),
-            (service.id.as_str(), &name),
+            (service.id.as_str(), &service.config.private_dns),
         )?
         .filter(|pin| pin.tag == *image)
         .and_then(|pin| {

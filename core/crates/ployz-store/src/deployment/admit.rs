@@ -5,7 +5,7 @@
 
 use ployz_core::authority::{CopyStep, Signed};
 use ployz_core::config::canonicalize_environment_intent;
-use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent};
+use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent, ServiceSource};
 use std::collections::BTreeMap;
 
 use ployz_core::{Namespace, RpcError, ServiceName};
@@ -694,9 +694,21 @@ fn reapply(
         revision,
         &frozen,
     )?;
+    let mut kept = BTreeMap::new();
     for service in &running {
         crate::build::pin_running(tx, (id, &summary.id), service)?;
+        let ServiceSource::Image { image, .. } = &service.config.source else {
+            continue;
+        };
+        let name = &service.config.private_dns;
+        if let Some(pin) =
+            deployment::versions::applied_pin(tx, id.as_str(), (service.id.as_str(), name))?
+                .filter(|pin| pin.tag == *image)
+        {
+            kept.insert(name.clone(), pin);
+        }
     }
+    deployment::versions::pick(tx, &summary.id, kept)?;
     Ok(summary)
 }
 

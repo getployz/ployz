@@ -1136,7 +1136,7 @@ pub(crate) fn picks(
             };
             let repository = ployz_core::image_repository(image);
             Ok((
-                crate::scope::service_name(service)?,
+                service.config.private_dns.clone(),
                 TagPin {
                     tag: image.clone(),
                     image: format!("{repository}@{digest}"),

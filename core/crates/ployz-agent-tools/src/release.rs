@@ -283,6 +283,9 @@ impl Tool for DeployInput {
                 )
                 .into());
             }
+            if self.at.is_some() {
+                return Err(Refusal::invalid("skip_deploy saves only; omit at", "at").into());
+            }
             let saved = cx.write(&Publish {
                 environment: scope,
                 version: self.version,

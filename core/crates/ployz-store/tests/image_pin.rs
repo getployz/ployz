@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use ployz_core::{ImageDigest, ServiceName};
 use ployz_store::{
     Actor, Admit, Claimed, ConfigStore, CreateProject, CreateService, Deploy, DeploymentId,
-    EnvironmentId, EnvironmentRef, ImagesQuery, OrganizationId, ProjectId, ProjectName, Retry,
-    RunEvidence, RunnerId, ServiceLineageId,
+    EnvironmentId, EnvironmentRef, ImagesQuery, OrganizationId, ProjectId, ProjectName,
+    RenameService, Retry, RunEvidence, RunnerId, ServiceLineageId,
 };
 
 use ployz_store::testing::backend;
@@ -63,11 +63,7 @@ fn deploy(store: &ConfigStore, n: u8, at: BTreeMap<ServiceName, ImageDigest>) ->
             &Admit::Deploy(Deploy {
                 id: id.clone(),
                 environment: EnvironmentRef::default(),
-                services: if at.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![web()]
-                },
+                services: at.keys().cloned().collect(),
                 version: None,
                 upload: None,
                 accept_volume_loss: Vec::new(),
@@ -224,4 +220,26 @@ fn a_tag_that_moved_since_it_was_pinned_reads_as_a_new_image() {
         images.images[0].latest.as_ref().unwrap().digest,
         digest('b')
     );
+}
+
+#[test]
+fn a_renamed_service_runs_the_digest_picked_by_its_new_name() {
+    let store = backend::open();
+    shop(&store);
+    let site = ServiceName::parse("site").unwrap();
+    store
+        .write(
+            &who(),
+            &RenameService {
+                environment: EnvironmentRef::default(),
+                service: web(),
+                name: site.clone(),
+            },
+        )
+        .unwrap();
+    let picked = ImageDigest::parse(digest('e')).unwrap();
+    let id = deploy(&store, 1, BTreeMap::from([(site, picked.clone())]));
+    let claimed = store.claim(&id, &runner("a")).unwrap();
+    assert!(claimed.tags.is_empty());
+    assert_eq!(runs(&claimed), Some(format!("ghcr.io/acme/web@{picked}")));
 }
