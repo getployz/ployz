@@ -1,10 +1,10 @@
 //! Which Servers hold each image as one Deploy's peer pulls see them, and which of them
 //! serves the next pull.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ployz_core::{MachineId, MachineImages, MachineObservation};
+use ployz_core::{ImageDigest, MachineId, MachineImages, MachineObservation, RuntimeView};
 use tokio::sync::{Notify, OnceCell};
 
 /// How many peer pulls one holder serves at once. A Deploy's pulls start together, so
@@ -16,6 +16,42 @@ const PULLS_PER_HOLDER: usize = 2;
 /// Each answering Machine's image store, listed once for one image.
 pub(super) type Stores = OnceCell<Vec<(MachineId, MachineImages)>>;
 
+/// The Servers whose runtime rows, as the plan read them, show a Container of each image
+/// pinned to a repository digest. A row only says whom a miss asks: that Server's own
+/// listing decides whether it holds the image.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ImageHints(BTreeMap<(String, String, ImageDigest), BTreeSet<MachineId>>);
+
+impl ImageHints {
+    pub(crate) fn of(view: &RuntimeView) -> Self {
+        let mut hints = BTreeMap::<_, BTreeSet<_>>::new();
+        for container in view.containers() {
+            if let Some(key) = pinned(&container.resolved_spec.container.image) {
+                hints.entry(key).or_default().insert(container.machine_id);
+            }
+        }
+        Self(hints)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running(image: &str, machines: impl IntoIterator<Item = MachineId>) -> Self {
+        let key = pinned(image).expect("a test hints a pinned image");
+        Self(BTreeMap::from([(key, machines.into_iter().collect())]))
+    }
+
+    /// The Servers the rows show running `image`, or `None` when no digest pins it, so
+    /// no row can say who holds it.
+    pub(super) fn owners(&self, image: &str) -> Option<BTreeSet<MachineId>> {
+        let key = pinned(image)?;
+        Some(self.0.get(&key).cloned().unwrap_or_default())
+    }
+}
+
+fn pinned(image: &str) -> Option<(String, String, ImageDigest)> {
+    let named = ployz_core::registry_image(image).ok()?;
+    Some((named.host, named.repository, named.digest?))
+}
+
 /// Which Servers hold each image, as one Deploy's pulls see them: the Machines are
 /// listed once and each image's stores once, however many Servers pull it, and a
 /// destination joins the holders once its peer pull succeeds. A failed Machines listing
@@ -24,12 +60,32 @@ pub(super) type Stores = OnceCell<Vec<(MachineId, MachineImages)>>;
 #[derive(Default)]
 pub(crate) struct ImageHolders {
     pub(super) machines: OnceCell<Vec<MachineObservation>>,
+    /// `None` when the plan read no runtime rows, so every miss lists every Server.
+    pub(super) hints: Option<ImageHints>,
     stores: Mutex<BTreeMap<String, Arc<Stores>>>,
+    /// The hinted Servers' stores, listed once per image and destination architecture.
+    hinted: Mutex<BTreeMap<(String, String), Arc<Stores>>>,
     /// Keyed by image and destination architecture, since a holder serves the variant it holds.
     sources: Mutex<BTreeMap<(String, String), Arc<Sources>>>,
 }
 
 impl ImageHolders {
+    pub(crate) fn hinted_by(hints: Option<ImageHints>) -> Self {
+        Self {
+            hints,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn hinted_stores(&self, image: &str, architecture: &str) -> Arc<Stores> {
+        self.hinted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry((image.to_owned(), architecture.to_owned()))
+            .or_default()
+            .clone()
+    }
+
     pub(super) fn stores(&self, image: &str) -> Arc<Stores> {
         self.stores
             .lock()

@@ -1562,7 +1562,10 @@ impl FakeMachine for DeployService {
         let images = self
             .builds
             .as_ref()
-            .map(|builds| builds.images(machine))
+            .map(|builds| {
+                builds.listed.lock().unwrap().push(machine);
+                builds.images(machine)
+            })
             .unwrap_or(MachineImages {
                 containerd_store: self.builds.is_some(),
                 images: Vec::new(),

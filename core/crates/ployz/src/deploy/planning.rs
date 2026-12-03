@@ -153,6 +153,9 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    /// Who the runtime rows the plan read show running each pinned image; `None` when it
+    /// read none.
+    pub(super) image_hints: Option<crate::image::ImageHints>,
 }
 
 impl DeployPlan {
@@ -201,6 +204,10 @@ impl DeployPlan {
                 )
             })
             .collect()
+    }
+
+    pub(super) fn hint_images(&mut self, hints: Option<crate::image::ImageHints>) {
+        self.facts.image_hints = hints;
     }
 
     pub(super) fn prepend_warnings(&mut self, warnings: Vec<DeployWarning>) {
@@ -887,6 +894,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             strays: planned.strays,
+            image_hints: None,
         },
         unasked_weighed,
     }
