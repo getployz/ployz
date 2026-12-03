@@ -329,13 +329,6 @@ fn chosen(
     )))
 }
 
-/// The digests Cloud keeps for `environment`, given `held`, the Deployments Cloud
-/// holds an upload for: those that sent one. Each Service without a source, in the
-/// latest Saved State or in Applied State, which a reapply ships as it runs, keeps
-/// the upload it next builds from, the one it runs, and its latest upload sent, and
-/// a Deployment that may still run keeps every upload it builds from. A queued one
-/// whose uploads are chosen as it starts keeps those of each Service it targets, so
-/// whichever it starts from is there.
 fn kept(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
@@ -362,14 +355,14 @@ fn kept(
         );
     }
     let saved = crate::review::latest_saved(tx, environment)?;
-    let running = saved
+    let reapplied = saved
         .as_ref()
         .map(|saved| super::applied_state(tx, environment, &saved.intent))
         .transpose()?;
     let mut services: BTreeSet<&str> = saved
         .iter()
         .map(|saved| &saved.intent)
-        .chain(running.iter())
+        .chain(reapplied.iter())
         .flat_map(|intent| intent.services.iter())
         .filter(|service| matches!(service.config.source, ServiceSource::Empty { .. }))
         .map(|service| service.id.as_str())

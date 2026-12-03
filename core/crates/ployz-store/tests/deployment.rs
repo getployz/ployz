@@ -8239,7 +8239,6 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
     retry(&store, &who, 3, 1).unwrap();
     store.claim(&id(3), &a).unwrap();
     only_web(4, None);
-    // web takes an image while #4 waits, but still runs b without a source.
     store
         .write(
             &who,
