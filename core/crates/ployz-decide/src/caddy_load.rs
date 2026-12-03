@@ -23,7 +23,6 @@ pub trait Input {
     /// The newest local ingress container the input was applied to, `None` without one.
     fn caddy(&self) -> Option<&Self::Caddy>;
 
-    /// The marker a load of this input carries.
     fn marker(&self) -> &Self::Marker;
 }
 
@@ -58,25 +57,34 @@ pub enum CaddyLoad<I, A> {
 
 /// How a pass left Caddy, as [`CaddyLoad::after`] reads it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PassOutcome<I, A> {
+pub enum PassOutcome<I: Input, A> {
     /// [`CaddyLoad::skip`] held through the admin, so nothing was loaded.
     Cached { addresses: A },
     /// Without the admin, the Caddyfile holds `input`.
     Written { input: I },
     /// A write without the admin failed.
     Unknown,
-    /// The admin did not answer, so the pass learned nothing of what Caddy serves. The next
-    /// pass reads its marker before trusting the last load.
+    /// The admin did not answer, so the pass learned nothing of what Caddy serves.
     Unanswered,
-    /// `apply_caddy` through the admin, and `find_refused` after a refusal.
+    /// `apply_caddy` through the admin, and `find_refused` after a refusal, then the marker
+    /// Caddy's running config carried, `live`.
     Loaded {
         input: I,
         addresses: A,
         applied: Applied,
+        live: Option<I::Marker>,
     },
 }
 
-impl<I, A> PassOutcome<I, A> {
+/// How a pass reaches Caddy: through its admin, which reads the marker Caddy's running
+/// config carries, or through the config file alone.
+#[derive(Clone, Copy, Debug)]
+pub enum Through<'a, M> {
+    Admin(Option<&'a M>),
+    File,
+}
+
+impl<I: Input, A> PassOutcome<I, A> {
     #[must_use]
     pub fn through_admin(&self) -> bool {
         matches!(self, Self::Cached { .. } | Self::Loaded { .. })
@@ -120,13 +128,18 @@ pub enum Probe {
 
 impl<I: Input, A> CaddyLoad<I, A> {
     /// Caddy already serves `input`, so the pass loads nothing. Through the admin, its last
-    /// load is `input` and the files hold it; without, the Caddyfile was written from it.
+    /// load is `input`, the files hold it and Caddy still runs its marker; without, the
+    /// Caddyfile was written from it.
     #[must_use]
-    pub fn skip(&self, input: &I, through_admin: bool) -> bool {
-        match self {
-            Self::Loaded { input: loaded, .. } => through_admin && loaded.serves_as(input),
-            Self::Written { input: written } => !through_admin && written.serves_as(input),
-            Self::Unapplied | Self::Served { .. } => false,
+    pub fn skip(&self, input: &I, through: Through<'_, I::Marker>) -> bool {
+        match (self, through) {
+            (Self::Loaded { input: loaded, .. }, Through::Admin(live)) => {
+                live == Some(loaded.marker()) && loaded.serves_as(input)
+            }
+            (Self::Written { input: written }, Through::File) => written.serves_as(input),
+            (Self::Loaded { .. }, Through::File)
+            | (Self::Written { .. }, Through::Admin(_))
+            | (Self::Unapplied | Self::Served { .. }, _) => false,
         }
     }
 
@@ -145,6 +158,7 @@ impl<I: Input, A> CaddyLoad<I, A> {
                 input,
                 addresses,
                 applied,
+                live,
             } => match applied {
                 Applied::Ok => Self::Loaded { input, addresses },
                 Applied::Unknown => Self::Unapplied,
@@ -155,7 +169,8 @@ impl<I: Input, A> CaddyLoad<I, A> {
                 },
                 Applied::BeforeServing(Probe::Unchanged) => self.refused_by(input.caddy()),
                 Applied::BeforeServing(Probe::Reloaded | Probe::Refused) => Self::Unapplied,
-            },
+            }
+            .read_back(live.as_ref()),
         }
     }
 
@@ -185,10 +200,8 @@ impl<I: Input, A> CaddyLoad<I, A> {
 
 impl<I: Input, A> CaddyLoad<I, A> {
     /// Through the admin, a load stands only while Caddy's running config carries its
-    /// marker, `live`. A Caddy restarted from a config file written before the load serves
-    /// that file's marker, and a lost load that lands later serves its own.
-    #[must_use]
-    pub fn read_back(self, live: Option<&I::Marker>) -> Self {
+    /// marker, `live`.
+    fn read_back(self, live: Option<&I::Marker>) -> Self {
         match &self {
             Self::Loaded { input, .. } | Self::Served { input, .. }
                 if Some(input.marker()) != live =>
@@ -287,6 +300,7 @@ mod tests {
             input,
             addresses: 9,
             applied,
+            live: Some(0),
         }
     }
 
@@ -302,23 +316,34 @@ mod tests {
             (served(X, CaddyFile::Current), true, false),
             (served(X, CaddyFile::Stale), false, false),
         ];
+        let through = |admin: bool| {
+            if admin {
+                Through::Admin(Some(&X.page))
+            } else {
+                Through::File
+            }
+        };
         for (load, through_admin, skips) in table {
             assert_eq!(
-                load.skip(&X, through_admin),
+                load.skip(&X, through(through_admin)),
                 skips,
                 "{load:?} {through_admin}"
             );
         }
         assert!(
-            loaded(X).skip(&X_NEW_PAGE, true),
+            loaded(X).skip(&X_NEW_PAGE, through(true)),
             "the page's value is not compared"
         );
-        assert!(!loaded(X).skip(&Y, true));
+        assert!(!loaded(X).skip(&Y, through(true)));
+        assert!(
+            !loaded(X).skip(&X, Through::Admin(Some(&1))),
+            "Caddy runs another load's marker"
+        );
     }
 
     #[test]
     fn a_pass_leaves_the_load_its_outcome_names() {
-        let table: [(Load, PassOutcome<Pass, u8>, Load); 14] = [
+        let table: [(Load, PassOutcome<Pass, u8>, Load); 16] = [
             (
                 loaded(X),
                 PassOutcome::Cached { addresses: 9 },
@@ -343,6 +368,17 @@ mod tests {
                 CaddyLoad::Written { input: Y },
             ),
             (loaded(X), PassOutcome::Unknown, CaddyLoad::Unapplied),
+            (loaded(X), PassOutcome::Unanswered, loaded(X)),
+            (
+                CaddyLoad::Unapplied,
+                PassOutcome::Loaded {
+                    input: Y,
+                    addresses: 9,
+                    applied: Applied::Ok,
+                    live: Some(1),
+                },
+                CaddyLoad::Unapplied,
+            ),
             (
                 CaddyLoad::Unapplied,
                 pass(Y, Applied::Ok),

@@ -1018,8 +1018,6 @@ async fn empty_route_writes_empty_ack() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// Confirms every load, but after the next one restarts from the config file written
-/// before it, as a Caddy restarted between the load and the file write does (#2787).
 #[derive(Clone)]
 struct RestartsMidApply {
     loads: mpsc::UnboundedSender<String>,

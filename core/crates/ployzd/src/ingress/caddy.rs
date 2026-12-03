@@ -64,10 +64,8 @@ pub(crate) enum Error {
     /// Caddy rejected or omitted an administration result.
     #[error("{0}")]
     Admin(String),
-    /// Caddy's running config changed after the load read its marker, so it was not applied.
     #[error("Caddy's config changed while the load was sent")]
     Superseded,
-    /// Caddy may serve another config than the one the pass applied.
     #[error("{0}")]
     Unconfirmed(&'static str),
 }
@@ -93,10 +91,7 @@ const MARKER_PATH: &str = "/config/apps/http/@id";
 
 /// Caddy's concrete acknowledged-load interface.
 pub(crate) trait CaddyAdmin: Send + Sync {
-    /// Replace Caddy's config with `json` unless another load lands first, and wait for
-    /// acknowledgement.
     fn load(&self, json: &str) -> impl Future<Output = Result<(), Error>> + Send;
-    /// The marker of the config Caddy runs, `None` when it carries none.
     fn marker(&self) -> impl Future<Output = Result<Option<Marker>, Error>> + Send;
     /// File stems of the certificates the running config loads.
     fn loaded_certificates(&self) -> impl Future<Output = Result<BTreeSet<String>, Error>> + Send;
@@ -227,7 +222,7 @@ pub(crate) fn config_path(data_dir: &Path) -> PathBuf {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the watcher's inputs, each from its own plane"
+    reason = "each input comes from a separate daemon plane"
 )]
 pub async fn run<LoadDown, DownFuture>(
     machine: Machine,
