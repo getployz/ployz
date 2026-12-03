@@ -87,6 +87,12 @@ struct Run(u8);
 
 const RUN: Run = Run(0);
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Commit {
+    Frozen,
+    Moved,
+}
+
 /// The check-in request whose mint a grant came from: the job's, or a second request of the
 /// same run, which only the two-request lift sends.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -675,6 +681,9 @@ struct State {
     granted_after_cancel: bool,
     /// A check-in committed over a grant already recorded.
     grant_replaced: bool,
+    recorded: Commit,
+    swapped: bool,
+    key_after_cancel: bool,
     /// The walk's start was a retry, whose first try's `githubDispatched` timed out, so its
     /// record runs in a step of its own (`store-deployment.inngest.ts::startGithubBuilds`).
     retried: bool,
@@ -769,6 +778,8 @@ struct Broken {
     /// A retried `github-start` whose hand-off is refused answers `done`, without reading the
     /// build again to follow the run that won (`store-github-builds.server.ts::startStoreGithubBuild`): the walk returns while that run holds it.
     start_leaves_held_run: bool,
+    retry_reads_head: bool,
+    key_before_commit: bool,
 }
 
 /// One `sometimes`: a branch the code handles, read from the state that took it.
@@ -1959,7 +1970,13 @@ impl BuildHandoff {
     fn start(&self, state: &mut State, at: Start) {
         state.walk = match at {
             Start::HandOff => {
-                let won = Self::hand_off(state);
+                let commit = if self.broken.retry_reads_head {
+                    Commit::Moved
+                } else {
+                    Commit::Frozen
+                };
+                state.swapped |= commit != Commit::Frozen;
+                let won = Self::hand_off(state, commit);
                 state.took = Some(Branch::HandOff { won });
                 if won {
                     Walk::Open(0)
@@ -1986,12 +2003,13 @@ impl BuildHandoff {
 
     /// `ployz_store::build::github_dispatched` for a run that
     /// never held the build: it commits only for a waiting build of a Deployment in flight.
-    fn hand_off(state: &mut State) -> bool {
+    fn hand_off(state: &mut State, commit: Commit) -> bool {
         let waiting = state.deployment == Deployment::Queued
             && state.row.status == Status::Pending
             && state.row.github.is_none()
             && !state.row.skipped;
         if waiting {
+            state.recorded = commit;
             state.row.status = Status::Building;
             state.row.github = Some(Github {
                 run: RUN,
@@ -2232,6 +2250,9 @@ impl BuildHandoff {
                     unreachable!("a mint is offered only its answers")
                 };
                 state.took = Some(Branch::Minted { request, mint });
+                if mint == Mint::Minted && self.broken.key_before_commit {
+                    state.key_after_cancel |= state.deployment == Deployment::Cancelled;
+                }
                 match mint {
                     Mint::Minted => Ok(Some(CheckIn::Committing)),
                     Mint::Old => Ok(Some(CheckIn::Unstarted(Why::OldMint))),
@@ -2262,6 +2283,8 @@ impl BuildHandoff {
                         } else {
                             state.granted_after_cancel |= !wanted;
                             state.grant_replaced |= github.grant.is_some();
+                            state.key_after_cancel |= !wanted && !self.broken.key_before_commit;
+                            state.swapped |= state.recorded != Commit::Frozen;
                             state.row.github = Some(Github {
                                 grant: Some(request),
                                 ..github
@@ -2401,6 +2424,7 @@ impl BuildHandoff {
         let ok = !github || self.broken.record_ignores_github;
         if ok {
             state.server_on_github |= github;
+            state.swapped |= state.recorded != Commit::Frozen;
             state.row.status = Status::Building;
         }
         state.servers_refused |= !ok;
@@ -2592,6 +2616,9 @@ impl Model for BuildHandoff {
             limit_waited: false,
             granted_after_cancel: false,
             grant_replaced: false,
+            recorded: Commit::Frozen,
+            swapped: false,
+            key_after_cancel: false,
             retried: false,
             delayed: false,
             servers: Servers::Idle,
@@ -2650,7 +2677,7 @@ impl Model for BuildHandoff {
             }
             Who::Servers => self.servers(&mut state),
             Who::Delayed => {
-                let ok = Self::hand_off(&mut state);
+                let ok = Self::hand_off(&mut state, Commit::Frozen);
                 state.delayed = false;
                 state.took = Some(Branch::DelayedHandOff { ok });
             }
@@ -2675,6 +2702,10 @@ impl Model for BuildHandoff {
             Property::always(SERVERS_REPORT_LANDS, |_, state: &State| {
                 !state.servers_refused
             }),
+            Property::always(FROZEN_COMMIT_KEPT, |_, state: &State| !state.swapped),
+            Property::always(NO_KEY_FOR_CANCELLED, |_, state: &State| {
+                !state.key_after_cancel
+            }),
         ];
         properties.extend(harness::sometimes(COVERAGE, self));
         properties
@@ -2693,6 +2724,9 @@ const STARTED_RUN_KEPT: &str = "the start limit never ends a run whose check-in 
 const NO_GRANT_AFTER_CANCEL: &str = "no check-in commits for a Deployment the user cancelled";
 const ONE_GRANT_PER_RUN: &str = "no check-in commits over a grant the run already recorded";
 const NO_SERVER_ON_GITHUB_BUILD: &str = "no Server's report lands on a build a GitHub run holds";
+const FROZEN_COMMIT_KEPT: &str =
+    "every dispatch, check-in's grant and the Servers' build name the commit the Deployment froze";
+const NO_KEY_FOR_CANCELLED: &str = "a check-in for a cancelled Deployment gets no grant's key";
 /// A refused report stops the Deployment runner, and the Deployment lapses Unknown.
 const SERVERS_REPORT_LANDS: &str =
     "record never refuses the Servers' report on a build the walk left them";
@@ -2779,8 +2813,12 @@ fn story(model: &BuildHandoff, path: &[(State, Option<Action>)]) -> String {
         led_by = action.map(|action| (*state, action));
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    row: {} | Deployment: {:?} | run: {}{}{}{} | walk: {:?} | job: {:?}{}",
+            "{n:2}. {what}\n    row: {}{} | Deployment: {:?} | run: {}{}{}{} | walk: {:?} | job: {:?}{}",
             row(state.row),
+            match state.recorded {
+                Commit::Frozen => "",
+                Commit::Moved => ", commit the moved head",
+            },
             state.deployment,
             if state.completed {
                 "completed"
@@ -2973,7 +3011,14 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         ),
         Branch::PreCheck { pass: true, .. } => "check-in: heldGithubBuild and github_authorize read it building with no grant, so the pre-check passes (`store-github-builds.server.ts::checkInStoreGithubBuild`, `ployz::sdk::github_build::github_check_in`)".to_owned(),
         Branch::PreCheck { pass: false, .. } => "check-in: the pre-check finds it passed on, settled or checked in, and returns conflict (`store-github-builds.server.ts::checkInStoreGithubBuild`, `ployz::sdk::github_build::github_check_in`)".to_owned(),
-        Branch::Minted { mint: Mint::Minted, .. } => "check-in: the Machine mints a Build Grant (`ployz::sdk::github_build::github_check_in`)".to_owned(),
+        Branch::Minted { mint: Mint::Minted, .. } => format!(
+            "check-in: the Machine mints a Build Grant (`ployz::sdk::github_build::github_check_in`){}",
+            if model.broken.key_before_commit {
+                ", and the runner gets its key now, before the Store commits (under Broken)"
+            } else {
+                ""
+            }
+        ),
         Branch::Minted { mint: Mint::Old, .. } => "check-in: mint answers None for an old Action or Machine and a sealed value (`ployz::sdk::github_build::github_check_in`, `minting`)".to_owned(),
         Branch::Minted { mint: Mint::Enforced, .. } => "check-in: an enforcing Machine refuses the mint of a build Cloud starts (`ployz::sdk::github_build::github_check_in`)".to_owned(),
         Branch::Minted { mint: Mint::Fails, .. } => "check-in: the mint fails, and the check-in returns the error (`ployz::sdk::github_build::github_check_in`)".to_owned(),
@@ -3033,7 +3078,14 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
         Branch::ServersReported { ok: false } => "run-deployment: record refuses the Servers' Building report, since a GitHub run holds the build (`ployz_store::build::record`)".to_owned(),
         Branch::StartRead { follows: true } => "github-record: after the refused write, heldRun reads the build again and finds the run holding it, so the walk follows it (`store-github-builds.server.ts::recordStoreGithubBuild`)".to_owned(),
         Branch::StartRead { follows: false } => "github-record: after the refused write, heldRun finds no run holding the build, so Cloud cancels the run and the step answers done (`store-github-builds.server.ts::recordStoreGithubBuild`); walkGithub returns".to_owned(),
-        Branch::HandOff { won: true } => "github-record: github_dispatched hands the waiting build to the run, and the walk follows it".to_owned(),
+        Branch::HandOff { won: true } => format!(
+            "github-record: github_dispatched hands the waiting build to the run{}, and the walk follows it",
+            if model.broken.retry_reads_head {
+                ", recording the branch head read again, not the Deployment's commit (under Broken)"
+            } else {
+                ", recording the commit the Deployment froze"
+            }
+        ),
         Branch::HandOff { won: false } => format!(
             "github-record: github_dispatched refuses the run, since the build is no longer waiting (`ployz_store::build::github_dispatched`){}",
             if model.broken.start_leaves_held_run {
@@ -3101,6 +3153,8 @@ mod tests {
         start_limit_reads_the_grant: true,
         record_ignores_github: false,
         start_leaves_held_run: false,
+        retry_reads_head: false,
+        key_before_commit: false,
     };
 
     fn timed_out() -> BuildHandoff {
@@ -3259,6 +3313,8 @@ mod tests {
             ONE_GRANT_PER_RUN,
             NO_SERVER_ON_GITHUB_BUILD,
             SERVERS_REPORT_LANDS,
+            FROZEN_COMMIT_KEPT,
+            NO_KEY_FOR_CANCELLED,
         ] {
             assert!(checker.discovery(property).is_none(), "{property} breaks");
         }
@@ -3510,6 +3566,50 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_cancelled_deployment_s_check_in_gets_no_key() {
+        let path = breaks(
+            code_without(Broken {
+                key_before_commit: true,
+                ..Broken::default()
+            }),
+            NO_KEY_FOR_CANCELLED,
+        );
+        assert!(before(
+            &path,
+            |branch| branch == Branch::UserCancelled,
+            |branch| matches!(
+                branch,
+                Branch::Minted {
+                    mint: Mint::Minted,
+                    ..
+                }
+            ),
+        ));
+        breaks(
+            code_without(Broken {
+                check_in_unguarded: true,
+                ..Broken::default()
+            }),
+            NO_KEY_FOR_CANCELLED,
+        );
+    }
+
+    #[test]
+    fn a_retried_start_keeps_the_frozen_commit() {
+        let path = breaks(
+            code_without(Broken {
+                retry_reads_head: true,
+                ..Broken::default()
+            }),
+            FROZEN_COMMIT_KEPT,
+        );
+        let after = last(&path);
+        assert!(after.retried);
+        assert_eq!(after.recorded, Commit::Moved);
+        assert!(branches(&path).contains(&Branch::HandOff { won: true }));
+    }
+
     /// With a second check-in request of the same run, the guard keeps the first grant;
     /// without it, the second commits over it.
     #[test]
@@ -3527,6 +3627,8 @@ mod tests {
             ONE_GRANT_PER_RUN,
             NO_SERVER_ON_GITHUB_BUILD,
             SERVERS_REPORT_LANDS,
+            FROZEN_COMMIT_KEPT,
+            NO_KEY_FOR_CANCELLED,
         ] {
             assert!(checker.discovery(property).is_none(), "{property} breaks");
         }
