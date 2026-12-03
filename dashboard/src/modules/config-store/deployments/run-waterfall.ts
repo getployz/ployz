@@ -113,7 +113,6 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       case "image_port_mismatch":
         return onService(warning.service, (name) => `${text(name)}. Set the domain port or PORT`);
       case "left_running":
-      case "not_brought_back":
       case "cleanup_unconfirmed":
       case "not_in_store":
       case "moved_off":

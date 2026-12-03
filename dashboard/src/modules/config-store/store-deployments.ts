@@ -463,8 +463,6 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return "Some Servers weren't fully checked, so domain conflicts weren't either. Deploy again once they answer";
       case "skipped_dependency_health":
         return `${name ?? runtimeName(found.dependent)} started without waiting for ${runtimeName(found.dependency)} to be healthy`;
-      case "not_brought_back":
-        return `Couldn't bring back the old version of ${name ?? runtimeName(found.service)} on ${found.machine} (${found.reason.replace(/\.$/, "")})`;
       case "cleanup_unconfirmed":
         return `Couldn't confirm ${name ?? runtimeName(found.service)} copy ${found.container_id.slice(0, 12)} was removed from ${found.machine} (${found.reason.replace(/\.$/, "")})`;
       // A Server that didn't answer or is down is skipped, and the Service's copies start on the others.

@@ -115,8 +115,6 @@ enum Reply {
     OkAfter(fn() -> tokio::time::Sleep),
     /// The Machine made this Container, but its answer was lost on the way back.
     CreatedLost(ContainerId, RpcError),
-    /// The Machine acted, but its answer was lost on the way back.
-    Lost(RpcError),
     Observed(
         ContainerRuntimeObservation,
         Option<ployz_core::HealthcheckSpec>,
@@ -683,6 +681,7 @@ impl Scripted {
                 let mut listed = copy.proxied(id);
                 listed
                     .try_update(|parts| {
+                        parts.handed_off.clone_from(&copy.handed_off);
                         if let Some(deploy) = &copy.deploy {
                             parts.labels.insert(
                                 ployz_core::labels::DEPLOYMENT_ID.into(),
@@ -1009,7 +1008,6 @@ impl Scripted {
                     Reply::Listed(_)
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
-                    | Reply::Lost(_)
                     | Reply::Observed(..)
                     | Reply::ObservedDoor(..)
                     | Reply::Refused(..) => {
@@ -1194,7 +1192,6 @@ impl Scripted {
             | Reply::ObservedDoor(..)
             | Reply::Pending
             | Reply::Error(_)
-            | Reply::Lost(_)
             | Reply::Refused(..) => None,
         };
         if let (Some((service, kind, r#gen, deploy, key, replaces)), Some(id)) =
@@ -1259,7 +1256,7 @@ impl Scripted {
                 refusal: refusal(reason, "refused"),
             }),
             Reply::Pending => std::future::pending().await,
-            Reply::Listed(_) | Reply::Observed(..) | Reply::ObservedDoor(..) | Reply::Lost(_) => {
+            Reply::Listed(_) | Reply::Observed(..) | Reply::ObservedDoor(..) => {
                 panic!("scripted ensure requires Created, Ok or Error")
             }
         };
@@ -1345,7 +1342,6 @@ impl CopyLifecycle for Scripted {
             | Reply::Settled(..)
             | Reply::CreatedAfter(..)
             | Reply::CreatedLost(..)
-            | Reply::Lost(_)
             | Reply::OkAfter(_)
             | Reply::Observed(..)
             | Reply::ObservedDoor(..)
@@ -1551,7 +1547,6 @@ impl CopyLifecycle for Scripted {
             | Reply::Settled(..)
             | Reply::CreatedAfter(..)
             | Reply::CreatedLost(..)
-            | Reply::Lost(_)
             | Reply::OkAfter(_)
             | Reply::Refused(..) => {
                 panic!("scripted inspect requires Observed or Error")
@@ -1565,13 +1560,7 @@ impl CopyLifecycle for Scripted {
         run: &DeploymentLogId,
         service: &QualifiedService,
     ) -> Result<ployz_core::HandoffsRestored, RpcError> {
-        let reply = self.next(Call::Restore(*machine_id, run.clone()));
-        let lost = if let Reply::Lost(error) = reply {
-            Some(error)
-        } else {
-            unit(reply)?;
-            None
-        };
+        unit(self.next(Call::Restore(*machine_id, run.clone())))?;
         let mut copies = self.copies.lock().unwrap();
         let here = |copy: &Recorded| {
             copy.present && copy.machine_id == *machine_id && copy.service == *service
@@ -1612,10 +1601,7 @@ impl CopyLifecycle for Scripted {
                 ployz_core::HandoffRestored { old, outcome }
             })
             .collect();
-        match lost {
-            Some(error) => Err(error),
-            None => Ok(ployz_core::HandoffsRestored { copies: restored }),
-        }
+        Ok(ployz_core::HandoffsRestored { copies: restored })
     }
 
     async fn read_routes_batch(
@@ -1723,7 +1709,6 @@ fn unit(reply: Reply) -> Result<(), RpcError> {
         | Reply::Settled(..)
         | Reply::CreatedAfter(..)
         | Reply::CreatedLost(..)
-        | Reply::Lost(_)
         | Reply::OkAfter(_)
         | Reply::Observed(..)
         | Reply::ObservedDoor(..)

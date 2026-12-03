@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
-    CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
-    IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss,
-    PlanMode, PreservedVolume, PruneRefusal, QualifiedService, Region, RequestedServiceSpec,
-    RpcError, ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
-    ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
+    CopyMove, CopyRotation, DataLoss, DependencyCondition, DeploymentLogId, DockerVolumeName,
+    HookContainer, IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace,
+    ObservedDataLoss, PlanMode, PreservedVolume, PruneRefusal, QualifiedService, Region,
+    RequestedServiceSpec, RpcError, ServiceContainer, ServiceId, ServiceMode, ServiceName,
+    ServiceObservation, ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
     explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
 };
 
@@ -149,6 +149,9 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    /// Each run the snapshot saw holding a copy it stopped to replace, with that copy's
+    /// Machine and Service.
+    pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
 }
 
 impl DeployPlan {
@@ -879,6 +882,13 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             strays: planned.strays,
+            handed_off: snapshot
+                .containers
+                .iter()
+                .filter_map(|copy| {
+                    Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
+                })
+                .collect(),
         },
     }
 }

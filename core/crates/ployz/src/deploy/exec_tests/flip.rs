@@ -3318,253 +3318,146 @@ async fn a_stop_first_hold_hands_the_old_copy_to_the_new_slot_and_its_stops_name
     client.assert_done();
 }
 
-#[tokio::test]
-async fn the_next_deploy_restores_a_copy_a_dead_stop_first_run_left_stopped_before_withdrawing_it()
-{
-    let dead = DeploymentLogId::parse("dead-run").unwrap();
+/// `api`'s old copy on machine-1, which `dead` held and stopped before it made the copy
+/// it left Pending there.
+fn stopped_partway(dead: &DeploymentLogId, steps: Vec<Step>) -> Scripted {
     let machine = machine('1');
-    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
-    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Restore(machine, dead.clone())),
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
-    .with_copy(&machine, &unrouted, CopyRotation::Pending)
-    .with_deploy(&unrouted, &dead)
-    .with_handoff(&old, &dead);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(old, CopyRotation::Held(run_id())),
-            Move::To(new, CopyRotation::In),
-            Move::To(old, CopyRotation::Out),
-            Move::Gone(old),
-        ]
-    );
-    assert_eq!(client.rotation(&unrouted), None);
-    client.assert_done();
-}
-
-#[tokio::test]
-async fn the_next_deploy_names_the_server_where_a_restore_of_a_dead_run_failed() {
-    let dead = DeploymentLogId::parse("dead-run").unwrap();
-    let machine = machine('1');
-    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
-    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), exited(0)),
-        failed(Call::Restore(machine, dead.clone()), "the Server restarted"),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
-    .with_copy(&machine, &unrouted, CopyRotation::Pending)
-    .with_deploy(&unrouted, &dead)
-    .with_handoff(&old, &dead);
-
-    let (_, warnings) =
-        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
-
-    assert!(
-        warnings.contains(&format!(
-            "Couldn't bring back the old version of {} on machine-1 (the Server restarted).",
-            api()
-        )),
-        "{warnings:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_restore_that_removes_the_planned_old_copy_has_the_step_stop_the_copy_it_brought_back() {
-    let dead = DeploymentLogId::parse("dead-run").unwrap();
-    let machine = machine('1');
-    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
-    let plan = vec![
-        global_replacement(&machine, &unrouted, UpdateOrder::StopFirst),
-        DeployOperation::RemoveContainer {
-            machine_id: machine,
-            container_id: old,
-            purpose: ployz_core::RemoveContainerPurpose::Rollout,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        },
-    ];
-    let gone = || RpcError::not_found("No such container".to_owned());
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, unrouted), running()),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Restore(machine, dead.clone())),
-        Step(Call::Inspect(machine, unrouted), Reply::Error(gone())),
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        Step(Call::Inspect(machine, unrouted), Reply::Error(gone())),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
-    .with_copy(&machine, &unrouted, CopyRotation::Pending)
-    .with_deploy(&unrouted, &dead)
-    .with_handoff(&old, &dead);
-    client.record(old, |copy| copy.replaced_by = Some(unrouted));
-
-    let outcome = execute_groups(&plan, crate::deploy::planning::test_groups(&plan), &client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(old, CopyRotation::Held(run_id())),
-            Move::To(new, CopyRotation::In),
-            Move::To(old, CopyRotation::Out),
-            Move::Gone(old),
-        ]
-    );
-    assert_eq!(client.rotation(&unrouted), None);
-    client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_restore_whose_answer_is_lost_still_has_the_step_stop_the_copy_it_brought_back() {
-    let dead = DeploymentLogId::parse("dead-run").unwrap();
-    let machine = machine('1');
-    let (old, unrouted, new) = (container('a'), container('c'), container('b'));
-    let plan = vec![
-        global_replacement(&machine, &unrouted, UpdateOrder::StopFirst),
-        DeployOperation::RemoveContainer {
-            machine_id: machine,
-            container_id: old,
-            purpose: ployz_core::RemoveContainerPurpose::Rollout,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        },
-    ];
-    let gone = || RpcError::not_found("No such container".to_owned());
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, unrouted), running()),
-        observed(Call::Inspect(machine, old), exited(0)),
-        Step(
-            Call::Restore(machine, dead.clone()),
-            Reply::Lost(RpcError::unavailable("connection reset".to_owned())),
-        ),
-        ok(Call::Restore(machine, dead.clone())),
-        Step(Call::Inspect(machine, unrouted), Reply::Error(gone())),
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        Step(Call::Inspect(machine, unrouted), Reply::Error(gone())),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
-    .with_copy(&machine, &unrouted, CopyRotation::Pending)
-    .with_deploy(&unrouted, &dead)
-    .with_handoff(&old, &dead);
-    client.record(old, |copy| copy.replaced_by = Some(unrouted));
-
-    let outcome = execute_groups(&plan, crate::deploy::planning::test_groups(&plan), &client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(old, CopyRotation::Held(run_id())),
-            Move::To(new, CopyRotation::In),
-            Move::To(old, CopyRotation::Out),
-            Move::Gone(old),
-        ]
-    );
-    client.assert_done();
-}
-
-#[tokio::test]
-async fn the_next_deploy_of_a_global_service_restores_a_copy_a_run_stopped_before_making_one() {
-    let dead = DeploymentLogId::parse("dead-run").unwrap();
-    let machine = machine('1');
-    let (old, new) = (container('a'), container('b'));
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Restore(machine, dead.clone())),
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        observed(Call::Inspect(machine, old), exited(0)),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
-    .with_handoff(&old, &dead);
+    let (old, unrouted) = (container('a'), container('c'));
+    let client = Scripted::new(steps)
+        .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
+        .with_copy(&machine, &unrouted, CopyRotation::Pending)
+        .with_deploy(&unrouted, dead)
+        .with_handoff(&old, dead);
     client.record(old, |copy| copy.stopped = true);
-    let stop_first_global = |spec: &mut ResolvedServiceSpec| {
-        spec.mode = ployz_core::ServiceMode::Global;
-        spec.update.order = UpdateOrder::StopFirst;
-    };
-    let mut snapshot = client.snapshot();
-    for copy in &mut snapshot.containers {
-        copy.try_update(|parts| stop_first_global(&mut parts.resolved_spec))
-            .unwrap();
-    }
+    client
+}
+
+/// Runs the Deploy of a new `api` image the planner makes from what `client` holds.
+async fn deploy_new_image(client: &Scripted) -> DeployOutcome<ExecutionError> {
     let mut requested = spec(None, None, None);
-    stop_first_global(&mut requested);
     requested.container.image = "alpine:new".into();
     let intent = crate::deploy::DeployIntent::apply_one(
         test_namespace(),
         serde_json::from_value(serde_json::to_value(&requested).unwrap()).unwrap(),
         crate::deploy::PlanOptions::default(),
     );
-    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
-    assert!(
-        matches!(
-            plan.operations(),
-            [
-                DeployOperation::RunContainer { .. },
-                DeployOperation::RemoveContainer { container_id, .. },
-            ] if *container_id == old
-        ),
-        "{:?}",
-        plan.operations()
-    );
-
-    let outcome = super::super::execute_operation_sequence(
+    let plan = crate::deploy::plan_deploy(&intent, &client.snapshot()).unwrap();
+    super::super::execute_operation_sequence(
         &plan,
         &run_id(),
-        &client,
+        client,
         &CancellationToken::new(),
         None,
     )
-    .await;
+    .await
+}
+
+fn stopped_with(outcome: &DeployOutcome<ExecutionError>) -> String {
+    let DeployOutcome::Failed {
+        completed,
+        failed: FailedOperation::Operation { error, .. },
+        ..
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert!(completed.is_empty(), "{outcome:?}");
+    error.to_string()
+}
+
+#[tokio::test]
+async fn a_deploy_brings_back_what_a_stopped_deploy_left_and_stops_before_any_step() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(&dead, vec![ok(Call::Restore(machine('1'), dead.clone()))]);
+
+    let outcome = deploy_new_image(&client).await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        "api's last deploy stopped partway. Its old version is back. Deploy again."
+    );
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::NotStarted)])
+    );
+    assert_eq!(client.rotation(&container('a')), Some(CopyRotation::In));
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn deploying_again_replaces_the_old_version_the_last_deploy_brought_back() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let client = stopped_partway(&dead, vec![ok(Call::Restore(machine, dead.clone()))]);
+    deploy_new_image(&client).await;
+    *client.steps.lock().unwrap() = vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Remove(machine, old)),
+    ]
+    .into();
+
+    let outcome = deploy_new_image(&client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
     );
+    assert_eq!(client.rotation(&new), Some(CopyRotation::In));
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_deploy_names_the_server_where_it_could_not_bring_back_what_a_stopped_deploy_left() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(
+        &dead,
+        vec![failed(
+            Call::Restore(machine('1'), dead.clone()),
+            "the Server restarted",
+        )],
+    );
+
+    let outcome = deploy_new_image(&client).await;
+
     assert_eq!(
-        client.moves(),
-        [
-            Move::To(old, CopyRotation::Held(run_id())),
-            Move::To(new, CopyRotation::In),
-            Move::To(old, CopyRotation::Out),
-            Move::Gone(old),
-        ]
+        stopped_with(&outcome),
+        "api's last deploy stopped partway, and its old version couldn't be brought back on machine-1 (the Server restarted). Deploy again."
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn removing_a_service_first_brings_back_what_its_stopped_deploy_left() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(&dead, vec![ok(Call::Restore(machine('1'), dead.clone()))]);
+
+    let outcome = remove_everything(&client).await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        "api's last deploy stopped partway. Its old version is back. Deploy again."
+    );
+    client.assert_done();
+}
+
+#[tokio::test]
+async fn a_deploy_with_no_copy_a_stopped_deploy_left_restores_nothing() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let client = Scripted::new(vec![
+        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        observed(Call::Inspect(machine, old), running()),
+        ok(Call::Remove(machine, old)),
+    ])
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = deploy_new_image(&client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
     );
     client.assert_done();
 }

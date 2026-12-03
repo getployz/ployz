@@ -1269,14 +1269,6 @@ pub enum DeployWarning {
         machine: String,
         reason: String,
     },
-    /// A copy of `service` an earlier Deploy stopped partway on `machine` was not brought
-    /// back before this Deploy replaced it, for `reason`.
-    NotBroughtBack {
-        service: QualifiedService,
-        /// The Machine's name when the plan knows it, else its id.
-        machine: String,
-        reason: String,
-    },
     /// Cleanup could not confirm the removal of this copy.
     CleanupUnconfirmed {
         service: QualifiedService,
@@ -1361,7 +1353,6 @@ impl DeployWarning {
             | Self::ObserverRelativeHostnameConflict
             | Self::SkippedDependencyHealth { .. }
             | Self::ImagePortMismatch { .. }
-            | Self::NotBroughtBack { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
@@ -1389,7 +1380,6 @@ impl DeployWarning {
             | Self::SkippedDependencyHealth { .. }
             | Self::ImagePortMismatch { .. }
             | Self::LeftRunning { .. }
-            | Self::NotBroughtBack { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
             | Self::MovedOff { .. }
@@ -1458,14 +1448,6 @@ impl Display for DeployWarning {
                 f,
                 "{service} copy {} left running on {machine} ({reason}). The next deploy cleans it up.",
                 container_id.as_str().get(..12).unwrap_or(container_id.as_str())
-            ),
-            Self::NotBroughtBack {
-                service,
-                machine,
-                reason,
-            } => write!(
-                f,
-                "Couldn't bring back the old version of {service} on {machine} ({reason})."
             ),
             Self::CleanupUnconfirmed {
                 service,
@@ -1739,12 +1721,46 @@ pub enum ExecutionError {
     },
     #[error("a newer deploy is already serving {service}")]
     NewerServing { service: QualifiedService },
+    /// Before any step, Restores put back the copies of `service` an earlier Deploy
+    /// stopped partway, so this Deploy stopped and the next one plans from them.
+    #[error("{}", stopped_partway(service, *restored, not_back))]
+    StoppedPartway {
+        service: ServiceName,
+        /// Every Restore brought the old version back.
+        restored: bool,
+        /// Each Server where the old version didn't come back, by name, with why.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[ts(optional, as = "Option<BTreeMap<String, String>>")]
+        not_back: BTreeMap<String, String>,
+    },
     #[error("deploy cancelled")]
     Cancelled,
     /// Sent by a newer Ployz than this one.
     #[error("a failure this version of Ployz can't show")]
     #[serde(other)]
     Unrecognized,
+}
+
+fn stopped_partway(
+    service: &ServiceName,
+    restored: bool,
+    not_back: &BTreeMap<String, String>,
+) -> String {
+    if !not_back.is_empty() {
+        let on = not_back
+            .iter()
+            .map(|(server, reason)| format!("{server} ({})", reason.trim_end_matches('.')))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!(
+            "{service}'s last deploy stopped partway, and its old version couldn't be brought back on {on}. Deploy again."
+        );
+    }
+    if restored {
+        format!("{service}'s last deploy stopped partway. Its old version is back. Deploy again.")
+    } else {
+        format!("{service}'s last deploy stopped partway. Deploy again.")
+    }
 }
 
 impl ExecutionError {

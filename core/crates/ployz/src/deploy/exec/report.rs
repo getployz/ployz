@@ -48,14 +48,6 @@ impl From<cleanup::Rotated> for Option<Left> {
     }
 }
 
-/// Why a Restore of a copy a dead run stopped partway did not bring it back.
-pub(super) enum NotBack {
-    /// The Restore itself failed.
-    Call(RpcError),
-    /// The Restore answered that one of its steps failed, in the Server's words.
-    Step(String),
-}
-
 pub(super) fn left_by(error: ExecutionError) -> Left {
     match error {
         ExecutionError::Machine { error, .. } => Left::Failed(error),
@@ -63,6 +55,7 @@ pub(super) fn left_by(error: ExecutionError) -> Left {
         | ExecutionError::DependencyHealth { .. }
         | ExecutionError::Hook { .. }
         | ExecutionError::NewerServing { .. }
+        | ExecutionError::StoppedPartway { .. }
         | ExecutionError::Cancelled
         | ExecutionError::Unrecognized) => {
             Left::Failed(RpcError::caused(RpcErrorCode::Internal, &error))
@@ -125,7 +118,7 @@ impl<'a> Report<'a> {
         )
     }
 
-    fn machine_name(&self, id: &MachineId) -> String {
+    pub(super) fn machine_name(&self, id: &MachineId) -> String {
         self.names
             .get(id)
             .map_or_else(|| id.to_string(), |name| name.to_string())
@@ -158,24 +151,6 @@ impl<'a> Report<'a> {
         progress.warn(DeployWarning::LeftRunning {
             service: service.clone(),
             container_id,
-            machine: self.machine_name(&machine_id),
-            reason,
-        });
-    }
-
-    pub(super) fn not_brought_back(
-        &self,
-        progress: &Progress,
-        service: &QualifiedService,
-        machine_id: MachineId,
-        why: NotBack,
-    ) {
-        let reason = match why {
-            NotBack::Call(error) => self.failed_on(machine_id, error).0,
-            NotBack::Step(message) => message,
-        };
-        progress.warn(DeployWarning::NotBroughtBack {
-            service: service.clone(),
             machine: self.machine_name(&machine_id),
             reason,
         });
@@ -283,7 +258,11 @@ impl<'a> Report<'a> {
     /// A call the client saw go unanswered names its target as away. So does an
     /// unavailable call to the copy's own owner, which covers this client's own
     /// deadline. Any other error says nothing about which Machine is cut off.
-    fn failed_on(&self, machine_id: MachineId, error: RpcError) -> (String, Vec<MachineId>) {
+    pub(super) fn failed_on(
+        &self,
+        machine_id: MachineId,
+        error: RpcError,
+    ) -> (String, Vec<MachineId>) {
         match cleanup::did_not_answer(&self.machine_name(&machine_id), &error) {
             Some(reason) => (reason, vec![machine_id]),
             None => (error.message, Vec::new()),

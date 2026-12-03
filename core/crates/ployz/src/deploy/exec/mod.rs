@@ -29,6 +29,7 @@ use crate::image::ImageHolders;
 mod gens;
 mod health;
 mod hooks;
+mod partway;
 mod publish;
 mod report;
 mod start;
@@ -52,8 +53,7 @@ use start::{
 };
 pub(crate) use start::{MoveEnd, MoveError, move_container};
 use stop_first::{
-    StopFirstSteps, remove_container, replace_stop_first, restore_before_create, restore_group,
-    stop_old_copy,
+    StopFirstSteps, remove_container, replace_stop_first, restore_group, stop_old_copy,
 };
 
 struct Stop {
@@ -311,6 +311,20 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
     let shared = Shared::new(plan, run, start);
+    if let Some((index, error)) =
+        partway::restore_stopped_partway(&client, &progress, &shared).await
+    {
+        progress.fail(index, error.clone());
+        progress.settle_unexecuted();
+        let stop = Stop {
+            index,
+            error,
+            compensation: None,
+        };
+        let outcome = outcome_from(operations, &completed, Some(stop), schedule.services());
+        progress.outcome(outcome.clone(), None);
+        return outcome;
+    }
     let mut records: BTreeMap<usize, GroupRecord> = BTreeMap::new();
     let mut stop = None;
     let switches = Switches::new(plan, switch_commit);
@@ -1353,8 +1367,6 @@ async fn execute_operation<C: MachineOperations>(
         } => {
             let slot = slots.slot(ContainerKind::ServiceContainer, spec, index, None);
             let r#gen = shared.gens.r#gen()?;
-            let restored =
-                restore_before_create(client, progress, shared, *machine_id, spec).await?;
             let run = SlotRun {
                 machine_id,
                 slot,
@@ -1362,30 +1374,12 @@ async fn execute_operation<C: MachineOperations>(
                 deploy: Some(shared.plan.run()),
                 r#gen,
                 answer: answer_when(*skip_health_monitor),
-                replaces: restored.as_ref().map(|old| old.container_id),
+                replaces: None,
             };
-            let Some(old) = restored else {
-                return start(&attempt, run, FailedStart::Discard)
-                    .await
-                    .map(Ran::started)
-                    .map_err(Into::into);
-            };
-            let replacement = ReplacementOperation {
-                machine_id: *machine_id,
-                old_container_id: old.container_id,
-                spec: spec.clone(),
-                skip_health_monitor: *skip_health_monitor,
-            };
-            replace_stop_first(
-                client,
-                row,
-                &replacement,
-                Some(old),
-                run,
-                shared,
-                cancellation,
-            )
-            .await
+            start(&attempt, run, FailedStart::Discard)
+                .await
+                .map(Ran::started)
+                .map_err(Into::into)
         }
         DeployOperation::StopContainer {
             machine_id,

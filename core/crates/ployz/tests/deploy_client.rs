@@ -600,7 +600,6 @@ async fn preview_includes_dns_warnings() {
             | DeployWarning::RetiredDiskDisclaimer
             | DeployWarning::StorageObservationUnknown { .. }
             | DeployWarning::LeftRunning { .. }
-            | DeployWarning::NotBroughtBack { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
             | DeployWarning::ObserverRelativeHostnameConflict

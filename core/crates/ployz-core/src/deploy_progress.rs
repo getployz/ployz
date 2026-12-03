@@ -199,7 +199,9 @@ impl FailedAt {
                 Some(Self::Health)
             }
             ExecutionError::Hook { .. } => Some(Self::Hook),
-            ExecutionError::NewerServing { .. } | ExecutionError::Unrecognized => None,
+            ExecutionError::NewerServing { .. }
+            | ExecutionError::StoppedPartway { .. }
+            | ExecutionError::Unrecognized => None,
             ExecutionError::Cancelled => from_phase(),
         }
     }
@@ -832,6 +834,7 @@ impl Failure {
                 format!("A newer deploy is already serving {service}"),
                 Vec::new(),
             ),
+            stopped @ ExecutionError::StoppedPartway { .. } => (stopped.to_string(), Vec::new()),
             ExecutionError::Cancelled => ("Cancelled".to_owned(), Vec::new()),
             ExecutionError::Unrecognized => (
                 "It failed in a way this version of Ployz can't show. Upgrade Ployz to see why"
@@ -982,6 +985,7 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             },
             ExecutionError::DependencyHealth { .. }
             | ExecutionError::NewerServing { .. }
+            | ExecutionError::StoppedPartway { .. }
             | ExecutionError::Cancelled
             | ExecutionError::Unrecognized => None,
         },
@@ -1045,6 +1049,7 @@ fn state(
                 | ExecutionError::DependencyHealth { .. }
                 | ExecutionError::Hook { .. }
                 | ExecutionError::NewerServing { .. }
+                | ExecutionError::StoppedPartway { .. }
                 | ExecutionError::Cancelled
                 | ExecutionError::Unrecognized => None,
             },

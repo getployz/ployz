@@ -1,5 +1,5 @@
 use super::publish::{gaps_still_routing, left_unless_done};
-use super::report::{Left, NotBack, left_by};
+use super::report::{Left, left_by};
 use super::start::{Attempt, FailedStart, NewCopy, Row, SlotRun, Unstarted, discard_new, start};
 use super::{
     DeployOperation, ReplacementCompensation, ReplacementOperation, RestoreAttempt, StopAttempt,
@@ -18,9 +18,9 @@ use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerObservation,
     ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
-    DeploymentLogId, Drain, ExecutionError, HandoffOutcome, MachineAction, MachineId,
-    OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError,
-    RpcErrorCode, RunRotation, RunTarget, SlotKey,
+    DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId, OperationPhase,
+    QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode,
+    RunRotation, RunTarget, SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -844,13 +844,20 @@ impl<'a> StopFirstSteps<'a> {
                             Some(operation.old_container_id),
                         ),
                     );
-                    old.insert(
-                        *task,
-                        inspect_old(client, &operation.machine_id, &operation.old_container_id)
-                            .await,
-                    );
+                    let observed =
+                        match inspect(client, &operation.machine_id, &operation.old_container_id)
+                            .await
+                        {
+                            Ok(details) => Ok(Some(details.container)),
+                            Err(ExecutionError::Machine { error, .. })
+                                if error.code == RpcErrorCode::NotFound =>
+                            {
+                                Ok(None)
+                            }
+                            Err(error) => Err(error),
+                        };
+                    old.insert(*task, observed);
                 }
-                let old = restore_handed_off(client, progress, shared, &step.tasks, old).await;
                 withdraw_step(client, progress, shared, old, &handoffs, cancellation).await
             })
             .await;
@@ -909,210 +916,6 @@ impl<'a> StopFirstSteps<'a> {
         )
         .await;
     }
-}
-
-async fn inspect_old<C: MachineOperations>(
-    client: &C,
-    machine_id: &MachineId,
-    container_id: &ContainerId,
-) -> Result<Option<ContainerObservation>, ExecutionError> {
-    match inspect(client, machine_id, container_id).await {
-        Ok(details) => Ok(Some(details.container)),
-        Err(ExecutionError::Machine { error, .. }) if error.code == RpcErrorCode::NotFound => {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-type Place = (MachineId, QualifiedService);
-type OldCopies = BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>;
-
-/// The runs other than this one that stopped a copy to replace it where this run makes
-/// copies, and those stopped copies the plan removes.
-struct StepHandoffs {
-    runs: BTreeSet<(Place, DeploymentLogId)>,
-    stopped: Vec<ContainerObservation>,
-}
-
-async fn restore_handed_off<C: MachineOperations>(
-    client: &C,
-    progress: &Progress,
-    shared: &Shared<'_>,
-    tasks: &[(usize, &ReplacementOperation)],
-    mut old: OldCopies,
-) -> OldCopies {
-    let places = tasks
-        .iter()
-        .map(|(_, operation)| place(shared, operation))
-        .collect();
-    let seen = old
-        .values()
-        .filter_map(|observed| observed.as_ref().ok()?.clone())
-        .collect();
-    let handoffs = handoffs_at(client, shared, &places, seen).await;
-    if handoffs.runs.is_empty() {
-        return old;
-    }
-    restore(client, progress, shared, &handoffs).await;
-    let reread = reread(client, shared, tasks, &handoffs, &old).await;
-    old.extend(reread);
-    old
-}
-
-/// Before a stop-first create where the plan removes a copy another run stopped to
-/// replace, Restore that run here, so it can't act here again. Returns the copy the
-/// Restore brought back, which the create must stop first.
-pub(super) async fn restore_before_create<C: MachineOperations>(
-    client: &C,
-    progress: &Progress,
-    shared: &Shared<'_>,
-    machine_id: MachineId,
-    spec: &ResolvedServiceSpec,
-) -> Result<Option<ContainerObservation>, ExecutionError> {
-    if !spec.update.order.stops_first() {
-        return Ok(None);
-    }
-    let places = BTreeSet::from([(machine_id, shared.plan.service(&spec.name))]);
-    let handoffs = handoffs_at(client, shared, &places, Vec::new()).await;
-    if handoffs.runs.is_empty() {
-        return Ok(None);
-    }
-    restore(client, progress, shared, &handoffs).await;
-    for stopped in &handoffs.stopped {
-        if let Some(now) = inspect_old(client, &stopped.machine_id, &stopped.container_id).await?
-            && now.runtime.is_running()
-        {
-            return Ok(Some(now));
-        }
-    }
-    Ok(None)
-}
-
-fn place(shared: &Shared<'_>, operation: &ReplacementOperation) -> Place {
-    (
-        operation.machine_id,
-        shared.plan.service(&operation.spec.name),
-    )
-}
-
-async fn handoffs_at<C: MachineOperations>(
-    client: &C,
-    shared: &Shared<'_>,
-    places: &BTreeSet<Place>,
-    mut seen: Vec<ContainerObservation>,
-) -> StepHandoffs {
-    let removed = shared
-        .plan
-        .removals
-        .iter()
-        .filter_map(|(index, service)| {
-            let DeployOperation::RemoveContainer {
-                machine_id,
-                container_id,
-                ..
-            } = operation_at(shared.plan.operations, *index)
-            else {
-                return None;
-            };
-            places
-                .contains(&(*machine_id, shared.plan.service(service)))
-                .then_some((*machine_id, *container_id))
-        })
-        .collect::<Vec<_>>();
-    for (machine_id, container_id) in &removed {
-        if seen.iter().any(|copy| copy.container_id == *container_id) {
-            continue;
-        }
-        if let Ok(Some(copy)) = inspect_old(client, machine_id, container_id).await {
-            seen.push(copy);
-        }
-    }
-    let stopped = seen
-        .into_iter()
-        .filter(|copy| {
-            copy.handed_off
-                .as_ref()
-                .is_some_and(|run| run != shared.plan.run())
-                && places.contains(&(copy.machine_id, copy.identity()))
-        })
-        .collect::<Vec<_>>();
-    let runs = stopped
-        .iter()
-        .filter_map(|copy| Some(((copy.machine_id, copy.identity()), copy.handed_off.clone()?)))
-        .collect();
-    let stopped = stopped
-        .into_iter()
-        .filter(|copy| removed.iter().any(|(_, id)| *id == copy.container_id))
-        .collect();
-    StepHandoffs { runs, stopped }
-}
-
-/// Restore each run, warning for each Restore, or copy in one, that did not bring the
-/// old version back.
-async fn restore<C: MachineOperations>(
-    client: &C,
-    progress: &Progress,
-    shared: &Shared<'_>,
-    handoffs: &StepHandoffs,
-) {
-    let answers = join_all(handoffs.runs.iter().map(|((machine_id, service), run)| {
-        client.restore_and_fence_handoff(machine_id, run, service)
-    }))
-    .await;
-    for (((machine_id, service), _), answer) in handoffs.runs.iter().zip(answers) {
-        let failed = match answer {
-            Ok(answer) => answer
-                .copies
-                .into_iter()
-                .filter_map(|copy| match copy.outcome {
-                    HandoffOutcome::Failed { message, .. } => Some(NotBack::Step(message)),
-                    HandoffOutcome::Restored
-                    | HandoffOutcome::KeptReplacement { .. }
-                    | HandoffOutcome::Released => None,
-                })
-                .collect(),
-            Err(error) => vec![NotBack::Call(error)],
-        };
-        for why in failed {
-            shared
-                .report
-                .not_brought_back(progress, service, *machine_id, why);
-        }
-    }
-}
-
-/// Each task's old copy, read again where a Restore ran. A task whose planned old copy
-/// is gone since takes the stopped copy that one was made to replace, whether or not the
-/// Restore's answer arrived.
-async fn reread<C: MachineOperations>(
-    client: &C,
-    shared: &Shared<'_>,
-    tasks: &[(usize, &ReplacementOperation)],
-    handoffs: &StepHandoffs,
-    old: &OldCopies,
-) -> OldCopies {
-    let mut reread = OldCopies::new();
-    for (index, operation) in tasks {
-        let at = place(shared, operation);
-        if !handoffs.runs.iter().any(|(restored, _)| *restored == at) {
-            continue;
-        }
-        let planned = operation.old_container_id;
-        let was_there = matches!(old.get(index), Some(Ok(Some(_))));
-        let mut now = inspect_old(client, &operation.machine_id, &planned).await;
-        if was_there
-            && matches!(now, Ok(None))
-            && let Some(stopped) = handoffs
-                .stopped
-                .iter()
-                .find(|copy| copy.replaced_by == Some(planned))
-        {
-            now = inspect_old(client, &stopped.machine_id, &stopped.container_id).await;
-        }
-        reread.insert(*index, now);
-    }
-    reread
 }
 
 /// Withdraw every old copy of a stop-first step together. If one is not
