@@ -271,8 +271,8 @@ so, check the clock on the device that signed it and on the server, for example 
 Ployz Cloud keeps every version you sign, and each deployment records the image each signed
 service ran. **Roll back** or **Redeploy** runs the images that deployment ran and sends their
 signatures, so every server runs them, even one that never ran that version, and even after
-the tag moved. A service that deployment ran unsigned runs the image its settings named
-then: a digest as written, or a tag as it points now. A deploy that changes only how many
+the tag moved. A service that deployment ran with no signature has none to send, so your
+servers refuse it. A deploy that changes only how many
 copies run, where they run or their CPU and memory limits runs the image the service last
 ran, with its signature, as long as your settings still name the same tag. Change anything else, such as a variable, and it runs the image your
 settings name now. Ployz Cloud can replay a version you signed, but it can't sign one.
@@ -512,8 +512,8 @@ deploys.
 
 ### Deploy from the dashboard
 
-**Deploy** at the bottom of an environment asks for your passkey once for the services a
-server runs only signed. A dialog lists each service with what changes, and **Show** opens its
+**Deploy** at the bottom of an environment asks for your passkey once for the services it
+deploys. A dialog lists each service with what changes, and **Show** opens its
 image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
 tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
 
@@ -529,14 +529,8 @@ fold into one line. Lines that need your yes show under **Needs your yes**, abov
 approving says yes to them. A volume from before this version that nothing vouches for stops the
 deploy before it asks, with the same words as the CLI.
 
-These need no prompt:
-
-- A service that reaches no data: no sealed value, no volume, no login for its image, and nothing
-  of its server beyond a plain container. Once it has run from a signed deploy or an automatic
-  deploy rule, even one that has since ended, it asks like the rest: its name
-  [stays signed](../services/private-networking.md#good-to-know).
-- A version someone already signed: a change of only replicas, placement or limits, and a
-  rollback or redeploy of a signed deployment.
+A version someone already signed needs no prompt: a change of only replicas, placement or
+limits, and a rollback or redeploy of a signed deployment.
 
 Your servers must trust your passkey. Add it under **Account**, **Passkeys**. Before it asks,
 Deploy stops and says why, and deploys nothing, when:
@@ -563,11 +557,10 @@ If Ployz Cloud doesn't answer after you approve, the sheet says
 A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) stops at a service
 that needs your passkey. Deploy that service from the dashboard, then switch again.
 
-A server refuses a container that reaches data from any deploy no person signed, and says what
-the service reaches:
+A server refuses a container from any deploy nothing signed:
 
 ```
-This service mounts a volume, so this server runs it only from a deploy an approved device signed.
+Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule.
 ```
 
 The deployment page shows why, and what already runs keeps running. That covers an organization

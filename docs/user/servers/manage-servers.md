@@ -380,16 +380,14 @@ version, until a person deploys on a device again, answering y.
 
 A server checks these itself, whoever asks. Ployz Cloud carries a signature but can't make one.
 
-- **Deploys.** A server runs a service that opens a sealed value, mounts a volume, pulls its
-  image with a login, or asks for more of its server than a plain container gets only from a
-  spec an approved device signed, or under an
+- **Deploys.** A server runs a service only from a spec an approved device or your passkey
+  signed, or under an
   [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push).
   `ployz deploy` from an approved device signs what it deploys; see
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
   The dashboard's **Deploy** signs nothing. It sends the signature of a version a device
-  signed, for a rollback or a change of only replicas, placement or limits. A server runs any
-  other only for a service that reaches none of those.
-  It refuses any other container with `ployz.container.signed-version.v1` and names
+  signed, for a rollback or a change of only replicas, placement or limits.
+  A server refuses any other container with `ployz.container.signed-version.v1` and names
   `ployz deploy from an approved device`.
 - **Builds.** A server refuses a build Ployz Cloud starts with
   `This server runs only builds an approved device starts.`, before the build opens any
@@ -452,8 +450,7 @@ so the other server runs it even if it never ran that version. A copy an
 [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push) built moves with
 what a server answered when it first checked that build with GitHub, while the rule's approval
 stands. A copy of a version nobody signed
-moves only if it [reaches no data](../deploy/deployments.md#deploy-from-the-dashboard). The drain
-reports any other as failed and leaves it where it runs. Turn off **Run services here**, then
+doesn't move: the drain reports it as failed and leaves it where it runs. Turn off **Run services here**, then
 run `ployz deploy` from an approved device to move those off. A service whose volume is on the
 server moves with its data when it can; see [Services with a volume](#services-with-a-volume).
 

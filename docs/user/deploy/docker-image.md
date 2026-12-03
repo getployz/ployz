@@ -58,8 +58,8 @@ tag while it deploys. Saved settings keep the tag. Unless the service
 deploy again:
 
 - **Deploy**, in the dashboard or with `ployz deploy`, asks the registry again and runs the image the
-  tag points to now. When a service that [reaches your data](deployments.md#deploy-from-an-approved-device)
-  can reuse a signed version, a dashboard deploy keeps that version's image.
+  tag points to now. When a service can reuse a signed version, a dashboard deploy keeps that
+  version's image.
 - **Redeploy**, **Roll back**, a retry, a drain and a move run the digest that deployment pinned. They
   never ask the registry again. See [History and rollback](history-and-rollback.md).
 - If the registry doesn't answer when a deploy pins a tag, the deploy fails and nothing changes.
