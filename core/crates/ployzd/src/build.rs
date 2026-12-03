@@ -1,6 +1,7 @@
 //! Admission and lifetime of one connection-scoped remote Build.
 
 mod queue;
+mod worker;
 pub(crate) use queue::Runner;
 
 use crate::logs::RpcStream;
@@ -519,7 +520,7 @@ async fn attempt(
 
 fn take_back(staged: &ployz_build::SealedStaging) {
     revoke(staged);
-    if let Err(error) = staged.kill_worker() {
+    if let Err(error) = worker::kill_worker(staged) {
         tracing::warn!(error = %error, "could not kill the worker of a Build that did not confirm it stopped");
     }
 }
