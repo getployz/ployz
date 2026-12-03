@@ -78,7 +78,7 @@ ployz service start web
 
 On each of those servers, Ployz removes the deploy's new replica, starts the old one, and sends it
 requests once it's healthy. That deploy can't change `web` on those servers again, even if it's
-still running. Where its new replica already serves, the new replica stays.
+still running. Where it already switched to its new replica, the new replica stays.
 
 Your next deploy of `web` brings the old version back the same way before it stops anything. If it
 can't, it warns and carries on:

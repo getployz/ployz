@@ -629,7 +629,7 @@ pub async fn start_one(
                     }
                     UserStarted::HandedBack(HandedBack::KeptReplacement) => {
                         return Err(RpcError::conflict(format!(
-                            "Container {container} stays stopped: the deploy's new copy is serving."
+                            "Container {container} stays stopped: the deploy already switched to its new copy."
                         )));
                     }
                     UserStarted::NotIn(Some(verdict)) if verdict != HealthVerdict::Healthy => {

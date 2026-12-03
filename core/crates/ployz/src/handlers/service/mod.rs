@@ -676,7 +676,7 @@ async fn apply_service_action(
                     service.identity
                 )),
                 Some(HandedBack::KeptReplacement) => crate::ui::stream(format_args!(
-                    "Kept the new version of {} on {on}: it was already serving.",
+                    "Kept the new version of {} on {on}: the deploy already switched to it.",
                     service.identity
                 )),
                 None => crate::ui::stream(format_args!(

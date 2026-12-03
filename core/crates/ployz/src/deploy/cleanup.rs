@@ -731,7 +731,7 @@ pub(crate) enum UserStarted {
 pub enum HandedBack {
     /// The old copy runs and is routed again.
     Restored,
-    /// The deploy's new copy was already serving, so the old copy stays stopped.
+    /// The deploy had already switched to its new copy, so the old copy stays stopped.
     KeptReplacement,
 }
 
