@@ -254,6 +254,7 @@ struct Scripted {
     deploys: Mutex<Vec<Option<ployz_core::DeploymentLogId>>>,
     /// The run each In ask carried, by copy.
     in_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
+    started_by: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
     hand_offs: Mutex<Vec<(ContainerId, Option<SlotKey>)>>,
     stop_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
     cancel_on_prepare: Option<CancellationToken>,
@@ -356,6 +357,7 @@ impl Scripted {
             answers: Mutex::new(Vec::new()),
             deploys: Mutex::new(Vec::new()),
             in_runs: Mutex::new(Vec::new()),
+            started_by: Mutex::new(Vec::new()),
             hand_offs: Mutex::new(Vec::new()),
             stop_runs: Mutex::new(Vec::new()),
             cancel_on_prepare: None,
@@ -1044,6 +1046,17 @@ impl Scripted {
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
         let machine = *machine_id;
+        if let ContainerWant::Running {
+            container: RunTarget::Existing(locator),
+            run,
+            ..
+        } = &want
+        {
+            self.started_by
+                .lock()
+                .unwrap()
+                .push((id_of(locator), run.clone()));
+        }
         let lifecycle = match &want {
             ContainerWant::Stopped {
                 container: ContainerLocator::Id(id),
@@ -1397,11 +1410,13 @@ impl CopyLifecycle for Scripted {
             ContainerWant::Running {
                 container: RunTarget::Existing(locator),
                 rotation: RunRotation::In { run, expect },
+                run: by,
             } => {
                 self.in_runs
                     .lock()
                     .unwrap()
                     .push((id_of(&locator), run.clone()));
+                self.started_by.lock().unwrap().push((id_of(&locator), by));
                 self.rotate(
                     machine_id,
                     id_of(&locator),

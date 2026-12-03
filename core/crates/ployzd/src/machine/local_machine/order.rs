@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use ployz_core::QualifiedService;
-use tokio::sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
+use tokio::sync::{Mutex, Notify, OwnedMutexGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
 /// How many Docker stops of copies run at once on one Machine.
 const STOPS_AT_ONCE: usize = 4;
@@ -19,6 +19,7 @@ pub(crate) struct Claims {
     pub(crate) creates_line: Arc<crate::progress::Line>,
     pub(crate) pulse: crate::progress::Pulse,
     pub(crate) liveness: crate::progress::Liveness,
+    pub(super) restores_ended: Notify,
 }
 
 impl Default for Claims {
@@ -31,6 +32,7 @@ impl Default for Claims {
             creates_line: Arc::default(),
             pulse: crate::progress::Pulse::default(),
             liveness: crate::progress::Liveness::default(),
+            restores_ended: Notify::new(),
         }
     }
 }
@@ -50,6 +52,19 @@ impl Claims {
     #[cfg(test)]
     pub(crate) async fn creates_for_test(&self) -> OwnedMutexGuard<()> {
         self.creates().await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn service_for_test(
+        &self,
+        service: &QualifiedService,
+    ) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.service(service).write_owned().await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn service_holders_for_test(&self, service: &QualifiedService) -> usize {
+        Arc::strong_count(&self.service(service)) - 1
     }
 
     pub(super) async fn members(&self) -> OwnedMutexGuard<()> {

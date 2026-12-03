@@ -494,6 +494,7 @@ mod plan {
                 ..new_container("img")
             }),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -523,6 +524,7 @@ mod plan {
         ContainerWant::Running {
             container: RunTarget::New(new_container(image)),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -530,6 +532,7 @@ mod plan {
         ContainerWant::Running {
             container: RunTarget::Existing(ContainerLocator::Id(id('a'))),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -859,7 +862,13 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
 
     assert!(matches!(
         local
-            .create_and_start(new.clone(), Runs::Spec, None, admitted.clone(), None)
+            .create_and_start(
+                new.clone(),
+                Runs::Spec,
+                (None, None),
+                admitted.clone(),
+                None
+            )
             .await
             .unwrap(),
         super::Made::Acted(_, None)
@@ -879,7 +888,7 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
     }
     assert!(matches!(
         local
-            .create_and_start(new, Runs::Spec, None, admitted, None)
+            .create_and_start(new, Runs::Spec, (None, None), admitted, None)
             .await
             .unwrap(),
         super::Made::Acted(_, None)
@@ -980,6 +989,7 @@ mod settled {
         ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -2259,7 +2269,7 @@ esac
             .create_and_start(
                 new.clone(),
                 Runs::Free(image("a")),
-                None,
+                (None, None),
                 admitted.clone(),
                 None,
             )
@@ -2273,7 +2283,7 @@ esac
 
         // A second request read the slot empty, then its create adopted the first one's.
         let adopted = local
-            .create_and_start(new, Runs::Free(image("b")), None, admitted, None)
+            .create_and_start(new, Runs::Free(image("b")), (None, None), admitted, None)
             .await
             .unwrap();
 
@@ -2430,6 +2440,7 @@ mod stopped_on_request {
                 ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
+                    run: None,
                 },
             )
             .await
@@ -2447,6 +2458,7 @@ mod stopped_on_request {
             ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(self.id)),
                 rotation: RunRotation::Pending,
+                run: None,
             }
         }
 
@@ -3480,6 +3492,7 @@ mod anonymous_volumes {
                 .ensure_full_access(ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
+                    run: None,
                 })
                 .await
                 .unwrap();

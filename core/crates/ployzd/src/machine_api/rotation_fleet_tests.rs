@@ -406,6 +406,7 @@ impl Fleet {
             ContainerWant::Running {
                 container: RunTarget::New(new_copy(key, spec(name), r#gen)),
                 rotation: RunRotation::Pending,
+                run: None,
             },
         )
         .await;
@@ -449,6 +450,7 @@ impl Fleet {
             ContainerWant::Running {
                 container: RunTarget::New(new_copy(key, spec, r#gen)),
                 rotation: RunRotation::Pending,
+                run: None,
             },
         )
         .await;
@@ -802,6 +804,7 @@ fn into(
     ContainerWant::Running {
         container: RunTarget::Existing(id(container)),
         rotation: RunRotation::In { run, expect },
+        run: None,
     }
 }
 
@@ -1247,6 +1250,7 @@ async fn unhealthy_in_keeps_rotation() {
             ContainerWant::Running {
                 container: RunTarget::New(new_copy(key, checked_spec("api"), 1)),
                 rotation: RunRotation::Pending,
+                run: None,
             },
         )
         .await;
@@ -1299,6 +1303,7 @@ async fn settled_by(
         ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await;
@@ -1724,6 +1729,7 @@ async fn older_than_in_probes_no_local_copy() {
     let pending = |key, spec, r#gen| ContainerWant::Running {
         container: RunTarget::New(new_copy(key, spec, r#gen)),
         rotation: RunRotation::Pending,
+        run: None,
     };
     let b = present(&ensure(node, pending("b", hanging, 2)).await);
     let a = present(&ensure(node, pending("a", spec("api"), 1)).await);
@@ -1754,6 +1760,7 @@ async fn in_write_probes_nothing_under_the_turn() {
     let pending = |key, spec| ContainerWant::Running {
         container: RunTarget::New(new_copy(key, spec, 1)),
         rotation: RunRotation::Pending,
+        run: None,
     };
     let a = present(&ensure(node, pending("a", checked)).await);
     let b = present(&ensure(node, pending("b", spec("worker"))).await);
@@ -1829,6 +1836,7 @@ async fn an_in_that_adopts_a_held_copy_starts_nothing() {
     let pending = ContainerWant::Running {
         container: RunTarget::New(new_copy("a", api.clone(), 1)),
         rotation: RunRotation::Pending,
+        run: None,
     };
     let routed = ContainerWant::Running {
         container: RunTarget::New(new_copy("a", api, 1)),
@@ -1836,6 +1844,7 @@ async fn an_in_that_adopts_a_held_copy_starts_nothing() {
             run: None,
             expect: Some(CopyRotation::Pending),
         },
+        run: None,
     };
     let checking = node.hold_inspect();
 
@@ -1869,6 +1878,7 @@ async fn refused_stopped_never_withdraws_the_copy() {
             ContainerWant::Running {
                 container: RunTarget::New(new_copy("a", spec("api"), 1)),
                 rotation: RunRotation::Pending,
+                run: None,
             },
         )
         .await,
@@ -1926,6 +1936,7 @@ async fn settled_in_settles_health_once() {
                 run: None,
                 expect: None,
             },
+            run: None,
         },
     )
     .await;
@@ -2179,6 +2190,7 @@ mod rotation_commands {
                 ContainerWant::Running {
                     container: RunTarget::New(replacement),
                     rotation: RunRotation::Pending,
+                    run: None,
                 },
             )
             .await;
@@ -2415,6 +2427,7 @@ fn held_creation(
             .ensure_full_access(ContainerWant::Running {
                 container: RunTarget::New(new),
                 rotation: RunRotation::Pending,
+                run: None,
             })
             .await
     });
@@ -2457,6 +2470,7 @@ fn creation_on_wire(
         let want = ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
+            run: None,
         };
         let request = op::EnsureContainer::into_request(EnsureContainerRequest {
             want,
@@ -2507,6 +2521,7 @@ async fn takes_creations_again(node: &Node, what: &str) {
         .ensure_full_access(ContainerWant::Running {
             container: RunTarget::New(again),
             rotation: RunRotation::Pending,
+            run: None,
         })
         .await;
     assert!(
@@ -2602,6 +2617,7 @@ async fn stops_removes_and_creations_run_while_a_leave_is_under_way() {
         .ensure_full_access(ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
+            run: None,
         })
         .await;
     let reply = reply.unwrap_or_else(|error| panic!("a creation during a Leave runs: {error}"));
@@ -2833,6 +2849,7 @@ async fn a_resend_during_a_leave_re_observes_its_copy() {
         ContainerWant::Running {
             container: RunTarget::New(first),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await;

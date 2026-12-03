@@ -984,6 +984,7 @@ fn creation(
             free_receipt: None,
         }),
         rotation: ployz_core::RunRotation::Pending,
+        run: None,
     }
 }
 

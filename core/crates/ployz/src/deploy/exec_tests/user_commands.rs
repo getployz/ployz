@@ -248,6 +248,7 @@ fn brought_in(run: Option<&DeploymentLogId>, expect: CopyRotation) -> ContainerW
             run: run.cloned(),
             expect: Some(expect),
         },
+        run: None,
     }
 }
 
@@ -255,6 +256,7 @@ fn started_pending() -> ContainerWant {
     ContainerWant::Running {
         container: RunTarget::Existing(id()),
         rotation: RunRotation::Pending,
+        run: None,
     }
 }
 

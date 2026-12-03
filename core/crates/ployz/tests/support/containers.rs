@@ -101,6 +101,7 @@ pub async fn start_routed(
                 run: Some(held_for()),
                 expect: None,
             },
+            run: None,
         },
     )
     .await
@@ -156,6 +157,7 @@ async fn create(
                 free_receipt: None,
             }),
             rotation,
+            run: None,
         },
     )
     .await?;
@@ -176,6 +178,7 @@ pub async fn start(
         ContainerWant::Running {
             container: RunTarget::Existing(ContainerLocator::Id(container_id)),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await

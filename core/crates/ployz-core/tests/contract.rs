@@ -1566,6 +1566,7 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
                 free_receipt: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     };
     assert_eq!(

@@ -401,6 +401,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                 run: Some(DeploymentLogId::parse("another").unwrap()),
                 expect: Some(CopyRotation::Held(run.clone())),
             },
+            run: None,
         },
     )
     .await;
@@ -416,6 +417,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                 run: Some(run.clone()),
                 expect: Some(CopyRotation::Held(run)),
             },
+            run: None,
         },
     )
     .await;

@@ -18,18 +18,19 @@ impl LocalMachine {
     ) -> Result<HandoffsRestored, Error> {
         let RestoreHandoffRequest { run, service } = request;
         crate::progress::phase(ServerPhase::Rotating);
-        let open = self
-            .finish_service(&service.clone(), move |local| async move {
-                Ok(local
-                    .docker()?
-                    .lifecycle()
-                    .refuse_run(&run, &service)
-                    .await?)
-            })
-            .await?;
-        let restorer = self.clone().at(Call::daemon_for_operator());
+        let local = self.clone();
         tokio::spawn(
             crate::progress::carried(async move {
+                let open = local
+                    .finish_service(&service.clone(), move |turn| async move {
+                        Ok(turn
+                            .docker()?
+                            .lifecycle()
+                            .refuse_run(&run, &service)
+                            .await?)
+                    })
+                    .await?;
+                let restorer = local.at(Call::daemon_for_operator());
                 restorer.wait_for_creates().await;
                 let mut copies = Vec::with_capacity(open.len());
                 for handoff in open {
@@ -135,6 +136,7 @@ impl LocalMachine {
             .lifecycle()
             .end_handoff(&handoff.old, &handoff.run)
             .await?;
+        self.owner.claims().restores_ended.notify_waiters();
         Ok(outcome)
     }
 

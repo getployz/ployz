@@ -1173,6 +1173,7 @@ fn pinned_shape(want: &ployz_core::ContainerWant) -> Option<RpcError> {
     let ployz_core::ContainerWant::Running {
         container: ployz_core::RunTarget::New(new),
         rotation: ployz_core::RunRotation::Pending,
+        ..
     } = want
     else {
         return Some(pinned_refusal(

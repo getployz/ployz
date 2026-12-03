@@ -568,8 +568,8 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
         shared.report.leave_running(progress, copy, left);
         return;
     }
-    let not_restored = match cleanup::bring_in(client, copy, Some(shared.plan.run().clone())).await
-    {
+    let run = shared.plan.run();
+    let not_restored = match cleanup::bring_in(client, copy, Some(run.clone()), Some(run)).await {
         Ok(brought) => match brought.not_in() {
             Ok(()) => None,
             Err(NotIn::Health(_)) => Some("it failed health".to_owned()),
@@ -680,6 +680,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
             let want = ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(old.container_id)),
                 rotation: RunRotation::Pending,
+                run: Some(shared.plan.run().clone()),
             };
             return match client.ensure_container(&old.machine_id, want).await {
                 Ok(_) => ended(RestoreAttempt::Restored, true),
@@ -691,7 +692,8 @@ pub(super) async fn restore_old<C: MachineOperations>(
         }
         CopyRotation::In | CopyRotation::Held(_) => {}
     }
-    match cleanup::bring_in(client, old, Some(shared.plan.run().clone()))
+    let run = shared.plan.run();
+    match cleanup::bring_in(client, old, Some(run.clone()), Some(run))
         .await
         .map(cleanup::BroughtIn::not_in)
     {

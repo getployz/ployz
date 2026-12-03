@@ -69,6 +69,17 @@ pub fn refusal(run: &DeploymentLogId) -> ContainerRefusal {
 }
 
 #[must_use]
+pub fn restoring(run: &DeploymentLogId) -> ContainerRefusal {
+    ContainerRefusal {
+        reason: ContainerRefusalReason::RunRestored,
+        message: format!(
+            "a Restore of Deploy run {run} is putting this copy back; start it again once it ends"
+        ),
+        capability: None,
+    }
+}
+
+#[must_use]
 pub fn ends_handoff(to: &CopyRotation) -> bool {
     matches!(to, CopyRotation::In | CopyRotation::Out)
 }

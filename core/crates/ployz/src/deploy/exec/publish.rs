@@ -645,8 +645,9 @@ pub(super) async fn route_new<C: MachineOperations>(
                 let spec = operation_at(operations, *task)
                     .spec()
                     .expect("a started copy has a spec");
+                let run = shared.plan.run();
                 let error =
-                    match cleanup::bring_in(client, &copy, Some(shared.plan.run().clone())).await {
+                    match cleanup::bring_in(client, &copy, Some(run.clone()), Some(run)).await {
                         Ok(brought) => match brought.not_in() {
                             Ok(()) => return Ok(()),
                             Err(NotIn::Health(health)) => health_error(*container_id, health, spec),

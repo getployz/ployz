@@ -620,6 +620,7 @@ async fn run_container(
                 free_receipt: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await

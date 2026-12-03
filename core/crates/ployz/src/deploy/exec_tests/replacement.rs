@@ -77,6 +77,49 @@ async fn stop_first_health_failure_records_both_compensation_attempts() {
     }
 }
 
+#[tokio::test]
+async fn stop_first_brings_back_an_old_copy_as_the_run_that_stopped_it() {
+    for rotation in [CopyRotation::Pending, CopyRotation::In] {
+        let machine = machine('1');
+        let old = container('a');
+        let new = container('b');
+        let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
+        let client = Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Stop(machine, old)),
+            unhealthy_run(machine, &new),
+            ok(Call::Discard(machine, new)),
+            ok(Call::Restart(machine, old)),
+        ])
+        .with_copy(&machine, &old, rotation.clone());
+
+        let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+        assert!(
+            matches!(
+                outcome,
+                DeployOutcome::Failed {
+                    failed: FailedOperation::Replacement {
+                        compensation: ReplacementCompensation::OldStopped {
+                            restore_old_container: RestoreAttempt::Restored,
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{rotation:?}: {outcome:?}"
+        );
+        assert_eq!(
+            *client.started_by.lock().unwrap(),
+            vec![(old, Some(run_id()))],
+            "{rotation:?}"
+        );
+        client.assert_done();
+    }
+}
+
 // The stop still runs so the old container's Server never starts it again, as it
 // would an ingress whose first start failed.
 #[tokio::test]

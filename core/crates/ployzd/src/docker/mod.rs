@@ -674,6 +674,20 @@ impl Observation {
         Ok(self.specs.handoff(container_id).await?)
     }
 
+    pub async fn open_restore(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
+        let Some(handoff) = self.specs.handoff(container_id).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .specs
+            .run_refused(&handoff.run, &handoff.service)
+            .await?
+            .then_some(handoff.run))
+    }
+
     pub async fn run_refused(
         &self,
         run: &ployz_core::DeploymentLogId,

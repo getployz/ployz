@@ -130,7 +130,7 @@ impl LocalMachine {
                     }),
                     _ => HandoffWrite::None,
                 };
-                self.write(copy, want, expect, None, handoff).await
+                self.write(copy, (want, None), expect, None, handoff).await
             }
         }
     }
@@ -140,15 +140,21 @@ impl LocalMachine {
     pub(super) async fn route_in(
         &self,
         container: RunTarget,
-        run: Option<DeploymentLogId>,
-        expect: Option<CopyRotation>,
+        (run, expect): (Option<DeploymentLogId>, Option<CopyRotation>),
+        tagged: Option<DeploymentLogId>,
         admitted: Option<AdmittedSpec>,
     ) -> Result<EnsuredContainer, Error> {
         let want = RotationWant::In { run: run.clone() };
+        let acting = super::acting_run(&container, tagged.as_ref());
         let locator = match &container {
             RunTarget::New(new) => ContainerLocator::Key(new.slot.clone()),
             RunTarget::Existing(locator) => locator.clone(),
         };
+        if acting.is_none()
+            && let ContainerLocator::Id(id) = &locator
+        {
+            self.wait_out_restore(id).await?;
+        }
         let now = self.container_now(&locator).await?;
         let copy = match (&now, &container) {
             (ContainerNow::Present(observed), _) => CopyState::of(observed),
@@ -188,6 +194,7 @@ impl LocalMachine {
                         run: run.clone(),
                         expect: expect.clone(),
                     },
+                    run: tagged,
                 },
                 admitted,
             )
@@ -236,8 +243,27 @@ impl LocalMachine {
             spec: copy.spec,
             ..CopyState::of(observed)
         };
-        self.write(copy, want, expect, Some(health), HandoffWrite::None)
-            .await
+        self.write(
+            copy,
+            (want, acting),
+            expect,
+            Some(health),
+            HandoffWrite::None,
+        )
+        .await
+    }
+
+    async fn wait_out_restore(&self, id: &ContainerId) -> Result<(), Error> {
+        let containers = self.docker()?;
+        loop {
+            let ended = self.owner.claims().restores_ended.notified();
+            let mut ended = std::pin::pin!(ended);
+            ended.as_mut().enable();
+            if containers.observation().open_restore(id).await?.is_none() {
+                return Ok(());
+            }
+            ended.await;
+        }
     }
 
     pub(super) async fn restore_in(
@@ -266,7 +292,7 @@ impl LocalMachine {
         let expect = Some(CopyRotation::Held(run.clone()));
         self.write(
             CopyState::of(observed),
-            want,
+            (want, None),
             expect,
             Some(health),
             HandoffWrite::WhileHandedOff { old, run },
@@ -288,7 +314,7 @@ impl LocalMachine {
         let expect = Some(CopyRotation::Held(run.clone()));
         self.write(
             CopyState::of(observed),
-            RotationWant::Out { allow_empty: true },
+            (RotationWant::Out { allow_empty: true }, None),
             expect,
             None,
             HandoffWrite::WhileHandedOff { old, run },
@@ -326,7 +352,7 @@ impl LocalMachine {
     async fn write(
         &self,
         copy: CopyState,
-        want: RotationWant,
+        (want, acting): (RotationWant, Option<DeploymentLogId>),
         expect: Option<CopyRotation>,
         health: Option<HealthVerdict>,
         handoff: HandoffWrite,
@@ -388,8 +414,8 @@ impl LocalMachine {
                         (_, HandoffWrite::WhileHandedOff { .. })
                         | (RotationWant::Out { .. }, _) => None,
                         (RotationWant::Held(run), _) => Some(RunEffect::Hold { run }),
-                        (RotationWant::In { run }, _) => Some(RunEffect::bring_up(
-                            run.as_ref(),
+                        (RotationWant::In { .. }, _) => Some(RunEffect::bring_up(
+                            acting.as_ref(),
                             copy.created_by_run.as_ref(),
                             &copy.rotation,
                         )),
@@ -401,6 +427,12 @@ impl LocalMachine {
                             .await?
                     {
                         return Ok(Written::Refused(handoff::refusal(run)));
+                    }
+                    if let Some(RunEffect::PublishPending { .. } | RunEffect::BringUpUnclaimed) =
+                        effect
+                        && let Some(run) = containers.observation().open_restore(&id).await?
+                    {
+                        return Ok(Written::Refused(handoff::restoring(&run)));
                     }
                     let mark = match handoff {
                         HandoffWrite::None => None,

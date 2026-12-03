@@ -337,6 +337,7 @@ pub(crate) async fn move_container<C: MachineOperations>(
             free_receipt: None,
         }),
         rotation: RunRotation::Pending,
+        run: None,
     };
     let outstanding = Outstanding::default();
     let answered = tokio::select! {
@@ -636,6 +637,7 @@ pub(super) async fn run_new<C: MachineOperations>(
             free_receipt: None,
         }),
         rotation: RunRotation::Pending,
+        run: None,
     };
     let ensured = attempt.showing(attempt.client.ensure_container(machine_id, want));
     let ensured = match answer {
