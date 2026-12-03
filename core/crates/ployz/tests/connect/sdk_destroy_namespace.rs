@@ -23,10 +23,10 @@ impl NamespaceVolumes {
     fn shop_loss(&self) -> Vec<DataLoss> {
         vec![
             DataLoss::DockerVolume {
-                id: self.shop_data.clone(),
+                id: self.shop_data.clone().into(),
             },
             DataLoss::DockerVolume {
-                id: self.shop_logs.clone(),
+                id: self.shop_logs.clone().into(),
             },
         ]
     }
@@ -34,7 +34,7 @@ impl NamespaceVolumes {
     fn union_loss(&self) -> Vec<DataLoss> {
         let mut loss = self.shop_loss();
         loss.push(DataLoss::DockerVolume {
-            id: self.staging_data.clone(),
+            id: self.staging_data.clone().into(),
         });
         loss
     }
@@ -96,7 +96,7 @@ async fn destroy_namespace_destroys_named_volumes_after_confirmation() {
     assert_eq!(
         leftover.data_loss,
         [DataLoss::DockerVolume {
-            id: volumes.staging_data.clone()
+            id: volumes.staging_data.clone().into()
         }]
     );
 }

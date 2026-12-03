@@ -1126,6 +1126,7 @@ impl FakeMachine for DeployService {
         reply(VolumeInventory {
             volumes: self.volumes.lock().unwrap().clone(),
             failures: Vec::new(),
+            incarnations: Vec::new(),
         })
     }
 

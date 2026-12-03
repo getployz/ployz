@@ -27,6 +27,8 @@ const unreachable = () => new Conflict({ userFacing: true, message: SERVERS_UNAN
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const volumeName = ({ id }: DataLossIdentity) => `${id.machine_id}/${id.name}`;
+const volumeCopy = (identity: DataLossIdentity) =>
+  identity.id.incarnation === undefined ? volumeName(identity) : `${volumeName(identity)}@${identity.id.incarnation}`;
 const deletesVolume = (identity: DataLossIdentity, label = identity.id.name): DestructiveEffect => ({
   kind: "deletes_volume",
   name: label,
@@ -206,7 +208,7 @@ export function cleanPlan(
     preview: {
       namespace,
       services: services.map(({ identity }) => identity).sort(byName),
-      volumes: doomed.map(({ identity }) => volumeName(identity)),
+      volumes: doomed.map(({ identity }) => volumeCopy(identity)),
     },
     effects: [
       ...running.map((service) => removesService(service.identity, service.service_id)).sort((a, b) => byName(a.path, b.path)),

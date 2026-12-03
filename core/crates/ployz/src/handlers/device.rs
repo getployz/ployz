@@ -434,6 +434,7 @@ where
     O: Into<Outcome> + Send + 'static,
 {
     let mut reach = Reach::full(client).await?;
+    let unasked = reach.unasked();
     let client: &Client = client;
     let (answers, gaps) = reach
         .fan_out_through_joins(client, |machine_id| set(client.clone(), machine_id))
@@ -448,6 +449,7 @@ where
             })
             .collect(),
         gaps: reach.named(gaps),
+        unasked,
     })
 }
 
@@ -707,6 +709,14 @@ impl Reach {
         Ok(reach)
     }
 
+    fn unasked(&self) -> Vec<String> {
+        self.names
+            .iter()
+            .filter(|(machine, _)| !self.asked.contains(machine) && !self.silent.contains(machine))
+            .map(|(_, name)| name.to_string())
+            .collect()
+    }
+
     /// Like [`Self::full`], but a Member this CLI has no Full route to stays in the
     /// result as omitted, so a change it misses is never reported complete.
     pub(super) async fn every_member(client: &mut Client) -> Result<Self, Error> {
@@ -871,6 +881,7 @@ impl Reach {
 struct Settled {
     answers: Vec<Answer>,
     gaps: Gaps,
+    unasked: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1020,6 +1031,12 @@ impl Settled {
     /// Finish as a fan-out does, and as a partial result when a Server couldn't mark the
     /// key removed.
     fn finish(&self, out: ui::Answer) -> Result<ui::Done, Error> {
+        if !self.unasked.is_empty() {
+            ui::warn(format!(
+                "{} weren't asked, since --connect names one server, so they didn't change. Run this again with --connect to each of them.",
+                self.unasked.join(", ")
+            ));
+        }
         let table = self.table();
         let finished = out.fanout("machines", &self.answers, &self.gaps, || {
             if let Some(table) = &table {

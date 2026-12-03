@@ -55,7 +55,10 @@ trait UpgradeRequests {
 
     /// Bring the Ingress Proxy on every Server holding the ingress role to the Caddy its
     /// Ployz release pins.
-    async fn move_ingress(&mut self) -> Result<Vec<Followed>, Error>;
+    async fn move_ingress(
+        &mut self,
+        just_upgraded: &BTreeSet<MachineId>,
+    ) -> Result<Vec<Followed>, Error>;
 }
 
 impl UpgradeRequests for Client {
@@ -99,8 +102,11 @@ impl UpgradeRequests for Client {
         .map_err(setup_outcome)
     }
 
-    async fn move_ingress(&mut self) -> Result<Vec<Followed>, Error> {
-        Ok(crate::ingress::follow_roles(self).await?)
+    async fn move_ingress(
+        &mut self,
+        just_upgraded: &BTreeSet<MachineId>,
+    ) -> Result<Vec<Followed>, Error> {
+        Ok(crate::ingress::follow_moved_roles(self, just_upgraded).await?)
     }
 }
 
@@ -643,8 +649,9 @@ async fn run_all(
     // ponytail: the Ingress Proxy is one Cluster-wide Global, so it moves once, after every
     // selected daemon, and also on ingress Servers that were not selected.
     let moved = if machines.iter().any(|machine| machine.accepts_ingress) {
+        let just_upgraded = just_upgraded(&attempts);
         tokio::select! {
-            moved = client.move_ingress() => moved.map(Some),
+            moved = client.move_ingress(&just_upgraded) => moved.map(Some),
             // Its rerun hint finishes the move.
             () = cancellation.cancelled() => Err(Error::cancelled()),
         }
@@ -668,6 +675,19 @@ async fn run_all(
         crate::enrollment::output::ingress_incomplete("Servers upgraded", error, Hint::Next(rerun))
     });
     (Some(result), outcome)
+}
+
+fn just_upgraded(attempts: &[Attempted]) -> BTreeSet<MachineId> {
+    attempts
+        .iter()
+        .filter(|attempted| {
+            !matches!(
+                attempted.change,
+                Some(UpgradeChange::Downgraded | UpgradeChange::Unchanged)
+            )
+        })
+        .map(|attempted| attempted.server)
+        .collect()
 }
 
 /// Ask before an exact `release` moves any of `machines` to an older version than it runs.
@@ -972,7 +992,7 @@ mod tests {
             panic!("an unaccepted request is not polled")
         }
 
-        async fn move_ingress(&mut self) -> Result<Vec<Followed>, Error> {
+        async fn move_ingress(&mut self, _: &BTreeSet<MachineId>) -> Result<Vec<Followed>, Error> {
             panic!("a single-Server run does not move the Ingress Proxy")
         }
     }
@@ -1015,7 +1035,7 @@ mod tests {
             )))
         }
 
-        async fn move_ingress(&mut self) -> Result<Vec<Followed>, Error> {
+        async fn move_ingress(&mut self, _: &BTreeSet<MachineId>) -> Result<Vec<Followed>, Error> {
             self.moved += 1;
             self.ingress.take().map_or(Ok(Vec::new()), Err)
         }
@@ -1177,7 +1197,7 @@ mod tests {
             })
         }
 
-        async fn move_ingress(&mut self) -> Result<Vec<Followed>, Error> {
+        async fn move_ingress(&mut self, _: &BTreeSet<MachineId>) -> Result<Vec<Followed>, Error> {
             panic!("an unfinished upgrade does not move the Ingress Proxy")
         }
     }
@@ -1260,7 +1280,10 @@ mod tests {
             {
                 unreachable!("a settled request is not polled")
             }
-            async fn move_ingress(&mut self) -> Result<Vec<Followed>, Error> {
+            async fn move_ingress(
+                &mut self,
+                _: &BTreeSet<MachineId>,
+            ) -> Result<Vec<Followed>, Error> {
                 std::future::pending().await
             }
         }

@@ -1,5 +1,6 @@
 use ployz_core::labels;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use bollard::{
     Docker,
@@ -10,8 +11,10 @@ use futures_util::{StreamExt, stream};
 use ployz_core::{
     ContainerId, CreateVolumeRequest, DockerVolume, DockerVolumeId, DockerVolumeName,
     DockerVolumeStorageObservation, MachineId, Namespace, QualifiedService, ResolvedServiceSpec,
-    RpcError, ServiceName, VolumeInventory, VolumeObservationFailure, VolumeSource,
+    RpcError, ServiceName, VolumeIncarnation, VolumeIncarnationEntry, VolumeInventory,
+    VolumeObservationFailure, VolumeSource,
 };
+use ployz_decide::volume_delete::Designated;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -371,18 +374,35 @@ impl Volumes {
             let observation = if volume.driver == "ployz" {
                 match ployz_list_failure {
                     Some(message) => Err(Error::VolumePluginListFailed(message.to_owned())),
-                    None => self.inspect_volume(machine_id, &id.name).await,
+                    None => self.inspect_copy(machine_id, &id.name).await,
                 }
             } else {
-                docker_volume(machine_id, volume)
+                let incarnation = incarnation(&volume).await;
+                docker_volume(machine_id, volume).map(|volume| (volume, incarnation))
             };
             Ok::<_, Error>((id, observation))
         }))
         .buffered(VOLUME_INSPECTION_CONCURRENCY);
         while let Some(observation) = observations.next().await {
             let (id, observation) = observation?;
+            let observation = observation.and_then(|(volume, incarnation)| match incarnation {
+                Copy::Known(incarnation) => Ok((volume, Some(incarnation))),
+                Copy::Untold => Ok((volume, None)),
+                Copy::Unread(reason) => Err(Error::VolumeIncarnationUnread {
+                    name: volume.id.name.to_string(),
+                    reason,
+                }),
+            });
             match observation {
-                Ok(volume) => inventory.volumes.push(volume),
+                Ok((volume, incarnation)) => {
+                    if let Some(incarnation) = incarnation {
+                        inventory.incarnations.push(VolumeIncarnationEntry {
+                            name: volume.id.name.clone(),
+                            incarnation,
+                        });
+                    }
+                    inventory.volumes.push(volume);
+                }
                 Err(error) => inventory.failures.push(VolumeObservationFailure {
                     id,
                     error: (&error).into(),
@@ -435,6 +455,14 @@ impl Volumes {
         machine_id: &MachineId,
         name: &DockerVolumeName,
     ) -> Result<DockerVolume, Error> {
+        Ok(self.inspect_copy(machine_id, name).await?.0)
+    }
+
+    async fn inspect_copy(
+        &self,
+        machine_id: &MachineId,
+        name: &DockerVolumeName,
+    ) -> Result<(DockerVolume, Copy), Error> {
         let volume = decode_volume(self.docker.client.inspect_volume(name.as_str()).await)?;
         if volume.name != name.as_str() {
             return Err(Error::UnexpectedVolumeName {
@@ -442,7 +470,22 @@ impl Volumes {
                 actual: volume.name,
             });
         }
-        docker_volume(machine_id, volume)
+        let incarnation = incarnation(&volume).await;
+        Ok((docker_volume(machine_id, volume)?, incarnation))
+    }
+
+    pub(crate) async fn designated(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Designated<VolumeIncarnation>, Error> {
+        match decode_volume(self.docker.client.inspect_volume(name.as_str()).await) {
+            Ok(volume) => Ok(match incarnation(&volume).await {
+                Copy::Known(incarnation) => Designated::Copy(incarnation),
+                Copy::Untold | Copy::Unread(_) => Designated::Unreadable,
+            }),
+            Err(error) if volume_not_found(&error) => Ok(Designated::Absent),
+            Err(error) => Err(error),
+        }
     }
 
     /// Drop Docker's record of a Volume the plugin no longer serves. A name Docker
@@ -835,6 +878,63 @@ fn docker_volume(machine_id: &MachineId, volume: RawVolume) -> Result<DockerVolu
         labels: volume.labels.unwrap_or_default().into_iter().collect(),
         storage,
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Copy {
+    Known(VolumeIncarnation),
+    Untold,
+    Unread(String),
+}
+
+async fn incarnation(volume: &RawVolume) -> Copy {
+    if volume.driver == "ployz" {
+        let status = volume
+            .status
+            .clone()
+            .map(serde_json::from_value::<VolumePluginStatus>);
+        return match status {
+            Some(Ok(VolumePluginStatus {
+                incarnation: Some(incarnation),
+                ..
+            })) => Copy::Known(incarnation),
+            Some(Ok(VolumePluginStatus {
+                incarnation_error: Some(error),
+                ..
+            })) => Copy::Unread(error),
+            Some(Ok(_)) | None => Copy::Unread("the volume plugin didn't say".to_owned()),
+            Some(Err(error)) => Copy::Unread(error.to_string()),
+        };
+    }
+    if volume.driver != "local" {
+        return Copy::Untold;
+    }
+    local_incarnation(&volume.name, Path::new(&volume.mountpoint)).await
+}
+
+async fn local_incarnation(name: &str, mountpoint: &Path) -> Copy {
+    let Some(home) = mountpoint
+        .parent()
+        .filter(|_| mountpoint.file_name() == Some("_data".as_ref()))
+        .filter(|home| home.file_name() == Some(name.as_ref()))
+    else {
+        return Copy::Untold;
+    };
+    let Ok(home) = tokio::fs::symlink_metadata(home).await else {
+        return Copy::Untold;
+    };
+    if !home.is_dir() {
+        return Copy::Untold;
+    }
+    let Ok(born) = home.created() else {
+        return Copy::Untold;
+    };
+    let born = chrono::DateTime::<chrono::Utc>::from(born);
+    Copy::Known(VolumeIncarnation::docker(
+        born.timestamp(),
+        born.timestamp_subsec_nanos(),
+        std::os::unix::fs::MetadataExt::ino(&home),
+    ))
 }
 
 fn docker_volume_id(machine_id: &MachineId, name: &str) -> Result<DockerVolumeId, Error> {
