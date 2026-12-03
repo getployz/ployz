@@ -430,7 +430,7 @@ impl Isolation {
         }
         let until = grace.until();
         let cancellation = ployz_build::Cancellation::binding(grace.ended.clone());
-        let forgotten = runtime.block_on(tokio::task::spawn_blocking(move || {
+        let forgotten = runtime.block_on(runtime.spawn_blocking(move || {
             ployz_build::forget_local_state(Path::new("docker"), &cancellation, until)
         }));
         self.left = match forgotten {
@@ -608,7 +608,7 @@ fn export_cache(
 ) {
     let export = ployz_build::Cancellation::from(stop.clone()).cleaning_until(grace.clone());
     let exported = runtime
-        .block_on(tokio::task::spawn_blocking(move || {
+        .block_on(runtime.spawn_blocking(move || {
             build.export_local_cache(&export)
         }))
         .map_err(std::io::Error::other);
