@@ -49,13 +49,13 @@ const ISSUER = "https://token.actions.githubusercontent.com";
 
 const signing = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...signing.publicKey.export({ format: "jwk" }), kid: "key-1" };
-type RunnerClaims = { repository_id: string; job_workflow_ref: string; run_id: string; event_name: string };
+type RunnerClaims = { repository_id: string; workflow_ref: string; job_workflow_ref: string; run_id: string; event_name: string };
 /** A GitHub Actions OIDC token for the dispatched run, with `claims` overriding any claim. */
 function oidcToken(claims: Partial<RunnerClaims> = {}, key: crypto.KeyObject = signing.privateKey) {
   const part = (json: string) => Buffer.from(json).toString("base64url");
   const body = `${part(JSON.stringify({ alg: "RS256", kid: "key-1" }))}.${part(JSON.stringify({
     iss: ISSUER, aud: "http://localhost:3000", exp: Math.floor(Date.now() / 1000) + 300,
-    repository_id: "42", job_workflow_ref: WORKFLOW, run_id: String(RUN), event_name: "workflow_dispatch", ...claims,
+    repository_id: "42", workflow_ref: WORKFLOW, job_workflow_ref: WORKFLOW, run_id: String(RUN), event_name: "workflow_dispatch", ...claims,
   }))}`;
   return `${body}.${crypto.sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
 }

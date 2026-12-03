@@ -2821,3 +2821,44 @@ async fn a_phase_queued_seconds_before_its_completion_keeps_its_own_span() {
         1
     );
 }
+
+#[test]
+fn a_deploy_names_each_service_whose_build_token_ran_out_and_how_to_fix_it() {
+    use base64::Engine as _;
+    let token = |exp: u64| {
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::json!({ "exp": exp }).to_string());
+        format!("e30.{claims}.sig")
+    };
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    let (web, api, docs) = (
+        ServiceName::parse("web").unwrap(),
+        ServiceName::parse("api").unwrap(),
+        ServiceName::parse("docs").unwrap(),
+    );
+    let (gone, live) = (token(999), token(1_200));
+    assert_eq!(
+        proofs_expired([(&web, live.as_str())].into_iter(), now),
+        None
+    );
+    assert_eq!(
+        proofs_expired(
+            [(&web, gone.as_str()), (&docs, live.as_str())].into_iter(),
+            now
+        )
+        .as_deref(),
+        Some(
+            "web's image was built more than 5 minutes before this deploy could start it, so its proof expired. Deploy again, or split the rule so its Services build in separate runs."
+        )
+    );
+    assert_eq!(
+        proofs_expired(
+            [(&api, gone.as_str()), (&web, gone.as_str())].into_iter(),
+            now
+        )
+        .as_deref(),
+        Some(
+            "api and web's images were built more than 5 minutes before this deploy could start them, so their proofs expired. Deploy again, or split the rule so its Services build in separate runs."
+        )
+    );
+}

@@ -533,6 +533,12 @@ impl Run {
                     }
                     receipts.extend(built);
                     rules = rule_proofs(session, &claimed, &receipts, self).await;
+                    let tokens = rules
+                        .tokens()
+                        .filter(|(service, _)| receipts.contains_key(*service));
+                    if let Some(expired) = proofs_expired(tokens, std::time::SystemTime::now()) {
+                        return self.unbuilt(Unbuilt::Failed(expired)).await;
+                    }
                     registry_proofs(&claimed, &mut rules);
                     claimed
                         .intent
@@ -2320,6 +2326,45 @@ async fn built_proofs(
         );
     }
     proofs
+}
+
+/// Why the Deploy can't start Services whose build's GitHub token ran out before `now`:
+/// every Server refuses the token, and only a new build mints another.
+fn proofs_expired<'a>(
+    tokens: impl Iterator<Item = (&'a ServiceName, &'a str)>,
+    now: std::time::SystemTime,
+) -> Option<String> {
+    let expired: Vec<String> = tokens
+        .filter(|(_, token)| token_expiry(token).is_some_and(|expiry| expiry <= now))
+        .map(|(service, _)| service.to_string())
+        .collect();
+    let (images, them, proofs) = match expired.as_slice() {
+        [] => return None,
+        [service] => (format!("{service}'s image was"), "it", "its proof"),
+        [first @ .., last] => (
+            format!("{} and {last}'s images were", first.join(", ")),
+            "them",
+            "their proofs",
+        ),
+    };
+    Some(format!(
+        "{images} built more than 5 minutes before this deploy could start {them}, so {proofs} expired. Deploy again, or split the rule so its Services build in separate runs."
+    ))
+}
+
+/// The expiry a GitHub token names, read without checking its signature: a Server checks
+/// that, and this only tells why it would refuse.
+fn token_expiry(token: &str) -> Option<std::time::SystemTime> {
+    use base64::Engine as _;
+    #[derive(serde::Deserialize)]
+    struct Expiry {
+        exp: u64,
+    }
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(token.split('.').nth(1)?)
+        .ok()?;
+    let Expiry { exp } = serde_json::from_slice(&claims).ok()?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(exp))
 }
 
 /// The proof each image Service `claimed`'s registry rule covers creates with: the signed

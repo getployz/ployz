@@ -365,6 +365,10 @@ pub enum GithubHandOff {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct GithubClaims {
     pub repository_id: String,
+    /// The caller workflow the run runs, as `owner/repo/path@ref`.
+    #[serde(default)]
+    pub workflow_ref: String,
+    /// The reusable workflow the job runs: the builder.
     pub job_workflow_ref: String,
     pub run_id: String,
     pub event_name: String,
@@ -1413,11 +1417,7 @@ fn github_starts_pending(
         ),
         &[commit.into()],
     )?;
-    let workflow = claims
-        .job_workflow_ref
-        .split('@')
-        .next()
-        .unwrap_or_default();
+    let workflow = claims.workflow_ref.split('@').next().unwrap_or_default();
     for row in &pending {
         let stored = deployment::load(tx, &row.parse::<DeploymentId>(0, "deployment")?)?;
         for build in rows(tx, &stored.summary.id)? {
