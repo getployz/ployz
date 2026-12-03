@@ -27,8 +27,8 @@ afterEach(() => {
 function server(input: { membership?: RuntimeMachineRecord["membership"]; services?: string[]; storage?: RuntimeMachineRecord["storage"]; acceptsBuilds?: boolean; acceptsServices?: boolean; sealing?: RuntimeMachineRecord["sealing"]; region?: string | null } = {}): Server {
   const machine: RuntimeMachineRecord = {
     id: "1".repeat(32), name: "fsn-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: input.acceptsBuilds ?? false,
-    acceptsServices: input.acceptsServices ?? true, storage: input.storage === undefined ? "pool" : input.storage, buildConcurrency: null, region: input.region ?? null, labels: {}, effectiveBuildConcurrency: 1, runningBuilds: 0,
-    daemonVersion: "0.3.0-beta.2", capabilities: [], poolCommittableBytes: null, sealing: input.sealing ?? null, membership: input.membership ?? "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
+    acceptsServices: input.acceptsServices ?? true, storage: input.storage === undefined ? "pool" : input.storage, buildConcurrency: null, region: input.region ?? null, labels: {}, effectiveBuildConcurrency: 1, building: false,
+    daemonVersion: "0.3.0-beta.2", capabilities: [], sealing: input.sealing ?? null, membership: input.membership ?? "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
   };
   const services = (input.services ?? []).map((name) => ({
     identity: `shop/${name}`, name, namespace: "shop", machineIds: new Set([machine.id]), global: false,

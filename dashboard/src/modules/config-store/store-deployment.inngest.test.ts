@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { InngestTestEngine } from "@inngest/test";
 import { Inngest } from "inngest";
 import { describe, expect, it } from "vitest";
-import { createRunStoreDeployment } from "#/modules/config-store/store-deployment.inngest";
+import { createRunStoreDeployment, startLimitWait, UNTIMED } from "#/modules/config-store/store-deployment.inngest";
+import { GITHUB_CHECK_INTERVAL, START_WITHIN_MINUTES } from "#/modules/config-store/store-github-builds.server";
 import { configDeploymentAdmitted } from "#/modules/config-store/config-store.events";
 import type { ServersLacking } from "#/modules/runtime/daemon-compat.server";
 
@@ -171,5 +172,34 @@ describe("a Deployment with several Git Services", () => {
     expect(ran.filter((id) => ["github-start-web", "github-start-api", "github-start-docs"].includes(id))).toEqual([]);
     expect(ran.filter((id) => id.startsWith("github-start-round") || id.startsWith("github-record"))).toEqual(["github-start-round-0"]);
     expect(ran.filter((id) => id === "run-deployment")).toHaveLength(1);
+  });
+});
+
+describe("a GitHub build's start limit", () => {
+  const opened = 1_000_000;
+  const startBy = opened + START_WITHIN_MINUTES * 60_000;
+
+  it("waits out its window, and a wake inside it proves nothing while a timeout is the start limit", () => {
+    const wait = startLimitWait(opened, startBy, true);
+    expect(wait.timeout).toEqual(new Date(startBy));
+    expect([wait.startLimit(true), wait.startLimit(false)]).toEqual([false, true]);
+  });
+
+  it("looks at once when its window ran out before the wait began, woken or not", () => {
+    const wait = startLimitWait(startBy, startBy, true);
+    expect(wait.timeout).toBe("1s");
+    expect([wait.startLimit(true), wait.startLimit(false)]).toEqual([true, true]);
+  });
+
+  it("polls once its look ran, or when no Builder follows GitHub", () => {
+    const wait = startLimitWait(startBy + 1, startBy, false);
+    expect(wait.timeout).toBe(GITHUB_CHECK_INTERVAL);
+    expect([wait.startLimit(true), wait.startLimit(false)]).toEqual([false, false]);
+  });
+
+  it("keeps a walk memoized before looks returned their time on its old first look", () => {
+    const wait = startLimitWait(UNTIMED, null, true);
+    expect(wait.timeout).toBe(`${START_WITHIN_MINUTES}m`);
+    expect([wait.startLimit(true), wait.startLimit(false)]).toEqual([true, true]);
   });
 });

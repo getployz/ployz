@@ -63,6 +63,7 @@ pub use automation::{
 };
 pub use branch::{NamedRow, RowRef, SyncChange};
 pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced};
+pub use build::{Behind, SourceCommit, SourceState, SourcesQuery, SourcesView};
 pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, COHORT_CLOSED, GitSource,
     GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff,

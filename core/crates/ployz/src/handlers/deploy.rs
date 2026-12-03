@@ -8,6 +8,7 @@ pub(super) mod approve;
 #[cfg(test)]
 mod follow_tests;
 mod forget;
+pub(super) mod latest;
 mod linked;
 pub(crate) mod progress;
 mod silent;
@@ -50,6 +51,24 @@ pub(super) fn deploy_command(command: Command) -> Command {
         .arg(
             switch("plan", None)
                 .help("Show what would deploy, and any ingress it brings back; run nothing"),
+        )
+        .arg(
+            switch("latest", None)
+                .requires("service")
+                .conflicts_with_all([
+                    "plan",
+                    "skip-deploy",
+                    "no-prune",
+                    "recreate",
+                    "prune",
+                    "image",
+                    "forget-older",
+                    "upload",
+                ])
+                .help(
+                    "Deploy these Services as last saved, at their Git branch's newest commit. \
+                     Staged changes stay staged",
+                ),
         )
         .arg(
             switch("skip-deploy", None)
@@ -265,6 +284,9 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
     }
     if matches.get_flag("plan") {
         return plan(matches, &store, services, no_prune, out.answer());
+    }
+    if matches.get_flag("latest") {
+        return latest::deploy(matches, &store, services, out);
     }
     let events = open_events(matches)?;
     let request = Request {

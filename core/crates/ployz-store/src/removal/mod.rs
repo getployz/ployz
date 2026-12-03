@@ -792,6 +792,7 @@ pub(crate) fn gate(
             prunes: false,
             dropped: Vec::new(),
             redeploy: None,
+            services: Vec::new(),
         },
     ))
 }

@@ -1,64 +1,32 @@
-//! The daemon's Caddy watch loop: `watch_caddy` (ployzd/src/ingress.rs) deriving the
-//! Ingress Projection each pass, loading it into the Ingress Proxy through Caddy's
-//! admin or writing the Caddyfile a starting Caddy reads, and publishing the
-//! routed-address claim (`PublishedRoutes.addresses`) that `ployz status` reports,
-//! while Caddy restarts in place, is replaced, stops and starts, and the projection
-//! changes.
+//! The properties: at rest after a pass that read its inputs, the claim is `None` or
+//! names the addresses of what Caddy serves; and after a pass that published its acks,
+//! the acks name the copies Caddy dials, or no Caddy runs and the Caddyfile dials them.
+//! The harm when they break: status shows every route confirmed while Caddy serves an
+//! older config, so a Deploy reads reachable when it is not (DESIGN.md bet 8), and an ack
+//! lets an owner stop a copy Caddy still dials.
 //!
-//! The property: at rest after a pass that read its inputs, the claim is `None` or
-//! names the addresses of what Caddy serves. The harm when it breaks: status shows
-//! every route confirmed while Caddy serves an older config, or one with a site left
-//! out, so a Deploy reads reachable when it is not (DESIGN.md bet 8).
-//!
-//! Each watcher step is one statement of `watch_caddy` or of what it calls, in the
-//! order the code runs them:
-//!
-//! - the `loaded` cache (`ployz_decide::caddy_load::CaddyLoad::skip`), which skips the
-//!   admin while Caddy runs and the last load matches;
-//! - `connect`, and its `Err` arm that counts as a failure without the admin;
-//! - the equal-input skip (a `Config` stands for inputs equal under
-//!   `serves_as`, which leaves out the trace page's values), and
-//!   `CaddyCertificates::loaded_only` for a file written
-//!   without the admin;
-//! - `apply_caddy`: `write_certificate_files` (`BeforeServing`), `caddy::load`
-//!   (`BeforeServing`, whether or not Caddy applied the config before the response
-//!   was lost), `caddy::write_config` (`AfterServing`, with the Caddyfile replaced
-//!   or not, since `atomic_write` syncs the directory after its rename and
-//!   `write_config` chowns after that) and `remove_stale_certificate_files`
-//!   (`AfterServing`);
-//! - `CaddyCertificates::find_refused` statement by statement, and the `Probe` arms,
-//!   where `Refused` writes the record and then re-derives with `continue`;
-//! - the `Probe` arms and the `Applied` the pass built, which become a
-//!   `PassOutcome` and accept certificates;
-//! - `CaddyLoad::after`, which sets what the next pass skips and who confirmed the
-//!   claim, with its keep rule (`CaddyLoad::refused_by`: the newest container
-//!   confirmed the load and the Caddyfile holds it), and the record write
-//!   (`CaddyLoad::claim`). The model holds the real `CaddyLoad` and calls these;
-//! - the retry wait, the read's `Err` arm that only logs, and the `ChangeWatch` wake
-//!   (`changes.next()`), which holds the debounce wait.
-//!
-//! Caddy is an actor outside the watcher. It holds its container id, what its process
-//! serves and the Caddyfile on disk. It restarts in place under the same id (`docker
-//! restart`), which the watcher never sees, since the replicated observation carries no
-//! start time (#2787); it is replaced by a new container; it stops and starts. A
-//! started Caddy serves the Caddyfile. The replicated store changes the projection.
-//!
-//! "The Caddyfile" here is the config file a starting Caddy reads: `caddy.json`, which
-//! `write_config` writes with the same bytes `caddy::load` posted, or, before the daemon
-//! first wrote one, the Caddyfile an older daemon left (`joined_caddy_command` in
-//! ployz-core's `domain/ingress.rs`). The initial file `P0` stands for either.
+//! Caddy restarts in place under the same id (`docker restart`), which the watcher never
+//! sees, since the replicated observation carries no start time (#2787). A started Caddy
+//! serves the Caddyfile and its marker, and drops a load it had not applied. Caddy applies
+//! a `/config/` body it read under its config lock without checking that the sender gave
+//! up, so a lost load lands at any later step, but only while Caddy still runs the config
+//! whose ETag the load's `If-Match` names.
 //!
 //! Bounds: one Machine that takes ingress, one ingress container at a time (X, replaced
-//! once by Y), two projections, one pinned certificate, Caddy events only while the
-//! watcher waits and one per wait, except the one mid-apply restart `restarts_mid_apply`
-//! allows between `caddy::load` and `write_config`. Out of scope: the route acks and
-//! `PublishedRoutes.routes`, `down` and the kept route, other Caddy events during a
-//! pass, the lag of the replicated observation behind a Caddy event, two pinned
-//! certificates, the role turned off, and a Machine with no ingress container.
+//! once by Y), two projections, one pinned certificate, one lost load in flight, Caddy
+//! events only while the watcher waits and one per wait, except the one mid-apply
+//! restart or start `restarts_or_starts_mid_apply` allows between `caddy::load` and `write_config`,
+//! and a lost load landing, which may happen at any step. Out of scope: `down` and the
+//! kept route, other Caddy events during a pass, a load superseded inside `find_refused`,
+//! the lag of the replicated observation behind a Caddy event, two pinned certificates,
+//! the role turned off, and a Machine with no ingress container.
 
-use std::fmt::Write as _;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 
-use ployz_decide::caddy_load::{self as decided, Applied, CaddyFile, Input, Probe};
+use ployz_decide::caddy_load::{self as decided, Applied, CaddyFile, Input, Probe, Through};
 use stateright::{Model, Property};
 
 use crate::harness::{self, everywhere};
@@ -81,10 +49,7 @@ enum Container {
 /// config it was derived from.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Config {
-    /// Before the change: one HTTP site.
     P0,
-    /// After the change: the HTTP site at a new address, and an HTTPS site pinning
-    /// certificate `c`.
     P1,
     /// `P1` with `c`'s material left out: `without(P1, {c})` in a probe,
     /// `loaded_only(P1)` while `c` is not accepted, `quarantine(P1)` while `c` is
@@ -105,6 +70,19 @@ impl Config {
             Self::P0 | Self::P1WithoutC => self,
         }
     }
+
+    fn copies(self) -> Copies {
+        match self {
+            Self::P0 => Copies::Old,
+            Self::P1 | Self::P1WithoutC => Copies::New,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Copies {
+    Old,
+    New,
 }
 
 /// What Caddy's process serves, and what a claim says it serves.
@@ -125,6 +103,9 @@ impl Served {
     }
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+struct Marker(u8);
+
 /// A Caddy event the watcher has had no pass to read.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Event {
@@ -135,6 +116,20 @@ enum Event {
     Replaced,
     Stopped,
     Started,
+    StartedMidApply,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct LostLoad {
+    config: Config,
+    marker: Marker,
+    if_match: Option<ConfigEtag>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct ConfigEtag {
+    serves: Served,
+    marker: Option<Marker>,
 }
 
 /// The Ingress Proxy, outside the watcher.
@@ -142,30 +137,73 @@ enum Event {
 struct Caddy {
     container: Container,
     serves: Served,
+    marker: Option<Marker>,
     /// The Caddyfile on disk, which a starting Caddy reads.
     caddyfile: Config,
+    file_marker: Option<Marker>,
+    pending: Option<LostLoad>,
     /// Restarted, replaced, stopped or started since the watcher last read its
     /// container.
     unseen: Option<Event>,
 }
 
-/// `CaddyInput` (ingress.rs). A `Config` stands for inputs equal under `serves_as`, so
-/// equal inputs serve as each other.
+impl Caddy {
+    fn config_etag(&self) -> ConfigEtag {
+        ConfigEtag {
+            serves: self.serves,
+            marker: self.marker,
+        }
+    }
+
+    fn lands(&self) -> bool {
+        self.serves != Served::Nothing
+            && self.pending.is_some_and(|pending| {
+                pending
+                    .if_match
+                    .is_none_or(|if_match| if_match == self.config_etag())
+            })
+    }
+
+    fn drop_fenced_out_load(&mut self) {
+        if self.pending.is_some_and(|pending| {
+            pending
+                .if_match
+                .is_some_and(|if_match| if_match != self.config_etag())
+        }) {
+            self.pending = None;
+        }
+    }
+
+    fn land(&mut self) {
+        let Some(pending) = self.pending.take() else {
+            unreachable!("nothing to land")
+        };
+        self.serves = Served::Config(pending.config);
+        self.marker = Some(pending.marker);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct CaddyInput {
     projection: Config,
     caddy: Container,
+    marker: Marker,
 }
 
 impl Input for CaddyInput {
     type Caddy = Container;
+    type Marker = Marker;
 
     fn serves_as(&self, other: &Self) -> bool {
-        self == other
+        (self.projection, self.caddy) == (other.projection, other.caddy)
     }
 
     fn caddy(&self) -> Option<&Container> {
         Some(&self.caddy)
+    }
+
+    fn marker(&self) -> &Marker {
+        &self.marker
     }
 }
 
@@ -181,9 +219,8 @@ struct Certificates {
 enum Outcome {
     /// `apply_caddy` returned Ok.
     Applied,
-    /// `ApplyError::BeforeServing`, which the code reads as Caddy still serving what
-    /// it had. Also `connect`'s `Err` arm, which the code maps to this.
     BeforeServing,
+    MayHaveLanded,
     /// `ApplyError::AfterServing`: Caddy serves the new config, and the Caddyfile or
     /// the stale certificate files may not match it.
     AfterServing(CaddyFile),
@@ -192,16 +229,14 @@ enum Outcome {
 /// How a pass ended, as the coverage rows name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
-    /// The `loaded` cache: the last load is what Caddy serves, so the pass counts as
-    /// Ok through the admin without connecting.
     Cached,
-    /// The equal-input skip after `connect`.
     Skipped,
     /// A pass without the admin that wrote the Caddyfile, which claims only `Some({})`
     /// for a stopped Caddy.
     Written,
-    /// `connect` failed, or a write without the admin did.
-    Unknown,
+    WriteFailed,
+    CaddyStarted,
+    Unanswered,
     /// A pass through the admin.
     Loaded(Applied),
 }
@@ -210,10 +245,12 @@ impl End {
     /// `action` took the watcher to its record write with `pass`.
     fn of(action: Action, pass: &Pass) -> Self {
         match pass {
-            Pass::Cached { .. } | Pass::Written { .. } if action == Action::Same => Self::Skipped,
+            Pass::Written { .. } if action == Action::Same => Self::Skipped,
             Pass::Cached { .. } => Self::Cached,
             Pass::Written { .. } => Self::Written,
-            Pass::Unknown => Self::Unknown,
+            Pass::WriteFailed => Self::WriteFailed,
+            Pass::CaddyStarted => Self::CaddyStarted,
+            Pass::Unanswered => Self::Unanswered,
             Pass::Loaded { applied, .. } => Self::Loaded(*applied),
         }
     }
@@ -227,28 +264,26 @@ enum Pc {
     /// reopens a failed one in place, or `wait_before_retry` after a failed pass. Caddy
     /// and the store act here.
     Wait,
-    /// `ingress.rs` `watch_caddy`: the top of the pass loop, `replicated.containers()`
-    /// and `certificate_state()`, reached from the wait or from `Probe::Refused`'s
-    /// `continue`.
     Read,
-    /// `ingress.rs` `watch_caddy`: `!no_caddy && load.skip(&input, true)`
-    /// (`CaddyLoad::skip`).
-    Cached,
-    /// `ingress.rs` `watch_caddy`: `connect().await` (`caddy.rs`
-    /// `AdminClient::connect_if_available`).
     Connect,
-    /// `ingress.rs` `watch_caddy`: `load.skip(&input, admin.is_some())` after `connect`.
-    Same { admin: bool },
+    Marker,
+    Same,
     /// `ingress.rs` `apply_caddy`: `write_certificate_files`.
-    WriteCertificates { admin: bool },
-    /// `ingress.rs` `apply_caddy`: `caddy::load` (`caddy.rs` `load`), which posts
-    /// the rendered JSON to the admin's `/load` when it has one and only renders without.
-    Load { admin: bool },
+    WriteCertificates {
+        admin: bool,
+    },
+    Load {
+        admin: bool,
+    },
     /// `ingress.rs` `apply_caddy`: `caddy::write_config` (`caddy.rs`
     /// `write_config`, `filesystem.rs` `atomic_write`).
-    WriteCaddyfile { admin: bool },
+    WriteCaddyfile {
+        admin: bool,
+    },
     /// `ingress.rs` `apply_caddy`: `remove_stale_certificate_files`.
-    RemoveStale { admin: bool },
+    RemoveStale {
+        admin: bool,
+    },
     /// `ingress.rs` `CaddyCertificates::find_refused`: `admin.loaded_certificates()`,
     /// then the suspects.
     ProbeLoaded,
@@ -257,17 +292,21 @@ enum Pc {
     /// `ingress.rs` `find_refused`: the candidate with `c` back in, loaded twice on an
     /// admin error.
     ProbeCandidate,
-    /// `ingress.rs` `watch_caddy`: the `Probe` arms, then the `(applied, admin)` match.
     Settle {
         applied: Outcome,
         /// Through the admin, what `find_refused` left (`Unchanged` when no probe
         /// ran); `None` without the admin, which has no probe.
         probe: Option<Probe>,
     },
-    /// `ingress.rs` `watch_caddy`: `load.after(pass)`, the record write
-    /// (`route_publishes.send_if_modified`), then `wait_before_retry` or the acks and
-    /// `changes.next()`.
-    Record(Pass),
+    Reconnect,
+    ReadAfter {
+        applied: Applied,
+        ok: bool,
+    },
+    Record {
+        pass: Pass,
+        ok: bool,
+    },
 }
 
 /// `apply_caddy` returned `applied` with no probe.
@@ -275,6 +314,32 @@ fn settle(admin: bool, applied: Outcome) -> Pc {
     Pc::Settle {
         applied,
         probe: admin.then_some(Probe::Unchanged),
+    }
+}
+
+fn input_of(load: &mut Last) -> Option<&mut CaddyInput> {
+    match load {
+        decided::CaddyLoad::Written { input }
+        | decided::CaddyLoad::Loaded { input, .. }
+        | decided::CaddyLoad::Served { input, .. } => Some(input),
+        decided::CaddyLoad::Unapplied => None,
+    }
+}
+
+fn each_pass_marker(pass: &mut Pass, visit: &mut impl FnMut(&mut Marker)) {
+    match pass {
+        Pass::Written { input } => visit(&mut input.marker),
+        Pass::Loaded {
+            input,
+            marker_after,
+            ..
+        } => {
+            visit(&mut input.marker);
+            if let Some(marker) = marker_after {
+                visit(marker);
+            }
+        }
+        Pass::Cached { .. } | Pass::WriteFailed | Pass::CaddyStarted | Pass::Unanswered => {}
     }
 }
 
@@ -289,6 +354,10 @@ struct State {
     certificates: Certificates,
     /// `PublishedRoutes.addresses`.
     addresses: Option<Served>,
+    marker: Option<Marker>,
+    acks: Option<Copies>,
+    acks_current: bool,
+    unconfirmed: bool,
     /// The action that led here, so a `sometimes` can name the call or event it
     /// covers.
     last: Option<Action>,
@@ -330,6 +399,7 @@ impl State {
         CaddyInput {
             projection: self.derived(),
             caddy: self.caddy.container,
+            marker: self.marker.expect("a pass that read its inputs"),
         }
     }
 
@@ -345,7 +415,7 @@ impl State {
 
     /// How the pass that took the watcher to its record write ended.
     fn ends(&self) -> Option<End> {
-        let Pc::Record(pass) = self.pc else {
+        let Pc::Record { pass, .. } = self.pc else {
             return None;
         };
         Some(End::of(self.last?, &pass))
@@ -358,10 +428,73 @@ impl State {
         self.pc == Pc::Wait && self.caddy.unseen.is_none()
     }
 
+    /// The acks the last pass published name the copies Caddy dials, or no Caddy runs
+    /// and the Caddyfile dials them. An event the watcher has not read yet excuses
+    /// nothing: an owner reads the acks as soon as they are written.
+    fn acks_served(&self) -> bool {
+        let Some(acks) = self.acks else {
+            return true;
+        };
+        match self.caddy.serves {
+            Served::Config(config) => config.copies() == acks,
+            Served::Nothing => self.caddy.caddyfile.copies() == acks,
+        }
+    }
+
     /// Caddy starts, or restarts, from the Caddyfile.
     fn starts(&mut self, event: Event) {
         self.caddy.serves = Served::Config(self.caddy.caddyfile);
+        self.caddy.marker = self.caddy.file_marker;
+        self.caddy.pending = None;
         self.caddy.unseen = Some(event);
+    }
+
+    fn each_marker(&mut self, visit: &mut impl FnMut(&mut Marker)) {
+        if let Some(marker) = &mut self.caddy.marker {
+            visit(marker);
+        }
+        if let Some(marker) = &mut self.caddy.file_marker {
+            visit(marker);
+        }
+        if let Some(pending) = &mut self.caddy.pending {
+            visit(&mut pending.marker);
+            if let Some(ConfigEtag {
+                marker: Some(if_match),
+                ..
+            }) = &mut pending.if_match
+            {
+                visit(if_match);
+            }
+        }
+        if let Some(input) = input_of(&mut self.load) {
+            visit(&mut input.marker);
+        }
+        if let Some(marker) = &mut self.marker {
+            visit(marker);
+        }
+        if let Pc::Record { pass, .. } = &mut self.pc {
+            each_pass_marker(pass, visit);
+        }
+    }
+
+    fn fresh(&self) -> Marker {
+        let mut held = BTreeSet::new();
+        let mut state = *self;
+        state.each_marker(&mut |marker| {
+            held.insert(*marker);
+        });
+        (0..)
+            .map(Marker)
+            .find(|marker| !held.contains(marker))
+            .expect("a free marker")
+    }
+
+    fn renumber_markers(&mut self) {
+        let mut renamed = BTreeMap::new();
+        self.each_marker(&mut |marker| {
+            let next = Marker(u8::try_from(renamed.len()).expect("few markers"));
+            *marker = *renamed.entry(*marker).or_insert(next);
+        });
     }
 }
 
@@ -385,12 +518,12 @@ enum Load {
     Ok,
     /// `caddy::Error::Admin`: Caddy refused the config.
     Refused,
-    /// Any other error, with Caddy unchanged: the request never reached Caddy.
-    Failed,
-    /// Caddy applied the config and the response was lost: `AdminClient::post` sends
-    /// the body, then awaits the response under `ADMIN_TIMEOUT`, so a timeout or a
-    /// dropped connection comes back as `caddy::Error::Http` after the load took.
+    NeverReached,
+    /// `caddy::Error::Http` after Caddy read the body: `AdminClient::load` awaits the
+    /// answer under `ADMIN_TIMEOUT`, so a timeout or a dropped connection comes back
+    /// while Caddy may still apply it.
     Lost,
+    Superseded,
 }
 
 /// What `caddy::write_config` returned.
@@ -406,18 +539,16 @@ enum Write {
 }
 
 /// One statement of the watcher, with its outcome, or one Caddy or store event. Each
-/// watcher action runs at the `Pc` of the same name, whose doc names its file and
+/// watcher action runs at the `Pc` of the same name, and `reads_as` names its file and
 /// function.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Action {
     /// `ingress.rs` `watch_caddy`: `replicated.containers()`, `certificate_state()` and
     /// `next_pass`; `Err` is the read's `Err` arm, which logs and waits.
     Read(Call),
-    /// `ingress.rs` `watch_caddy`: the `loaded` cache (`CaddyLoad::skip`).
-    Cached,
     /// `ingress.rs` `watch_caddy`: `connect().await` and its three arms.
     Connect(Admin),
-    /// `ingress.rs` `watch_caddy`: the equal-input skip.
+    Marker(Call),
     Same,
     /// `ingress.rs` `apply_caddy`: `write_certificate_files`.
     WriteCertificates(Call),
@@ -435,10 +566,11 @@ enum Action {
     /// `ingress.rs` `find_refused`: the candidate with `c`, loaded twice on an admin
     /// error.
     ProbeCandidate(Load),
-    /// `ingress.rs` `watch_caddy`: the `Probe` arms and the `(applied, admin)` match.
     Settle,
-    /// `ingress.rs` `watch_caddy`: the keep rule and the record write.
+    Reconnect,
+    ReadAfter(Call),
     Record,
+    Land,
     /// Caddy restarts in place under the same container id and serves the Caddyfile.
     Restart,
     /// A new ingress container replaces the old and serves the Caddyfile.
@@ -454,9 +586,6 @@ enum Action {
 /// A guard the code has, taken out to show what it keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Broken {
-    /// `!no_caddy` in the `loaded` cache: a stopped Caddy still counts as serving
-    /// what it loaded.
-    cache_ignores_a_stopped_caddy: bool,
     /// `Probe::Reloaded` leaving `CaddyLoad::Unapplied` in `CaddyLoad::after`: the
     /// load that was recorded stands after a probe reloaded Caddy.
     reloaded_keeps_recorded_by: bool,
@@ -472,6 +601,10 @@ struct Broken {
     /// The record write before `Probe::Refused`'s `continue`: the pass re-derives and
     /// leaves the claim from before the probe standing.
     refused_probe_skips_the_record: bool,
+    skips_read_back: bool,
+    loads_without_if_match: bool,
+    unknown_reads_as_unchanged: bool,
+    skips_the_reconnect: bool,
 }
 
 /// What a coverage check takes out of the model, to show that the `sometimes` naming
@@ -486,6 +619,7 @@ enum Omit {
     Event(Event),
     /// No pass reaches a record the keep rule keeps.
     Keep,
+    Unconfirmed(Action),
 }
 
 /// One `sometimes`: the call, outcome or event it names, read from the state that
@@ -523,16 +657,34 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| state.last == Some(Action::Connect(Admin::Some)),
     },
     Coverage {
-        name: "connect finds the admin socket down",
+        name: "connect finds no ingress container running",
         on: everywhere,
         omit: Some(Omit::Actions(&[Action::Connect(Admin::None)])),
         reached: |_, state| state.last == Some(Action::Connect(Admin::None)),
     },
     Coverage {
-        name: "connect fails and counts as a failure without the admin",
+        name: "connect fails, so the pass learns nothing",
         on: everywhere,
         omit: Some(Omit::Actions(&[Action::Connect(Admin::Err)])),
         reached: |_, state| state.last == Some(Action::Connect(Admin::Err)),
+    },
+    Coverage {
+        name: "the marker read before the load fails, so the pass learns nothing",
+        on: everywhere,
+        omit: Some(Omit::Actions(&[Action::Marker(Call::Err)])),
+        reached: |_, state| state.last == Some(Action::Marker(Call::Err)),
+    },
+    Coverage {
+        name: "an unanswered pass keeps the last load",
+        on: everywhere,
+        omit: Some(Omit::End(End::Unanswered)),
+        reached: |_, state| state.ends() == Some(End::Unanswered),
+    },
+    Coverage {
+        name: "the marker names the last load and the pass skips the admin",
+        on: everywhere,
+        omit: Some(Omit::End(End::Cached)),
+        reached: |_, state| state.ends() == Some(End::Cached),
     },
     Coverage {
         name: "write_certificate_files fails before serving",
@@ -549,14 +701,32 @@ const COVERAGE: &[Coverage] = &[
     Coverage {
         name: "caddy::load fails short of Caddy",
         on: everywhere,
-        omit: Some(Omit::Actions(&[Action::Load(Load::Failed)])),
-        reached: |_, state| state.last == Some(Action::Load(Load::Failed)),
+        omit: Some(Omit::Actions(&[Action::Load(Load::NeverReached)])),
+        reached: |_, state| state.last == Some(Action::Load(Load::NeverReached)),
     },
     Coverage {
-        name: "a load takes and its response is lost",
+        name: "a load's answer is lost",
         on: |model| model.loads_lost,
         omit: Some(Omit::Actions(&[Action::Load(Load::Lost)])),
         reached: |_, state| state.last == Some(Action::Load(Load::Lost)),
+    },
+    Coverage {
+        name: "Caddy applies a load whose answer was lost",
+        on: |model| model.loads_lost,
+        omit: Some(Omit::Actions(&[Action::Land])),
+        reached: |_, state| state.last == Some(Action::Land),
+    },
+    Coverage {
+        name: "a lost load lands between the GET and the POST, so If-Match fails with 412",
+        on: |model| model.loads_lost,
+        omit: Some(Omit::Actions(&[Action::Load(Load::Superseded)])),
+        reached: |_, state| state.last == Some(Action::Load(Load::Superseded)),
+    },
+    Coverage {
+        name: "a load Caddy may or may not run leaves Applied::MayHaveLanded",
+        on: everywhere,
+        omit: Some(Omit::End(End::Loaded(Applied::MayHaveLanded))),
+        reached: |_, state| state.ends() == Some(End::Loaded(Applied::MayHaveLanded)),
     },
     Coverage {
         name: "the Caddyfile write fails before its rename after Caddy loaded the projection",
@@ -596,16 +766,40 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| state.ends() == Some(End::Loaded(Applied::Ok)),
     },
     Coverage {
-        name: "a pass without the admin writes the Caddyfile and claims nothing",
+        name: "the marker read after the load fails",
+        on: everywhere,
+        omit: Some(Omit::Actions(&[Action::ReadAfter(Call::Err)])),
+        reached: |_, state| state.last == Some(Action::ReadAfter(Call::Err)),
+    },
+    Coverage {
+        name: "Caddy runs another marker than the load's after it, so the pass fails without acks",
+        on: |model| model.restarts_or_starts_mid_apply,
+        omit: Some(Omit::Unconfirmed(Action::ReadAfter(Call::Ok))),
+        reached: |_, state| state.last == Some(Action::ReadAfter(Call::Ok)) && state.unconfirmed,
+    },
+    Coverage {
+        name: "a pass publishes its acks",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| state.last == Some(Action::Record) && state.acks_current,
+    },
+    Coverage {
+        name: "a pass without the admin writes the Caddyfile for a stopped Caddy",
         on: everywhere,
         omit: Some(Omit::End(End::Written)),
-        reached: |_, state| state.ends() == Some(End::Written) && !state.no_caddy(),
+        reached: |_, state| state.ends() == Some(End::Written),
     },
     Coverage {
         name: "a pass without the admin fails before serving",
         on: everywhere,
-        omit: Some(Omit::End(End::Unknown)),
-        reached: |_, state| state.ends() == Some(End::Unknown),
+        omit: Some(Omit::End(End::WriteFailed)),
+        reached: |_, state| state.ends() == Some(End::WriteFailed),
+    },
+    Coverage {
+        name: "Caddy starts before the write without the admin, and the pass derives again",
+        on: |model| model.restarts_or_starts_mid_apply,
+        omit: Some(Omit::Event(Event::StartedMidApply)),
+        reached: |_, state| state.ends() == Some(End::CaddyStarted),
     },
     Coverage {
         name: "loaded_certificates answers and replaces `accepted`",
@@ -626,13 +820,19 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| state.last == Some(Action::ProbeWithout(Load::Ok)),
     },
     Coverage {
-        name: "the load without the suspects fails: Probe::Unchanged",
+        name: "the admin refuses the load without the suspects: Probe::Unchanged",
         on: everywhere,
-        omit: Some(Omit::Actions(&[Action::ProbeWithout(Load::Failed)])),
-        reached: |_, state| state.last == Some(Action::ProbeWithout(Load::Failed)),
+        omit: Some(Omit::Actions(&[Action::ProbeWithout(Load::Refused)])),
+        reached: |_, state| state.last == Some(Action::ProbeWithout(Load::Refused)),
     },
     Coverage {
-        name: "the load without the suspects takes and its response is lost",
+        name: "the load without the suspects fails short of Caddy: Probe::Reloaded",
+        on: everywhere,
+        omit: Some(Omit::Actions(&[Action::ProbeWithout(Load::NeverReached)])),
+        reached: |_, state| state.last == Some(Action::ProbeWithout(Load::NeverReached)),
+    },
+    Coverage {
+        name: "the load without the suspects loses its answer: Probe::Reloaded",
         on: |model| model.loads_lost,
         omit: Some(Omit::Actions(&[Action::ProbeWithout(Load::Lost)])),
         reached: |_, state| state.last == Some(Action::ProbeWithout(Load::Lost)),
@@ -655,20 +855,14 @@ const COVERAGE: &[Coverage] = &[
     Coverage {
         name: "the candidate with c fails short of Caddy: Probe::Reloaded",
         on: everywhere,
-        omit: Some(Omit::Actions(&[Action::ProbeCandidate(Load::Failed)])),
-        reached: |_, state| state.last == Some(Action::ProbeCandidate(Load::Failed)),
+        omit: Some(Omit::Actions(&[Action::ProbeCandidate(Load::NeverReached)])),
+        reached: |_, state| state.last == Some(Action::ProbeCandidate(Load::NeverReached)),
     },
     Coverage {
-        name: "the candidate with c takes and its response is lost",
+        name: "the candidate with c loses its answer: Probe::Reloaded",
         on: |model| model.loads_lost,
         omit: Some(Omit::Actions(&[Action::ProbeCandidate(Load::Lost)])),
         reached: |_, state| state.last == Some(Action::ProbeCandidate(Load::Lost)),
-    },
-    Coverage {
-        name: "the loaded cache skips the admin",
-        on: everywhere,
-        omit: Some(Omit::End(End::Cached)),
-        reached: |_, state| state.ends() == Some(End::Cached),
     },
     Coverage {
         name: "an equal input skips the apply without the admin",
@@ -680,7 +874,7 @@ const COVERAGE: &[Coverage] = &[
         name: "a refusal keeps the claim of the Caddy that confirmed it",
         on: everywhere,
         omit: Some(Omit::Keep),
-        reached: |model, state| matches!(state.pc, Pc::Record(pass) if model.keeps(&state.load, pass)),
+        reached: |model, state| matches!(state.pc, Pc::Record { pass, .. } if model.keeps(&state.load, pass)),
     },
     Coverage {
         name: "a refusal while the Caddyfile is stale claims nothing",
@@ -690,7 +884,7 @@ const COVERAGE: &[Coverage] = &[
             Action::WriteCaddyfile(Write::FailedAfterReplacing),
         ])),
         reached: |_, state| {
-            matches!(state.pc, Pc::Record(pass) if refused_unchanged(pass))
+            matches!(state.pc, Pc::Record { pass, .. } if refused_unchanged(pass))
                 && matches!(state.load, decided::CaddyLoad::Served { file: CaddyFile::Stale, input, .. } if input.caddy == state.caddy.container)
         },
     },
@@ -723,7 +917,7 @@ const COVERAGE: &[Coverage] = &[
     },
     Coverage {
         name: "Caddy restarts between the load and the Caddyfile write",
-        on: |model| model.restarts_mid_apply,
+        on: |model| model.restarts_or_starts_mid_apply,
         omit: Some(Omit::Event(Event::RestartedMidApply)),
         reached: |_, state| state.caddy.unseen == Some(Event::RestartedMidApply),
     },
@@ -743,7 +937,7 @@ const COVERAGE: &[Coverage] = &[
         name: "a started Caddy serves the Caddyfile",
         on: everywhere,
         omit: Some(Omit::Event(Event::Started)),
-        reached: |_, state| state.last == Some(Action::Start),
+        reached: |_, state| state.caddy.unseen == Some(Event::Started),
     },
     Coverage {
         name: "the store changes, and the next pass derives P0",
@@ -765,43 +959,36 @@ struct CaddyLoad {
     /// Caddy may restart in place under the same container id while the watcher
     /// waits.
     restarts: bool,
-    /// Caddy may restart in place between `caddy::load` and `write_config`.
-    restarts_mid_apply: bool,
+    restarts_or_starts_mid_apply: bool,
     /// The projection read may fail.
     reads_fail: bool,
-    /// A load through the admin may take and lose its response.
     loads_lost: bool,
+    starts_unmarked: bool,
     broken: Broken,
     /// A coverage check's cut, `None` to run the whole model.
     omit: Option<Omit>,
 }
 
 impl CaddyLoad {
-    /// The code as it is, with only the events it always answered for: Caddy stops,
-    /// starts and is replaced, loads are refused or fail short of Caddy, probes reload
-    /// and quarantine, writes fail before and after the rename, and the projection
-    /// changes. Each test names the event it adds.
     const QUIET: Self = Self {
         restarts: false,
-        restarts_mid_apply: false,
+        restarts_or_starts_mid_apply: false,
         reads_fail: false,
         loads_lost: false,
+        starts_unmarked: false,
         broken: Broken {
-            cache_ignores_a_stopped_caddy: false,
             reloaded_keeps_recorded_by: false,
             keep_ignores_the_container: false,
             claims_without_admin: false,
             keep_ignores_the_caddyfile: false,
             refused_probe_skips_the_record: false,
+            skips_read_back: false,
+            loads_without_if_match: false,
+            unknown_reads_as_unchanged: false,
+            skips_the_reconnect: false,
         },
         omit: None,
     };
-
-    /// `!no_caddy && load.skip(&input, true)`.
-    fn cache_hits(&self, state: &State) -> bool {
-        let running = !state.no_caddy() || self.broken.cache_ignores_a_stopped_caddy;
-        running && state.load.skip(&state.input(), true)
-    }
 
     /// `action` from `before` to `after` is what the coverage check cut.
     fn omitted(&self, before: &State, action: Action, after: &State) -> bool {
@@ -809,15 +996,24 @@ impl CaddyLoad {
             None => false,
             Some(Omit::Actions(actions)) => actions.contains(&action),
             Some(Omit::End(end)) => {
-                matches!(after.pc, Pc::Record(pass) if End::of(action, &pass) == end)
+                matches!(after.pc, Pc::Record { pass, .. } if End::of(action, &pass) == end)
             }
             Some(Omit::Event(event)) => {
                 after.caddy.unseen == Some(event) && before.caddy.unseen != Some(event)
             }
             Some(Omit::Keep) => {
-                matches!(after.pc, Pc::Record(pass) if self.keeps(&after.load, pass))
+                matches!(after.pc, Pc::Record { pass, .. } if self.keeps(&after.load, pass))
             }
+            Some(Omit::Unconfirmed(finding)) => action == finding && after.unconfirmed,
         }
+    }
+
+    fn lose(&self, state: &mut State, config: Config, marker: Marker) {
+        state.caddy.pending = Some(LostLoad {
+            config,
+            marker,
+            if_match: (!self.broken.loads_without_if_match).then(|| state.caddy.config_etag()),
+        });
     }
 
     fn step(&self, state: &mut State, action: Action) {
@@ -826,41 +1022,53 @@ impl CaddyLoad {
                 // `quarantine` keeps `c` refused only while the projection still pins it.
                 state.certificates.refused_c &= state.projection.pins_c();
                 state.caddy.unseen = None;
-                state.pc = Pc::Cached;
+                state.marker = Some(state.fresh());
+                state.pc = Pc::Connect;
             }
             Action::Read(Call::Err) => state.pc = Pc::Wait,
-            Action::Cached => {
-                state.pc = if self.cache_hits(state) {
-                    Pc::Record(Pass::Cached {
-                        addresses: state.addresses(),
-                    })
-                } else {
-                    Pc::Connect
+            Action::Connect(Admin::Some) => state.pc = Pc::Marker,
+            Action::Connect(Admin::None) => state.pc = Pc::Same,
+            Action::Connect(Admin::Err) | Action::Marker(Call::Err) => {
+                state.pc = Pc::Record {
+                    pass: Pass::Unanswered,
+                    ok: false,
                 };
             }
-            Action::Connect(Admin::Some) => state.pc = Pc::Same { admin: true },
-            Action::Connect(Admin::None) => state.pc = Pc::Same { admin: false },
-            // `PassOutcome::Unknown`: `CaddyLoad::after` forgets the last load.
-            Action::Connect(Admin::Err) => state.pc = Pc::Record(Pass::Unknown),
-            Action::Same => {
-                let Pc::Same { admin } = state.pc else {
-                    unreachable!("Same at {:?}", state.pc)
-                };
-                // Through the admin, an equal last input is the `loaded` cache's case:
-                // the equality holds here only when the store says no Caddy while the
-                // admin socket still answers, a lag the bounds do not raise.
-                state.pc = if state.load.skip(&state.input(), admin) {
-                    Pc::Record(if admin {
-                        Pass::Cached {
-                            addresses: state.addresses(),
-                        }
-                    } else {
-                        Pass::Written {
-                            input: state.input(),
-                        }
-                    })
+            Action::Marker(Call::Ok) => {
+                let live = if let decided::CaddyLoad::Loaded { input, .. } = state.load
+                    && self.broken.skips_read_back
+                {
+                    Some(input.marker)
                 } else {
-                    Pc::WriteCertificates { admin }
+                    state.caddy.marker
+                };
+                let input = state.input();
+                state.pc = if state.load.skip(
+                    &input,
+                    Through::Admin {
+                        live: live.as_ref(),
+                    },
+                ) {
+                    Pc::Record {
+                        pass: Pass::Cached {
+                            addresses: state.addresses(),
+                        },
+                        ok: true,
+                    }
+                } else {
+                    Pc::WriteCertificates { admin: true }
+                };
+            }
+            Action::Same => {
+                state.pc = if state.load.skip(&state.input(), Through::File) {
+                    Pc::Record {
+                        pass: Pass::Written {
+                            input: state.input(),
+                        },
+                        ok: true,
+                    }
+                } else {
+                    Pc::WriteCertificates { admin: false }
                 };
             }
             Action::WriteCertificates(call) => {
@@ -876,19 +1084,24 @@ impl CaddyLoad {
                 let Pc::Load { admin } = state.pc else {
                     unreachable!("Load at {:?}", state.pc)
                 };
+                let marker = state.input().marker;
                 state.pc = match load {
                     Load::Ok => {
                         if admin {
                             state.caddy.serves = Served::Config(state.applying(admin));
+                            state.caddy.marker = Some(marker);
                         }
                         Pc::WriteCaddyfile { admin }
                     }
                     Load::Refused => Pc::ProbeLoaded,
-                    Load::Failed | Load::Lost => {
-                        if load == Load::Lost {
-                            state.caddy.serves = Served::Config(state.applying(admin));
-                        }
-                        settle(admin, Outcome::BeforeServing)
+                    Load::NeverReached => settle(admin, Outcome::MayHaveLanded),
+                    Load::Lost => {
+                        self.lose(state, state.applying(admin), marker);
+                        settle(admin, Outcome::MayHaveLanded)
+                    }
+                    Load::Superseded => {
+                        state.caddy.land();
+                        settle(admin, Outcome::MayHaveLanded)
                     }
                 };
             }
@@ -897,14 +1110,17 @@ impl CaddyLoad {
                     unreachable!("WriteCaddyfile at {:?}", state.pc)
                 };
                 let applying = state.applying(admin);
+                let marker = state.input().marker;
                 state.pc = match write {
                     Write::Ok => {
                         state.caddy.caddyfile = applying;
+                        state.caddy.file_marker = Some(marker);
                         Pc::RemoveStale { admin }
                     }
                     Write::FailedBeforeReplacing | Write::FailedAfterReplacing => {
                         if write == Write::FailedAfterReplacing {
                             state.caddy.caddyfile = applying;
+                            state.caddy.file_marker = Some(marker);
                         }
                         settle(
                             admin,
@@ -941,21 +1157,36 @@ impl CaddyLoad {
                 };
             }
             Action::ProbeWithout(load) => {
-                if matches!(load, Load::Ok | Load::Lost) {
-                    state.caddy.serves = Served::Config(state.derived().without_c());
-                }
-                state.pc = match load {
-                    Load::Ok => Pc::ProbeCandidate,
-                    Load::Lost | Load::Failed => settle(true, Outcome::BeforeServing),
-                    Load::Refused => {
-                        unreachable!("find_refused reads a refusal of `without` as any error")
+                let without = state.derived().without_c();
+                let marker = state.fresh();
+                let probe = match load {
+                    Load::Ok => {
+                        state.caddy.serves = Served::Config(without);
+                        state.caddy.marker = Some(marker);
+                        None
                     }
+                    Load::Refused => Some(Probe::Unchanged),
+                    Load::NeverReached => Some(Probe::Reloaded),
+                    Load::Lost => {
+                        self.lose(state, without, marker);
+                        Some(Probe::Reloaded)
+                    }
+                    Load::Superseded => unreachable!("find_refused's loads are never superseded"),
+                };
+                state.pc = match probe {
+                    None => Pc::ProbeCandidate,
+                    Some(probe) => Pc::Settle {
+                        applied: Outcome::BeforeServing,
+                        probe: Some(probe),
+                    },
                 };
             }
             Action::ProbeCandidate(load) => {
+                let marker = state.fresh();
                 let probe = match load {
                     Load::Ok => {
                         state.caddy.serves = Served::Config(state.derived());
+                        state.caddy.marker = Some(marker);
                         state.certificates.accepted_c = true;
                         Probe::Reloaded
                     }
@@ -964,13 +1195,14 @@ impl CaddyLoad {
                         state.certificates.accepted_c = false;
                         Probe::Refused
                     }
-                    Load::Failed | Load::Lost => {
+                    Load::NeverReached | Load::Lost => {
                         if load == Load::Lost {
-                            state.caddy.serves = Served::Config(state.derived());
+                            self.lose(state, state.derived(), marker);
                         }
                         state.certificates.accepted_c = false;
                         Probe::Reloaded
                     }
+                    Load::Superseded => unreachable!("find_refused's loads are never superseded"),
                 };
                 state.pc = Pc::Settle {
                     applied: Outcome::BeforeServing,
@@ -982,39 +1214,71 @@ impl CaddyLoad {
                     unreachable!("Settle at {:?}", state.pc)
                 };
                 let accepted = state.derived().pins_c();
-                let pass = match (probe, applied) {
-                    (None, Outcome::Applied) => Pass::Written {
-                        input: state.input(),
+                state.pc = match (probe, applied) {
+                    (None, Outcome::Applied) => Pc::Reconnect,
+                    (None, _) => Pc::Record {
+                        pass: Pass::WriteFailed,
+                        ok: false,
                     },
-                    (None, Outcome::BeforeServing | Outcome::AfterServing(_)) => Pass::Unknown,
-                    (Some(probe), applied) => Pass::Loaded {
-                        input: state.input(),
-                        addresses: state.addresses(),
-                        applied: match applied {
+                    (Some(probe), applied) => {
+                        if matches!(applied, Outcome::Applied | Outcome::AfterServing(_)) {
+                            state.certificates.accepted_c = accepted;
+                        }
+                        let applied = match applied {
                             Outcome::Applied => Applied::Ok,
                             Outcome::AfterServing(file) => Applied::AfterServing(file),
                             Outcome::BeforeServing => Applied::BeforeServing(probe),
-                        },
-                    },
-                };
-                if matches!(
-                    pass,
-                    Pass::Loaded {
-                        applied: Applied::Ok | Applied::AfterServing(_),
-                        ..
+                            Outcome::MayHaveLanded => Applied::MayHaveLanded,
+                        };
+                        if probe == Probe::Refused && self.broken.refused_probe_skips_the_record {
+                            state.load = decided::CaddyLoad::Unapplied;
+                            state.marker = None;
+                            Pc::Read
+                        } else {
+                            Pc::ReadAfter {
+                                applied,
+                                ok: applied == Applied::Ok,
+                            }
+                        }
                     }
-                ) {
-                    state.certificates.accepted_c = accepted;
-                }
-                state.pc = if pass.found_refusal() && self.broken.refused_probe_skips_the_record {
-                    state.load = state.load.after(pass);
-                    Pc::Read
-                } else {
-                    Pc::Record(pass)
+                };
+            }
+            Action::Reconnect => {
+                let started = !state.no_caddy() && !self.broken.skips_the_reconnect;
+                state.pc = Pc::Record {
+                    pass: if started {
+                        Pass::CaddyStarted
+                    } else {
+                        Pass::Written {
+                            input: state.input(),
+                        }
+                    },
+                    ok: !started,
+                };
+            }
+            Action::ReadAfter(call) => {
+                let Pc::ReadAfter { applied, ok } = state.pc else {
+                    unreachable!("ReadAfter at {:?}", state.pc)
+                };
+                let input = state.input();
+                let live = match call {
+                    Call::Ok => state.caddy.marker,
+                    Call::Err => None,
+                };
+                state.unconfirmed =
+                    ok && live != Some(input.marker) && !self.broken.skips_read_back;
+                state.pc = Pc::Record {
+                    pass: Pass::Loaded {
+                        input,
+                        addresses: state.addresses(),
+                        applied,
+                        marker_after: live,
+                    },
+                    ok: ok && !state.unconfirmed,
                 };
             }
             Action::Record => {
-                let Pc::Record(pass) = state.pc else {
+                let Pc::Record { pass, ok } = state.pc else {
                     unreachable!("Record at {:?}", state.pc)
                 };
                 let through_admin = pass.through_admin();
@@ -1022,26 +1286,38 @@ impl CaddyLoad {
                 state.addresses = if !through_admin && self.broken.claims_without_admin {
                     Some(state.addresses())
                 } else {
-                    state.load.claim(through_admin, state.no_caddy())
+                    state.load.claim(
+                        through_admin,
+                        state.no_caddy() && !matches!(pass, Pass::Unanswered | Pass::CaddyStarted),
+                    )
                 };
-                state.pc = if pass.found_refusal() {
-                    Pc::Read
-                } else {
-                    Pc::Wait
-                };
+                let again = pass.derives_again();
+                state.acks_current = ok && !again;
+                if state.acks_current {
+                    state.acks = Some(state.derived().copies());
+                }
+                state.marker = None;
+                state.pc = if again { Pc::Read } else { Pc::Wait };
             }
+            Action::Land => state.caddy.land(),
             Action::Restart => state.starts(if state.pc == Pc::Wait {
                 Event::Restarted
             } else {
                 Event::RestartedMidApply
             }),
-            Action::Start => state.starts(Event::Started),
+            Action::Start => state.starts(if state.pc == Pc::Wait {
+                Event::Started
+            } else {
+                Event::StartedMidApply
+            }),
             Action::Replace => {
                 state.caddy.container = Container::Y;
                 state.starts(Event::Replaced);
             }
             Action::Stop => {
                 state.caddy.serves = Served::Nothing;
+                state.caddy.marker = None;
+                state.caddy.pending = None;
                 state.caddy.unseen = Some(Event::Stopped);
             }
             Action::Change(projection) => state.projection = projection,
@@ -1057,41 +1333,54 @@ impl CaddyLoad {
         }
     }
 
-    /// `caddy::load` through the admin, with every outcome the bounds allow.
-    fn loads(&self, actions: &mut Vec<Action>, load: fn(Load) -> Action) {
-        actions.extend([load(Load::Ok), load(Load::Refused), load(Load::Failed)]);
-        if self.loads_lost {
+    fn loads(&self, state: &State, actions: &mut Vec<Action>, load: fn(Load) -> Action) {
+        actions.extend([
+            load(Load::Ok),
+            load(Load::Refused),
+            load(Load::NeverReached),
+        ]);
+        if self.loads_lost && state.caddy.pending.is_none() {
             actions.push(load(Load::Lost));
         }
     }
 
-    /// `CaddyLoad::after`, with the guard a `Broken` flag takes out.
     fn after(&self, mut load: Last, mut pass: Pass) -> Last {
+        let held = input_of(&mut load).copied();
         let Pass::Loaded {
-            applied: Applied::BeforeServing(probe),
+            input,
+            applied,
+            marker_after,
             ..
         } = &mut pass
         else {
             return load.after(pass);
         };
-        if self.broken.reloaded_keeps_recorded_by && *probe == Probe::Reloaded {
-            *probe = Probe::Unchanged;
+        if self.broken.unknown_reads_as_unchanged && *applied == Applied::MayHaveLanded {
+            *applied = Applied::BeforeServing(Probe::Unchanged);
         }
-        if *probe != Probe::Unchanged {
-            return load.after(pass);
+        if self.broken.reloaded_keeps_recorded_by
+            && *applied == Applied::BeforeServing(Probe::Reloaded)
+        {
+            *applied = Applied::BeforeServing(Probe::Unchanged);
         }
-        if self.broken.keep_ignores_the_caddyfile
+        let kept = *applied == Applied::BeforeServing(Probe::Unchanged);
+        if kept
+            && self.broken.keep_ignores_the_caddyfile
             && let decided::CaddyLoad::Served { file, .. } = &mut load
         {
             *file = CaddyFile::Current;
         }
-        if self.broken.keep_ignores_the_container {
-            let recorded = match &load {
-                decided::CaddyLoad::Loaded { input, .. }
-                | decided::CaddyLoad::Served { input, .. } => Some(input.caddy),
-                decided::CaddyLoad::Unapplied | decided::CaddyLoad::Written { .. } => None,
-            };
-            return load.refused_by(recorded.as_ref());
+        if kept
+            && self.broken.keep_ignores_the_container
+            && let Some(held) = held
+        {
+            input.caddy = held.caddy;
+        }
+        if self.broken.skips_read_back {
+            *marker_after = Some(match held {
+                Some(held) if kept => held.marker,
+                _ => input.marker,
+            });
         }
         load.after(pass)
     }
@@ -1114,13 +1403,17 @@ impl Model for CaddyLoad {
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
+        let marker = (!self.starts_unmarked).then_some(Marker(0));
         [Config::P0, Config::P1]
             .into_iter()
             .map(|projection| State {
                 caddy: Caddy {
                     container: Container::X,
                     serves: Served::Config(Config::P0),
+                    marker,
                     caddyfile: Config::P0,
+                    file_marker: marker,
+                    pending: None,
                     unseen: None,
                 },
                 projection,
@@ -1128,12 +1421,19 @@ impl Model for CaddyLoad {
                 load: decided::CaddyLoad::Unapplied,
                 certificates: Certificates::default(),
                 addresses: None,
+                marker: None,
+                acks: None,
+                acks_current: false,
+                unconfirmed: false,
                 last: None,
             })
             .collect()
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
+        if state.caddy.lands() {
+            actions.push(Action::Land);
+        }
         match state.pc {
             Pc::Wait => {
                 if state.caddy.unseen.is_none() {
@@ -1158,24 +1458,26 @@ impl Model for CaddyLoad {
                 self.reads(actions);
             }
             Pc::Read => self.reads(actions),
-            Pc::Cached => actions.push(Action::Cached),
-            Pc::Connect => {
+            Pc::Connect => actions.extend([
                 if state.no_caddy() {
-                    actions.push(Action::Connect(Admin::None));
+                    Action::Connect(Admin::None)
                 } else {
-                    actions.extend([
-                        Action::Connect(Admin::Some),
-                        Action::Connect(Admin::None),
-                        Action::Connect(Admin::Err),
-                    ]);
-                }
-            }
-            Pc::Same { .. } => actions.push(Action::Same),
+                    Action::Connect(Admin::Some)
+                },
+                Action::Connect(Admin::Err),
+            ]),
+            Pc::Marker => actions.extend([Action::Marker(Call::Ok), Action::Marker(Call::Err)]),
+            Pc::Same => actions.push(Action::Same),
             Pc::WriteCertificates { .. } => actions.extend([
                 Action::WriteCertificates(Call::Ok),
                 Action::WriteCertificates(Call::Err),
             ]),
-            Pc::Load { admin: true } => self.loads(actions, Action::Load),
+            Pc::Load { admin: true } => {
+                self.loads(state, actions, Action::Load);
+                if state.caddy.lands() {
+                    actions.push(Action::Load(Load::Superseded));
+                }
+            }
             Pc::Load { admin: false } => actions.push(Action::Load(Load::Ok)),
             Pc::WriteCaddyfile { admin } => {
                 actions.extend([
@@ -1183,8 +1485,12 @@ impl Model for CaddyLoad {
                     Action::WriteCaddyfile(Write::FailedBeforeReplacing),
                     Action::WriteCaddyfile(Write::FailedAfterReplacing),
                 ]);
-                if self.restarts_mid_apply && admin && state.caddy.unseen.is_none() {
-                    actions.push(Action::Restart);
+                if self.restarts_or_starts_mid_apply && state.caddy.unseen.is_none() {
+                    actions.push(if admin {
+                        Action::Restart
+                    } else {
+                        Action::Start
+                    });
                 }
             }
             Pc::RemoveStale { .. } => actions.extend([
@@ -1195,27 +1501,26 @@ impl Model for CaddyLoad {
                 Action::ProbeLoaded(Call::Ok),
                 Action::ProbeLoaded(Call::Err),
             ]),
-            Pc::ProbeWithout => {
-                actions.extend([
-                    Action::ProbeWithout(Load::Ok),
-                    Action::ProbeWithout(Load::Failed),
-                ]);
-                if self.loads_lost {
-                    actions.push(Action::ProbeWithout(Load::Lost));
-                }
-            }
-            Pc::ProbeCandidate => self.loads(actions, Action::ProbeCandidate),
+            Pc::ProbeWithout => self.loads(state, actions, Action::ProbeWithout),
+            Pc::ProbeCandidate => self.loads(state, actions, Action::ProbeCandidate),
             Pc::Settle { .. } => actions.push(Action::Settle),
+            Pc::Reconnect => actions.push(Action::Reconnect),
+            Pc::ReadAfter { .. } => {
+                actions.extend([Action::ReadAfter(Call::Ok), Action::ReadAfter(Call::Err)]);
+            }
             Pc::Record { .. } => actions.push(Action::Record),
         }
     }
 
     fn next_state(&self, last: &State, action: Action) -> Option<State> {
         let mut state = *last;
+        state.unconfirmed = false;
         self.step(&mut state, action);
         if self.omitted(last, action, &state) {
             return None;
         }
+        state.caddy.drop_fenced_out_load();
+        state.renumber_markers();
         state.last = Some(action);
         Some(state)
     }
@@ -1233,6 +1538,9 @@ impl Model for CaddyLoad {
                     || !matches!(state.addresses, Some(Served::Config(_)))
                     || state.recorded_by().is_some()
             }),
+            Property::always(ACKS_SERVED, |_, state: &State| {
+                state.pc != Pc::Wait || !state.acks_current || state.acks_served()
+            }),
         ];
         properties.extend(harness::sometimes(COVERAGE, self));
         properties
@@ -1241,6 +1549,8 @@ impl Model for CaddyLoad {
 
 const CLAIM_SERVED: &str = "at rest, the published addresses are what Caddy serves";
 const CLAIM_CONFIRMED: &str = "at rest, a claim of addresses names the Caddy that confirmed it";
+const ACKS_SERVED: &str =
+    "after a pass that published its acks, Caddy dials them, or none runs and its file does";
 
 /// `path` in the code's words: each statement, and the claim, Caddy and the watcher's
 /// locals once it ran.
@@ -1263,17 +1573,32 @@ fn story(model: &CaddyLoad, path: &[(State, Option<Action>)]) -> String {
             || "None".to_owned(),
             |claim| format!("Some({})", served(claim)),
         );
+        let acks = match state.acks {
+            None => "none".to_owned(),
+            Some(acks) if state.acks_current => format!("{acks:?}"),
+            Some(acks) => format!("{acks:?} (stale)"),
+        };
         let unseen = state
             .caddy
             .unseen
             .map_or_else(String::new, |event| format!(" (unseen: {event:?})"));
+        let pending = state.caddy.pending.map_or_else(String::new, |pending| {
+            format!(
+                " pending {:?}@{} if-match {}",
+                pending.config,
+                marked(Some(pending.marker)),
+                fenced(pending.if_match)
+            )
+        });
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    claim={claim} load={} | caddy {:?} serves {} file {:?}{unseen} | projection {:?} accepted={} refused={}",
+            "{n:2}. {what}\n    claim={claim} acks={acks} load={} | caddy {:?} serves {}@{} file {:?}@{}{pending}{unseen} | projection {:?} accepted={} refused={}",
             load_as(&state.load),
             state.caddy.container,
             served(state.caddy.serves),
+            marked(state.caddy.marker),
             state.caddy.caddyfile,
+            marked(state.caddy.file_marker),
             state.projection,
             state.certificates.accepted_c,
             state.certificates.refused_c,
@@ -1282,9 +1607,33 @@ fn story(model: &CaddyLoad, path: &[(State, Option<Action>)]) -> String {
     story
 }
 
+fn fenced(if_match: Option<ConfigEtag>) -> String {
+    if_match.map_or_else(
+        || "none".to_owned(),
+        |if_match| {
+            let served = match if_match.serves {
+                Served::Nothing => "nothing".to_owned(),
+                Served::Config(config) => format!("{config:?}"),
+            };
+            format!("{served}@{}", marked(if_match.marker))
+        },
+    )
+}
+
+fn marked(marker: Option<Marker>) -> String {
+    marker.map_or_else(|| "-".to_owned(), |marker| format!("m{}", marker.0))
+}
+
 /// The watcher's `CaddyLoad` in the code's words.
 fn load_as(load: &Last) -> String {
-    let input = |input: &CaddyInput| format!("{:?}/{:?}", input.projection, input.caddy);
+    let input = |input: &CaddyInput| {
+        format!(
+            "{:?}/{:?}@{}",
+            input.projection,
+            input.caddy,
+            marked(Some(input.marker))
+        )
+    };
     match load {
         decided::CaddyLoad::Unapplied => "Unapplied".to_owned(),
         decided::CaddyLoad::Written { input: written } => format!("Written({})", input(written)),
@@ -1308,25 +1657,29 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
     };
     match action {
         Action::Read(Call::Ok) => format!(
-            "watcher: replicated.containers() and certificate_state() read; next_pass derives {:?}, quarantine leaves {:?} (watch_caddy)",
+            "watcher: replicated.containers() and certificate_state() read; next_pass derives {:?}, quarantine leaves {:?}, the input takes Marker::fresh() (watch_caddy)",
             before.projection,
             before.derived()
         ),
         Action::Read(Call::Err) => {
             "watcher: the read fails; the Err arm logs and goes to changes.next() (watch_caddy)".to_owned()
         }
-        Action::Cached => format!(
-            "watcher: `loaded` = !no_caddy && load.skip(input, true): {} (watch_caddy, CaddyLoad::skip)",
-            model.cache_hits(before)
-        ),
         Action::Connect(Admin::Some) => "watcher: connect() returns Some(admin) (watch_caddy)".to_owned(),
         Action::Connect(Admin::None) => {
-            "watcher: connect() returns None, the admin socket is down (watch_caddy)".to_owned()
+            "watcher: connect() returns None: the admin socket is silent and Docker runs no ingress container (watch_caddy, caddy::run)".to_owned()
         }
         Action::Connect(Admin::Err) => {
-            "watcher: connect() fails; PassOutcome::Unknown, Err(BeforeServing) without the admin (watch_caddy)".to_owned()
+            "watcher: connect() fails: PassOutcome::Unanswered, Err(BeforeServing) (watch_caddy)".to_owned()
         }
-        Action::Same => "watcher: load.skip(&input, admin.is_some())? (watch_caddy)".to_owned(),
+        Action::Marker(Call::Ok) => format!(
+            "watcher: admin.marker() reads {}; load.skip(&input, Through::Admin) on {} (watch_caddy, CaddyLoad::skip)",
+            marked(before.caddy.marker),
+            load_as(&before.load)
+        ),
+        Action::Marker(Call::Err) => {
+            "watcher: admin.marker() fails: PassOutcome::Unanswered, Err(BeforeServing) (watch_caddy)".to_owned()
+        }
+        Action::Same => "watcher: load.skip(&input, false)? (watch_caddy)".to_owned(),
         Action::WriteCertificates(Call::Ok) => {
             "watcher: write_certificate_files succeeds (apply_caddy)".to_owned()
         }
@@ -1338,19 +1691,31 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
                 unreachable!("Load at {:?}", before.pc)
             };
             let applying = before.applying(with_admin);
+            let marker = marked(before.marker);
             match load {
+                Load::Ok if with_admin => format!(
+                    "watcher: caddy::load({applying:?}@{marker}) through the admin succeeds: the GET of /config/'s ETag and the POST with If-Match on {} (apply_caddy, AdminClient::load)",
+                    fenced(Some(before.caddy.config_etag()))
+                ),
                 Load::Ok => format!(
-                    "watcher: caddy::load({applying:?}) {} succeeds (apply_caddy)",
-                    admin(with_admin)
+                    "watcher: caddy::load({applying:?}@{marker}) without the admin renders it (apply_caddy)"
                 ),
                 Load::Refused => format!(
-                    "watcher: caddy::load({applying:?}) refused by the admin: Err(BeforeServing(Admin)), so find_refused runs (apply_caddy, watch_caddy)"
+                    "watcher: caddy::load({applying:?}@{marker}) refused by the admin: Err(BeforeServing(Admin)), so find_refused runs (apply_caddy, watch_caddy)"
                 ),
-                Load::Failed => format!(
-                    "watcher: caddy::load({applying:?}) fails short of Caddy: Err(BeforeServing) (apply_caddy)"
+                Load::NeverReached => format!(
+                    "watcher: caddy::load({applying:?}@{marker}) fails short of Caddy: Err(BeforeServing(Http)), Applied::MayHaveLanded (apply_caddy)"
                 ),
                 Load::Lost => format!(
-                    "watcher: caddy::load({applying:?}): Caddy applies it and the response is lost under ADMIN_TIMEOUT: Err(BeforeServing(Http)), no probe (apply_caddy, AdminClient::post)"
+                    "watcher: caddy::load({applying:?}@{marker}): Caddy reads the body {} and the answer is lost under ADMIN_TIMEOUT: Err(BeforeServing(Http)), Applied::MayHaveLanded (apply_caddy, AdminClient::load)",
+                    if model.broken.loads_without_if_match {
+                        "without If-Match".to_owned()
+                    } else {
+                        format!("with If-Match on {}", fenced(Some(before.caddy.config_etag())))
+                    }
+                ),
+                Load::Superseded => format!(
+                    "watcher: caddy::load({applying:?}@{marker}): the lost load lands between the GET and the POST, so If-Match fails with 412: Err(BeforeServing(Superseded)), Applied::MayHaveLanded (apply_caddy, AdminClient::load)"
                 ),
             }
         }
@@ -1359,10 +1724,11 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
                 unreachable!("WriteCaddyfile at {:?}", before.pc)
             };
             let applying = before.applying(with_admin);
+            let marker = marked(before.marker);
             let error = if with_admin { "AfterServing" } else { "BeforeServing" };
             match write {
                 Write::Ok => {
-                    format!("watcher: caddy::write_config writes {applying:?} (apply_caddy)")
+                    format!("watcher: caddy::write_config writes {applying:?}@{marker} (apply_caddy)")
                 }
                 Write::FailedBeforeReplacing => format!(
                     "watcher: caddy::write_config fails {} before the rename: Err({error}), the Caddyfile still holds {:?} (apply_caddy, filesystem::atomic_write)",
@@ -1370,7 +1736,7 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
                     before.caddy.caddyfile
                 ),
                 Write::FailedAfterReplacing => format!(
-                    "watcher: caddy::write_config fails {} after the rename, in the directory sync or set_ployz_group: Err({error}), the Caddyfile now holds {applying:?} (apply_caddy, filesystem::atomic_write, caddy::write_config)",
+                    "watcher: caddy::write_config fails {} after the rename, in the directory sync or set_ployz_group: Err({error}), the Caddyfile now holds {applying:?}@{marker} (apply_caddy, filesystem::atomic_write, caddy::write_config)",
                     admin(with_admin)
                 ),
             }
@@ -1392,17 +1758,18 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
             let without = before.derived().without_c();
             match load {
                 Load::Ok => format!(
-                    "watcher: caddy::load(without(projection, suspects)) loads {without:?} (find_refused)"
-                ),
-                Load::Failed => {
-                    "watcher: caddy::load(without(projection, suspects)) fails: Probe::Unchanged (find_refused)".to_owned()
-                }
-                Load::Lost => format!(
-                    "watcher: caddy::load(without(projection, suspects)): Caddy applies {without:?} and the response is lost: Probe::Unchanged (find_refused, AdminClient::post)"
+                    "watcher: caddy::load(without(projection, suspects)) with a fresh marker loads {without:?} (find_refused)"
                 ),
                 Load::Refused => {
-                    unreachable!("find_refused reads a refusal of `without` as any error")
+                    "watcher: the admin refuses caddy::load(without(projection, suspects)): Probe::Unchanged (find_refused)".to_owned()
                 }
+                Load::NeverReached => {
+                    "watcher: caddy::load(without(projection, suspects)) fails short of Caddy: Probe::Reloaded (find_refused)".to_owned()
+                }
+                Load::Lost => format!(
+                    "watcher: caddy::load(without(projection, suspects)): Caddy reads {without:?} and the answer is lost: Probe::Reloaded (find_refused, AdminClient::load)"
+                ),
+                Load::Superseded => unreachable!("find_refused's loads are never superseded"),
             }
         }
         Action::ProbeCandidate(Load::Ok) => {
@@ -1411,13 +1778,16 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
         Action::ProbeCandidate(Load::Refused) => {
             "watcher: the candidate with c is refused twice: c quarantined, accept(without c), Probe::Refused (find_refused)".to_owned()
         }
-        Action::ProbeCandidate(Load::Failed) => {
+        Action::ProbeCandidate(Load::NeverReached) => {
             "watcher: the candidate with c fails short of Caddy: break, accept(without c), Probe::Reloaded (find_refused)".to_owned()
         }
         Action::ProbeCandidate(Load::Lost) => format!(
-            "watcher: the candidate with c: Caddy applies {:?} and the response is lost: break, accept(without c), Probe::Reloaded (find_refused, AdminClient::post)",
+            "watcher: the candidate with c: Caddy reads {:?} and the answer is lost: break, accept(without c), Probe::Reloaded (find_refused, AdminClient::load)",
             before.derived()
         ),
+        Action::ProbeCandidate(Load::Superseded) => {
+            unreachable!("find_refused's loads are never superseded")
+        }
         Action::Settle => {
             let Pc::Settle { applied, probe } = before.pc else {
                 unreachable!("Settle at {:?}", before.pc)
@@ -1429,52 +1799,97 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
                 Some(Probe::Refused) if model.broken.refused_probe_skips_the_record => {
                     "Probe::Refused: the load is forgotten and the watcher `continue`s"
                 }
-                Some(Probe::Refused) => {
-                    "Probe::Refused, which records, then `continue`s"
-                }
+                Some(Probe::Refused) => "Probe::Refused, which records, then `continue`s",
             };
             format!(
-                "watcher: {arm}; the ({applied:?}, {}) arm (watch_caddy)",
+                "watcher: {arm}; the {applied:?} arm {} (watch_caddy)",
                 admin(probe.is_some())
             )
         }
+        Action::Reconnect => format!(
+            "watcher: connect() again after the write: {} (watch_caddy)",
+            if before.no_caddy() || model.broken.skips_the_reconnect {
+                "Ok(None): PassOutcome::Written"
+            } else {
+                "Caddy started: PassOutcome::CaddyStarted"
+            }
+        ),
+        Action::ReadAfter(call) => match call {
+            Call::Ok => format!(
+                "watcher: admin.marker() after the load reads {}: live; an Ok load whose marker Caddy no longer runs is Err(Unconfirmed) (watch_caddy)",
+                marked(before.caddy.marker)
+            ),
+            Call::Err => "watcher: admin.marker() after the load fails, read as None (watch_caddy)".to_owned(),
+        },
         Action::Record => {
-            let Pc::Record(pass) = before.pc else {
+            let Pc::Record { pass, .. } = before.pc else {
                 unreachable!("Record at {:?}", before.pc)
             };
-            let after = model.after(before.load, pass);
+            let mut after = *before;
+            model.step(&mut after, action);
+            let ends = if pass.derives_again() {
+                "derives again at once"
+            } else if after.acks_current {
+                "Ok: publish_route_acks"
+            } else {
+                "Err: wait_before_retry"
+            };
             if model.keeps(&before.load, pass) {
                 format!(
-                    "watcher: load.after({:?}) keeps {}: the refused load is of the running caddy {:?} and the Caddyfile holds it (CaddyLoad::refused_by)",
+                    "watcher: load.after({:?}) keeps {}: the refused load is of the running caddy {:?} and the Caddyfile holds it (CaddyLoad::refused_by); {ends}",
                     before.ends(),
-                    load_as(&after),
+                    load_as(&after.load),
                     before.caddy.container,
                 )
             } else {
                 format!(
-                    "watcher: load.after({:?}) leaves {}, and claim({}) is the record write (CaddyLoad::after, CaddyLoad::claim)",
+                    "watcher: load.after({:?}) leaves {}, and claim({}) is the record write; {ends} (CaddyLoad::after, claim)",
                     before.ends(),
-                    load_as(&after),
+                    load_as(&after.load),
                     pass.through_admin(),
                 )
             }
         }
+        Action::Land => {
+            let pending = before.caddy.pending.expect("a lost load");
+            format!(
+                "caddy: applies the lost load {:?}@{} under its config lock{}",
+                pending.config,
+                marked(Some(pending.marker)),
+                pending.if_match.map_or_else(
+                    || ", which carries no If-Match".to_owned(),
+                    |if_match| format!(", its If-Match on {} still current", fenced(Some(if_match)))
+                )
+            )
+        }
         Action::Restart if before.pc == Pc::Wait => format!(
-            "caddy: container {:?} restarts in place under the same id and serves its Caddyfile, {:?}",
-            before.caddy.container, before.caddy.caddyfile
+            "caddy: container {:?} restarts in place under the same id and serves its Caddyfile, {:?}@{}",
+            before.caddy.container,
+            before.caddy.caddyfile,
+            marked(before.caddy.file_marker)
         ),
         Action::Restart => format!(
-            "caddy: container {:?} restarts in place between caddy::load and write_caddyfile and serves its Caddyfile, {:?}",
-            before.caddy.container, before.caddy.caddyfile
+            "caddy: container {:?} restarts in place between caddy::load and write_caddyfile and serves its Caddyfile, {:?}@{}",
+            before.caddy.container,
+            before.caddy.caddyfile,
+            marked(before.caddy.file_marker)
         ),
         Action::Replace => format!(
-            "caddy: a new container replaces {:?} and serves the Caddyfile, {:?}",
-            before.caddy.container, before.caddy.caddyfile
+            "caddy: a new container replaces {:?} and serves the Caddyfile, {:?}@{}",
+            before.caddy.container,
+            before.caddy.caddyfile,
+            marked(before.caddy.file_marker)
         ),
         Action::Stop => "caddy: the process stops".to_owned(),
         Action::Start => format!(
-            "caddy: the process starts and serves the Caddyfile, {:?}",
-            before.caddy.caddyfile
+            "caddy: the process starts{} and serves the Caddyfile, {:?}@{}",
+            if before.pc == Pc::Wait {
+                ""
+            } else {
+                " between connect and write_caddyfile"
+            },
+            before.caddy.caddyfile,
+            marked(before.caddy.file_marker)
         ),
         Action::Change(projection) => {
             format!("store: the containers or certificates change; the next pass derives {projection:?}")
@@ -1507,6 +1922,15 @@ mod tests {
             .any(|(state, taken)| *taken == Some(action) && at(state))
     }
 
+    fn mis_claims(state: &State) {
+        assert!(state.at_rest());
+        assert!(
+            state
+                .addresses
+                .is_some_and(|claim| claim != state.caddy.serves)
+        );
+    }
+
     /// The claim at rest names a config Caddy does not serve.
     fn over_claims(state: &State) {
         assert!(state.at_rest());
@@ -1514,23 +1938,30 @@ mod tests {
         assert_ne!(state.addresses, Some(state.caddy.serves));
     }
 
-    /// Finding 1 (#2787), closed. Without the Caddyfile in the keep rule: Caddy loads
-    /// P1 through its admin, then `write_config` fails before its rename, so the
-    /// Caddyfile still holds P0 while the claim names P1 and `recorded_by` names the
-    /// container. Caddy restarts in place under the same id and serves P0. The retry
-    /// fails before serving, and the keep rule finds `recorded_by == caddy`, so the
-    /// claim stays P1: an over-claim of the HTTPS site and the moved HTTP address.
+    fn over_acks(state: &State) {
+        assert_eq!(state.pc, Pc::Wait);
+        assert!(state.acks_current);
+        assert!(!state.acks_served());
+    }
+
+    fn broken(broken: Broken, model: CaddyLoad) -> CaddyLoad {
+        CaddyLoad { broken, ..model }
+    }
+
     #[test]
-    fn the_keep_rule_needs_the_caddyfile() {
+    fn the_keep_rule_needs_the_caddyfile_without_read_back() {
         let path = breaks(
-            CaddyLoad {
-                restarts: true,
-                broken: Broken {
+            broken(
+                Broken {
                     keep_ignores_the_caddyfile: true,
+                    skips_read_back: true,
                     ..Broken::default()
                 },
-                ..CaddyLoad::QUIET
-            },
+                CaddyLoad {
+                    restarts: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
             CLAIM_SERVED,
         );
         let last = last(&path);
@@ -1546,64 +1977,119 @@ mod tests {
         assert_eq!(last.addresses, Some(Served::Config(Config::P1)));
     }
 
-    /// Finding 2, closed. Without the record write before `Probe::Refused`'s
-    /// `continue`: Caddy X confirms P1 after a write that failed before the rename,
-    /// so the Caddyfile holds P0; a new container serves that file, and the admin
-    /// refuses the next load of P1. `loaded_certificates` has no `c`, so the probe
-    /// loads `P1WithoutC` and quarantines `c`, and the pass re-derives with the claim
-    /// of P1 standing while Caddy serves the probe config. The next read fails, and
-    /// its `Err` arm only logs, so the watcher waits on that claim.
     #[test]
     fn a_refused_probe_must_record_before_it_rederives() {
         let path = breaks(
-            CaddyLoad {
-                reads_fail: true,
-                broken: Broken {
+            broken(
+                Broken {
                     refused_probe_skips_the_record: true,
                     ..Broken::default()
                 },
-                ..CaddyLoad::QUIET
-            },
+                CaddyLoad {
+                    reads_fail: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
             CLAIM_SERVED,
         );
         let last = last(&path);
-        over_claims(&last);
+        mis_claims(&last);
         assert!(took(&path, Action::Load(Load::Refused)));
         assert!(took(&path, Action::ProbeCandidate(Load::Refused)));
         assert!(took(&path, Action::Read(Call::Err)));
-        assert_eq!(last.recorded_by(), None);
         assert!(last.certificates.refused_c);
         assert_eq!(last.caddy.serves, Served::Config(Config::P1WithoutC));
-        assert_eq!(last.addresses, Some(Served::Config(Config::P1)));
     }
 
-    /// Finding 3, open. Caddy confirms P1 and the Caddyfile holds it, the projection
-    /// changes to P0, and the load of P0 takes while its response is lost:
-    /// `apply_caddy` returns `BeforeServing(Http)`, no probe runs, and the keep rule
-    /// keeps the claim of P1 while Caddy serves P0. No restart and no failed read is
-    /// needed.
     #[test]
-    fn current_code_keeps_a_claim_after_a_load_that_lost_its_response() {
-        let path = breaks(
+    fn current_code_holds_when_a_load_loses_its_answer() {
+        let checker = check(CaddyLoad {
+            loads_lost: true,
+            ..CaddyLoad::QUIET
+        });
+        println!("lost loads: {} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn a_lost_load_must_leave_the_claim_unknown() {
+        let model = broken(
+            Broken {
+                unknown_reads_as_unchanged: true,
+                ..Broken::default()
+            },
             CaddyLoad {
                 loads_lost: true,
                 ..CaddyLoad::QUIET
             },
-            CLAIM_SERVED,
         );
-        let last = last(&path);
-        over_claims(&last);
+        let path = breaks(model, CLAIM_SERVED);
+        let state = last(&path);
+        over_claims(&state);
         assert!(took(&path, Action::Load(Load::Lost)));
-        assert_eq!(last.recorded_by(), Some(last.caddy.container));
-        assert_eq!(last.caddy.serves, Served::Config(Config::P0));
-        assert_eq!(last.addresses, Some(Served::Config(Config::P1)));
+        assert!(took(&path, Action::Land));
+        assert_eq!(state.recorded_by(), Some(state.caddy.container));
+        let path = breaks(model, ACKS_SERVED);
+        over_acks(&last(&path));
+        assert!(took(&path, Action::Land));
     }
 
-    /// Where the code holds: a refusal keeps the claim only while the Caddyfile holds
-    /// what was recorded, and `Probe::Refused` records before it re-derives, so every
-    /// property holds with Caddy restarting in place between passes and reads
-    /// failing, and every `sometimes` is reached. Lost loads and mid-apply restarts
-    /// stay out: the code does not close them, as the findings beside this show.
+    #[test]
+    fn a_lost_load_must_carry_if_match() {
+        let model = broken(
+            Broken {
+                loads_without_if_match: true,
+                ..Broken::default()
+            },
+            CaddyLoad {
+                loads_lost: true,
+                ..CaddyLoad::QUIET
+            },
+        );
+        let path = breaks(model, CLAIM_SERVED);
+        over_claims(&last(&path));
+        assert!(took(&path, Action::Land));
+        let path = breaks(model, ACKS_SERVED);
+        over_acks(&last(&path));
+        assert!(took(&path, Action::Land));
+    }
+
+    #[test]
+    fn current_code_holds_when_a_lost_load_was_sent_to_a_config_without_a_marker() {
+        let checker = check(CaddyLoad {
+            loads_lost: true,
+            starts_unmarked: true,
+            ..CaddyLoad::QUIET
+        });
+        println!(
+            "lost loads from an unmarked config: {} states",
+            checker.unique_state_count()
+        );
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn a_load_to_an_unmarked_config_must_carry_if_match() {
+        let path = breaks(
+            broken(
+                Broken {
+                    loads_without_if_match: true,
+                    ..Broken::default()
+                },
+                CaddyLoad {
+                    loads_lost: true,
+                    starts_unmarked: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
+            ACKS_SERVED,
+        );
+        let last = last(&path);
+        over_acks(&last);
+        over_claims(&last);
+        assert!(took(&path, Action::Land));
+    }
+
     #[test]
     fn current_code_holds_while_caddy_restarts_between_passes_and_reads_fail() {
         let checker = check(CaddyLoad {
@@ -1618,34 +2104,66 @@ mod tests {
         checker.assert_properties();
     }
 
-    /// Open: Caddy restarts in place between `caddy::load` and `write_config`, so
-    /// it serves P0 while the write lands P1 and the pass claims P1. Every later pass
-    /// hits the `loaded` cache, which skips the admin while Caddy runs and the last
-    /// load matches, so no retry, debounce or resnapshot pass corrects it; the first
-    /// cache miss is the next projection or ingress container change, or Caddy
-    /// stopping.
     #[test]
-    fn current_code_keeps_a_claim_after_a_restart_between_the_load_and_the_caddyfile_write() {
-        let path = breaks(
+    fn current_code_holds_when_caddy_restarts_between_the_load_and_the_caddyfile_write() {
+        let checker = check(CaddyLoad {
+            restarts_or_starts_mid_apply: true,
+            ..CaddyLoad::QUIET
+        });
+        println!(
+            "mid-apply restarts: {} states",
+            checker.unique_state_count()
+        );
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn the_load_must_be_read_back() {
+        let model = broken(
+            Broken {
+                skips_read_back: true,
+                ..Broken::default()
+            },
             CaddyLoad {
-                restarts_mid_apply: true,
+                restarts_or_starts_mid_apply: true,
                 ..CaddyLoad::QUIET
             },
-            CLAIM_SERVED,
         );
-        let last = last(&path);
-        over_claims(&last);
+        let path = breaks(model, CLAIM_SERVED);
+        let state = last(&path);
+        over_claims(&state);
         assert!(took_at(&path, Action::Restart, |state| {
             matches!(state.pc, Pc::WriteCaddyfile { admin: true })
         }));
         assert!(took(&path, Action::WriteCaddyfile(Write::Ok)));
-        assert!(
-            path.iter()
-                .any(|(state, _)| state.ends() == Some(End::Cached))
+        assert_eq!(state.caddy.serves, Served::Config(Config::P0));
+        assert_eq!(state.caddy.caddyfile, Config::P1);
+        let path = breaks(model, ACKS_SERVED);
+        over_acks(&last(&path));
+        assert!(took_at(&path, Action::Restart, |state| {
+            matches!(state.pc, Pc::WriteCaddyfile { admin: true })
+        }));
+    }
+
+    #[test]
+    fn a_write_without_the_admin_must_connect_again() {
+        let path = breaks(
+            broken(
+                Broken {
+                    skips_the_reconnect: true,
+                    ..Broken::default()
+                },
+                CaddyLoad {
+                    restarts_or_starts_mid_apply: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
+            ACKS_SERVED,
         );
-        assert_eq!(last.caddy.serves, Served::Config(Config::P0));
-        assert_eq!(last.caddy.caddyfile, Config::P1);
-        assert_eq!(last.addresses, Some(Served::Config(Config::P1)));
+        over_acks(&last(&path));
+        assert!(took_at(&path, Action::Start, |state| {
+            matches!(state.pc, Pc::WriteCaddyfile { admin: false })
+        }));
     }
 
     /// Every `sometimes` needs what it names. With every bound on, each coverage row
@@ -1656,12 +2174,15 @@ mod tests {
     fn every_sometimes_needs_what_it_names() {
         let all = CaddyLoad {
             restarts: true,
-            restarts_mid_apply: true,
+            restarts_or_starts_mid_apply: true,
             reads_fail: true,
             loads_lost: true,
+            starts_unmarked: true,
             ..CaddyLoad::QUIET
         };
-        println!("all bounds on: {} states", check(all).unique_state_count());
+        let checker = check(all);
+        println!("all bounds on: {} states", checker.unique_state_count());
+        checker.assert_properties();
         for row in COVERAGE {
             assert!((row.on)(&all), "{} is off with every bound on", row.name);
         }
@@ -1674,41 +2195,21 @@ mod tests {
         }
     }
 
-    /// Without `!no_caddy` in the `loaded` cache, a pass that sees Caddy stopped
-    /// still counts the last load as served and claims its addresses.
     #[test]
-    fn the_cache_needs_a_running_caddy() {
+    fn a_reloaded_probe_must_clear_the_recording_caddy_without_read_back() {
         let path = breaks(
-            CaddyLoad {
-                restarts: true,
-                reads_fail: true,
-                broken: Broken {
-                    cache_ignores_a_stopped_caddy: true,
-                    ..Broken::default()
-                },
-                ..CaddyLoad::QUIET
-            },
-            CLAIM_SERVED,
-        );
-        let last = last(&path);
-        over_claims(&last);
-        assert_eq!(last.caddy.serves, Served::Nothing);
-    }
-
-    /// Without `Probe::Reloaded` leaving `CaddyLoad::Unapplied`, the keep rule finds
-    /// the recording container and keeps a claim the probe itself replaced.
-    #[test]
-    fn a_reloaded_probe_must_clear_the_recording_caddy() {
-        let path = breaks(
-            CaddyLoad {
-                restarts: true,
-                reads_fail: true,
-                broken: Broken {
+            broken(
+                Broken {
                     reloaded_keeps_recorded_by: true,
+                    skips_read_back: true,
                     ..Broken::default()
                 },
-                ..CaddyLoad::QUIET
-            },
+                CaddyLoad {
+                    restarts: true,
+                    reads_fail: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
             CLAIM_SERVED,
         );
         let last = last(&path);
@@ -1717,27 +2218,29 @@ mod tests {
         assert_eq!(last.recorded_by(), Some(last.caddy.container));
     }
 
-    /// Without `recorded_by == caddy` in the keep rule, a new container that started
-    /// from a stale Caddyfile inherits the old container's claim on its first
-    /// refusal. The Caddyfile check covers this on its own, so the guard shows its
-    /// worth with that check out and restarts out, where the code holds with the
-    /// guard and breaks without it.
     #[test]
-    fn the_keep_rule_needs_the_recording_container() {
+    fn the_keep_rule_needs_the_recording_container_without_the_caddyfile_or_read_back() {
         let model = CaddyLoad {
             reads_fail: true,
             broken: Broken {
                 keep_ignores_the_caddyfile: true,
+                skips_read_back: true,
                 ..Broken::default()
             },
+            omit: Some(Omit::Actions(&[
+                Action::Connect(Admin::Err),
+                Action::Marker(Call::Err),
+            ])),
             ..CaddyLoad::QUIET
         };
         let checker = check(model);
         println!(
-            "keep rule without the Caddyfile, no restart: {} states",
+            "keep rule without the Caddyfile or read_back, no restart: {} states",
             checker.unique_state_count()
         );
-        checker.assert_properties();
+        for property in [CLAIM_SERVED, CLAIM_CONFIRMED, ACKS_SERVED] {
+            assert!(checker.discovery(property).is_none(), "{property} breaks");
+        }
         let path = breaks(
             CaddyLoad {
                 broken: Broken {
@@ -1755,21 +2258,20 @@ mod tests {
         assert_eq!(last.caddy.container, Container::Y);
     }
 
-    /// Without `if !through_admin` in `CaddyLoad::claim`, a pass that never reached
-    /// the admin, because `connect` failed or found it down, claims the projection's
-    /// addresses while Caddy serves what it last loaded.
     #[test]
     fn the_record_needs_the_admins_confirmation() {
         let path = breaks(
-            CaddyLoad {
-                restarts: true,
-                reads_fail: true,
-                broken: Broken {
+            broken(
+                Broken {
                     claims_without_admin: true,
                     ..Broken::default()
                 },
-                ..CaddyLoad::QUIET
-            },
+                CaddyLoad {
+                    restarts: true,
+                    reads_fail: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
             CLAIM_SERVED,
         );
         let last = last(&path);

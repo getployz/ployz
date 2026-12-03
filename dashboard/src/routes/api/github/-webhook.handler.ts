@@ -18,7 +18,7 @@ import {
   githubInstallationRepositoriesReceived,
 } from "#/modules/github/github.events";
 import { sendInngestEvent } from "#/modules/inngest/client";
-import { enqueueEventOnce } from "#/modules/inngest/outbox.server";
+import { sendEventAtMostOnce } from "#/modules/inngest/outbox.server";
 import { readCappedBody } from "#/server/capped-body";
 import { AppConfig } from "#/server/config.server";
 
@@ -93,7 +93,7 @@ export const handleGithubWebhookRequest = Effect.fn(
     const run = Schema.decodeUnknownOption(workflowRunPayloadSchema)(payload.value);
     if (Option.isSome(run) && run.value.action === "completed" && run.value.workflow_run.path === GITHUB_BUILD_WORKFLOW_PATH) {
       const runId = run.value.workflow_run.id;
-      yield* enqueueEventOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(runId), runId }));
+      yield* sendEventAtMostOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(runId), runId }));
     }
     return new Response("OK", { status: 200 });
   }

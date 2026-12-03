@@ -386,6 +386,7 @@ pub(crate) async fn mint(
         let ingest = Arc::clone(&ingest);
         Box::pin(async move { ingest.process().await.map_err(Into::into) })
     });
+    let _turn = local.unless_departing().await?;
     Ok(grants.mint(
         local.record().management_secret().public_key(),
         mint,

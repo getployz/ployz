@@ -104,6 +104,7 @@ fn observed(
 struct Pass {
     routes: ProxyRoutes,
     dialed: Option<BTreeSet<u8>>,
+    acked: BTreeSet<ContainerId>,
 }
 
 fn pass(
@@ -134,7 +135,15 @@ fn pass(
                 .map(|endpoint| endpoint.address.0.octets()[2])
                 .collect()
         });
-    Pass { routes, dialed }
+    let acked = route_acks(&projection, &routes)
+        .into_values()
+        .flat_map(|ack| ack.containers)
+        .collect();
+    Pass {
+        routes,
+        dialed,
+        acked,
+    }
 }
 
 fn routed_ids(routes: &ProxyRoutes) -> BTreeSet<u8> {
@@ -155,7 +164,7 @@ fn first_routed() -> ProxyRoutes {
 }
 
 #[test]
-fn a_volume_moves_sole_copy_leaves_caddy_once_withdrawn_but_stays_routed_and_acked() {
+fn a_volume_moves_sole_copy_leaves_caddy_and_its_ack_once_withdrawn_but_stays_routed() {
     let routed = first_routed();
 
     let mut carried = routed;
@@ -171,6 +180,7 @@ fn a_volume_moves_sole_copy_leaves_caddy_once_withdrawn_but_stays_routed_and_ack
 
         assert_eq!(next.dialed, Some(BTreeSet::new()), "{runtime}");
         assert_eq!(routed_ids(&next.routes), BTreeSet::from([1]), "{runtime}");
+        assert!(next.acked.is_empty(), "{runtime}");
         carried = next.routes;
     }
 
@@ -184,6 +194,54 @@ fn a_volume_moves_sole_copy_leaves_caddy_once_withdrawn_but_stays_routed_and_ack
     );
     assert_eq!(moved.dialed, Some(BTreeSet::from([2])));
     assert_eq!(routed_ids(&moved.routes), BTreeSet::from([2]));
+}
+
+#[test]
+fn a_new_copy_without_the_hostname_acks_its_route_while_the_old_copy_still_publishes_it() {
+    let mut unpublished = copy(2, machine('b'), CopyRotation::In);
+    unpublished
+        .try_update(|parts| parts.resolved_spec.ports.clear())
+        .unwrap();
+    let next = pass(
+        [copy(1, machine('a'), CopyRotation::In), unpublished],
+        &[],
+        &first_routed(),
+    );
+
+    assert_eq!(next.dialed, Some(BTreeSet::from([1])));
+    assert_eq!(
+        next.acked
+            .iter()
+            .map(|id| id.as_str().chars().next().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(['1', '2'])
+    );
+}
+
+#[test]
+fn a_service_taking_over_a_hostname_its_old_owner_still_publishes_acks_its_route() {
+    let mut receiver = copy(2, machine('b'), CopyRotation::In);
+    receiver
+        .try_update(|parts| {
+            parts.created_at_unix_nanos = 1;
+            parts.resolved_spec.service_id = "b".repeat(32).parse().unwrap();
+            parts.resolved_spec.name = "web".parse().unwrap();
+        })
+        .unwrap();
+    let next = pass(
+        [copy(1, machine('a'), CopyRotation::In), receiver],
+        &[],
+        &first_routed(),
+    );
+
+    assert_eq!(next.dialed, Some(BTreeSet::from([1])));
+    assert_eq!(
+        next.acked
+            .iter()
+            .map(|id| id.as_str().chars().next().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(['1', '2'])
+    );
 }
 
 #[test]
@@ -357,7 +415,6 @@ fn caddys_filter_never_changes_the_carried_route_or_its_acks() {
                     filtered = pass(state.clone(), down, &filtered).routes;
                     plain = unfiltered(state, down, &plain);
                     assert_eq!(filtered, plain, "{first:?} {second:?} down {down:?}");
-                    assert_eq!(route_acks(&filtered), route_acks(&plain));
                 }
             }
         }

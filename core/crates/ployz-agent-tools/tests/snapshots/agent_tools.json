@@ -1787,6 +1787,10 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
+          "latest": {
+            "description": "Deploy the named Git Services as last saved, at their branch's newest commit. Staged changes stay staged. Needs services.",
+            "type": "boolean"
+          },
           "message": {
             "description": "What this ships, in a few words. Shown on the Deployment.",
             "maxLength": 200,
@@ -2236,7 +2240,7 @@
       "title": "Show the GitHub connection"
     },
     {
-      "description": "Show your Servers, or one: state, release and any newer one, draining, disk use, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.",
+      "description": "Show your Servers, or one: state, release and any newer one, draining, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

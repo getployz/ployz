@@ -4,10 +4,8 @@
 //! Docker answers an exec's attach before it marks the exec running, and marks it running
 //! before its process exists. It reports the exec not running, with exit code 126, once its
 //! attach failed while the command runs on, and it forgets every exec when it restarts with
-//! live-restore. So nothing Docker says of an exec is evidence it ended, only the kernel's
-//! word: its process's pidfd read readable, no process at the PID Docker named, or no
-//! process in the Container's cgroup that could be the command. Docker names the process,
-//! and the watch takes hold of it as a pidfd checked to be in the Container's cgroup.
+//! live-restore. Docker names the process, and goes on naming its PID once the kernel gave it
+//! to another.
 
 use std::{
     sync::{Arc, OnceLock},
@@ -17,7 +15,7 @@ use std::{
 use bollard::models::ExecInspectResponse;
 use rustix::fd::OwnedFd;
 
-use super::processes::Cgroup;
+use super::processes::{AtPid, BootTicks, Cgroup, boot_ticks};
 use crate::machine::{Bound, Seen};
 
 /// How long the command of an exec being stopped has to exit after SIGTERM before SIGKILL,
@@ -42,8 +40,8 @@ pub(super) struct ExecWatch {
     exec: String,
     /// The Container's cgroup, read before Docker was asked to start the command.
     cgroup: Arc<Cgroup>,
-    /// The command's process once a look saw it in the Container's cgroup.
     process: Arc<OnceLock<OwnedFd>>,
+    pid_first_seen: Arc<OnceLock<BootTicks>>,
 }
 
 /// What one look at the command found.
@@ -118,6 +116,7 @@ impl ExecWatch {
             exec,
             cgroup: Arc::new(cgroup),
             process: Arc::default(),
+            pid_first_seen: Arc::default(),
         }
     }
 
@@ -254,7 +253,10 @@ impl ExecWatch {
         };
         match (inspected.pid.filter(|pid| *pid > 0), inspected.exit_code) {
             // Docker reports the PID whether or not it says the command still runs.
-            (Some(pid), exit_code) => self.hold(pid, exit_code).await,
+            (Some(pid), exit_code) => {
+                let first_seen = *self.pid_first_seen.get_or_init(boot_ticks);
+                self.hold(pid, first_seen, exit_code)
+            }
             // Docker's start of the command returned without a process it knows of, and it
             // starts the exec no more.
             (None, Some(code)) if inspected.running != Some(true) => {
@@ -278,10 +280,7 @@ impl ExecWatch {
         }
     }
 
-    /// Hold the process Docker names at `pid`, once the kernel shows it in the Container's
-    /// cgroup. Docker names the PID even once the process is gone, when it may name another
-    /// process. Either way, no process at that PID means the command's is gone.
-    async fn hold(&self, pid: i64, exit_code: Option<i64>) -> Looked {
+    fn hold(&self, pid: i64, first_seen: BootTicks, exit_code: Option<i64>) -> Looked {
         let Some(raw) = i32::try_from(pid)
             .ok()
             .and_then(rustix::process::Pid::from_raw)
@@ -295,13 +294,16 @@ impl ExecWatch {
                 return Looked::Unseen(Seen::Unchecked, self.unread_process(error.into()));
             }
         };
-        match self.cgroup.holds(raw.as_raw_nonzero().get()) {
-            Ok(Some(true)) => {
+        match self
+            .cgroup
+            .exec_at(raw.as_raw_nonzero().get(), &process, first_seen)
+        {
+            Ok(AtPid::Exec) => {
                 let _ = self.process.set(process);
                 Looked::Process
             }
-            Ok(Some(false)) => Looked::Unseen(Seen::Unchecked, self.elsewhere(pid)),
-            Ok(None) => Looked::Ended(Seen::Reaped, exit_code),
+            Ok(AtPid::OutsideCgroup) => Looked::Unseen(Seen::Unchecked, self.elsewhere(pid)),
+            Ok(AtPid::ExecGone) => Looked::Ended(Seen::Reaped, exit_code),
             Err(cause) => Looked::Unseen(Seen::Unchecked, self.unread_process(cause)),
         }
     }
@@ -438,5 +440,41 @@ mod tests {
         let _ = command.kill();
         let _ = command.wait();
         assert!(matches!(stopped, Ok(Seen::Reaped)), "{stopped:?}");
+    }
+
+    #[tokio::test]
+    async fn a_process_that_took_the_pid_after_docker_named_it_is_not_held() {
+        let spawn = || {
+            std::process::Command::new("sleep")
+                .arg("300")
+                .spawn()
+                .unwrap()
+        };
+        let mut container = spawn();
+        let first_seen = boot_ticks();
+        while boot_ticks() == first_seen {}
+        let mut exec = spawn();
+        let docker = bollard::Docker::connect_with_http(
+            "http://127.0.0.1:9",
+            5,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+        let watch = ExecWatch::new(
+            docker,
+            "reused".into(),
+            Cgroup::read(container.id()).unwrap(),
+        );
+
+        let later = watch.hold(i64::from(exec.id()), first_seen, None);
+        let unheld = watch.process.get().is_none();
+        let by_then = watch.hold(i64::from(exec.id()), boot_ticks(), None);
+        for child in [&mut container, &mut exec] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(matches!(later, Looked::Ended(Seen::Reaped, None)));
+        assert!(unheld);
+        assert!(matches!(by_then, Looked::Process));
     }
 }

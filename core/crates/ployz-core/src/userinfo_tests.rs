@@ -1,7 +1,6 @@
 use std::{borrow::Cow, io::Write as _};
 
-use super::{mask, mask_bytes, mask_json};
-use crate::ui::stream::Masked;
+use super::{Masked, mask, mask_bytes, mask_json};
 
 #[test]
 fn a_urls_user_info_is_masked_whole_however_it_is_written() {

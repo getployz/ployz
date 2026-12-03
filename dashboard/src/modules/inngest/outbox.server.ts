@@ -48,11 +48,7 @@ export const enqueueEvent = Effect.fn("Outbox.enqueue")(function* (event: Outbox
   yield* afterDatabaseCommit(delivery === "detach" ? Effect.forkDetach(deliver(event.id)) : deliver(event.id));
 });
 
-/**
- * Writes `event` already marked sent and, only when this call wrote it, sends it once after the commit. A send that
- * fails is lost rather than retried, for an event whose consumer looks again on its own.
- */
-export const enqueueEventOnce = Effect.fn("Outbox.enqueueOnce")(function* (event: OutboxEvent) {
+export const sendEventAtMostOnce = Effect.fn("Outbox.sendAtMostOnce")(function* (event: OutboxEvent) {
   const { drizzle } = yield* Database;
   const written = yield* drizzle.insert(operationOutbox)
     .values({ eventId: event.id, name: event.name, data: event.data, sentAt: sql`now()` })
@@ -61,7 +57,7 @@ export const enqueueEventOnce = Effect.fn("Outbox.enqueueOnce")(function* (event
   yield* afterDatabaseCommit(Effect.gen(function* () {
     const inngest = yield* InngestClient;
     yield* Effect.tryPromise({ try: () => inngest.send(event), catch: (cause) => new InngestEventSendError({ cause }) });
-  }).pipe(Effect.catchCause((cause) => Effect.logWarning("A once-only outbox event was not sent.", cause))));
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning("An at-most-once event was not sent, and is lost.", cause))));
 });
 
 /** Sends the events whose own delivery failed; returns how many went. */

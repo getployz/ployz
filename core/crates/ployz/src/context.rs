@@ -3,7 +3,7 @@ use std::{
     fmt,
     fs::{self, File, OpenOptions},
     io::{self, Read},
-    net::{Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     str::FromStr,
@@ -476,6 +476,7 @@ pub struct Connection {
     machine_id: Option<MachineId>,
     /// The Server's name, where Cloud knows it. Display only.
     name: Option<String>,
+    address_hints: Vec<IpAddr>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -511,6 +512,8 @@ struct ConnectionFile {
     /// stop older CLIs, which refuse unknown fields.
     #[serde(default, skip_serializing)]
     name: Option<String>,
+    #[serde(default, skip_serializing)]
+    addresses: Vec<IpAddr>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -557,6 +560,7 @@ impl Connection {
             ),
             machine_id: None,
             name: None,
+            address_hints: Vec::new(),
         })
     }
 
@@ -569,6 +573,7 @@ impl Connection {
             },
             machine_id: None,
             name: None,
+            address_hints: Vec::new(),
         }
     }
 
@@ -578,6 +583,7 @@ impl Connection {
             transport: Transport::Tcp(address),
             machine_id: None,
             name: None,
+            address_hints: Vec::new(),
         }
     }
 
@@ -590,6 +596,7 @@ impl Connection {
             transport: Transport::Unix(path),
             machine_id: None,
             name: None,
+            address_hints: Vec::new(),
         })
     }
 
@@ -602,6 +609,12 @@ impl Connection {
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_address_hints(mut self, address_hints: Vec<IpAddr>) -> Self {
+        self.address_hints = address_hints;
         self
     }
 
@@ -638,6 +651,11 @@ impl Connection {
     #[must_use]
     pub fn machine_id(&self) -> Option<&MachineId> {
         self.machine_id.as_ref()
+    }
+
+    #[must_use]
+    pub fn address_hints(&self) -> &[IpAddr] {
+        &self.address_hints
     }
 
     /// The Server this connection enters, as people read it: its name, else its Machine ID.
@@ -764,6 +782,7 @@ impl Serialize for Connection {
             ssh_key_file: self.ssh_key_file().map(Path::to_owned),
             machine_id: self.machine_id,
             name: None,
+            addresses: Vec::new(),
         }
         .serialize(serializer)
     }
@@ -797,6 +816,7 @@ impl<'de> Deserialize<'de> for Connection {
             transport,
             machine_id: file.machine_id,
             name: file.name,
+            address_hints: file.addresses,
         })
     }
 }
@@ -852,6 +872,13 @@ impl SshDestination {
     #[must_use]
     pub fn target(&self) -> &str {
         &self.target
+    }
+
+    #[must_use]
+    pub(crate) fn user(&self) -> &str {
+        self.target
+            .split_once('@')
+            .map_or(self.target.as_str(), |(user, _)| user)
     }
 
     /// The host, without the user.
