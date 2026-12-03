@@ -463,11 +463,11 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
     let read = |answer: Value| {
         serde_json::from_value::<CheckIns>(answer)
             .unwrap()
-            .builds(fallback)
+            .taken(fallback)
     };
     let builds = |answer: Value| {
         read(answer)
-            .0
+            .builds
             .into_iter()
             .map(|build| build.build)
             .collect::<Vec<_>>()
@@ -482,10 +482,23 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
     );
     assert_eq!(builds(answer("web")), ["deployment.web"]);
     assert_eq!(
-        read(json!({"builds": [answer("web")], "budgetMs": 90_000})).1,
+        read(json!({"builds": [answer("web")], "budgetMs": 90_000})).budget,
         std::time::Duration::from_secs(90),
         "the run builds until Cloud's budget for it ends"
     );
-    assert_eq!(read(answer("web")).1, fallback);
+    assert_eq!(read(answer("web")).budget, fallback);
     assert!(builds(json!({"builds": [], "cohort": "timed_out"})).is_empty());
+    let failed = read(json!({
+        "builds": [answer("web")],
+        "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
+        "cohort": "closed",
+    }))
+    .failed;
+    assert_eq!(
+        failed
+            .iter()
+            .map(|failed| failed.service.as_str())
+            .collect::<Vec<_>>(),
+        ["api"]
+    );
 }

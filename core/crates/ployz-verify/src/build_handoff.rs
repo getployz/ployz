@@ -296,8 +296,26 @@ enum Finish {
     Read,
     /// `inspect_grant`, then `after_read` in `ployz-decide`, with the end the re-read found.
     Inspect { ended: Option<RunEnd> },
+    /// A Server's early check of the image (`ployz::sdk::github_build::Early::check`),
+    /// before a Built end.
+    Check,
     /// `settle`'s `github_end`.
     Settle(End),
+    /// `settle`'s `github_end` of a Built end no Server checked: the finding.
+    Unchecked,
+}
+
+/// What a Server's early check of the image answered.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Check {
+    /// It kept what the Server issued, with the end.
+    Verified,
+    /// A Server refused the image: the build fails with why.
+    Refused,
+    /// No Server that can check it answered, while its token can still be checked: Waiting.
+    Unanswered,
+    /// No Server can check one early, or its token ran out: Built on the token alone.
+    Unverifiable,
 }
 
 /// How `github_finish` returned.
@@ -528,6 +546,8 @@ enum FinishStep {
     LostPush,
     /// An unreachable Machine at an Ended look: Waiting (`ployz::sdk::github_build::github_finish`).
     WaitsForMachine,
+    /// A Server's early check answered this.
+    Checked(Check),
     /// `github_end` accepted this end.
     Settled(End),
     /// `github_end` refused this end.
@@ -685,6 +705,8 @@ struct State {
     server_on_github: bool,
     /// `record` refused a Server's report: the runner stopped.
     servers_refused: bool,
+    /// A Built end committed that no Server checked.
+    built_unchecked: bool,
     took: Option<Branch>,
 }
 
@@ -764,6 +786,9 @@ struct Broken {
     /// The start limit settles by the grant, as `github_finish(timed_out=true)` did before
     /// the code passed its look: the finding.
     start_limit_reads_the_grant: bool,
+    /// `github_finish` settles Built before any Server checked the image, as Cloud's
+    /// `verifyBuilt` did after it.
+    built_before_check: bool,
     /// `record` takes a Server's report on a build a GitHub run holds: its guard is gone.
     record_ignores_github: bool,
     /// A retried `github-start` whose hand-off is refused answers `done`, without reading the
@@ -1778,6 +1803,7 @@ enum Pick {
     /// GitHub can't be reached, which `runEnded` reads as running (`store-github-builds.server.ts`).
     GithubDown,
     Grant(GrantRead),
+    Check(Check),
     Mint(Mint),
     Push,
     ReportBuilt,
@@ -1889,20 +1915,43 @@ impl BuildHandoff {
                         state.took = step(FinishStep::WaitsForMachine);
                         Next::Returned(Finished::Waiting)
                     }
+                    Some(real::Ending::Built { .. }) if self.broken.built_before_check => {
+                        Next::At(Finish::Unchecked)
+                    }
+                    Some(real::Ending::Built { .. }) => Next::At(Finish::Check),
                     Some(ending) => Next::At(Finish::Settle(match ending {
-                        real::Ending::Built { .. } => End::Built,
+                        real::Ending::Built { .. } => unreachable!("a Built end is checked first"),
                         real::Ending::Failed(why) => End::Failed(Why::of(&why)),
                         real::Ending::Skipped(why) => End::Skipped(Why::of(&why)),
                     })),
                 }
             }
-            Finish::Settle(end) => {
+            Finish::Check => {
+                let Pick::Check(check) = pick else {
+                    unreachable!("a check is offered only its answers")
+                };
+                state.took = step(FinishStep::Checked(check));
+                match check {
+                    Check::Verified | Check::Unverifiable => Next::At(Finish::Settle(End::Built)),
+                    Check::Refused => Next::At(Finish::Settle(End::Failed(Why::Refused))),
+                    Check::Unanswered => Next::Returned(Finished::Waiting),
+                }
+            }
+            at @ (Finish::Settle(_) | Finish::Unchecked) => {
+                let end = if let Finish::Settle(end) = at {
+                    end
+                } else {
+                    End::Built
+                };
                 // `ployz::sdk::github_build::github_finish` takes the run from the re-read; the model has one.
                 let started = state.row.started_on(RUN);
                 let limit = by == Finisher::Walk && look == GithubLook::StartLimit;
                 match state.github_end(self.broken, RUN, end) {
                     Ok(status) => {
                         state.took = step(FinishStep::Settled(end));
+                        if at == Finish::Unchecked {
+                            state.built_unchecked = true;
+                        }
                         if limit && started {
                             state.limit_took = true;
                         }
@@ -2317,6 +2366,7 @@ impl BuildHandoff {
                 | Pick::PastBudget
                 | Pick::GithubDown
                 | Pick::Grant(_)
+                | Pick::Check(_)
                 | Pick::Mint(_)
                 | Pick::Crash => unreachable!("{pick:?} is not offered to a building job"),
             },
@@ -2421,6 +2471,14 @@ impl BuildHandoff {
 
     /// The ways `who` can step from `state`.
     fn offers(&self, state: &State, who: Who) -> Vec<Pick> {
+        let checks = || {
+            vec![
+                Pick::Check(Check::Verified),
+                Pick::Check(Check::Refused),
+                Pick::Check(Check::Unanswered),
+                Pick::Check(Check::Unverifiable),
+            ]
+        };
         let grant_reads = || {
             vec![
                 Pick::Grant(GrantRead::Pushed),
@@ -2460,6 +2518,9 @@ impl BuildHandoff {
                             at: Finish::Inspect { .. },
                             ..
                         } => grant_reads(),
+                        At::Finishing {
+                            at: Finish::Check, ..
+                        } => checks(),
                         At::Read
                         | At::Deployment { .. }
                         | At::Stopping(_)
@@ -2478,7 +2539,7 @@ impl BuildHandoff {
                 Job::Queued
                 | Job::CheckingIn(CheckIn::Unstarted(_) | CheckIn::Committing)
                 | Job::Reporting(_)
-                | Job::Finishing(Finish::Read | Finish::Settle(_))
+                | Job::Finishing(Finish::Read | Finish::Settle(_) | Finish::Unchecked)
                 | Job::Waking => vec![Pick::Go],
                 Job::CheckingIn(at @ (CheckIn::Minting | CheckIn::MovingOn)) => mints(at),
                 // A lost grant admits no push (`ployzd::management::build_grant::BuildGrants::admit`).
@@ -2486,6 +2547,7 @@ impl BuildHandoff {
                 Job::Building => vec![Pick::Push, Pick::ReportFailed, Pick::Quit],
                 Job::Pushed => vec![Pick::ReportBuilt, Pick::Quit],
                 Job::Finishing(Finish::Inspect { .. }) => grant_reads(),
+                Job::Finishing(Finish::Check) => checks(),
                 Job::Exited => Vec::new(),
             },
             Who::Again => match state.again {
@@ -2597,6 +2659,7 @@ impl Model for BuildHandoff {
             servers: Servers::Idle,
             server_on_github: false,
             servers_refused: false,
+            built_unchecked: false,
             took: None,
         };
         let retried = State {
@@ -2675,6 +2738,9 @@ impl Model for BuildHandoff {
             Property::always(SERVERS_REPORT_LANDS, |_, state: &State| {
                 !state.servers_refused
             }),
+            Property::always(BUILT_ONLY_CHECKED, |_, state: &State| {
+                !state.built_unchecked
+            }),
         ];
         properties.extend(harness::sometimes(COVERAGE, self));
         properties
@@ -2694,6 +2760,8 @@ const NO_GRANT_AFTER_CANCEL: &str = "no check-in commits for a Deployment the us
 const ONE_GRANT_PER_RUN: &str = "no check-in commits over a grant the run already recorded";
 const NO_SERVER_ON_GITHUB_BUILD: &str = "no Server's report lands on a build a GitHub run holds";
 /// A refused report stops the Deployment runner, and the Deployment lapses Unknown.
+const BUILT_ONLY_CHECKED: &str =
+    "a GitHub build ends Built only once a Server checked its image, or none could";
 const SERVERS_REPORT_LANDS: &str =
     "record never refuses the Servers' report on a build the walk left them";
 
@@ -2926,6 +2994,7 @@ fn reads_as(model: &BuildHandoff, before: &State, action: Action, after: &State)
                 FinishStep::LostPush => "inspect_grant reads the grant on its Machine, which no longer holds it, so the push reads as none: Pushed(None) (`ployzd::management::build_grant::BuildGrants::inspect`, `ployz::sdk::github_build::grant_read`)".to_owned(),
                 FinishStep::Inspected(GrantRead::Refused) => "inspect_grant: the Machine refuses the read (`ployz::sdk::github_build::github_finish`)".to_owned(),
                 FinishStep::Inspected(GrantRead::Unreachable) => "inspect_grant: the grant's Machine can't be reached".to_owned(),
+                FinishStep::Checked(check) => format!("a Server's early check of the image answers {check:?} (`ployz::sdk::github_build::Early::check`)"),
                 FinishStep::WaitsForMachine => "inspect_grant: the grant's Machine can't be reached, and at an Ended look it answers Waiting (`ployz::sdk::github_build::github_finish`)".to_owned(),
                 FinishStep::Settled(end) => format!(
                     "settle: github_end accepts {end} from the run that holds the build, and writes it {}",
@@ -3101,6 +3170,7 @@ mod tests {
         start_limit_reads_the_grant: true,
         record_ignores_github: false,
         start_leaves_held_run: false,
+        built_before_check: false,
     };
 
     fn timed_out() -> BuildHandoff {
@@ -3259,6 +3329,7 @@ mod tests {
             ONE_GRANT_PER_RUN,
             NO_SERVER_ON_GITHUB_BUILD,
             SERVERS_REPORT_LANDS,
+            BUILT_ONLY_CHECKED,
         ] {
             assert!(checker.discovery(property).is_none(), "{property} breaks");
         }
@@ -3545,6 +3616,18 @@ mod tests {
             .filter(|branch| the_check_in_committed(*branch))
             .count();
         assert_eq!(committed, 2);
+    }
+
+    /// Settling Built before a Server checked the image ends a build Built with no proof kept.
+    #[test]
+    fn built_needs_the_early_check() {
+        breaks(
+            code_without(Broken {
+                built_before_check: true,
+                ..Broken::default()
+            }),
+            BUILT_ONLY_CHECKED,
+        );
     }
 
     /// Without the done-gate, the start limit cancels a run that checked in while it still

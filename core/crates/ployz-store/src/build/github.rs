@@ -1,5 +1,7 @@
 //! Builds handed to a GitHub Actions run, from its dispatch through its check-in and reports to its end.
 
+use std::collections::BTreeSet;
+
 use ployz_core::authority::{
     AutoDeployRule, BuiltImageDigest, CommitApproval, CommitAuthority, Signed,
 };
@@ -14,6 +16,7 @@ use ts_rs::TS;
 use crate::deployment::{self, Stored, clipped};
 use crate::error;
 use crate::id::{CommitSha, DeploymentId, OrganizationId, RepositoryName};
+use crate::storage::ranked::{self, Lock};
 use crate::storage::{Tx, json_text, name_of};
 
 use super::proof::ImageToken;
@@ -107,6 +110,30 @@ pub struct GithubOwed {
     /// The build, as `deployment.service`.
     pub build: String,
     pub run: GithubRun,
+}
+
+/// Who asks GitHub to run a push run again: `won` for the one Deployment that asks,
+/// and the attempt it asks from, after which every Deployment waits for a new one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct GithubRerun {
+    pub won: bool,
+    #[ts(type = "number")]
+    pub from: u64,
+}
+
+/// What a push run's one check-in found.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GithubCohort {
+    /// A Deployment that builds the commit may still hand the run a build, or none is
+    /// handed yet: ask again until the wait runs out.
+    Waiting,
+    /// The run took these builds, and no later build follows it. `timed_out` when a
+    /// Deployment's builds were still starting as the wait ran out.
+    Closed {
+        builds: Vec<GithubBuildId>,
+        timed_out: bool,
+    },
 }
 
 /// What recording the run GitHub answered with did.
@@ -465,6 +492,9 @@ pub(crate) fn github_dispatched(
     id: &GithubBuildId,
     run: &GithubRun,
 ) -> Result<GithubRecorded, RpcError> {
+    if run.push == Some(true) {
+        lock_run(tx, run.run_id)?;
+    }
     // A run of a Deployment, Environment or build the Store no longer has can't hold
     // anything, but it may still run: it is owed its cancel all the same.
     let found = deployment::locked(tx, &id.deployment)
@@ -813,7 +843,8 @@ pub(crate) fn github_pass_on(
 /// walk's look or the run's final report. Only the attempt that owns the Deployment may,
 /// and only for the build's current run: anything else is `conflict`, and a newer
 /// attempt's `newer`. With `owe`, a run Cloud dispatched is owed a cancel in the same
-/// write: a run past its budget or its start limit.
+/// write: a run past its budget or its start limit. A Built end keeps `verified`, what a
+/// Server issued for its image, in the same write.
 pub(crate) fn github_settle(
     tx: &mut dyn Tx,
     id: &GithubBuildId,
@@ -821,6 +852,7 @@ pub(crate) fn github_settle(
     end: &GithubEnd,
     attempt: &str,
     owe: bool,
+    verified: Option<&super::VerifiedClaim>,
 ) -> Result<GithubSettled, RpcError> {
     let stored = deployment::locked(tx, &id.deployment)?;
     if !owns(tx, &stored, attempt)? {
@@ -829,6 +861,14 @@ pub(crate) fn github_settle(
     let row = github_row(tx, &stored, id)?;
     let run = row.building_on(run_id).map(|hold| hold.run().clone());
     let status = github_end(tx, id, Some(run_id), end)?;
+    if let Some(kept) = verified
+        && !super::github_keep_verified(tx, id, kept)?
+    {
+        return Err(error::conflict(
+            "A Server verified another image than this build's",
+            json!({}),
+        ));
+    }
     let owed = match run.filter(|run| owe && run.cancellable()) {
         Some(run) => self::owe(tx, id, &run).map(|()| true)?,
         None => false,
@@ -1204,36 +1244,113 @@ pub(crate) fn github_run_open(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcE
 /// check-in by the time Cloud followed it.
 pub const COHORT_CLOSED: &str = "This push's GitHub run had already started its builds when Ployz followed this service. Deploy again to build it.";
 
+/// Lock GitHub run `run_id`'s row, making it if it has none. A push run's check-in
+/// and every hand-off of a push build to it take this lock, so a build handed to the
+/// run either reaches its check-in or sees it closed.
+fn lock_run(tx: &mut dyn Tx, run_id: u64) -> Result<i64, RpcError> {
+    let run = i64::try_from(run_id).map_err(|_| error::corrupt("GitHub run id"))?;
+    ranked::take(Lock::GithubRun(run_id));
+    tx.execute(
+        "INSERT INTO config_github_run (run_id) VALUES (?1) \
+         ON CONFLICT (run_id) DO UPDATE SET run_id = excluded.run_id",
+        &[run.into()],
+    )?;
+    Ok(run)
+}
+
 pub(crate) fn github_cohort_closed(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {
     let run_id = i64::try_from(run_id).map_err(|_| error::corrupt("GitHub run id"))?;
     Ok(!tx
         .query(
-            "SELECT 1 FROM config_github_cohort WHERE run_id = ?1",
+            "SELECT 1 FROM config_github_run WHERE run_id = ?1 AND closed_at IS NOT NULL",
             &[run_id.into()],
         )?
         .is_empty())
 }
 
+/// Which Deployment asks GitHub to run push run `run_id` again, from its attempt
+/// `attempt`, which ended before it checked in: only the first to ask, once per run.
+/// Every other one waits for the attempt after the one this answers.
+pub(crate) fn github_claim_rerun(
+    tx: &mut dyn Tx,
+    run_id: u64,
+    attempt: u64,
+) -> Result<GithubRerun, RpcError> {
+    let run = lock_run(tx, run_id)?;
+    let rows = tx.query(
+        "SELECT rerun_attempt FROM config_github_run WHERE run_id = ?1",
+        &[run.into()],
+    )?;
+    if let Some(from) = rows.first().and_then(|row| row.optional_int(0).transpose()) {
+        let from = u64::try_from(from?).map_err(|_| error::corrupt("GitHub run attempt"))?;
+        return Ok(GithubRerun { won: false, from });
+    }
+    let from = i64::try_from(attempt).map_err(|_| error::corrupt("GitHub run attempt"))?;
+    ranked::take(Lock::GithubRun(run_id));
+    tx.execute(
+        "UPDATE config_github_run SET rerun_attempt = ?2 WHERE run_id = ?1",
+        &[run.into(), from.into()],
+    )?;
+    Ok(GithubRerun {
+        won: true,
+        from: attempt,
+    })
+}
+
+/// Why a push's build passes on when its Organization's Servers can't check a build
+/// early, so its run builds one Service.
+pub const ONE_BUILD_UNVERIFIED: &str = "Your servers can't check a GitHub build before it deploys, so this push's run builds one service. Update Ployz on your servers to build every service in one run.";
+
+/// The Organizations whose builds run `run_id` holds.
+pub(crate) fn github_run_organizations(
+    tx: &mut dyn Tx,
+    run_id: u64,
+) -> Result<BTreeSet<OrganizationId>, RpcError> {
+    held_by_run(tx, run_id)?
+        .keys()
+        .map(|deployment| deployment::organization(tx, deployment))
+        .collect()
+}
+
+/// The push run `claims` names checks in at `commit`. While a Deployment that builds
+/// the commit may still hand it a build, or none is handed yet, it waits, unless
+/// `late`. Then it takes every build it holds and closes. Of an Organization outside
+/// `verifying`, whose Servers can't check a build early, it takes the first build alone
+/// and passes the others on.
 pub(crate) fn github_close_cohort(
     tx: &mut dyn Tx,
     claims: &GithubClaims,
     commit: &str,
-) -> Result<Vec<GithubBuildId>, RpcError> {
+    late: bool,
+    verifying: &BTreeSet<OrganizationId>,
+) -> Result<GithubCohort, RpcError> {
     let run_id: u64 = claims
         .run_id
         .parse()
         .map_err(|_| RpcError::unauthenticated("The token names no run".to_owned()))?;
+    let run = lock_run(tx, run_id)?;
     if github_cohort_closed(tx, run_id)? {
         return Err(error::conflict("This run already checked in", json!({})));
     }
+    let pending = github_starts_pending(tx, commit)?;
+    if pending && !late {
+        return Ok(GithubCohort::Waiting);
+    }
     let held = held_by_run(tx, run_id)?;
+    let mut environments = Vec::with_capacity(held.len());
+    for deployment in held.keys() {
+        environments.push(deployment::environment_of(tx, deployment)?);
+    }
+    crate::scope::lock_all(tx, environments)?;
     let mut locked = Vec::with_capacity(held.len());
     for (deployment, services) in &held {
-        locked.push((deployment::locked(tx, deployment)?, services));
+        locked.push((deployment::load(tx, deployment)?, services));
     }
     let at = crate::storage::now().unsigned_abs();
     let mut accepted = Vec::new();
+    let mut single = BTreeSet::new();
     for (stored, services) in &locked {
+        let organization = deployment::organization(tx, &stored.summary.id)?;
         for (service, _) in services.iter() {
             let id = GithubBuildId {
                 deployment: stored.summary.id.clone(),
@@ -1253,6 +1370,13 @@ pub(crate) fn github_close_cohort(
             if !takes {
                 continue;
             }
+            if !verifying.contains(&organization) && !single.insert(organization.clone()) {
+                let end = GithubEnd::Unstarted {
+                    message: ONE_BUILD_UNVERIFIED.to_owned(),
+                };
+                github_end(tx, &id, Some(run_id), &end)?;
+                continue;
+            }
             let github = GithubHold::Accepted { run, at };
             save_github(
                 tx,
@@ -1266,16 +1390,22 @@ pub(crate) fn github_close_cohort(
         }
     }
     if accepted.is_empty() {
+        if !late {
+            return Ok(GithubCohort::Waiting);
+        }
         return Err(RpcError::not_found(
             "No build holds this run yet".to_owned(),
         ));
     }
-    let run = i64::try_from(run_id).map_err(|_| error::corrupt("GitHub run id"))?;
+    ranked::take(Lock::GithubRun(run_id));
     tx.execute(
-        "INSERT INTO config_github_cohort (run_id, closed_at) VALUES (?1, ?2)",
+        "UPDATE config_github_run SET closed_at = ?2 WHERE run_id = ?1",
         &[run.into(), crate::storage::now().into()],
     )?;
-    Ok(accepted)
+    Ok(GithubCohort::Closed {
+        builds: accepted,
+        timed_out: pending,
+    })
 }
 
 pub(crate) fn github_starts_recorded(
@@ -1295,7 +1425,7 @@ pub(crate) fn github_starts_recorded(
     .map(drop)
 }
 
-pub(crate) fn github_starts_pending(tx: &mut dyn Tx, commit: &str) -> Result<bool, RpcError> {
+fn github_starts_pending(tx: &mut dyn Tx, commit: &str) -> Result<bool, RpcError> {
     let rows = tx.query(
         &format!(
             "SELECT 1 FROM config_github_attempt a \

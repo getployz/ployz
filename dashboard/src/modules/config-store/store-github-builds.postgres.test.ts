@@ -359,11 +359,11 @@ it.live("a Store build's start, check-in and finish reach a Server of the pairin
     expect(errors.count()).toBe(2);
     expect(yield* provided(recordStoreGithubBuildSteps(runner("steps"), BUILD, JSON.stringify({ from: 0, events: [] }))))
       .toEqual({ received: 1 });
-    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, ATTEMPT, RUN);
+    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, { runner: ATTEMPT, runId: RUN, reader: null });
     expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, { ...target, installationId: 7 }, { startLimit: false }, ATTEMPT, RUN)))
       .toBe("done");
     expect(githubFinish).toHaveBeenCalledTimes(2);
-    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, ATTEMPT, RUN);
+    expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, { runner: ATTEMPT, runId: RUN, reader: null });
   }), 60_000);
 
 it.live("a GitHub run's end wakes the walk once when its runner's report, GitHub's workflow_run and a disconnect's stop race", () =>
@@ -440,9 +440,7 @@ it.live("a run that builds two Services wakes their walks once, after the last o
         run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
       }));
     }
-    expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(true);
     yield* provided(recordGithubStarts(DEPLOYMENT, ATTEMPT));
-    expect(yield* Effect.promise(() => store.githubStartsPending(HEAD))).toBe(false);
     expect(yield* Effect.promise(() => store.githubCohortClosed(RUN))).toBe(false);
     const failed = (build: string) => recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${build}/steps`, {
       method: "POST", headers: { authorization: `Bearer ${oidcToken()}` },
@@ -556,7 +554,7 @@ it.live("a build GitHub passed on before its run checked in is no longer GitHub'
     }));
     // The start limit passes it on before any grant, the same Skip a check-in records when only the next Builder can
     // build a sealed value. That one needs a Machine to answer the mint, which no test here runs.
-    expect(yield* Effect.promise(() => store.githubFinish(BUILD, "start_limit", [], null, ATTEMPT, RUN))).toEqual({ ended: { status: "pending", owed: true } });
+    expect(yield* Effect.promise(() => store.githubFinish(BUILD, "start_limit", [], null, { runner: ATTEMPT, runId: RUN, reader: null }))).toEqual({ ended: { status: "pending", owed: true } });
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toEqual({ passed_on: { why: "no runner started the build in time" } });
 
     const target = {

@@ -942,7 +942,7 @@ impl EndBuild for ConfigStore {
         match (run_id, end) {
             (Some(run_id), GithubEnd::Unstarted { .. }) => self.github_run_end(id, run_id, end),
             (Some(run_id), _) => self
-                .github_settle(id, run_id, end, ATTEMPT, false)
+                .github_settle(id, run_id, end, ATTEMPT, false, None)
                 .map(|settled| settled.status),
             (None, _) => self
                 .github_pass_on(id, end, None, ATTEMPT)
@@ -1486,14 +1486,14 @@ fn only_the_attempt_that_began_last_writes_a_deployment_s_builds() {
     };
     assert!(newer(
         store
-            .github_settle(&id, RUN + 2, &skipped, ATTEMPT, true)
+            .github_settle(&id, RUN + 2, &skipped, ATTEMPT, true, None)
             .unwrap_err()
     ));
     assert_eq!(held(&store, &id).status, BuildStatus::Building);
     // Even the owner settles only the run that holds the build.
     assert_eq!(
         store
-            .github_settle(&id, RUN, &skipped, "cloud-b", true)
+            .github_settle(&id, RUN, &skipped, "cloud-b", true, None)
             .unwrap_err()
             .code,
         RpcErrorCode::Conflict

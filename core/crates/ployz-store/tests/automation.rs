@@ -8,8 +8,8 @@
 use ployz_core::{RpcErrorCode, ServiceName};
 use ployz_store::testing::backend::PinAs;
 use ployz_store::{
-    Actor, Automated, Change, Command, ConfigStore, Edit, EnvironmentRef, Publish, SettingPath,
-    SystemEvent, Trusted, Written,
+    Actor, Automated, Change, Command, ConfigStore, Edit, EnvironmentRef, GithubCohort, Publish,
+    SettingPath, SystemEvent, Trusted, Written,
 };
 use serde_json::json;
 
@@ -1763,23 +1763,26 @@ fn a_build_checked_early_proves_its_image_before_any_runner_holds_its_deployment
         image: ployz_core::authority::BuiltImageDigest::from_bytes([0xee; 32]),
         attest: ployz_core::authority::AttestKey::from_bytes([5; 32]),
     };
-    assert!(
-        !store
-            .github_keep_verified(&built, &verified_web(1))
-            .unwrap(),
-        "a build still on GitHub keeps nothing"
-    );
-    built_on_github(&store, &built, 41, "token-1", &image);
-    assert!(
-        !store.github_keep_verified(&built, &other).unwrap(),
-        "nor one for another image than it built"
+    reported_on_github(&store, &built, 41, "token-1");
+    assert_eq!(
+        store
+            .github_settle(&built, 41, &built_on(&image), ATTEMPT, false, Some(&other))
+            .unwrap_err()
+            .code,
+        RpcErrorCode::Conflict,
+        "a build verified for another image than it built doesn't end Built"
     );
     assert!(!store.github_proven(&deployed, &image).unwrap());
-    assert!(
-        store
-            .github_keep_verified(&built, &verified_web(1))
-            .unwrap()
-    );
+    store
+        .github_settle(
+            &built,
+            41,
+            &built_on(&image),
+            ATTEMPT,
+            false,
+            Some(&verified_web(1)),
+        )
+        .unwrap();
     assert!(store.github_proven(&deployed, &image).unwrap());
     let runner = ployz_store::RunnerId::parse("runner").unwrap();
     let claimed = store.claim(&pushed, &runner).unwrap();
@@ -2311,6 +2314,20 @@ fn built_on_github(
     token: &str,
     image: &str,
 ) {
+    reported_on_github(store, id, run, token);
+    store
+        .github_settle(id, run, &built_on(image), ATTEMPT, false, None)
+        .unwrap();
+}
+
+fn built_on(image: &str) -> ployz_store::GithubEnd {
+    let receipt = json!({"fingerprint": "f".repeat(64), "image": {"reference": image}});
+    ployz_store::GithubEnd::Built { receipt }
+}
+
+/// GitHub build `id` on run `run`, which reported its image built with `token`, not
+/// yet settled.
+fn reported_on_github(store: &ConfigStore, id: &ployz_store::GithubBuildId, run: u64, token: &str) {
     store.github_begin(&id.deployment, ATTEMPT).unwrap();
     store
         .github_dispatched(
@@ -2345,16 +2362,6 @@ fn built_on_github(
                 lines: Vec::new(),
                 ended: Some(ended),
             },
-        )
-        .unwrap();
-    let receipt = json!({"fingerprint": "f".repeat(64), "image": {"reference": image}});
-    store
-        .github_settle(
-            id,
-            run,
-            &ployz_store::GithubEnd::Built { receipt },
-            ATTEMPT,
-            false,
         )
         .unwrap();
 }
@@ -3150,24 +3157,24 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
         .clone();
     let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
     store.github_begin(&pushed, ATTEMPT).unwrap();
-    assert!(store.github_starts_pending(H1).unwrap());
+    let verifying = [org()].into();
+    let close =
+        |commit, late| store.github_close_cohort(&push_claims(77), commit, late, &verifying);
+    assert_eq!(close(H1, false).unwrap(), GithubCohort::Waiting);
     let run = push_run(77);
     store.github_dispatched(&web, &run).unwrap();
     store.github_dispatched(&api, &run).unwrap();
-    assert!(store.github_starts_pending(H1).unwrap());
+    assert_eq!(close(H1, false).unwrap(), GithubCohort::Waiting);
     store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
-    assert!(!store.github_starts_pending(H1).unwrap());
 
+    assert_eq!(close(H2, false).unwrap(), GithubCohort::Waiting);
+    assert_eq!(close(H2, true).unwrap_err().code, RpcErrorCode::NotFound);
     assert_eq!(
-        store
-            .github_close_cohort(&push_claims(77), H2)
-            .unwrap_err()
-            .code,
-        RpcErrorCode::NotFound
-    );
-    assert_eq!(
-        store.github_close_cohort(&push_claims(77), H1).unwrap(),
-        [api.clone(), web.clone()]
+        close(H1, false).unwrap(),
+        GithubCohort::Closed {
+            builds: vec![api.clone(), web.clone()],
+            timed_out: false,
+        }
     );
     assert!(store.github_cohort_closed(77).unwrap());
     for id in [&api, &web] {
@@ -3177,15 +3184,119 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
         };
         assert!(build.accepted, "{id} is accepted");
     }
-    assert_eq!(
-        store
-            .github_close_cohort(&push_claims(77), H1)
-            .unwrap_err()
-            .code,
-        RpcErrorCode::Conflict
-    );
+    assert_eq!(close(H1, true).unwrap_err().code, RpcErrorCode::Conflict);
     assert_eq!(store.github_by_run(77).unwrap(), None);
     assert!(!store.github_run_alone(77).unwrap());
+}
+
+/// A push build handed to a run while the run checks in is either taken by the
+/// check-in or sees the run closed: never left held by a run that closed without it.
+/// Postgres only: SQLite writers never overlap.
+#[test]
+fn a_build_handed_to_a_run_while_it_checks_in_is_taken_by_that_check_in() {
+    if std::env::var_os("PLOYZ_STORE_TEST_POSTGRES").is_none() {
+        return;
+    }
+    let url = backend::fresh_url(&tempfile::tempdir().unwrap());
+    let (store, who) = shop_on(ConfigStore::open(&url, backend::key()).unwrap());
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
+
+    let mut other = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    let mut held = other.transaction().unwrap();
+    held.execute(
+        "UPDATE config_environment SET working_revision = working_revision WHERE id = $1",
+        &[&"00000000-0000-4000-8000-000000000002"],
+    )
+    .unwrap();
+    let queued = |writes: i64| {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity \
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while backend::count(&url, waiting) < writes {}
+    };
+    let (handed, closed) = std::thread::scope(|threads| {
+        let handed = threads.spawn(|| store.github_dispatched(&api, &run));
+        queued(1);
+        let closed = threads
+            .spawn(|| store.github_close_cohort(&push_claims(77), H1, true, &[org()].into()));
+        queued(2);
+        held.rollback().unwrap();
+        (handed.join().unwrap(), closed.join().unwrap())
+    });
+
+    assert_eq!(handed.unwrap(), ployz_store::GithubRecorded::Held);
+    assert_eq!(
+        closed.unwrap(),
+        GithubCohort::Closed {
+            builds: vec![api, web],
+            timed_out: false,
+        }
+    );
+}
+
+#[test]
+fn a_run_whose_servers_cant_check_a_build_early_takes_one_build_and_passes_the_others_on() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    store.github_dispatched(&api, &run).unwrap();
+    store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
+    assert_eq!(store.github_run_organizations(77).unwrap(), [org()].into());
+
+    assert_eq!(
+        store
+            .github_close_cohort(&push_claims(77), H1, false, &Default::default())
+            .unwrap(),
+        GithubCohort::Closed {
+            builds: vec![api],
+            timed_out: false,
+        }
+    );
+    match store.github_build(&web).unwrap() {
+        ployz_store::GithubHandOff::PassedOn { why } => {
+            assert_eq!(why, ployz_store::ONE_BUILD_UNVERIFIED);
+        }
+        ployz_store::GithubHandOff::Held(_) => panic!("web is passed on"),
+    }
+}
+
+#[test]
+fn only_the_first_deployment_to_find_a_run_ended_reruns_it_and_only_once() {
+    let (store, _) = shop();
+    let first = store.github_claim_rerun(77, 1).unwrap();
+    assert_eq!(first, ployz_store::GithubRerun { won: true, from: 1 });
+    assert_eq!(
+        store.github_claim_rerun(77, 1).unwrap(),
+        ployz_store::GithubRerun {
+            won: false,
+            from: 1
+        }
+    );
+    assert_eq!(
+        store.github_claim_rerun(77, 2).unwrap(),
+        ployz_store::GithubRerun {
+            won: false,
+            from: 1
+        },
+        "the rerun's own attempt ending is not run again"
+    );
 }
 
 #[test]
@@ -3202,8 +3313,13 @@ fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
     let run = push_run(77);
     store.github_dispatched(&web, &run).unwrap();
     assert_eq!(
-        store.github_close_cohort(&push_claims(77), H1).unwrap(),
-        [web]
+        store
+            .github_close_cohort(&push_claims(77), H1, true, &[org()].into())
+            .unwrap(),
+        GithubCohort::Closed {
+            builds: vec![web],
+            timed_out: true,
+        }
     );
     assert_eq!(
         store.github_dispatched(&api, &run).unwrap(),

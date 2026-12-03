@@ -52,7 +52,6 @@ pub use github_build::{
     GithubCheckIn, GithubFinish, GithubKey, GithubLook, GithubReported, GithubStart,
     ONE_SERVICE_PER_RUN, RuleAsk, RuleCheckIn, RuleGranted, github_check_in, github_finish,
     github_report, github_rule_check_in, github_rule_check_ins, github_rule_grant, github_start,
-    github_verify_built,
 };
 pub use observe::{observe_copies, observe_running, observe_volumes};
 pub use preview::{

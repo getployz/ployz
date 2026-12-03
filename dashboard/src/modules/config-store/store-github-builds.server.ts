@@ -10,7 +10,8 @@ import { GithubSources } from "#/modules/github/github-sources.server";
 import { deploymentRun } from "#/modules/config-store/tables";
 import { installationAccess, organizationAccess } from "#/modules/github/github-access";
 import {
-  cancelGithubRun, checkGithubBuildWorkflow, dispatchApprovedGithubBuild, dispatchGithubBuildWorkflow, findGithubPushRun, githubRunCompleted, rerunGithubRun,
+  cancelGithubRun, checkGithubBuildWorkflow, dispatchApprovedGithubBuild, dispatchGithubBuildWorkflow, findGithubPushRun, githubRunAttempt, githubRunCompleted,
+  rerunGithubRun,
 } from "#/modules/github/github-build.server";
 import { deploymentOfBuild, githubBuildId } from "#/modules/github/github-build-workflow";
 import { verifyGithubOidcToken } from "#/modules/github/github-oidc.server";
@@ -25,7 +26,7 @@ import { bearerToken } from "#/server/bearer";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { Conflict, Forbidden, NotFound, Unauthorized, Validation } from "#/server/public-error";
-import { serversLackingEnsure, serversLackingIn } from "#/modules/runtime/daemon-compat.server";
+import { serversLackingEnsure, serversLackingIn, someServerSupports } from "#/modules/runtime/daemon-compat.server";
 
 /**
  * GitHub as a Builder for Store Deployments. Before the runner claims a Deployment, each Git Service whose walk
@@ -241,7 +242,7 @@ type StoreGithubDispatch = StoreGithubStart | StoreGithubRecord;
 export type StoreGithubStarts = { started: StoreGithubStart[]; unrecorded: StoreGithubRecord | null; rest: StoreGithubTarget[] };
 /** The one request to GitHub a build's start makes, once everything before it has settled. */
 type GithubAsk = { build: string; installationId: number; repositoryId: number; repository: string } & (
-  | { kind: "rerun"; run: GithubRun }
+  | { kind: "rerun"; run: GithubRun; from: number }
   | { kind: "approved"; branch: string; workflow: string; commit: string; workflowRef: string }
   | { kind: "dispatch"; branch: string; runner: string }
 );
@@ -406,7 +407,10 @@ const prepareStoreGithubBuild = Effect.fn("StoreGithub.prepare")(function* (
         push: true, attempt: reads.attempt,
       };
       const cohortClosed = yield* storeTry(() => store.githubCohortClosed(run.runId));
-      if (rerunsGaveUpCheckIn(run.completed, cohortClosed)) return { ...ask, kind: "rerun", run: recorded } satisfies GithubAsk;
+      if (rerunsGaveUpCheckIn(run.completed, cohortClosed)) {
+        if (run.attempt === null) return skip(UNSEEN_RERUN);
+        return { ...ask, kind: "rerun", run: recorded, from: run.attempt } satisfies GithubAsk;
+      }
       return { kind: "run", build: target.build, run: recorded } satisfies StoreGithubRecord;
     }
     if (start.kind === "approved") {
@@ -437,13 +441,25 @@ const prepareStoreGithubBuild = Effect.fn("StoreGithub.prepare")(function* (
  */
 const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => Effect.gen(function* () {
   const access = organizationAccess(organizationId, ask.installationId);
-  const answer = (runId: number, runUrl: string, workflowRef: string): GithubRun => ({
+  const ran = (run: GithubRun): StoreGithubRecord => ({ kind: "run", build: ask.build, run });
+  const answer = (runId: number, runUrl: string, workflowRef: string) => ran({
     run_id: runId, run_url: runUrl, workflow_ref: workflowRef, repository: ask.repository, installation_id: ask.installationId,
     push: false, attempt,
   });
   if (ask.kind === "rerun") {
-    yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId: ask.run.run_id });
-    return { ...ask.run, attempt };
+    const store = yield* cloudStore;
+    const runId = ask.run.run_id;
+    const claim = yield* storeTry(() => store.githubClaimRerun(runId, ask.from));
+    if (claim.won) yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId });
+    const deadline = Date.now() + RERUN_WAIT_MS;
+    for (;;) {
+      const now = yield* githubRunAttempt({ access, repositoryId: ask.repositoryId, runId });
+      if (now.attempt !== null && now.attempt > claim.from) {
+        return now.completed ? skipped(ask.build, UNSEEN_RERUN, attempt) : ran({ ...ask.run, attempt });
+      }
+      if (Date.now() >= deadline) return skipped(ask.build, UNSEEN_RERUN, attempt);
+      yield* Effect.sleep(RULE_CHECK_IN_LOOK);
+    }
   }
   if (ask.kind === "approved") {
     const run = yield* dispatchApprovedGithubBuild({ access, repositoryId: ask.repositoryId, branch: ask.branch, workflow: ask.workflow, commit: ask.commit });
@@ -452,7 +468,6 @@ const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => E
   const run = yield* dispatchGithubBuildWorkflow({ access, repositoryId: ask.repositoryId, branch: ask.branch, inputs: { build: ask.build, runner: ask.runner } });
   return answer(run.runId, run.runUrl, run.workflowRef);
 }).pipe(
-  Effect.map((run): StoreGithubRecord => ({ kind: "run", build: ask.build, run })),
   Effect.catchTag("GithubObservationError", (error) => Effect.succeed(skipped(ask.build, `GitHub couldn't take the build: ${error.message}`, attempt))),
   Effect.catchTag("GithubDisconnected", (error) => Effect.succeed(skipped(ask.build, error.message, attempt))),
   Effect.catchCause(() => Effect.succeed(skipped(ask.build, "GitHub couldn't take the build", attempt))),
@@ -565,13 +580,13 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   const refusal = yield* installationRefusal(organizationId, build.run.installation_id);
   if (refusal !== null) return { failed: refusal.message };
   const finish = (look: "start_limit" | "budget" | "ended") => Effect.gen(function* () {
+    const reader = yield* builtReader(store, build);
     const finished = yield* dialedStore(organizationId, ({ connections, expect }) =>
-      store.githubFinish(target.build, look, connections, expect, attempt, runId)).pipe(
+      store.githubFinish(target.build, look, connections, expect, { runner: attempt, runId, reader })).pipe(
       // A newer attempt owns the Deployment: it follows the build now.
       Effect.catchIf(newerAttempt, () => Effect.succeed(null)),
     );
     if (finished === "waiting") return "waiting" as const;
-    if (finished?.ended.status === "built") yield* verifyBuilt(organizationId, target.build);
     if (finished?.ended.owed) yield* cancelOwed([{ build: target.build, run: build.run }]);
     return "done" as const;
   });
@@ -597,15 +612,9 @@ export const headReader = Effect.fn("StoreDeployment.headReader")(function* (sto
   return null;
 });
 
-const verifyBuilt = Effect.fn("StoreGithub.verifyBuilt")(function* (organizationId: string, buildId: string) {
-  const store = yield* cloudStore;
-  const ended = (yield* heldGithubBuild(buildId).pipe(Effect.orElseSucceed(() => null)))?.ended;
-  if (ended?.end !== "built" || ended.image_token === undefined) return;
-  const reader = yield* headReader(store, deploymentOfBuild(buildId));
-  yield* dialedStore(organizationId, ({ connections, expect }) => store.githubVerifyBuilt(buildId, reader, connections, expect)).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not have a Server check a built image early.", error)),
-  );
-});
+/** A head reader for a Server's early check of the image a build reported Built with its token; none otherwise. */
+const builtReader = (store: ConfigStore, build: GithubBuild) =>
+  build.ended?.end === "built" && build.ended.image_token !== undefined ? headReader(store, deploymentOfBuild(build.id)) : Effect.succeed(null);
 
 /** Whether a build GitHub holds is still on GitHub: a final report may settle it before a wait begins. */
 export const storeGithubBuildOpen = Effect.fn("StoreGithub.open")(function* (target: StoreGithubTarget) {
@@ -681,11 +690,12 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
     const attempt = build.run.attempt;
     if (reported.ended && attempt !== undefined) {
       // The walk's next look ends it otherwise. It ends it as the attempt whose run holds it, for that run alone.
-      const finished = yield* dialedStore(build.organization, ({ connections, expect }) =>
-        store.githubFinish(buildId, "ended", connections, expect, attempt, build.run.run_id)).pipe(
-        Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error).pipe(Effect.as(null))),
+      const ended = yield* heldGithubBuild(buildId).pipe(Effect.orElseSucceed(() => null));
+      const reader = ended === null ? null : yield* builtReader(store, ended);
+      yield* dialedStore(build.organization, ({ connections, expect }) =>
+        store.githubFinish(buildId, "ended", connections, expect, { runner: attempt, runId: build.run.run_id, reader })).pipe(
+        Effect.catch((error) => Effect.logWarning("Could not end a reported GitHub build.", error)),
       );
-      if (finished !== null && finished !== "waiting" && finished.ended.status === "built") yield* verifyBuilt(build.organization, buildId);
     }
     const open = reported.ended && (yield* storeTry(() => store.githubRunOpen(build.run.run_id)).pipe(
       Effect.catch((error) => Effect.logWarning("Could not read whether a GitHub run holds more builds.", error).pipe(Effect.as(true))),
@@ -707,6 +717,9 @@ export const recordGithubStarts = Effect.fn("StoreGithub.startsRecorded")(functi
 /** How long a rule build's check-in waits for Cloud to follow its run: the push's webhook and the run race. */
 const RULE_CHECK_IN_WAIT_MS = 60_000;
 const RULE_CHECK_IN_LOOK = "2 seconds";
+/** How long a Deployment waits for GitHub to start running an ended push run again. */
+const RERUN_WAIT_MS = 30_000;
+const UNSEEN_RERUN = "GitHub ran this push's build before Ployz followed it, and didn't run it again. Deploy again to build it.";
 
 const RuleCheckInBody = Schema.fromJsonString(Schema.Struct({
   commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
@@ -733,15 +746,14 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
 const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
   const deadline = Date.now() + RULE_CHECK_IN_WAIT_MS;
+  const verifies = new Map<string, boolean>();
   for (;;) {
-    const late = Date.now() >= deadline;
-    const pending = yield* storeTry(() => store.githubStartsPending(commit));
-    if (!pending || late) {
-      const ids = yield* storeTry(() => store.githubCloseCohort(claims, commit)).pipe(
-        Effect.catchIf((error) => !late && refusedWith("not_found")(error), () => Effect.succeed(null)),
-      );
-      if (ids !== null) return { ids, cohort: pending ? "timed_out" as const : "closed" as const };
+    for (const organization of yield* storeTry(() => store.githubRunOrganizations(Number(claims.run_id)))) {
+      if (!verifies.has(organization)) verifies.set(organization, yield* someServerSupports(organization, requirements.ruleBuildVerify));
     }
+    const verifying = [...verifies].filter(([, verifies]) => verifies).map(([organization]) => organization);
+    const cohort = yield* storeTry(() => store.githubCloseCohort(claims, commit, Date.now() >= deadline, verifying));
+    if (cohort.kind === "closed") return { ids: cohort.builds, cohort: cohort.timed_out ? "timed_out" as const : "closed" as const };
     yield* Effect.sleep(RULE_CHECK_IN_LOOK);
   }
 });
@@ -751,11 +763,22 @@ const UNREACHED = "Ployz couldn't reach your servers to start this build. Deploy
 const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
   const { ids, cohort } = yield* closeCohort(claims, commit);
+  const failed: { service: string; message: string }[] = [];
+  const fail = (id: string, message: string) => Effect.gen(function* () {
+    failed.push({ service: id.slice(id.indexOf(".") + 1), message });
+    yield* storeTry(() => store.githubRunFailed(id, Number(claims.run_id), message)).pipe(
+      Effect.catch((ended) => Effect.logWarning("Could not fail a GitHub build its run couldn't start.", ended)),
+    );
+  });
   const byOrganization = new Map<string, string[]>();
   let acceptedAt: number | null = null;
   for (const id of ids) {
     const build = yield* guardHeldBuild(yield* heldGithubBuild(id)).pipe(
-      Effect.catch((error) => Effect.logWarning("Left a GitHub build out of its run's check-in.", error).pipe(Effect.as(null))),
+      Effect.catch((error) => Effect.gen(function* () {
+        yield* Effect.logWarning("Left a GitHub build out of its run's check-in.", error);
+        yield* fail(id, `Ployz couldn't start this build: ${error.message}`);
+        return null;
+      })),
     );
     if (build === null) continue;
     byOrganization.set(build.organization, [...byOrganization.get(build.organization) ?? [], id]);
@@ -767,18 +790,15 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
       store.githubRuleCheckIns(taken, claims, commit, connections, expect)).pipe(
       Effect.catch((error) => Effect.gen(function* () {
         yield* Effect.logWarning("Could not check in an Organization's GitHub builds.", error);
-        for (const id of taken) {
-          yield* storeTry(() => store.githubRunFailed(id, Number(claims.run_id), UNREACHED)).pipe(
-            Effect.catch((ended) => Effect.logWarning("Could not fail a GitHub build its run couldn't start.", ended)),
-          );
-        }
+        for (const id of taken) yield* fail(id, UNREACHED);
         return null;
       })),
     );
     builds.push(...checkedIn?.builds ?? []);
+    failed.push(...checkedIn?.failed ?? []);
   }
   const budgetMs = acceptedAt === null ? undefined : Math.max(0, acceptedAt + GITHUB_RUN_BUDGET_MS - Date.now());
-  return { builds, cohort, budgetMs };
+  return { builds, failed, cohort, budgetMs };
 });
 
 /**

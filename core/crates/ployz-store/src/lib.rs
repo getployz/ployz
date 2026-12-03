@@ -66,9 +66,9 @@ pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView,
 pub use build::{Behind, SourceCommit, SourceState, SourcesQuery, SourcesView};
 pub use build::{
     BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, COHORT_CLOSED, GitSource,
-    GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff,
-    GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRule, GithubRun, GithubSettled,
-    ImageToken, RunEnd, UNRESERVED, VerifiedClaim,
+    GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubCohort, GithubEnd, GithubGrant,
+    GithubHandOff, GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRerun, GithubRule,
+    GithubRun, GithubSettled, ImageToken, ONE_BUILD_UNVERIFIED, RunEnd, UNRESERVED, VerifiedClaim,
 };
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
@@ -417,21 +417,6 @@ impl ConfigStore {
             .write(|tx| build::keep_verified(tx, deployment, runner, kept))
     }
 
-    /// Keep what a Server issued for the image GitHub build `id` ended Built with, once
-    /// it checked the build while its token was fresh. Kept only on a build that ended
-    /// Built with that image; answers whether it was. In-process only.
-    ///
-    /// # Errors
-    /// Returns `not_found` for an unknown build, or a storage error.
-    pub fn github_keep_verified(
-        &self,
-        id: &GithubBuildId,
-        kept: &VerifiedClaim,
-    ) -> Result<bool, RpcError> {
-        self.storage
-            .write(|tx| build::github_keep_verified(tx, id, kept))
-    }
-
     /// Record when steps of Deployment `deployment` ran, replacing what an earlier write
     /// said of the same step. Cloud writes the steps before a runner claims it, and the
     /// runner the rest. In-process only.
@@ -732,17 +717,42 @@ impl ConfigStore {
     }
 
     /// Run `claims` names takes every build it holds that pins `commit` in its one
-    /// check-in; see `build::github_close_cohort`.
+    /// check-in, or waits; see `build::github_close_cohort`. Of an Organization outside
+    /// `verifying` it takes one build.
     ///
     /// # Errors
-    /// `not_found` while it holds no such build, `conflict` once it checked in.
+    /// `not_found` when `late` and it holds no such build, `conflict` once it checked in.
     pub fn github_close_cohort(
         &self,
         claims: &GithubClaims,
         commit: &str,
-    ) -> Result<Vec<GithubBuildId>, RpcError> {
+        late: bool,
+        verifying: &BTreeSet<OrganizationId>,
+    ) -> Result<GithubCohort, RpcError> {
         self.storage
-            .write(|tx| build::github_close_cohort(tx, claims, commit))
+            .write(|tx| build::github_close_cohort(tx, claims, commit, late, verifying))
+    }
+
+    /// The Organizations whose builds run `run_id` holds.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_run_organizations(
+        &self,
+        run_id: u64,
+    ) -> Result<BTreeSet<OrganizationId>, RpcError> {
+        self.storage
+            .read(|tx| build::github_run_organizations(tx, run_id))
+    }
+
+    /// Which Deployment asks GitHub to run push run `run_id` again from `attempt`; see
+    /// `build::github_claim_rerun`.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_claim_rerun(&self, run_id: u64, attempt: u64) -> Result<GithubRerun, RpcError> {
+        self.storage
+            .write(|tx| build::github_claim_rerun(tx, run_id, attempt))
     }
 
     /// Whether run `run_id` took its builds in one check-in.
@@ -765,15 +775,6 @@ impl ConfigStore {
     ) -> Result<(), RpcError> {
         self.storage
             .write(|tx| build::github_starts_recorded(tx, deployment, attempt))
-    }
-
-    /// Whether a Deployment that builds `commit` may still follow a run with it.
-    ///
-    /// # Errors
-    /// Returns a storage error.
-    pub fn github_starts_pending(&self, commit: &str) -> Result<bool, RpcError> {
-        self.storage
-            .read(|tx| build::github_starts_pending(tx, commit))
     }
 
     /// Whether run `run_id` took a grant without taking its builds in one check-in.
@@ -861,9 +862,10 @@ impl ConfigStore {
         end: &GithubEnd,
         attempt: &str,
         owe: bool,
+        verified: Option<&VerifiedClaim>,
     ) -> Result<GithubSettled, RpcError> {
         self.storage
-            .write(|tx| build::github_settle(tx, id, run_id, end, attempt, owe))
+            .write(|tx| build::github_settle(tx, id, run_id, end, attempt, owe, verified))
     }
 
     /// Worker attempt `attempt` begins running Deployment `deployment`: numbered after
