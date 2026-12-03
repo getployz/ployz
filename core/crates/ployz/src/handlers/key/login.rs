@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::super::{Error, route};
-use super::members::{Bundle, Roster};
+use super::members::{Bundle, Roster, Survey};
 use super::{Answer, answered, results};
 use crate::cloud;
 use crate::cloud::account::Credential;
@@ -193,7 +193,18 @@ pub(in crate::handlers) async fn trust_this_device(
         login.keep()?;
         return Ok(step("no_servers", Vec::new(), Gaps::default()));
     };
-    let mut roster = Roster::read(&mut client).await?;
+    let mut roster = match Roster::survey(&mut client).await? {
+        Survey::Ready(roster) => *roster,
+        Survey::Outdated(outdated) => {
+            ui::warn(format!(
+                "{} need an upgrade before this computer can be approved on them. Run {}, then {}.",
+                outdated.names(),
+                outdated.upgrade(leaf),
+                crate::cli::rerun(leaf, &["login"])
+            ));
+            return Ok(step("outdated", Vec::new(), Gaps::default()));
+        }
+    };
     let mut missing: Vec<KeyMember> = roster
         .members
         .iter()

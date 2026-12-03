@@ -109,7 +109,8 @@ same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run
-`ployz login` again once it's back.
+`ployz login` again once it's back. While any server still runs a release before 0.4, `login`
+signs you in, approves nothing, and warns with the `ployz server upgrade` command to run first.
 
 `exec` and `port-forward` use the device only once a server approves it, so a login nobody
 approves leaves them as they were.

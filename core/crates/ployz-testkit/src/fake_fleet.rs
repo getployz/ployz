@@ -87,6 +87,8 @@ pub struct FleetMachine {
     /// A daemon that advertises SetClusterDoors and answers it with a refusal.
     #[serde(default)]
     pub refuses_doors: bool,
+    #[serde(default)]
+    pub predates_key_steps: bool,
 }
 
 /// One Container. The fixture's `id` is the Docker display name; its wire Container ID
@@ -653,6 +655,7 @@ struct MachineState {
     online: bool,
     predates_doors: bool,
     refuses_doors: bool,
+    predates_key_steps: bool,
     containers: Vec<ContainerState>,
     copies: Vec<CopyState>,
     upgrades: Vec<MachineUpgradeAttempt>,
@@ -1403,6 +1406,7 @@ impl MachineState {
             online: machine.online,
             predates_doors: machine.predates_doors,
             refuses_doors: machine.refuses_doors,
+            predates_key_steps: machine.predates_key_steps,
             containers: machine
                 .containers
                 .into_iter()
@@ -1432,6 +1436,8 @@ impl MachineState {
         .filter(|capability| {
             !(self.predates_doors
                 && capability.as_str() == ployz_core::SET_CLUSTER_DOORS_CAPABILITY)
+                && !(self.predates_key_steps
+                    && capability.as_str() == ployz_core::KEY_STEP_CAPABILITY)
         })
         .collect()
     }
