@@ -106,6 +106,7 @@ pub(crate) fn admit(
     let admitted_at = now();
     let run = Run {
         prune: frozen.targeting.prunes(),
+        prune_grant: frozen.targeting.prunes().then_some(PruneGrant::Unbound),
         ..Run::default()
     };
     let (targets_text, nodes_text, run_text, logins_text) = (

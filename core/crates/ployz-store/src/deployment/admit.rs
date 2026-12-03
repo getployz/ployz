@@ -234,6 +234,9 @@ pub(crate) fn admit(
             let (retried, rollback) = deployment::retry(tx, who, retry, trusted)?;
             let pruning = retry_pruning(tx, &retried, trusted)?;
             pruning.admit(trusted, Some(rollback.number))?;
+            if let Some(grant) = pruning.grant(trusted.running.as_ref()) {
+                deployment::grant_prune(tx, &retried.id, grant)?;
+            }
             deployment::admitted_by_user(tx, &retried.id, trusted)?;
             deployment::versions::post(tx, &retried.id, (&retry.versions, &retry.copies))?;
             let forget = match retried.remove {
@@ -534,6 +537,9 @@ fn deploy(
         &frozen,
     )?;
     deployment::admitted_by_user(tx, &summary.id, trusted)?;
+    if let Some(grant) = pruning.grant(trusted.running.as_ref()) {
+        deployment::grant_prune(tx, &summary.id, grant)?;
+    }
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
     deployment::versions::recreate(tx, &summary.id, &admit.recreate)?;
     Ok(summary)

@@ -2241,6 +2241,14 @@ fn prune_skipped(
             answered, so services not in this environment stay until a deploy can check \
             them all."
             .to_owned(),
+        ployz_core::PruneRefusal::Unadmitted => "Prune skipped: this deploy found services \
+            to remove that its review didn't cover, so it kept them all. Deploy again to \
+            review them."
+            .to_owned(),
+        ployz_core::PruneRefusal::UnrecordedAdmission => "Prune skipped (upgrade the runner): \
+            this deployment was queued before Ployz recorded what it may remove, so every \
+            service not in this environment stays."
+            .to_owned(),
         refusal @ (ployz_core::PruneRefusal::SelectedServices
         | ployz_core::PruneRefusal::RemovalsOnly
         | ployz_core::PruneRefusal::Unrecognized) => format!("Prune skipped: {refusal}"),

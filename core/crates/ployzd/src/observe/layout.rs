@@ -43,41 +43,48 @@ pub(crate) const NANOS_PER_SEC: i64 = 1_000_000_000;
 
 /// The versioned root of the observe store, `<data_dir>/observe/v1`.
 #[derive(Clone, Debug)]
-pub struct StoreRoot(PathBuf);
+pub struct StoreRoot {
+    data_dir: PathBuf,
+    path: PathBuf,
+}
 
 impl StoreRoot {
     #[must_use]
     pub fn under(data_dir: &Path) -> Self {
-        Self(data_dir.join(STORE_DIR).join(VERSION_DIR))
+        Self {
+            data_dir: data_dir.to_path_buf(),
+            path: data_dir.join(STORE_DIR).join(VERSION_DIR),
+        }
     }
 
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 
     #[must_use]
     pub fn crash_outbox(&self) -> PathBuf {
-        self.0.join(OUTBOX_DIR).join(CRASH_DIR)
+        self.path.join(OUTBOX_DIR).join(CRASH_DIR)
     }
 
     #[must_use]
     pub fn settled(&self) -> PathBuf {
-        self.0.join(SETTLED_DIR)
+        self.path.join(SETTLED_DIR)
     }
 
     #[must_use]
     pub fn resume_from(&self) -> PathBuf {
-        self.0.join(RESUME_FILE)
+        self.path.join(RESUME_FILE)
     }
 
     /// `<data_dir>/observe`, which holds the version dirs.
     #[must_use]
     pub fn base(&self) -> &Path {
-        self.0.parent().unwrap_or(&self.0)
+        self.path.parent().unwrap_or(&self.path)
     }
 
-    /// Creates the store, first deleting any version dir that is not `v1`.
+    /// Creates the store, then deletes any version dir that is not `v1` and the dirs earlier
+    /// releases left in `v1`, but only once the data dir holds a Machine record.
     ///
     /// The store is disposable, so a format this release does not know is
     /// thrown away rather than migrated. Only names shaped like a version
@@ -91,6 +98,11 @@ impl StoreRoot {
     pub fn prepare(&self) -> io::Result<()> {
         let parent = self.base();
         create_store_dir(parent)?;
+        create_store_dir(&self.path)?;
+        if !crate::machine::store::holds_record(&self.data_dir)? {
+            return Ok(());
+        }
+        create_store_dir(&self.path.join(OUTBOX_DIR))?;
         for entry in fs::read_dir(parent)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -103,11 +115,10 @@ impl StoreRoot {
                 fs::remove_dir_all(entry.path())?;
             }
         }
-        create_store_dir(&self.0)?;
         let retired = RETIRED_OUTBOXES
             .iter()
-            .map(|name| self.0.join(OUTBOX_DIR).join(name))
-            .chain(RETIRED_DIRS.iter().map(|name| self.0.join(name)));
+            .map(|name| self.path.join(OUTBOX_DIR).join(name))
+            .chain(RETIRED_DIRS.iter().map(|name| self.path.join(name)));
         for path in retired {
             match fs::remove_dir_all(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -435,6 +446,7 @@ mod tests {
         std::fs::create_dir_all(parent.join("v2/outbox/x")).unwrap();
         std::fs::create_dir_all(parent.join("notes")).unwrap();
         std::fs::write(parent.join("v1x"), b"keep").unwrap();
+        std::fs::write(docker.0.join("machine.json"), b"{}").unwrap();
         let root = StoreRoot::under(&docker.0);
         root.prepare().unwrap();
         root.prepare().unwrap();
@@ -454,10 +466,32 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join("1.jsonl"), b"{}\n").unwrap();
         }
+        std::fs::write(docker.0.join("machine.json"), b"{}").unwrap();
         root.prepare().unwrap();
         root.prepare().unwrap();
         assert!(!pageviews.exists());
         assert!(!root.path().join("metrics").exists());
+    }
+
+    #[test]
+    fn prepare_deletes_nothing_in_a_data_dir_without_a_record() {
+        let docker = TestDir::new("ployzd-observe-layout-unclaimed");
+        let root = StoreRoot::under(&docker.0);
+        let foreign = [
+            docker.0.join("observe/v2/notes.txt"),
+            root.path().join("outbox/requests/notes.txt"),
+            root.path().join("analytics/notes.txt"),
+        ];
+        for file in &foreign {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"someone else's").unwrap();
+        }
+        root.prepare().unwrap();
+        for file in &foreign {
+            assert_eq!(std::fs::read(file).unwrap(), b"someone else's");
+        }
+        assert!(root.path().is_dir());
+        assert!(!holds_only_store(&docker.0).unwrap());
     }
 
     #[test]
@@ -468,5 +502,21 @@ mod tests {
         std::fs::create_dir_all(docker.0.join("observe")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, docker.0.join("observe/v1")).unwrap();
         assert!(StoreRoot::under(&docker.0).prepare().is_err());
+    }
+
+    #[test]
+    fn prepare_refuses_a_symlinked_outbox_and_deletes_nothing_beyond_it() {
+        let docker = TestDir::new("ployzd-observe-layout-outbox-symlink");
+        let elsewhere = docker.0.join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("requests")).unwrap();
+        std::fs::write(elsewhere.join("requests/notes.txt"), b"keep").unwrap();
+        std::fs::create_dir_all(docker.0.join("observe/v1")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, docker.0.join("observe/v1/outbox")).unwrap();
+        std::fs::write(docker.0.join("machine.json"), b"{}").unwrap();
+        assert!(StoreRoot::under(&docker.0).prepare().is_err());
+        assert_eq!(
+            std::fs::read(elsewhere.join("requests/notes.txt")).unwrap(),
+            b"keep"
+        );
     }
 }

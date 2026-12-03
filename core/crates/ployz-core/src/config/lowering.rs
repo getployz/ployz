@@ -303,6 +303,7 @@ pub fn lower_deployment(input: LowerDeploymentInput) -> Result<DeployIntent, Con
         input.namespace,
         target,
         PlanOptions {
+            admitted_prune: crate::AdmittedPrune::default(),
             force_recreate: false,
             recreate: std::collections::BTreeSet::new(),
             skip_health_monitor: false,

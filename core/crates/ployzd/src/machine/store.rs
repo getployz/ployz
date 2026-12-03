@@ -1694,6 +1694,14 @@ pub(crate) fn path(data_dir: &Path) -> PathBuf {
     data_dir.join(STATE_FILE_NAME)
 }
 
+pub(crate) fn holds_record(data_dir: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path(data_dir)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// What the observe process learns about this Machine from its record.
 pub(crate) struct MachineIdentity {
     pub(crate) id: MachineId,

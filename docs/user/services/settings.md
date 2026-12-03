@@ -18,7 +18,10 @@ web.domains` prints only the domains; change them with the `ployz domain` comman
 saying how many it left out at their default; `ployz get --all` prints those too.
 `ployz explain web.memLimit` describes one setting with an example, and `ployz explain memLimit`
 describes it for any service. Setting names match whatever their case.
-`ployz diff` shows what you staged, and `ployz discard` undoes it.
+`ployz diff` shows what you staged, and `ployz discard` undoes it. When other changes are
+already staged in the environment, `ployz set` says how many, such as
+`2 other changes are staged in shop/production.`, and points at `ployz diff`. With `--json`,
+the count is in `others_staged`.
 
 ## Source
 
@@ -248,8 +251,9 @@ containers once they have finished, so `ployz ps` stops listing them. See
 ### Healthcheck
 
 A new replica must pass it before it takes traffic. Off by default, so an old replica stops about a
-second after the new one starts, ready or not. A new replica that crashes after that first second
-doesn't fail the deploy, and `ployz status` names it. Off also ignores a `HEALTHCHECK` in the image.
+second after the new one starts, ready or not. A new replica that has already stopped when the
+deploy finishes fails the deploy. One that crashes later doesn't, and `ployz status` names it. Off
+also ignores a `HEALTHCHECK` in the image.
 
 - **HTTP path.** Enter a path like `/up`. It passes when that path answers with a 2xx status on
   the port your domains send traffic to; a redirect fails it. With no domain, or domains on

@@ -243,9 +243,6 @@ fn stored_log<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ServerWait {
     pub step: ServerStep,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
-    pub slow_disk: bool,
 }
 
 impl ServerWait {
@@ -256,7 +253,6 @@ impl ServerWait {
         }
         Some(Self {
             step: work.phase.step(),
-            slow_disk: work.slow_disk,
         })
     }
 }
@@ -716,25 +712,41 @@ impl Failure {
                 vec![failure.to_string()],
             ),
             ExecutionError::Health {
-                failure, last_run, ..
+                container_id,
+                failure,
+                last_run,
+                ..
             } => {
                 let exit_code = last_run.as_ref().and_then(|run| run.exit_code);
+                let replica = machine.map_or_else(
+                    || "The Container".to_owned(),
+                    |id| {
+                        format!(
+                            "Replica {} on {}",
+                            container_id
+                                .as_str()
+                                .get(..12)
+                                .unwrap_or(container_id.as_str()),
+                            server_of(&id.to_string(), operations)
+                        )
+                    },
+                );
                 let reason = match failure {
                     HealthFailure::Runtime {
                         observation: ContainerRuntimeObservation::Restarting,
                         ..
                     } => exit_code.map_or_else(
-                        || "The Container is restarting".to_owned(),
-                        |code| format!("The Container exited with code {code} and is restarting"),
+                        || format!("{replica} is restarting"),
+                        |code| format!("{replica} exited with code {code} and is restarting"),
                     ),
                     HealthFailure::Runtime {
                         observation: ContainerRuntimeObservation::Exited { code },
                         ..
-                    } => format!("The Container exited with code {code}"),
+                    } => format!("{replica} exited with code {code}"),
                     HealthFailure::Runtime {
                         observation: ContainerRuntimeObservation::Dead,
                         ..
-                    } => "The Container stopped".to_owned(),
+                    } => format!("{replica} stopped"),
                     HealthFailure::Cancelled
                     | HealthFailure::TimedOut { .. }
                     | HealthFailure::Runtime { .. } => {

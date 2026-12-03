@@ -623,6 +623,38 @@ pub(in crate::deploy) fn omission_requires_observation(
 pub(crate) struct Approved {
     pub(crate) client: Client,
     approvals: Arc<Approvals>,
+    started: StartedReplicas,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StartedReplica {
+    pub(crate) machine: MachineId,
+    pub(crate) service: ployz_core::ServiceName,
+    pub(crate) container: ContainerId,
+    pub(crate) replaces: Option<ContainerId>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct StartedReplicas(
+    Arc<std::sync::Mutex<std::collections::BTreeMap<ContainerId, StartedReplica>>>,
+);
+
+impl StartedReplicas {
+    pub(crate) fn all(&self) -> Vec<StartedReplica> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    fn note(&self, replica: StartedReplica) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(replica.container, replica);
+    }
 }
 
 impl Approved {
@@ -630,6 +662,33 @@ impl Approved {
         Self {
             client,
             approvals: Arc::new(approvals),
+            started: StartedReplicas::default(),
+        }
+    }
+
+    pub(crate) fn started_replicas(&self) -> StartedReplicas {
+        self.started.clone()
+    }
+
+    fn note_started(
+        &self,
+        machine_id: &MachineId,
+        replica: Option<NewReplica>,
+        now: &ContainerNow,
+        health: Option<&HealthVerdict>,
+    ) {
+        let (Some(replica), Some(observed)) = (replica, now.present()) else {
+            return;
+        };
+        if matches!(health, None | Some(HealthVerdict::Healthy))
+            && observed.deploy_label().as_ref() == Some(&replica.deploy)
+        {
+            self.started.note(StartedReplica {
+                machine: *machine_id,
+                service: replica.service,
+                container: observed.container_id,
+                replaces: replica.replaces,
+            });
         }
     }
 
@@ -641,6 +700,30 @@ impl Approved {
     ) -> bool {
         self.approvals.carries_free(namespace, spec).await
     }
+}
+
+fn new_replica_service(want: &ContainerWant) -> Option<NewReplica> {
+    let ContainerWant::Running {
+        container: RunTarget::New(new),
+        ..
+    } = want
+    else {
+        return None;
+    };
+    if new.slot.kind != ContainerKind::ServiceContainer {
+        return None;
+    }
+    Some(NewReplica {
+        service: new.slot.service.clone(),
+        deploy: new.deployment_id.clone()?,
+        replaces: new.replaces,
+    })
+}
+
+struct NewReplica {
+    service: ployz_core::ServiceName,
+    deploy: ployz_core::DeploymentLogId,
+    replaces: Option<ContainerId>,
 }
 
 impl Session for Approved {
@@ -686,9 +769,13 @@ impl CopyLifecycle for Approved {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError> {
-        self.client
+        let replica = new_replica_service(&want);
+        let ensured = self
+            .client
             .ensure_settled(machine_id, want, Some(&self.approvals))
-            .await
+            .await?;
+        self.note_started(machine_id, replica, &ensured.0, ensured.1.as_ref());
+        Ok(ensured)
     }
 
     async fn ensure_unsettled(

@@ -141,6 +141,7 @@ impl PreparedDeploy {
             client,
             crate::deploy::Approvals::signed(versions, rules).with_free(free),
         );
+        let started = client.started_replicas();
         let preview = self.preview.clone();
         let token = cancel.clone();
         let session_cancel = session.inner.cancel.clone();
@@ -175,6 +176,7 @@ impl PreparedDeploy {
             cancel,
             events: Mutex::new(Some(rx)),
             join: Mutex::new(Some(join)),
+            started,
         })
     }
 }
@@ -238,6 +240,10 @@ impl RunningDeploy {
         None
     }
 
+    pub(crate) fn started_replicas(&self) -> Vec<crate::deploy::StartedReplica> {
+        self.started.all()
+    }
+
     /// Whether another event is already waiting to be read.
     pub(crate) fn behind(&self) -> bool {
         self.events
@@ -289,6 +295,7 @@ mod tests {
                     services: Vec::new(),
                 })
             }))),
+            started: crate::deploy::StartedReplicas::default(),
         };
         assert!(running.finished().await.is_ok());
         let second = running.finished().await.unwrap_err();

@@ -2027,6 +2027,7 @@ fn a_waiting_region_counts_a_copy_admitted_unsigned_as_outdated_in_a_signed_depl
         ..Default::default()
     };
     let signing = PlanOptions::default().as_runner(ployz_core::RunnerOptions {
+        admitted_prune: ployz_core::AdmittedPrune::default(),
         operator: ployz_core::Operator::Cloud,
         ended_runs: BTreeSet::new(),
         recreate: BTreeSet::new(),
@@ -2065,6 +2066,7 @@ fn a_signed_global_deploy_replaces_a_stopped_copy_admitted_unsigned() {
         ..Default::default()
     };
     let signing = PlanOptions::default().as_runner(ployz_core::RunnerOptions {
+        admitted_prune: ployz_core::AdmittedPrune::default(),
         operator: ployz_core::Operator::Cloud,
         ended_runs: BTreeSet::new(),
         recreate: BTreeSet::new(),
@@ -3676,6 +3678,7 @@ fn a_deploy_removes_first_the_copies_ended_runs_left_pending() {
         ..Default::default()
     };
     let options = PlanOptions::default().as_runner(ployz_core::RunnerOptions {
+        admitted_prune: ployz_core::AdmittedPrune::default(),
         operator: ployz_core::Operator::Cloud,
         ended_runs: ["run-1", "run-2"]
             .into_iter()
@@ -3715,6 +3718,7 @@ fn a_signed_deploy_replaces_a_copy_its_machine_admitted_unsigned() {
         ..Default::default()
     };
     let signing = PlanOptions::default().as_runner(ployz_core::RunnerOptions {
+        admitted_prune: ployz_core::AdmittedPrune::default(),
         operator: ployz_core::Operator::Cloud,
         ended_runs: BTreeSet::new(),
         recreate: BTreeSet::new(),

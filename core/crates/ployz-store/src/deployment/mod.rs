@@ -814,6 +814,7 @@ pub struct Claimed {
     /// unsigned, so a Server builds it with nothing secret and its image runs by the
     /// receipt that Server gives.
     pub free: BTreeSet<ServiceName>,
+    pub admitted_prune: ployz_core::AdmittedPrune,
 }
 
 /// One node a Deployment targets, as frozen at admission. A row stores a Service the
@@ -1202,6 +1203,36 @@ struct Run {
     /// from before it reads the row unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prune: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prune_grant: Option<PruneGrant>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PruneGrant {
+    Names(BTreeSet<ServiceName>),
+    Unbound,
+}
+
+pub(crate) fn grant_prune(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    grant: PruneGrant,
+) -> Result<(), RpcError> {
+    let rows = tx.query(
+        "SELECT run FROM config_deployment WHERE id = ?1",
+        &[id.as_str().into()],
+    )?;
+    let mut run: Run = rows
+        .first()
+        .ok_or_else(|| error::corrupt("Deployment run"))?
+        .json(0, "Deployment run")?;
+    run.prune_grant = Some(grant);
+    tx.execute(
+        "UPDATE config_deployment SET run = ?2 WHERE id = ?1",
+        &[id.as_str().into(), json_text(&run).as_str().into()],
+    )
+    .map(drop)
 }
 
 impl Run {

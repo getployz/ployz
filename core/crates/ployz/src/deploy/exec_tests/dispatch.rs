@@ -605,26 +605,22 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it
             let next_after = Arc::clone(&next_after);
             async move {
                 let (sender, receiver) = tokio::sync::mpsc::channel(4);
-                let work = |phase, slow_disk| {
+                let work = |phase| {
                     ProgressFrame::Progress(ServerWork {
                         phase,
                         busy_ms: None,
-                        slow_disk,
                     })
                     .encode()
                     .unwrap()
                 };
                 let frames = [
-                    work(ServerPhase::Admitting, false),
-                    work(ServerPhase::Queued { ahead: None }, false),
-                    work(ServerPhase::Admitting, false),
-                    work(
-                        ServerPhase::Pulling {
-                            layers_done: 0,
-                            layers: 2,
-                        },
-                        true,
-                    ),
+                    work(ServerPhase::Admitting),
+                    work(ServerPhase::Queued { ahead: None }),
+                    work(ServerPhase::Admitting),
+                    work(ServerPhase::Pulling {
+                        layers_done: 0,
+                        layers: 2,
+                    }),
                     ployz_core::RpcResponse::from(ployz_core::ImagePulled::default())
                         .encode()
                         .unwrap(),
@@ -741,7 +737,13 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it
         panic!("{run_rows:?}");
     };
     assert_eq!(queued.phase, ServerPhase::Queued { ahead: None });
-    assert!(pulling.slow_disk, "{pulling:?}");
+    assert_eq!(
+        pulling.phase,
+        ServerPhase::Pulling {
+            layers_done: 0,
+            layers: 2
+        }
+    );
     assert!(
         stop_rows
             .iter()

@@ -1,6 +1,8 @@
 //! Session-level preview/confirm/run behaviour against a fake Machine.
 #[path = "deploy_client/cleanup_report.rs"]
 mod cleanup_report;
+#[path = "deploy_client/exited_replicas.rs"]
+mod exited_replicas;
 #[path = "deploy_client/expected_cluster.rs"]
 mod expected_cluster;
 #[path = "deploy_client/operate.rs"]
@@ -1528,7 +1530,10 @@ async fn failed_deploy_whose_container_ran_out_of_memory_says_so() {
                 "{cause:?}"
             );
         } else {
-            assert_eq!(reason, "web: The Container exited with code 1");
+            assert_eq!(
+                reason,
+                "web: Replica 000000000000 on Server one exited with code 1"
+            );
             assert_eq!(cause, &["token=[redacted]"]);
             assert_eq!(rows, [None]);
         }
@@ -1638,7 +1643,7 @@ async fn restarting_deploy_names_its_exit_and_last_line(
     };
     assert_eq!(
         reason,
-        "web: The Container exited with code 1 and is restarting"
+        "web: Replica 000000000000 on Server one exited with code 1 and is restarting"
     );
     let last_line: Vec<String> = last_line.into_iter().map(str::to_owned).collect();
     assert_eq!(cause, &last_line);
@@ -1648,9 +1653,11 @@ async fn restarting_deploy_names_its_exit_and_last_line(
     assert_eq!(
         headline,
         match last_line.first() {
-            Some(line) =>
-                format!("web: The Container exited with code 1 and is restarting: {line}"),
-            None => "web: The Container exited with code 1 and is restarting".to_owned(),
+            Some(line) => format!(
+                "web: Replica 000000000000 on Server one exited with code 1 and is restarting: {line}"
+            ),
+            None => "web: Replica 000000000000 on Server one exited with code 1 and is restarting"
+                .to_owned(),
         }
     );
     let rows = view
@@ -1667,7 +1674,7 @@ async fn restarting_deploy_names_its_exit_and_last_line(
     assert_eq!(
         rows,
         [(
-            "The Container exited with code 1 and is restarting",
+            "Replica 000000000000 on Server one exited with code 1 and is restarting",
             last_line
         )]
     );

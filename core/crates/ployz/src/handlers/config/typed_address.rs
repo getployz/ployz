@@ -14,7 +14,6 @@ use serde::Serialize;
 use crate::cli::{References, Rerun, Shown};
 use crate::ui;
 
-/// An edit's result as `--json` prints it: each Typed Address's references, never its value.
 #[derive(Serialize)]
 pub(super) struct Reported<'a> {
     environment: &'a EnvironmentSummary,
@@ -23,9 +22,18 @@ pub(super) struct Reported<'a> {
     typed_addresses: Vec<ReportedTyped<'a>>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     notes: &'a [SettingNote],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    others_staged: Option<usize>,
 }
 
 impl<'a> Reported<'a> {
+    pub(super) fn others_staged(self, others_staged: Option<usize>) -> Self {
+        Self {
+            others_staged,
+            ..self
+        }
+    }
+
     pub(super) fn of(edited: &'a Edited) -> Self {
         Self {
             environment: &edited.environment,
@@ -41,6 +49,7 @@ impl<'a> Reported<'a> {
                 })
                 .collect(),
             notes: &edited.notes,
+            others_staged: None,
         }
     }
 }

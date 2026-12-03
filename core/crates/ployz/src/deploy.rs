@@ -22,7 +22,8 @@ mod machine_calls;
 pub(crate) use approvals::{Approvals, KeptVersions, RuleProofs, kept_query};
 pub(crate) use exec::{MoveEnd, MoveError, health_error, move_container};
 pub(crate) use machine_calls::{
-    Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant, set_each,
+    Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant,
+    StartedReplica, StartedReplicas, set_each,
 };
 #[cfg(test)]
 pub(crate) use machine_calls::{RedialFailure, Session};

@@ -252,7 +252,7 @@ fn a_json_event_streams_each_phase_change_once() {
 
 #[test]
 fn a_json_event_carries_the_wait_beside_an_unchanged_phase() {
-    let waiting = |slow_disk| {
+    let waiting = |step| {
         let mut frame = frame(State::Pending);
         frame.rows = vec![service(
             "web",
@@ -261,32 +261,29 @@ fn a_json_event_carries_the_wait_beside_an_unchanged_phase() {
             &ployz_store::RowState::Running {
                 phase: RowPhase::CreatingContainer,
                 serving: false,
-                wait: Some(ployz_core::deploy_progress::ServerWait {
-                    step: ployz_core::ServerStep::Creating,
-                    slow_disk,
-                }),
+                wait: Some(ployz_core::deploy_progress::ServerWait { step }),
             },
         )];
         frame
     };
-    let slow = waiting(true);
-    let first = phases(None, &slow);
+    let creating = waiting(ployz_core::ServerStep::Creating);
+    let first = phases(None, &creating);
     let [(_, event)] = first.as_slice() else {
         panic!("one event: {first:?}");
     };
     assert_eq!(event.get("phase"), Some(&serde_json::json!("booting 0/1")));
     assert_eq!(
         event.get("wait"),
-        Some(&serde_json::json!({ "server": "s001", "step": "creating", "slow_disk": true }))
+        Some(&serde_json::json!({ "server": "s001", "step": "creating" }))
     );
-    let normal = phases(Some(&slow), &waiting(false));
-    let [(_, event)] = normal.as_slice() else {
-        panic!("one event: {normal:?}");
+    let starting = phases(Some(&creating), &waiting(ployz_core::ServerStep::Starting));
+    let [(_, event)] = starting.as_slice() else {
+        panic!("one event: {starting:?}");
     };
     assert_eq!(event.get("phase"), Some(&serde_json::json!("booting 0/1")));
     assert_eq!(
         event.get("wait"),
-        Some(&serde_json::json!({ "server": "s001", "step": "creating" }))
+        Some(&serde_json::json!({ "server": "s001", "step": "starting" }))
     );
 }
 
