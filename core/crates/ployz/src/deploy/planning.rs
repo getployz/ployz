@@ -1082,11 +1082,17 @@ pub(super) enum Widen {
     Unread(Box<super::DeployError>),
     #[error("planning the Servers it touches refused: {0}")]
     Refused(Box<super::DeployError>),
-    #[error("{service} starts a copy, and the census hasn't heard from Server {machine}: {why}")]
+    #[error("{service} {does}, and the census hasn't heard from Server {machine}: {why}")]
     Unheard {
         service: ServiceName,
+        does: &'static str,
         machine: MachineId,
         why: Box<RpcError>,
+    },
+    #[error("{service} runs a hook while another of its hooks runs on Server {machine}")]
+    HookRunning {
+        service: ServiceName,
+        machine: MachineId,
     },
     #[error("a Service waits or is blocked")]
     Waits,
@@ -1247,6 +1253,49 @@ pub(super) fn witnessed(
     Ok(())
 }
 
+pub(super) fn hooks_run_alone(plan: &DeployPlan, snapshot: &DeploySnapshot) -> Result<(), Widen> {
+    let stopped = plan
+        .operations()
+        .iter()
+        .filter_map(|operation| {
+            let DeployOperation::StopHook { container_id, .. } = operation else {
+                return None;
+            };
+            Some(*container_id)
+        })
+        .collect::<BTreeSet<_>>();
+    for operation in plan.operations() {
+        let DeployOperation::RunHook { spec, .. } = operation else {
+            continue;
+        };
+        if let Some((machine, why)) = snapshot.census_misses().next() {
+            return Err(Widen::Unheard {
+                service: spec.name.clone(),
+                does: "runs a hook",
+                machine,
+                why: Box::new(why.clone()),
+            });
+        }
+        if let Some(running) = snapshot
+            .census
+            .iter()
+            .flat_map(|census| &census.containers)
+            .find(|copy| {
+                copy.kind == ContainerKind::PreDeployHook
+                    && copy.resolved_spec.name == spec.name
+                    && super::is_active_runtime(&copy.runtime)
+                    && !stopped.contains(&copy.container_id)
+            })
+        {
+            return Err(Widen::HookRunning {
+                service: spec.name.clone(),
+                machine: running.machine_id,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn retires_by_name(operation: &DeployOperation) -> bool {
     matches!(
         operation,
@@ -1278,14 +1327,13 @@ fn unwitnessed(
         DeployOperation::RunContainer { .. }
         | DeployOperation::UpdateContainer(_)
         | DeployOperation::WaitHealthy { .. }
+        | DeployOperation::RunHook { .. }
+        | DeployOperation::StopHook { .. }
         | DeployOperation::StopContainer {
             purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
             ..
         } => None,
         DeployOperation::StopContainer { .. } => Some("it takes a copy out"),
-        DeployOperation::RunHook { .. } | DeployOperation::StopHook { .. } => {
-            Some("it runs a hook")
-        }
         DeployOperation::PrepareVolumes { .. } | DeployOperation::RemoveVolume { .. } => {
             Some("it prepares or removes Volumes")
         }

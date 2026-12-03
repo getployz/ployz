@@ -693,6 +693,9 @@ async fn plan_scoped(
         async move { client.deploy_snapshot(machines).await }
     };
     Box::pin(read_picks(&mut snapshot, intent, read)).await?;
+    if intent.target.iter().any(|spec| spec.pre_deploy.is_some()) {
+        census.settle().await;
+    }
     let (cut, ends) = census.cut();
     let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
     let tail = CensusTail::of(&snapshot, &cut, ends);
@@ -709,6 +712,7 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
+    planning::hooks_run_alone(&plan, &snapshot)?;
     let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
         view.containers()
             .chain(&snapshot.containers)
@@ -721,6 +725,7 @@ async fn plan_scoped(
     {
         return Err(planning::Widen::Unheard {
             service: service.clone(),
+            does: "starts a copy",
             machine,
             why: Box::new(why.clone()),
         });
@@ -986,6 +991,13 @@ impl CensusLane {
             calls.insert(id, (ended, CensusCall(call.abort_handle())));
         }
         Self { calls }
+    }
+
+    async fn settle(&self) {
+        for (end, _) in self.calls.values() {
+            let mut end = end.clone();
+            drop(end.wait_for(Option::is_some).await);
+        }
     }
 
     fn cut(self) -> (CensusCut, BTreeMap<MachineId, (CensusEnd, CensusCall)>) {

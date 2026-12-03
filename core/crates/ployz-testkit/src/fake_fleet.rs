@@ -113,6 +113,8 @@ pub struct FleetContainer {
     pub unrowed: bool,
     #[serde(default)]
     pub ports: Vec<ployz_core::PortPublication>,
+    #[serde(default)]
+    pub hook: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -1273,6 +1275,7 @@ impl Fleet {
                         rotation: CopyRotation::default(),
                         unrowed: false,
                         ports: Vec::new(),
+                        hook: false,
                     },
                     id,
                 });
@@ -1510,7 +1513,11 @@ impl MachineState {
             created_at_unix_nanos: FIRST_LOG_NANOS,
             machine_id: self.id,
             namespace: spec.namespace.clone(),
-            kind: ContainerKind::ServiceContainer,
+            kind: if spec.hook {
+                ContainerKind::PreDeployHook
+            } else {
+                ContainerKind::ServiceContainer
+            },
             runtime: match spec.state {
                 RunState::Running => ContainerRuntimeObservation::Running {
                     health: HealthObservation::Healthy,
