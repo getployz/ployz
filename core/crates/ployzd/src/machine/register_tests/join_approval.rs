@@ -1859,7 +1859,9 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
     let lister = entry
         .clone()
         .with_cluster(Some((raw.clone(), AdminClient::new(&socket))));
-    let viewed = Some(std::sync::Arc::new(raw.machines().await.unwrap()));
+    let viewed = Some(std::sync::Arc::new(crate::corrosion::ViewedMachines::new(
+        raw.machines().await.unwrap(),
+    )));
     let list = |request| lister.list_machines(viewed.clone(), request);
     let unapproved = |observed: &[MachineObservation]| {
         let mut observed = observed.to_vec();

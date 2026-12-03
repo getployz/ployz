@@ -678,9 +678,13 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
 
     use tonic::codegen::Service;
 
-    use crate::corrosion::{ApiClient, MachineView, ReplicatedObservations, ReplicatedStore};
+    use crate::corrosion::{
+        ApiClient, MachineView, ReplicatedObservations, ReplicatedStore, ViewedMachines,
+    };
 
     let local = machine('1', "local", 1);
+    let named_as_local_id = machine('2', local.id.as_str(), 2);
+    let hex_named = machine('3', &"a".repeat(32), 3);
     let silent_store = ReplicatedStore::new(
         ApiClient::new(
             std::net::TcpListener::bind("127.0.0.1:0")
@@ -697,10 +701,12 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
         1,
         Some(silent_store),
     )
-    .with_machines(MachineView::fixed(Some(Arc::new(ReplicatedObservations {
-        observations: vec![local.clone()],
-        incomplete_ids: Vec::new(),
-    }))));
+    .with_machines(MachineView::fixed(Some(Arc::new(ViewedMachines::new(
+        ReplicatedObservations {
+            observations: vec![local.clone(), named_as_local_id.clone(), hex_named.clone()],
+            incomplete_ids: Vec::new(),
+        },
+    )))));
     let call = |target: &str| {
         let framed = encode_grpc_frame(b"{}");
         let request = http::Request::builder()
@@ -724,6 +730,29 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
     assert_eq!(
         tonic::Status::from_header_map(response.headers())
             .unwrap()
+            .code(),
+        tonic::Code::Unavailable
+    );
+
+    for (selector, machine) in [
+        (local.id.as_str(), &local),
+        (named_as_local_id.id.as_str(), &named_as_local_id),
+        (hex_named.name.as_str(), &hex_named),
+    ] {
+        assert_eq!(
+            proxy
+                .route(&RoutingRequest::One(target(selector)))
+                .await
+                .unwrap(),
+            ProxyRoute::One(machine.into()),
+            "{selector}"
+        );
+    }
+    assert_eq!(
+        proxy
+            .route(&RoutingRequest::One(target(&"b".repeat(32))))
+            .await
+            .unwrap_err()
             .code(),
         tonic::Code::Unavailable
     );

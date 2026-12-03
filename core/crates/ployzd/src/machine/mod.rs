@@ -500,6 +500,21 @@ impl LocalMachineRecord {
         self.filters_peers
     }
 
+    /// The one Machine this record pins, itself included, whose management address is
+    /// `address`. `None` when none or several do.
+    pub(crate) fn pin_hint_at(&self, address: &ployz_core::ManagementAddress) -> Option<MachineId> {
+        let mut pinned = self
+            .machine()
+            .map(ployz_core::authority::Member::from)
+            .iter()
+            .chain(&self.trusted_machines)
+            .filter(|member| ployz_core::management_address(member.public_key) == *address)
+            .map(|member| member.id)
+            .collect::<BTreeSet<_>>();
+        let only = pinned.pop_first()?;
+        pinned.is_empty().then_some(only)
+    }
+
     pub(crate) fn peers_as(&self, other: &Self) -> bool {
         self.body == other.body
             && self.filters_peers == other.filters_peers
