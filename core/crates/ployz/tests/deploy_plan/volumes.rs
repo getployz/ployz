@@ -2390,7 +2390,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     let rpc = only_blocked(&preview);
     assert_eq!(
         rpc.message,
-        "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>. If the data is gone, run ployz volume rm echo to delete the Volume's record, then add it again and deploy"
+        "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>. If the data is gone, run ployz volume rm echo to delete the Volume's record, then add it back with ployz volume add echo --mount <service>:<path> and deploy"
     );
     assert_eq!(rpc.details.get("reason").unwrap(), "no_writer");
 }
