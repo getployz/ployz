@@ -1605,3 +1605,46 @@ fn a_free_build_whose_plan_resolves_to_a_group_never_runs() {
     assert_eq!(result.unwrap().len(), 1);
     assert!(ran);
 }
+
+#[test]
+fn teardown_after_a_stop_runs_only_until_its_cleanup_ends() {
+    let directory = tempfile::tempdir().unwrap();
+    let program = directory.path().join("docker");
+    executable(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --ready ] && exit 0\nsleep 30\n",
+    );
+    let environment = BTreeMap::new();
+    let (stop, ended) = (
+        tokio_util::sync::CancellationToken::new(),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let cancellation = crate::Cancellation::from(stop.clone()).cleaning_until(ended.clone());
+    let docker = Docker {
+        program: &program,
+        environment: &environment,
+        working_dir: directory.path(),
+        deadline: Deadline::starting_now(EXECUTION_TIMEOUT),
+        cancellation: Some(&cancellation),
+        progress: None,
+        recorder: None,
+    };
+    stop.cancel();
+    assert!(matches!(
+        docker.run("solve", &["build"], Streams::Captured),
+        Err(BuildError::Cancelled)
+    ));
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        ended.cancel();
+    });
+    let started = std::time::Instant::now();
+    let torn = docker.releasing().run(
+        "remove the builder",
+        &["rm", "--force", "worker"],
+        Streams::Captured,
+    );
+    ending.join().unwrap();
+    assert!(torn.is_err());
+    assert!(started.elapsed() < Duration::from_secs(10), "{torn:?}");
+}
