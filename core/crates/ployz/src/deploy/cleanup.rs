@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ployz_core::{
@@ -327,7 +328,8 @@ where
             Ok(read) => read,
             Err(error) if !unanswered_read(&error) => return Err(error),
             Err(error) => {
-                if let Some(end) = heard.unanswered(error, asked, observer, deadline) {
+                if let ControlFlow::Break(end) = heard.unanswered(error, asked, observer, deadline)
+                {
                     return end;
                 }
                 tokio::select! {
@@ -377,15 +379,12 @@ where
     }
 }
 
-/// What a wait's reads showed so far.
 #[derive(Default)]
 struct Heard {
-    /// The proxies the last read that answered left unconfirmed.
     last_waiting: Option<Unconfirmed>,
     silence: Option<Silence>,
 }
 
-/// Reads that went unanswered in a row, from when the first was asked.
 struct Silence {
     since: Instant,
     reads: u32,
@@ -397,16 +396,13 @@ impl Heard {
         self.silence = None;
     }
 
-    /// The wait's end once another read, asked at `asked`, went unanswered with `error`:
-    /// `error` after [`UNANSWERED_READS_FOR`] of such reads, and at `deadline` the last
-    /// answered read's unconfirmed proxies, else `error`. `None` to read again.
     fn unanswered(
         &mut self,
         error: RpcError,
         asked: Instant,
         observer: Option<&MachineId>,
         deadline: Instant,
-    ) -> Option<Result<Waited, RpcError>> {
+    ) -> ControlFlow<Result<Waited, RpcError>> {
         let silence = self.silence.get_or_insert(Silence {
             since: asked,
             reads: 0,
@@ -423,12 +419,12 @@ impl Heard {
             "a route read went unanswered"
         );
         if silence.since.elapsed() >= UNANSWERED_READS_FOR {
-            return Some(Err(error));
+            return ControlFlow::Break(Err(error));
         }
         if Instant::now() < deadline {
-            return None;
+            return ControlFlow::Continue(());
         }
-        Some(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
+        ControlFlow::Break(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
 }
 

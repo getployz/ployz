@@ -75,8 +75,6 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether Corrosion didn't answer in time or the connection to it failed, so the same
-    /// request may go through later.
     pub(crate) fn transient(&self) -> bool {
         match self {
             Self::Io(error) => error.kind() == std::io::ErrorKind::TimedOut,
