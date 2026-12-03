@@ -7,6 +7,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { GITHUB_BUILDER_COMMIT, GITHUB_RULE_WORKFLOW } from "#/modules/github/github-build-workflow";
@@ -59,7 +60,8 @@ type Fixture = {
 };
 
 const FIXTURE_PATH = ".verify/github.json";
-const STATE = ".verify/fake-github";
+/** Git repositories and runs, outside the checkout so vite's watcher ignores them. */
+const STATE = resolve(tmpdir(), `ployz-fake-github-${createHash("sha1").update(process.cwd()).digest("hex").slice(0, 12)}`);
 const BUILD_WORKFLOW = ".github/workflows/ployz-build.yml";
 const GITHUB_ACTIONS_APP = { id: 15368, slug: "github-actions" };
 const APP_ID = Number(process.env["GITHUB_APP_ID"] ?? 1);
@@ -373,11 +375,16 @@ export async function run() {
       stdio: ["ignore", "pipe", "pipe"],
     });
     rule.runner = child;
-    child.stdout.pipe(log, { end: false });
+    let result = "";
+    child.stdout.on("data", (chunk: Buffer) => { result += chunk.toString(); });
     child.stderr.pipe(log, { end: false });
     console.log(`${new Date().toISOString()} run ${id} attempt ${run.run_attempt ?? 1}: ployz build --cloud ${cloud} --commit ${rule.commit} (log ${work}/runner.log)`);
     child.on("close", (code) => {
-      log.end();
+      log.end(result);
+      // A runner's Docker is gone with its VM. This host's keeps the image, whose layers Docker would then try to
+      // mount from this Service's repository into the next push through a grant, which the grant refuses.
+      const digest = /"digest":"(sha256:[0-9a-f]{64})"/.exec(result)?.[1];
+      if (digest) spawn("docker", ["image", "rm", "--force", digest], { stdio: "ignore" });
       finishJob(id, code ?? 1);
     });
   }

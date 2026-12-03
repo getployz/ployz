@@ -247,7 +247,7 @@ class RunState(unittest.TestCase):
                 downs.append(str(error))
             backend.create()
             raise RuntimeError("boot failed")
-        args = cluster.argparse.Namespace(provider="boat", machines=1, memory=None, disk=None, bare=False,
+        args = cluster.argparse.Namespace(provider="boat", machines=1, memory=None, disk=None, bare=False, rule_builds=False,
                                           distro=cluster.boat.DISTROS[0], cloud=False, cloud_attach=False, daemon=None)
         with unittest.mock.patch.object(cluster, "CORE", core), \
              unittest.mock.patch.object(cluster, "preflight"), \
