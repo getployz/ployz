@@ -195,7 +195,7 @@ fn build_under_rule(
             ))
         };
         let service = (builds.len() > 1).then_some(&checked_in.service);
-        let built = isolation.around(&runtime, (&stop, &grace), || {
+        let built = isolation.around(&runtime, &grace, || {
             let (pushed, token, build) = built_under_rule(
                 checked_in,
                 commit,
@@ -391,19 +391,20 @@ struct Isolation {
 
 impl Isolation {
     /// Run `build` between two removals of the local build state, or refuse it when an
-    /// earlier removal failed. The removal after it runs until `grace`.
+    /// earlier removal failed. Each removal, its recovery of the slot included, runs until
+    /// `grace` ends, however late the run is told to stop.
     fn around<T>(
         &mut self,
         runtime: &tokio::runtime::Runtime,
-        (stop, grace): (&CancellationToken, &Grace),
+        grace: &Grace,
         build: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.clear(runtime, stop, None);
+        self.clear(runtime, grace);
         let built = match &self.left {
             None => build(),
             Some(left) => Err(BuildCommandError::StateLeft(left.clone()).into()),
         };
-        self.clear(runtime, &grace.ended, grace.until());
+        self.clear(runtime, grace);
         built
     }
 
@@ -417,16 +418,12 @@ impl Isolation {
 
     /// Remove the local build state off the runtime's thread, which keeps driving the
     /// grace's timer meanwhile.
-    fn clear(
-        &mut self,
-        runtime: &tokio::runtime::Runtime,
-        cancellation: &CancellationToken,
-        until: Option<std::time::Instant>,
-    ) {
+    fn clear(&mut self, runtime: &tokio::runtime::Runtime, grace: &Grace) {
         if self.left.is_some() {
             return;
         }
-        let cancellation = ployz_build::Cancellation::from(cancellation.clone());
+        let until = grace.until();
+        let cancellation = ployz_build::Cancellation::binding(grace.ended.clone());
         let forgotten = runtime.block_on(tokio::task::spawn_blocking(move || {
             ployz_build::forget_local_state(Path::new("docker"), &cancellation, until)
         }));

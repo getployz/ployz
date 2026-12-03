@@ -135,6 +135,8 @@ impl WorkEvidence {
 pub struct Cancellation {
     token: tokio_util::sync::CancellationToken,
     spawning: std::sync::Arc<std::sync::Mutex<()>>,
+    /// Cleanup stops at it too, so a removal it interrupts leaves the slot marked.
+    binding: bool,
 }
 
 impl Cancellation {
@@ -159,6 +161,21 @@ impl Cancellation {
 
     /// Run `spawn` unless cancelled, under the lock [`Self::cancel`] takes: `None` once
     /// cancelled.
+    /// A cancellation `token`'s holder drives that cleanup obeys as well: a caller's last
+    /// moment, past which nothing may run.
+    #[must_use]
+    pub fn binding(token: tokio_util::sync::CancellationToken) -> Self {
+        Self {
+            binding: true,
+            ..Self::from(token)
+        }
+    }
+
+    /// `self`, when cleanup obeys it.
+    pub(crate) fn binds(&self) -> Option<&Self> {
+        self.binding.then_some(self)
+    }
+
     pub(crate) fn spawn<T>(&self, spawn: impl FnOnce() -> T) -> Option<T> {
         let _spawning = self.spawning.lock().expect("spawn lock");
         (!self.token.is_cancelled()).then(spawn)
@@ -172,6 +189,7 @@ impl From<tokio_util::sync::CancellationToken> for Cancellation {
         Self {
             token,
             spawning: std::sync::Arc::default(),
+            binding: false,
         }
     }
 }
@@ -425,7 +443,7 @@ impl Admission {
                 drop((gate, candidate));
                 wait();
                 for mut lock in recover {
-                    match lock.recover_leaving_mark(&policy.docker, false) {
+                    match lock.recover_leaving_mark(&policy.docker, false, None) {
                         // The slot goes clean under the gate: an admission
                         // looking at it sees it recovering or free.
                         Ok(()) => {
