@@ -4,6 +4,7 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { InngestClient } from "#/modules/inngest/client";
 import { AppConfig } from "#/server/config.server";
+import { Database } from "#/server/database.server";
 import { handleGithubWebhookRequest } from "./-webhook.handler";
 
 const GITHUB_MAX_PAYLOAD_BYTES = 25 * 1024 * 1024;
@@ -14,6 +15,7 @@ const layer = Layer.mergeAll(
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...testConfigEnvironment(), DATABASE_URL: "postgres://unused.invalid/ployz" } }))),
   ),
   Layer.succeed(InngestClient, new Inngest({ id: "github-webhook-cap" })),
+  Layer.succeed(Database, undefined as never),
 );
 
 /** A body that hands out `chunk` up to `limit` times, only when read, and counts the reads. */

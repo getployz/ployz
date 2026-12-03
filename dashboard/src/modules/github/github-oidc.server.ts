@@ -41,6 +41,7 @@ const claimsSchema = Schema.Struct({
   repository_id: Schema.String,
   job_workflow_ref: Schema.String,
   run_id: Schema.String,
+  run_attempt: Schema.String,
   event_name: Schema.String,
 });
 

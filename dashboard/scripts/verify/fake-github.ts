@@ -339,7 +339,7 @@ export async function run() {
       if (!run || run.repository !== fullName(i, r)) return { status: 400, body: "Unknown run for this repository." };
       if (input.action === "completed") Object.assign(run, { status: "completed", conclusion: input.conclusion ?? "success" });
       return webhook("workflow_run", {
-        ...common, action: input.action, workflow_run: { id, path: BUILD_WORKFLOW, status: run.status, conclusion: run.conclusion },
+        ...common, action: input.action, workflow_run: { id, run_attempt: 1, path: BUILD_WORKFLOW, status: run.status, conclusion: run.conclusion },
       });
     }
     if (input.event === "check_suite") {
@@ -401,7 +401,7 @@ export async function run() {
     const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const unsigned = `${part({ alg: "RS256", typ: "JWT", kid: jwk.kid })}.${part({
       iss: origin, aud: input.aud, iat: now, nbf: now, exp: now + (input.expiresInSeconds ?? 300),
-      repository_id: String(input.repository_id), run_id: String(input.run_id), job_workflow_ref: input.job_workflow_ref,
+      repository_id: String(input.repository_id), run_id: String(input.run_id), run_attempt: "1", job_workflow_ref: input.job_workflow_ref,
       event_name: input.event_name ?? "workflow_dispatch",
     })}`;
     return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), signingKey.privateKey).toString("base64url")}`;

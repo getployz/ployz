@@ -103,5 +103,11 @@ export const githubBuildRunCompleted = defineEvent({
 export const createGithubBuildRunCompletedEvent = ({ id, runId }: { id: string; runId: number }) =>
   ({ id, ...githubBuildRunCompleted.create({ runId }) }) as const;
 
+/**
+ * The id of a run attempt's end, the same from its runner's final report and from GitHub's `workflow_run`, so Inngest
+ * keeps the first: a walk over several builds stops for good when one build's end reaches it twice at once.
+ */
+export const githubRunEndedId = (runId: number, runAttempt: number) => `github-run-${runId}-${runAttempt}`;
+
 export type GithubInstallationWebhookEventData = typeof githubInstallationReceived.schema.Type;
 export type GithubInstallationRepositoriesWebhookEventData = typeof githubInstallationRepositoriesReceived.schema.Type;

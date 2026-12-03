@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
+import { Inngest } from "inngest";
 import { it } from "@effect/vitest";
 import type { ConfigCommand } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { StoreCall } from "./store.contract";
 import { expect, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
@@ -15,6 +16,9 @@ import {
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { failStoreDeploymentUnrun } from "#/modules/config-store/store-deployment.server";
 import { GithubOidcKeys } from "#/modules/github/github-oidc.server";
+import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
+import { handleGithubWebhookRequest } from "#/routes/api/github/-webhook.handler";
+import { AppConfig } from "#/server/config.server";
 import { unlinkGithubInstallation } from "#/modules/github/github.repository";
 import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { RpcError } from "#/modules/runtime/ployz.server";
@@ -44,13 +48,13 @@ const ISSUER = "https://token.actions.githubusercontent.com";
 
 const signing = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...signing.publicKey.export({ format: "jwk" }), kid: "key-1" };
-type RunnerClaims = { repository_id: string; job_workflow_ref: string; run_id: string; event_name: string };
+type RunnerClaims = { repository_id: string; job_workflow_ref: string; run_id: string; run_attempt: string; event_name: string };
 /** A GitHub Actions OIDC token for the dispatched run, with `claims` overriding any claim. */
 function oidcToken(claims: Partial<RunnerClaims> = {}, key: crypto.KeyObject = signing.privateKey) {
   const part = (json: string) => Buffer.from(json).toString("base64url");
   const body = `${part(JSON.stringify({ alg: "RS256", kid: "key-1" }))}.${part(JSON.stringify({
     iss: ISSUER, aud: "http://localhost:3000", exp: Math.floor(Date.now() / 1000) + 300,
-    repository_id: "42", job_workflow_ref: WORKFLOW, run_id: String(RUN), event_name: "workflow_dispatch", ...claims,
+    repository_id: "42", job_workflow_ref: WORKFLOW, run_id: String(RUN), run_attempt: "1", event_name: "workflow_dispatch", ...claims,
   }))}`;
   return `${body}.${crypto.sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
 }
@@ -359,6 +363,52 @@ it.live("a Store build's start, check-in and finish reach a Server of the pairin
       .toBe("done");
     expect(githubFinish).toHaveBeenCalledTimes(2);
     expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, ATTEMPT, RUN);
+  }), 60_000);
+
+// A walk over several builds stops for good when one build's end reaches it twice at once.
+it.live("a run attempt's end wakes the walk once when its runner's report and GitHub's workflow_run arrive together", () =>
+  Effect.gen(function* () {
+    const inngest = new Inngest({ id: "store-github-run-ended" });
+    const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    const services = yield* storeTestCloud({ ...github.services, inngest });
+    const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(
+      Effect.provide(services),
+      Effect.provideService(GithubOidcKeys, { keys: Effect.succeed([jwk]) }),
+    );
+    const cloud = yield* provided(cloudStore);
+    vi.spyOn(cloud, "githubReport").mockResolvedValue({ received: 1, ended: true });
+    vi.spyOn(cloud, "githubFinish").mockResolvedValue({ ended: { status: "built", owed: false } });
+    yield* provided(Effect.all([seedStoreOrganization(ORGANIZATION), enrollStoreServer(ORGANIZATION)]));
+    const store = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
+    yield* Effect.promise(() => store.write(ORGANIZATION, {
+      command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
+    }, acmeWeb()));
+    yield* Effect.promise(() => store.githubBegin(DEPLOYMENT, ATTEMPT));
+    yield* Effect.promise(() => store.pinSources(DEPLOYMENT, { web: HEAD }, ATTEMPT));
+    yield* Effect.promise(() => store.githubDispatched(BUILD, {
+      run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
+    }));
+
+    const secret = Redacted.value((yield* provided(AppConfig)).github.appWebhookSecret);
+    const body = JSON.stringify({ action: "completed", workflow_run: { id: RUN, run_attempt: 2, path: GITHUB_BUILD_WORKFLOW_PATH } });
+    const [, answered] = yield* provided(Effect.all([
+      recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${BUILD}/steps`, {
+        method: "POST", headers: { authorization: `Bearer ${oidcToken({ run_attempt: "2" })}` },
+      }), BUILD, JSON.stringify({ from: 0, events: [] })),
+      handleGithubWebhookRequest(new Request("http://localhost/api/github/webhook", {
+        method: "POST",
+        headers: {
+          "x-hub-signature-256": `sha256=${crypto.createHmac("sha256", secret).update(body).digest("hex")}`,
+          "x-github-event": "workflow_run",
+          "x-github-delivery": "delivery-run-ended",
+        },
+        body,
+      })),
+    ], { concurrency: "unbounded" }));
+    expect(answered.status).toBe(200);
+
+    const ended = sent.mock.calls.map(([event]) => event).filter((event) => !Array.isArray(event) && event.name === "github/build-run.completed");
+    expect(ended).toHaveLength(1);
   }), 60_000);
 
 it.live("a build GitHub passed on before its run checked in is no longer GitHub's, even once the next Builder claims it", () =>
