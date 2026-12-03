@@ -2228,10 +2228,15 @@ async fn built_proofs(
             ));
         }
     }
-    for (service, proof) in &verified {
-        if !fresh(service) {
-            proofs.insert(service.clone(), KeptRule::built(proof.clone()));
-        }
+    let mut online = token_proofs(session, claimed, receipts, run).await;
+    for (service, proof) in verified {
+        let checked = match online.remove(&service) {
+            Some(online) if fresh(&service) => head_moved(session, claimed, &service, &online)
+                .await
+                .then_some(online),
+            _ => None,
+        };
+        proofs.insert(service, checked.unwrap_or_else(|| KeptRule::built(proof)));
     }
     // An image this Deployment reuses without its own evidence carries what a Server
     // issued for it under the rule's current generation, as a drain's copy does, and
@@ -2259,13 +2264,35 @@ async fn built_proofs(
             }
         }
     }
-    token_proofs(session, claimed, receipts, run, &mut proofs).await;
-    for (service, proof) in verified {
+    for (service, kept) in online {
         if !proofs.contains(&service) {
-            proofs.insert(service, KeptRule::built(proof));
+            proofs.insert(service, kept);
         }
     }
     proofs
+}
+
+/// Whether a Server, checking `online` while its token is fresh, refuses it under the
+/// rule: the branch moved on from the build's commit. Only then does the Service create
+/// with `online`, and its Server refuses it the same way. A Server that can't answer, or
+/// a token that ran out, keeps the proof the build already holds.
+async fn head_moved(
+    session: &Session,
+    claimed: &Claimed,
+    service: &ServiceName,
+    online: &ployz_core::authority::KeptRule,
+) -> bool {
+    let request = ployz_core::VerifyRuleBuildRequest {
+        proof: (*online.proof).clone(),
+        namespace: claimed.intent.namespace.clone(),
+        service: service.clone(),
+    };
+    match session.verify_rule_build(request).await {
+        Ok(_) => false,
+        Err(error) => {
+            crate::connect::refused_by_enforcement(&error, ployz_core::DEPLOY_RULE_CAPABILITY)
+        }
+    }
 }
 
 /// How long an image token must still be valid for a Deploy to carry it to a Server,
@@ -2325,34 +2352,31 @@ async fn token_proofs(
     claimed: &Claimed,
     receipts: &BTreeMap<ServiceName, BuildReceipt>,
     run: &Run,
-    proofs: &mut crate::deploy::RuleProofs,
-) {
+) -> BTreeMap<ServiceName, ployz_core::authority::KeptRule> {
     use ployz_core::authority::{BuiltImageDigest, CommitSha, KeptRule, RuleEvidence, RuleProof};
+    let mut proofs = BTreeMap::new();
     let Some(signed) = &claimed.rule else {
-        return;
+        return proofs;
     };
     if claimed.image_tokens.is_empty() {
-        return;
+        return proofs;
     }
     let Ok(rule) = signed.open() else {
-        return;
+        return proofs;
     };
     let contract = match session.about().await {
         Ok(contract) => contract,
         Err(error) => {
             tracing::warn!(%error, "could not read the Cluster's keys for a rule's proof");
-            return;
+            return proofs;
         }
     };
     let (Some(ployz_core::Sealing::Held { public_key }), Some(attest)) =
         (contract.sealing, contract.attest)
     else {
-        return;
+        return proofs;
     };
     for (service, token) in &claimed.image_tokens {
-        if proofs.contains(service) {
-            continue;
-        }
         let commit = claimed
             .sources
             .iter()
@@ -2380,6 +2404,7 @@ async fn token_proofs(
             }),
         );
     }
+    proofs
 }
 
 /// The proof each image Service `claimed`'s registry rule covers creates with: the signed

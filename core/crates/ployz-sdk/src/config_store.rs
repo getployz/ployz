@@ -901,14 +901,19 @@ impl ConfigStore {
         #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
         commit: String,
         late: bool,
-        verifying: Vec<String>,
+        verifies: std::collections::HashMap<String, bool>,
     ) -> Result<serde_json::Value> {
         let claims = claims_of(claims)?;
-        let verifying = verifying
+        let verifies = verifies
             .into_iter()
-            .map(|organization| OrganizationId::parse(organization).map_err(rpc_to_napi))
+            .map(|(organization, verifies)| {
+                Ok((
+                    OrganizationId::parse(organization).map_err(rpc_to_napi)?,
+                    verifies,
+                ))
+            })
             .collect::<Result<_>>()?;
-        self.run(move |store| store.github_close_cohort(&claims, &commit, late, &verifying))
+        self.run(move |store| store.github_close_cohort(&claims, &commit, late, &verifies))
             .await
     }
 
@@ -1085,11 +1090,13 @@ impl ConfigStore {
 
     /// End a build at Cloud's `look`: the start limit, the run past its budget, or the
     /// run ended. `"waiting"` while its Machine can't read the grant, or when the start
-    /// limit finds the run checked in, else `{ended: GithubSettled}`, whose `owed` says
+    /// limit finds the run checked in, `"checking"` while no Server that can check its
+    /// image answered and its token still can be, else `{ended: GithubSettled}`, whose `owed` says
     /// the run is owed a cancel. A grant Machine of another Cluster than `expect`'s
     /// fails it at once. A build under a rule ends Built only with what a Server issued
     /// for its image, checked online with `follows.reader` for the head read, unless no
-    /// Server can check one early. Only for run `follows.runId`, the run the caller
+    /// Server can check one early. `follows.unminted` when Cloud couldn't mint the
+    /// private repository's reader: it checks later rather than read the head without one. Only for run `follows.runId`, the run the caller
     /// follows, by worker run `follows.runner`, which must own the Deployment.
     ///
     /// # Errors
@@ -1102,7 +1109,9 @@ impl ConfigStore {
         #[napi(ts_arg_type = "\"start_limit\" | \"budget\" | \"ended\"")] look: serde_json::Value,
         #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
-        #[napi(ts_arg_type = "{ runner: string; runId: number; reader: string | null }")]
+        #[napi(
+            ts_arg_type = "{ runner: string; runId: number; reader: string | null; unminted?: boolean }"
+        )]
         follows: serde_json::Value,
     ) -> Result<serde_json::Value> {
         #[derive(serde::Deserialize)]
@@ -1111,6 +1120,8 @@ impl ConfigStore {
             runner: String,
             run_id: u64,
             reader: Option<String>,
+            #[serde(default)]
+            unminted: bool,
         }
         let (build, connections) = (github_id(&build)?, parse_connections(connections)?);
         let look = decode(look, "Expected a GitHub look")?;
@@ -1119,7 +1130,13 @@ impl ConfigStore {
             runner,
             run_id,
             reader,
+            unminted,
         } = decode(follows, "Expected the run a walk follows")?;
+        let reader = match reader {
+            _ if unminted => ployz::sdk::HeadReader::Unminted,
+            Some(reader) => ployz::sdk::HeadReader::Token(ployz_core::GithubToken::new(reader)),
+            None => ployz::sdk::HeadReader::Anonymous,
+        };
         to_json(
             ployz::sdk::github_finish(
                 Arc::clone(&self.store),
@@ -1129,7 +1146,7 @@ impl ConfigStore {
                 expect,
                 runner,
                 run_id,
-                reader.map(ployz_core::GithubToken::new),
+                reader,
             )
             .await,
         )

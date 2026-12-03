@@ -1068,12 +1068,25 @@ pub async fn github_report(
 /// Why a build passes on when an older builder built another Service of its run instead.
 pub const ONE_SERVICE_PER_RUN: &str = "This push's workflow builds one service per push, so it didn't build this one. Update the workflow under Organization → Builds, then approve the rule again.";
 
+/// What a Server reads a private repository's branch head with, for the early check.
+#[derive(Clone, Debug)]
+pub enum HeadReader {
+    /// The repository is public, or the build isn't checked early.
+    Anonymous,
+    Token(ployz_core::GithubToken),
+    /// Cloud couldn't mint the private repository's reader just now.
+    Unminted,
+}
+
 /// How [`github_finish`] left a build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GithubFinish {
     /// Still on GitHub: its Machine couldn't be reached to read the grant yet.
     Waiting,
+    /// Built, and no Server that can check its image answered yet while its token can
+    /// still be checked: look again soon.
+    Checking,
     /// Where the build is now, built, failed, or pending for the next Builder, and whether
     /// its run is owed a cancel.
     Ended(GithubSettled),
@@ -1108,7 +1121,7 @@ pub async fn github_finish(
     expect: Option<ClusterExpectation>,
     attempt: String,
     run_id: u64,
-    reader: Option<ployz_core::GithubToken>,
+    reader: HeadReader,
 ) -> Result<GithubFinish, RpcError> {
     let build = match store_call(&store, {
         let id = id.clone();
@@ -1208,7 +1221,7 @@ pub async fn github_finish(
                             message: format!("Your server refused the image GitHub built: {why}"),
                         },
                         Checked::Unanswered if checked.still_online() => {
-                            return Ok(GithubFinish::Waiting);
+                            return Ok(GithubFinish::Checking);
                         }
                         Checked::Unanswered | Checked::Unverifiable => built,
                     }
@@ -1271,7 +1284,7 @@ impl Early<'_> {
     async fn check(
         &self,
         pushed: &ployz_core::ImageDigest,
-        reader: Option<ployz_core::GithubToken>,
+        reader: HeadReader,
         connections: Vec<Connection>,
         expect: Option<ClusterExpectation>,
     ) -> Result<Checked, RpcError> {
@@ -1280,6 +1293,11 @@ impl Early<'_> {
         };
         let Some(token) = self.token() else {
             return Ok(Checked::Unverifiable);
+        };
+        let reader = match reader {
+            HeadReader::Anonymous => None,
+            HeadReader::Token(reader) => Some(reader),
+            HeadReader::Unminted => return Ok(Checked::Unanswered),
         };
         let (input, rule) = store_call(self.store, {
             let id = self.id.clone();
@@ -2145,7 +2163,7 @@ mod tests {
             None,
             "runner".into(),
             77,
-            None,
+            HeadReader::Anonymous,
         )
         .await
         .unwrap();
@@ -2177,7 +2195,7 @@ mod tests {
                 &claims,
                 ployz_store::testing::shop::H1,
                 true,
-                &[ployz_store::testing::shop::org()].into(),
+                &[(ployz_store::testing::shop::org(), true)].into(),
             )
             .unwrap();
         let (status, message) = finish(&store, &web).await;

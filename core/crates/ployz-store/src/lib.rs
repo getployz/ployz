@@ -53,7 +53,7 @@ mod typed_address;
 mod variables;
 mod volume;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::RpcError;
 
@@ -727,10 +727,10 @@ impl ConfigStore {
         claims: &GithubClaims,
         commit: &str,
         late: bool,
-        verifying: &BTreeSet<OrganizationId>,
+        verifies: &BTreeMap<OrganizationId, bool>,
     ) -> Result<GithubCohort, RpcError> {
         self.storage
-            .write(|tx| build::github_close_cohort(tx, claims, commit, late, verifying))
+            .write(|tx| build::github_close_cohort(tx, claims, commit, late, verifies))
     }
 
     /// The Organizations whose builds run `run_id` holds.

@@ -1,6 +1,6 @@
 //! Builds handed to a GitHub Actions run, from its dispatch through its check-in and reports to its end.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{
     AutoDeployRule, BuiltImageDigest, CommitApproval, CommitAuthority, Signed,
@@ -128,6 +128,9 @@ pub enum GithubCohort {
     /// A Deployment that builds the commit may still hand the run a build, or none is
     /// handed yet: ask again until the wait runs out.
     Waiting,
+    /// The run holds builds of these Organizations, whose Servers Cloud has not yet
+    /// read for the early check: read them and ask again.
+    Probe { organizations: Vec<OrganizationId> },
     /// The run took these builds, and no later build follows it. `timed_out` when a
     /// Deployment's builds were still starting as the wait ran out.
     Closed {
@@ -1318,15 +1321,16 @@ pub(crate) fn github_run_organizations(
 
 /// The push run `claims` names checks in at `commit`. While a Deployment that builds
 /// the commit may still hand it a build, or none is handed yet, it waits, unless
-/// `late`. Then it takes every build it holds and closes. Of an Organization outside
-/// `verifying`, whose Servers can't check a build early, it takes the first build alone
-/// and passes the others on.
+/// `late`. Then it takes every build it holds and closes. `verifies` is what Cloud read
+/// of each Organization's Servers: of one whose Servers can't check a build early, it
+/// takes the first build alone and passes the others on. Before `late`, one Cloud hasn't
+/// read is named to read first; once late, it is taken as one whose Servers can.
 pub(crate) fn github_close_cohort(
     tx: &mut dyn Tx,
     claims: &GithubClaims,
     commit: &str,
     late: bool,
-    verifying: &BTreeSet<OrganizationId>,
+    verifies: &BTreeMap<OrganizationId, bool>,
 ) -> Result<GithubCohort, RpcError> {
     let run_id: u64 = claims
         .run_id
@@ -1347,14 +1351,23 @@ pub(crate) fn github_close_cohort(
     }
     crate::scope::lock_all(tx, environments)?;
     let mut locked = Vec::with_capacity(held.len());
+    let mut unread = BTreeSet::new();
     for (deployment, services) in &held {
-        locked.push((deployment::load(tx, deployment)?, services));
+        let organization = deployment::organization(tx, deployment)?;
+        if !verifies.contains_key(&organization) {
+            unread.insert(organization.clone());
+        }
+        locked.push((deployment::load(tx, deployment)?, organization, services));
+    }
+    if !late && !unread.is_empty() {
+        return Ok(GithubCohort::Probe {
+            organizations: unread.into_iter().collect(),
+        });
     }
     let at = crate::storage::now().unsigned_abs();
     let mut accepted = Vec::new();
     let mut single = BTreeSet::new();
-    for (stored, services) in &locked {
-        let organization = deployment::organization(tx, &stored.summary.id)?;
+    for (stored, organization, services) in &locked {
         for (service, _) in services.iter() {
             let id = GithubBuildId {
                 deployment: stored.summary.id.clone(),
@@ -1374,7 +1387,7 @@ pub(crate) fn github_close_cohort(
             if !takes {
                 continue;
             }
-            if !verifying.contains(&organization) && !single.insert(organization.clone()) {
+            if verifies.get(organization) == Some(&false) && !single.insert(organization.clone()) {
                 let end = GithubEnd::Unstarted {
                     message: ONE_BUILD_UNVERIFIED.to_owned(),
                 };
