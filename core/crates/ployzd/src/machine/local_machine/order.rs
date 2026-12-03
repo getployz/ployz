@@ -52,6 +52,11 @@ impl Claims {
         self.creates().await
     }
 
+    #[cfg(test)]
+    pub(crate) fn create_lock_handles_for_test(&self) -> usize {
+        Arc::strong_count(&self.creates) - 1
+    }
+
     pub(super) async fn members(&self) -> OwnedMutexGuard<()> {
         Arc::clone(&self.members).lock_owned().await
     }
