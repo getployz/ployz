@@ -136,10 +136,13 @@ def build(run, commands, *, daemon):
     started = time.monotonic()
     destination = Path(run["manifest"]).parent / "artifacts"
     cargo_args = shlex.split(os.environ.get("PLOYZ_VERIFY_CARGO_ARGS", ""))
-    if run.get("rule_builds"):
-        cargo_args += ["--features", "ployzd/verify-faults"]
     names = [*([] if run.get("cli") else ["ployz"]), *(["ployzd"] if daemon == "checkout" else [])]
-    artifacts.binaries(destination, names, cargo_args, commands)
+    if run.get("rule_builds"):
+        artifacts.binaries(destination, [name for name in names if name != "ployzd"], cargo_args, commands)
+        artifacts.binaries(destination, [name for name in names if name == "ployzd"],
+                           [*cargo_args, "--features", "ployzd/verify-faults"], commands)
+    else:
+        artifacts.binaries(destination, names, cargo_args, commands)
     if daemon == "main":
         if not artifacts.fetch_main(artifacts.key("ployzd", shlex.join(cargo_args)), destination, "--daemon checkout to build",
                                     deep=True):
@@ -201,6 +204,8 @@ def select_daemons(run, commands, specs, *, default):
             if name not in names:
                 raise RuntimeError(f"--daemon {spec}: this run has no Machine named {name}")
             chosen[name] = source
+    if run.get("rule_builds") and set(chosen.values()) != {"checkout"}:
+        raise RuntimeError("--rule-builds needs --daemon checkout on every Machine: only it builds ployzd with verify-faults")
     started = time.monotonic()
     versions = {}
     for node in run["machines"]:

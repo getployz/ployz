@@ -72,6 +72,56 @@ class Enrollment(unittest.TestCase):
 
 
 
+class RuleBuilds(unittest.TestCase):
+    """--rule-builds builds ployzd with verify-faults, and only a checkout daemon can carry it."""
+
+    def test_a_cached_daemon_rebuilds_only_the_cli_without_the_daemon_feature(self):
+        artifacts = cluster.artifacts
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fetched, built = [], []
+
+            def fetch(found, destination):
+                fetched.append((found.kind, found.extra))
+                if found.kind != "ployzd":
+                    return None
+                (destination / "ployzd").write_bytes(b"cached ployzd")
+                return dict(revision="cached")
+
+            def harness_build(args, commands, **kwargs):
+                built.append(args)
+                output = root / "target" / (artifacts.cross_target("ployz") or "") / "debug"
+                output.mkdir(parents=True, exist_ok=True)
+                (output / "ployz").write_bytes(b"ployz")
+
+            def commands(args, **kwargs):
+                stdout = json.dumps(dict(target_directory=str(root / "target"))).encode() if args[1] == "metadata" else b"head\n"
+                return cluster.subprocess.CompletedProcess(args, 0, stdout, b"")
+            key = lambda kind, extra="": artifacts.Key(kind, "0" * 32, {}, extra)  # noqa: E731
+            run = dict(manifest=str(root / "run" / "cluster.json"), rule_builds=True, timings={})
+            with unittest.mock.patch.dict(os.environ, {"PLOYZ_VERIFY_CARGO_ARGS": ""}), \
+                 unittest.mock.patch.object(artifacts, "key", key), \
+                 unittest.mock.patch.object(artifacts, "fetch", fetch), \
+                 unittest.mock.patch.object(artifacts, "harness_build", harness_build), \
+                 unittest.mock.patch.object(artifacts, "store"), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                cluster.build(run, commands, daemon="checkout")
+        self.assertIn(("ployzd", "--features ployzd/verify-faults"), fetched)
+        self.assertEqual(len(built), 1)
+        self.assertIn("ployz", built[0])
+        self.assertNotIn("ployzd", built[0])
+        self.assertFalse([arg for arg in built[0] if "verify-faults" in arg], built[0])
+
+    def test_any_daemon_but_the_checkout_is_refused_before_it_is_fetched(self):
+        run = dict(rule_builds=True, timings={}, machines=[dict(name="machine-1"), dict(name="machine-2")])
+        for specs in (["main"], ["machine-2=v0.3.1"], ["0.3.1"]):
+            with self.subTest(specs=specs), \
+                 unittest.mock.patch.object(cluster.releases, "resolve") as resolve, \
+                 self.assertRaisesRegex(RuntimeError, "--rule-builds needs --daemon checkout"):
+                cluster.select_daemons(run, None, specs, default="checkout")
+            resolve.assert_not_called()
+
+
 class PublicIp(unittest.TestCase):
     """A Server's public IP is the address the internet reaches it on, or none."""
 
