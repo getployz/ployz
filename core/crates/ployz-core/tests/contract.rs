@@ -1513,6 +1513,7 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
         RpcResponse::from(VolumeInventory {
             volumes: vec![volume.clone()],
             failures: Vec::new(),
+            incarnations: Vec::new(),
         })
         .decode::<op::ListVolumes>()
         .unwrap()

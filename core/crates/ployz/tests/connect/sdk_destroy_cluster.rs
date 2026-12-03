@@ -23,13 +23,13 @@ impl ClusterLoss {
     fn all(&self) -> Vec<DataLoss> {
         vec![
             DataLoss::DockerVolume {
-                id: self.shop_data.clone(),
+                id: self.shop_data.clone().into(),
             },
             DataLoss::DockerVolume {
-                id: self.shop_logs.clone(),
+                id: self.shop_logs.clone().into(),
             },
             DataLoss::DockerVolume {
-                id: self.scratch.clone(),
+                id: self.scratch.clone().into(),
             },
         ]
     }

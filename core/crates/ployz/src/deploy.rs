@@ -7,9 +7,10 @@ use std::{
 use ployz_core::{
     BridgeEndpointCapacity, ContainerObservation, ContainerRuntimeObservation, DockerVolume,
     DockerVolumeId, DockerVolumeName, IngressHost, MachineFailure, MachineId, MachineName,
-    MachineObservation, Namespace, PartialResult, PlacementConstraint,
+    MachineObservation, Namespace, ObservedVolume, PartialResult, PlacementConstraint,
     ProvisionedVolumeMaximumBytes, QualifiedService, Region, RpcError, RpcErrorCode, ServiceName,
-    ServiceObservation, VolumeInventory, VolumeObservationFailure, derive_services,
+    ServiceObservation, VolumeIncarnation, VolumeInventory, VolumeObservationFailure,
+    derive_services,
 };
 use thiserror::Error;
 
@@ -70,6 +71,7 @@ pub(crate) fn is_active_runtime(runtime: &ContainerRuntimeObservation) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VolumeSnapshot {
     observations: Vec<DockerVolume>,
+    incarnations: BTreeMap<DockerVolumeId, VolumeIncarnation>,
     named_failures: Vec<VolumeObservationFailure>,
     machine_failures: Vec<MachineFailure<RpcError>>,
     omissions: Vec<MachineId>,
@@ -86,19 +88,31 @@ impl VolumeSnapshot {
         } = partial;
         let mut observations = Vec::new();
         let mut named_failures = Vec::new();
+        let mut incarnations = BTreeMap::new();
         for success in successes {
+            incarnations.extend(success.value.incarnations.into_iter().map(|entry| {
+                (
+                    DockerVolumeId {
+                        machine_id: success.machine_id,
+                        name: entry.name,
+                    },
+                    entry.incarnation,
+                )
+            }));
             observations.extend(success.value.volumes);
             named_failures.extend(success.value.failures);
         }
-        Self::try_from_parts(observations, named_failures, machine_failures, omissions).map_err(
-            |error| {
-                RpcError::internal(format!(
-                    "invalid Docker Volume snapshot: {}",
-                    error_chain::row(&error)
-                ))
-                .with_details(error.details)
-            },
-        )
+        let mut snapshot =
+            Self::try_from_parts(observations, named_failures, machine_failures, omissions)
+                .map_err(|error| {
+                    RpcError::internal(format!(
+                        "invalid Docker Volume snapshot: {}",
+                        error_chain::row(&error)
+                    ))
+                    .with_details(error.details)
+                })?;
+        snapshot.incarnations = incarnations;
+        Ok(snapshot)
     }
 
     /// Build a validated complete snapshot containing only successful observations.
@@ -130,6 +144,7 @@ impl VolumeSnapshot {
     ) -> Result<Self, RpcError> {
         let snapshot = Self {
             observations,
+            incarnations: BTreeMap::new(),
             named_failures,
             machine_failures,
             omissions,
@@ -207,6 +222,11 @@ impl VolumeSnapshot {
     #[must_use]
     pub fn observations(&self) -> &[DockerVolume] {
         &self.observations
+    }
+
+    pub(crate) fn observed(&self, id: DockerVolumeId) -> ObservedVolume {
+        let incarnation = self.incarnations.get(&id).cloned().into();
+        ObservedVolume { id, incarnation }
     }
 
     pub(crate) fn known_ids(&self) -> impl Iterator<Item = &DockerVolumeId> {

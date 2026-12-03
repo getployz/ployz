@@ -12,7 +12,8 @@ fn docker_volume_data_loss_carries_machine_and_name() {
         id: DockerVolumeId {
             machine_id: machine_id('a'),
             name: DockerVolumeName::parse("data").unwrap(),
-        },
+        }
+        .into(),
     };
     let encoded = serde_json::to_value(&loss).unwrap();
     assert_eq!(
@@ -77,8 +78,51 @@ fn require_names_fresh_loss_the_confirmation_omitted() {
     assert_eq!(
         fresh.require(&confirmation).unwrap_err(),
         UnconfirmedDataLoss {
-            missing: vec![volume('a', "logs")]
+            missing: vec![volume('a', "logs")],
+            remade: Vec::new(),
         }
+    );
+}
+
+#[test]
+fn a_volume_made_again_since_the_confirmation_is_not_covered_by_it() {
+    let copy = |generation: u64| {
+        let DataLoss::DockerVolume { mut id } = volume('a', "data");
+        id.incarnation =
+            ployz_core::VolumeMatch::Exact(ployz_core::VolumeIncarnation::zfs(7, generation));
+        DataLoss::DockerVolume { id }
+    };
+    let reviewed = ObservedDataLoss {
+        data_loss: vec![copy(1)],
+    };
+    let confirmation = reviewed.confirm_names(["data"]).unwrap();
+    let moved_back = ObservedDataLoss {
+        data_loss: vec![copy(2)],
+    };
+
+    let refused = moved_back.require(&confirmation).unwrap_err();
+    assert_eq!(refused.remade, vec![copy(2)]);
+    assert!(reviewed.require(&confirmation).is_ok());
+}
+
+#[test]
+fn a_yes_to_a_name_alone_needs_asking_again_once_its_copy_can_be_told() {
+    let by_name = ObservedDataLoss {
+        data_loss: vec![volume('a', "data")],
+    };
+    let confirmation = by_name.confirm_names(["data"]).unwrap();
+    let DataLoss::DockerVolume { mut id } = volume('a', "data");
+    id.incarnation = ployz_core::VolumeMatch::Exact(ployz_core::VolumeIncarnation::zfs(7, 1));
+    let exact = ObservedDataLoss {
+        data_loss: vec![DataLoss::DockerVolume { id }],
+    };
+
+    let refused = exact.require(&confirmation).unwrap_err();
+    assert_eq!(refused.remade, exact.data_loss);
+    assert!(
+        exact
+            .require(&exact.confirmed_for_teardown(&confirmation))
+            .is_ok()
     );
 }
 
@@ -109,6 +153,7 @@ fn unconfirmed_data_loss_names_missing_identities_in_the_rpc_error() {
     let missing = vec![volume('a', "logs")];
     let error = UnconfirmedDataLoss {
         missing: missing.clone(),
+        remade: Vec::new(),
     }
     .into_rpc_error();
     assert_eq!(error.code, RpcErrorCode::InvalidArgument);
@@ -163,7 +208,8 @@ fn confirm_names_returns_every_observed_identity_the_names_omit() {
     assert_eq!(
         observed.confirm_names(["data"]).unwrap_err(),
         UnconfirmedDataLoss {
-            missing: vec![volume('a', "logs")]
+            missing: vec![volume('a', "logs")],
+            remade: Vec::new(),
         }
     );
 }
@@ -183,7 +229,8 @@ fn volume(machine: char, name: &str) -> DataLoss {
         id: DockerVolumeId {
             machine_id: machine_id(machine),
             name: DockerVolumeName::parse(name).unwrap(),
-        },
+        }
+        .into(),
     }
 }
 

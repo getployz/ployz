@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::error::RpcError;
-use crate::{DockerVolume, DockerVolumeId, DockerVolumeName};
+use crate::{DockerVolume, DockerVolumeId, DockerVolumeName, VolumeIncarnation};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListVolumesRequest {}
@@ -11,6 +11,18 @@ pub struct ListVolumesRequest {}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RemoveVolumeRequest {
     pub name: DockerVolumeName,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Remove the Docker Volume `name` only while it is still the copy `incarnation` names.
+/// The Machine answers `not_found` when no Volume has the name, and refuses `conflict`
+/// with `details.reason` `volume_changed` and the copy it `found` when the name
+/// designates another copy now.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RemoveVolumeExactRequest {
+    pub name: DockerVolumeName,
+    pub incarnation: VolumeIncarnation,
     #[serde(default)]
     pub force: bool,
 }
@@ -30,6 +42,17 @@ pub struct VolumeInventory {
     pub volumes: Vec<DockerVolume>,
     #[serde(default)]
     pub failures: Vec<VolumeObservationFailure>,
+    /// The copy each listed Volume's name designates, for those whose copy this Machine
+    /// can tell apart. A Machine lists them only when it serves
+    /// `ployz.volume.remove-exact.v1`, so a Volume named here can be removed by its copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub incarnations: Vec<VolumeIncarnationEntry>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct VolumeIncarnationEntry {
+    pub name: DockerVolumeName,
+    pub incarnation: VolumeIncarnation,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
