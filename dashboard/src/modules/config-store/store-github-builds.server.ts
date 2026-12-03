@@ -16,7 +16,7 @@ import { deploymentOfBuild, githubBuildId } from "#/modules/github/github-build-
 import { verifyGithubOidcToken } from "#/modules/github/github-oidc.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { installationRefusal } from "#/modules/github/github-token.server";
-import { enqueueEvent } from "#/modules/inngest/outbox.server";
+import { enqueueEventOnce } from "#/modules/inngest/outbox.server";
 import { createGithubBuildRunCompletedEvent, githubRunEndedId } from "#/modules/github/github.events";
 import type { ConfigDeploymentAdmittedEventData } from "#/modules/config-store/config-store.events";
 import { requirements } from "#/modules/runtime/daemon-compat";
@@ -147,7 +147,7 @@ export const stopGithubInstallationBuilds = Effect.fn("ConfigStore.stopGithubIns
         const github = yield* heldGithubBuild(`${deploymentId}.${build.service}`).pipe(
           Effect.catchIf(refusedWith("not_found"), () => Effect.succeed(null)));
         if (github === null || github.status !== "building" || github.run.installation_id !== installationId) continue;
-        yield* enqueueEvent(createGithubBuildRunCompletedEvent({ id: `stopped-${github.id}`, runId: github.run.run_id }));
+        yield* enqueueEventOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(github.run.run_id), runId: github.run.run_id }));
         stopped.push(github.id);
       }
     }
@@ -546,7 +546,7 @@ const runEnded = (build: GithubBuild) => githubRunCompleted({
  * worker attempt `attempt`: the Store refuses any end from an attempt that no longer owns the Deployment.
  */
 export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
-  organizationId: string, target: StoreGithubTarget, seen: { ended: boolean; startLimit: boolean }, attempt: string, runId: number,
+  organizationId: string, target: StoreGithubTarget, seen: { startLimit: boolean }, attempt: string, runId: number,
 ) {
   const store = yield* cloudStore;
   const build = yield* heldGithubBuild(target.build);
@@ -573,11 +573,11 @@ export const checkStoreGithubBuild = Effect.fn("StoreGithub.check")(function* (
   });
   if (build.checked_in_at !== null && Date.now() - build.checked_in_at * 1000 > GITHUB_RUN_BUDGET_MS) return yield* finish("budget");
   if (build.grant === null) {
-    if (seen.ended || (yield* runEnded(build))) return yield* finish("ended");
+    if (yield* runEnded(build)) return yield* finish("ended");
     if (!seen.startLimit) return "waiting" as const;
     return yield* finish("start_limit");
   }
-  if (seen.ended || build.ended !== null || (yield* runEnded(build))) return yield* finish("ended");
+  if (build.ended !== null || (yield* runEnded(build))) return yield* finish("ended");
   return "waiting" as const;
 });
 
@@ -592,8 +592,7 @@ const runnerClaims = Effect.fn("StoreGithub.claims")(function* (request: Request
   const token = bearerToken(request.headers);
   if (!token) return yield* new Unauthorized();
   const claims = yield* verifyGithubOidcToken(token, config.app.url.origin).pipe(Effect.mapError(() => new Unauthorized()));
-  const runner = { repository_id: claims.repository_id, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
-  return { claims: runner, runAttempt: claims.run_attempt };
+  return { repository_id: claims.repository_id, job_workflow_ref: claims.job_workflow_ref, run_id: claims.run_id, event_name: claims.event_name } satisfies GithubClaims;
 });
 
 const passedOn = () => new Conflict({ message: "GitHub passed this build to the next Builder." });
@@ -628,7 +627,7 @@ const holderOf = Effect.fn("StoreGithub.holder")(function* (text: string) {
  * version that computed it, and the one-Service deployment whose variables carry the build secrets.
  */
 export const checkInStoreGithubBuild = Effect.fn("StoreGithub.checkIn")(function* (request: Request, buildId: string, text: string) {
-  const { claims } = yield* runnerClaims(request);
+  const claims = yield* runnerClaims(request);
   const holder = yield* holderOf(text);
   const store = yield* cloudStore;
   return yield* Effect.gen(function* () {
@@ -647,7 +646,7 @@ const MAX_STEPS_REPORT_BYTES = 16 * 1024 * 1024;
  * build at once, its grant ended and its receipt written, and wakes the walk.
  */
 export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(function* (request: Request, buildId: string, text: string) {
-  const { claims, runAttempt } = yield* runnerClaims(request);
+  const claims = yield* runnerClaims(request);
   if (text.length > MAX_STEPS_REPORT_BYTES) return yield* new Validation({ message: "The report is too large." });
   const report: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new Validation({ message: "The report is not Build Steps." }) });
   const store = yield* cloudStore;
@@ -663,7 +662,7 @@ export const recordStoreGithubBuildSteps = Effect.fn("StoreGithub.steps")(functi
       );
     }
     if (reported.ended) {
-      yield* enqueueEvent(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id, runAttempt), runId: build.run.run_id })).pipe(
+      yield* enqueueEventOnce(createGithubBuildRunCompletedEvent({ id: githubRunEndedId(build.run.run_id), runId: build.run.run_id })).pipe(
         Effect.catch((error) => Effect.logWarning("Could not wake the walk for a reported GitHub build.", error)),
       );
     }
@@ -699,7 +698,7 @@ const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: Github
  * Sealed values sealed. Cloud relays them; the runner and the grant Machine check each.
  */
 export const checkInRuleBuild = Effect.fn("StoreGithub.ruleCheckIn")(function* (request: Request, text: string) {
-  const { claims } = yield* runnerClaims(request);
+  const claims = yield* runnerClaims(request);
   if (text.length > MAX_CHECK_IN_BYTES) return yield* new Validation({ message: "The check-in is not a commit." });
   const { commit } = yield* Schema.decodeUnknownEffect(RuleCheckInBody)(text).pipe(
     Effect.mapError(() => new Validation({ message: "The check-in is not a commit." })),
@@ -720,7 +719,7 @@ const MAX_GRANT_ASK_BYTES = 16 * 1024;
  * token that only reads the repository, for the Machine's own read of the branch head.
  */
 export const grantRuleBuild = Effect.fn("StoreGithub.ruleGrant")(function* (request: Request, buildId: string, text: string) {
-  const { claims } = yield* runnerClaims(request);
+  const claims = yield* runnerClaims(request);
   if (text.length > MAX_GRANT_ASK_BYTES) return yield* new Validation({ message: "The grant ask is too large." });
   const ask: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: () => new Validation({ message: "The grant ask is not JSON." }) });
   const store = yield* cloudStore;

@@ -208,11 +208,11 @@ async function walkGithub(
   for (let check = 0; ; check += 1) {
     if (!(await step.run(`github-open-${key}-${check}`, () => runEffect(storeGithubBuildOpen(target))))) return null;
     const startLimit = check === 0 && target.hasNext;
-    const ended = await step.waitForEvent(`github-wait-${key}-${check}`, {
+    await step.waitForEvent(`github-wait-${key}-${check}`, {
       event: githubBuildRunCompleted.name, if: `async.data.runId == ${started.runId}`,
       timeout: startLimit ? `${START_WITHIN_MINUTES}m` : GITHUB_CHECK_INTERVAL,
     });
-    const seen = { ended: ended !== null, startLimit };
+    const seen = { startLimit };
     const runId = started.runId;
     const found = await step.run(`github-check-${key}-${check}`, () => runEffect(checkStoreGithubBuild(organizationId, target, seen, attempt, runId)));
     if (found === "done") return null;

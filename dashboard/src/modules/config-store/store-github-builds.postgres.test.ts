@@ -11,10 +11,10 @@ import { callStore, gatherTrusted } from "#/modules/config-store/config-store.se
 import { permissionsOf } from "#/modules/organization/permissions";
 import {
   cancelStoreGithubBuilds, checkInRuleBuild, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
-  storeGithubBuildOpen,
+  stopGithubInstallationBuilds, storeGithubBuildOpen,
 } from "#/modules/config-store/store-github-builds.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
-import { failStoreDeploymentUnrun } from "#/modules/config-store/store-deployment.server";
+import { failStoreDeploymentUnrun, recordStoreDeploymentRun } from "#/modules/config-store/store-deployment.server";
 import { GithubOidcKeys } from "#/modules/github/github-oidc.server";
 import { GITHUB_BUILD_WORKFLOW_PATH } from "#/modules/github/github-build-workflow";
 import { handleGithubWebhookRequest } from "#/routes/api/github/-webhook.handler";
@@ -48,13 +48,13 @@ const ISSUER = "https://token.actions.githubusercontent.com";
 
 const signing = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...signing.publicKey.export({ format: "jwk" }), kid: "key-1" };
-type RunnerClaims = { repository_id: string; job_workflow_ref: string; run_id: string; run_attempt: string; event_name: string };
+type RunnerClaims = { repository_id: string; job_workflow_ref: string; run_id: string; event_name: string };
 /** A GitHub Actions OIDC token for the dispatched run, with `claims` overriding any claim. */
 function oidcToken(claims: Partial<RunnerClaims> = {}, key: crypto.KeyObject = signing.privateKey) {
   const part = (json: string) => Buffer.from(json).toString("base64url");
   const body = `${part(JSON.stringify({ alg: "RS256", kid: "key-1" }))}.${part(JSON.stringify({
     iss: ISSUER, aud: "http://localhost:3000", exp: Math.floor(Date.now() / 1000) + 300,
-    repository_id: "42", job_workflow_ref: WORKFLOW, run_id: String(RUN), run_attempt: "1", event_name: "workflow_dispatch", ...claims,
+    repository_id: "42", job_workflow_ref: WORKFLOW, run_id: String(RUN), event_name: "workflow_dispatch", ...claims,
   }))}`;
   return `${body}.${crypto.sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
 }
@@ -68,13 +68,13 @@ const dispatchedRun = (runId: number): GithubDispatchedBuild =>
  * GitHub with `acme/web` (42) through installation 7: its build workflow as `workflow` says on each look, and each
  * dispatch starting the run `dispatch` names. Every run is in progress and takes a cancel.
  */
-function acmeGithub(answers: { workflow: () => GithubBuildWorkflowFile; dispatch?: () => number }) {
+function acmeGithub(answers: { workflow: () => GithubBuildWorkflowFile; dispatch?: () => number; completed?: boolean }) {
   const { dispatch } = answers;
   const api = fakeGithubApi({ "/repos/acme/web": { id: 42, full_name: "acme/web" } });
   const authority = fakeGithubAuthority({
     buildWorkflow: () => Effect.sync(answers.workflow),
     dispatchBuild: () => dispatch === undefined ? Effect.die("no dispatch in this test") : Effect.sync(() => dispatchedRun(dispatch())),
-    buildRun: ({ runId }) => Effect.succeed({ id: runId, url: dispatchedRun(runId).runUrl, headSha: HEAD, event: "workflow_dispatch", status: "in_progress", conclusion: null }),
+    buildRun: ({ runId }) => Effect.succeed({ id: runId, url: dispatchedRun(runId).runUrl, headSha: HEAD, event: "workflow_dispatch", ...(answers.completed ? { status: "completed", conclusion: "success" } : { status: "in_progress", conclusion: null }) }),
     cancelBuild: () => Effect.void,
   });
   const cancelsOf = (runId: number) => authority.calls.filter((call) => call.operation === "cancelBuild" && call.input.runId === runId).length;
@@ -268,7 +268,7 @@ it.live(
       expect(yield* provided(Effect.flip(recordStoreGithubBuildSteps(request(oidcToken({ run_id: "9105" })), held, JSON.stringify({ from: 0, events: [] })))))
         .toMatchObject({ _tag: "Forbidden", message: "GitHub account `acme` was disconnected" });
       expect(yield* Effect.promise(() => store.githubBuild(held))).toMatchObject({ held: { status: "building" } });
-      const look = yield* provided(checkStoreGithubBuild(ORGANIZATION, { ...target, build: held }, { ended: false, startLimit: false }, ATTEMPT, 9105));
+      const look = yield* provided(checkStoreGithubBuild(ORGANIZATION, { ...target, build: held }, { startLimit: false }, ATTEMPT, 9105));
       expect(look).toEqual({ failed: "GitHub account `acme` was disconnected" });
       // The walk fails the Deployment with why, and its stop then ends the build GitHub held.
       yield* provided(failStoreDeploymentUnrun(ORGANIZATION, ENVIRONMENT, disconnected, "1", "GitHub account `acme` was disconnected"));
@@ -310,7 +310,7 @@ it.live("a build that checked in reports its steps until its Organization discon
 
 it.live("a Store build's start, check-in and finish reach a Server of the pairing's Cluster once its Sealing Key is known, as a Deploy does, and log one they left", () =>
   Effect.gen(function* () {
-    const services = yield* storeTestCloud(github.services);
+    const services = yield* storeTestCloud(acmeGithub({ workflow: () => activeWorkflow, completed: true }).services);
     const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(
       Effect.provide(services),
       Effect.provideService(GithubOidcKeys, { keys: Effect.succeed([jwk]) }),
@@ -359,13 +359,13 @@ it.live("a Store build's start, check-in and finish reach a Server of the pairin
     expect(yield* provided(recordStoreGithubBuildSteps(runner("steps"), BUILD, JSON.stringify({ from: 0, events: [] }))))
       .toEqual({ received: 1 });
     expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, ATTEMPT, RUN);
-    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, { ...target, installationId: 7 }, { ended: true, startLimit: false }, ATTEMPT, RUN)))
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, { ...target, installationId: 7 }, { startLimit: false }, ATTEMPT, RUN)))
       .toBe("done");
     expect(githubFinish).toHaveBeenCalledTimes(2);
     expect(githubFinish).toHaveBeenLastCalledWith(BUILD, "ended", servers, expectation, ATTEMPT, RUN);
   }), 60_000);
 
-it.live("a run attempt's end wakes the walk once when its runner's report and GitHub's workflow_run arrive together", () =>
+it.live("a GitHub run's end wakes the walk once when its runner's report, GitHub's workflow_run and a disconnect's stop race", () =>
   Effect.gen(function* () {
     const inngest = new Inngest({ id: "store-github-run-ended" });
     const sent = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
@@ -387,12 +387,13 @@ it.live("a run attempt's end wakes the walk once when its runner's report and Gi
     yield* Effect.promise(() => store.githubDispatched(BUILD, {
       run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
     }));
+    yield* provided(recordStoreDeploymentRun("walk-1", { organizationId: ORGANIZATION, environmentId: ENVIRONMENT, deploymentId: DEPLOYMENT }));
 
     const secret = Redacted.value((yield* provided(AppConfig)).github.appWebhookSecret);
-    const body = JSON.stringify({ action: "completed", workflow_run: { id: RUN, run_attempt: 2, path: GITHUB_BUILD_WORKFLOW_PATH } });
-    const [, answered] = yield* provided(Effect.all([
+    const body = JSON.stringify({ action: "completed", workflow_run: { id: RUN, path: GITHUB_BUILD_WORKFLOW_PATH } });
+    const [, answered, stopped] = yield* provided(Effect.all([
       recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${BUILD}/steps`, {
-        method: "POST", headers: { authorization: `Bearer ${oidcToken({ run_attempt: "2" })}` },
+        method: "POST", headers: { authorization: `Bearer ${oidcToken()}` },
       }), BUILD, JSON.stringify({ from: 0, events: [] })),
       handleGithubWebhookRequest(new Request("http://localhost/api/github/webhook", {
         method: "POST",
@@ -403,11 +404,35 @@ it.live("a run attempt's end wakes the walk once when its runner's report and Gi
         },
         body,
       })),
+      stopGithubInstallationBuilds(7, [ORGANIZATION]),
     ], { concurrency: "unbounded" }));
     expect(answered.status).toBe(200);
+    expect(stopped).toEqual([BUILD]);
 
     const ended = sent.mock.calls.map(([event]) => event).filter((event) => !Array.isArray(event) && event.name === "github/build-run.completed");
-    expect(ended).toHaveLength(1);
+    expect(ended).toEqual([{ id: `github-run-${RUN}`, name: "github/build-run.completed", data: { runId: RUN } }]);
+  }), 60_000);
+
+it.live("a wake for a run GitHub still runs, and the Store hasn't seen end, leaves the build building", () =>
+  Effect.gen(function* () {
+    const services = yield* storeTestCloud(github.services);
+    const provided = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(Effect.provide(services));
+    const githubFinish = vi.spyOn(yield* provided(cloudStore), "githubFinish");
+    yield* provided(Effect.all([seedStoreOrganization(ORGANIZATION), enrollStoreServer(ORGANIZATION)]));
+    const store = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
+    yield* Effect.promise(() => store.write(ORGANIZATION, {
+      command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
+    }, acmeWeb()));
+    yield* Effect.promise(() => store.githubBegin(DEPLOYMENT, ATTEMPT));
+    yield* Effect.promise(() => store.pinSources(DEPLOYMENT, { web: HEAD }, ATTEMPT));
+    yield* Effect.promise(() => store.githubDispatched(BUILD, {
+      run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
+    }));
+
+    const target = { build: BUILD, service: "web", repository: "acme/web", repositoryId: 42, installationId: 7, hasNext: true };
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: false }, ATTEMPT, RUN))).toBe("waiting");
+    expect(githubFinish).not.toHaveBeenCalled();
+    expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toMatchObject({ held: { status: "building" } });
   }), 60_000);
 
 it.live("a build GitHub passed on before its run checked in is no longer GitHub's, even once the next Builder claims it", () =>
@@ -444,7 +469,7 @@ it.live("a build GitHub passed on before its run checked in is no longer GitHub'
       expect(yield* provided(Effect.flip(recordStoreGithubBuildSteps(runner(), BUILD, JSON.stringify({ from: 0, events: [] })))))
         .toMatchObject(passedOn);
       expect(yield* provided(storeGithubBuildOpen(target))).toBe(false);
-      expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { ended: true, startLimit: false }, ATTEMPT, RUN))).toBe("done");
+      expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: false }, ATTEMPT, RUN))).toBe("done");
     });
     yield* late;
 
@@ -491,7 +516,7 @@ it.live("the start limit keeps a run whose check-in commits while it looks, and 
     const target = { build: BUILD, service: "web", repository: "acme/web", repositoryId: 42, installationId: 7, hasNext: true };
     const cancelledBefore = github.cancelsOf(RUN);
 
-    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { ended: false, startLimit: true }, ATTEMPT, RUN))).toBe("waiting");
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: true }, ATTEMPT, RUN))).toBe("waiting");
     expect(github.cancelsOf(RUN)).toBe(cancelledBefore);
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toMatchObject({ held: { status: "building", grant } });
   }), 60_000);
@@ -528,7 +553,7 @@ it.live("a record whose first try handed the build to the run and lost its answe
     expect([dispatches, cancels()]).toEqual([1, 0]);
     expect(yield* provided(storeGithubBuildOpen(target))).toBe(true);
     // The run never checks in: the start limit passes it on, and the Servers are next.
-    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { ended: false, startLimit: true }, ATTEMPT, RUN))).toBe("done");
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: true }, ATTEMPT, RUN))).toBe("done");
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toEqual({ passed_on: { why: "no runner started the build in time" } });
     expect(yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: DEPLOYMENT }))).toMatchObject({
       builds: [{ service: "web", status: "pending", message: "no runner started the build in time" }],
@@ -573,7 +598,7 @@ it.live("a record whose first try commits under its retry follows that one run, 
     expect(cancelsOf(RUN)).toBe(0);
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toMatchObject({ held: { status: "building", run: { run_id: RUN } } });
     // Run 9001 never checks in: the start limit passes it on, and the Servers are next.
-    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { ended: false, startLimit: true }, ATTEMPT, RUN))).toBe("done");
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: true }, ATTEMPT, RUN))).toBe("done");
     expect(yield* Effect.promise(() => store.githubBuild(BUILD))).toEqual({ passed_on: { why: "no runner started the build in time" } });
   }), 60_000);
 

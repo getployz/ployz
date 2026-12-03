@@ -983,13 +983,12 @@ it.live("an outranked run's look at the newer run's build ends nothing, and that
     yield* provided(recordStoreDeploymentRun("worker-run", failedData));
     expect(yield* provided(startStoreGithubBuild(ORGANIZATION, target))).toEqual({ kind: "dispatched", runId: RUN });
     // Run A's walk looks at the start limit, past B's begin, at the run B's build holds: the Store refuses its end.
-    for (const seen of [{ ended: false, startLimit: true }, { ended: true, startLimit: false }]) {
-      expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, seen, "cloud-worker-old", RUN))).toBe("done");
-    }
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: true }, "cloud-worker-old", RUN))).toBe("done");
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: false }, "cloud-worker-old", RUN))).toBe("waiting");
     expect(yield* web()).toMatchObject({ status: "building" });
     expect(cancelled).toEqual([]);
     // B's own look at the start limit passes the build on, owing its run the cancel it then makes.
-    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { ended: false, startLimit: true }, ATTEMPT, RUN))).toBe("done");
+    expect(yield* provided(checkStoreGithubBuild(ORGANIZATION, target, { startLimit: true }, ATTEMPT, RUN))).toBe("done");
     expect(yield* web()).toMatchObject({ status: "pending", message: "no runner started the build in time" });
     expect(cancelled).toEqual([RUN]);
     expect(yield* provided(cancelOwedGithubRuns())).toEqual({ owed: 0, left: 0 });

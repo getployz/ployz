@@ -104,11 +104,11 @@ export const createGithubBuildRunCompletedEvent = ({ id, runId }: { id: string; 
   ({ id, ...githubBuildRunCompleted.create({ runId }) }) as const;
 
 /**
- * The id of a run attempt's end, the same from its runner's final report and from GitHub's `workflow_run`, so Inngest
- * keeps the first: a walk over several builds stops for good when one build's end reaches it twice at once
+ * The one wake a GitHub run gets, whether its runner's final report, GitHub's `workflow_run` or Cloud's stop brings it:
+ * a walk over several builds stops for good when one build's end reaches it twice at once
  * (https://github.com/inngest/inngest/issues/5216).
  */
-export const githubRunEndedId = (runId: number, runAttempt: number) => `github-run-${runId}-${runAttempt}`;
+export const githubRunEndedId = (runId: number) => `github-run-${runId}`;
 
 export type GithubInstallationWebhookEventData = typeof githubInstallationReceived.schema.Type;
 export type GithubInstallationRepositoriesWebhookEventData = typeof githubInstallationRepositoriesReceived.schema.Type;
