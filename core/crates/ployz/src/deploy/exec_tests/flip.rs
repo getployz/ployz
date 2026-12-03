@@ -4966,3 +4966,72 @@ fn recorded(
     }
     steps
 }
+
+/// What a Server's daemon claims of the fence, in its Machine row.
+#[derive(Clone, Copy, Debug)]
+enum Claims {
+    Fence,
+    Lacks,
+    Nothing,
+}
+
+/// The plan that scales `client`'s copies of `api`, one per Server, to one, from a
+/// snapshot where the first Server claims `first` and every other claims the fence.
+fn scaled_to_one(client: &Scripted, first: Claims) -> crate::deploy::DeployPlan {
+    let mut snapshot = client.snapshot();
+    let copies = u32::try_from(snapshot.containers.len()).unwrap();
+    for copy in &mut snapshot.containers {
+        copy.try_update(|parts| {
+            parts.resolved_spec.mode = ployz_core::ServiceMode::Replicated {
+                replicas: std::num::NonZeroU32::new(copies).unwrap(),
+            };
+        })
+        .unwrap();
+    }
+    for (index, observed) in snapshot.machines.iter_mut().enumerate() {
+        let claims = if index == 0 { first } else { Claims::Fence };
+        observed.machine.runtime.capabilities = match claims {
+            Claims::Fence => BTreeSet::from([ployz_core::GONE_FENCED_CAPABILITY.to_owned()]),
+            Claims::Lacks => BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
+            Claims::Nothing => BTreeSet::new(),
+        };
+    }
+    let intent = crate::deploy::DeployIntent::apply_one(
+        test_namespace(),
+        unchanged_api(),
+        crate::deploy::PlanOptions::default(),
+    );
+    crate::deploy::plan_deploy(&intent, &snapshot).unwrap()
+}
+
+/// A Deploy stops waiting for proxies to drop a Service's old copies only when every Server
+/// fences a removed copy and the Service retires few enough that a proxy still listing them
+/// all retries onto a live one.
+#[test]
+fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait() {
+    let cases = [
+        (5, Claims::Fence, true),
+        (6, Claims::Fence, false),
+        (5, Claims::Lacks, false),
+        (5, Claims::Nothing, false),
+    ];
+    for (copies, first, fenced) in cases {
+        let mut client = Scripted::new(Vec::new());
+        for index in 1..=copies {
+            let hex = char::from_digit(index, 16).unwrap();
+            client = client.with_copy(&machine(hex), &container(hex), CopyRotation::In);
+        }
+        let plan = scaled_to_one(&client, first);
+        let removals = plan
+            .operations()
+            .iter()
+            .filter(|operation| matches!(operation, DeployOperation::RemoveContainer { .. }))
+            .count();
+        assert_eq!(removals, copies as usize - 1, "{copies} copies");
+        assert_eq!(
+            plan.facts().fenced.contains(&api()),
+            fenced,
+            "{copies} copies, first Server claims {first:?}"
+        );
+    }
+}

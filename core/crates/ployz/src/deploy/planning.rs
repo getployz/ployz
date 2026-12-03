@@ -153,6 +153,72 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    /// The Services whose old copies this Deploy removes once it took them Out, without
+    /// waiting for every proxy to drop them. See [`fenced`].
+    pub(super) fenced: BTreeSet<QualifiedService>,
+}
+
+/// The most copies of one Service a Deploy retires without waiting for every proxy to drop
+/// them. Caddy skips an upstream after 2 failed dials, and a proxy listing `n` upstreams
+/// retries up to `2·(n−1)` times, capped at 8, so a proxy still listing every retired copy
+/// reaches a live one only while it lists at most 4.
+const FENCED_RETIREMENTS: usize = 4;
+
+/// The Services a Deploy retires without waiting for every proxy to drop their old copies:
+/// every Server in the snapshot advertises [`ployz_core::GONE_FENCED_CAPABILITY`], so it
+/// fences a removed copy's address and its proxy retries a refused dial elsewhere, and the
+/// plan replaces or scales away at most [`FENCED_RETIREMENTS`] copies of the Service.
+fn fenced(
+    operations: &[DeployOperation],
+    snapshot: &DeploySnapshot,
+    namespace: &Namespace,
+) -> BTreeSet<QualifiedService> {
+    let every_server_fences = snapshot.machines.iter().all(|machine| {
+        machine
+            .machine
+            .runtime
+            .claim(ployz_core::GONE_FENCED_CAPABILITY)
+            == ployz_core::Claim::Advertises
+    });
+    if !every_server_fences {
+        return BTreeSet::new();
+    }
+    let services: BTreeMap<ContainerId, QualifiedService> = snapshot
+        .containers
+        .iter()
+        .map(|copy| (copy.container_id, copy.identity()))
+        .collect();
+    let mut retired: BTreeMap<QualifiedService, usize> = BTreeMap::new();
+    for operation in operations {
+        let service = match operation {
+            DeployOperation::ReplaceContainer(replacement) => Some(QualifiedService::new(
+                namespace.clone(),
+                replacement.spec.name.clone(),
+            )),
+            DeployOperation::RemoveContainer {
+                container_id,
+                purpose: ployz_core::RemoveContainerPurpose::Rollout,
+                ..
+            } => services.get(container_id).cloned(),
+            DeployOperation::RemoveContainer { .. }
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::RunContainer { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        };
+        if let Some(service) = service {
+            *retired.entry(service).or_default() += 1;
+        }
+    }
+    retired
+        .into_iter()
+        .filter(|(_, copies)| *copies <= FENCED_RETIREMENTS)
+        .map(|(service, _)| service)
+        .collect()
 }
 
 impl DeployPlan {
@@ -794,6 +860,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
     let unasked_weighed = planned.unasked_weighed.clone();
+    let fenced = fenced(&planned.operations, snapshot, namespace);
     let placed_on = placed_on(&planned, snapshot, namespace);
     let moves = moves(&planned, snapshot, namespace);
     let preview = DeployPreview {
@@ -886,6 +953,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 })
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
+            fenced,
             strays: planned.strays,
         },
         unasked_weighed,
