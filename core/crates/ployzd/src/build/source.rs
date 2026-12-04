@@ -234,3 +234,7 @@ fn unpack(tarball: std::fs::File, into: &std::path::Path) -> Result<std::path::P
         _ => Err("GitHub's tarball isn't one commit's tree.".into()),
     }
 }
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod tests;
