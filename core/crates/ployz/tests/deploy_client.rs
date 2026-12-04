@@ -1260,7 +1260,10 @@ async fn observing_a_server_whose_storage_pool_is_missing_refuses_the_removal_ch
     .unwrap();
 
     let failure = observed.failure.expect("the check refuses");
-    assert_eq!(failure.stage, ObservationStage::Answered { server: Some(id) });
+    assert_eq!(
+        failure.stage,
+        ObservationStage::Answered { server: Some(id) }
+    );
     assert!(
         failure
             .reason
