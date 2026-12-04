@@ -16,12 +16,11 @@ pub use github::{
     GithubRule, GithubRun, GithubSettled, RunEnd, UNRESERVED,
 };
 pub(crate) use github::{
-    end_github_builds, github_ask, github_authorize, github_begin, github_build, github_by_run,
+    end_github_builds, github_ask, github_authorize, github_begin, github_build,
     github_cancel_confirmed, github_check_in, github_claim_rerun, github_close_cohort,
     github_cohort_closed, github_dispatched, github_input, github_outranked, github_outstanding,
     github_owed, github_owed_by, github_pass_on, github_proven, github_report, github_rule,
-    github_run_alone, github_run_end, github_run_open, github_settle, github_starts_recorded,
-    github_stop,
+    github_run_end, github_run_open, github_settle, github_starts_recorded, github_stop,
 };
 pub use proof::{ImageToken, VerifiedClaim};
 pub(crate) use proof::{image_tokens, keep_verified, verified, verified_proof};

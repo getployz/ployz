@@ -150,15 +150,10 @@ fn build_under_rule(
     check_out(&source, &commit.to_string())?;
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let runtime = runtime()?;
-    let checked_in: rule::CheckIns = runtime.block_on(until_cancelled(
+    let rule::CheckIns { builds, failed } = runtime.block_on(until_cancelled(
         &cancellation,
-        cloud.post(
-            &oidc,
-            "/api/builds/check-in",
-            &json!({"commit": commit, "every": true}),
-        ),
+        cloud.post(&oidc, "/api/builds/check-in", &json!({"commit": commit})),
     ))?;
-    let (builds, failed) = checked_in.builds();
     if builds.is_empty() && failed.is_empty() {
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }

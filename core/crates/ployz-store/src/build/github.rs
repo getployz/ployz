@@ -366,7 +366,6 @@ pub enum GithubHandOff {
 pub struct GithubClaims {
     pub repository_id: String,
     /// The caller workflow the run runs, as `owner/repo/path@ref`.
-    #[serde(default)]
     pub workflow_ref: String,
     /// The reusable workflow the job runs: the builder.
     pub job_workflow_ref: String,
@@ -1445,45 +1444,6 @@ fn github_starts_pending(
         }
     }
     Ok(false)
-}
-
-pub(crate) fn github_run_alone(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {
-    if github_cohort_closed(tx, run_id)? {
-        return Ok(false);
-    }
-    let pattern = format!("%\"run_id\":{run_id},%");
-    let rows = tx.query(
-        "SELECT github FROM config_build WHERE github LIKE ?1",
-        &[pattern.as_str().into()],
-    )?;
-    for row in &rows {
-        let Some(github) = row.optional_text(0)? else {
-            continue;
-        };
-        let hold: GithubHold =
-            serde_json::from_str(github).map_err(|_| error::corrupt("GitHub build"))?;
-        if hold.run().run_id == run_id && hold.started().is_some() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-pub(crate) fn github_by_run(
-    tx: &mut dyn Tx,
-    run_id: u64,
-) -> Result<Option<GithubBuildId>, RpcError> {
-    Ok(held_by_run(tx, run_id)?
-        .into_iter()
-        .flat_map(|(deployment, held)| {
-            held.into_iter()
-                .map(move |(service, hold)| (deployment.clone(), service, hold))
-        })
-        .find(|(_, _, hold)| *hold == Hold::Dispatched)
-        .map(|(deployment, service, _)| GithubBuildId {
-            deployment,
-            service,
-        }))
 }
 
 /// What a GitHub build builds.

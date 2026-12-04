@@ -708,14 +708,6 @@ impl ConfigStore {
         self.storage.read(|tx| build::github_proven(tx, id, image))
     }
 
-    /// The first GitHub build run `run_id` holds that has not checked in, if any.
-    ///
-    /// # Errors
-    /// Returns a storage error.
-    pub fn github_by_run(&self, run_id: u64) -> Result<Option<GithubBuildId>, RpcError> {
-        self.storage.read(|tx| build::github_by_run(tx, run_id))
-    }
-
     /// Run `claims` names takes every build it holds that pins `commit` in its one
     /// check-in, or waits; see `build::github_close_cohort`.
     ///
@@ -761,14 +753,6 @@ impl ConfigStore {
     ) -> Result<(), RpcError> {
         self.storage
             .write(|tx| build::github_starts_recorded(tx, deployment, attempt))
-    }
-
-    /// Whether run `run_id` took a grant without taking its builds in one check-in.
-    ///
-    /// # Errors
-    /// Returns a storage error.
-    pub fn github_run_alone(&self, run_id: u64) -> Result<bool, RpcError> {
-        self.storage.read(|tx| build::github_run_alone(tx, run_id))
     }
 
     /// Whether run `run_id` still holds a build without its final report.
