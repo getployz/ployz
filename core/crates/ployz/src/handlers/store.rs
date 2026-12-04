@@ -623,7 +623,30 @@ pub(crate) fn sweep(store: &ConfigStore, who: &Actor) -> Result<(), ployz_core::
 
 /// The Config Store `root`'s command reads and writes.
 pub(crate) fn store(root: &ArgMatches) -> Result<Store<'_>, Error> {
-    reachable(root)?.ok_or_else(|| LoginError::SignedOut.into())
+    reachable(root)?.ok_or_else(|| signed_out(leaf_matches(root)))
+}
+
+/// Signed out. A context, such as a standalone Cluster's, still reaches its Servers, but
+/// Projects and deploys live only in Ployz Cloud, so the refusal names that limit.
+fn signed_out(matches: &ArgMatches) -> Error {
+    let named = (matches.try_get_one::<String>("context").ok().flatten()).cloned();
+    let context = named.or_else(|| {
+        (config_path(matches).ok())
+            .and_then(|path| crate::context::Config::load(path).ok())
+            .and_then(|config| config.current_context().map(str::to_owned))
+    });
+    match context {
+        Some(context) if !cloud::account::only_retired_token_set() => Error::coded(
+            ployz_core::RpcErrorCode::Unauthenticated,
+            format!(
+                "Not signed in to Cloud. Context {} reaches its servers directly, but \
+                 projects and deploys need Ployz Cloud.",
+                crate::ui::escaped(&context)
+            ),
+        )
+        .hint(Hint::Next("ployz login".into())),
+        _ => LoginError::SignedOut.into(),
+    }
 }
 
 /// The Store, or `None` when there's none to reach: signed out, no `PLOYZ_KEY`

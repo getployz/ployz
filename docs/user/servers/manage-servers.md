@@ -1168,12 +1168,6 @@ same host again, run `ployz server add --reset` with a new token; if it never fi
 reinstall it first. A server cut off from the rest when you removed it learns of it once it
 reaches them again.
 
-If a standalone context has no Servers left, runtime commands say which context is empty
-and print `ployz server add --standalone '<DESTINATION>' --context NAME` as the next step.
-This starts a new standalone Cluster in that empty context without signing in to Cloud. Run it
-from your computer with the server's SSH destination, such as `root@HOST`. See
-[Add a standalone server](add-a-server.md#add-a-standalone-server).
-
 Your other servers also forget which replicas the removed server was sending requests to, so
 `ployz status` never names it as a server that hasn't picked up a service's new version.
 

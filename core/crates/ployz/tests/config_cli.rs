@@ -4802,6 +4802,30 @@ fn in_dir(
     (output.status.code(), result_of(&output.stdout))
 }
 
+/// Signed out, a context such as a standalone Cluster's still reaches its Servers, so a
+/// command that needs Projects or deploys says those need Ployz Cloud, not only to sign in.
+#[test]
+fn signed_out_store_commands_name_the_context_cloud_is_needed_for() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.yaml"),
+        "current_context: lab\ncontexts:\n  lab:\n    connections:\n      - tcp: 127.0.0.1:1\n",
+    )
+    .unwrap();
+    for args in [&["project", "new", "demo"][..], &["deploy"]] {
+        let output = isolated(home.path())
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        let refused = result_of(&output.stdout);
+        assert_eq!(refused["error"]["code"], json!("unauthenticated"), "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("Context lab reaches its servers"), "{refused}");
+        assert_eq!(refused["error"]["details"]["next"], json!("ployz login"));
+    }
+}
+
 /// `ployz up` in a directory without Git creates a Project named after it, links it,
 /// adds a Service, uploads it and deploys. Again, it reuses all of that; an unlinked
 /// directory of the same name is refused.
