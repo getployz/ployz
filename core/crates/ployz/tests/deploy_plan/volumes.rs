@@ -827,8 +827,11 @@ fn automatic_provisioned_volume_uses_a_storage_ready_machine() {
 fn a_volume_with_a_writer_deploys_beside_a_missing_pool_and_warns_about_it() {
     let intent = automatic_provisioned_intent();
     let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
-    snapshot.machines[1].storage = None;
-    snapshot.machines[1].machine.name = MachineName::parse("unknown").unwrap();
+    let [_, unknown] = snapshot.machines.as_mut_slice() else {
+        panic!("two fixture Servers")
+    };
+    unknown.storage = None;
+    unknown.machine.name = MachineName::parse("unknown").unwrap();
 
     let preview = preview_deploy(&intent, &snapshot).unwrap();
 
@@ -2389,7 +2392,10 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
 fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
     let (intent, physical) = lowered_echo(true);
     let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
-    snapshot.machines[1].storage = None;
+    let [_, second] = snapshot.machines.as_mut_slice() else {
+        panic!("two fixture Servers")
+    };
+    second.storage = None;
 
     let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
 
@@ -2408,7 +2414,10 @@ fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
 fn a_new_volume_is_not_created_while_a_pool_is_missing() {
     let (intent, physical) = lowered_echo(false);
     let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
-    snapshot.machines[1].storage = None;
+    let [_, second] = snapshot.machines.as_mut_slice() else {
+        panic!("two fixture Servers")
+    };
+    second.storage = None;
 
     let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
 

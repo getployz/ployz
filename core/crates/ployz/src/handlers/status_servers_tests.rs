@@ -2809,12 +2809,12 @@ fn on_a_managed_volume(mut copy: ContainerObservation) -> ContainerObservation {
 
 #[test]
 fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
-    let [one, two, three] = machines();
-    let mut observed = listed(&[&one, &two, &three], &[]);
-    observed[1].machine.runtime.storage = Some(ployz_core::StorageReading {
+    let [one, mut two, three] = machines();
+    two.runtime.storage = Some(ployz_core::StorageReading {
         storage: None,
         observed_at_unix_seconds: 0,
     });
+    let observed = listed(&[&one, &two, &three], &[]);
     let exited = ContainerRuntimeObservation::Exited { code: 255 };
     let copy = on_a_managed_volume(web_copy(&two, '1', CopyRotation::In, exited, 1, 1));
 
@@ -2826,5 +2826,10 @@ fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
             "Serving 0 of 1 copy. The storage pool on machine-2 is missing; it starts again once the disk is back."
         ]
     );
-    assert_eq!(check.attention[0].command(), None);
+    assert!(
+        check
+            .attention
+            .iter()
+            .all(|attention| attention.command().is_none())
+    );
 }
