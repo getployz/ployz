@@ -738,7 +738,9 @@ export function makeGithubAuthorityMinter(minter: { readonly url: URL; readonly 
     cancelBuild: (input) => post("/v1/cancel", "cancel_run", { installation_id: input.installationId, repository_id: input.repositoryId, run_id: input.runId }, Schema.Struct({})).pipe(
       Effect.asVoid,
     ),
-    rerunBuild: () => Effect.fail(refused("rerun_run", "the minter runs no build again")),
+    rerunBuild: (input) => post("/v1/rerun", "rerun_run", { installation_id: input.installationId, repository_id: input.repositoryId, run_id: input.runId }, Schema.Struct({})).pipe(
+      Effect.asVoid,
+    ),
     postCheck: (input) => post("/v1/check", "create_check_run", {
       installation_id: input.installationId,
       repository_id: input.repositoryId,

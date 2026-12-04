@@ -215,6 +215,31 @@ export const ROUTES: Readonly<Record<string, AnyRoute>> = {
     },
   }),
 
+  "/v1/rerun": route({
+    body: { installation_id: id, repository_id: id, run_id: id },
+    own: { contents: "read", actions: "write" },
+    async handle(body, { github, config, facts, own }) {
+      facts.run_id = body.run_id;
+      const token = await own();
+      const run = await buildRun(github, token, body.repository_id, body.run_id);
+      // A rerun executes the workflow file at the run's own commit, so that file is the one held to the canonical set.
+      if (field(run, "event", "string", "fetch_run") !== "push") throw new Refusal("only a push run is run again");
+      if (nullable(run, "status", "string", "fetch_run") !== "completed") throw new Refusal("the run has not completed");
+      const headRepository = field(run, "head_repository", "object", "fetch_run");
+      if (field(headRepository, "id", "number", "fetch_run") !== body.repository_id) throw new Refusal("the run's commit is from another repository");
+      const head = field(run, "head_sha", "string", "fetch_run");
+      facts.head_sha = head;
+      const file = await github.file(token, `/repositories/${body.repository_id}/contents/${BUILD_WORKFLOW_PATH}?ref=${head}`);
+      if (file === null) throw new Refusal("the run's commit has no build workflow");
+      const digest = workflowDigest(file);
+      facts.workflow_digest = digest;
+      if (!config.canonical.has(digest)) throw new Refusal("the build workflow is not a canonical template");
+      const rerun = await github.send("rerun_run", token, "POST", `/repositories/${body.repository_id}/actions/runs/${body.run_id}/rerun`);
+      await rerun.body?.cancel();
+      return {};
+    },
+  }),
+
   "/v1/check": route({
     body: {
       installation_id: id,

@@ -342,11 +342,13 @@ describe("the App's authority held by the minter", () => {
     expect(githubLacksPermission(refused)).toBe(true);
   });
 
-  it("runs no build again", async () => {
-    const sent = serve(() => undefined);
+  it("asks the minter to run a build again, and reads its refusal as a refusal", async () => {
+    const sent = serve(() => Response.json({}));
+    await viaMinter((authority) => authority.rerunBuild({ installationId: 7, repositoryId: 42, runId: 9001 }));
+    expect(sent.map((request) => [request.url.pathname, request.body])).toEqual([["/v1/rerun", { installation_id: 7, repository_id: 42, run_id: 9001 }]]);
+    serve(() => Response.json({ error: "refused", reason: "the build workflow is not a canonical template" }, { status: 400 }));
     await expect(viaMinter((authority) => authority.rerunBuild({ installationId: 7, repositoryId: 42, runId: 9001 })))
       .rejects.toMatchObject({ code: "refused", operation: "rerun_run" });
-    expect(sent).toEqual([]);
   });
 
   it("asks the minter to dispatch an approved commit on the rule's branch with only the commit", async () => {
