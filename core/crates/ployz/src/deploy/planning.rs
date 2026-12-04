@@ -1659,10 +1659,6 @@ fn hostname_policy_for(
     Ok(warnings)
 }
 
-/// Whether `error` says only that `spec`'s Volume sits on a Machine that can't take it
-/// now: not asked, silent this Deploy, or, for a provisioned Volume, without its storage.
-/// Configuration that matches no Machine, or a Volume on a Machine that answered,
-/// still fails the Deploy.
 fn volume_server_away(
     error: &PlanError,
     snapshot: &DeploySnapshot,

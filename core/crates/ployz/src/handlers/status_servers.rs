@@ -1,9 +1,3 @@
-//! The Server check of `ployz status`: no Server answering its one connection, each Down
-//! Machine, each Service serving fewer copies than it should or none at all, each copy no
-//! deploy brought into routing, and each live Machine whose proxy lacks a Service's In copies
-//! or still routes its Out or Held ones. What the check could not see is a warning, never an
-//! all-clear.
-
 use crate::cluster::{Call, Deadline};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
@@ -281,8 +275,7 @@ async fn observe(
 
 struct Check {
     attention: Vec<Attention>,
-    /// A Down or Unknown Server that may hold copies; one that never arrived holds none.
-    unchecked_away: bool,
+    away_may_hold_copies: bool,
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
@@ -391,7 +384,7 @@ fn judge(
             .filter(|observed| away.contains(&observed.machine.id))
             .map(away_attention)
             .collect(),
-        unchecked_away: machines
+        away_may_hold_copies: machines
             .iter()
             .any(|observed| away.contains(&observed.machine.id) && !observed.unarrived()),
         unseen: Vec::new(),
@@ -435,7 +428,6 @@ fn judge(
         .into_iter()
         .filter(|service| service.identity.namespace == *namespace)
         .collect();
-    // Only a listing from every Machine shows that no copy runs anywhere.
     if complete && away.is_empty() {
         for (name, runtime) in &check.services.deployed {
             if !services
@@ -678,8 +670,6 @@ fn stale_address(
     )
 }
 
-/// A Down Server. One that never arrived holds no copies, and one whose join is still under
-/// way looks the same, so the command that forgets it comes only with that condition.
 fn away_attention(observed: &MachineObservation) -> Attention {
     let (reason, message) = if observed.unarrived() {
         (
@@ -703,7 +693,6 @@ fn away_attention(observed: &MachineObservation) -> Attention {
             "Unknown to the Server status asked. It may still be joining.".to_owned(),
         )
     };
-    // No `next`, not the one obvious command: a join still under way looks the same.
     Attention::new(
         Some(Subject::Away {
             machine: observed.machine.name.clone(),
@@ -880,10 +869,8 @@ impl Check {
         )
     }
 
-    /// A Down Server's copies or anything else the check could not see leaves it partial.
-    /// Skipping it while a deploy runs is on purpose, not a gap.
     fn partial(&self) -> bool {
-        self.unchecked_away
+        self.away_may_hold_copies
             || self
                 .unseen
                 .iter()
@@ -904,7 +891,6 @@ impl Check {
             .iter()
             .map(ServiceContainer::as_observation)
             .filter(|copy| {
-                // A copy with no recorded rotation predates rotations, and deploys keep it.
                 copy.rotation == Some(CopyRotation::Pending) && !away.contains(&copy.machine_id)
             })
             .collect();
