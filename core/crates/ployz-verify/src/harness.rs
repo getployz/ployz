@@ -4,17 +4,13 @@
 //! A model keeps its `story`, its start states and its assertions on a path. The checker's
 //! own discovery is not the first path in BFS order, since `check_block` stores every
 //! violation it visits, each overwriting the last, and `finish_when` is read once per
-//! 1500-state block. So `first_break` keeps a visitor's first match, on one thread so the
-//! path is the same from run to run.
+//! 1500-state block. So `first_break` walks the states itself in the checker's BFS order, on
+//! one thread so the path is the same from run to run.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet, VecDeque},
     fmt::Debug,
-    hash::Hash,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    hash::{DefaultHasher, Hash, Hasher},
 };
 
 use stateright::{Checker, Expectation, HasDiscoveries, Model, Property};
@@ -197,20 +193,20 @@ pub(crate) fn breaks<M: Narrated>(model: M, property: &'static str) -> Path<M> {
 pub(crate) fn breaks_where<M: Narrated>(
     model: M,
     property: &'static str,
-    and: impl Fn(&Path<M>) -> bool + Send + Sync + 'static,
+    and: impl Fn(&Path<M>) -> bool,
 ) -> Path<M> {
     first_break(model, property, and, false).expect("a path breaks the property")
 }
 
 /// As `breaks_where`, or `None` when no path breaks `property` and satisfies `and`.
 ///
-/// It explores every state when `stop_at_discovery` is false, and asserts the checker
-/// visited more than one state before it answers `None`, so a model that cannot leave its
+/// It explores every state when `stop_at_discovery` is false, and asserts the walk
+/// generated more than one state before it answers `None`, so a model that cannot leave its
 /// start state never passes an absence by exploring nothing.
 pub(crate) fn first_break<M: Narrated>(
     model: M,
     property: &'static str,
-    and: impl Fn(&Path<M>) -> bool + Send + Sync + 'static,
+    and: impl Fn(&Path<M>) -> bool,
     stop_at_discovery: bool,
 ) -> Option<Path<M>> {
     let named = model
@@ -230,43 +226,25 @@ pub(crate) fn first_break<M: Narrated>(
 }
 
 /// The first path in BFS order to a state where `holds` is `reached` and that satisfies
-/// `and`, printed as a story under the test's name, or `None`. With `stop_at` it stops once
-/// that property has a discovery; without it, it explores every state.
+/// `and`, printed as a story under the test's name, or `None`. With `stop_at` it stops at
+/// the first such path; without it, it explores every state.
 pub(crate) fn first_path<M: Narrated>(
     model: M,
     what: &str,
     holds: fn(&M, &M::State) -> bool,
     reached: bool,
-    and: impl Fn(&Path<M>) -> bool + Send + Sync + 'static,
+    and: impl Fn(&Path<M>) -> bool,
     stop_at: Option<&'static str>,
 ) -> Option<Path<M>> {
-    let first = Arc::new(Mutex::new(None));
-    let seen = Arc::clone(&first);
-    let visiting = model.clone();
-    let checker = model
-        .clone()
-        .checker()
-        .threads(1)
-        .visitor(move |path: stateright::Path<M::State, M::Action>| {
-            let mut first = seen.lock().expect("the first break");
-            if first.is_none() && holds(&visiting, path.last_state()) == reached {
-                let path = path.into_vec();
-                if and(&path) {
-                    *first = Some(path);
-                }
-            }
-        })
-        // An empty `AnyOf` never matches, so the checker visits every state.
-        .finish_when(match stop_at {
-            Some(property) => HasDiscoveries::AllOf([property].into()),
-            None => HasDiscoveries::AnyOf(BTreeSet::new()),
-        })
-        .spawn_bfs()
-        .join();
-    let found = first.lock().expect("the first break").take();
+    let (found, states) = walk(
+        &model,
+        |state| holds(&model, state) == reached,
+        and,
+        stop_at.is_some(),
+    );
     let Some(path) = found else {
         assert!(
-            checker.unique_state_count() > 1,
+            states > 1,
             "{what} found nothing under {model:?} because it explored no state"
         );
         return None;
@@ -281,29 +259,97 @@ pub(crate) fn first_path<M: Narrated>(
     Some(path)
 }
 
-/// Whether any state of `model` satisfies `reached`, from a walk of every state.
-pub(crate) fn reaches<M: Narrated>(
-    model: M,
-    reached: impl Fn(&M::State) -> bool + Send + Sync + 'static,
-) -> bool {
-    let found = Arc::new(AtomicBool::new(false));
-    let seen = Arc::clone(&found);
-    let checker = model
-        .checker()
-        .threads(4)
-        .visitor(move |path: stateright::Path<M::State, M::Action>| {
-            if reached(path.last_state()) {
-                seen.store(true, Ordering::Relaxed);
+/// Whether any state of `model` satisfies `reached`.
+pub(crate) fn reaches<M: Narrated>(model: M, reached: impl Fn(&M::State) -> bool) -> bool {
+    let (found, states) = walk(&model, reached, |_| true, true);
+    assert!(found.is_some() || states > 1, "the walk visited no state");
+    found.is_some()
+}
+
+/// The checker's BFS on one thread, in its order: start states from last to first, each
+/// state's successors in the order `actions` offers them, and a state seen before by its
+/// fingerprint skipped. It returns the first path to a state that `found` matches and `and`
+/// accepts, and how many distinct states it generated. Without `stop_at_first` it walks
+/// every state even after a match.
+///
+/// A visitor on stateright's checker rebuilds every visited state's path from its start,
+/// which made these walks hundreds of times slower than a check; this keeps one parent link
+/// per state and rebuilds a path only for a state `found` matches.
+fn walk<M: Narrated>(
+    model: &M,
+    found: impl Fn(&M::State) -> bool,
+    and: impl Fn(&Path<M>) -> bool,
+    stop_at_first: bool,
+) -> (Option<Path<M>>, usize) {
+    let fingerprint = |state: &M::State| {
+        let mut hasher = DefaultHasher::new();
+        state.hash(&mut hasher);
+        hasher.finish()
+    };
+    let starts: Vec<M::State> = model
+        .init_states()
+        .into_iter()
+        .filter(|state| model.within_boundary(state))
+        .collect();
+    let mut seen: HashSet<u64> = starts.iter().map(fingerprint).collect();
+    let mut steps: Vec<(usize, Option<M::Action>)> =
+        (0..starts.len()).map(|start| (start, None)).collect();
+    let mut pending: VecDeque<(M::State, usize)> = starts.iter().cloned().zip(0..).collect();
+    let mut first = None;
+    let mut actions = Vec::new();
+    while let Some((state, step)) = pending.pop_back() {
+        if first.is_none() && found(&state) {
+            let path = rebuild(model, &starts, &steps, step);
+            if and(&path) {
+                first = Some(path);
+                if stop_at_first {
+                    break;
+                }
             }
-        })
-        .finish_when(HasDiscoveries::AnyOf(BTreeSet::new()))
-        .spawn_bfs()
-        .join();
-    assert!(
-        checker.unique_state_count() > 1,
-        "the walk visited no state"
-    );
-    found.load(Ordering::Relaxed)
+        }
+        model.actions(&state, &mut actions);
+        for action in actions.drain(..) {
+            let Some(next) = model.next_state(&state, action.clone()) else {
+                continue;
+            };
+            if !model.within_boundary(&next) || !seen.insert(fingerprint(&next)) {
+                continue;
+            }
+            steps.push((step, Some(action)));
+            pending.push_front((next, steps.len() - 1));
+        }
+    }
+    (first, seen.len())
+}
+
+/// The path `walk` took to the state of `step`, replayed from its start.
+fn rebuild<M: Narrated>(
+    model: &M,
+    starts: &[M::State],
+    steps: &[(usize, Option<M::Action>)],
+    mut step: usize,
+) -> Path<M> {
+    let mut taken = Vec::new();
+    let start = loop {
+        match steps.get(step).expect("a step the walk recorded") {
+            (parent, Some(action)) => {
+                taken.push(action.clone());
+                step = *parent;
+            }
+            (start, None) => break *start,
+        }
+    };
+    let mut state = starts.get(start).expect("a start state").clone();
+    let mut path = Vec::new();
+    for action in taken.into_iter().rev() {
+        let next = model
+            .next_state(&state, action.clone())
+            .expect("a step the walk took");
+        path.push((state, Some(action)));
+        state = next;
+    }
+    path.push((state, None));
+    path
 }
 
 /// The state a path ends in.
