@@ -38,7 +38,7 @@ export const preparePreviewSigning = Effect.fn("PreviewSigning.prepare")(functio
     if (!read.ok) return { kind: "refused", message: read.refusal.message } satisfies PreviewSigning;
     const images = new Set(read.value.images.map((image) => image.service));
     tags = [...new Set(read.value.target.filter((spec) => images.has(spec.name)).map((spec) => spec.container.image)
-      .filter((image) => !image.includes("@sha256:") && !image.startsWith("sha256:")))];
+      .filter((image) => !image.includes("@sha256:") && !/^sha256:[0-9a-f]{64}$/.test(image)))];
   }
   const tap = yield* gate(actor.userId, access.organization.id, tags, {
     namespace: input.namespace, parents: Effect.succeed({}), needs: PREVIEW_RULE_NEEDS,
