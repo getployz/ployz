@@ -580,7 +580,7 @@ fn deploy(
     deployment::versions::post(tx, &summary.id, (&admit.versions, &admit.copies))?;
     deployment::versions::recreate(tx, &summary.id, &admit.recreate)?;
     if !admit.at.is_empty() {
-        pick(tx, who, (&environment, &summary), (&services, admit))?;
+        pick(tx, (&environment, &summary), (&services, admit))?;
     }
     Ok(summary)
 }
@@ -685,22 +685,10 @@ fn latest(
             continue;
         }
         let name = &service.slug;
-        let why =
-            if ployz_core::authority::reach(spec, crate::registry::uses_login(service)).is_some() {
-                "reads data"
-            } else if deployment::versions::signed_before(
-                tx,
-                (id, who.organization.as_str(), &frozen.namespace),
-                &spec.name,
-            )? {
-                "ran from a signed deploy before"
-            } else {
-                continue;
-            };
         return Err(error::invalid(
             format!(
-                "{name} {why}, so it runs only an image you sign, and this deploy signs \
-                 nothing. Deploy it with ployz deploy {name} instead."
+                "{name} runs only an image you sign, and this deploy signs nothing. Deploy it \
+                 with ployz deploy {name} instead."
             ),
             json!({ "service": name }),
         ));
@@ -749,7 +737,6 @@ fn latest(
 
 fn pick(
     tx: &mut dyn Tx,
-    who: &Actor,
     (environment, summary): (&scope::Environment, &DeploymentSummary),
     (shipped, admit): (&[ServiceName], &Deploy),
 ) -> Result<(), RpcError> {
@@ -766,13 +753,9 @@ fn pick(
     let lowered = deployment::lowered(tx, &stored, &saved)?;
     let picked = deployment::pick::picks(
         tx,
-        (
-            &environment.summary.id,
-            who.organization.as_str(),
-            stored.namespace(),
-        ),
+        (&environment.summary.id, stored.namespace()),
         &saved,
-        (&stored.nodes, &lowered.intent.target),
+        &lowered.intent.target,
         &admit.at,
     )?;
     deployment::pick::pin(

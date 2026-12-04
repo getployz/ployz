@@ -230,11 +230,7 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                             passkeys: Vec::new(),
                             management_clients: Vec::new(),
                             telemetry: Some(TelemetryObservation::BridgeCapacity {
-                                bridge: BridgeEndpointCapacity::new(
-                                    10,
-                                    0,
-                                    ployz_core::FreeAddresses::each(10),
-                                ),
+                                bridge: BridgeEndpointCapacity::new(10, 0),
                             }),
                             storage: None,
                             upgrade: None,
@@ -1613,9 +1609,9 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
                     RpcRequestBody::AwaitPeerPullSent(_) => {
                         return Err(tonic::Status::unimplemented("an older daemon"));
                     }
-                    RpcRequestBody::PullImageFromMachine(_)
-                    | RpcRequestBody::PullImage(_)
-                    | RpcRequestBody::PullFreeImage(_) => RpcResponse::from(ImagePulled::default()),
+                    RpcRequestBody::PullImageFromMachine(_) | RpcRequestBody::PullImage(_) => {
+                        RpcResponse::from(ImagePulled::default())
+                    }
                     other => panic!("unexpected image delivery RPC: {other:?}"),
                 };
                 Ok(tonic::Response::new(response.encode().unwrap()))
@@ -1627,7 +1623,7 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
 
     for (dest, expected) in [
         (&entry, &["pull_image_from_machine", "pull_image"][..]),
-        (&other, &["pull_free_image"][..]),
+        (&other, &["pull_image"][..]),
     ] {
         sent.lock().unwrap().clear();
         crate::image::pull_cluster_image(

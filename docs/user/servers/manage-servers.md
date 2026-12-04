@@ -239,10 +239,10 @@ that server and need no pin.
 
 ### Add a passkey
 
-A passkey approves an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push),
+A passkey approves a deploy from the dashboard, an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push),
 a Private Access key, a new server's [join](add-a-server.md#approve-a-join), and restoring or
 deleting the entries you pick in one server's [trash](../services/volumes.md#get-deleted-data-back)
-from your browser, and nothing else: it can't deploy, open a connection, run `exec`, or approve a device.
+from your browser, and nothing else: it can't open a connection, run `exec`, or approve a device.
 
 Ployz Cloud asks you to add a passkey when you sign up, before any organization opens. A passkey
 is yours, not an organization's: you add it once, and it works in every organization you join.
@@ -380,21 +380,19 @@ version, until a person deploys on a device again, answering y.
 
 A server checks these itself, whoever asks. Ployz Cloud carries a signature but can't make one.
 
-- **Deploys.** A server runs a service that opens a sealed value, mounts a volume, pulls its
-  image with a login, or asks for more of its server than a plain container gets only from a
-  spec an approved device signed, or under an
+- **Deploys.** A server runs a service only from a spec an approved device or your passkey
+  signed, or under an
   [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push).
   `ployz deploy` from an approved device signs what it deploys; see
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
   The dashboard's **Deploy** signs nothing. It sends the signature of a version a device
-  signed, for a rollback or a change of only replicas, placement or limits. A server runs any
-  other only for a service that reaches none of those.
-  It refuses any other container with `ployz.container.signed-version.v1` and names
+  signed, for a rollback or a change of only replicas, placement or limits.
+  A server refuses any other container with `ployz.container.signed-version.v1` and names
   `ployz deploy from an approved device`.
 - **Builds.** A server refuses a build Ployz Cloud starts with
   `This server runs only builds an approved device starts.`, before the build opens any
   credential. A build started over a device's own connection runs, and so does a push under an
-  automatic deploy rule or the build of a service that reaches no data. See
+  automatic deploy rule. See
   [Which builds need an approved device or a rule](../builds/where-builds-run.md#which-builds-need-an-approved-device-or-a-rule).
 - **Joins.** An approved device authorizes a new server's identity, keys, allocation and initial
   devices. See [Approve a join](add-a-server.md#approve-a-join). An approval names one existing
@@ -452,8 +450,7 @@ so the other server runs it even if it never ran that version. A copy an
 [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push) built moves with
 what a server answered when it first checked that build with GitHub, while the rule's approval
 stands. A copy of a version nobody signed
-moves only if it [reaches no data](../deploy/deployments.md#deploy-from-the-dashboard). The drain
-reports any other as failed and leaves it where it runs. Turn off **Run services here**, then
+doesn't move: the drain reports it as failed and leaves it where it runs. Turn off **Run services here**, then
 run `ployz deploy` from an approved device to move those off. A service whose volume is on the
 server moves with its data when it can; see [Services with a volume](#services-with-a-volume).
 
@@ -763,8 +760,8 @@ route traffic to apps on a server still on `0.3.0-beta.6` until it upgrades too
 ([#2892](https://github.com/getployz/ployz/issues/2892)). As each server restarts, its domains can
 answer `503` briefly, for about 6 seconds when the app runs on another server.
 
-A server starts a container made before its upgrade only from a signed deploy. After you upgrade one, deploy each of its services once with a current `ployz`.
-See [After a server upgrade, deploy each service once](../deploy/deployments.md#after-a-server-upgrade-deploy-each-service-once).
+Containers already running keep starting and stopping after an upgrade. Redeploy each service that ran unsigned before it, so it's signed.
+See [After a server upgrade, deploy each unsigned service once](../deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once).
 
 ### Turn on automatic upgrades
 
@@ -910,6 +907,41 @@ With Ployz Cloud, a server that's offline, building, or already taking another u
 instead: Ployz names it and says why, upgrades the rest, exits 3, and prints the command that
 upgrades the skipped servers once they're free. A server already upgrading isn't upgraded twice;
 the command follows the upgrade that's running.
+
+### Upgrading a server from 0.4.0-beta.5 or earlier
+
+Earlier releases left a firewall fence between containers, build containers, a build cache and
+unnamed images that Ployz no longer removes. Until the fence goes, it can block traffic between
+containers. Once the server runs the new release, run this as root on it. It removes only what
+Ployz made:
+
+```sh
+rm -f /etc/systemd/system/ployz-fence.service /etc/systemd/system/docker.service.d/ployz-fence.conf
+systemctl daemon-reload
+while iptables -w -D DOCKER-USER -o ployz -j PLOYZ-FENCE 2>/dev/null; do :; done
+while iptables -w -D DOCKER-USER -i ployz -o ployz-wg -j PLOYZ-FENCE 2>/dev/null; do :; done
+for chain in $(iptables -w -S | awk '$1 == "-N" && $2 ~ /^PLOYZ-(FENCE|PREVIEW|PV-)/ {print $2}'); do
+  iptables -w -F "$chain" || true
+done
+for chain in $(iptables -w -S | awk '$1 == "-N" && $2 ~ /^PLOYZ-(FENCE|PREVIEW|PV-)/ {print $2}'); do
+  iptables -w -X "$chain" || true
+done
+while ip6tables -w -D DOCKER-USER -i ployz -o ployz -j DROP 2>/dev/null; do :; done
+rm -f /var/lib/ployz/fence.rules
+for builder in $(docker buildx ls --format '{{.Name}}' 2>/dev/null | grep -E '^ployz-free-[0-9]+(-[0-9]+)?$'); do
+  docker buildx rm --keep-daemon --keep-state "$builder" 2>/dev/null || true
+done
+for name in $(docker ps -a --format '{{.Names}}' | grep -E '^(buildx_buildkit_ployz-free-[0-9]+(-[0-9]+)?0|ployz-free-[0-9]+(-[0-9]+)?-(railpack|prepare|assemble))$'); do
+  if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" | grep -q '^PLOYZ_BUILD_OWNER='; then
+    docker stop --time 20 "$name" >/dev/null 2>&1
+    docker rm --force "$name" || true
+  fi
+done
+docker volume ls -q --filter label=ployz.build.owner | grep -E '^buildx_buildkit_ployz-free-[0-9]+(-[0-9]+)?0_state$' | xargs -r docker volume rm || true
+docker image prune --force --filter label=ployz.build.free=true || true
+```
+
+It's safe to run again: each line skips what's already gone.
 
 ## Servers on different versions
 

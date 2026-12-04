@@ -447,6 +447,12 @@ pub(super) fn upload_and_ship(
         no_prune,
     } = request;
     refuse_local_detach(matches, store)?;
+    if source.is_some() && store.local().is_none() {
+        return Err(Error::coded(
+            RpcErrorCode::Unsupported,
+            "Ployz Cloud can't deploy uploaded code. Push it to Git and turn on automatic deploys, or deploy an image from a computer you've approved.",
+        ));
+    }
     let listing = source
         .as_deref()
         .map(|dir| {
@@ -464,7 +470,6 @@ pub(super) fn upload_and_ship(
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
-    // An upload builds an image no Device can name before it exists.
     let (device, asked) = match &listing {
         Some(_) => (None, None),
         None => match approve::sign(matches, store, (&environment, &services), edits, &at) {

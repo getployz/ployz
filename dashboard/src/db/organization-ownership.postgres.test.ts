@@ -72,7 +72,6 @@ const organizationOwnedWithoutChangeLog = {
   config_tag_delivery: "The image each followed tag last gave each Environment, read only by the tag poller. It cascades from its Environment, and no view reads it, so it needs no change log.",
   config_service_version: "Each signed version a client posted, read only when a Deployment is claimed or a drain sends a copy's versions to its Server; no view reads it, so it needs no change log.",
   config_image_observation: "The digest a public tag pointed to when Cloud last asked its registry. The sources view reads it and asks the registry again when it's stale, so it needs no change log.",
-  config_free_receipt: "Each Free receipt a free Build's Server gave, read only when a drain sends a copy's receipt to its Server; no view reads it, so it needs no change log.",
   config_removal_mark: "The Store's record of removals under way, read by its sweep; what a removal does shows in the Environment and Deployment rows it admits or deletes, so it needs no change log.",
   agent_threads: "One member's private sidebar conversation, read only through the agent chat route; no view reads it, so it needs no change log.",
   agent_runs: "A sidebar turn's run record, read only by its own conversation; no view reads it, so it needs no change log.",

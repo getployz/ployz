@@ -642,7 +642,7 @@ fn refusal_text(refusal: &AuthorityRefusal) -> String {
         | AuthorityRefusal::Unscoped { .. }
         | AuthorityRefusal::VolumeNotGranted { .. }
         | AuthorityRefusal::Unsigned { .. }
-        | AuthorityRefusal::NeedsSignature { .. }
+        | AuthorityRefusal::NeedsSignature
         | AuthorityRefusal::SignedName { .. }
         | AuthorityRefusal::NoClusterIdentity
         | AuthorityRefusal::Expired

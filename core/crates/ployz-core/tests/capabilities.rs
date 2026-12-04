@@ -49,14 +49,6 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
-        "ployz.build.free.v1",
-        "gated: nothing sends a free Build yet; Cloud must send one only to a Server that advertises it, and an older daemon refuses the unknown call",
-    ),
-    (
-        "ployz.container.free-receipt.v1",
-        "gated: Cloud must attach a receipt only for a Server that advertises it. An older daemon ignores `free_receipt` and pulls the unsigned creation's image itself, which a free Build's image ID never names in a registry, so it fails closed",
-    ),
-    (
         "ployz.machine.join-trust.v1",
         "gated: a Server seals the keys and removals it holds only for a recipient whose row claims it, and a joiner that claims it refuses to serve without them, naming the admitting Server to upgrade",
     ),
@@ -169,10 +161,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: an older daemon pulls when it creates the Container",
     ),
     (
-        "ployz.image.pull-free.v1",
-        "falls back: an older daemon answers unsupported, and the client sends ployz.image.pull.v1",
-    ),
-    (
         "ployz.ingress.tunnel.v1",
         "gated: `ployz ingress use tunnel` checks each Machine's contract first and names a Server whose daemon lacks it as needing an upgrade; an older daemon refuses the Tunnel Door as unsupported",
     ),
@@ -227,10 +215,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.container.placement.update.v1",
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
-    ),
-    (
-        "ployz.machine.bridge-address-parts.v1",
-        "gated: an older daemon's bridge capacity doesn't decode, and a Deploy whose plan then lacks capacity refuses before any change, naming each such Server as one to upgrade",
     ),
     (
         "ployz.serving.routes.batch.v1",

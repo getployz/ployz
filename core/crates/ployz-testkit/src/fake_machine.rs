@@ -180,7 +180,6 @@ macro_rules! fake_machine {
         impl<T: FakeMachine> MachineRpc for Fake<T> {
             type ExecStream = FakeStream;
             type BuildStream = FakeStream;
-            type BuildFreeStream = FakeStream;
             type TailLogsStream = FakeStream;
             type RuntimeChangesStream = FakeStream;
             type EnsureContainerStream = FakeStream;
@@ -189,7 +188,6 @@ macro_rules! fake_machine {
             type RemoveVolumeStream = FakeStream;
             type RemoveVolumeExactStream = FakeStream;
             type PullImageStream = FakeStream;
-            type PullFreeImageStream = FakeStream;
             type PullImageFromMachineStream = FakeStream;
             type RestoreHandoffStream = FakeStream;
 

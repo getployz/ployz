@@ -76,9 +76,7 @@ fn unknown_machine_excluded_by_volume_does_not_make_capacity_unknown() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::SignedData
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }
 
@@ -126,9 +124,7 @@ fn capacity_distinguishes_sufficient_known_unknown_and_insufficient() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }
 
@@ -150,9 +146,7 @@ fn apply_one_run_and_scale_path_rejects_full_capacity() {
 
     assert_eq!(
         preview_deploy(&intent, &snapshot),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }
 
@@ -181,7 +175,7 @@ fn a_scale_down_frees_no_address_for_a_later_service_of_the_same_deploy() {
     assert!(matches!(
         plan_deploy([&scaled, &later], &snapshot(0), PlanOptions::default()),
         Err(PlanError::Service { ref service, ref source })
-            if service == "later" && matches!(**source, PlanError::InsufficientCapacity { .. })
+            if service == "later" && matches!(**source, PlanError::InsufficientCapacity)
     ));
     let plan = plan_deploy([&scaled, &later], &snapshot(1), PlanOptions::default())
         .expect("one free address holds the later Service's copy");
@@ -237,9 +231,7 @@ fn global_missing_slot_distinguishes_unknown_and_full_capacity() {
             &snapshot(capacity([('1', 0), ('2', 0)])),
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }
 
@@ -261,9 +253,7 @@ fn unchanged_unknown_global_is_irrelevant_to_a_full_missing_slot() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }
 
@@ -282,9 +272,7 @@ fn huge_replica_request_is_rejected_before_planning_operations() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }
 
@@ -332,8 +320,6 @@ fn huge_replica_request_preflights_the_persistent_hook_endpoint() {
             },
             PlanOptions::default(),
         ),
-        Err(PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open
-        })
+        Err(PlanError::InsufficientCapacity)
     );
 }

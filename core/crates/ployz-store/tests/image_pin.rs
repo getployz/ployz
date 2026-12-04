@@ -13,7 +13,7 @@ use ployz_store::{
 };
 
 use ployz_store::testing::backend;
-use ployz_store::testing::shop::set;
+use ployz_store::testing::shop::{registry_worker, set};
 use serde_json::json;
 
 const TAG: &str = "ghcr.io/acme/web:1";
@@ -107,10 +107,18 @@ fn runner(name: &str) -> RunnerId {
     RunnerId::parse(name).unwrap()
 }
 
+fn worker() -> ServiceName {
+    ServiceName::parse("worker").unwrap()
+}
+
 fn runs(claimed: &Claimed) -> Option<String> {
+    runs_of(claimed, &web())
+}
+
+fn runs_of(claimed: &Claimed, service: &ServiceName) -> Option<String> {
     claimed
         .ran
-        .get(&web())?
+        .get(service)?
         .ran
         .pin
         .as_ref()
@@ -205,17 +213,16 @@ fn a_new_deploy_pins_the_tag_again() {
 fn a_picked_digest_runs_saved_state_and_leaves_staged_changes_staged() {
     let store = backend::open();
     shop(&store);
-    let first = deploy(&store, 1);
-    store.claim(&first, &runner("a")).unwrap();
-    store
-        .record(&first, &runner("a"), RunEvidence::Abandoned)
-        .unwrap();
-    set(&store, &who(), "web.replicas", json!(3));
+    registry_worker(&store, &who());
+    set(&store, &who(), "worker.replicas", json!(3));
     let picked = ImageDigest::parse(digest('d')).unwrap();
-    let id = pick(&store, 1, web(), &picked);
+    let id = pick(&store, 1, worker(), &picked);
     let claimed = store.claim(&id, &runner("b")).unwrap();
     assert!(claimed.tags.is_empty());
-    assert_eq!(runs(&claimed), Some(format!("ghcr.io/acme/web@{picked}")));
+    assert_eq!(
+        runs_of(&claimed, &worker()),
+        Some(format!("ghcr.io/acme/worker@{picked}"))
+    );
     let staged = store
         .read(
             &who(),
@@ -225,8 +232,35 @@ fn a_picked_digest_runs_saved_state_and_leaves_staged_changes_staged() {
         )
         .unwrap();
     assert!(staged.total_count > 0);
-    let images = store.read(&who(), &SourcesQuery::default()).unwrap();
-    assert_eq!(images.images[0].tag, TAG);
+}
+
+#[test]
+fn a_pick_of_an_image_no_rule_covers_is_refused() {
+    let store = backend::open();
+    shop(&store);
+    let first = deploy(&store, 1);
+    store.claim(&first, &runner("a")).unwrap();
+    store
+        .record(&first, &runner("a"), RunEvidence::Abandoned)
+        .unwrap();
+    let refused = store
+        .write_trusted(
+            &who(),
+            &Admit::Latest(Latest {
+                id: DeploymentId::parse("00000000-0000-4000-8000-000000000201").unwrap(),
+                environment: EnvironmentRef::default(),
+                services: vec![web()],
+                message: None,
+                at: BTreeMap::from([(web(), ImageDigest::parse(digest('d')).unwrap())]),
+            }),
+            &ployz_store::Trusted::default(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        refused.details.get("service"),
+        Some(&json!("web")),
+        "{refused:?}"
+    );
 }
 
 #[test]
@@ -261,14 +295,15 @@ fn a_tag_that_moved_since_it_was_pinned_reads_as_a_new_image() {
 fn a_renamed_service_runs_the_digest_picked_by_its_new_name() {
     let store = backend::open();
     shop(&store);
-    let site = ServiceName::parse("site").unwrap();
+    registry_worker(&store, &who());
+    let jobs = ServiceName::parse("jobs").unwrap();
     store
         .write(
             &who(),
             &RenameService {
                 environment: EnvironmentRef::default(),
-                service: web(),
-                name: site.clone(),
+                service: worker(),
+                name: jobs.clone(),
             },
         )
         .unwrap();
@@ -278,8 +313,11 @@ fn a_renamed_service_runs_the_digest_picked_by_its_new_name() {
         .record(&first, &runner("a"), RunEvidence::Abandoned)
         .unwrap();
     let picked = ImageDigest::parse(digest('e')).unwrap();
-    let id = pick(&store, 1, site, &picked);
+    let id = pick(&store, 1, jobs, &picked);
     let claimed = store.claim(&id, &runner("b")).unwrap();
     assert!(claimed.tags.is_empty());
-    assert_eq!(runs(&claimed), Some(format!("ghcr.io/acme/web@{picked}")));
+    assert_eq!(
+        runs_of(&claimed, &worker()),
+        Some(format!("ghcr.io/acme/worker@{picked}"))
+    );
 }

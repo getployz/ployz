@@ -493,36 +493,33 @@ fn view_of(
     if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
         let kept: Vec<AutoDeployRule> = rules.iter().filter_map(opened).collect();
         let approved = approved_by(&kept, &namespace, saved, &target);
-        let keys = (id, who.organization.as_str(), &namespace);
         for view in &mut images {
-            let Some(spec) = target.iter().find(|spec| spec.name == view.service) else {
+            if !target.iter().any(|spec| spec.name == view.service) {
                 continue;
-            };
+            }
             let Some(service) =
                 (saved.services.iter()).find(|service| service.config.private_dns == view.service)
             else {
                 continue;
             };
             let follows = crate::tag_follow::followed_tag(tx, id, service)?.is_some();
-            let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
-            view.paused = Some(follows && !free && !approved.contains(&view.service));
+            view.paused = Some(follows && !approved.contains(&view.service));
         }
         for view in &mut sources {
-            let Some(spec) = target.iter().find(|spec| spec.name == view.service) else {
+            if !target.iter().any(|spec| spec.name == view.service) {
                 continue;
-            };
+            }
             let Some(service) =
                 (saved.services.iter()).find(|service| service.config.private_dns == view.service)
             else {
                 continue;
             };
             let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
-            let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
             let held = (held_branches.iter()).any(|(repository_id, branch)| {
                 *repository_id == view.repository_id
                     && view.branch.as_deref() == Some(branch.as_str())
             });
-            view.paused = Some(follows && (held || (!free && !approved.contains(&view.service))));
+            view.paused = Some(follows && (held || !approved.contains(&view.service)));
         }
     }
     Ok(RuleView {

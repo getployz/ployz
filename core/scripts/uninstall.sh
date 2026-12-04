@@ -53,12 +53,14 @@ spend_first_key() {
     sync "$(dirname "$file")" 2>/dev/null || sync
 }
 
-# Take the container network's fence out of the host firewall, once Docker no longer needs it.
 remove_fence() {
     if command -v iptables >/dev/null 2>&1; then
         while iptables -w -t filter -D DOCKER-USER -o ployz -j PLOYZ-FENCE 2>/dev/null; do :; done
-        iptables -w -t filter -F PLOYZ-FENCE 2>/dev/null || true
-        iptables -w -t filter -X PLOYZ-FENCE 2>/dev/null || true
+        while iptables -w -t filter -D DOCKER-USER -i ployz -o ployz-wg -j PLOYZ-FENCE 2>/dev/null; do :; done
+        local chain chains
+        chains=$(iptables -w -t filter -S 2>/dev/null | awk '$1 == "-N" && ($2 == "PLOYZ-FENCE" || $2 == "PLOYZ-PREVIEW" || $2 ~ /^PLOYZ-PV-/) {print $2}')
+        for chain in $chains; do iptables -w -t filter -F "$chain" 2>/dev/null || true; done
+        for chain in $chains; do iptables -w -t filter -X "$chain" 2>/dev/null || true; done
     fi
     if command -v ip6tables >/dev/null 2>&1; then
         while ip6tables -w -t filter -D DOCKER-USER -i ployz -o ployz -j DROP 2>/dev/null; do :; done

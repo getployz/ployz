@@ -27,7 +27,7 @@ the count is in `others_staged`.
 
 A repository service shows **Repository** through **Watch paths**, an image service shows
 **Container image** and **Registry credentials**, and an empty service shows **No source**.
-A service from `ployz up` shows only a note to run it again.
+A service uploaded from a directory shows only a note to connect a repository or add an image.
 
 ![Settings → Source for a repository: Repository, Branch, Root directory, Auto-deploy and Wait for CI](../images/service-settings-source.png)
 

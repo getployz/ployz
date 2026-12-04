@@ -58,8 +58,85 @@ fn hello(on: bool) -> (ployz_store::ConfigStore, ployz_store::Actor) {
         .unwrap();
     set(&store, &who, "hello.autoDeploy", json!(on));
     publish(&store, &who);
+    approve_follow(&store, &who, (5, 1), ("hello", "acme/hello"));
     deploy_all(&store, "00000000-0000-4000-8000-000000000101");
     (store, who)
+}
+
+/// Save a registry rule, generation `generation` of rule `id`, that approves Service
+/// `name` on `repository` with its settings as they are Saved, so its tag's moves deploy.
+fn approve_follow(
+    store: &ployz_store::ConfigStore,
+    who: &ployz_store::Actor,
+    (id, generation): (u8, u64),
+    (name, repository): (&str, &str),
+) {
+    use ployz_core::authority::rule::{RegistrySource, RuleService, RuleSource, template};
+    use ployz_core::authority::{AutoDeployRule, RuleId, Signed, Signer, SignerKey, Timestamp};
+    let read = |staged| -> ployz_store::RuleView {
+        store
+            .read(
+                who,
+                &ployz_store::RuleQuery {
+                    environment: EnvironmentRef::default(),
+                    staged,
+                },
+            )
+            .unwrap()
+    };
+    let view = read(false);
+    let spec = (view.target.iter())
+        .find(|spec| spec.name.as_str() == name)
+        .unwrap();
+    let signer = Signer::from_seed(&[7; 32]);
+    let rule = AutoDeployRule {
+        proposal: None,
+        cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
+        rule: RuleId::from_bytes([id; 16]),
+        generation,
+        namespace: view.namespace.clone(),
+        machines: Vec::new(),
+        source: RuleSource::Registry(RegistrySource {
+            host: "docker.io".into(),
+            repository: repository.into(),
+        }),
+        services: vec![RuleService {
+            name: spec.name.clone(),
+            template: template(spec, &view.namespace).unwrap(),
+            policy: None,
+            secrets: None,
+            seeded: None,
+            image_from: None,
+        }],
+        issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
+        ended: false,
+        preview: None,
+        signer: SignerKey::Device(ployz_core::DeviceKey::from_bytes(
+            *signer.public().as_bytes(),
+        )),
+    };
+    store
+        .write_trusted(
+            who,
+            &ployz_store::Command::Publish(ployz_store::Publish {
+                id: None,
+                environment: EnvironmentRef::default(),
+                version: read(true).version,
+                message: None,
+                accept_volume_loss: Vec::new(),
+                rule: Some(ployz_store::SavedRule {
+                    rule: Box::new(Signed::sign(&rule, &signer).unwrap()),
+                    births: Default::default(),
+                    prior: (generation > 1).then(|| ployz_store::RulePrior {
+                        rule: RuleId::from_bytes([id; 16]),
+                        generation: generation - 1,
+                    }),
+                    withdrawals: Vec::new(),
+                }),
+            }),
+            &Trusted::default(),
+        )
+        .unwrap();
 }
 
 fn deploy_all(store: &ployz_store::ConfigStore, id: &str) {
@@ -172,6 +249,7 @@ fn a_moved_tag_waits_for_a_referenced_service_s_pending_change() {
         json!("${{ db.PLOYZ_PRIVATE_DOMAIN }}"),
     );
     publish(&store, &who);
+    approve_follow(&store, &who, (5, 2), ("hello", "acme/hello"));
     system(&store, &observed(Some(image('a'))));
 
     set(&store, &who, "db.env.LOG_LEVEL", json!("debug"));
@@ -214,6 +292,7 @@ fn two_tags_moving_in_one_poll_both_deploy() {
         .unwrap();
     set(&store, &who, "bye.autoDeploy", json!(true));
     publish(&store, &who);
+    approve_follow(&store, &who, (6, 1), ("bye", "acme/bye"));
     deploy_all(&store, "00000000-0000-4000-8000-000000000102");
     let other = |digest: char| {
         SystemEvent::TagObserved(TagObserved {

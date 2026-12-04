@@ -58,8 +58,8 @@ tag while it deploys. Saved settings keep the tag. Unless the service
 deploy again:
 
 - **Deploy**, in the dashboard or with `ployz deploy`, asks the registry again and runs the image the
-  tag points to now. When a service that [reaches your data](deployments.md#deploy-from-an-approved-device)
-  can reuse a signed version, a dashboard deploy keeps that version's image.
+  tag points to now. When a service can reuse a signed version, a dashboard deploy keeps that
+  version's image.
 - **Redeploy**, **Roll back**, a retry, a drain and a move run the digest that deployment pinned. They
   never ask the registry again. See [History and rollback](history-and-rollback.md).
 - If the registry doesn't answer when a deploy pins a tag, the deploy fails and nothing changes.
@@ -86,8 +86,8 @@ again:
 ployz deploy web --at sha256:…
 ```
 
-Both run only services that don't reach your data, or that a registry rule covers. For one that
-reaches your data, change **Container image** and deploy it as usual, so you approve the image.
+Both run only services that a registry rule covers. For any other, change **Container image** and
+deploy it as usual, so you approve the image.
 
 To keep a record of each release, give it its own tag, like `1.5.0` or the Git commit, and change
 **Container image** to it. For a private image, write the new digest. Doing that from your CI after it pushes the image is CLI-only:

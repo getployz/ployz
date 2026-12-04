@@ -155,16 +155,7 @@ fn follow(
     let mut names: Vec<ServiceName> = Vec::new();
     let mut pins: BTreeMap<ServiceName, TagPin> = BTreeMap::new();
     for (name, runtime) in followers {
-        let Some(spec) = target.iter().find(|spec| spec.name == runtime) else {
-            continue;
-        };
-        let free = deployment::versions::runs_free(
-            tx,
-            (id, who.organization.as_str(), &namespace),
-            &rules,
-            (spec, false),
-        )?;
-        if free || approved.contains(&runtime) {
+        if target.iter().any(|spec| spec.name == runtime) && approved.contains(&runtime) {
             names.push(name);
             pins.insert(runtime, pin.clone());
         }

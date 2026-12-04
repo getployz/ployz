@@ -107,7 +107,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Proof:** `journalctl -u ployz` says `Docker doesn't pass forwarded IPv4 through iptables' DOCKER-USER chain` and names the setting; Ployz doesn't start its network; removing it and restarting Docker and Ployz brings the Server back `up`
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
-- **Compat:** upgrade: the container network fence (#4559) is new in 0.4
+- **Compat:** upgrade: the DOCKER-USER check is new in 0.4
 - **Docs:** troubleshooting/servers.md#ployz-stops-because-docker-uses-its-nftables-firewall
 
 ### INS-14 A server that runs firewalld needs UDP 51820 and ployz-wg trusted
