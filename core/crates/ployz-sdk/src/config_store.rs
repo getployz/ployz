@@ -921,7 +921,7 @@ impl ConfigStore {
     /// `githubCloseCohort` took, whose Servers `connections` reach: the rule (`rule` for
     /// an automatic deploy rule, `preview` for a preview rule), the Cluster's keys and
     /// the one-Service deployment, Sealed values sealed. A build that no longer reads
-    /// fails, and `failed` names it with why. Changes nothing: the grant does.
+    /// fails, and `failed` names it with why.
     ///
     /// # Errors
     /// Returns `conflict` when the Servers hold no Sealing Key or attest key.
@@ -962,8 +962,8 @@ impl ConfigStore {
     ///
     /// # Errors
     /// Returns `unauthenticated` for a build of another repository, workflow or run,
-    /// `conflict` for another commit or a build that checked in, `invalid_argument` for
-    /// an ask that is not one, and the Machine's refusal.
+    /// `conflict` when the build pins another commit, holds a grant, or builds under no
+    /// rule, `invalid_argument` for an ask that is not one, and the Machine's refusal.
     #[napi(ts_return_type = "Promise<{ machine: string; foreign: string[] }>")]
     pub async fn github_rule_grant(
         &self,

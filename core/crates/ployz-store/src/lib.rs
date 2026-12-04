@@ -709,7 +709,7 @@ impl ConfigStore {
     }
 
     /// Run `claims` names takes every build it holds that pins `commit` in its one
-    /// check-in, or waits; see `build::github_close_cohort`.
+    /// check-in, or waits.
     ///
     /// # Errors
     /// `not_found` when `late` and it holds no such build, `conflict` once it checked in.
@@ -723,8 +723,7 @@ impl ConfigStore {
             .write(|tx| build::github_close_cohort(tx, claims, commit, late))
     }
 
-    /// Which Deployment asks GitHub to run push run `run_id` again from `attempt`; see
-    /// `build::github_claim_rerun`.
+    /// Which Deployment asks GitHub to run push run `run_id` again from `attempt`.
     ///
     /// # Errors
     /// Returns a storage error.
