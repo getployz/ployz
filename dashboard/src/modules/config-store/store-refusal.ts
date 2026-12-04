@@ -54,7 +54,7 @@ export const RUNNER_REASONS = {
   no_rule: "This build runs under no automatic deploy rule.",
   other_commit: "This run checked out another commit than the one its build pins.",
   starting: "Ployz was still starting this push's builds when the run stopped waiting for them. Deploy again to build it.",
-  servers_lack: "GitHub builds under an automatic deploy rule need a newer Ployz on your servers.",
+  servers_lack: "Your servers can't seal this build's secrets yet: they're missing the Cluster's Sealing Key. Give them access to it, or recover it.",
   other_service: "The grant asks for another Service than its build's.",
   other_repository: "The token is for another repository",
   other_workflow: "The token is for another workflow or branch",
