@@ -671,6 +671,19 @@ impl ConfigStore {
             .await
     }
 
+    /// Each public image tag a Service with Auto-deploy on follows in the Organization,
+    /// once, whose next digest lookup is due at `now`, seconds since the epoch. Only
+    /// Cloud's tag poller calls this.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub async fn followed_tags(&self, organization: String, now: i64) -> Result<serde_json::Value> {
+        let who = actor(organization, None)?;
+        self.run(move |store| store.followed_tags(&who.organization, now))
+            .await
+    }
+
     /// The head of a GitHub branch the Store last saw for the Organization, or null:
     /// what Cloud compares a new head from. Only Cloud's GitHub workers call this.
     ///

@@ -1031,7 +1031,7 @@ fn admit_head(
         tx,
         who,
         (environment, saved),
-        (&[], &[]),
+        (&[], &[], true),
         (cluster_domain, &pins, approval),
         crate::deployment::Admission::New {
             id: &crate::id::DeploymentId::fresh(),

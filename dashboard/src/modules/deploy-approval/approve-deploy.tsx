@@ -21,7 +21,7 @@ import { ChangeList } from "./change-summary";
 import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
-import { ownerLookup } from "./source-step";
+import { ownerLookup, withdrawnFrom } from "./source-step";
 
 type Page =
   | { readonly kind: "reading" }
@@ -115,6 +115,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const destroys = review !== undefined && (review.effects.length > 0 || prunes(review));
   const places = command?.services?.length ? command.services.join(", ") : "every service";
   const summary = prepared.kind === "ask" ? prepared.ask.draft.source?.summary : undefined;
+  const stops = prepared.kind === "ask" ? withdrawnFrom(prepared.ask.draft) : [];
   const approve = async () => {
     setProblem(null);
     setBusy("passkey");
@@ -145,6 +146,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         <CardDescription>
           {proposal.asker ? `Asked by ${proposal.asker}${proposal.connection === null ? "" : ` from ${proposal.connection}`}.` : ""}
           {summary === undefined ? "" : ` ${ruleApproves(summary)}.`}
+          {stops.length === 0 ? "" : ` Takes services off ${stops.join(", ")}.`}
           {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
       </CardHeader>

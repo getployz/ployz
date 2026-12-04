@@ -106,6 +106,7 @@ pub(crate) enum Needs {
     /// Anything built: a repository, or uploads to a Service without a source.
     Built,
     Git,
+    Sourced,
     ImageFrom,
 }
 
@@ -638,6 +639,10 @@ impl ServiceSetting {
                 ServiceSource::Empty { .. } | ServiceSource::Git { .. }
             ),
             Needs::Git => matches!(config.source, ServiceSource::Git { .. }),
+            Needs::Sourced => matches!(
+                config.source,
+                ServiceSource::Git { .. } | ServiceSource::Image { .. }
+            ),
             Needs::ImageFrom => matches!(config.source, ServiceSource::ImageFrom { .. }),
         }
     }
@@ -647,6 +652,7 @@ impl ServiceSetting {
         let needs = match self.spec().needs {
             Needs::Image => "an image source",
             Needs::ImageFrom => "another Service's image",
+            Needs::Sourced => "a repository or image source",
             Needs::Any | Needs::Built | Needs::Git => "a repository source",
         };
         let has = match source {
@@ -665,7 +671,7 @@ impl ServiceSetting {
         }
         match (self, &config.source) {
             (Self::Git(git), _) => git.value(config),
-            (Self::Policy(setting), _) => setting.value(policy),
+            (Self::Policy(setting), source) => setting.value(policy, source),
             (Self::Image, ServiceSource::Image { image, .. }) => json!(image),
             (Self::ImageFrom, ServiceSource::ImageFrom { lineage_id, .. }) => json!(lineage_id),
             (Self::RegistryCredential, ServiceSource::Image { credentials, .. }) => {

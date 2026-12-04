@@ -47,8 +47,17 @@ pub(super) fn end_command(command: Command) -> Command {
     store::scoped(command)
         .about("Revoke automatic deploys")
         .long_about(
-            "Sign the automatic deploy rule's last generation with this device's key. Your \
-             servers refuse every build and deploy under the rule from then on.",
+            "Sign the last generation of a branch's automatic deploy rule with this device's \
+             key. Your servers refuse every build and deploy under the rule from then on.",
+        )
+        .arg(
+            clap::Arg::new("branch")
+                .long("branch")
+                .value_name("BRANCH")
+                .help(
+                    "The branch whose pushes stop deploying, when several have a rule, as main \
+                     or acme/web:main",
+                ),
         )
 }
 
@@ -74,26 +83,53 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         staged: false,
     })?;
     let basis = view.basis();
-    if basis.kept().is_some_and(|kept| kept.ended) {
-        return out.done(
-            &serde_json::json!({ "ended": true }),
-            "Automatic deploys are already revoked for this environment.",
-        );
-    }
-    if basis
-        .kept()
-        .is_some_and(|kept| kept.source.registry().is_some())
-    {
-        return Err(Error::coded(
-            RpcErrorCode::InvalidArgument,
-            format!(
-                "{} deploys images from a registry, not GitHub pushes. Turn it off under Automatic deploys in Ployz Cloud.",
-                view.environment.name
-            ),
-        ));
-    }
+    let named = matches.get_one::<String>("branch");
+    let branches: Vec<AutoDeployRule> = (basis.kept().into_iter())
+        .filter(|kept| kept.preview.is_none())
+        .filter(|kept| {
+            kept.source.github().is_some_and(|github| {
+                named.is_none_or(|named| {
+                    github.branch == *named
+                        || format!("{}:{}", github.repository, github.branch) == *named
+                })
+            })
+        })
+        .collect();
+    let live: Vec<&AutoDeployRule> = branches.iter().filter(|kept| !kept.ended).collect();
+    let kept = match (live.as_slice(), branches.is_empty()) {
+        ([], false) => {
+            return out.done(
+                &serde_json::json!({ "ended": true }),
+                "Automatic deploys are already revoked for this environment.",
+            );
+        }
+        ([one], _) => one.rule,
+        ([], true) => {
+            return Err(Error::coded(
+                RpcErrorCode::NotFound,
+                format!(
+                    "{} has no automatic deploy rule to end.",
+                    view.environment.name
+                ),
+            ));
+        }
+        (several, _) => {
+            let names: Vec<String> = (several.iter())
+                .filter_map(|kept| kept.source.github())
+                .map(|github| format!("{}:{}", github.repository, github.branch))
+                .collect();
+            return Err(Error::coded(
+                RpcErrorCode::InvalidArgument,
+                format!(
+                    "Pushes to {} each deploy under their own rule. Name one with --branch.",
+                    names.join(", ")
+                ),
+            ));
+        }
+    };
     let rule = AutoDeployRule::ending(
         &basis,
+        kept,
         Timestamp::now(),
         SignerKey::Device(signer.public().into()),
     )
@@ -107,7 +143,7 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         )
     })?;
     let ployz_core::authority::RuleSource::Github(github) = &rule.source else {
-        unreachable!("a registry rule was refused above");
+        unreachable!("only a branch's rule was picked above");
     };
     store.write(&ApproveRule {
         environment,
@@ -167,6 +203,21 @@ pub(super) fn owner(
         ));
     }
     Ok(found.owner_id)
+}
+
+pub(super) fn withdrawn(withdrawal: &AutoDeployRule) {
+    let from = match &withdrawal.source {
+        ployz_core::authority::RuleSource::Github(github) => {
+            format!("pushes to {}", Shown::text(&github.branch))
+        }
+        ployz_core::authority::RuleSource::Registry(registry) => {
+            format!("images from {}", Shown::text(&registry.name()))
+        }
+    };
+    match withdrawal.ended {
+        true => crate::ui::stream(format_args!("  ends        approval of {from}")),
+        false => crate::ui::stream(format_args!("  withdraws   them from {from}")),
+    }
 }
 
 /// What the person approves, before it is signed. The summary's strings came through

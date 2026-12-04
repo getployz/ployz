@@ -253,22 +253,17 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
     let ended_runs = ended_runs(tx, &stored.summary)?;
     // Whoever admitted the Deployment: a redeploy a person asked for reuses a rule-built
     // image, and each Server checks the rule, the token and the branch head itself.
-    let rule = crate::auto_rule::stored(tx, &stored.summary.environment_id)?;
-    let generation = rule
-        .as_ref()
-        .and_then(crate::auto_rule::opened)
-        .map(|rule| rule.generation);
-    let image_tokens = match generation {
-        None => BTreeMap::new(),
-        // A build that ended before the Store kept its token's terms was built under
-        // the rule as it stands, for the push.
-        Some(generation) => build::image_tokens(tx, &id, |token| build::ImageToken {
+    let rules = crate::auto_rule::stored(tx, &stored.summary.environment_id)?;
+    let opened: Vec<_> = rules.iter().filter_map(crate::auto_rule::opened).collect();
+    let image_tokens = build::image_tokens(tx, &id, |service, token| {
+        let rule = crate::auto_rule::naming(&opened, service)?;
+        Some(build::ImageToken {
             token,
             image: String::new(),
-            generation,
+            generation: rule.generation,
             authority: ployz_core::authority::CommitAuthority::Head,
-        })?,
-    };
+        })
+    })?;
     let verified = build::verified(tx, &id)?;
     intent.options.recreate = super::versions::recreates(tx, &id)?;
     let ran = super::versions::pinned(
@@ -302,7 +297,7 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         uploads,
         build_order,
         ended_runs,
-        rule,
+        rules,
         image_tokens,
         verified,
         ran,

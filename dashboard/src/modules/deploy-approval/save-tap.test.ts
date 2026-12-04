@@ -4,9 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { StoreRefused } from "#/lib/refusal";
 import type { SaveTap } from "./deploy-tap.server";
-import { kept, placed, ready, signedRule, view } from "./rule-view.test-fixture";
+import { kept, placed, ready, ruleOf, signedRule, view } from "./rule-view.test-fixture";
 import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule } from "./save-tap";
-import { priorOf } from "./source-step";
 
 const here = { project: "shop", environment: "production" };
 const save: Publish = { command: "publish", environment: here, version: "v1", accept_volume_loss: [], message: null };
@@ -20,7 +19,7 @@ const owner = async () => ({ ownerId: 7 });
 describe("prepareSave", () => {
   it("saves with no Server reached when the person ended automatic deploys", async () => {
     const ended = view(kept());
-    const read = reads(view({ body: autoDeployRuleEndBody(ended, { issued_at: 2_000, signer: "passkey" }).body, signatures: [] }), null);
+    const read = reads(view({ body: autoDeployRuleEndBody(ended, { rule: ruleOf(kept()), issued_at: 2_000, signer: "passkey" }).body, signatures: [] }), null);
 
     expect(await prepareSave(save, read, owner)).toEqual({ kind: "save", command: save });
     expect(read.mock.calls).toEqual([[false]]);
@@ -78,10 +77,10 @@ describe("prepareSave", () => {
   });
 
   it("turning automatic deploys on for the rule the page showed asks for it", async () => {
-    const shown = view(kept(), { ...placed(), name: "web" });
-    const main = { source: { repository_id: 11, branch: "main" }, shown: priorOf(shown) };
+    const shown = kept();
+    const main = { source: { repository_id: 11, branch: "main" }, shown: { rule: ruleOf(shown), generation: 1 } };
 
-    expect(await prepareSave(save, reads(shown, ready), owner, 1_000, main)).toMatchObject({ kind: "ask" });
+    expect(await prepareSave(save, reads(view(shown, { ...placed(), name: "web" }), ready), owner, 1_000, main)).toMatchObject({ kind: "ask" });
   });
 
   it("refuses only when the staged read fails", async () => {

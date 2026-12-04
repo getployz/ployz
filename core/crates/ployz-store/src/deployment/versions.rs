@@ -255,6 +255,32 @@ pub(crate) fn post(
     write_record(tx, id, &record)
 }
 
+pub(crate) fn freeze(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    pins: &BTreeMap<ServiceName, TagPin>,
+    (target, namespace): (&[RequestedServiceSpec], &Namespace),
+) -> Result<(), RpcError> {
+    let mut record = record_of(tx, id)?;
+    for spec in target {
+        let Some(pin) = pins.get(&spec.name) else {
+            continue;
+        };
+        let mut pinned = spec.clone();
+        pinned.container.image.clone_from(&pin.image);
+        let digest =
+            PayloadDigest::of(&pinned, namespace).map_err(|_| error::corrupt("Service spec"))?;
+        record.services.insert(
+            spec.name.clone(),
+            RanService {
+                digest,
+                pin: Some(pin.clone()),
+            },
+        );
+    }
+    write_record(tx, id, &record)
+}
+
 /// What a retry or rollback of `source` that ships the runtime Services `ships` records
 /// before it is claimed, as JSON for its `ran` column: its source, and which of `ships`
 /// the source recreates or picked an image for. Its claim reads what `source` ran, after what the retry itself
@@ -781,7 +807,7 @@ fn registry_proof(
     (namespace, service): (&Namespace, &ServiceName),
 ) -> Result<Option<RuleProof>, RpcError> {
     let rows = tx.query(
-        "SELECT DISTINCT r.rule FROM config_auto_deploy_rule r \
+        "SELECT DISTINCT r.rule FROM config_auto_deploy_rules r \
          JOIN config_deployment d ON d.environment_id = r.environment_id \
          WHERE d.organization_id = ?1 AND d.namespace = ?2",
         &[organization.into(), namespace.as_str().into()],
@@ -1314,14 +1340,9 @@ pub(crate) fn unsigned(
 ) -> Result<Vec<crate::Unsigned>, RpcError> {
     use crate::Needs;
     use ployz_core::config::ServiceSource;
-    let stored = crate::auto_rule::stored(tx, environment)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened);
-    let ruled = ruled(stored.as_ref());
-    let approved: Vec<ServiceName> = match stored.as_ref().filter(|rule| !rule.ended) {
-        Some(rule) => crate::auto_rule::approved(rule, namespace, saved, target),
-        None => Vec::new(),
-    };
+    let rules = crate::auto_rule::kept(tx, environment)?;
+    let ruled = ruled(&rules);
+    let approved = crate::auto_rule::approved_by(&rules, namespace, saved, target);
     let mut unsigned = Vec::new();
     for spec in target {
         let service = saved_service(saved, nodes, spec);
@@ -1353,8 +1374,7 @@ pub(crate) fn unsigned(
                     && proven(
                         tx,
                         (environment, organization, namespace),
-                        stored
-                            .as_ref()
+                        crate::auto_rule::naming(&rules, &spec.name)
                             .map_or(&spec.name, |rule| rule.built_by(&spec.name)),
                     )? =>
             {
@@ -1373,14 +1393,13 @@ pub(crate) fn unsigned(
     Ok(unsigned)
 }
 
-/// Each Service a rule names, with each image a preview rule pins. A rule names each
-/// Service it ever deployed, so one that ended still says which ran signed.
-fn ruled(rule: Option<&ployz_core::authority::AutoDeployRule>) -> Vec<ServiceName> {
-    let pinned = (rule.iter())
+fn ruled(rules: &[ployz_core::authority::AutoDeployRule]) -> Vec<ServiceName> {
+    let pinned = (rules.iter())
         .filter_map(|rule| rule.preview.as_ref())
         .flat_map(|preview| &preview.pinned)
         .map(|pinned| &pinned.name);
-    rule.iter()
+    rules
+        .iter()
         .flat_map(|rule| &rule.services)
         .map(|service| &service.name)
         .chain(pinned)
@@ -1402,6 +1421,15 @@ fn runs_unsigned(
         && !signed_before(tx, keys, &spec.name)?)
 }
 
+pub(crate) fn runs_free(
+    tx: &mut dyn Tx,
+    keys: (&crate::id::EnvironmentId, &str, &Namespace),
+    rules: &[AutoDeployRule],
+    spec: (&RequestedServiceSpec, bool),
+) -> Result<bool, RpcError> {
+    runs_unsigned(tx, keys, &ruled(rules), spec)
+}
+
 /// Each Service of `target`, by the name it runs under, that a Server builds, from Git or
 /// an upload, and that runs unsigned: its build is a free Build, whose image an unsigned
 /// creation runs by its receipt, and needs nobody's approval.
@@ -1415,10 +1443,7 @@ pub(crate) fn free_builds(
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<BTreeSet<ServiceName>, RpcError> {
     use ployz_core::config::ServiceSource;
-    let rule = crate::auto_rule::stored(tx, keys.0)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened);
-    let ruled = ruled(rule.as_ref());
+    let ruled = ruled(&crate::auto_rule::kept(tx, keys.0)?);
     let mut free = BTreeSet::new();
     for spec in target {
         let Some(service) = saved_service(saved, nodes, spec) else {
@@ -1464,13 +1489,8 @@ pub(crate) fn unsourced(
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<Vec<ServiceName>, RpcError> {
     use ployz_core::config::ServiceSource;
-    let stored = crate::auto_rule::stored(tx, environment)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened)
-        .filter(|rule| !rule.ended);
-    let approved = stored.map_or_else(Vec::new, |rule| {
-        crate::auto_rule::approved(&rule, namespace, saved, target)
-    });
+    let rules = crate::auto_rule::kept(tx, environment)?;
+    let approved = crate::auto_rule::approved_by(&rules, namespace, saved, target);
     let free = free_builds(
         tx,
         (environment, organization, namespace),

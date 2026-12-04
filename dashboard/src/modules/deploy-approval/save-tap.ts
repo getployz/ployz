@@ -11,7 +11,7 @@ import type { OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { namesReview } from "./deploy-tap";
 import type { SaveTap } from "./deploy-tap.server";
-import { draftSource, movedFrom, type OwnerOf, priorOf, type SourceOn } from "./source-step";
+import { draftSource, type OwnerOf, priorFor, priorOf, type SourceOn, withdrawalsOf, withdrawnFrom } from "./source-step";
 
 /** The branch or repository Automatic deploys signs the rule for, and the rule the page showed when the person clicked. */
 export type ApproveFor = { readonly source: SourceOn; readonly shown: SavedRule["prior"] };
@@ -32,8 +32,7 @@ export type SaveAsk = {
   readonly passkeys: readonly OnlyPasskey[];
   readonly command: Publish;
   readonly prior: SavedRule["prior"];
-  /** The branch or repository that stops deploying when the rule moves off it. */
-  readonly stops: string | null;
+  readonly stops: readonly string[];
   /** The review version the rule was drafted from: only a retry of this review reuses the answer. */
   readonly review: string;
 };
@@ -104,7 +103,7 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
   const { view, tap: gate } = second;
   if (!saves(view, command)) return skip(MOVED);
   // A click on a page showing an older rule, such as one another tab has since ended or moved, signs nothing.
-  if (on !== undefined && !samePrior(priorOf(view), on.shown)) return skip(MOVED);
+  if (on !== undefined && !samePrior(priorOf(view, on.source), on.shown)) return skip(MOVED);
   if (gate === null || gate.kind === "off") return skip(NO_CHECK);
   if (gate.kind === "refused") return held(gate.message);
   const drafted = await draftSource({
@@ -120,8 +119,8 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
     kind: "ask",
     ask: {
       draft: { ...signed, source: signed.source }, passkeys: gate.passkeys, review: view.version,
-      command: { ...command, version: command.version ?? view.version }, prior: priorOf(view),
-      stops: movedFrom(view, signed.source),
+      command: { ...command, version: command.version ?? view.version }, prior: priorFor(view, signed.source),
+      stops: withdrawnFrom(signed),
     },
   };
 }
@@ -130,7 +129,10 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
 export async function signRule(ask: SaveAsk): Promise<SavedRule> {
   const proposal = await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys);
   const rule: PostedVersion["statement"] = { body: ask.draft.source.body, signatures: [], proposal };
-  return { rule, births: ask.draft.source.births ?? {}, prior: ask.prior };
+  const withdrawals = withdrawalsOf(ask.draft, proposal);
+  const saved: SavedRule = { rule, births: ask.draft.source.births ?? {}, prior: ask.prior };
+  if (withdrawals.length > 0) saved.withdrawals = withdrawals;
+  return saved;
 }
 
 /** A rule answered for review `review` whose Save the Store asked to confirm: the confirmed retry carries it. */

@@ -3,30 +3,13 @@ import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-sta
 
 export class RuleRefused extends Error {}
 
-/** The rule the Environment keeps, ended or not, or null before the first approval. */
-export function keptRule(view: Pick<RuleView, "rule">): AutoDeployRule | null {
-  if (view.rule === null || view.rule === undefined) return null;
-  try {
-    // SAFETY: the Store keeps only a rule body it parsed as an `AutoDeployRule`.
-    return JSON.parse(view.rule.body) as AutoDeployRule;
-  } catch {
-    return null;
-  }
-}
-
-/** Whether pushes deploy under the kept rule now. */
-export const ruleOn = (view: Pick<RuleView, "rule">) => {
-  const kept = keptRule(view);
-  return kept !== null && !kept.ended;
-};
-
 /** What ployz-core said keeps the rule from being drafted, as the dialog shows it. */
 const drafting = (message: string | null) => new RuleRefused(message || "This browser couldn't draft the rule. Try again.");
 
-export async function draftEnd(view: RuleView, now = Date.now()): Promise<RuleDraft> {
+export async function draftEnd(view: RuleView, rule: AutoDeployRule, now = Date.now()): Promise<RuleDraft> {
   const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
   try {
-    return autoDeployRuleEndBody(view, { issued_at: now, signer: "passkey" });
+    return autoDeployRuleEndBody(view, { rule: rule.rule, issued_at: now, signer: "passkey" });
   } catch (error) {
     throw drafting(error instanceof Error ? error.message : null);
   }

@@ -177,7 +177,7 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   if (!read.ok) return deploys ? { kind: "refused", message: read.refusal.message } satisfies SaveTap : { kind: "off" } satisfies SaveTap;
   const view = read.value;
   // Read with the view: a protection Cloud couldn't read never reads as none.
-  if (view.sources.length === 0 || (view.protected !== false && !mayProtect(access, view.environment.id))) {
+  if ((view.sources.length === 0 && (view.images ?? []).length === 0) || (view.protected !== false && !mayProtect(access, view.environment.id))) {
     return { kind: "off" } satisfies SaveTap;
   }
   if (!deploys) return { kind: "unsigned", view } satisfies SaveTap;

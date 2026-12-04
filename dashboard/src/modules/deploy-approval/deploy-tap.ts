@@ -13,7 +13,7 @@ import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
-import { draftSource, type OwnerOf, priorOf } from "./source-step";
+import { draftSource, type OwnerOf, priorFor, withdrawalsOf } from "./source-step";
 
 /** What the Store refuses a plan with while a copied sealed value, such as a Database Preset's password, has no value yet. */
 export const Pending = Schema.Struct({
@@ -182,7 +182,7 @@ export async function prepareDeploy(
     kind: "ask",
     ask: {
       namespace: plan.namespace, services: draft.steps.map((step) => step.service), draft, passkeys: gate.passkeys,
-      command: bound, plan: plan.version, prior: rule === null ? null : priorOf(rule.view), held,
+      command: bound, plan: plan.version, prior: rule === null || draft.source === undefined ? null : priorFor(rule.view, draft.source), held,
       names: new Map((plan.target ?? []).flatMap((spec) => {
         const id = spec.container.labels?.["cloud.ployz.service.id"];
         return id === undefined ? [] : [[id, spec.name] as const];
@@ -204,7 +204,9 @@ export async function signVersions(ask: Ask): Promise<Answer> {
   });
   const source = ask.draft.source;
   if (source === undefined) return { versions };
-  return { versions, rule: { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior: ask.prior } };
+  const withdrawals = withdrawalsOf(ask.draft, proposal);
+  const rule: SavedRule = { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior: ask.prior };
+  return { versions, rule: withdrawals.length > 0 ? { ...rule, withdrawals } : rule };
 }
 
 /** `command` carrying `answer`. */

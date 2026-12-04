@@ -231,6 +231,9 @@ pub(in crate::handlers) fn sign(
     }
     if let Some(drafted) = &source {
         super::super::github_rule::show(plan.environment.name.as_str(), &drafted.summary);
+        for withdrawal in &drafted.withdrawals {
+            super::super::github_rule::withdrawn(withdrawal);
+        }
     }
     let signed_at = consent(
         (
@@ -287,6 +290,9 @@ pub(in crate::handlers) fn sign(
                 rule: Box::new(signing.sign(&drafted.rule)?),
                 births: drafted.births,
                 prior: drafted.prior,
+                withdrawals: (drafted.withdrawals.iter())
+                    .map(|withdrawal| signing.sign(withdrawal))
+                    .collect::<Result<_, _>>()?,
             })
         })
         .transpose()?;
@@ -304,18 +310,15 @@ struct Drafted {
     births: Births,
     prior: Option<RulePrior>,
     summary: RuleSummary,
+    withdrawals: Vec<AutoDeployRule>,
 }
 
-/// The automatic deploy rule a Deploy's Git Services build under, as this review reads it:
-/// the one the Environment keeps, and the one this Device signs with the versions, which
-/// replaces it.
 #[derive(Default)]
 struct Ruled {
-    kept: Option<AutoDeployRule>,
+    kept: Vec<AutoDeployRule>,
     drafted: Option<Drafted>,
     /// Where each Saved Git Service builds from, as this review stands.
     sources: Vec<RuleSourceView>,
-    /// The Services the kept rule covers whose settings it no longer approves.
     changed: Vec<ServiceName>,
     /// Why the rule couldn't be read for this review, when it couldn't.
     unread: Option<&'static str>,
@@ -333,18 +336,36 @@ impl Ruled {
             return Ok(None);
         };
         let (built, signed): (Vec<_>, Vec<_>) = target.into_iter().partition(built);
-        let standing = match &self.drafted {
-            Some(drafted) => Some((&drafted.rule, true)),
-            None => self.kept.as_ref().map(|kept| (kept, false)),
+        let drafted = self.drafted.as_ref().map(|drafted| &drafted.rule);
+        let replaced = |kept: &AutoDeployRule| {
+            drafted.is_some_and(|drafted| drafted.rule == kept.rule)
+                || (self.drafted.iter())
+                    .flat_map(|drafted| &drafted.withdrawals)
+                    .any(|withdrawal| withdrawal.rule == kept.rule)
         };
+        let standing: Vec<(&AutoDeployRule, bool)> = (drafted.into_iter().map(|rule| (rule, true)))
+            .chain(
+                (self.drafted.iter())
+                    .flat_map(|drafted| &drafted.withdrawals)
+                    .map(|rule| (rule, true)),
+            )
+            .chain(
+                self.kept
+                    .iter()
+                    .filter(|kept| !replaced(kept))
+                    .map(|kept| (kept, false)),
+            )
+            .collect();
         for spec in &built {
             let name = &spec.name;
-            let message = match (self.unread, standing) {
-                (Some(why), _) => {
+            let approved =
+                (standing.iter()).any(|(rule, drafted)| self.approves(rule, *drafted, name));
+            let message = match self.unread {
+                Some(why) => {
                     format!("{why}, so {name} can't build under it. Nothing deployed.")
                 }
-                (None, Some((rule, drafted))) if self.approves(rule, drafted, name) => continue,
-                (None, _) => format!(
+                None if approved => continue,
+                None => format!(
                     "No automatic deploy rule covers {name} as it stands, so your servers won't \
                      build it. Nothing deployed."
                 ),
@@ -430,33 +451,28 @@ fn source(
         return ruled(None);
     }
     let on = reopens(&basis, sourced).map(SourceOn::Branch);
-    let kept_registry_rule = kept
-        .as_ref()
-        .is_some_and(|kept| kept.source.registry().is_some());
-    let kept_rule_stands = source_need(&basis) == SourceNeed::None || kept_registry_rule;
-    if on.is_none() && kept_rule_stands {
+    if on.is_none() && source_need(&basis) == SourceNeed::None {
         return ruled(None);
     }
-    let kept_builder = (kept.as_ref())
-        .and_then(|kept| kept.source.github())
-        .map(|kept| kept.builder.clone());
-    let builder = match (&on, kept_builder) {
-        (None, Some(kept)) => kept,
-        (Some(_), _) | (None, None) => Builder::pinned(),
+    let terms = |kept: Option<&AutoDeployRule>| {
+        let kept_builder = kept
+            .and_then(|kept| kept.source.github())
+            .map(|kept| kept.builder.clone());
+        RuleTerms {
+            cluster: enforcing.cluster,
+            machines: enforcing.machines.clone(),
+            owner_id: 0,
+            builder: match (&on, kept_builder) {
+                (None, Some(kept)) => kept,
+                (Some(_), _) | (None, None) => Builder::pinned(),
+            },
+            platform: renewed_platform(kept),
+            new_rule: RuleId::from_bytes(*seed),
+            issued_at,
+            signer,
+        }
     };
-    let terms = RuleTerms {
-        cluster: enforcing.cluster,
-        machines: enforcing.machines.clone(),
-        owner_id: 0,
-        builder,
-        platform: renewed_platform(kept.as_ref()),
-        // The births the versions mint come from the same seed, so a Volume both mount is
-        // born once.
-        new_rule: RuleId::from_bytes(*seed),
-        issued_at,
-        signer,
-    };
-    let mut rule = match source_rule(&mut basis, terms, on.as_ref()) {
+    let mut rule = match source_rule(&mut basis, &terms, on.as_ref()) {
         Ok(Some(rule)) => rule,
         Ok(None) => return ruled(None),
         Err(error) => {
@@ -478,15 +494,19 @@ fn source(
             return ruled(None);
         }
     }
+    let kept = basis.kept_branch(github.repository_id, &github.branch);
     let summary = rule.summary(&basis);
+    let prior = kept.map(|kept| RulePrior {
+        rule: kept.rule,
+        generation: kept.generation,
+    });
+    let withdrawals = rule.withdrawals(&basis);
     ruled(Some(Drafted {
-        prior: kept.as_ref().map(|kept| RulePrior {
-            rule: kept.rule,
-            generation: kept.generation,
-        }),
+        prior,
         births: basis.minted,
         rule,
         summary,
+        withdrawals,
     }))
 }
 

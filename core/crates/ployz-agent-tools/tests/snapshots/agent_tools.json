@@ -292,7 +292,7 @@
             "properties": {
               "autoDeploy": {
                 "default": true,
-                "description": "Deploy the Environment's Saved State on each GitHub App push to its branch. Takes effect at once.",
+                "description": "Deploy the Environment's Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
                 "examples": [
                   false
                 ],

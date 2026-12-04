@@ -69,6 +69,8 @@ import { SERVICE_PAGES, servicePageSchema } from "./service-pages";
 import { DEFAULT_RANGE } from "#/lib/time-range";
 import { usePrefetchServiceUptime, useUptimeEnabled } from "#/modules/uptime/uptime.queries";
 import { MonitoringTab } from "./monitoring/MonitoringTab";
+import { StoreImageAutoDeploy } from "./StoreImageAutoDeploy";
+import { SourceApprovalStrip, useSourceApproval } from "./StoreSourceApproval";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
 
 export type StoreService = {
@@ -306,6 +308,7 @@ const COMMANDS = new Map<ServiceSettingName, { placeholder: string; unset?: stri
 /** One-line hints for rows whose catalog description runs long; the rest use the catalog's words. */
 // Most rows need none: the label and the placeholder say it. A hint only where it changes a decision.
 const HINTS = new Map<ServiceSettingName, string | undefined>([
+  ["autoDeploy", "Deploy the Environment's Saved State on each GitHub App push to its branch. Takes effect at once."],
   ["cpuLimit", undefined],
   ["memLimit", undefined],
   ["startCommand", undefined],
@@ -625,6 +628,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
   const gitRef = useRepositoryRef(state.organizationSlug, state.environment, value);
   const locked = useSourceLock(state.organizationSlug, state.environment);
   const builders = services.filter((service) => service.source === "git" && service.id !== state.service.id);
+  const approval = useSourceApproval(state);
 
   if (state.source === "uploaded") {
     return (
@@ -740,9 +744,10 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
           </DropdownMenu>
         </>} />
     </SettingsList>
-    {change || state.changes.has("source") || state.changes.has("branch") ? null : (
-      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
-    )}
+    {approval.needs !== null ? <SourceApprovalStrip approval={approval} />
+      : change || state.changes.has("source") || state.changes.has("branch") ? null : (
+        <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
+      )}
     {kind === "repository" ? (
       <>
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}
@@ -754,8 +759,12 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
         <StoreOptionalField state={state} name="watchPaths" addLabel="Watch paths" />
       </>
     ) : kind === "image" ? (
-      <StoreRegistryCredentials state={state} image={value} opened={credentials} onClose={() => setCredentials(false)} />
+      <>
+        <StoreRegistryCredentials state={state} image={value} opened={credentials} onClose={() => setCredentials(false)} />
+        <StoreImageAutoDeploy state={state} approve={approval.approve} />
+      </>
     ) : null}
+    {approval.sheet}
     {dialogs}
   </>;
 }

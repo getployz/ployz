@@ -1132,25 +1132,22 @@ pub(crate) fn github_rule(
     rule_of(tx, &stored, &id.service)
 }
 
-/// The automatic deploy rule `stored`'s build of `service` builds under. A preview's build
-/// of a commit a person approved runs on a dispatch, since no push of the repository holds
-/// that commit. A push's build does whenever the rule covers the Service. A person's Deploy builds under it only
-/// while it is on and approves the Service as the Deployment froze it: its repository,
-/// branch, settings and build policy. Any other builds as it would without a rule.
 pub(crate) fn rule_of(
     tx: &mut dyn Tx,
     stored: &Stored,
     service: &ServiceName,
 ) -> Result<Option<GithubRule>, RpcError> {
-    let Some(signed) = crate::auto_rule::stored(tx, &stored.summary.environment_id)? else {
+    let rules = crate::auto_rule::stored(tx, &stored.summary.environment_id)?;
+    let opened: Vec<_> = rules.iter().filter_map(crate::auto_rule::opened).collect();
+    let Some(rule) = crate::auto_rule::naming(&opened, service).cloned() else {
         return Ok(None);
     };
-    let Some(rule) = crate::auto_rule::opened(&signed) else {
+    let Some(signed) = (rules.iter())
+        .find(|signed| crate::auto_rule::opened(signed).as_ref() == Some(&rule))
+        .cloned()
+    else {
         return Ok(None);
     };
-    if rule.service(service).is_none() {
-        return Ok(None);
-    }
     let approved = rows(tx, &stored.summary.id)?
         .into_iter()
         .any(|row| row.service == *service && row.approval.is_some());

@@ -9,6 +9,11 @@ import * as sealing from "#/modules/sealing/use-sealing";
 import * as gitFields from "./StoreGitFields";
 import * as commits from "./StoreSourceStrip";
 import { StoreSourceSection, type StoreService } from "./StoreServiceDrawer";
+import * as approval from "./StoreSourceApproval";
+
+beforeEach(() => {
+  vi.spyOn(approval, "useSourceApproval").mockReturnValue({ needs: null, approve: () => {}, ready: true, sheet: null });
+});
 
 beforeEach(() => {
   vi.spyOn(commits, "StoreSourceRunning").mockReturnValue(null);

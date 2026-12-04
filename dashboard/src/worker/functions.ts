@@ -32,7 +32,7 @@ import {
 import { createStopStoreDeployment } from "#/modules/config-store/store-deployment-stop.inngest";
 import {
   createStoreGithubCheckSuite, createStoreGithubPush, createStorePrCheck, createStorePullRequest, createStoreSweep,
-  createStoreSweepRequested,
+  createStoreSweepRequested, createStoreTagFollow,
 } from "#/modules/config-store/store-github.inngest";
 import { createRefreshVolumeMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.inngest";
 import { createSendUptimeAlerts } from "#/modules/uptime/alert-mail.inngest";
@@ -82,6 +82,7 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createStorePullRequest(inngest),
     createStorePrCheck(inngest),
     createStoreSweep(inngest),
+    createStoreTagFollow(inngest),
     createStoreSweepRequested(inngest),
     ...createVolumeRunFunctions(inngest),
     ...createServiceActFunctions(inngest),

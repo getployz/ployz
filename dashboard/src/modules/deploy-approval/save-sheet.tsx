@@ -89,7 +89,7 @@ export function useSaveTap(organizationSlug: string) {
           <AlertDialogTitle>Approve automatic deploys</AlertDialogTitle>
           <AlertDialogDescription>
             {ruleApproves(summary)}.
-            {open.ask.stops === null ? null : ` Moves it off ${open.ask.stops}.`}
+            {open.ask.stops.length === 0 ? null : ` Takes services off ${open.ask.stops.join(", ")}.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ChangeList draft={open.ask.draft} names={new Map()} rule={{ label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />

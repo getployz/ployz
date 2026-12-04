@@ -1427,6 +1427,7 @@ fn save_with_rule_as(
             accept_volume_loss: Vec::new(),
             rule: Some(ployz_store::SavedRule {
                 rule,
+                withdrawals: Vec::new(),
                 births: Default::default(),
                 prior: prior.map(|(id, generation)| ployz_store::RulePrior {
                     rule: ployz_core::authority::RuleId::from_bytes([id; 16]),
@@ -1462,7 +1463,7 @@ fn kept_rule(store: &ConfigStore, who: &Actor) -> Option<(u8, u64, String)> {
             },
         )
         .unwrap();
-    let rule = view.rule?.open().unwrap();
+    let rule = view.rules.into_iter().next()?.open().unwrap();
     Some((
         rule.rule.as_bytes()[0],
         rule.generation,
@@ -1579,6 +1580,7 @@ fn deploy_with_rule(
 ) -> Result<ployz_store::DeploymentSummary, ployz_core::RpcError> {
     let saved = ployz_store::SavedRule {
         rule,
+        withdrawals: Vec::new(),
         births: Default::default(),
         prior: prior.map(|(id, generation)| ployz_store::RulePrior {
             rule: ployz_core::authority::RuleId::from_bytes([id; 16]),
@@ -1868,7 +1870,7 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
             },
         )
         .unwrap();
-    let kept = kept.rule.unwrap().open().unwrap();
+    let kept = kept.rules.into_iter().next().unwrap().open().unwrap();
     assert!(kept.ended && kept.generation == 2, "{kept:?}");
 }
 
@@ -2076,7 +2078,9 @@ fn a_deploy_signs_a_revoked_rule_again_only_with_its_own_source_step() {
             },
         )
         .unwrap()
-        .rule
+        .rules
+        .into_iter()
+        .next()
         .unwrap()
         .open()
         .unwrap();
@@ -2149,7 +2153,7 @@ fn a_push_under_a_rule_deploys_when_only_the_commit_changed() {
             &ployz_store::RunnerId::parse("runner").unwrap(),
         )
         .unwrap();
-    assert!(claimed.rule.is_some(), "the runner relays the rule");
+    assert!(!claimed.rules.is_empty(), "the runner relays the rule");
     // A policy setting no Server reads changes nothing the rule approves.
     set(&store, &who, "web.waitForCi", json!(false));
     publish(&store, &who);
@@ -2260,39 +2264,102 @@ fn a_rule_approved_on_its_own_is_refused_and_says_where_to_turn_it_on() {
 
 // Catches an Off a page drafted before the rule moved to another branch ending the new rule.
 #[test]
-fn an_off_read_before_the_rule_moved_to_another_branch_saves_nothing() {
+fn services_moving_to_another_branch_come_off_the_old_rule_in_the_same_save() {
     let (store, who) = shop();
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
     let dev = signed_rule(&store, &who, (8, 1, "dev"), true);
-    save_with_rule(
-        &store,
-        &who,
-        &staged_version(&store, &who),
-        (dev, Some((9, 1))),
-    )
-    .unwrap();
+    let twice =
+        save_with_rule(&store, &who, &staged_version(&store, &who), (dev, None)).unwrap_err();
+    assert_eq!(twice.code, RpcErrorCode::Conflict, "{twice:?}");
+    assert!(
+        twice
+            .message
+            .contains("approved under two automatic deploy rules"),
+        "{twice:?}"
+    );
+
+    let dev = signed_rule(&store, &who, (8, 1, "dev"), true);
+    let main = ended(&signed_rule(&store, &who, (9, 2, "main"), true));
+    save_withdrawing(&store, &who, &staged_version(&store, &who), dev, vec![main]).unwrap();
+    assert_eq!(
+        kept_rules(&store, &who),
+        vec![
+            (8, 1, "dev".to_owned(), false),
+            (9, 2, "main".to_owned(), true)
+        ]
+    );
 
     let stale = store
         .write(
             &who,
             &ployz_store::ApproveRule {
                 environment: EnvironmentRef::default(),
-                rule: {
-                    use ployz_core::authority::{Signed, Signer};
-                    let mut main = signed_rule(&store, &who, (9, 2, "main"), false)
-                        .open()
-                        .unwrap();
-                    main.ended = true;
-                    Box::new(Signed::sign(&main, &Signer::from_seed(&[7; 32])).unwrap())
-                },
+                rule: ended(&signed_rule(&store, &who, (9, 2, "main"), false)),
                 births: Default::default(),
             },
         )
         .unwrap_err();
-
     assert_eq!(stale.code, RpcErrorCode::Conflict, "{stale:?}");
-    assert_eq!(kept_rule(&store, &who), Some((8, 1, "dev".to_owned())));
+}
+
+fn ended(rule: &SignedRule) -> SignedRule {
+    use ployz_core::authority::{Signed, Signer};
+    let mut rule = rule.open().unwrap();
+    rule.ended = true;
+    rule.services.clear();
+    Box::new(Signed::sign(&rule, &Signer::from_seed(&[7; 32])).unwrap())
+}
+
+fn save_withdrawing(
+    store: &ConfigStore,
+    who: &Actor,
+    version: &str,
+    rule: SignedRule,
+    withdrawals: Vec<SignedRule>,
+) -> Result<Written, ployz_core::RpcError> {
+    store.write_trusted(
+        who,
+        &Command::Publish(Publish {
+            id: None,
+            environment: EnvironmentRef::default(),
+            version: Some(version.to_owned()),
+            message: None,
+            accept_volume_loss: Vec::new(),
+            rule: Some(ployz_store::SavedRule {
+                rule,
+                withdrawals: withdrawals.into_iter().map(|rule| *rule).collect(),
+                births: Default::default(),
+                prior: None,
+            }),
+        }),
+        &Trusted::default(),
+    )
+}
+
+fn kept_rules(store: &ConfigStore, who: &Actor) -> Vec<(u8, u64, String, bool)> {
+    let view: ployz_store::RuleView = store
+        .read(
+            who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: false,
+            },
+        )
+        .unwrap();
+    let mut rules: Vec<_> = (view.rules.into_iter())
+        .map(|rule| {
+            let rule = rule.open().unwrap();
+            (
+                rule.rule.as_bytes()[0],
+                rule.generation,
+                rule.source.github().unwrap().branch.clone(),
+                rule.ended,
+            )
+        })
+        .collect();
+    rules.sort();
+    rules
 }
 
 #[test]
@@ -2446,7 +2513,7 @@ fn a_persons_redeploy_of_a_rule_built_image_carries_the_rule_and_its_token() {
     let claimed = store
         .claim(&again.id, &ployz_store::RunnerId::parse("runner").unwrap())
         .unwrap();
-    assert!(claimed.rule.is_some());
+    assert!(!claimed.rules.is_empty());
     assert_eq!(
         claimed
             .image_tokens
@@ -2474,7 +2541,7 @@ fn a_verified_build_rides_a_rollback_and_a_drain_of_its_image() {
     built_on_github(&store, &build_id(&pushed, "web"), 41, "token-1", &image);
     let runner = ployz_store::RunnerId::parse("runner").unwrap();
     let claimed = store.claim(&pushed, &runner).unwrap();
-    let namespace = claimed.rule.as_ref().unwrap().open().unwrap().namespace;
+    let namespace = claimed.rules.first().unwrap().open().unwrap().namespace;
     let web = ServiceName::parse("web").unwrap();
     let kept = verified_web(1);
     store
@@ -2585,7 +2652,7 @@ fn a_redeploy_reusing_its_sources_image_keeps_that_images_token() {
 /// Sign `generation` of a registry rule for `ghcr.io/acme/worker` over worker's settings
 /// as they are Saved.
 fn signed_registry_rule(store: &ConfigStore, who: &Actor, generation: u64) -> SignedRule {
-    signed_registry_rule_on(store, who, generation, "ghcr.io")
+    signed_registry_rule_on(store, who, (5, generation), "ghcr.io")
 }
 
 // Catches a registry rule that leaves every Deploy of a new digest waiting for a tap, or
@@ -2704,14 +2771,9 @@ fn a_registry_rules_proof_comes_with_no_login_once_the_newest_deploy_froze_none(
         )
         .unwrap();
     publish(&store, &who);
-    let rule = signed_registry_rule_on(&store, &who, 2, "docker.io");
-    save_with_rule(
-        &store,
-        &who,
-        &staged_version(&store, &who),
-        (rule, Some((5, 1))),
-    )
-    .unwrap();
+    let rule = signed_registry_rule_on(&store, &who, (6, 1), "docker.io");
+    let old = ended(&signed_registry_rule_on(&store, &who, (5, 2), "ghcr.io"));
+    save_withdrawing(&store, &who, &staged_version(&store, &who), rule, vec![old]).unwrap();
     deploy(&store, &who, "00000000-0000-4000-8000-000000000109");
     run(&store, "00000000-0000-4000-8000-000000000109");
 

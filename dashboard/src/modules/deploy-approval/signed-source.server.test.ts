@@ -10,7 +10,7 @@ const tap = (owner: number) => {
   const draft = versionSteps({
     cluster: CLUSTER, namespace: "app", services: [], operation: "4".repeat(32), issued_at: 1_000, expires_at: 601_000,
     seed: Array.from({ length: 16 }, () => 3), against: { trusted: { devices: [], passkeys: [], grants: [] }, containers: [] },
-    source: { rule: null, sources, target, machines: ["1".repeat(32)], owner_id: owner },
+    source: { rules: [], sources, target, machines: ["1".repeat(32)], owner_id: owner },
   });
   if (draft?.source === undefined) throw new Error("a first Deploy signs a rule");
   return { bundle: draft.bundle, body: draft.source.body };

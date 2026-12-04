@@ -116,7 +116,7 @@ pub(crate) fn images(
     Ok(images)
 }
 
-fn observation(
+pub(crate) fn observation(
     tx: &mut dyn Tx,
     organization: &str,
     tag: &str,

@@ -1072,7 +1072,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         let got = ok(store, &["get", "web"]);
         assert_eq!(
             got.pointer("/settings").unwrap().as_array().unwrap().len(),
-            16
+            17
         );
         // Read beside a Service, its domains show even when it has none.
         assert_eq!(got.get("domains"), Some(&json!([])));
@@ -1085,6 +1085,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         assert_eq!(
             got.get("values"),
             Some(&json!({
+                "autoDeploy": false,
                 "image": "nginx:1",
                 "maxRetries": 10,
                 "privateDns": "web",
@@ -3702,11 +3703,11 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         assert_eq!(whole.get("values"), None);
         assert_eq!(
             whole["hidden_defaults"],
-            json!(11),
-            "the 16 Settings less the 5 shown"
+            json!(12),
+            "the 17 Settings less the 5 shown"
         );
         let all = ok(store, &["get", "--all"]);
-        assert_eq!(all["settings"].as_array().unwrap().len(), 16);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 17);
         assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);

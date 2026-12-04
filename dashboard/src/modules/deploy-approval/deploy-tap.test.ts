@@ -7,7 +7,7 @@ import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-depl
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type Answer, type Ask, type DeploySteps, deployWith, prepareDeploy, sendAnswer } from "./deploy-tap";
 import type { DeploySource } from "./deploy-tap.server";
-import { kept, ready, view } from "./rule-view.test-fixture";
+import { kept, ready, ruleOf, view } from "./rule-view.test-fixture";
 
 const here = { project: "shop", environment: "production" };
 const plan = (version: string) => async () => ({
@@ -51,7 +51,7 @@ describe("prepareDeploy", () => {
   });
 
   it("signs a revoked rule again only as the Source step of the Deploy's own tap", async () => {
-    const revoked = view({ body: autoDeployRuleEndBody(view(kept()), { issued_at: 2_000, signer: "passkey" }).body, signatures: [] });
+    const revoked = view({ body: autoDeployRuleEndBody(view(kept()), { rule: ruleOf(kept()), issued_at: 2_000, signer: "passkey" }).body, signatures: [] });
     const read = (source: DeploySource) => async () => ({
       kind: "plan" as const, plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [{ service: "web", needs: "rule" }], target: revoked.target }),
       tap: ready, source,

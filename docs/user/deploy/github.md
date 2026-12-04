@@ -144,9 +144,11 @@ every future push, so each approval is its own prompt.
 In the dashboard, connect a service to its repository and click **Save**. Save shows the
 repository and branch, the builder, the servers and each service's settings, and **Save with
 passkey** signs the rule with what you save, in one prompt. A later Save asks again only when it
-changes something the rule covers. The rule covers every service that builds from GitHub, whatever
-its **Auto-deploy**. If they build from different branches, it keeps the branch the rule already
-covers, and the other services save without it.
+changes something the rule covers. Each branch deploys under its own rule, which covers every service that builds from that
+branch, whatever its **Auto-deploy**. One Save renews one branch's rule. If it changes services on
+another branch too, that branch's pushes show **On hold** under **Automatic deploys** until you
+click **Approve again** there. A service on a branch with no rule gets one when you deploy it, and a
+service moving to another branch comes off its old branch's rule in the same prompt.
 
 **Deploy** does the same: when no rule approves what it saves, even before you have one, its
 passkey prompt signs the rule with the deploy. From the CLI, `ployz deploy` shows the rule after
@@ -177,14 +179,13 @@ it, says why, and your servers refuse the builds only the rule covers. If the ru
 the tap, the deploy is refused:
 `Automatic deploys changed since you looked. Check them, then try again.`
 
-The environment's **Settings → Automatic deploys** shows the rule. **Approve again** signs its
-next generation in one prompt, for the services, settings and servers as they are now. Use it when
-pushes to the branch are on hold, after you add a server, or when a push is refused. Save or
-discard any staged changes first. When every service moves to one other branch, a Save signs a
-rule for that branch instead, and the sheet says the approval moves off `main`. Approving again
-pins Ployz's own builder.
+The environment's **Settings → Automatic deploys** lists each rule, such as **Pushes to main**.
+**Approve again** signs its next generation in one prompt, for the services, settings and servers as
+they are now. Use it when pushes to the branch are on hold, after you add a server, or when a push
+is refused. Save or discard any staged changes first. Approving again pins Ployz's own builder.
 
-**Revoke** ends the rule with one prompt. Pushes stop deploying under it, each server refuses
+**Revoke** ends that rule with one prompt, and leaves the environment's other rules as they are.
+Pushes to its branch stop deploying under it, each server refuses
 the rule once it sees the ending, and a Save never approves it again. A **Deploy** of a service the rule built shows the rule again, as
 `Approves pushes from acme/web on main`, and your passkey signs it with the deploy. **Approve
 again** does the same without deploying. If the rule changed after the page loaded, for example
@@ -285,8 +286,9 @@ deploy of another environment from it builds on your servers.
   under **Automatic deploys**, or deploy: either signs the rule again for every server. A service that keeps nothing on its server runs on any server.
 - **Pause pushes** for one service by turning off its **Auto-deploy**. The rule stands, so
   **Deploy** still builds the branch's newest commit with no prompt.
-- **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. Pushes no longer
-  deploy on those servers, until a deploy approves the rule again.
+- **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When pushes to more
+  than one branch deploy, name one with `--branch`. Pushes to that branch no longer deploy on
+  those servers, until a deploy approves the rule again.
 - **A server checks the approval's time.** It refuses a rule approved more than 10 minutes ahead
   of its own clock. Fix the clock on the device or the server, and pushes deploy again.
 - **An older approval stops starting containers.** Once a server has seen a newer approval of
