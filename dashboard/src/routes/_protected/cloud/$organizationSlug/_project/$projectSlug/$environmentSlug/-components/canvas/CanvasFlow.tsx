@@ -249,8 +249,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     <>
       <BottomBar
         groups={groups}
-        totalChanges={groups.reduce((count, group) => count + group.changeCount, 0)}
+        totalChanges={changes(groups)}
         stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount)}
+        moves={changes(groups) - changes(staged)}
         waits={waits}
         undeployedSave={draftCount === 0 && diff.total_count > 0 ? diff.saved : null}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}
@@ -277,3 +278,5 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     </>
   );
 }
+
+const changes = (groups: readonly ChangeGroup[]) => groups.reduce((count, group) => count + group.changeCount, 0);
