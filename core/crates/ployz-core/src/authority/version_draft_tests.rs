@@ -98,6 +98,7 @@ fn admit(
                 kind: ContainerKind::ServiceContainer,
                 spec: &resolved,
             },
+            built: None,
         },
         &mut Budget::default(),
     )

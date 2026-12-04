@@ -161,6 +161,7 @@ impl Machine {
             trusted: &self.trusted,
             namespace: &self.namespace,
             creation,
+            built: None,
         }
     }
 }

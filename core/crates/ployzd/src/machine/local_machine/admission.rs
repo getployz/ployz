@@ -664,6 +664,7 @@ impl LocalMachine {
                 trusted: &record.trusted_keys(),
                 namespace: &new.slot.namespace,
                 creation: creation(new),
+                built: None,
             },
             budget,
         ) {

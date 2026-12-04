@@ -15,7 +15,9 @@ use super::{
     open::open_approval,
     proposal::{ProposalRef, StepBody, StepKind},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
+    rule::BuiltImageDigest,
     scope::{Ask, Reach},
+    source::SourceBuilt,
     trusted_key::TrustedKeys,
 };
 use crate::{ContainerKind, Namespace, QualifiedService, SealingPublicKey, ServiceName};
@@ -175,6 +177,10 @@ pub struct VersionFacts<'a> {
     pub trusted: &'a TrustedKeys,
     pub namespace: &'a Namespace,
     pub creation: Creation<'a>,
+    /// A Server's answer for the source the creation's image was built from, whose MAC
+    /// this Machine already checked. The version must then sign the source's image token
+    /// where the creation names the built image.
+    pub built: Option<&'a SourceBuilt>,
 }
 
 /// Every signed version that admitted a creation, never empty, the creation's digest, and
@@ -223,7 +229,7 @@ pub fn verify(
     facts: &VersionFacts<'_>,
     budget: &mut Budget,
 ) -> Result<VersionAdmitted, AuthorityRefusal> {
-    let requested = requested(facts.namespace, facts.creation)?;
+    let requested = requested(facts.namespace, facts.creation, facts.built)?;
     let presented = versions.get(..MAX_PRESENTED).unwrap_or(versions);
     let mut candidates: Vec<&Signed<ServiceVersion>> = presented
         .iter()
@@ -502,8 +508,14 @@ struct Requested {
 }
 
 /// The digest of the creation's spec, once its name, hook and image are ones a signed
-/// version can cover, whether it reaches its Server's host, and what else it reaches.
-fn requested(namespace: &Namespace, creation: Creation<'_>) -> Result<Requested, AuthorityRefusal> {
+/// version can cover, whether it reaches its Server's host, and what else it reaches. A
+/// creation that runs the image `built` names is digested with the source's image token in
+/// place of that image.
+fn requested(
+    namespace: &Namespace,
+    creation: Creation<'_>,
+    built: Option<&SourceBuilt>,
+) -> Result<Requested, AuthorityRefusal> {
     first_mismatch([
         (
             MismatchField::Service,
@@ -522,7 +534,20 @@ fn requested(namespace: &Namespace, creation: Creation<'_>) -> Result<Requested,
             creation.spec.volume_graph().born_in(namespace),
         ),
     ])?;
-    let spec = creation.spec.to_requested();
+    let mut spec = creation.spec.to_requested();
+    if let Some(built) = built {
+        if BuiltImageDigest::named_by(&spec.container.image) != Some(built.image) {
+            return Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::Image,
+            });
+        }
+        spec.container.image = built
+            .source
+            .image()
+            .map_err(|_| AuthorityRefusal::Mismatch {
+                field: MismatchField::Payload,
+            })?;
+    }
     let digest = PayloadDigest::of(&spec, namespace).map_err(|_| AuthorityRefusal::Mismatch {
         field: MismatchField::Payload,
     })?;

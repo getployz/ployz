@@ -48,6 +48,12 @@ pub const VERIFIED_BUILD_KEY: &[u8] = b"ployz-verified-build-key-v1";
 /// What a verified build's MAC input starts with.
 pub const VERIFIED_BUILD: &[u8] = b"ployz-verified-build/v1\n";
 
+/// HKDF label of the key a Server's answer for a source it built is a MAC under.
+pub const SOURCE_BUILD_KEY: &[u8] = b"ployz-source-build-key-v1";
+
+/// What the MAC input of a Server's answer for a source it built starts with.
+pub const SOURCE_BUILD: &[u8] = b"ployz-source-build/v1\n";
+
 /// HKDF label of the key a Free Build's receipt is a MAC under.
 pub const FREE_IMAGE_KEY: &[u8] = b"ployz-free-image-key-v1";
 
@@ -94,7 +100,7 @@ pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 25] = [
+    const ALL: [(&str, &[u8]); 27] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -107,6 +113,8 @@ mod tests {
         ("JOIN_RESTRICTIONS", JOIN_RESTRICTIONS),
         ("VERIFIED_BUILD_KEY", VERIFIED_BUILD_KEY),
         ("VERIFIED_BUILD", VERIFIED_BUILD),
+        ("SOURCE_BUILD_KEY", SOURCE_BUILD_KEY),
+        ("SOURCE_BUILD", SOURCE_BUILD),
         ("FREE_IMAGE_KEY", FREE_IMAGE_KEY),
         ("FREE_IMAGE", FREE_IMAGE),
         ("JOIN_CODE", JOIN_CODE),
@@ -136,7 +144,7 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 25] = [
+        let expected: [&[u8]; 27] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
@@ -149,6 +157,8 @@ mod tests {
             b"ployz-join-restrictions-v1",
             b"ployz-verified-build-key-v1",
             b"ployz-verified-build/v1\n",
+            b"ployz-source-build-key-v1",
+            b"ployz-source-build/v1\n",
             b"ployz-free-image-key-v1",
             b"ployz-free-image/v1\n",
             b"ployz-join-v1\n",
