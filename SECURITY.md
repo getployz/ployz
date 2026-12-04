@@ -36,7 +36,7 @@ Rule of thumb: **outside getting in is a bug we want to hear about. Inside doing
 
 How serious a report is depends on which of these lines it crosses.
 
-- **Logged into a Server** (root or the `ployz` group): everything, on every Server. Each Server holds the cluster's sealing key, so it can read every secret and Volume, and it can approve devices on the other Servers.
+- **Logged into a Server** (root or the `ployz` group): everything, on every Server. Each Server holds the cluster's sealing key, so it can read every secret and Volume.
 - **An approved computer** (your CLI, or an agent running it): everything, on every Server it's approved on. There's no partial approval.
 - **Organization owner or admin**: full control of the Organization in Cloud (members, keys, permission rules, Protected environments). Signing anything onto your Servers still needs their passkey or an approved computer.
 - **Member**: what the Organization's permission rules allow. In a Protected environment, their deploys wait for an owner or admin.
@@ -76,7 +76,7 @@ If you can reach one of these with less privilege, it's in scope at a higher sev
 
 - **An approved Device has full access.** There's no partial Device. Approving a computer, including one an agent drives, gives it everything on those Servers. Remove it with `ployz device rm`.
 - **Agent detection is a convenience, not a boundary.** Permission rules for agents running on your own computer rely on detecting the agent harness, and an agent can hide that. Rules for remote agents and CI keys are enforced by credential.
-- **Anyone logged into one Server reaches the whole cluster.** That includes root and users in the `ployz` group. Each Server holds the cluster's sealing key and can relay a device approval to the other Servers. If you don't trust someone with your whole cluster, don't give them a login on any of its Servers.
+- **Anyone logged into one Server reaches the whole cluster.** That includes root and users in the `ployz` group. Each Server holds the cluster's sealing key. If you don't trust someone with your whole cluster, don't give them a login on any of its Servers.
 - **A Git Service's image is whatever your own Server, or GitHub Actions in your repository, builds from the signed commit and recipe.** Floating base-image tags and package registries are trusted at build time.
 - **Approving is your call.** If you sign or approve a change that runs hostile code, Ployz runs it.
 
