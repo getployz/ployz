@@ -344,6 +344,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.baton.status.v1",
+        "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),
