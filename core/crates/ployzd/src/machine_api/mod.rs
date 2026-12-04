@@ -128,12 +128,6 @@ impl MachineApiBuilder {
         mut self,
         published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     ) -> Self {
-        let live = crate::live_routes::LiveRoutes::new(
-            self.service.local().record().id(),
-            published.clone(),
-            Arc::new(crate::live_routes::Pool::default()),
-        );
-        self.service.route_waits = Some(crate::live_routes::Waits::new(live));
         self.service.published_routes = published;
         self
     }

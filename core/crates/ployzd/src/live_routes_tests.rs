@@ -21,10 +21,44 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Answer, AskError, Ended, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, Reading,
-    Transport, Waits,
+    Answer, AskError, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, Reading, Transport,
+    Waits, Watch,
 };
 use crate::ingress::PublishedRoutes;
+
+/// How a bounded wait on a [`Watch`] ended, with what was heard by then.
+#[derive(Debug, Eq, PartialEq)]
+enum Ended {
+    Done(BTreeMap<MachineId, Heard>),
+    TimedOut(BTreeMap<MachineId, Heard>),
+    Cancelled,
+}
+
+impl Watch {
+    /// Wait until `done` holds for what was heard, the watch's deadline passes, or
+    /// `cancel` fires, whichever comes first.
+    async fn until(
+        &self,
+        mut done: impl FnMut(&BTreeMap<MachineId, Heard>) -> bool,
+        cancel: &CancellationToken,
+    ) -> Ended {
+        loop {
+            let changed = self.heard.notified();
+            let heard = self.heard();
+            if done(&heard) {
+                return Ended::Done(heard);
+            }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Ended::Cancelled,
+                () = tokio::time::sleep_until(self.deadline) => {
+                    return Ended::TimedOut(self.heard());
+                }
+                () = changed => {}
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 enum Mode {
@@ -286,7 +320,7 @@ async fn a_read_counts_only_from_its_readers_floor_and_question() {
     fake.asked(1).await;
     let wider = live.watch([proxy], question(&[2]), deadline);
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let later = live.watch([proxy], question(&[1]), deadline);
+    let mut later = live.watch([proxy], question(&[1]), deadline);
     gate.add_permits(1);
     let cancel = CancellationToken::new();
     first
@@ -312,7 +346,8 @@ async fn a_read_counts_only_from_its_readers_floor_and_question() {
     };
     assert!(answered_in(&wider.heard()[&proxy.id], &[2]));
     tokio::time::sleep(Duration::from_millis(1)).await;
-    later.rejoined(&proxy.id);
+    later.proxies([]);
+    later.proxies([proxy]);
     assert_eq!(
         later.heard()[&proxy.id],
         Heard::Waiting,

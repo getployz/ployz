@@ -4,15 +4,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
+    net::{IpAddr, SocketAddr},
 };
 
 use ployz_core::{
-    Claim, ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
-    QualifiedService, ResolvedServiceSpec,
+    Claim, MACHINE_API_PORT, Machine, MachineId, MachineName, ManagementAddress,
+    MembershipEvidence, ResolvedServiceSpec,
 };
 
-use crate::corrosion::{
-    AdminClient, Error as CorrosionError, IngressRouteRow, MachineView, ReplicatedObservations,
+use crate::{
+    corrosion::{AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations},
+    live_routes::Proxy,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,6 +69,21 @@ impl Ackers {
 pub(crate) struct Membership {
     pub(crate) ackers: Ackers,
     pub(crate) down: BTreeSet<MachineId>,
+    /// Where each named acker's Machine API listens.
+    pub(crate) addresses: BTreeMap<MachineId, ManagementAddress>,
+}
+
+impl Membership {
+    /// The named ackers' proxies, to read their live routes.
+    pub(crate) fn proxies(&self) -> Vec<Proxy> {
+        self.addresses
+            .iter()
+            .map(|(id, address)| Proxy {
+                id: *id,
+                address: SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT),
+            })
+            .collect()
+    }
 }
 
 pub(crate) async fn sample_ackers(
@@ -136,11 +153,18 @@ pub(crate) fn required_ackers(
         });
     let any_up = !up.is_empty();
     let skips_disabled = every_machine_skips_disabled_acks(machines);
-    let named = up
+    let acking = up
         .into_iter()
         .filter(|machine| {
             machine.accepts_ingress || !(skips_disabled && disabled.contains(&machine.id))
         })
+        .collect::<Vec<_>>();
+    let addresses = acking
+        .iter()
+        .map(|machine| (machine.id, machine.management_address()))
+        .collect();
+    let named = acking
+        .into_iter()
         .map(|machine| (machine.id, machine.name.clone()))
         .collect::<BTreeMap<_, _>>();
     let ackers = if !machines.incomplete_ids.is_empty() {
@@ -156,6 +180,7 @@ pub(crate) fn required_ackers(
     Membership {
         ackers,
         down: down.into_iter().map(|machine| machine.id).collect(),
+        addresses,
     }
 }
 
@@ -180,19 +205,6 @@ fn reported_down(
 ) -> bool {
     machine != local
         && states.is_some_and(|states| states.get(&address) == Some(&MembershipEvidence::Down))
-}
-
-pub(crate) fn routed(
-    rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
-    service: &QualifiedService,
-) -> BTreeMap<MachineId, BTreeSet<ContainerId>> {
-    rows.into_iter()
-        .filter(|((_, routed), _)| routed == service)
-        .filter_map(|((machine, _), row)| match row {
-            IngressRouteRow::Acked(ack) => Some((machine, ack.containers)),
-            IngressRouteRow::UnknownContainers => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

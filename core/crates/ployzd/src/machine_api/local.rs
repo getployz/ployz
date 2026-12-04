@@ -6,7 +6,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -26,7 +25,7 @@ use super::provenance::Provenance;
 use crate::{
     corrosion::{CertificateMaterial, ReplicatedStore},
     docker::{ContainerRuntime, ImageIngest},
-    live_routes::{Heard, Proxy, Waits},
+    live_routes::Heard,
     logs::{RpcStream, open_journal_logs, serve_logs},
     machine::{
         AdmittedSpec, Caller, LocalMachine, LocalMachineError, LocalMachineRecord, RecoveryError,
@@ -51,7 +50,6 @@ pub struct MachineService {
     pub(crate) endpoint_chooser: Option<crate::network::EndpointChooser>,
     pub(crate) published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     /// The readers this Machine keeps for route waits it answers, once it publishes routes.
-    pub(crate) route_waits: Option<Waits>,
     /// This Machine's observation of its mesh path to each peer.
     pub(crate) paths: crate::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
@@ -117,7 +115,6 @@ impl MachineService {
                 crate::ingress::PublishedRoutes::default(),
             )
             .1,
-            route_waits: None,
         }
     }
 
@@ -1010,7 +1007,7 @@ impl MachineRpc for MachineService {
 
     async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
         let request = expect::<op::ReadLiveRoutes>(request)?;
-        let Some(waits) = &self.route_waits else {
+        let Some(waits) = self.local.route_waits() else {
             return respond(RpcError::unavailable(
                 "This Server can't read its proxies' routes yet.",
             ));
@@ -1021,25 +1018,6 @@ impl MachineRpc for MachineService {
             Err(error) => return local_error(error),
         };
         let listed: Vec<_> = listed(&membership.ackers).collect();
-        let proxies: Vec<_> = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
-            .map(|viewed| {
-                viewed
-                    .observations
-                    .iter()
-                    .filter(|machine| listed.contains(&machine.id))
-                    .map(|machine| Proxy {
-                        id: machine.id,
-                        address: SocketAddr::new(
-                            IpAddr::V6(machine.management_address().0),
-                            MACHINE_API_PORT,
-                        ),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         let services: Vec<_> = request
             .questions
             .iter()
@@ -1048,7 +1026,7 @@ impl MachineRpc for MachineService {
         let heard = waits
             .read(
                 request.questions,
-                &proxies,
+                &membership.proxies(),
                 Duration::from_millis(u64::from(request.within_ms)),
             )
             .await;

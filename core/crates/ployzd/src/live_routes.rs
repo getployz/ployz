@@ -17,7 +17,7 @@
 //! Machine replaces an earlier answer.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     future::Future,
     net::SocketAddr,
     pin::Pin,
@@ -36,7 +36,6 @@ use tokio::{
     sync::{Notify, watch},
     time::Instant,
 };
-use tokio_util::sync::CancellationToken;
 use tonic::transport::{Channel, Endpoint};
 
 use crate::ingress::PublishedRoutes;
@@ -73,21 +72,6 @@ pub(crate) enum Heard {
     /// The newest read since the reader's floor got no answer: the proxy wasn't reached,
     /// didn't answer within the bound, refused, or another Machine answered.
     Failed,
-}
-
-/// How a bounded wait on a [`Watch`] ended, with what was heard by then.
-#[derive(Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the LastIn guard waits through these from the next stage"
-    )
-)]
-pub(crate) enum Ended {
-    Done(BTreeMap<MachineId, Heard>),
-    TimedOut(BTreeMap<MachineId, Heard>),
-    Cancelled,
 }
 
 /// A read the transport couldn't answer.
@@ -320,56 +304,6 @@ impl Watch {
         }
         lane.wake.notify_one();
     }
-
-    /// Count from `proxy` only reads sent from now: it came back Up or rejoined.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the LastIn guard waits through these from the next stage"
-        )
-    )]
-    pub(crate) fn rejoined(&self, proxy: &MachineId) {
-        let Some(lane) = self.lanes.get(proxy) else {
-            return;
-        };
-        if let Some(reader) = lock(&lane.state).readers.get_mut(&self.id) {
-            reader.floor = reader.floor.max(Instant::now());
-            reader.satisfied = false;
-        }
-        lane.wake.notify_one();
-    }
-
-    /// Wait until `done` holds for what was heard, the watch's deadline passes, or
-    /// `cancel` fires, whichever comes first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the LastIn guard waits through these from the next stage"
-        )
-    )]
-    pub(crate) async fn until(
-        &self,
-        mut done: impl FnMut(&BTreeMap<MachineId, Heard>) -> bool,
-        cancel: &CancellationToken,
-    ) -> Ended {
-        loop {
-            let changed = self.heard.notified();
-            let heard = self.heard();
-            if done(&heard) {
-                return Ended::Done(heard);
-            }
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Ended::Cancelled,
-                () = tokio::time::sleep_until(self.deadline) => {
-                    return Ended::TimedOut(self.heard());
-                }
-                () = changed => {}
-            }
-        }
-    }
 }
 
 impl Drop for Watch {
@@ -561,6 +495,8 @@ pub(crate) struct Waits {
 #[derive(Default)]
 struct Kept {
     waits: HashMap<u64, KeptWait>,
+    /// The reader each copy's Out reads through, so a resent Out keeps its reads.
+    outs: HashMap<ContainerId, u64>,
     next: u64,
     sweeping: bool,
 }
@@ -589,6 +525,59 @@ impl Waits {
         proxies: &[Proxy],
         within: Duration,
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
+        self.read_until(questions, proxies, within, |heard| {
+            heard
+                .iter()
+                .all(|heard| heard.values().all(|heard| *heard != Heard::Waiting))
+        })
+        .await
+    }
+
+    /// What `proxies` have said about `asked` of `copy`'s Service for its Out, waiting up
+    /// to [`WITHIN`] until `done` holds. A resent Out of `copy` reads through the same
+    /// reader while it is kept, so a proxy slower than one Out still counts for the next.
+    pub(crate) async fn read_out(
+        &self,
+        copy: ContainerId,
+        service: QualifiedService,
+        asked: Asked,
+        proxies: &[Proxy],
+        done: impl Fn(&BTreeMap<MachineId, Heard>) -> bool,
+    ) -> BTreeMap<MachineId, Heard> {
+        let token = {
+            let kept = lock(&self.kept);
+            kept.outs.get(&copy).map(|reader| RouteToken {
+                observer: self.observer,
+                reader: *reader,
+            })
+        };
+        let question = RouteQuestion {
+            token,
+            service,
+            asked,
+            satisfied: BTreeSet::new(),
+        };
+        let Some((token, heard)) = self
+            .read_until(vec![question], proxies, WITHIN, |heard| {
+                heard.iter().all(&done)
+            })
+            .await
+            .pop()
+        else {
+            return BTreeMap::new();
+        };
+        lock(&self.kept).outs.insert(copy, token.reader);
+        heard
+    }
+
+    /// As [`Self::read`], waiting until `done` holds for what each question has heard.
+    async fn read_until(
+        &self,
+        questions: Vec<RouteQuestion>,
+        proxies: &[Proxy],
+        within: Duration,
+        done: impl Fn(&[BTreeMap<MachineId, Heard>]) -> bool,
+    ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
         let readers: Vec<u64> = {
             let mut kept = lock(&self.kept);
             let until = Instant::now() + KEEP;
@@ -616,10 +605,7 @@ impl Waits {
                     })
                     .unzip()
             };
-            let waiting = heard
-                .iter()
-                .any(|heard| heard.values().any(|heard| *heard == Heard::Waiting));
-            if !waiting || Instant::now() >= end {
+            if done(&heard) || Instant::now() >= end {
                 return readers
                     .iter()
                     .zip(heard)
@@ -704,6 +690,8 @@ impl Waits {
                 let mut kept = lock(&self.kept);
                 let now = Instant::now();
                 kept.waits.retain(|_, wait| now < wait.until);
+                let Kept { waits, outs, .. } = &mut *kept;
+                outs.retain(|_, reader| waits.contains_key(reader));
                 if kept.waits.is_empty() {
                     kept.sweeping = false;
                     return;

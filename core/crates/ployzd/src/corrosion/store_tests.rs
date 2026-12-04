@@ -10,7 +10,7 @@ use super::fake_cluster::{
     QueryHold, corrosion_db, crsql_stand_ins, held_identity_store, identity_store,
 };
 use super::{
-    IngressRouteAck, IngressRouteChange, IngressRouteRow, ReplicatedStore,
+    IngressRouteAck, IngressRouteChange, ReplicatedStore,
     store::{RuntimeOverlay, publishable_machine},
 };
 use crate::corrosion::{ApiClient, Statement};
@@ -1320,13 +1320,6 @@ async fn ingress_route_acks_upsert_and_delete_against_the_schema() {
             format!("[\"{}\"]", "c".repeat(64)),
         ]]
     );
-    assert_eq!(
-        store.ingress_routes().await.unwrap(),
-        BTreeMap::from([(
-            (machine, QualifiedService::parse("app/api").unwrap()),
-            IngressRouteRow::Acked(ack(&["c"]))
-        )])
-    );
     task.abort();
 }
 
@@ -1353,9 +1346,10 @@ async fn remove_machine_deletes_route_ack() {
 
     store.remove_machine(&gone).await.unwrap();
 
+    assert!(store.acked_services_of(&gone).await.unwrap().is_empty());
     assert_eq!(
-        store.ingress_routes().await.unwrap(),
-        BTreeMap::from([((kept, api), IngressRouteRow::Acked(ack))])
+        store.acked_services_of(&kept).await.unwrap(),
+        std::collections::BTreeSet::from([api])
     );
     task.abort();
 }
@@ -3237,54 +3231,6 @@ async fn certificate_reads_name_an_incomplete_body_and_skip_what_will_not_decode
             .get(&refused)
             .and_then(super::CertificateRow::last_error),
         Some("policy refused")
-    );
-    task.abort();
-}
-
-#[tokio::test]
-async fn ingress_route_reads_name_a_partial_row_and_drop_one_with_a_bad_key() {
-    let (store, task) = identity_store(corrosion_db()).await;
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let container = ContainerId::parse("c".repeat(64)).unwrap();
-    store
-        .api()
-        .execute([
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, 'app/api', ?)",
-                [json!(machine), json!(format!("[\"{container}\"]"))],
-            ),
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, 'app/web', '\"partial\"')",
-                [json!(machine)],
-            ),
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES ('not-an-id', 'app/gone', '[]')",
-                [],
-            ),
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, 'bad service', '[]')",
-                [json!(machine)],
-            ),
-        ])
-        .await
-        .unwrap();
-    let expected = BTreeMap::from([
-        (
-            (machine, QualifiedService::parse("app/api").unwrap()),
-            IngressRouteRow::Acked(IngressRouteAck {
-                containers: [container].into(),
-            }),
-        ),
-        (
-            (machine, QualifiedService::parse("app/web").unwrap()),
-            IngressRouteRow::UnknownContainers,
-        ),
-    ]);
-    assert_eq!(store.ingress_routes().await.unwrap(), expected);
-    let web = QualifiedService::parse("app/web").unwrap();
-    assert_eq!(
-        store.service_ingress_routes(&web).await.unwrap(),
-        BTreeMap::from([((machine, web), IngressRouteRow::UnknownContainers,)])
     );
     task.abort();
 }

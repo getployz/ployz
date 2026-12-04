@@ -33,7 +33,7 @@ pub use service::{
     remove_retained,
 };
 pub(crate) use store::{
-    AcmeWrite, ClusterSealing, DeclaredDoors, IngressRouteAck, IngressRouteChange, IngressRouteRow,
+    AcmeWrite, ClusterSealing, DeclaredDoors, IngressRouteAck, IngressRouteChange,
     LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard, ProxyState, RowTable,
     TableChange, TableRows, decode_machine_row,
 };

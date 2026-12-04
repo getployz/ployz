@@ -9,20 +9,20 @@ use ployz_core::{
     AdvertisedEndpoint, ContainerAddress, ContainerId, ContainerKind, ContainerLocator,
     ContainerNow, ContainerObservation, ContainerRuntimeObservation, ContainerWant, CopyRotation,
     EnsuredContainer, Gen, HealthObservation, Machine, MachineId, MachineName, MachineRuntime,
-    MembershipEvidence, Namespace, PullPolicy, QualifiedService, ResolvedServiceSpec, ServiceMode,
-    UpdateOrder, WireGuardPublicKey,
+    MembershipEvidence, Namespace, PullPolicy, QualifiedService, ResolvedServiceSpec, Routed,
+    ServiceMode, UpdateOrder, WireGuardPublicKey,
 };
+use ployz_decide::caddy_load::RouteEvidence;
 use serde_json::json;
 use tokio::{sync::watch, time::Instant};
 
-use super::{BOOT_PASS_WAIT, BootHost, Observed, Peers, run};
+use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed, Peers, run};
 use crate::{
-    corrosion::{
-        Error as CorrosionError, IngressRouteAck, IngressRouteRow, ReplicatedObservations,
-    },
+    corrosion::{Error as CorrosionError, ReplicatedObservations},
     ingress::PublishedRoutes,
+    live_routes::Question,
     machine::LocalMachineError,
-    route_acks::{required_ackers, routed},
+    route_acks::{Membership, required_ackers},
 };
 
 const ACTOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -90,19 +90,24 @@ fn copy(suffix: u8, machine: &Machine, r#gen: u64) -> ContainerObservation {
     .unwrap()
 }
 
-fn routes(
-    routing: &[(&Machine, &[&ContainerObservation])],
-) -> BTreeMap<(MachineId, QualifiedService), IngressRouteRow> {
+/// The copies of `api` each Machine's proxy routes.
+type Routes = BTreeMap<MachineId, BTreeSet<ContainerId>>;
+
+fn routes(routing: &[(&Machine, &[&ContainerObservation])]) -> Routes {
     routing
         .iter()
         .map(|(machine, copies)| {
             let containers = copies.iter().map(|copy| copy.container_id).collect();
-            (
-                (machine.id, api()),
-                IngressRouteRow::Acked(IngressRouteAck { containers }),
-            )
+            (machine.id, containers)
         })
         .collect()
+}
+
+/// What the store holds, and what each proxy routes.
+#[derive(Clone)]
+struct View {
+    observed: Observed,
+    routes: Routes,
 }
 
 fn observed(
@@ -110,8 +115,8 @@ fn observed(
     machines: &[&Machine],
     down: &[&Machine],
     containers: Vec<ContainerObservation>,
-    routes: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
-) -> Observed {
+    routes: Routes,
+) -> View {
     let states = down
         .iter()
         .map(|machine| (machine.management_address(), MembershipEvidence::Down))
@@ -123,18 +128,18 @@ fn observed(
         },
         &machines
             .iter()
-            .filter(|machine| {
-                !machine.accepts_ingress && !routes.keys().any(|(acker, _)| *acker == machine.id)
-            })
+            .filter(|machine| !machine.accepts_ingress && !routes.contains_key(&machine.id))
             .map(|machine| machine.id)
             .collect(),
         &local.id,
         Some(&states),
     );
-    Observed {
-        containers,
+    View {
+        observed: Observed {
+            containers,
+            membership,
+        },
         routes,
-        membership,
     }
 }
 
@@ -170,7 +175,7 @@ impl Cluster {
         }
     }
 
-    fn acked_everywhere(&self) -> Observed {
+    fn acked_everywhere(&self) -> View {
         observed(
             &self.local,
             &[&self.local, &self.peer, &self.proxy],
@@ -193,8 +198,12 @@ struct FakeHost {
     /// The store's version per actor. `None` is a store already caught up to any target.
     versions: Option<watch::Receiver<BTreeMap<String, i64>>>,
     /// The views the store gives, in order; the last one stays.
-    observed: Arc<Mutex<VecDeque<Observed>>>,
+    observed: Arc<Mutex<VecDeque<View>>>,
     reads: Arc<Mutex<usize>>,
+    /// What each proxy routes in the view read last.
+    routes: Arc<Mutex<Routes>>,
+    /// How many more route reads each proxy leaves unanswered.
+    silent: Arc<Mutex<BTreeMap<MachineId, usize>>>,
     /// What each owner answers for its Containers; a Container missing here gets no answer.
     answers: BTreeMap<ContainerId, ContainerObservation>,
     /// How many more times each Container's owner fails to answer before it does.
@@ -203,8 +212,9 @@ struct FakeHost {
 }
 
 impl FakeHost {
-    fn new(local: &Machine, observed: Observed) -> Self {
-        let answers = observed
+    fn new(local: &Machine, view: View) -> Self {
+        let answers = view
+            .observed
             .containers
             .iter()
             .map(|copy| (copy.container_id, copy.clone()))
@@ -214,8 +224,10 @@ impl FakeHost {
             targets: watch::channel(Peers::Answered(BTreeMap::new())).1,
             local_actor: LOCAL_ACTOR,
             versions: None,
-            observed: Arc::new(Mutex::new(VecDeque::from([observed]))),
+            routes: Arc::new(Mutex::new(view.routes.clone())),
+            observed: Arc::new(Mutex::new(VecDeque::from([view]))),
             reads: Arc::default(),
+            silent: Arc::default(),
             answers,
             refusals: Arc::default(),
             wants: Arc::default(),
@@ -258,12 +270,51 @@ impl BootHost for FakeHost {
     async fn observe(&self) -> Result<Observed, CorrosionError> {
         *self.reads.lock().unwrap() += 1;
         let mut views = self.observed.lock().unwrap();
-        Ok(if views.len() > 1 {
+        let view = if views.len() > 1 {
             views.pop_front()
         } else {
             views.front().cloned()
         }
-        .expect("the store has a view"))
+        .expect("the store has a view");
+        *self.routes.lock().unwrap() = view.routes;
+        Ok(view.observed)
+    }
+
+    async fn routes(&self, membership: &Membership, asked: Question) -> Answers {
+        let routes = self.routes.lock().unwrap().clone();
+        let mut silent = self.silent.lock().unwrap();
+        let answering = membership
+            .addresses
+            .keys()
+            .filter(|proxy| **proxy != self.local)
+            .filter(|proxy| match silent.get_mut(proxy) {
+                Some(left) if *left > 0 => {
+                    *left -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        asked
+            .iter()
+            .map(|(service, asked)| {
+                let answers = answering
+                    .iter()
+                    .map(|proxy| {
+                        let routed = routes
+                            .get(proxy)
+                            .into_iter()
+                            .flatten()
+                            .filter(|copy| *service == api() && asked.names(copy))
+                            .map(|copy| (*copy, Routed::In))
+                            .collect();
+                        (*proxy, Some(routed))
+                    })
+                    .collect();
+                (service.clone(), answers)
+            })
+            .collect()
     }
 
     async fn inspect(
@@ -300,15 +351,12 @@ impl BootHost for FakeHost {
     }
 }
 
-/// What this Machine's ingress acked per Service, read from its row in `observed`
-/// as a process that published after catch-up would have it.
-fn own_acks(
-    local: &Machine,
-    observed: &Observed,
-) -> BTreeMap<QualifiedService, BTreeSet<ContainerId>> {
-    routed(observed.routes.clone(), &api())
-        .remove(&local.id)
-        .map(|containers| BTreeMap::from([(api(), containers)]))
+/// What this Machine's ingress routes per Service in `view`, as a process that
+/// published after catch-up would have it.
+fn own_acks(local: &Machine, view: &View) -> BTreeMap<QualifiedService, BTreeSet<ContainerId>> {
+    view.routes
+        .get(&local.id)
+        .map(|containers| BTreeMap::from([(api(), containers.clone())]))
         .unwrap_or_default()
 }
 
@@ -327,6 +375,7 @@ fn published(
             publishes.send_modify(|published| {
                 published.count += 1;
                 published.routes.clone_from(&routes);
+                published.evidence = RouteEvidence::settled(&routes);
             });
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -334,7 +383,7 @@ fn published(
     published
 }
 
-async fn pass(local: &Machine, observed: Observed) -> Vec<ContainerWant> {
+async fn pass(local: &Machine, observed: View) -> Vec<ContainerWant> {
     let own = own_acks(local, &observed);
     let host = FakeHost::new(local, observed);
     run(host.clone(), synced(), published(own)).await;
@@ -909,8 +958,18 @@ async fn kept_when_the_newer_copys_owner_does_not_answer() {
 fn counts_a_copy_whose_newest_sibling_went_unconfirmed_as_unjudged() {
     let cluster = Cluster::new();
     let observed = cluster.acked_everywhere();
-    let own = own_acks(&cluster.local, &observed);
-    let candidates = super::candidates(&cluster.local.id, &observed, &own);
+    let heard = BTreeMap::from([(
+        api(),
+        observed
+            .routes
+            .iter()
+            .map(|(proxy, routed)| {
+                let routed = routed.iter().map(|copy| (*copy, Routed::In)).collect();
+                (*proxy, Some(routed))
+            })
+            .collect(),
+    )]);
+    let candidates = super::candidates(&cluster.local.id, &observed.observed, &heard);
     let specs = BTreeMap::from([(cluster.old.container_id, cluster.old.resolved_spec.clone())]);
 
     assert_eq!(super::superseded(&candidates, &specs), (Vec::new(), 1));
@@ -1123,6 +1182,37 @@ async fn down_proxy() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn asks_a_silent_proxy_again_until_it_answers() {
+    let cluster = Cluster::new();
+    let observed = cluster.acked_everywhere();
+    let own = own_acks(&cluster.local, &observed);
+    let host = FakeHost::new(&cluster.local, observed);
+    host.silent.lock().unwrap().insert(cluster.proxy.id, 2);
+
+    run(host.clone(), synced(), published(own)).await;
+
+    assert_eq!(host.wants(), vec![out(&cluster.old)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_proxy_that_never_answers_keeps_the_copy_in_and_leaves_the_out_margin() {
+    let cluster = Cluster::new();
+    let observed = cluster.acked_everywhere();
+    let own = own_acks(&cluster.local, &observed);
+    let host = FakeHost::new(&cluster.local, observed);
+    host.silent
+        .lock()
+        .unwrap()
+        .insert(cluster.proxy.id, usize::MAX);
+    let started = Instant::now();
+
+    run(host.clone(), synced(), published(own)).await;
+
+    assert!(host.wants().is_empty());
+    assert!(started.elapsed() <= BOOT_PASS_WAIT - Duration::from_secs(30));
+}
+
 /// A store at `version` for [`ACTOR`], so the test advances it as replication would.
 fn store_at_version(version: i64) -> watch::Sender<BTreeMap<String, i64>> {
     watch::Sender::new(BTreeMap::from([(ACTOR.to_owned(), version)]))
@@ -1206,11 +1296,11 @@ fn exited(copy: &ContainerObservation) -> ContainerObservation {
     ContainerObservation::try_from(parts).unwrap()
 }
 
-fn without_proxies(newer: impl FnOnce(&Cluster) -> ContainerObservation) -> (Cluster, Observed) {
+fn without_proxies(newer: impl FnOnce(&Cluster) -> ContainerObservation) -> (Cluster, View) {
     proxyless(|cluster| vec![cluster.old.clone(), newer(cluster)])
 }
 
-fn proxyless(copies: impl FnOnce(&Cluster) -> Vec<ContainerObservation>) -> (Cluster, Observed) {
+fn proxyless(copies: impl FnOnce(&Cluster) -> Vec<ContainerObservation>) -> (Cluster, View) {
     let mut cluster = Cluster::new();
     for machine in [&mut cluster.local, &mut cluster.peer, &mut cluster.proxy] {
         machine.accepts_ingress = false;
@@ -1334,6 +1424,7 @@ fn rendered_from(
             publishes.send_modify(|published| {
                 published.count += 1;
                 published.routes.clone_from(routes);
+                published.evidence = RouteEvidence::settled(routes);
             });
         }
     });
@@ -1424,6 +1515,7 @@ async fn waits_for_two_publishes_after_catch_up() {
     let (publishes, published) = watch::channel(PublishedRoutes {
         count: 1,
         routes: own.clone(),
+        evidence: RouteEvidence::settled(&own),
         ..PublishedRoutes::default()
     });
     let running = tokio::spawn(run(host.clone(), synced(), published));
@@ -1431,6 +1523,7 @@ async fn waits_for_two_publishes_after_catch_up() {
         publishes.send_modify(|published| {
             published.count += 1;
             published.routes.clone_from(&own);
+            published.evidence = RouteEvidence::settled(&own);
         });
     };
 

@@ -55,6 +55,8 @@ pub struct LocalMachine {
     /// for a key it leaves short of Full scope.
     bound: bound::BoundWork,
     published_routes: Option<tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
+    /// This Machine's reads of every proxy's live routes, shared by every waiter it answers.
+    route_waits: Option<crate::live_routes::Waits>,
     /// How many calls have asked for the switch lock, which a test awaits to know a call
     /// queued behind it.
     #[cfg(test)]
@@ -355,6 +357,7 @@ impl LocalMachine {
             switch: Arc::default(),
             in_switch: switch::InSwitch::default(),
             published_routes: None,
+            route_waits: None,
             #[cfg(test)]
             switch_asked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
@@ -420,8 +423,26 @@ impl LocalMachine {
         mut self,
         published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     ) -> Self {
+        let live = crate::live_routes::LiveRoutes::new(
+            self.record().id(),
+            published.clone(),
+            std::sync::Arc::new(crate::live_routes::Pool::default()),
+        );
+        self.route_waits = Some(crate::live_routes::Waits::new(live));
         self.published_routes = Some(published);
         self
+    }
+
+    /// Read proxies through `waits` instead of the mesh.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_route_waits(mut self, waits: crate::live_routes::Waits) -> Self {
+        self.route_waits = Some(waits);
+        self
+    }
+
+    pub(crate) fn route_waits(&self) -> Option<&crate::live_routes::Waits> {
+        self.route_waits.as_ref()
     }
 
     #[must_use]

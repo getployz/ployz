@@ -7854,7 +7854,7 @@ mod read_live_routes {
             watch::channel(PublishedRoutes::default()).1,
             Arc::new(Published(answering)),
         );
-        service.route_waits = Some(Waits::new(live));
+        service.local = service.local.clone().with_route_waits(Waits::new(live));
         service
     }
 
