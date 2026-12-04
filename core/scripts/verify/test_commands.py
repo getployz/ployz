@@ -148,10 +148,12 @@ class PublicIp(unittest.TestCase):
 class EnrollPublicIp(unittest.TestCase):
     """Enrollment gives a Boat Server its IPv6 as the public IP, through Cloud too, and leaves a private address none."""
 
-    def enroll(self, address, cloud):
+    def enroll(self, address, cloud, help_text=b"--cluster-name <NAME>"):
         calls = []
 
         def cli(run, commands, args, **kwargs):
+            if args[-1] == "--help":
+                return cluster.subprocess.CompletedProcess(args, 0, help_text, b"")
             calls.append(args)
             added = cluster.json.dumps(dict(server=dict(machine=dict(id="m1")))).encode()
             return cluster.subprocess.CompletedProcess(args, 0, added, b"")
@@ -175,6 +177,12 @@ class EnrollPublicIp(unittest.TestCase):
         self.assertEqual([args[1:3] for args in calls], [["server", "add"], ["server", "set"]])
         self.assertIn("--no-passkeys", calls[0])
         self.assertEqual(calls[1], ["--json", "server", "set", "m1", "--public-ip", "2001:41d0:8:829c:100::30"])
+
+    def test_a_standalone_founder_names_its_cluster_only_when_the_cli_takes_a_name(self):
+        named = self.enroll("10.115.0.12", cloud=False)
+        self.assertEqual(named[0][named[0].index("--cluster-name") + 1], "verify")
+        unnamed = self.enroll("10.115.0.12", cloud=False, help_text=b"--name <NAME>")
+        self.assertNotIn("--cluster-name", unnamed[0])
 
     def test_a_private_address_enrolls_with_no_public_ip_and_sets_none(self):
         for cloud in (False, True):
@@ -227,6 +235,8 @@ class Add(unittest.TestCase):
         calls = []
 
         def cli(run, commands, args, **kwargs):
+            if args[-1] == "--help":
+                return cluster.subprocess.CompletedProcess(args, 0, b"", b"")
             calls.append(args)
             added = cluster.json.dumps(dict(server=dict(machine=dict(id="m3")))).encode()
             return cluster.subprocess.CompletedProcess(args, 0, added, b"")

@@ -1134,13 +1134,9 @@ def passkey_choice(run):
     return run["passkey_choice"]
 
 
-def cli_takes_cluster_name(run):
-    if "cluster_name_flag" not in run:
-        ployz, environment, workspace = cli_environment(run)
-        shown = subprocess.run([ployz, "server", "add", "--help"], cwd=workspace, env=environment, capture_output=True,
-                               stdin=subprocess.DEVNULL, timeout=60)
-        run["cluster_name_flag"] = b"--cluster-name" in shown.stdout
-    return run["cluster_name_flag"]
+def cli_takes_cluster_name(run, commands):
+    shown = cli(run, commands, ["server", "add", "--help"], timeout=60)
+    return b"--cluster-name" in shown.stdout
 
 
 def enroll(run, commands, node, private, roles=None, region=None):
@@ -1149,7 +1145,7 @@ def enroll(run, commands, node, private, roles=None, region=None):
     # --no-install requires --storage none, yet managed Volumes work: the image ran `ployzd install --storage zfs`,
     # and the daemon creates the Machine Pool on the first Volume, as on a real Server.
     public = public_ip(node["address"])
-    founder = "cloud" not in run and run.get("machines", [node])[0] is node and cli_takes_cluster_name(run)
+    founder = "cloud" not in run and run.get("machines", [node])[0] is node and cli_takes_cluster_name(run, commands)
     result = cli(run, commands, ["--json", "server", "add", node["ssh"],
                        *(passkey_choice(run) if "cloud" in run else ["--standalone"]), "--no-install", "--storage",
                        "none", "--yes",
