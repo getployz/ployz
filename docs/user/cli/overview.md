@@ -436,7 +436,9 @@ ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --project my-app --env stagi
 The key signs new images on your servers, and acts in Ployz Cloud by itself: it needs no other
 secret. In Cloud it can read what you can read, and stage and deploy changes, in the one
 Environment it names. A key with several `--env` reaches every Environment in Cloud, and your
-servers still take its deploys only in the ones it names. See
+servers still take its deploys only in the ones it names. A key an owner or admin makes for one
+Environment deploys there without waiting for approval, even in a
+[Protected environment](../environments/environments.md#protect-an-environment). See
 [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key) for what it may
 deploy, and [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key).
 
