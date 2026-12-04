@@ -315,6 +315,10 @@ connection: with `--connect`, name every server. It prints
 `PLOYZ_KEY=...` once. Store it as a secret where the key deploys from; see
 [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key).
 
+A CI key deploys only through Ployz Cloud. `ployz key add --ci` refuses on a computer that isn't
+signed in to it, before any server trusts the key, and a deploy with the key refuses `--connect`
+and `--context`.
+
 `ployz key ls` lists each key with its kind, name, where it can deploy, its volumes and the
 servers that trust it.
 

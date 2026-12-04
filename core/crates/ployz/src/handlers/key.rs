@@ -158,6 +158,14 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(leaf, typed, out);
     }
+    if runtime()?.block_on(person(leaf))?.is_none() {
+        return Err(Error::coded(
+            RpcErrorCode::Unauthenticated,
+            "A CI key deploys through Ployz Cloud, and this computer isn't signed in to it. \
+             Sign in, then make the key. Nothing made.",
+        )
+        .hint(Hint::Next("ployz login".into())));
+    }
     let (mut made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
     let seed = <[u8; 32]>::try_from(hex::decode(&made.ployz_key).expect("a made key is hex"))
         .expect("a made key is 32 bytes");
@@ -167,11 +175,6 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         ui::rows(&results(&made.servers));
         ui::stream(format_args!("PLOYZ_KEY={}", made.ployz_key));
         ui::note("Store PLOYZ_KEY as a secret where the key deploys from. It isn't shown again.");
-        if made.cloud_token.is_none() {
-            ui::note(
-                "This computer isn't signed in to Ployz Cloud, so the key deploys only over --connect.",
-            );
-        }
         if partial {
             ui::note(format_args!(
                 "To trust it on the servers that missed it, run ployz key scope {} with the same flags.",

@@ -297,6 +297,9 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         .transpose()?;
     let skip = matches.get_flag("skip-deploy");
     let no_prune = matches.get_flag("no-prune");
+    if super::route::names_cluster(matches) && silent::key(matches)?.is_some() {
+        return Err(silent::cloud_only());
+    }
     let store = store(root)?;
     if skip {
         return save(matches, &store, out.answer());

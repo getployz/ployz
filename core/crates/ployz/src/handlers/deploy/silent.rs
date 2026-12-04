@@ -151,6 +151,15 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
     ))
 }
 
+/// A CI or agent key's deploy over `--connect` or `--context`, which only Ployz Cloud runs.
+pub(in crate::handlers) fn cloud_only() -> Error {
+    Error::coded(
+        RpcErrorCode::InvalidArgument,
+        "A CI or agent key deploys only through Ployz Cloud, not over --connect or --context. \
+         Run it again without them. Nothing signed or deployed.",
+    )
+}
+
 /// Check every Server can admit a CI or agent key's edit, as Cloud's list of them says.
 /// Cloud can only make this refuse: a Server it says can, and can't, refuses the edit
 /// itself. One Cloud saw without capabilities is named and signed past, as
@@ -162,11 +171,7 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
 pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Error> {
     let runtime = super::super::runtime()?;
     let Some(credential) = route::cloud_runs(&runtime, matches)? else {
-        return Err(Error::coded(
-            RpcErrorCode::InvalidArgument,
-            "A CI or agent key deploys through Ployz Cloud. Set PLOYZ_KEY or sign in. \
-             Nothing signed or deployed.",
-        ));
+        return Err(cloud_only());
     };
     let answer = super::super::cloud_read::servers(&credential)?;
     let mut behind = Behind::default();
