@@ -1330,7 +1330,6 @@ pub(crate) fn github_close_cohort(
             if !takes_github_runs(stored) || github_rule(tx, &id)?.is_none() {
                 continue;
             }
-            // A held build this run can't take says why, naming nothing of its Organization.
             match github_authorize(tx, &id, claims) {
                 Ok(_) => {}
                 Err(error) if error.code == RpcErrorCode::Unauthenticated => {
