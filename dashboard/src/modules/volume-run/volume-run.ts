@@ -82,8 +82,10 @@ export type VolumeRunArgs = {
   move: Destination & { readonly holder?: { readonly machine: MachineId; readonly container: ContainerId } };
   /**
    * `follows` marks a Deploy's release: it is admitted only while the Volume still finishes on that Machine.
+   * `destination` is the Server an uncommitted Move was copying to, which it never told to start: the release goes back
+   * without waiting for it when it doesn't answer, and leaves its copy.
    */
-  release: { readonly plan?: ReleasePlan; readonly follows?: MachineId };
+  release: { readonly plan?: ReleasePlan; readonly follows?: MachineId; readonly destination?: MachineId };
   restore: { readonly from: MachineName; readonly machine?: MachineId };
   seed: {
     readonly into: { readonly volumeId: string; readonly dockerVolume: string; readonly name: string };

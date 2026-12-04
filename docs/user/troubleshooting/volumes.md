@@ -15,7 +15,9 @@ server or Ployz Cloud goes away during it. What happens next depends on how far 
 - **Before your service stopped on `web-1`**, it keeps running there with all its data. Run the
   move again when you're ready.
 - **After it stopped, and before `web-2` was told to start it**, Ployz deletes the copy on
-  `web-2`, then starts your service again on `web-1`. This is also what happens when `web-2`
+  `web-2`, then starts your service again on `web-1`. If `web-2` stopped answering, your service
+  starts on `web-1` without waiting for it, and the run names the command that deletes the copy
+  `web-2` keeps. This is also what happens when `web-2`
   refuses your service at its last check before the switch. The run says why; see
   [A move says the other server can't start the service](#a-move-says-the-other-server-cant-start-the-service).
 - **Once `web-2` was told to start your service**, the volume belongs to `web-2`. Ployz finishes

@@ -42,7 +42,7 @@ import { configDeploymentAdmitted } from "#/modules/config-store/config-store.ev
 import { createCloseFinishedVolumeRun, createCloseStaleVolumeRuns, createRunVolume } from "#/modules/volume-run/volume-run.inngest";
 import { operationsOn } from "#/modules/operations/operation-history.server";
 import { askCopy, commitAndStart, commitMove, type CopyAnswer, observeVolumeMembers, planVolumeRun, releaseLanesOff, sendSwitch, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
-import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, insertRun, isVolumeOwed, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
+import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, failAndRelease, insertRun, isVolumeOwed, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
 import { observeOrganization, observeOrganizationCopies, orphanSlotNames, startOrphanDeletes } from "#/modules/volume-run/volume-run.orphans.server";
 import { deleteLeftover, listLeftovers } from "#/modules/volume-run/volume-run.leftovers.server";
 import { PATIENCE_WAITS } from "#/modules/volume-run/patience";
@@ -1849,6 +1849,33 @@ describe("volume runs", () => {
       expect(containers.filter((container) => container.running)).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);
     });
 
+    // Catches a Move whose B dies during the final copy leaving the Service stopped on A until B answers again.
+    it("releases back to A at once when B stops answering during the final copy, and keeps B's copy", async () => {
+      await execute(await move(), "run-1", [{ id: "06-final-pull", handler: () => { throw new Error("set_volume_copy on fsn-2: unavailable: target Machine RPC timed out"); } }]);
+      const { rows: [moved, release] } = await harness.pool.query("select id, kind, state, phase from volume_run order by gen");
+      expect(moved).toMatchObject({ kind: "move", state: "failed", phase: "warm" });
+      expect(release).toMatchObject({ kind: "release", phase: "warm" });
+      const left = named("fsn-2").copy;
+      const silentB = (): Member[] => [
+        { machine: { id: idOf("fsn-1"), name: "fsn-1" }, address: "fdcc::1", answered: true, view: { copy: named("fsn-1").copy }, floorless: false },
+        { machine: { id: idOf("fsn-2"), name: "fsn-2" }, answered: false },
+      ];
+      verbs = [];
+
+      const output = await execute(release.id, "run-2", Array.from({ length: 9 }, (_, check) => ({ id: check === 0 ? "01-observe" : `01-observe-${check}`, handler: silentB })));
+
+      expect(output.result).toEqual({ runId: release.id, released: "fsn-1" });
+      expect(output.ctx.step.sleep).not.toHaveBeenCalledWith("01-wait-0", expect.anything());
+      expect(verbs).toEqual(["floor@fsn-1", "writer@fsn-1(kept)"]);
+      expect(named("fsn-2").copy).toEqual(left);
+      expect(containers.filter((container) => container.running)).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);
+      expect((await rows()).at(-1)).toMatchObject({
+        id: release.id,
+        state: "done",
+        message: "kept data-fsn-2, since fsn-2 couldn't be asked to delete it (fsn-2 didn't answer; ployz volume mirror rm data-fsn-2 deletes it)",
+      });
+    });
+
     describe("when the release's start of A's kept Container fails", () => {
       const released = async () => {
         beforeSet.set("cut@fsn-1", () => { checkRefusals.set("fsn-2", refusal); });
@@ -2713,6 +2740,15 @@ describe("volume runs", () => {
       expect(verbs.filter((verb) => !verb.startsWith("floor@"))).toEqual([]);
       expect(containers).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: false }]);
       expect((await rows()).at(-1)).toMatchObject({ id, state: "failed", message: "fsn-3 did not answer; data's copies are unknown" });
+    });
+
+    it("a committed Move that fails waits for B in its release, since B may have started the Service", async () => {
+      const moved = await owned("committed");
+
+      await runEffect(Effect.exit(failAndRelease(moved, "run-1", "set_volume_copy on fsn-2: unavailable: target Machine RPC timed out", B)));
+
+      expect((await releaseRow())).toMatchObject({ kind: "release", phase: "committed", current: B });
+      expect((await harness.pool.query("select args from volume_run where kind = 'release'")).rows).toEqual([{ args: {} }]);
     });
 
     it("on a committed row finishes on B at the Move's epoch and removes A's stopped Container", async () => {
