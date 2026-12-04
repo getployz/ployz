@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::FutureExt as _;
+use futures_util::{FutureExt as _, TryStreamExt as _};
 use ployz_core::{
     CORROSION_API_ADDRESS, LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT,
     startup_refusal::StartupRefusal,
@@ -447,7 +447,11 @@ impl Daemon {
                         rpc_server()
                             .serve_with_incoming_shutdown(
                                 tcp_machine_api.clone(),
-                                TcpListenerStream::new(listener),
+                                TcpListenerStream::new(listener).inspect_ok(|stream| {
+                                    if let Err(error) = stream.set_nodelay(true) {
+                                        tracing::warn!(%error, "mesh connection keeps Nagle on");
+                                    }
+                                }),
                                 shutdown.clone().cancelled_owned(),
                             )
                             .await
