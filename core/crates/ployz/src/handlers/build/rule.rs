@@ -256,9 +256,11 @@ pub(super) fn cache_scope(
     }
 }
 
-/// Attempts at a token request GitHub never answered, such as one sent on a connection it
-/// closed while a build ran.
-const TOKEN_TRIES: u32 = 3;
+const DROPPED_CONNECTION_TRIES: u32 = 3;
+
+fn connection_dropped(error: &reqwest::Error) -> bool {
+    !error.is_timeout()
+}
 
 /// The runner's GitHub OIDC credentials, read once and kept in this process.
 pub(super) struct Oidc {
@@ -312,7 +314,7 @@ impl Oidc {
                 .await;
             match sent {
                 Ok(response) => break response,
-                Err(error) if !error.is_timeout() && tries < TOKEN_TRIES => {
+                Err(error) if connection_dropped(&error) && tries < DROPPED_CONNECTION_TRIES => {
                     tokio::time::sleep(std::time::Duration::from_millis(250 * u64::from(tries)))
                         .await;
                     tries += 1;
