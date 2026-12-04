@@ -451,22 +451,37 @@ pub struct RuleCheckIn {
     pub approval: Option<ployz_core::authority::Signed<ployz_core::authority::CommitApproval>>,
 }
 
-/// A rule build's runner checks in, on the run of the push it builds, with the OIDC
-/// `claims` Cloud verified and the `commit` it checked out. Returns the rule and the
-/// Cluster's keys as the entry Machine reports them. Changes nothing: the grant does.
+/// What [`github_rule_check_ins`] answers: one check-in per build the run took that
+/// can start, and why each other one failed.
+#[derive(Clone, Debug, Serialize)]
+pub struct RuleCheckIns {
+    pub builds: Vec<RuleCheckIn>,
+    pub failed: Vec<Unstartable>,
+}
+
+/// A build the run took that failed before its runner could start it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Unstartable {
+    pub service: ServiceName,
+    pub message: String,
+}
+
+/// A rule build's runner checks in once for every build `ids` its run took
+/// ([`ConfigStore::github_close_cohort`]), all of one Organization, whose Servers
+/// `connections` reach: for each, the rule, the Service's narrowed inputs and the
+/// Cluster's keys as the entry Machine reports them. A build whose rule or inputs no
+/// longer read fails at once, saying why, and is named in `failed`.
 ///
 /// # Errors
-/// Returns `not_found` when no build holds the run, `unauthenticated` for a token of
-/// another repository, workflow or run, and `conflict` when the build pins another
-/// commit, holds a grant, or builds under no rule.
-pub async fn github_rule_check_in(
+/// Returns `conflict` when the Servers hold no Sealing Key or attest key.
+pub async fn github_rule_check_ins(
     store: Arc<ConfigStore>,
+    ids: Vec<GithubBuildId>,
     claims: GithubClaims,
     commit: String,
     connections: Vec<Connection>,
     expect: Option<ClusterExpectation>,
-) -> Result<Dialed<RuleCheckIn>, RpcError> {
-    let (id, rule, built) = rule_build(&store, &claims, None, &commit).await?;
+) -> Result<Dialed<RuleCheckIns>, RpcError> {
     let session = session(connections, expect).await?;
     let foreign = session.foreign();
     let contract = session.about().await;
@@ -476,19 +491,52 @@ pub async fn github_rule_check_in(
         (contract.sealing, contract.attest)
     else {
         return Err(ployz_core::RpcError::conflict(
-            "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
+            "Your servers can't seal this build's secrets yet: they're missing the Cluster's Sealing Key. Give them access to it, or recover it.",
         )
         .with_details(serde_json::json!({ "reason": "servers_lack" })));
     };
+    let run_id: u64 = claims
+        .run_id
+        .parse()
+        .map_err(|_| RpcError::unauthenticated("The token names no run".to_owned()))?;
+    let mut checked_in = Vec::with_capacity(ids.len());
+    let mut failed = Vec::new();
+    for id in ids {
+        let taken = rule_build(&store, &claims, id.clone(), &commit)
+            .await
+            .and_then(|(id, rule, built)| {
+                Ok(RuleCheckIn {
+                    deployment: only(&built.input, &id.service)?,
+                    build: id.clone(),
+                    rule,
+                    cluster: public_key,
+                    attest,
+                    service: id.service,
+                    approval: built.approval,
+                })
+            });
+        match taken {
+            Ok(build) => checked_in.push(build),
+            Err(error) => {
+                tracing::warn!(%error, "a build of a run's check-in could not start");
+                let message = format!("Ployz couldn't start this build: {}", error.message);
+                failed.push(Unstartable {
+                    service: id.service.clone(),
+                    message: message.clone(),
+                });
+                let end = GithubEnd::Failed { message };
+                let ended =
+                    store_call(&store, move |store| store.github_run_end(&id, run_id, &end)).await;
+                if let Err(error) = ended {
+                    tracing::warn!(%error, "could not end a build its run could not start");
+                }
+            }
+        }
+    }
     Ok(Dialed {
-        outcome: RuleCheckIn {
-            deployment: only(&built.input, &id.service)?,
-            build: id.clone(),
-            rule,
-            cluster: public_key,
-            attest,
-            service: id.service,
-            approval: built.approval,
+        outcome: RuleCheckIns {
+            builds: checked_in,
+            failed,
         },
         foreign,
     })
@@ -520,8 +568,9 @@ pub struct RuleGranted {
 /// run's check-in on that build.
 ///
 /// # Errors
-/// As [`github_rule_check_in`], plus `unauthenticated` for a build of another repository,
-/// workflow or run, and the Machine's refusal.
+/// Returns `unauthenticated` for a build of another repository, workflow or run,
+/// `conflict` when the build pins another commit, holds a grant, or builds under no
+/// rule, and the Machine's refusal.
 pub async fn github_rule_grant(
     store: Arc<ConfigStore>,
     id: GithubBuildId,
@@ -531,7 +580,7 @@ pub async fn github_rule_grant(
     connections: Vec<Connection>,
     expect: Option<ClusterExpectation>,
 ) -> Result<Dialed<RuleGranted>, RpcError> {
-    let (id, rule, built) = rule_build(&store, &claims, Some(id), &ask.commit.to_string()).await?;
+    let (id, rule, built) = rule_build(&store, &claims, id, &ask.commit.to_string()).await?;
     if ask.service != id.service {
         return Err(ployz_core::RpcError::conflict(
             "The grant asks for another Service than its build's",
@@ -595,7 +644,7 @@ pub async fn github_rule_grant(
 async fn rule_build(
     store: &Arc<ConfigStore>,
     claims: &GithubClaims,
-    id: Option<GithubBuildId>,
+    id: GithubBuildId,
     commit: &str,
 ) -> Result<
     (
@@ -605,17 +654,9 @@ async fn rule_build(
     ),
     RpcError,
 > {
-    let run_id = claims_run(claims)?;
     let claims = claims.clone();
     let commit = commit.to_owned();
     store_call(store, move |store| {
-        let id = match id {
-            Some(id) => id,
-            None => store.github_by_run(run_id)?.ok_or_else(|| {
-                RpcError::not_found("No build holds this run yet".to_owned())
-                    .with_details(serde_json::json!({ "reason": "no_build" }))
-            })?,
-        };
         let build = store.github_authorize(&id, &claims)?;
         if build.status != BuildStatus::Building || build.grant.is_some() {
             return Err(ployz_core::RpcError::conflict(
@@ -1033,12 +1074,18 @@ pub async fn github_finish(
         }));
     }
     let owe = matches!(look, GithubLook::Budget | GithubLook::StartLimit);
-    let (end, waits) = match github_build::first(build.grant.as_ref(), look) {
+    let (end, waits) = match github_build::first(build.taken(), look) {
         First::Unstarted(why) => (
             GithubEnd::Unstarted {
                 message: why.message().to_owned(),
             },
             true,
+        ),
+        First::Unbuilt(why) => (
+            GithubEnd::Failed {
+                message: why.message().to_owned(),
+            },
+            false,
         ),
         First::ReadGrant(grant) => {
             let read = inspect_grant(grant, connections, expect).await;
@@ -1790,6 +1837,7 @@ mod tests {
         let id = GithubBuildId::parse("00000000-0000-4000-8000-000000000001.web").unwrap();
         let claims = GithubClaims {
             repository_id: "1".into(),
+            workflow_ref: "acme/app/.github/workflows/ployz.yml@refs/heads/main".into(),
             job_workflow_ref: "acme/app/.github/workflows/ployz.yml@refs/heads/main".into(),
             run_id: "1".into(),
             event_name: "workflow_dispatch".into(),
@@ -1801,5 +1849,82 @@ mod tests {
             panic!("a report can't both end a build and say ployz didn't install");
         };
         assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    }
+
+    fn held_by_one_run() -> (Arc<ConfigStore>, GithubBuildId, GithubBuildId) {
+        use ployz_store::testing::shop::{self, H1};
+        let (store, who) = shop::shop();
+        shop::publish(&store, &who);
+        shop::approve_push_rule(&store, &who);
+        let automated = shop::system(&store, &shop::push(None, Some(H1), None));
+        let pushed = automated.admitted.first().unwrap().deployment.id.clone();
+        store.github_begin(&pushed, "runner").unwrap();
+        let run = ployz_store::GithubRun {
+            run_id: 77,
+            run_url: "https://github.com/acme/web/actions/runs/77".into(),
+            workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+            repository: ployz_store::testing::backend::repo_name("acme/web"),
+            installation_id: 7,
+            push: Some(true),
+            attempt: Some("runner".into()),
+        };
+        let id = |service: &str| GithubBuildId::parse(&format!("{pushed}.{service}")).unwrap();
+        let (web, api) = (id("web"), id("api"));
+        for build in [&web, &api] {
+            store.github_dispatched(build, &run).unwrap();
+        }
+        (Arc::new(store), web, api)
+    }
+
+    async fn finish(store: &Arc<ConfigStore>, id: &GithubBuildId) -> (BuildStatus, Option<String>) {
+        let finished = github_finish(
+            Arc::clone(store),
+            id.clone(),
+            GithubLook::Ended,
+            Vec::new(),
+            None,
+            "runner".into(),
+            77,
+        )
+        .await
+        .unwrap();
+        let GithubFinish::Ended(settled) = finished else {
+            panic!("the run's end settles the build: {finished:?}");
+        };
+        let who = ployz_store::Actor::system(ployz_store::testing::shop::org());
+        let query = ployz_store::Query::BuildLog(ployz_store::BuildLogQuery {
+            deployment: id.deployment.clone(),
+            service: id.service.clone(),
+        });
+        let ployz_store::View::BuildLog(log) = store.read(&who, &query).unwrap() else {
+            panic!("a build log")
+        };
+        (settled.status, log.build.message)
+    }
+
+    #[tokio::test]
+    async fn a_build_its_run_took_but_never_started_fails_when_the_run_ends() {
+        let (store, web, api) = held_by_one_run();
+        let claims = GithubClaims {
+            repository_id: "11".into(),
+            workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+            job_workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+            run_id: "77".into(),
+            event_name: "push".into(),
+        };
+        store
+            .github_close_cohort(&claims, ployz_store::testing::shop::H1, true)
+            .unwrap();
+        let (status, message) = finish(&store, &web).await;
+        assert_eq!(
+            status,
+            BuildStatus::Failed,
+            "taken by the run, never passed on"
+        );
+        assert_eq!(
+            message.as_deref(),
+            Some(github_build::Why::EndedBeforeStart.message())
+        );
+        assert_eq!(finish(&store, &api).await.0, BuildStatus::Failed);
     }
 }

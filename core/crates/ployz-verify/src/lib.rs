@@ -25,6 +25,8 @@ mod bound_work;
 #[cfg(test)]
 mod bridge_notes;
 #[cfg(test)]
+mod build_cohort;
+#[cfg(test)]
 mod build_handoff;
 #[cfg(test)]
 mod caddy_load;

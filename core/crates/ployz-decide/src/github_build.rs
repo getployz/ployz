@@ -109,23 +109,44 @@ pub enum First<G> {
     /// refuses this end for a run that checked in meanwhile, which started in time, so
     /// the next look finds it started.
     Unstarted(Why),
+    /// The run took the build in its one check-in, but ended or ran out of time before it
+    /// took a grant: the build fails, since the run that took it no longer builds it.
+    Unbuilt(Why),
     /// Read the grant on its Machine, then ask [`after_read`].
     ReadGrant(G),
 }
 
-/// What `look` does with a build whose run checked in with `grant`, if it did.
-///
-/// The start limit ends only a run that never checked in, whatever the re-read found: the
-/// Store's Unstarted refuses a run whose check-in committed.
+/// How far the run that holds a build got with it before a look.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Taken<G> {
+    /// The run never checked in.
+    NotCheckedIn,
+    /// The run took the build in its one check-in, and has no grant for it yet.
+    Accepted,
+    /// The run checked in with this grant.
+    Granted(G),
+}
+
+/// What `look` does with a build its run has `taken` this far. The start limit ends
+/// only a run that never checked in, whatever the re-read found.
 #[must_use]
-pub fn first<G>(grant: Option<G>, look: GithubLook) -> First<G> {
-    match grant {
-        Some(grant) if look != GithubLook::StartLimit => First::ReadGrant(grant),
-        _ => First::Unstarted(if look == GithubLook::Ended {
-            Why::EndedBeforeStart
-        } else {
-            Why::NoRunnerInTime
-        }),
+pub fn first<G>(taken: Taken<G>, look: GithubLook) -> First<G> {
+    match taken {
+        Taken::Granted(grant) if look != GithubLook::StartLimit => First::ReadGrant(grant),
+        Taken::Accepted if look != GithubLook::StartLimit => {
+            First::Unbuilt(if look == GithubLook::Ended {
+                Why::EndedBeforeStart
+            } else {
+                Why::RanOutOfTime
+            })
+        }
+        Taken::NotCheckedIn | Taken::Accepted | Taken::Granted(_) => {
+            First::Unstarted(if look == GithubLook::Ended {
+                Why::EndedBeforeStart
+            } else {
+                Why::NoRunnerInTime
+            })
+        }
     }
 }
 
@@ -156,6 +177,8 @@ pub fn after_read<B>(
 pub enum Hold {
     /// It has not checked in.
     Dispatched,
+    /// It took the build in its one check-in, and has no grant for it yet.
+    Accepted,
     CheckedIn,
     /// Its final report came.
     Reported,
@@ -194,11 +217,11 @@ pub fn github_end_holds(kind: EndKind, target: Target) -> bool {
 }
 
 /// Whether the Store lets a run that holds the build as `building_on` check in while its
-/// Deployment is `in_flight` or not. Only a run that has not checked in may, and only
+/// Deployment is `in_flight` or not. Only a run with no grant for it yet may, and only
 /// while the Deployment still wants the build.
 #[must_use]
 pub fn github_check_in_holds(building_on: Option<Hold>, in_flight: bool) -> bool {
-    building_on == Some(Hold::Dispatched) && in_flight
+    matches!(building_on, Some(Hold::Dispatched | Hold::Accepted)) && in_flight
 }
 
 #[cfg(test)]
@@ -228,9 +251,9 @@ mod tests {
     fn a_run_that_never_checked_in_is_unstarted_under_every_look() {
         let sentences: Vec<_> = LOOKS
             .iter()
-            .map(|look| match first::<()>(None, *look) {
+            .map(|look| match first::<()>(Taken::NotCheckedIn, *look) {
                 First::Unstarted(why) => why.message().to_owned(),
-                First::ReadGrant(()) => panic!("a grant was read"),
+                First::Unbuilt(_) | First::ReadGrant(()) => panic!("a run took it"),
             })
             .collect();
         assert_eq!(
@@ -246,11 +269,41 @@ mod tests {
     #[test]
     fn the_start_limit_ends_only_a_run_that_never_checked_in() {
         assert_eq!(
-            first(Some(()), GithubLook::StartLimit),
+            first(Taken::Granted(()), GithubLook::StartLimit),
             First::Unstarted(Why::NoRunnerInTime)
         );
-        assert_eq!(first(Some(()), GithubLook::Budget), First::ReadGrant(()));
-        assert_eq!(first(Some(()), GithubLook::Ended), First::ReadGrant(()));
+        assert_eq!(
+            first(Taken::Granted(()), GithubLook::Budget),
+            First::ReadGrant(())
+        );
+        assert_eq!(
+            first(Taken::Granted(()), GithubLook::Ended),
+            First::ReadGrant(())
+        );
+    }
+
+    #[test]
+    fn a_build_its_run_took_without_a_grant_fails_when_the_run_ends_and_waits_out_the_start_limit()
+    {
+        assert_eq!(
+            first::<()>(Taken::Accepted, GithubLook::Ended),
+            First::Unbuilt(Why::EndedBeforeStart)
+        );
+        assert_eq!(
+            first::<()>(Taken::Accepted, GithubLook::Budget),
+            First::Unbuilt(Why::RanOutOfTime)
+        );
+        assert_eq!(
+            first::<()>(Taken::Accepted, GithubLook::StartLimit),
+            First::Unstarted(Why::NoRunnerInTime)
+        );
+        assert!(!github_end_holds(
+            EndKind::Unstarted,
+            Target::Run {
+                building_on: Some(Hold::Accepted)
+            }
+        ));
+        assert!(github_check_in_holds(Some(Hold::Accepted), true));
     }
 
     #[test]

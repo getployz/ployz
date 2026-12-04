@@ -39,6 +39,7 @@ const claimsSchema = Schema.Struct({
   exp: Schema.Number,
   nbf: Schema.optional(Schema.Number),
   repository_id: Schema.String,
+  workflow_ref: Schema.String,
   job_workflow_ref: Schema.String,
   run_id: Schema.String,
   event_name: Schema.String,

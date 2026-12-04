@@ -57,6 +57,19 @@ impl CheckedIn {
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct CheckIns {
+    pub(super) builds: Vec<CheckedIn>,
+    /// The builds the run took that failed before they could start.
+    pub(super) failed: Vec<Unstartable>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Unstartable {
+    pub(super) service: ServiceName,
+    pub(super) message: String,
+}
+
 /// What a build takes from the relayed rule, once its signature checks.
 pub(super) struct Opened {
     pub(super) rule: RuleId,

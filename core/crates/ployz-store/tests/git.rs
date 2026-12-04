@@ -967,6 +967,7 @@ fn github_run(run_id: u64) -> GithubRun {
 fn claims() -> GithubClaims {
     GithubClaims {
         repository_id: "11".into(),
+        workflow_ref: WORKFLOW.into(),
         job_workflow_ref: WORKFLOW.into(),
         run_id: RUN.to_string(),
         event_name: "workflow_dispatch".into(),
@@ -1687,9 +1688,7 @@ fn both_on_one_run(store: &ConfigStore, who: &Actor) -> (GithubBuildId, GithubBu
 fn a_run_that_holds_two_builds_checks_each_in_by_its_id_and_stays_open_until_both_report() {
     let (store, who) = shop();
     let (web, api) = both_on_one_run(&store, &who);
-    assert_eq!(store.github_by_run(RUN).unwrap(), Some(api.clone()));
     store.github_check_in(&api, RUN, &grant()).unwrap();
-    assert_eq!(store.github_by_run(RUN).unwrap(), Some(web.clone()));
     for id in [&web, &api] {
         assert!(store.github_authorize(id, &claims()).is_ok());
     }
@@ -1700,7 +1699,6 @@ fn a_run_that_holds_two_builds_checks_each_in_by_its_id_and_stays_open_until_bot
     assert!(store.github_run_open(RUN).unwrap());
     assert_eq!(held(&store, &web).status, BuildStatus::Building);
     store.github_check_in(&web, RUN, &grant()).unwrap();
-    assert_eq!(store.github_by_run(RUN).unwrap(), None);
     store
         .github_report(&web, RUN, &lines(0, &[], Some(&["linux/amd64"])))
         .unwrap();

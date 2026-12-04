@@ -1280,6 +1280,10 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
                 Some(next) => gate.next(next),
                 None => gate,
             };
+            let gate = match refusal.reason() {
+                Some(reason) => gate.because(reason),
+                None => gate,
+            };
             Err(gated(tonic::Code::PermissionDenied, &error, &gate))
         }
         LocalMachineError::BuildRefused { capability } => Err(build_refused(&error, capability)),

@@ -10,7 +10,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { callStore, gatherTrusted } from "#/modules/config-store/config-store.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import {
-  START_WITHIN_MINUTES, cancelStoreGithubBuilds, checkInRuleBuild, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
+  START_WITHIN_MINUTES, cancelStoreGithubBuilds, checkInRuleBuild, recordGithubStarts, checkInStoreGithubBuild, checkStoreGithubBuild, grantRuleBuild, planStoreGithubBuilds, recordStoreGithubBuildSteps, startStoreGithubBuilds, type StoreGithubTarget,
   stopGithubInstallationBuilds, storeGithubBuildOpen,
 } from "#/modules/config-store/store-github-builds.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -49,13 +49,13 @@ const ISSUER = "https://token.actions.githubusercontent.com";
 
 const signing = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...signing.publicKey.export({ format: "jwk" }), kid: "key-1" };
-type RunnerClaims = { repository_id: string; job_workflow_ref: string; run_id: string; event_name: string };
+type RunnerClaims = { repository_id: string; workflow_ref: string; job_workflow_ref: string; run_id: string; event_name: string };
 /** A GitHub Actions OIDC token for the dispatched run, with `claims` overriding any claim. */
 function oidcToken(claims: Partial<RunnerClaims> = {}, key: crypto.KeyObject = signing.privateKey) {
   const part = (json: string) => Buffer.from(json).toString("base64url");
   const body = `${part(JSON.stringify({ alg: "RS256", kid: "key-1" }))}.${part(JSON.stringify({
     iss: ISSUER, aud: "http://localhost:3000", exp: Math.floor(Date.now() / 1000) + 300,
-    repository_id: "42", job_workflow_ref: WORKFLOW, run_id: String(RUN), event_name: "workflow_dispatch", ...claims,
+    repository_id: "42", workflow_ref: WORKFLOW, job_workflow_ref: WORKFLOW, run_id: String(RUN), event_name: "workflow_dispatch", ...claims,
   }))}`;
   return `${body}.${crypto.sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
 }
@@ -440,6 +440,8 @@ it.live("a run that builds two Services wakes their walks once, after the last o
         run_id: RUN, run_url: `https://github.com/acme/web/actions/runs/${RUN}`, workflow_ref: WORKFLOW, repository: "acme/web", installation_id: 7, push: false, attempt: ATTEMPT,
       }));
     }
+    yield* provided(recordGithubStarts(DEPLOYMENT, ATTEMPT));
+    expect(yield* Effect.promise(() => store.githubCohortClosed(RUN))).toBe(false);
     const failed = (build: string) => recordStoreGithubBuildSteps(new Request(`http://localhost:3000/api/builds/${build}/steps`, {
       method: "POST", headers: { authorization: `Bearer ${oidcToken()}` },
     }), build, JSON.stringify({ from: 0, events: [{ at: 0, event: { Build: { Output: [104, 105, 10] } } }], platforms: [] }));

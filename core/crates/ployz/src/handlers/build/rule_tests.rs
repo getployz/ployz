@@ -405,3 +405,49 @@ fn a_cache_scope_is_the_digest_of_its_own_domain_policy_and_attest_key() {
         "7481302a037669b05abeb1239b5f07578a34e39c91311fc9bf9c42ddc94b6468"
     );
 }
+
+#[test]
+fn a_check_in_reads_every_build_its_run_holds() {
+    let rule = rule(golden_policy());
+    let answer = |service: &str| {
+        json!({
+            "build": format!("deployment.{service}"),
+            "rule": Signed::sign(&rule, &Signer::from_seed(&[7; 32])).unwrap(),
+            "cluster": rule.cluster,
+            "attest": AttestKey::from_bytes([0x55; 32]),
+            "service": service,
+            "deployment": deployment(json!({})),
+        })
+    };
+    let builds = |answer: Value| {
+        serde_json::from_value::<CheckIns>(answer)
+            .unwrap()
+            .builds
+            .into_iter()
+            .map(|build| build.build)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        builds(json!({
+            "builds": [answer("web"), answer("api")],
+            "failed": [],
+            "cohort": "closed",
+            "foreign": [],
+        })),
+        ["deployment.web", "deployment.api"]
+    );
+    assert!(builds(json!({"builds": [], "failed": [], "cohort": "timed_out"})).is_empty());
+    let CheckIns { failed, .. } = serde_json::from_value::<CheckIns>(json!({
+        "builds": [answer("web")],
+        "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
+        "cohort": "closed",
+    }))
+    .unwrap();
+    assert_eq!(
+        failed
+            .iter()
+            .map(|failed| failed.service.as_str())
+            .collect::<Vec<_>>(),
+        ["api"]
+    );
+}
