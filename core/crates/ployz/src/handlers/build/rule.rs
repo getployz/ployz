@@ -256,6 +256,10 @@ pub(super) fn cache_scope(
     }
 }
 
+/// Attempts at a token request GitHub never answered, such as one sent on a connection it
+/// closed while a build ran.
+const TOKEN_TRIES: u32 = 3;
+
 /// The runner's GitHub OIDC credentials, read once and kept in this process.
 pub(super) struct Oidc {
     url: String,
@@ -297,14 +301,30 @@ impl Oidc {
         struct Issued {
             value: String,
         }
-        let response = self
-            .client
-            .get(&self.url)
-            .query(&[("audience", audience)])
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|_| BuildCommandError::Rule("GitHub did not issue a token for this run"))?;
+        let mut tries = 1;
+        let response = loop {
+            let sent = self
+                .client
+                .get(&self.url)
+                .query(&[("audience", audience)])
+                .bearer_auth(&self.token)
+                .send()
+                .await;
+            match sent {
+                Ok(response) => break response,
+                Err(error) if !error.is_timeout() && tries < TOKEN_TRIES => {
+                    tokio::time::sleep(std::time::Duration::from_millis(250 * u64::from(tries)))
+                        .await;
+                    tries += 1;
+                }
+                Err(_) => {
+                    return Err(BuildCommandError::Rule(
+                        "GitHub did not issue a token for this run",
+                    )
+                    .into());
+                }
+            }
+        };
         if !response.status().is_success() {
             return Err(
                 BuildCommandError::Rule("GitHub did not issue a token for this run").into(),
