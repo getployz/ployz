@@ -226,7 +226,7 @@ Approving automatic deploys for production:
 `ployz github rule approve` is gone, from an older CLI too:
 `ployz github rule approve is gone. Turn on Deploy every push in Ployz Cloud.`
 
-A volume a service mounts shows as its own line, the way [`ployz deploy`](deployments.md#deploy-from-an-approved-device) shows it, such as `mounts managed volume uploads at /app/uploads, read-write: a new, empty volume`. A volume only services outside the rule mount stays as it was.
+A volume a service mounts shows as its own line, the way [`ployz deploy`](deployments.md#deploy-from-an-approved-device) shows it, such as `mounts managed volume uploads at /app/uploads, read-write: a new volume`. A volume only services outside the rule mount stays as it was.
 
 A rule has no approved version to compare a volume with, so each volume that already holds data
 needs your yes, every time you approve. That includes data from before this version of Ployz,
