@@ -419,18 +419,22 @@ fn serve(
                 "repositories": [{ "repository": "acme/web", "private": true, "default_branch": "main", "installation": 7 }],
             }),
         ),
-        (Some(_), permissions) if permissions.starts_with("/api/cli/permissions?action=deploy&") => (
-            200,
-            json!({
-                "as": { "kind": "member", "name": "alice", "role": "owner", "via": "cli" },
-                "environment": null,
-                "rules": [{
-                    "action": "deploy", "effect": "allow", "answers": null, "reason": null, "destroying": null,
-                    "rule": { "id": "change:default", "action": "deploy", "who": "anyone", "place": null, "source": "built-in" },
-                }],
-                "organization_rules": [],
-            }),
-        ),
+        (Some(_), permissions)
+            if permissions.starts_with("/api/cli/permissions?action=deploy&") =>
+        {
+            (
+                200,
+                json!({
+                    "as": { "kind": "member", "name": "alice", "role": "owner", "via": "cli" },
+                    "environment": null,
+                    "rules": [{
+                        "action": "deploy", "effect": "allow", "answers": null, "reason": null, "destroying": null,
+                        "rule": { "id": "change:default", "action": "deploy", "who": "anyone", "place": null, "source": "built-in" },
+                    }],
+                    "organization_rules": [],
+                }),
+            )
+        }
         (Some(_), "/api/cli/github/branches?repository=acme%2Fweb") => (
             200,
             json!({ "repository": "acme/web", "access": "connected", "default_branch": "main", "branches": ["dev", "main"] }),
