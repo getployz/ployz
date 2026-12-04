@@ -3810,7 +3810,7 @@ async fn deploying_again_replaces_the_old_version_the_last_deploy_brought_back()
     *client.steps.lock().unwrap() = vec![
         created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
         observed(Call::Inspect(machine, old), running()),
-        ok(Call::Remove(machine, old)),
+        ok(Call::RemoveFenced(machine, old)),
     ]
     .into();
 
@@ -3926,7 +3926,7 @@ async fn a_deploy_after_the_last_one_switched_to_its_new_copy_restores_nothing()
         observed(Call::Inspect(machine, made), running()),
         observed(Call::Inspect(machine, old), exited(0)),
         ok(Call::Remove(machine, old)),
-        ok(Call::Remove(machine, made)),
+        ok(Call::RemoveFenced(machine, made)),
     ])
     .with_copy(&machine, &old, CopyRotation::Held(dead.clone()))
     .with_copy(&machine, &made, CopyRotation::In)
@@ -3953,7 +3953,7 @@ async fn a_deploy_with_no_copy_a_stopped_deploy_left_restores_nothing() {
     let client = Scripted::new(vec![
         created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
         observed(Call::Inspect(machine, old), running()),
-        ok(Call::Remove(machine, old)),
+        ok(Call::RemoveFenced(machine, old)),
     ])
     .with_copy(&machine, &old, CopyRotation::In);
 
