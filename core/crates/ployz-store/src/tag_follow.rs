@@ -42,7 +42,7 @@ pub(crate) fn due(
             };
             if !due.contains(&tag)
                 && crate::image_freshness::observation(tx, organization.as_str(), &tag)?
-                    .is_none_or(|seen| now - seen.checked_at >= ROUND_SECS)
+                    .is_none_or(|seen| now - seen.checked_at >= ROUND_SECS / 2)
             {
                 due.push(tag);
             }

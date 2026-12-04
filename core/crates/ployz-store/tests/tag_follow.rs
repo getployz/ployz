@@ -109,7 +109,7 @@ fn a_moved_tag_deploys_its_followers_pinned_to_the_new_image() {
     assert!(first.admitted.is_empty(), "{first:?}");
     assert!(store.followed_tags(&org(), at(60)).unwrap().is_empty());
     assert_eq!(
-        store.followed_tags(&org(), at(300)).unwrap(),
+        store.followed_tags(&org(), at(295)).unwrap(),
         vec![TAG.to_owned()]
     );
     let same = system(&store, &observed(Some(image('a'))));
@@ -153,7 +153,7 @@ fn a_failing_lookup_deploys_nothing_and_asks_again_next_round() {
     assert!(failed.admitted.is_empty(), "{failed:?}");
     assert!(store.followed_tags(&org(), at(60)).unwrap().is_empty());
     assert_eq!(
-        store.followed_tags(&org(), at(300)).unwrap(),
+        store.followed_tags(&org(), at(295)).unwrap(),
         vec![TAG.to_owned()]
     );
     let back = system(&store, &observed(Some(image('a'))));
