@@ -193,9 +193,10 @@ pub(in crate::handlers) fn sign(
         &evidence,
         enforcing.cluster,
     );
-    let held = evidence.filter(|_| mounts).map(|evidence| {
-        let unanswered = unanswered(&enforcing, &evidence);
-        Held::of(&namespace, &evidence.containers, unanswered)
+    let held = evidence.as_ref().and_then(|evidence| {
+        let listing = evidence.listing.as_ref()?;
+        let unanswered = unanswered(&enforcing, evidence, listing);
+        Some(Held::of(&namespace, &listing.containers, unanswered))
     });
     let mounts = Mounts {
         namespace: &namespace,
@@ -732,18 +733,20 @@ pub(in crate::handlers) fn ask_data(
 }
 
 /// What this Device read over a Full route whose entry answers for itself: the keys and
-/// Cluster key the entry holds, and every Server's Containers.
+/// Cluster key the entry holds, and every Server's Containers when the deploy mounts one.
 struct Evidence {
     entry: Member,
-    containers: Vec<ContainerObservation>,
-    /// The Servers whose listing came back.
-    answered: BTreeSet<MachineId>,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
+    listing: Option<Listing>,
 }
 
-/// The [`Evidence`] a mount's line is checked against, or `None` when no Full route
-/// answered, or its entry doesn't answer for itself, as through Ployz Cloud's Server Access.
+struct Listing {
+    /// The Servers whose listing came back.
+    answered: BTreeSet<MachineId>,
+    containers: Vec<ContainerObservation>,
+}
+
 fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> Option<Evidence> {
     let context = matches
         .try_get_one::<String>("context")
@@ -772,30 +775,30 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .ok()
         .flatten()
     })?;
-    let mut evidence = Evidence {
-        entry: Member::of(details),
-        answered: BTreeSet::new(),
-        names: (machines.iter())
-            .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
-            .collect(),
-        containers: Vec::new(),
+    let names = (machines.iter())
+        .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
+        .collect();
+    let listing = if decided.recv().unwrap_or(false) {
+        let live = runtime
+            .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
+            .ok()?
+            .containers;
+        Some(Listing {
+            answered: (live.successes.iter())
+                .map(|success| success.machine_id)
+                .collect(),
+            containers: (live.successes.into_iter())
+                .flat_map(|success| success.value)
+                .collect(),
+        })
+    } else {
+        None
     };
-    if !decided.recv().unwrap_or(false) {
-        return Some(evidence);
-    }
-    // Each Server's listing ends on its own deadline, so one that doesn't answer is
-    // kept as unanswered beside the others' replies.
-    let live = runtime
-        .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
-        .ok()?
-        .containers;
-    evidence.answered = (live.successes.iter())
-        .map(|success| success.machine_id)
-        .collect();
-    evidence.containers = (live.successes.into_iter())
-        .flat_map(|success| success.value)
-        .collect();
-    Some(evidence)
+    Some(Evidence {
+        entry: Member::of(details),
+        names,
+        listing,
+    })
 }
 
 /// Each Service of `target`'s last approved version, checked against `evidence`'s keys
@@ -846,13 +849,13 @@ fn bases(
 
 /// Each Server the probe or `evidence`'s route knew of whose listing didn't come back, by
 /// name. The two may enter through different Servers, so either roster may miss one.
-fn unanswered(enforcing: &Enforcing, evidence: &Evidence) -> Vec<String> {
+fn unanswered(enforcing: &Enforcing, evidence: &Evidence, listing: &Listing) -> Vec<String> {
     let known: BTreeSet<&MachineId> = (enforcing.machines.iter())
         .chain(evidence.names.keys())
         .collect();
     known
         .into_iter()
-        .filter(|id| !evidence.answered.contains(id))
+        .filter(|id| !listing.answered.contains(id))
         .map(|id| {
             (enforcing.names.get(id))
                 .or_else(|| evidence.names.get(id))
