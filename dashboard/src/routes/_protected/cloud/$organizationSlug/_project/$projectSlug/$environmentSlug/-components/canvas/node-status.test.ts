@@ -11,7 +11,7 @@ const running = (effect: Rollout["effect"]): Rollout => ({ stage: "running", eff
 const container = (state: string, health?: string): RuntimeContainerRecord =>
   ({ id: state, displayName: "web", machineId: "m", namespace: "n", kind: "service", runtime: health ? { state, health } : { state } });
 const runtime = (...containers: RuntimeContainerRecord[]) => ({ containers });
-const observed: RuntimeLens = { status: "observed", incomplete: false, observedAt: "2026-09-30T10:00:00Z", noServers: false, offline: new Set() };
+const observed: RuntimeLens = { status: "observed", incomplete: false, observedAt: "2026-09-30T10:00:00Z", noServers: false, offline: new Set(), unconfirmed: new Set() };
 const seen = { lens: observed, desiredReplicas: null };
 /** The Runtime Watch saying something other than `observed`. */
 const watch = (lens: Partial<RuntimeLens>) => ({ ...seen, lens: { ...observed, ...lens } });
@@ -148,6 +148,12 @@ describe("runtimeLine", () => {
     expect(runtimeLine(service, runtime(on("m1"), on("m2")), { ...seen, desiredReplicas: 2 }).word).toBe("Online");
     expect(runtimeLine(service, runtime(on("m2")), { ...offline, lens: { ...offline.lens, status: "unavailable" } })).toMatchObject({ word: "Server offline", tone: "quiet", down: false });
     expect(runtimeLine(service, runtime(on("m2")), watch({ offline: new Set(["m2"]), incomplete: true }))).toMatchObject({ word: "Server offline", tone: "quiet", down: false });
+  });
+  it("doesn't count a copy on a Server the watch hasn't learned yet as online or offline", () => {
+    const on = (machineId: string) => ({ ...container("running", "healthy"), id: machineId, machineId });
+    const unknown = watch({ unconfirmed: new Set(["m2"]) });
+    expect(runtimeLine(service, runtime(on("m2")), unknown)).toMatchObject({ word: "Deployed", tone: "quiet", down: false });
+    expect(runtimeLine(service, runtime(on("m1"), on("m2")), { ...unknown, desiredReplicas: 2 }).word).toBe("Online");
   });
 });
 
