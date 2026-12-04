@@ -344,6 +344,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.volume.mirror.v1",
+        "refused legibly: names the Server that can't hold or send the Mirror, and why",
+    ),
+    (
         "ployz.volume.rollback.v1",
         "refused legibly: names the Server, the snapshot it lacks or what still runs on the Volume",
     ),

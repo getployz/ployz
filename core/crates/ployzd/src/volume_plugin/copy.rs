@@ -92,27 +92,27 @@ pub(super) async fn destroy(
 
 /// The plugin's mutation and the daemon's installation, held before the route looks
 /// for the Pool.
-struct Admitted {
+pub(super) struct Admitted {
     held: super::storage::HeldMutation,
     installation: crate::mutation::MutationGuard,
-    name: VolumeName,
+    pub(super) name: VolumeName,
 }
 
 /// What a route sees once it holds the plugin's mutation and the daemon's installation.
-struct Scope {
+pub(super) struct Scope {
     held: super::storage::HeldMutation,
     _installation: crate::mutation::MutationGuard,
-    pool: MachinePool,
-    datasets: Vec<Dataset>,
-    name: VolumeName,
+    pub(super) pool: MachinePool,
+    pub(super) datasets: Vec<Dataset>,
+    pub(super) name: VolumeName,
 }
 
 impl Scope {
-    fn root(&self) -> Result<Option<&Dataset>, RpcError> {
+    pub(super) fn root(&self) -> Result<Option<&Dataset>, RpcError> {
         VolumeStorage::dataset(&self.datasets, &self.pool, &self.name).map_err(RpcError::from)
     }
 
-    fn slot(&self) -> Option<&Dataset> {
+    pub(super) fn slot(&self) -> Option<&Dataset> {
         VolumeStorage::slot(&self.datasets, &self.pool, &self.name)
     }
 
@@ -121,7 +121,7 @@ impl Scope {
     }
 }
 
-fn refuse(reason: CopyRefusal, copy: Copy, message: String) -> RpcError {
+pub(super) fn refuse(reason: CopyRefusal, copy: Copy, message: String) -> RpcError {
     SetVolumeCopyRefused {
         reason,
         copy,
@@ -135,7 +135,7 @@ fn no_pool() -> RpcError {
     RpcError::internal("no usable existing Machine Pool")
 }
 
-fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> RpcError {
+pub(super) fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> RpcError {
     refuse(
         CopyRefusal::NoCapacity,
         None,
@@ -147,7 +147,7 @@ fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> RpcError {
 }
 
 impl VolumeStorage {
-    async fn admit(&self, wire: &WireName) -> Result<Admitted, RpcError> {
+    pub(super) async fn admit(&self, wire: &WireName) -> Result<Admitted, RpcError> {
         let name = VolumeName::try_from(wire)?;
         let (held, installation) = self.admit_mutation().await?;
         Ok(Admitted {
@@ -157,7 +157,11 @@ impl VolumeStorage {
         })
     }
 
-    async fn enter(&self, admitted: Admitted, pool: MachinePool) -> Result<Scope, RpcError> {
+    pub(super) async fn enter(
+        &self,
+        admitted: Admitted,
+        pool: MachinePool,
+    ) -> Result<Scope, RpcError> {
         let datasets = self.datasets(&pool).await?;
         Ok(Scope {
             held: admitted.held,
@@ -168,7 +172,7 @@ impl VolumeStorage {
         })
     }
 
-    async fn scope(&self, wire: &WireName) -> Result<Option<Scope>, RpcError> {
+    pub(super) async fn scope(&self, wire: &WireName) -> Result<Option<Scope>, RpcError> {
         let admitted = self.admit(wire).await?;
         match self.pool.one_usable().await? {
             Some(pool) => self.enter(admitted, pool).await.map(Some),
@@ -177,7 +181,11 @@ impl VolumeStorage {
         }
     }
 
-    async fn first_pool(&self, bound: u64, name: &VolumeName) -> Result<MachinePool, RpcError> {
+    pub(super) async fn first_pool(
+        &self,
+        bound: u64,
+        name: &VolumeName,
+    ) -> Result<MachinePool, RpcError> {
         let _pool_guard = self.pool.lock_mutation().await?;
         if let Some(pool) = self.pool.one_usable().await? {
             return Ok(pool);
@@ -200,7 +208,7 @@ impl VolumeStorage {
     }
 
     /// The copy as the datasets stand now.
-    async fn copy_now(&self, scope: &Scope) -> Result<Copy, RpcError> {
+    pub(super) async fn copy_now(&self, scope: &Scope) -> Result<Copy, RpcError> {
         self.current_copy(&scope.pool, &scope.name)
             .await
             .map_err(RpcError::from)
@@ -216,7 +224,12 @@ impl VolumeStorage {
         .await
     }
 
-    async fn refuse_found(&self, scope: &Scope, reason: CopyRefusal, message: String) -> RpcError {
+    pub(super) async fn refuse_found(
+        &self,
+        scope: &Scope,
+        reason: CopyRefusal,
+        message: String,
+    ) -> RpcError {
         match self.copy_now(scope).await {
             Ok(copy) => refuse(reason, copy, message),
             Err(error) => error,
@@ -315,7 +328,10 @@ impl VolumeStorage {
 
     /// Writer to Snapshot: take `snapshot` when anything was written since the newest
     /// run snapshot, then keep the newest two.
-    async fn copy_run_snapshot(&self, request: &SnapshotRequest) -> Result<Copy, RpcError> {
+    pub(super) async fn copy_run_snapshot(
+        &self,
+        request: &SnapshotRequest,
+    ) -> Result<Copy, RpcError> {
         let scope = self.scope(&request.name).await?.ok_or_else(no_pool)?;
         let root = self.require_root(&scope).await?;
         let snapshots = self.snapshots(&root).await?;
@@ -552,11 +568,21 @@ impl VolumeStorage {
         let (scope, fetched) = match self.pool.one_usable().await? {
             Some(pool) => (self.enter(admitted, pool).await?, None),
             None => {
-                let bound = self.fetch_bound(request).await?;
+                let bound = self.fetch_bound(&request.name, request.from).await?;
                 let pool = self.first_pool(bound, &admitted.name).await?;
                 (self.enter(admitted, pool).await?, Some(bound))
             }
         };
+        self.pull_into(scope, request, fetched).await
+    }
+
+    /// [`Self::copy_pull`] inside `scope`, with the bound already `fetched` from the writer.
+    pub(super) async fn pull_into(
+        &self,
+        scope: Scope,
+        request: &PullRequest,
+        fetched: Option<u64>,
+    ) -> Result<Copy, RpcError> {
         let name = &scope.name;
         if scope.root()?.is_some() {
             return Err(self
@@ -595,7 +621,7 @@ impl VolumeStorage {
             None => {
                 let bound = match fetched {
                     Some(bound) => bound,
-                    None => self.fetch_bound(request).await?,
+                    None => self.fetch_bound(&request.name, request.from).await?,
                 };
                 if let Err(error) = self
                     .ensure_commitment(&scope.pool, &scope.datasets, bound)
@@ -869,7 +895,7 @@ impl VolumeStorage {
         bound: u64,
         request: &PullRequest,
     ) -> Result<u64, RpcError> {
-        let writer = self.fetch_bound(request).await?;
+        let writer = self.fetch_bound(&request.name, request.from).await?;
         if writer <= bound {
             return Ok(bound);
         }
@@ -894,8 +920,12 @@ impl VolumeStorage {
     }
 
     /// The writer's bound for the Volume, from its send port.
-    async fn fetch_bound(&self, request: &PullRequest) -> Result<u64, RpcError> {
-        let url = protocol::bound_url(request.from, self.send_port, &request.name);
+    pub(super) async fn fetch_bound(
+        &self,
+        name: &WireName,
+        from: ployz_core::ManagementAddress,
+    ) -> Result<u64, RpcError> {
+        let url = protocol::bound_url(from, self.send_port, name);
         let client = reqwest::Client::builder()
             .connect_timeout(self.receive_stall)
             .timeout(self.receive_stall)
@@ -916,10 +946,7 @@ impl VolumeStorage {
             return Err(refuse(
                 CopyRefusal::NoSource,
                 None,
-                format!(
-                    "Volume {} has no copy on {}: {reason}",
-                    request.name, request.from.0
-                ),
+                format!("Volume {name} has no copy on {}: {reason}", from.0),
             ));
         }
         let body = response

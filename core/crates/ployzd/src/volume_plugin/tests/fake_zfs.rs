@@ -661,15 +661,23 @@ case "$*" in
     begin "$guid"
     printf 'snapshot %s %s\n' "${{2#*@}}" "$guid"
     ;;
-  'send -i '*)
+  'send -c tank/ployz/data@'*|'send -c tank/ployz-mirror/data/fs@'*)
     require "$3"
-    require "$4"
-    f='{props}'/"${{4%%@*}}/snapshots"
-    grep -q "^$3	" "$f" 2>/dev/null || {{ echo "cannot open '$3': snapshot does not exist" >&2; exit 1; }}
-    line=$(grep "^$4	" "$f" 2>/dev/null) || {{ echo "cannot open '$4': snapshot does not exist" >&2; exit 1; }}
+    f='{props}'/"${{3%%@*}}/snapshots"
+    line=$(grep "^$3	" "$f" 2>/dev/null) || {{ echo "cannot open '$3': snapshot does not exist" >&2; exit 1; }}
     guid=$(printf '%s' "$line" | cut -f2)
     begin "$guid"
-    printf 'snapshot %s %s\n' "${{4#*@}}" "$guid"
+    printf 'snapshot %s %s\n' "${{3#*@}}" "$guid"
+    ;;
+  'send -c -i '*)
+    require "$4"
+    require "$5"
+    f='{props}'/"${{5%%@*}}/snapshots"
+    grep -q "^$4	" "$f" 2>/dev/null || {{ echo "cannot open '$4': snapshot does not exist" >&2; exit 1; }}
+    line=$(grep "^$5	" "$f" 2>/dev/null) || {{ echo "cannot open '$5': snapshot does not exist" >&2; exit 1; }}
+    guid=$(printf '%s' "$line" | cut -f2)
+    begin "$guid"
+    printf 'snapshot %s %s\n' "${{5#*@}}" "$guid"
     ;;
   'destroy -r tank/ployz-mirror/{seed}/fs')
     require tank/ployz-mirror/{seed}/fs

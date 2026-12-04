@@ -14,11 +14,13 @@
 //! record proves it builds that snapshot ([`begin`]).
 
 use std::{
+    collections::BTreeMap,
     future::Future,
     io,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Mutex,
 };
 
 use axum::{
@@ -41,8 +43,64 @@ use crate::{
     machine::LocalMachineError as Error,
     machine_pool,
     storage::Plugin,
-    volume_copy::{SEND_POINT_ROUTE, SendPoint, SendPointRequest},
+    volume_copy::{
+        MIRROR_PULL_ROUTE, MirrorPullRequest, MirrorSeen, SEND_POINT_ROUTE, SendPoint,
+        SendPointRequest,
+    },
 };
+
+/// How far one send in flight has got: the bytes sent, of what ZFS estimated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Sending {
+    pub sent: u64,
+    pub total: Option<u64>,
+}
+
+/// The sends in flight by Volume and the peer reading them. This process serves one send
+/// port, so one registry holds them all.
+static SENDS: Mutex<BTreeMap<(String, IpAddr), Sending>> = Mutex::new(BTreeMap::new());
+
+/// How far the send of `name` to `peer` has got, while one is in flight.
+pub fn sending(name: &DockerVolumeName, peer: IpAddr) -> Option<Sending> {
+    SENDS
+        .lock()
+        .expect("send registry is not poisoned")
+        .get(&(name.to_string(), peer.to_canonical()))
+        .copied()
+}
+
+/// A send's entry in [`SENDS`], gone when its body is.
+struct Counted((String, IpAddr));
+
+impl Counted {
+    fn start(name: &DockerVolumeName, peer: IpAddr, total: Option<u64>) -> Self {
+        let key = (name.to_string(), peer.to_canonical());
+        SENDS
+            .lock()
+            .expect("send registry is not poisoned")
+            .insert(key.clone(), Sending { sent: 0, total });
+        Self(key)
+    }
+
+    fn add(&self, bytes: usize) {
+        if let Some(sending) = SENDS
+            .lock()
+            .expect("send registry is not poisoned")
+            .get_mut(&self.0)
+        {
+            sending.sent = sending.sent.saturating_add(bytes as u64);
+        }
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        SENDS
+            .lock()
+            .expect("send registry is not poisoned")
+            .remove(&self.0);
+    }
+}
 
 /// Who this Machine sends a Volume's streams to.
 pub trait Recipients: Clone + Send + Sync + 'static {
@@ -109,6 +167,9 @@ async fn send<R: Recipients>(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     request: Request,
 ) -> Response {
+    if request.uri().path() == protocol::MIRROR_PATH {
+        return mirror(&sender, peer.ip(), request).await;
+    }
     if request.method() != axum::http::Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -141,9 +202,42 @@ async fn send<R: Recipients>(
             .filter_map(|value| value.to_str().ok()),
         ployz_core::VOLUME_ORIGIN_CAPABILITY,
     );
-    send_stream(programs, &stream, target, capable)
+    send_stream(programs, &stream, target, capable, peer.ip())
         .await
         .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// A Volume's Server asking this Server's slot of it what it holds, or to pull a point.
+async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Request) -> Response {
+    if request.method() != axum::http::Method::POST {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    let IpAddr::V6(address) = peer.to_canonical() else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Ok(body) = axum::body::to_bytes(request.into_body(), 64 * 1024).await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Ok(ask) = serde_json::from_slice::<protocol::MirrorAsk>(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if let Err(refusal) = admit(&sender.recipients, peer, &ask.name, None).await {
+        return refusal;
+    }
+    let answer: Result<MirrorSeen, ployz_core::RpcError> = sender
+        .programs
+        .plugin
+        .call(
+            MIRROR_PULL_ROUTE,
+            &MirrorPullRequest {
+                name: ask.name,
+                slot: ask.slot,
+                from: ManagementAddress(address),
+                upto: ask.upto,
+            },
+        )
+        .await;
+    axum::Json(answer).into_response()
 }
 
 /// The stream's reply: its origin header, then the BEGIN record and the rest of
@@ -153,6 +247,7 @@ async fn send_stream(
     stream: &SendStream,
     target: &SnapshotName,
     capable: bool,
+    peer: IpAddr,
 ) -> Result<Response, Refusal> {
     let point = send_point(programs, &stream.name, target).await?;
     if point.origin.is_some() && !capable {
@@ -163,6 +258,7 @@ async fn send_stream(
         )));
     }
     let args = stream_args(programs, stream, &point.dataset).await?;
+    let counted = Counted::start(&stream.name, peer, estimate(programs, &args).await);
     let mut child = Command::new(&programs.zfs)
         .arg("send")
         .args(&args)
@@ -189,10 +285,13 @@ async fn send_stream(
     let head = futures_util::stream::once(async move {
         Ok::<_, io::Error>(axum::body::Bytes::copy_from_slice(&record))
     });
-    let body = Body::from_stream(futures_util::StreamExt::chain(
-        head,
-        ReaderStream::new(stdout),
-    ));
+    let rest = futures_util::StreamExt::map(ReaderStream::new(stdout), move |chunk| {
+        if let Ok(bytes) = &chunk {
+            counted.add(bytes.len());
+        }
+        chunk
+    });
+    let body = Body::from_stream(futures_util::StreamExt::chain(head, rest));
     let mut response = body.into_response();
     if let Some(origin) = point.origin {
         response.headers_mut().insert(
@@ -412,7 +511,7 @@ async fn stream_args(
         }
         return Ok(vec!["-t".to_owned(), token.clone()]);
     }
-    let mut args = Vec::new();
+    let mut args = vec!["-c".to_owned()];
     if let Some(base) = base {
         let base_guid = base.to_string();
         let Some((base_name, _)) = snapshots.iter().find(|(_, guid)| *guid == base_guid) else {
@@ -425,6 +524,21 @@ async fn stream_args(
     }
     args.push(target);
     Ok(args)
+}
+
+/// What ZFS estimates a send with `args` writes, when it can say.
+async fn estimate(programs: &Programs, args: &[String]) -> Option<u64> {
+    let output = Command::new(&programs.zfs)
+        .args(["send", "-nP"])
+        .args(args)
+        .env("LC_ALL", "C")
+        .output()
+        .await
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("size"))
+        .find_map(|size| size.trim().parse().ok())
 }
 
 /// Whether the `toguid` or `fromguid` that `zfs send -v -t` prints for a token is a
@@ -586,12 +700,12 @@ case "$*" in
   'list -H -o name,guid -t snapshot -d 1 tank/ployz/data') printf 'tank/ployz/data@w-1-1\t11\ntank/ployz/data@w-1-2\t12\n' ;;
   'list -H -o name,guid -t snapshot -d 1 tank/ployz-mirror/slotted/fs') printf 'tank/ployz-mirror/slotted/fs@w-1-1\t21\ntank/ployz-mirror/slotted/fs@w-1-2\t22\n' ;;
   'list -H -o name,guid -t snapshot -d 1 tank/ployz/flaky') printf 'tank/ployz/flaky@w-1-2\t12\n'; echo 'cannot iterate snapshots: I/O error' >&2 ;;
-  'send tank/ployz/data@w-1-2') begin 12; printf 'full stream' ;;
-  'send tank/ployz-mirror/slotted/fs@w-1-2') begin 22; printf 'full slot stream' ;;
-  'send -i tank/ployz-mirror/slotted/fs@w-1-1 tank/ployz-mirror/slotted/fs@w-1-2') begin 22; printf 'incremental slot stream' ;;
+  'send -c tank/ployz/data@w-1-2') begin 12; printf 'full stream' ;;
+  'send -c tank/ployz-mirror/slotted/fs@w-1-2') begin 22; printf 'full slot stream' ;;
+  'send -c -i tank/ployz-mirror/slotted/fs@w-1-1 tank/ployz-mirror/slotted/fs@w-1-2') begin 22; printf 'incremental slot stream' ;;
   'send -nvP -t slot-token') printf 'resume token contents:\n\ttoname = tank/ployz-mirror/slotted/fs@w-1-2\n' ;;
   'send -t slot-token') begin 22; printf 'resumed slot stream' ;;
-  'send -i tank/ployz/data@w-1-1 tank/ployz/data@w-1-2') begin 12; printf 'incremental stream' ;;
+  'send -c -i tank/ployz/data@w-1-1 tank/ployz/data@w-1-2') begin 12; printf 'incremental stream' ;;
   'send -nvP -t token-1') printf 'resume token contents:\n\ttoname = tank/ployz/data@w-1-2\n' >&2 ;;
   'send -nvP -t token-other') printf 'resume token contents:\n\ttoname = tank/ployz/sibling@w-1-2\n' ;;
   'send -nvP -t token-old') printf 'resume token contents:\n\ttoname = old/ployz/data@w-1-2\n' ;;
@@ -602,9 +716,9 @@ case "$*" in
   'send -nvP -t token-io') printf 'resume token contents:\nnvlist version: 0\n\tfromguid = 0xb\n\ttoguid = 0xc\n\ttoname = tank/ployz/data@w-1-2\ncannot resume send: incremental source 0xb no longer exists\n' >&2; exit 1 ;;
   'send -t token-other') printf 'unrelated stream' ;;
   'list -H -o name,guid -t snapshot -d 1 tank/ployz/born') printf 'tank/ployz/born@w-1-2\t12\n' ;;
-  'send tank/ployz/born@w-1-2') begin 12; printf 'born stream' ;;
+  'send -c tank/ployz/born@w-1-2') begin 12; printf 'born stream' ;;
   'list -H -o name,guid -t snapshot -d 1 tank/ployz/wrong') printf 'tank/ployz/wrong@w-1-2\t12\n' ;;
-  'send tank/ployz/wrong@w-1-2') begin 99; printf 'wrong stream' ;;
+  'send -c tank/ployz/wrong@w-1-2') begin 99; printf 'wrong stream' ;;
   'send -t token-1') begin 12; printf 'resumed stream' ;;
   'get -Hp -o value refquota tank/ployz/data') printf '1073741824\n' ;;
   'get -Hp -o value refquota tank/ployz-mirror/slotted/fs') printf 'none\n' ;;

@@ -99,10 +99,43 @@ In a [Protected environment](../environments/environments.md#protect-an-environm
 `environments:protect`, waits for an owner or admin to approve it. Adding a mirror and syncing
 don't ask.
 
+## Mirror without Ployz Cloud
+
+On a cluster without Ployz Cloud, the same commands work from the CLI, and a volume can have a
+mirror on as many of your servers as you like:
+
+```sh
+ployz volume mirror data --to web-2     # start a mirror of data on web-2
+ployz volume mirror ls data             # each mirror and how far behind it is
+ployz volume mirror rm data-web-2       # stop the mirror on web-2
+```
+
+The volume's own server takes a new point whenever the volume changed and has each mirror pull
+it every 15 minutes. It sends only what changed since the mirror's last point, compressed. Add
+`--wait` to `ployz volume mirror` to wait until the mirror holds its first whole copy.
+
+`ployz volume mirror ls` reads one of these for each mirror:
+
+- **Not protected yet**: the first copy hasn't landed.
+- **Copying 1.2 GB of 4 GB**: a pull is under way.
+- **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago.
+- **Lagging: no room on web-2**: the last pull failed, here because web-2 is full. It shows until
+  a pull lands.
+- **Not answering**: the mirror's server didn't answer.
+
+A pull cut short by a restart of either server goes on where it stopped at the next 15-minute
+pull. Run `ployz volume mirror data --to web-2` again to pull at once.
+
+`ployz volume mirror rm` stops the mirror: its copy waits in that server's trash for 7 days, still
+taking its space. The volume's server lets go of the points it kept for the mirror once the
+mirror's server says the mirror is gone. If that server is down when you remove the mirror, the
+points stay until it answers again. Deleting the volume leaves its mirrors in place; remove each
+with `ployz volume mirror rm`.
+
 ## Good to know
 
 - **A mirror isn't an offsite backup.** It holds the data as of its last refresh, on another of
   your servers. For a copy off your servers, see [Back up a database](databases.md#back-up-a-database).
 - **A mirror that fell behind for good gets a full copy.** When the volume's server no longer
   holds any point the mirror has, the next refresh or move sends the whole volume.
-- **Deleting a volume deletes its mirror.** So does deleting its environment.
+- **With Ployz Cloud, deleting a volume deletes its mirror.** So does deleting its environment.
