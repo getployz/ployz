@@ -1782,13 +1782,18 @@
             },
             "type": "array"
           },
+          "at": {
+            "description": "As latest, for the one Service named, at this digest of its image's repository.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
           "environment": {
             "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
           "latest": {
-            "description": "Deploy the named Git Services as last saved, at their branch's newest commit. Staged changes stay staged. Needs services.",
+            "description": "Deploy the named Services as last saved, at their branch's newest commit or their tag's newest image. Staged changes stay staged. Needs services.",
             "type": "boolean"
           },
           "message": {
