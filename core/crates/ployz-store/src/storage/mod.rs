@@ -427,12 +427,10 @@ const MIGRATIONS: &[(&str, Step)] = &[
         Step::Sql(include_str!("migrations/0066_github_cohort.sql")),
     ),
     (
-        // Each Environment's rules by rule ID; the one an Environment kept becomes its
-        // first.
         "0067_auto_deploy_rules",
         Step::Rust(|tx, _| {
             tx.batch(include_str!("migrations/0067_auto_deploy_rules.sql"))?;
-            crate::auto_rule::rekey(tx)?;
+            crate::auto_rule::move_kept_rules_to_rule_ids(tx)?;
             tx.batch("DROP TABLE config_auto_deploy_rule;")?;
             Ok(None)
         }),

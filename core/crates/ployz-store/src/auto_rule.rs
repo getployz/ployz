@@ -185,7 +185,7 @@ fn source_key(rule: &AutoDeployRule) -> String {
     }
 }
 
-pub(crate) fn rekey(tx: &mut dyn Tx) -> Result<(), RpcError> {
+pub(crate) fn move_kept_rules_to_rule_ids(tx: &mut dyn Tx) -> Result<(), RpcError> {
     let rows = tx.query(
         "SELECT environment_id, rule, generation, ended FROM config_auto_deploy_rule",
         &[],
