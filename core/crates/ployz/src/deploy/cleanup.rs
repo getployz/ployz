@@ -24,6 +24,7 @@ pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 pub(crate) const STRAGGLER_WAIT: Duration = Duration::from_secs(60);
 pub(crate) use ployz_core::ACK_WAIT;
 pub(crate) const UNANSWERED_READS_FOR: Duration = Duration::from_secs(30);
+const OWN_STORE_READ: Duration = Duration::from_secs(5);
 
 pub(crate) fn unanswered_read(error: &RpcError) -> bool {
     error.code == RpcErrorCode::Unavailable || error.target_unanswered() || error.timed_out()
@@ -388,9 +389,6 @@ async fn wait_routes<C: CopyLifecycle>(
     }
 }
 
-/// Waits until every one of `machines` lists each of `ids` In in its own store, the view
-/// its Internal DNS routes, for a dependent about to start there. A Machine that does not
-/// answer is asked again on the next poll.
 pub(crate) async fn wait_in_on<C: CopyLifecycle>(
     client: &C,
     machines: &BTreeSet<MachineId>,
@@ -403,14 +401,24 @@ pub(crate) async fn wait_in_on<C: CopyLifecycle>(
         let asked = Instant::now();
         let reads = tokio::select! {
             reads = futures_util::future::join_all(waiting.iter().map(|machine| async move {
-                (*machine, client.replicated_containers_on(machine).await)
-            })) => reads,
+                let read = tokio::time::timeout(OWN_STORE_READ, client.containers_in_own_store(machine));
+                (*machine, read.await)
+            })) => Some(reads),
+            () = tokio::time::sleep_until(deadline) => None,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+        };
+        let Some(reads) = reads else {
+            let away: Vec<MachineId> = waiting.into_iter().collect();
+            return Ok(Waited::TimedOut(Unconfirmed {
+                machines: away.clone(),
+                unanswered: away,
+            }));
         };
         let mut unanswered = Vec::new();
         for (machine, read) in reads {
             match read {
-                Ok(rows) => {
+                Err(_) => unanswered.push(machine),
+                Ok(Ok(rows)) => {
                     let lists = ids.iter().all(|id| {
                         rows.iter().any(|row| {
                             row.container_id == *id && *row.rotation() == CopyRotation::In
@@ -420,8 +428,8 @@ pub(crate) async fn wait_in_on<C: CopyLifecycle>(
                         waiting.remove(&machine);
                     }
                 }
-                Err(error) if unanswered_read(&error) => unanswered.push(machine),
-                Err(error) => return Err(error),
+                Ok(Err(error)) if unanswered_read(&error) => unanswered.push(machine),
+                Ok(Err(error)) => return Err(error),
             }
         }
         if waiting.is_empty() {

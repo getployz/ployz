@@ -383,7 +383,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     }))
                 }
                 Action::Publish(group, service) => {
-                    let dependents = schedule.dependents_on(&service);
+                    let dependent_servers = schedule.dependent_servers_of(&service);
                     let service = QualifiedService::new(plan.namespace.clone(), service);
                     let new = records
                         .get(&group)
@@ -401,7 +401,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             service: &service,
                             new,
                             old,
-                            dependents,
+                            dependent_servers,
                         };
                         let published = publish_group(
                             client,
@@ -582,7 +582,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             Some(Done::Publish(group, service, published)) => {
                 let on: &[MachineId] = match &published {
                     Published::Unconfirmed(unconfirmed) => &unconfirmed.machines,
-                    Published::Unseen(machines)
+                    Published::DependentServersUnseen(machines)
                     | Published::OutUnconfirmed { on: machines, .. } => machines,
                     Published::Listed
                     | Published::Gapped
@@ -622,7 +622,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                         );
                         ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
                     }
-                    Published::Unseen(machines) => {
+                    Published::DependentServersUnseen(machines) => {
                         record.unread = true;
                         let error = machine_error(
                             MachineAction::ReadRoutes,
@@ -1344,7 +1344,7 @@ impl<'a> PlanFacts<'a> {
     }
 
     fn publishes_hostname(&self, container_id: &ContainerId) -> bool {
-        !self.facts.unpublished.contains(container_id)
+        !self.facts.without_hostname.contains(container_id)
     }
 
     /// The Service rollout removal `index` retires a copy of.

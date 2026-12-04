@@ -1357,7 +1357,7 @@ impl CopyLifecycle for Scripted {
         }
     }
 
-    async fn replicated_containers_on(
+    async fn containers_in_own_store(
         &self,
         _machine_id: &MachineId,
     ) -> Result<Vec<ContainerObservation>, RpcError> {

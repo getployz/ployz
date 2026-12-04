@@ -137,9 +137,7 @@ pub(super) struct Facts {
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
     pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
-    /// The snapshot's Service Containers whose spec publishes no Ingress Hostname, so no
-    /// proxy keeps a route row for them.
-    pub(super) unpublished: BTreeSet<ContainerId>,
+    pub(super) without_hostname: BTreeSet<ContainerId>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
@@ -878,7 +876,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                         .insert(copy.container_id, copy.machine_id);
                     serving
                 }),
-            unpublished: snapshot
+            without_hostname: snapshot
                 .containers
                 .iter()
                 .filter(|copy| !copy.resolved_spec.publishes_hostname())

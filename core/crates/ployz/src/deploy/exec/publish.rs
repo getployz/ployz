@@ -185,8 +185,7 @@ pub(super) enum Published {
     /// old copies, so those stay where they are.
     Gapped,
     Unconfirmed(cleanup::Unconfirmed),
-    /// The Servers where a dependent starts never listed the new copies.
-    Unseen(Vec<MachineId>),
+    DependentServersUnseen(Vec<MachineId>),
     /// The new copies are listed, but an old copy's Out was not seen through.
     OutUnconfirmed {
         error: ExecutionError,
@@ -208,8 +207,7 @@ pub(super) struct GroupCopies<'a> {
     pub(super) service: &'a QualifiedService,
     pub(super) new: Vec<(usize, MachineId, ContainerId)>,
     pub(super) old: Vec<(MachineId, ContainerId)>,
-    /// Where the Services that depend on this one start copies or run hooks.
-    pub(super) dependents: BTreeSet<MachineId>,
+    pub(super) dependent_servers: BTreeSet<MachineId>,
 }
 
 pub(super) async fn publish_group<C: MachineOperations>(
@@ -225,7 +223,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
         service,
         new,
         old,
-        dependents,
+        dependent_servers,
     } = copies;
     let routed = shared.plan.routed(service);
     let gapped = if routed && !new.is_empty() {
@@ -248,14 +246,16 @@ pub(super) async fn publish_group<C: MachineOperations>(
     };
     if routed
         && !new.is_empty()
-        && !dependents.is_empty()
+        && !dependent_servers.is_empty()
         && !any_publishes_hostname(operations, &new)
     {
         let ids = new.iter().map(|(_, _, id)| *id).collect();
         let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
-        match cleanup::wait_in_on(client, &dependents, &ids, cancellation).await {
+        match cleanup::wait_in_on(client, &dependent_servers, &ids, cancellation).await {
             Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => waiting.done(),
-            Ok(cleanup::Waited::TimedOut(behind)) => return Published::Unseen(behind.machines),
+            Ok(cleanup::Waited::TimedOut(behind)) => {
+                return Published::DependentServersUnseen(behind.machines);
+            }
             Ok(cleanup::Waited::Cancelled) => return Published::Cancelled,
             Err(error) => {
                 return Published::Failed(machine_error(MachineAction::ReadRoutes, error));

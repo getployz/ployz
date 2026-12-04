@@ -518,15 +518,32 @@ fn judge(
                 continue;
             }
         };
-        let up_copies: Vec<(MachineId, ContainerId)> = serving_containers(&service.containers)
+        let serving_copies = serving_containers(&service.containers);
+        let public: Vec<&ContainerObservation> = serving_copies
             .iter()
             .map(|serving| serving.as_observation())
-            .filter(|copy| {
-                copy.resolved_spec.publishes_hostname() && !down.contains(&copy.machine_id)
-            })
+            .filter(|copy| copy.resolved_spec.publishes_hostname())
+            .collect();
+        let no_public_in = public.is_empty();
+        let up_copies: Vec<(MachineId, ContainerId)> = public
+            .into_iter()
+            .filter(|copy| !down.contains(&copy.machine_id))
             .map(|copy| (copy.machine_id, copy.container_id))
             .collect();
-        if up_copies.is_empty() {
+        let retired: BTreeSet<ContainerId> = service
+            .containers
+            .iter()
+            .map(ServiceContainer::as_observation)
+            .filter(|copy| {
+                matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
+                    && copy.resolved_spec.publishes_hostname()
+                    && !down.contains(&copy.machine_id)
+                    && !read.down.contains(&copy.machine_id)
+            })
+            .map(|copy| copy.container_id)
+            .collect();
+        let hostname_removed = no_public_in && !retired.is_empty();
+        if up_copies.is_empty() && !hostname_removed {
             continue;
         }
         let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
@@ -545,20 +562,9 @@ fn judge(
             .filter(|(machine, _)| !read.down.contains(machine))
             .map(|(_, container)| container)
             .collect();
-        if serving.is_empty() {
+        if serving.is_empty() && !hostname_removed {
             continue;
         }
-        let retired: BTreeSet<ContainerId> = service
-            .containers
-            .iter()
-            .map(ServiceContainer::as_observation)
-            .filter(|copy| {
-                matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
-                    && !down.contains(&copy.machine_id)
-                    && !read.down.contains(&copy.machine_id)
-            })
-            .map(|copy| copy.container_id)
-            .collect();
         let mut waiting = Vec::new();
         for unacked in read
             .unacked(|routed| serving.is_subset(routed) && routed.is_disjoint(&retired))

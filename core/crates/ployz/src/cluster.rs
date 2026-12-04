@@ -378,11 +378,6 @@ impl Client {
         }
     }
 
-    /// Open `ployz.runtime.changes.v1` on `target`, the entry when `None`.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the Machine refuses the route or the stream cannot be opened.
     pub(crate) async fn runtime_changes(
         &self,
         request: RuntimeChangesRequest,

@@ -136,8 +136,7 @@ pub(crate) trait CopyLifecycle: Session {
     /// Every Container row in the entry Machine's store, which keeps the rows of
     /// a Machine that does not answer.
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError>;
-    /// Every Container row in `machine_id`'s own store, the view its Internal DNS routes.
-    async fn replicated_containers_on(
+    async fn containers_in_own_store(
         &self,
         machine_id: &MachineId,
     ) -> Result<Vec<ContainerObservation>, RpcError>;
@@ -411,7 +410,7 @@ impl CopyLifecycle for Client {
             .map(|view| view.containers().cloned().collect())
     }
 
-    async fn replicated_containers_on(
+    async fn containers_in_own_store(
         &self,
         machine_id: &MachineId,
     ) -> Result<Vec<ContainerObservation>, RpcError> {
@@ -803,11 +802,11 @@ impl CopyLifecycle for Approved {
         self.client.replicated_containers().await
     }
 
-    async fn replicated_containers_on(
+    async fn containers_in_own_store(
         &self,
         machine_id: &MachineId,
     ) -> Result<Vec<ContainerObservation>, RpcError> {
-        self.client.replicated_containers_on(machine_id).await
+        self.client.containers_in_own_store(machine_id).await
     }
 
     async fn ensure_container(
