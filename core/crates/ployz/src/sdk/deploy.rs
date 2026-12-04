@@ -51,7 +51,7 @@ impl PreparedDeploy {
     #[must_use]
     pub fn build_receipts(
         &self,
-    ) -> &std::collections::BTreeMap<ployz_core::ServiceName, super::preparation::BuildReceipt>
+    ) -> &std::collections::BTreeMap<ployz_core::ServiceName, ployz_build::preparation::BuildReceipt>
     {
         &self.build_receipts
     }

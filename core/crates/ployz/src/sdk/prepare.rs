@@ -236,13 +236,14 @@ pub async fn select_build_machine(
 }
 
 use crate::{
-    build::{BuiltService, CapturedBuild},
+    build::BuiltService,
     connect::Client,
     deploy::{
         DeployError, DeployPlan,
         pipeline::{DeliveryError, ImageDelivery},
     },
 };
+use ployz_build::checkout::CapturedBuild;
 use ployz_core::DeployIntent;
 use tokio_util::sync::CancellationToken;
 
@@ -470,11 +471,19 @@ pub(super) async fn build_images(
         )
         .await?
     };
-    build.cover_machines(intent, &machines)?;
+    build
+        .cover_machines(intent, &machines)
+        .map_err(crate::build::Error::from)?;
     builds.extend(
-        build
-            .reuse_images(client, intent, &machines, reusable, cancellation)
-            .await,
+        crate::build::reuse_images(
+            &mut build,
+            client,
+            intent,
+            &machines,
+            reusable,
+            cancellation,
+        )
+        .await,
     );
     let targets = build.to_targets();
     let platforms = targets
@@ -483,7 +492,7 @@ pub(super) async fn build_images(
         .collect::<std::collections::BTreeSet<_>>();
     progress(Progress::Platforms(platforms.into_iter().collect()));
     if targets.is_empty() {
-        return Ok(build.image_runners().with_runners(builds));
+        return Ok(crate::build::with_runners(build.image_runners(), builds));
     }
     // Only the targets reuse left decide whether the Builder must run a Free Build.
     let builds_free: Vec<_> = build.free().cloned().collect();
@@ -511,13 +520,17 @@ pub(super) async fn build_images(
     // Await terminal evidence and cleanup; cancelling this future would erase Unknown.
     let image_runners = build.image_runners().clone();
     builds.extend(
-        build
-            .execute_remote_images(client, id, admit_by, cancellation.clone(), |event| {
-                progress(Progress::Build(event))
-            })
-            .await?,
+        crate::build::execute_remote_images(
+            build,
+            client,
+            id,
+            admit_by,
+            cancellation.clone(),
+            |event| progress(Progress::Build(event)),
+        )
+        .await?,
     );
-    Ok(image_runners.with_runners(builds))
+    Ok(crate::build::with_runners(&image_runners, builds))
 }
 
 /// Serve each receipt alone, as a Builder outside the Cluster would: its image must

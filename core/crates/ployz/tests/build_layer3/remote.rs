@@ -1,7 +1,8 @@
 //! Informing evidence for the product remote path. Uses real BuildKit and
 //! executes the resulting image on the Build Machine or its destination.
 
-use ployz::build::{Recipe, RemoteBuildFailure};
+use ployz::build::RemoteBuildFailure;
+use ployz_build::checkout::Recipe;
 use ployz_build::{
     Output, Progress, Stage,
     remote::{self, Definition, Event, Input, Outcome},
@@ -42,13 +43,19 @@ async fn remote_dockerfile_runs_on_selected_machine_and_bounds_abandoned_attempt
     .await
     .unwrap();
     // A literal dollar must survive Buildx interpolation on the Build Machine.
-    let built = super::capture(
-        root,
-        &image,
-        serde_json::json!({"MESSAGE": "literal-$LATER"}),
-        Recipe::Dockerfile(root.join("Dockerfile")),
+    let built = ployz::build::execute_remote_images(
+        super::capture(
+            root,
+            &image,
+            serde_json::json!({"MESSAGE": "literal-$LATER"}),
+            Recipe::Dockerfile(root.join("Dockerfile")),
+        ),
+        &client,
+        selected,
+        None,
+        CancellationToken::new(),
+        |_| {},
     )
-    .execute_remote_images(&client, selected, None, CancellationToken::new(), |_| {})
     .await
     .unwrap();
     let [built] = built.as_slice() else {
@@ -138,26 +145,33 @@ async fn remote_dockerfile_runs_on_selected_machine_and_bounds_abandoned_attempt
         let cancel = cancellation.clone();
         let result = tokio::time::timeout(
             Duration::from_secs(120),
-            capture.execute_remote_images(&client, selected, None, cancellation, |event| {
-                let active = match &event {
-                    Progress::Output(bytes) => {
-                        String::from_utf8_lossy(bytes).contains("REMOTE_BUILD_ACTIVE")
+            ployz::build::execute_remote_images(
+                capture,
+                &client,
+                selected,
+                None,
+                cancellation,
+                |event| {
+                    let active = match &event {
+                        Progress::Output(bytes) => {
+                            String::from_utf8_lossy(bytes).contains("REMOTE_BUILD_ACTIVE")
+                        }
+                        Progress::StepOutput { text, .. } => text.contains("REMOTE_BUILD_ACTIVE"),
+                        Progress::Stage(_)
+                        | Progress::Step(_)
+                        | Progress::Timing { .. }
+                        | Progress::Target { .. } => false,
+                    };
+                    if active && !cancel.is_cancelled() {
+                        if uncertain {
+                            cluster
+                                .machine_shell(1, "touch /tmp/refuse-build-cleanup")
+                                .unwrap();
+                        }
+                        cancel.cancel();
                     }
-                    Progress::StepOutput { text, .. } => text.contains("REMOTE_BUILD_ACTIVE"),
-                    Progress::Stage(_)
-                    | Progress::Step(_)
-                    | Progress::Timing { .. }
-                    | Progress::Target { .. } => false,
-                };
-                if active && !cancel.is_cancelled() {
-                    if uncertain {
-                        cluster
-                            .machine_shell(1, "touch /tmp/refuse-build-cleanup")
-                            .unwrap();
-                    }
-                    cancel.cancel();
-                }
-            }),
+                },
+            ),
         )
         .await
         .unwrap();
@@ -326,13 +340,19 @@ async fn queue_upload_timeout_and_daemon_restart_discard_waiters_before_a_safe_b
     .unwrap();
     let built = tokio::time::timeout(
         Duration::from_secs(180),
-        super::capture(
-            root,
-            "ployz-restart:built",
-            serde_json::json!({}),
-            Recipe::Dockerfile(root.join("Dockerfile")),
-        )
-        .execute_remote_images(&client, selected, None, CancellationToken::new(), |_| {}),
+        ployz::build::execute_remote_images(
+            super::capture(
+                root,
+                "ployz-restart:built",
+                serde_json::json!({}),
+                Recipe::Dockerfile(root.join("Dockerfile")),
+            ),
+            &client,
+            selected,
+            None,
+            CancellationToken::new(),
+            |_| {},
+        ),
     )
     .await
     .unwrap()

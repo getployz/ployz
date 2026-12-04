@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ployz_build::capture;
+use crate::capture;
 use sha2::{Digest as _, Sha256};
 
 use super::{
@@ -203,7 +203,7 @@ impl BuildInputs {
     ///
     /// # Errors
     /// Fails if the private file cannot be written.
-    pub(super) fn railpack(&self, recipe: &ployz_build::Railpack) -> Result<(), Error> {
+    pub(super) fn railpack(&self, recipe: &crate::Railpack) -> Result<(), Error> {
         // The Build Machine reads a list of recipes.
         let bytes =
             serde_json::to_vec(&[recipe]).map_err(|error| input_error(io::Error::other(error)))?;
@@ -453,7 +453,7 @@ impl UploadListing {
     ///
     /// # Errors
     /// Fails on unreadable entries.
-    pub(crate) fn archive(&self) -> Result<Vec<u8>, Error> {
+    pub fn archive(&self) -> Result<Vec<u8>, Error> {
         (|| {
             let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
             let mut archive = tar::Builder::new(gzip);
@@ -921,7 +921,7 @@ mod tests {
         let root = inputs.root().to_owned();
         inputs.recipe("services: {}\n").unwrap();
         inputs
-            .railpack(&ployz_build::Railpack {
+            .railpack(&crate::Railpack {
                 name: "api".into(),
                 context: PathBuf::from("source/0"),
                 variables: BTreeMap::new(),

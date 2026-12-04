@@ -12,6 +12,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cli::value;
 use crate::env;
+use ployz_build::{
+    checkout::CapturedBuild,
+    preparation::{frozen_intent, prepare},
+};
 use ployz_core::{
     BuildGrant, OpenedSealed, RETAINED_DIGEST_TAG_PREFIX, SealedRecord, ServiceName,
     config::{ServiceSource, parse_service_config},
@@ -20,12 +24,12 @@ use serde_json::{Value, json};
 
 use super::{Error, leaf_matches, required, runtime};
 use crate::{
-    build::{CapturedBuild, LocalImage},
+    build::LocalImage,
     connect::{ManagementRelay, open_grant_registry},
     failure::Failure,
     sdk::{
         PreparationInput, expected_fingerprints,
-        preparation::{capture_opened, frozen_intent, prepare},
+        preparation::{capture_opened, refused},
     },
 };
 
@@ -259,7 +263,7 @@ fn built_under_rule(
     let opened = opened
         .covering(policy.secrets.iter().map(String::as_str))
         .map_err(|missing| BuildCommandError::Sealed(missing.to_string()))?;
-    let mut captured = prepared.capture(Some(opened))?.build;
+    let mut captured = prepared.capture(Some(opened)).map_err(refused)?.build;
     captured.pin_local(
         policy.platforms.iter().cloned().collect(),
         rule::cache_scope(&policy, &authority, &checked_in.attest)?,
@@ -285,7 +289,7 @@ async fn run(
     let token = ployz_build::Cancellation::from(cancellation.clone());
     let building = Arc::clone(&events);
     let (build, built) = tokio::task::spawn_blocking(move || {
-        let built = build.execute_local(&token, &|event| building.write(event));
+        let built = crate::build::execute_local(&build, &token, &|event| building.write(event));
         (build, built)
     })
     .await
@@ -300,9 +304,10 @@ async fn run(
     // The pushed image and its printed result are final; uploading cache only speeds up
     // the next Build, so its failure is a warning and it never reaches the events file.
     let export = ployz_build::Cancellation::from(cancellation.clone());
-    let exported = tokio::task::spawn_blocking(move || build.export_local_cache(&export))
-        .await
-        .map_err(std::io::Error::other)?;
+    let exported =
+        tokio::task::spawn_blocking(move || crate::build::export_local_cache(&build, &export))
+            .await
+            .map_err(std::io::Error::other)?;
     if let Err(error) = exported {
         crate::ui::warn_cause(
             "the image was pushed, but its build cache was not exported",
@@ -853,7 +858,7 @@ mod tests {
         use ployz_core::ManagementIdentity;
 
         use super::*;
-        use crate::build::{BuildSpec, Recipe};
+        use ployz_build::checkout::{BuildSpec, Recipe};
 
         const CHILD: &str = "PLOYZ_BUILD_TERM_CHILD";
 
@@ -968,7 +973,7 @@ mod tests {
             assert!(std::env::var_os(CHILD).is_some());
             let (cancellation, _sigterm) =
                 crate::cancellation::interrupted_or_terminated().unwrap();
-            let mut intent = crate::build::tests::intent(&["api"]);
+            let mut intent = ployz_build::checkout::test_support::intent(&["api"]);
             let record = sealed_record();
             let container = &mut intent.target.first_mut().unwrap().container;
             container.environment.extend(record.values().clone());
@@ -988,9 +993,12 @@ mod tests {
                 Vec::new(),
             );
             let name = intent.target.first().unwrap().name.clone();
-            let build =
-                crate::build::capture(&intent, BTreeMap::from([(name, spec)]), Some(opened))
-                    .unwrap();
+            let build = ployz_build::checkout::capture(
+                &intent,
+                BTreeMap::from([(name, spec)]),
+                Some(opened),
+            )
+            .unwrap();
             let grant = BuildGrant::new(ManagementIdentity::from_bytes([7; 32]), [3; 32]);
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let built = runtime.block_on(run(

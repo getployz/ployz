@@ -519,7 +519,7 @@ pub(crate) async fn push_namespace_images(
             let architecture = machines.iter().find(|machine| machine.machine.id == *target)
                 .map(|machine| machine.machine.runtime.architecture.as_str());
             let compatible = architecture.is_some_and(|architecture|
-                service.built.platforms.iter().any(|platform| crate::image::platform_compatible(platform, architecture)));
+                service.built.platforms.iter().any(|platform| ployz_build::checkout::platform_compatible(platform, architecture)));
             if !compatible {
                 return Err(DeliveryError(format!("Build for Service {} contains {}; destination Machine {target} reports architecture {}. No Service, hook, or volume change was attempted; rerun once the Build covers that Machine.", service.name, service.built.platforms.join(", "), architecture.unwrap_or("unknown"))));
             }

@@ -188,14 +188,14 @@ impl Fixture {
             .into_inner();
         (sender, response)
     }
-    fn capture(&self) -> ployz::build::CapturedBuild {
+    fn capture(&self) -> ployz_build::checkout::CapturedBuild {
         self.capture_with(None)
     }
     /// A capture whose env holds `NPM_TOKEN` sealed for `cluster`, when given.
     fn capture_with(
         &self,
         sealed: Option<&crate::sealed_env::test_support::Cluster>,
-    ) -> ployz::build::CapturedBuild {
+    ) -> ployz_build::checkout::CapturedBuild {
         let dockerfile = if sealed.is_some() {
             "FROM scratch\nARG NPM_TOKEN\nCOPY payload /payload\n"
         } else {
@@ -207,7 +207,7 @@ impl Fixture {
         &self,
         sealed: Option<&crate::sealed_env::test_support::Cluster>,
         dockerfile: &str,
-    ) -> ployz::build::CapturedBuild {
+    ) -> ployz_build::checkout::CapturedBuild {
         let project_root = self.root.join("project");
         fs::create_dir_all(&project_root).unwrap();
         fs::write(project_root.join("Dockerfile"), dockerfile).unwrap();
@@ -253,12 +253,14 @@ impl Fixture {
         let intent =
             ployz_core::config::lower_deployment(serde_json::from_value(deployment).unwrap())
                 .unwrap();
-        ployz::build::capture(
+        ployz_build::checkout::capture(
             &intent,
             [(
                 ployz_core::ServiceName::parse("api").unwrap(),
-                ployz::build::BuildSpec {
-                    recipe: ployz::build::Recipe::Dockerfile(project_root.join("Dockerfile")),
+                ployz_build::checkout::BuildSpec {
+                    recipe: ployz_build::checkout::Recipe::Dockerfile(
+                        project_root.join("Dockerfile"),
+                    ),
                     context: project_root,
                 },
             )]
@@ -577,16 +579,16 @@ async fn captured_build_crosses_owned_rpc_and_returns_only_remote_image_evidence
     .await
     .unwrap();
     let events = Mutex::new(Vec::new());
-    let images = capture
-        .execute_remote_images(
-            &client,
-            fixture.machine.id,
-            None,
-            tokio_util::sync::CancellationToken::new(),
-            |event| events.lock().unwrap().push(event),
-        )
-        .await
-        .unwrap();
+    let images = ployz::build::execute_remote_images(
+        capture,
+        &client,
+        fixture.machine.id,
+        None,
+        tokio_util::sync::CancellationToken::new(),
+        |event| events.lock().unwrap().push(event),
+    )
+    .await
+    .unwrap();
     let [built] = images.as_slice() else {
         panic!("expected one image: {images:?}")
     };
@@ -628,7 +630,8 @@ async fn builds_at_once(fixture: &Fixture, count: usize) -> (Vec<bool>, String) 
     .await
     .unwrap();
     let build = |queued: mpsc::Sender<()>| {
-        fixture.capture().execute_remote_images(
+        ployz::build::execute_remote_images(
+            fixture.capture(),
             &client,
             fixture.machine.id,
             None,
@@ -748,17 +751,16 @@ async fn retained_build_images_do_not_block_same_machine_mutation() {
     )
     .await
     .unwrap();
-    let retained = fixture
-        .capture()
-        .execute_remote_images(
-            &client,
-            fixture.machine.id,
-            None,
-            tokio_util::sync::CancellationToken::new(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let retained = ployz::build::execute_remote_images(
+        fixture.capture(),
+        &client,
+        fixture.machine.id,
+        None,
+        tokio_util::sync::CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
 
     tokio::time::timeout(
         Duration::from_secs(2),
@@ -800,15 +802,15 @@ async fn oversized_diagnostics_still_return_a_definite_terminal_failure() {
     .await
     .unwrap();
     let result = failure(
-        capture
-            .execute_remote_images(
-                &client,
-                fixture.machine.id,
-                None,
-                tokio_util::sync::CancellationToken::new(),
-                |_| {},
-            )
-            .await,
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            fixture.machine.id,
+            None,
+            tokio_util::sync::CancellationToken::new(),
+            |_| {},
+        )
+        .await,
     );
     let ployz::build::RemoteBuildFailure::Failed {
         stage,
@@ -981,19 +983,19 @@ async fn active_cancellation_confirms_cleanup_or_quarantines_uncertain_terminati
         let cancellation = tokio_util::sync::CancellationToken::new();
         let cancel = cancellation.clone();
         let result = failure(
-            capture
-                .execute_remote_images(
-                    &client,
-                    fixture.machine.id,
-                    None,
-                    cancellation,
-                    |progress| {
-                        if matches!(progress, Progress::Output(_)) {
-                            cancel.cancel();
-                        }
-                    },
-                )
-                .await,
+            ployz::build::execute_remote_images(
+                capture,
+                &client,
+                fixture.machine.id,
+                None,
+                cancellation,
+                |progress| {
+                    if matches!(progress, Progress::Output(_)) {
+                        cancel.cancel();
+                    }
+                },
+            )
+            .await,
         );
         if uncertain {
             assert!(
@@ -1080,15 +1082,15 @@ async fn terminal_failures_preserve_completed_images_and_uncertain_targets() {
         .await
         .unwrap();
         let result = failure(
-            capture
-                .execute_remote_images(
-                    &client,
-                    fixture.machine.id,
-                    None,
-                    tokio_util::sync::CancellationToken::new(),
-                    |_| {},
-                )
-                .await,
+            ployz::build::execute_remote_images(
+                capture,
+                &client,
+                fixture.machine.id,
+                None,
+                tokio_util::sync::CancellationToken::new(),
+                |_| {},
+            )
+            .await,
         );
         let work = match result {
             ployz::build::RemoteBuildFailure::Unknown { work, .. } if failed == "fail-cleanup" => {
@@ -1182,20 +1184,20 @@ async fn captured_client_cancels_in_queue_without_uploading() {
     .unwrap();
     let cancellation = tokio_util::sync::CancellationToken::new();
     let result = failure(
-        capture
-            .execute_remote_images(
-                &client,
-                fixture.machine.id,
-                None,
-                cancellation.clone(),
-                |event| {
-                    if matches!(event, Progress::Stage(Stage::Queued)) {
-                        cancellation.cancel();
-                    }
-                    assert!(!matches!(event, Progress::Stage(Stage::Upload)));
-                },
-            )
-            .await,
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            fixture.machine.id,
+            None,
+            cancellation.clone(),
+            |event| {
+                if matches!(event, Progress::Stage(Stage::Queued)) {
+                    cancellation.cancel();
+                }
+                assert!(!matches!(event, Progress::Stage(Stage::Upload)));
+            },
+        )
+        .await,
     );
     assert!(
         matches!(result, ployz::build::RemoteBuildFailure::Failed { stage: Stage::Queued, message, .. } if message.contains("cancelled"))
@@ -1219,13 +1221,19 @@ async fn client_waits_past_connection_deadline_and_uploads_only_after_admission(
     let (waiting, mut observed) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        capture
-            .execute_remote_images(&client, selected, None, Default::default(), |event| {
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            selected,
+            None,
+            Default::default(),
+            |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     waiting.try_send(()).unwrap();
                 }
-            })
-            .await
+            },
+        )
+        .await
     });
     observed.recv().await.unwrap();
     // Only the queue wait runs on paused time; the upload and fake docker after it are real IO.
@@ -1296,20 +1304,20 @@ async fn dropping_completed_build_releases_only_its_temporary_tags() {
         )
         .await
         .unwrap();
-        let images = fixture
-            .capture()
-            .execute_remote_images(
-                &client,
-                fixture.machine.id,
-                None,
-                tokio_util::sync::CancellationToken::new(),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let images = ployz::build::execute_remote_images(
+            fixture.capture(),
+            &client,
+            fixture.machine.id,
+            None,
+            tokio_util::sync::CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
         let next = tokio::time::timeout(
             Duration::from_secs(5),
-            fixture.capture().execute_remote_images(
+            ployz::build::execute_remote_images(
+                fixture.capture(),
                 &client,
                 fixture.machine.id,
                 None,
@@ -1355,20 +1363,20 @@ async fn a_sealed_value_opens_into_a_private_file_and_never_into_the_output() {
     .await
     .unwrap();
     let output = Mutex::new(Vec::new());
-    let built = capture
-        .execute_remote_images(
-            &client,
-            fixture.machine.id,
-            None,
-            tokio_util::sync::CancellationToken::new(),
-            |progress| {
-                if let Progress::Output(bytes) = progress {
-                    output.lock().unwrap().extend(bytes);
-                }
-            },
-        )
-        .await
-        .unwrap();
+    let built = ployz::build::execute_remote_images(
+        capture,
+        &client,
+        fixture.machine.id,
+        None,
+        tokio_util::sync::CancellationToken::new(),
+        |progress| {
+            if let Progress::Output(bytes) = progress {
+                output.lock().unwrap().extend(bytes);
+            }
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(built.len(), 1);
     assert_eq!(
         fs::read_to_string(fixture.root.join("seen-arg")).unwrap(),
@@ -1424,16 +1432,16 @@ async fn a_sealed_value_read_only_by_mount_builds_with_no_arg_override() {
     )
     .await
     .unwrap();
-    capture
-        .execute_remote_images(
-            &client,
-            fixture.machine.id,
-            None,
-            tokio_util::sync::CancellationToken::new(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    ployz::build::execute_remote_images(
+        capture,
+        &client,
+        fixture.machine.id,
+        None,
+        tokio_util::sync::CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(
         fs::read_to_string(fixture.root.join("seen-secret")).unwrap(),
         OPENED_TOKEN
@@ -1464,15 +1472,15 @@ async fn a_failed_sealed_arg_build_removes_its_private_override() {
     .await
     .unwrap();
     let result = failure(
-        capture
-            .execute_remote_images(
-                &client,
-                fixture.machine.id,
-                None,
-                tokio_util::sync::CancellationToken::new(),
-                |_| {},
-            )
-            .await,
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            fixture.machine.id,
+            None,
+            tokio_util::sync::CancellationToken::new(),
+            |_| {},
+        )
+        .await,
     );
     assert!(matches!(
         result,
@@ -1511,19 +1519,19 @@ async fn a_cancelled_sealed_build_leaves_no_opened_file_even_in_a_retained_root(
         let cancellation = tokio_util::sync::CancellationToken::new();
         let cancel = cancellation.clone();
         let result = failure(
-            capture
-                .execute_remote_images(
-                    &client,
-                    fixture.machine.id,
-                    None,
-                    cancellation,
-                    |progress| {
-                        if matches!(progress, Progress::Output(_)) {
-                            cancel.cancel();
-                        }
-                    },
-                )
-                .await,
+            ployz::build::execute_remote_images(
+                capture,
+                &client,
+                fixture.machine.id,
+                None,
+                cancellation,
+                |progress| {
+                    if matches!(progress, Progress::Output(_)) {
+                        cancel.cancel();
+                    }
+                },
+            )
+            .await,
         );
         assert_eq!(
             fs::read_to_string(fixture.root.join("seen-secret")).unwrap(),
@@ -1602,23 +1610,23 @@ async fn a_build_whose_device_goes_before_its_upload_ends_opens_no_sealed_value(
             removed.send(()).unwrap();
         }
     });
-    let result = capture
-        .execute_remote_images(
-            &client,
-            fixture.machine.id,
-            None,
-            Default::default(),
-            |progress| {
-                // The client reports the upload stage once admitted, before it uploads.
-                if matches!(progress, Progress::Stage(Stage::Upload))
-                    && !paused.swap(true, std::sync::atomic::Ordering::SeqCst)
-                {
-                    admitted.send(()).unwrap();
-                    removal.recv().unwrap();
-                }
-            },
-        )
-        .await;
+    let result = ployz::build::execute_remote_images(
+        capture,
+        &client,
+        fixture.machine.id,
+        None,
+        Default::default(),
+        |progress| {
+            // The client reports the upload stage once admitted, before it uploads.
+            if matches!(progress, Progress::Stage(Stage::Upload))
+                && !paused.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                admitted.send(()).unwrap();
+                removal.recv().unwrap();
+            }
+        },
+    )
+    .await;
     remove.await.unwrap();
     assert!(result.is_err(), "the Build went on for its removed Device");
     assert!(!fixture.root.join("executed").exists());
@@ -1662,7 +1670,8 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
         (building, opened)
     };
     let (result, (building, opened)) = tokio::join!(
-        capture.execute_remote_images(
+        ployz::build::execute_remote_images(
+            capture,
             &client,
             fixture.machine.id,
             None,
@@ -1695,13 +1704,19 @@ async fn a_queued_build_ends_with_its_device() {
     let (queued, mut waiting) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        capture
-            .execute_remote_images(&client, selected, None, Default::default(), |event| {
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            selected,
+            None,
+            Default::default(),
+            |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     queued.try_send(()).unwrap();
                 }
-            })
-            .await
+            },
+        )
+        .await
     });
     waiting.recv().await.unwrap();
 
@@ -1751,7 +1766,8 @@ async fn a_removal_says_when_a_build_cannot_confirm_it_stopped() {
         (removed, opened)
     };
     let (result, (removed, opened)) = tokio::join!(
-        capture.execute_remote_images(
+        ployz::build::execute_remote_images(
+            capture,
             &client,
             fixture.machine.id,
             None,
@@ -1784,15 +1800,15 @@ async fn a_build_that_ended_unconfirmed_before_its_removal_stays_reported_until_
         .await
         .unwrap();
     fs::write(fixture.root.join("fail-cleanup"), "").unwrap();
-    let result = capture
-        .execute_remote_images(
-            &client,
-            fixture.machine.id,
-            None,
-            Default::default(),
-            |_| {},
-        )
-        .await;
+    let result = ployz::build::execute_remote_images(
+        capture,
+        &client,
+        fixture.machine.id,
+        None,
+        Default::default(),
+        |_| {},
+    )
+    .await;
     assert!(matches!(
         failure(result),
         ployz::build::RemoteBuildFailure::Unknown { .. }
@@ -1840,15 +1856,15 @@ async fn a_sealed_value_this_machine_cannot_open_fails_closed_before_docker() {
         .await
         .unwrap();
         let result = failure(
-            capture
-                .execute_remote_images(
-                    &client,
-                    fixture.machine.id,
-                    None,
-                    tokio_util::sync::CancellationToken::new(),
-                    |_| {},
-                )
-                .await,
+            ployz::build::execute_remote_images(
+                capture,
+                &client,
+                fixture.machine.id,
+                None,
+                tokio_util::sync::CancellationToken::new(),
+                |_| {},
+            )
+            .await,
         );
         let ployz::build::RemoteBuildFailure::Failed { stage, message, .. } = result else {
             panic!("{result:?}");
@@ -1891,13 +1907,19 @@ async fn a_build_queues_behind_startup_cleanup_and_then_runs() {
     let (waiting, mut observed) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        capture
-            .execute_remote_images(&client, selected, None, Default::default(), |event| {
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            selected,
+            None,
+            Default::default(),
+            |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     waiting.try_send(()).unwrap();
                 }
-            })
-            .await
+            },
+        )
+        .await
     });
     assert!(
         observed.recv().await.is_some(),
@@ -2015,7 +2037,8 @@ async fn an_admission_recovering_a_slot_queues_and_holds_no_one_else_back() {
     let client = client(&fixture).await;
     let result = tokio::time::timeout(
         Duration::from_secs(20),
-        capture.execute_remote_images(
+        ployz::build::execute_remote_images(
+            capture,
             &client,
             fixture.machine.id,
             None,
@@ -2069,13 +2092,19 @@ async fn a_build_waits_for_a_recovery_its_requester_left() {
     let (queued, mut heard) = mpsc::channel(1);
     let selected = fixture.machine.id;
     let execution = tokio::spawn(async move {
-        capture
-            .execute_remote_images(&client, selected, None, Default::default(), |event| {
+        ployz::build::execute_remote_images(
+            capture,
+            &client,
+            selected,
+            None,
+            Default::default(),
+            |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     queued.try_send(()).unwrap();
                 }
-            })
-            .await
+            },
+        )
+        .await
     });
     assert!(
         heard.recv().await.is_some(),

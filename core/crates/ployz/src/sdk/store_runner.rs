@@ -30,12 +30,14 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
 use super::build::BuildOutcome;
-use super::preparation::{BuildReceipt, PreparationInput, UploadDigest, needs_upload};
+use super::preparation::needs_upload;
 use super::run_support::{for_build, log_line};
 use super::sealed::{Names, values_under};
 use super::{ImageCleanup, PreparedDeploy, Running, RunningBuild, Session, Unprepared};
 use crate::connect::{Client, SystemConnector};
 use crate::context::Connection;
+use ployz_build::preparation::{BuildReceipt, PreparationInput};
+use ployz_core::UploadDigest;
 
 /// How often a running Deployment renews its lease and checks whether it was cancelled.
 const CANCEL_POLL: Duration = Duration::from_secs(2);
@@ -196,7 +198,7 @@ async fn run_deployment_in(
     let span = root.span.clone();
     async move {
         let claimed = run.claim(operator).await?;
-        let builder_of = match super::preparation::image_builders(&claimed.input) {
+        let builder_of = match ployz_build::preparation::image_builders(&claimed.input) {
             Ok(builder_of) => builder_of,
             Err(error) => return run.unbuilt(Unbuilt::Failed(error.message)).await,
         };

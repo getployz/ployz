@@ -6,7 +6,7 @@
 //! it.
 
 use crate::cluster::Call;
-use ployz_build::BuiltImage;
+use ployz_build::{BuiltImage, checkout::platform_compatible};
 use ployz_core::{ImageSummary, ListImagesRequest, MachineObservation};
 
 use super::*;
@@ -286,44 +286,6 @@ fn same_platform(left: &str, right: &str) -> bool {
         )
 }
 
-/// Compare completed image platforms against the destination's reported architecture.
-pub(crate) fn platform_compatible(platform: &str, architecture: &str) -> bool {
-    let (architecture, arm_generation) = match architecture {
-        "x86_64" => ("amd64", None),
-        "x86" | "i386" | "i486" | "i586" | "i686" => ("386", None),
-        "aarch64" => ("arm64", None),
-        "armv5l" => ("arm", Some(5)),
-        "armv6l" => ("arm", Some(6)),
-        "armv7l" => ("arm", Some(7)),
-        "armv8l" => ("arm", Some(8)),
-        "powerpc" => ("ppc", None),
-        "powerpc64" => ("ppc64", None),
-        "mipsel" => ("mipsle", None),
-        "mips64el" => ("mips64le", None),
-        "loongarch64" => ("loong64", None),
-        other => (other, None),
-    };
-    let Some(platform) = platform.strip_prefix("linux/") else {
-        return false;
-    };
-    let (image_architecture, variant) = platform
-        .split_once('/')
-        .map_or((platform, None), |(architecture, variant)| {
-            (architecture, Some(variant))
-        });
-    if image_architecture != architecture {
-        return false;
-    }
-    match (architecture, variant) {
-        (_, None) | ("amd64", Some("v1")) | ("arm64", Some("v8")) => true,
-        ("arm", Some(variant)) => variant
-            .strip_prefix('v')
-            .and_then(|value| value.parse::<u8>().ok())
-            .is_some_and(|generation| (5..=arm_generation.unwrap_or(8)).contains(&generation)),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,29 +395,5 @@ mod tests {
             matches!(&error, PushError::BuildIncomplete { missing, .. } if missing == &["linux/arm64"]),
             "{error}"
         );
-    }
-
-    #[test]
-    fn platform_compatibility_preserves_known_arm_generations() {
-        for (platform, architecture, compatible) in [
-            ("linux/arm/v7", "armv6l", false),
-            ("linux/arm/v7", "armv7l", true),
-            ("linux/arm/v6", "armv7l", true),
-            ("linux/arm/v7", "arm", true),
-            ("linux/arm/v7/extra", "armv7l", false),
-            ("linux/arm64/v8", "aarch64", true),
-            ("linux/amd64/v3", "x86_64", false),
-            ("linux/386", "i686", true),
-            ("linux/ppc64le", "powerpc64", false),
-            ("linux/ppc64le", "ppc64le", true),
-            ("linux/mips64le", "mips64el", true),
-            ("linux/loong64", "loongarch64", true),
-        ] {
-            assert_eq!(
-                super::platform_compatible(platform, architecture),
-                compatible,
-                "{platform} on {architecture}"
-            );
-        }
     }
 }

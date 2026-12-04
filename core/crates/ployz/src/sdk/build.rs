@@ -6,10 +6,11 @@ use ployz_core::RpcError;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use super::preparation::{self, BuildReceipt, OutsideBuildInput, PreparationInput};
+use super::preparation::{self, OutsideBuildInput};
 use super::prepare::{PreparationError, build_images};
 use super::running::Reporter;
 use crate::connect::Client;
+use ployz_build::preparation::{BuildReceipt, PreparationInput};
 
 /// How one Image Build call ended, short of failure.
 #[derive(Debug, Serialize)]
@@ -109,7 +110,7 @@ pub(super) async fn outside(
     input: OutsideBuildInput,
     token: CancellationToken,
 ) -> Result<OutsideBuild, RpcError> {
-    let intent = preparation::frozen_intent(input.deployment.clone())?;
+    let intent = ployz_build::preparation::frozen_intent(input.deployment.clone())?;
     let machines = super::prepare::observe_machines(&mut client, &intent, &token)
         .await
         .map_err(|error| super::preparation_error(error, token.is_cancelled()))?;
@@ -118,7 +119,7 @@ pub(super) async fn outside(
     {
         return Ok(reused);
     }
-    let platforms = crate::build::placement_platforms(&intent, &machines)
+    let platforms = ployz_build::checkout::placement_platforms(&intent, &machines)
         .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
     Ok(OutsideBuild::Build {
         platforms: platforms.into_iter().collect(),
@@ -133,14 +134,14 @@ async fn reuse(
     machines: &[ployz_core::MachineObservation],
     token: &CancellationToken,
 ) -> Result<Option<OutsideBuild>, RpcError> {
-    let runners = preparation::image_builders(&input.deployment)?;
+    let runners = ployz_build::preparation::image_builders(&input.deployment)?;
     let mut builders = (intent.target.iter()).filter(|spec| !runners.contains_key(&spec.name));
     let (Some(spec), None) = (builders.next(), builders.next()) else {
         return Err(RpcError::invalid_argument(
             "the deployment must build exactly one Service",
         ));
     };
-    let fingerprints = preparation::expected_fingerprints(
+    let fingerprints = ployz_build::preparation::expected_fingerprints(
         input.deployment,
         std::collections::BTreeMap::from([(spec.name.clone(), input.commit)]),
     )?;

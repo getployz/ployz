@@ -1429,7 +1429,7 @@ async fn the_server_named_in_the_latest_receipt_builds_the_service_while_it_can(
     let (root, service) = two_builders();
     let (sdk, server) = session(service.clone()).await;
     // A stale receipt still names the Machine whose build cache is warm.
-    let receipt: crate::sdk::preparation::BuildReceipt = serde_json::from_value(json!({
+    let receipt: ployz_build::preparation::BuildReceipt = serde_json::from_value(json!({
         "fingerprint": "0".repeat(64), "variables": "all", "machine_id": "c".repeat(32),
         "image": {"reference": format!("sha256:{}", "f".repeat(64)), "tags": [],
             "platforms": ["linux/amd64"], "location": "unused"}
@@ -1780,7 +1780,8 @@ fn uploaded(root: &Path, with_source: bool) -> crate::sdk::PreparationInput {
         source_commits: BTreeMap::new(),
         uploads: BTreeMap::from([(
             name,
-            super::UploadDigest::parse(crate::build::content_digest(root).unwrap()).unwrap(),
+            ployz_core::UploadDigest::parse(ployz_build::checkout::content_digest(root).unwrap())
+                .unwrap(),
         )]),
         build_receipts: BTreeMap::new(),
         build_index: 0,
