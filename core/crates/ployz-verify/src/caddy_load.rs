@@ -670,6 +670,9 @@ struct Broken {
     loads_without_if_match: bool,
     unknown_reads_as_unchanged: bool,
     skips_the_reconnect: bool,
+    /// The Docker check in `caddy::run`'s connect: an admin that doesn't answer reads as
+    /// no Caddy though one runs.
+    unreachable_admin_reads_absent: bool,
     settles_before_loading: bool,
     settles_failed_passes: bool,
 }
@@ -1053,6 +1056,7 @@ impl CaddyLoad {
             loads_without_if_match: false,
             unknown_reads_as_unchanged: false,
             skips_the_reconnect: false,
+            unreachable_admin_reads_absent: false,
             settles_before_loading: false,
             settles_failed_passes: false,
         },
@@ -1323,7 +1327,9 @@ impl CaddyLoad {
                 };
             }
             Action::Reconnect => {
-                let started = !state.no_caddy() && !self.broken.skips_the_reconnect;
+                let started = !state.no_caddy()
+                    && !self.broken.skips_the_reconnect
+                    && !self.broken.unreachable_admin_reads_absent;
                 state.pc = Pc::Record {
                     pass: if started {
                         Pass::CaddyStarted
@@ -1537,14 +1543,17 @@ impl Model for CaddyLoad {
                 self.reads(actions);
             }
             Pc::Read => self.reads(actions),
-            Pc::Connect => actions.extend([
+            Pc::Connect => {
                 if state.no_caddy() {
-                    Action::Connect(Admin::None)
+                    actions.push(Action::Connect(Admin::None));
                 } else {
-                    Action::Connect(Admin::Some)
-                },
-                Action::Connect(Admin::Err),
-            ]),
+                    actions.push(Action::Connect(Admin::Some));
+                    if self.broken.unreachable_admin_reads_absent {
+                        actions.push(Action::Connect(Admin::None));
+                    }
+                }
+                actions.push(Action::Connect(Admin::Err));
+            }
             Pc::Marker => actions.extend([Action::Marker(Call::Ok), Action::Marker(Call::Err)]),
             Pc::Same => actions.push(Action::Same),
             Pc::WriteCertificates { .. } => actions.extend([
@@ -1884,7 +1893,10 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
         }
         Action::Reconnect => format!(
             "watcher: connect() again after the write: {} (watch_caddy)",
-            if before.no_caddy() || model.broken.skips_the_reconnect {
+            if before.no_caddy()
+                || model.broken.skips_the_reconnect
+                || model.broken.unreachable_admin_reads_absent
+            {
                 "Ok(None): PassOutcome::Written"
             } else {
                 "Caddy started: PassOutcome::CaddyStarted"
@@ -2238,6 +2250,22 @@ mod tests {
         assert!(took_at(&path, Action::Start, |state| {
             matches!(state.pc, Pc::WriteCaddyfile { admin: false })
         }));
+    }
+
+    #[test]
+    fn an_admin_that_does_not_answer_is_not_an_absent_caddy() {
+        let path = breaks(
+            broken(
+                Broken {
+                    unreachable_admin_reads_absent: true,
+                    ..Broken::default()
+                },
+                CaddyLoad::QUIET,
+            ),
+            ANSWER_SERVED,
+        );
+        over_answers(&last(&path));
+        assert!(took(&path, Action::Connect(Admin::None)));
     }
 
     /// Every `sometimes` needs what it names. With every bound on, each coverage row
