@@ -258,24 +258,18 @@ fn build_under_rule(
     Ok(out.end())
 }
 
-/// How long cleanup and the final report may still take once the run is told to stop.
 const GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The line a build's log ends with when the run's budget stopped it mid-build.
 const OUT_OF_BUDGET: &str = "Stopped: the run used its build budget before this build finished";
 
-/// The one point, `GRACE` after the run is told to stop, past which nothing it does after
-/// building may run.
 #[derive(Clone)]
 struct Grace {
     stop: CancellationToken,
     at: Arc<std::sync::OnceLock<std::time::Instant>>,
-    /// Cancelled at `at`.
     ended: CancellationToken,
 }
 
 impl Grace {
-    /// `at`, once the run was told to stop.
     fn until(&self) -> Option<std::time::Instant> {
         self.stop
             .is_cancelled()
@@ -386,17 +380,12 @@ fn unbuilt(
     Err(BuildCommandError::Unbuilt(why.join("; ")).into())
 }
 
-/// Each Service builds on a worker and build state of its own: BuildKit keeps no secret
-/// in its cache keys. Once that state isn't confirmed gone, no later Service builds here.
 #[derive(Default)]
 struct Isolation {
     left: Option<String>,
 }
 
 impl Isolation {
-    /// Run `build` between two removals of the local build state, or refuse it when an
-    /// earlier removal failed. Each removal, its recovery of the slot included, runs until
-    /// `grace` ends, however late the run is told to stop.
     fn around<T>(
         &mut self,
         runtime: &tokio::runtime::Runtime,
@@ -412,16 +401,12 @@ impl Isolation {
         built
     }
 
-    /// Name build state a removal left behind, when the job already fails for another
-    /// reason.
     fn warn_left(&self) {
         if let Some(left) = &self.left {
             crate::ui::warn(BuildCommandError::StateLeft(left.clone()).to_string());
         }
     }
 
-    /// Remove the local build state off the runtime's thread, which keeps driving the
-    /// grace's timer meanwhile.
     fn clear(&mut self, runtime: &tokio::runtime::Runtime, grace: &Grace) {
         if self.left.is_some() {
             return;
@@ -452,8 +437,7 @@ struct FinalReport<'a> {
 }
 
 /// Everything a rule build does after check-in: the grant, the secrets, the build, the
-/// push, and the image token. Answers the build too, whose cache the caller exports once
-/// it reported the image.
+/// push, and the image token.
 #[expect(clippy::too_many_arguments, reason = "one build's state, passed once")]
 fn built_under_rule(
     checked_in: &rule::CheckedIn,
@@ -556,8 +540,6 @@ fn built_under_rule(
         wanted,
         (cancellation, grace),
     ))?;
-    // The Machine confirmed the image: its token is minted and reported even once the
-    // run is told to stop, until the grace after it.
     let image = ployz_core::authority::BuiltImageDigest::parse(&pushed.digest)
         .map_err(|_| BuildCommandError::NotDigestIdentified);
     let token = runtime.block_on(until_cancelled(grace, async {
@@ -573,7 +555,6 @@ fn built_under_rule(
     }
 }
 
-/// How many times a build asks Cloud whether it still wants the image before it pushes.
 const WANTED_TRIES: u32 = 3;
 
 async fn run(
@@ -597,8 +578,6 @@ async fn run(
     Ok((pushed, build))
 }
 
-/// Upload `build`'s cache, which only speeds up the next Build: its failure is a warning
-/// and never reaches the events file.
 fn export_cache(
     runtime: &tokio::runtime::Runtime,
     build: CapturedBuild,
@@ -623,17 +602,14 @@ struct Pushed {
     digest: String,
     tag: String,
     platforms: Vec<String>,
-    /// The loopback name it was pushed under, meaningless once this command exits.
     local: String,
 }
 
 impl Pushed {
-    /// Remove the loopback name, until `grace`.
     async fn untag(&self, grace: &CancellationToken) {
         let _ = until_cancelled(grace, docker(&["image", "rm", &self.local])).await;
     }
 
-    /// The Cloud runner's fixed result line, on stdout in every mode.
     fn print(
         &self,
         image_token: Option<&ployz_core::GithubToken>,
@@ -919,7 +895,6 @@ async fn docker_push(reference: &str, events: &Events) -> Result<(), Error> {
 
 const DOCKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// `docker` with `args`, killed past `DOCKER_TIMEOUT` or once its caller stops waiting.
 async fn docker(args: &[&str]) -> Result<(), Error> {
     let output = tokio::process::Command::new("docker")
         .args(args)

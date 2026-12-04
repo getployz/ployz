@@ -3133,9 +3133,6 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
     assert_eq!(close(H1, true).unwrap_err().code, RpcErrorCode::Conflict);
 }
 
-/// A push build handed to a run while the run checks in is either taken by the
-/// check-in or sees the run closed: never left held by a run that closed without it.
-/// Postgres only: SQLite writers never overlap.
 #[test]
 fn a_build_handed_to_a_run_while_it_checks_in_is_taken_by_that_check_in() {
     if std::env::var_os("PLOYZ_STORE_TEST_POSTGRES").is_none() {

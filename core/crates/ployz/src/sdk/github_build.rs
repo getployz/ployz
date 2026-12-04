@@ -470,8 +470,7 @@ pub struct Unstartable {
 /// ([`ConfigStore::github_close_cohort`]), all of one Organization, whose Servers
 /// `connections` reach: for each, the rule, the Service's narrowed inputs and the
 /// Cluster's keys as the entry Machine reports them. A build whose rule or inputs no
-/// longer read fails at once, saying why, and is named in `failed`. Changes nothing:
-/// the grant does.
+/// longer read fails at once, saying why, and is named in `failed`.
 ///
 /// # Errors
 /// Returns `conflict` when the Servers hold no Sealing Key or attest key.
@@ -948,7 +947,6 @@ struct StepsReport {
     /// A rule build's image token, in its final report.
     #[serde(default)]
     image_token: Option<String>,
-    /// A final report with no image whose run stopped it at its build budget.
     #[serde(default)]
     out_of_time: bool,
 }

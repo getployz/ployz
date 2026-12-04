@@ -60,13 +60,11 @@ impl CheckedIn {
 #[derive(Debug, Deserialize)]
 pub(super) struct CheckIns {
     pub(super) builds: Vec<CheckedIn>,
-    /// How long the run may still build, as Cloud counts it from the check-in.
     #[serde(rename = "budgetMs")]
     pub(super) budget_ms: u64,
     pub(super) failed: Vec<Unstartable>,
 }
 
-/// A build the run took that Cloud failed before it could start, and why.
 #[derive(Debug, Deserialize)]
 pub(super) struct Unstartable {
     pub(super) service: ServiceName,

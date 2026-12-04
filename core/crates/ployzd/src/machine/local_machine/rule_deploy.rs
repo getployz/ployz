@@ -104,7 +104,6 @@ pub(crate) fn pull_refused(error: crate::docker_image::RegistryPull) -> Error {
 }
 
 impl RuleDeployRefusal {
-    /// Why, when the build's GitHub token had expired: only a new build mints another.
     pub(crate) fn reason(&self) -> Option<ployz_core::GateReason> {
         matches!(
             self,

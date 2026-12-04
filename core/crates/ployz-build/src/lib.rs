@@ -1153,8 +1153,7 @@ struct Descriptor {
 pub(crate) struct Deadline {
     expires: Instant,
     budget: Duration,
-    /// A caller's own deadline, which cleanup after it never extends.
-    firm: bool,
+    cleanup_never_extends: bool,
 }
 
 impl Deadline {
@@ -1162,7 +1161,7 @@ impl Deadline {
         Self {
             expires: Instant::now() + budget,
             budget,
-            firm: false,
+            cleanup_never_extends: false,
         }
     }
 
@@ -1170,7 +1169,7 @@ impl Deadline {
         Self {
             expires,
             budget: expires.saturating_duration_since(Instant::now()),
-            firm: true,
+            cleanup_never_extends: true,
         }
     }
 
@@ -1249,7 +1248,7 @@ impl<'a> Docker<'a> {
             program: self.program,
             environment: self.environment,
             working_dir: self.working_dir,
-            deadline: if self.deadline.firm {
+            deadline: if self.deadline.cleanup_never_extends {
                 self.deadline
             } else {
                 Deadline::starting_now(if self.deadline.remaining().is_zero() {
@@ -1258,7 +1257,7 @@ impl<'a> Docker<'a> {
                     self.deadline.remaining().min(CLEANUP_TIMEOUT)
                 })
             },
-            cancellation: self.cancellation.and_then(Cancellation::binds),
+            cancellation: self.cancellation.and_then(Cancellation::cleanup_stop),
             progress: self.progress,
             recorder: self.recorder,
         }
