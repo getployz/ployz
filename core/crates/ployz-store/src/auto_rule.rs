@@ -459,6 +459,7 @@ fn view_of(
             let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
             view.paused = Some(follows && !free && !approved.contains(&view.service));
         }
+        let branches = sources.clone();
         for view in &mut sources {
             let Some(spec) = target.iter().find(|spec| spec.name == view.service) else {
                 continue;
@@ -470,8 +471,14 @@ fn view_of(
             };
             let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
             let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
-            let held = (changed_all.iter())
-                .any(|name| *name == view.service || view.shared_by.contains(name));
+            let held = (branches.iter())
+                .filter(|other| {
+                    other.repository_id == view.repository_id && other.branch == view.branch
+                })
+                .any(|other| {
+                    (changed_all.iter())
+                        .any(|name| *name == other.service || other.shared_by.contains(name))
+                });
             view.paused = Some(follows && (held || (!free && !approved.contains(&view.service))));
         }
     }

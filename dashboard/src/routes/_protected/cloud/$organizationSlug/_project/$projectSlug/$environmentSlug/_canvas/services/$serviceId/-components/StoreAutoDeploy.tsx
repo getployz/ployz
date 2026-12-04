@@ -16,6 +16,7 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
   const paused = usePaused(state);
   if (!row || (state.source !== "git" && state.source !== "image")) return null;
+  if (state.source === "image" && (settingText(state.rows.get("image")?.value).includes("@sha256:") || state.rows.get("registryCredential")?.value != null)) return null;
   const hint = paused === "unsigned" ? "Starts with your next deploy."
     : paused === "uncovered" ? "Paused. Your next deploy resumes it."
     : (state.source === "git" && row.note) || FOLLOWS[state.source];
