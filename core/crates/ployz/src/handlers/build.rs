@@ -233,16 +233,12 @@ fn build_under_rule(
     Ok(out.end())
 }
 
-/// Each Service builds on a worker and build state of its own: BuildKit keeps no secret
-/// in its cache keys. Once that state isn't confirmed gone, no later Service builds here.
 #[derive(Default)]
 struct Isolation {
     left: Option<String>,
 }
 
 impl Isolation {
-    /// Run `build` between two removals of the local build state, or refuse it when an
-    /// earlier removal failed.
     fn around<T>(
         &mut self,
         cancellation: &CancellationToken,
@@ -257,8 +253,6 @@ impl Isolation {
         built
     }
 
-    /// Name build state a removal left behind, when the job already fails for another
-    /// reason.
     fn warn_left(&self) {
         if let Some(left) = &self.left {
             crate::ui::warn(BuildCommandError::StateLeft(left.clone()).to_string());
