@@ -4,6 +4,7 @@ import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { settingText } from "#/modules/config-store/store-services";
 import { ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { keptRules, sameSource } from "#/modules/deploy-approval/source-step";
+import { useImageStates } from "#/modules/config-store/store-freshness";
 import type { StoreService } from "./StoreServiceDrawer";
 
 const FOLLOWS = {
@@ -15,8 +16,9 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const row = state.rows.get("autoDeploy");
   const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
   const paused = usePaused(state);
+  const followable = useImageStates(state.organizationSlug, state.environment);
   if (!row || (state.source !== "git" && state.source !== "image")) return null;
-  if (state.source === "image" && (settingText(state.rows.get("image")?.value).includes("@sha256:") || state.rows.get("registryCredential")?.value != null)) return null;
+  if (state.source === "image" && !followable.has(state.service.id)) return null;
   const hint = paused === "unsigned" ? "Starts with your next deploy."
     : paused === "uncovered" ? "Paused. Your next deploy resumes it."
     : (state.source === "git" && row.note) || FOLLOWS[state.source];

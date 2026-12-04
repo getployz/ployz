@@ -10,9 +10,11 @@ import * as gitFields from "./StoreGitFields";
 import * as commits from "./StoreSourceStrip";
 import { StoreSourceSection, type StoreService } from "./StoreServiceDrawer";
 import * as storeView from "#/modules/config-store/store-view.queries";
+import * as freshness from "#/modules/config-store/store-freshness";
 
 beforeEach(() => {
   vi.spyOn(storeView, "useStoreView").mockReturnValue({ ok: false, message: "" } as never);
+  vi.spyOn(freshness, "useImageStates").mockReturnValue(new Map());
 });
 
 beforeEach(() => {
