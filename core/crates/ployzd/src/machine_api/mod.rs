@@ -244,12 +244,26 @@ fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
-    let provenance =
-        if local && Provenance::of_headers(request.headers()).scope() == ManagementScope::Full {
-            Provenance::new(ManagementScope::Full, false)
-        } else {
-            Provenance::new(ManagementScope::Operator, false)
-        };
+    let set_device = request.uri().path() == op::SetDevice::PATH;
+    let headers = request.headers_mut();
+    let relayed = !local
+        && set_device
+        && headers.remove(ployz_core::LOCAL_RELAY_HEADER).is_some()
+        && !headers.contains_key(ployz_core::CLOUD_ROUTED_HEADER);
+    headers.remove(ployz_core::LOCAL_RELAY_HEADER);
+    let full =
+        relayed || (local && Provenance::of_headers(headers).scope() == ManagementScope::Full);
+    if local && full && set_device {
+        headers.insert(
+            ployz_core::LOCAL_RELAY_HEADER,
+            http::HeaderValue::from_static("1"),
+        );
+    }
+    let provenance = if full {
+        Provenance::new(ManagementScope::Full, false)
+    } else {
+        Provenance::new(ManagementScope::Operator, false)
+    };
     if !local && request.uri().path() == op::SetManagementClient::PATH {
         return Some(
             ployz_core::rpc::hinted_status(
@@ -261,7 +275,10 @@ fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body
         );
     }
     provenance.stamp(request.headers_mut());
-    if !local && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full) {
+    if !local
+        && !relayed
+        && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full)
+    {
         let capability =
             ployz_core::capability_of(request.uri().path()).expect("catalogued Full route");
         return Some(ployz_core::rpc::hinted_status(
@@ -281,6 +298,7 @@ async fn refuse_remote(
     remote: ployz_core::ClientKey,
     request: &mut http::Request<Body>,
 ) -> Option<http::Response<Body>> {
+    request.headers_mut().remove(ployz_core::LOCAL_RELAY_HEADER);
     let local = service.local();
     let verification = request.uri().path() == op::DescribeContract::PATH;
     // Negotiation is read-only: Cloud must save a verified candidate before
@@ -362,3 +380,7 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
         .into_http(),
     )
 }
+
+#[cfg(test)]
+#[path = "relay_tests.rs"]
+mod relay_tests;
