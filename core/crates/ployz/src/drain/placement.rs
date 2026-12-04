@@ -32,7 +32,7 @@ use ts_rs::TS;
 
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
 
-use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, RotationFailure};
+use crate::deploy::cleanup::{self, Copy, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
 use crate::deploy::{
     Approved, DeploySnapshot, MachineOperations, MoveEnd, MoveError, PlanError, PlanOptions,
     destinations, health_error, is_active_runtime, match_copies_to_rows, move_container, place_one,
@@ -955,6 +955,7 @@ pub(crate) async fn relocate<C: MachineOperations>(
         service: old.service.clone(),
         container_id: started.container_id,
         rotation: CopyRotation::Pending,
+        publishes_hostname: spec.publishes_hostname(),
     };
     let not_in = match cleanup::bring_in(client, &new, started.deploy.clone())
         .await
@@ -1029,15 +1030,7 @@ async fn listed<C: MachineOperations>(
     name: &(dyn Fn(&MachineId) -> MachineRef + Sync),
     cancellation: &CancellationToken,
 ) -> Relocated {
-    let listed = cleanup::wait_listed(
-        client,
-        &new.machine_id,
-        &new.service,
-        &BTreeSet::from([new.container_id]),
-        cancellation,
-        |_| {},
-    )
-    .await;
+    let listed = cleanup::wait_listed(client, new, cancellation).await;
     let unconfirmed = match listed {
         Ok(waited) => waited
             .failure()
@@ -1070,6 +1063,7 @@ pub(crate) async fn retire_old<C: MachineOperations>(
             client,
             old,
             &BTreeSet::from([*new]),
+            ProxyWait::UntilUnlisted,
             AnonymousVolumes::keep(),
             cancellation,
         )
@@ -1094,6 +1088,7 @@ pub(crate) async fn retire_old<C: MachineOperations>(
             client,
             old,
             EmptyPolicy::RequireOtherIn,
+            ProxyWait::UntilUnlisted,
             AnonymousVolumes::keep(),
             cancellation,
         )

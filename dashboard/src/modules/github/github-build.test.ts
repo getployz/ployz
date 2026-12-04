@@ -105,12 +105,12 @@ describe("checkGithubBuildRepository", () => {
 describe("findGithubPushRun", () => {
   it("follows the run the push of the commit started", async () => {
     const found = await pushRuns([run(1, HEAD, "workflow_dispatch"), run(2, "d".repeat(40), "push"), run(3, HEAD, "push")]);
-    expect(found.value).toEqual({ runId: 3, runUrl: "https://github.com/acme/api/actions/runs/3", completed: false });
+    expect(found.value).toEqual({ runId: 3, runUrl: "https://github.com/acme/api/actions/runs/3", completed: false, attempt: null });
     expect(found.calls).toEqual([{ operation: "buildRuns", input: { installationId: 7, repositoryId: 42, headSha: HEAD, event: "push" } }]);
   });
 
   it("says when the push run already completed, so Cloud runs it again", async () => {
-    expect((await pushRuns([run(3, HEAD, "push", "completed")])).value).toMatchObject({ runId: 3, completed: true });
+    expect((await pushRuns([{ ...run(3, HEAD, "push", "completed"), attempt: 2 }])).value).toMatchObject({ runId: 3, completed: true, attempt: 2 });
   });
 
   it("finds nothing until GitHub lists a push run of the commit", async () => {

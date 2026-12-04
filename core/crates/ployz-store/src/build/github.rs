@@ -5,7 +5,7 @@ use ployz_core::authority::{
 };
 use ployz_core::{MachineId, RpcError, RpcErrorCode, ServiceName};
 use ployz_decide::github_build::{
-    CANCELLED, EndKind, Hold, Target, github_check_in_holds, github_end_holds,
+    CANCELLED, EndKind, Hold, Taken, Target, github_check_in_holds, github_end_holds,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -14,6 +14,7 @@ use ts_rs::TS;
 use crate::deployment::{self, Stored, clipped};
 use crate::error;
 use crate::id::{CommitSha, DeploymentId, OrganizationId, RepositoryName};
+use crate::storage::ranked::{self, Lock};
 use crate::storage::{Tx, json_text, name_of};
 
 use super::proof::ImageToken;
@@ -109,6 +110,30 @@ pub struct GithubOwed {
     pub run: GithubRun,
 }
 
+/// Who asks GitHub to run a push run again: `won` for the one Deployment that asks,
+/// and the attempt it asks from, after which every Deployment waits for a new one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct GithubRerun {
+    pub won: bool,
+    #[ts(type = "number")]
+    pub from: u64,
+}
+
+/// What a push run's one check-in found.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GithubCohort {
+    /// A Deployment that builds the commit may still hand the run a build, or none is
+    /// handed yet: ask again until the wait runs out.
+    Waiting,
+    /// The run took these builds, and no later build follows it. `timed_out` when a
+    /// Deployment's builds were still starting as the wait ran out.
+    Closed {
+        builds: Vec<GithubBuildId>,
+        timed_out: bool,
+    },
+}
+
 /// What recording the run GitHub answered with did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -166,6 +191,10 @@ pub(super) enum GithubHold {
     Dispatched {
         run: GithubRun,
     },
+    Accepted {
+        run: GithubRun,
+        at: u64,
+    },
     CheckedIn {
         run: GithubRun,
         started: Started,
@@ -192,6 +221,7 @@ impl GithubHold {
     const fn hold(&self) -> Hold {
         match self {
             Self::Dispatched { .. } => Hold::Dispatched,
+            Self::Accepted { .. } => Hold::Accepted,
             Self::CheckedIn { .. } => Hold::CheckedIn,
             Self::Reported { .. } => Hold::Reported,
         }
@@ -199,28 +229,28 @@ impl GithubHold {
 
     const fn run(&self) -> &GithubRun {
         match self {
-            Self::Dispatched { run } | Self::CheckedIn { run, .. } | Self::Reported { run, .. } => {
-                run
-            }
+            Self::Dispatched { run }
+            | Self::Accepted { run, .. }
+            | Self::CheckedIn { run, .. }
+            | Self::Reported { run, .. } => run,
         }
     }
 
     const fn started(&self) -> Option<&Started> {
         match self {
-            Self::Dispatched { .. } => None,
+            Self::Dispatched { .. } | Self::Accepted { .. } => None,
             Self::CheckedIn { started, .. } | Self::Reported { started, .. } => Some(started),
         }
     }
 
     pub(super) const fn end(&self) -> Option<&RunEnd> {
         match self {
-            Self::Dispatched { .. } | Self::CheckedIn { .. } => None,
+            Self::Dispatched { .. } | Self::Accepted { .. } | Self::CheckedIn { .. } => None,
             Self::Reported { end, .. } => Some(end),
         }
     }
 }
 
-/// The `github` column's JSON.
 #[derive(Serialize, Deserialize)]
 struct GithubRecord {
     run: GithubRun,
@@ -228,6 +258,8 @@ struct GithubRecord {
     checked_in_at: Option<u64>,
     received: u64,
     ended: Option<RunEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accepted_at: Option<u64>,
 }
 
 impl TryFrom<GithubRecord> for GithubHold {
@@ -240,9 +272,13 @@ impl TryFrom<GithubRecord> for GithubHold {
             checked_in_at,
             received,
             ended,
+            accepted_at,
         } = record;
         match (grant, checked_in_at, ended) {
-            (None, None, None) if received == 0 => Ok(Self::Dispatched { run }),
+            (None, None, None) if received == 0 => Ok(match accepted_at {
+                None => Self::Dispatched { run },
+                Some(at) => Self::Accepted { run, at },
+            }),
             (Some(grant), Some(at), ended) => {
                 let started = Started {
                     grant,
@@ -261,13 +297,15 @@ impl TryFrom<GithubRecord> for GithubHold {
 
 impl From<GithubHold> for GithubRecord {
     fn from(hold: GithubHold) -> Self {
-        let (run, started, ended) = match hold {
-            GithubHold::Dispatched { run } => (run, None, None),
-            GithubHold::CheckedIn { run, started } => (run, Some(started), None),
-            GithubHold::Reported { run, started, end } => (run, Some(started), Some(end)),
+        let (run, started, ended, accepted_at) = match hold {
+            GithubHold::Dispatched { run } => (run, None, None, None),
+            GithubHold::Accepted { run, at } => (run, None, None, Some(at)),
+            GithubHold::CheckedIn { run, started } => (run, Some(started), None, None),
+            GithubHold::Reported { run, started, end } => (run, Some(started), Some(end), None),
         };
         Self {
             run,
+            accepted_at,
             received: started.as_ref().map_or(0, |started| started.received),
             checked_in_at: started.as_ref().map(|started| started.at),
             grant: started.map(|started| started.grant),
@@ -290,6 +328,8 @@ pub enum RunEnd {
     },
     /// Its build failed.
     Failed,
+    /// The run stopped it at the run's build budget.
+    OutOfTime,
 }
 
 /// A Git build handed to GitHub, as Cloud follows it.
@@ -302,9 +342,13 @@ pub struct GithubBuild {
     pub run: GithubRun,
     /// Set once the run checked in.
     pub grant: Option<GithubGrant>,
-    /// When it checked in, in Unix seconds.
+    /// When it checked in, in Unix seconds: when its run took it in its one check-in,
+    /// for every build that run took, else when it took the grant.
     #[ts(type = "number | null")]
     pub checked_in_at: Option<u64>,
+    /// Its run took it in its one check-in, so it fails rather than passes on when the
+    /// run ends before taking its grant.
+    pub accepted: bool,
     /// How it ended, once its final report came.
     pub ended: Option<RunEnd>,
 }
@@ -323,6 +367,9 @@ pub enum GithubHandOff {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct GithubClaims {
     pub repository_id: String,
+    /// The caller workflow the run runs, as `owner/repo/path@ref`.
+    pub workflow_ref: String,
+    /// The reusable workflow the job runs: the builder.
     pub job_workflow_ref: String,
     pub run_id: String,
     pub event_name: String,
@@ -395,6 +442,18 @@ fn save_github(
     clock(tx, &id.deployment, &id.service, status)
 }
 
+impl GithubBuild {
+    /// How far its run got with it.
+    #[must_use]
+    pub fn taken(&self) -> Taken<&GithubGrant> {
+        match (&self.grant, self.accepted) {
+            (Some(grant), _) => Taken::Granted(grant),
+            (None, true) => Taken::Accepted,
+            (None, false) => Taken::NotCheckedIn,
+        }
+    }
+}
+
 impl BuildRow {
     fn github(&self, id: &GithubBuildId) -> Option<GithubBuild> {
         let github = self.stage.github()?;
@@ -405,7 +464,13 @@ impl BuildRow {
             status: self.stage.status().into(),
             run: github.run().clone(),
             grant: started.map(|started| started.grant.clone()),
-            checked_in_at: started.map(|started| started.at),
+            checked_in_at: match github {
+                GithubHold::Accepted { at, .. } => Some(*at),
+                GithubHold::Dispatched { .. }
+                | GithubHold::CheckedIn { .. }
+                | GithubHold::Reported { .. } => started.map(|started| started.at),
+            },
+            accepted: matches!(github, GithubHold::Accepted { .. }),
             ended: github.end().cloned(),
         })
     }
@@ -430,6 +495,9 @@ pub(crate) fn github_dispatched(
     id: &GithubBuildId,
     run: &GithubRun,
 ) -> Result<GithubRecorded, RpcError> {
+    if run.push == Some(true) {
+        lock_run(tx, run.run_id)?;
+    }
     // A run of a Deployment, Environment or build the Store no longer has can't hold
     // anything, but it may still run: it is owed its cancel all the same.
     let found = deployment::locked(tx, &id.deployment)
@@ -471,6 +539,13 @@ pub(crate) fn github_dispatched(
         } else {
             GithubRecorded::Refused
         });
+    }
+    if run.push == Some(true) && github_cohort_closed(tx, run.run_id)? {
+        let end = GithubEnd::Skipped {
+            message: COHORT_CLOSED.to_owned(),
+        };
+        github_end(tx, id, None, &end)?;
+        return Ok(GithubRecorded::Refused);
     }
     if let Some(attempt) = &run.attempt {
         save_attempt(tx, id, attempt)?;
@@ -1125,23 +1200,21 @@ pub(crate) fn github_proven(
     .is_some())
 }
 
-/// The GitHub build run `run_id` holds while it builds, if any: a rule build's runner
-/// checks in naming only its run.
-pub(crate) fn github_by_run(
-    tx: &mut dyn Tx,
-    run_id: u64,
-) -> Result<Option<GithubBuildId>, RpcError> {
+type HeldByRun = std::collections::BTreeMap<DeploymentId, Vec<(ServiceName, Hold)>>;
+
+fn held_by_run(tx: &mut dyn Tx, run_id: u64) -> Result<HeldByRun, RpcError> {
     // The run's JSON starts with its id, so this matches only that run, and the decode
     // below confirms it.
     let pattern = format!("%\"run_id\":{run_id},%");
     let rows = tx.query(
         "SELECT deployment_id, service, github FROM config_build \
-         WHERE status = ?1 AND github LIKE ?2",
+         WHERE status = ?1 AND github LIKE ?2 ORDER BY deployment_id, service",
         &[
             name_of(BuildStatus::Building).as_str().into(),
             pattern.as_str().into(),
         ],
     )?;
+    let mut held = HeldByRun::new();
     for row in &rows {
         let Some(github) = row.optional_text(2)? else {
             continue;
@@ -1149,13 +1222,242 @@ pub(crate) fn github_by_run(
         let hold: GithubHold =
             serde_json::from_str(github).map_err(|_| error::corrupt("GitHub build"))?;
         if hold.run().run_id == run_id {
-            return Ok(Some(GithubBuildId {
-                deployment: row.parse(0, "build")?,
-                service: row.parse(1, "build")?,
-            }));
+            held.entry(row.parse(0, "build")?)
+                .or_default()
+                .push((row.parse(1, "build")?, hold.hold()));
         }
     }
-    Ok(None)
+    Ok(held)
+}
+
+pub(crate) fn github_run_open(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {
+    Ok(held_by_run(tx, run_id)?
+        .values()
+        .flatten()
+        .any(|(_, hold)| *hold != Hold::Reported))
+}
+
+pub const COHORT_CLOSED: &str = "This push's GitHub run had already started its builds when Ployz followed this service. Deploy again to build it.";
+
+fn lock_run(tx: &mut dyn Tx, run_id: u64) -> Result<i64, RpcError> {
+    let run = i64::try_from(run_id).map_err(|_| error::corrupt("GitHub run id"))?;
+    ranked::take(Lock::GithubRun(run_id));
+    tx.execute(
+        "INSERT INTO config_github_run (run_id) VALUES (?1) \
+         ON CONFLICT (run_id) DO UPDATE SET run_id = excluded.run_id",
+        &[run.into()],
+    )?;
+    Ok(run)
+}
+
+pub(crate) fn github_cohort_closed(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcError> {
+    let run_id = i64::try_from(run_id).map_err(|_| error::corrupt("GitHub run id"))?;
+    Ok(!tx
+        .query(
+            "SELECT 1 FROM config_github_run WHERE run_id = ?1 AND closed_at IS NOT NULL",
+            &[run_id.into()],
+        )?
+        .is_empty())
+}
+
+pub(crate) fn github_claim_rerun(
+    tx: &mut dyn Tx,
+    run_id: u64,
+    attempt: u64,
+) -> Result<GithubRerun, RpcError> {
+    let run = lock_run(tx, run_id)?;
+    let rows = tx.query(
+        "SELECT rerun_attempt FROM config_github_run WHERE run_id = ?1",
+        &[run.into()],
+    )?;
+    if let Some(from) = rows.first().and_then(|row| row.optional_int(0).transpose()) {
+        let from = u64::try_from(from?).map_err(|_| error::corrupt("GitHub run attempt"))?;
+        return Ok(GithubRerun { won: false, from });
+    }
+    let from = i64::try_from(attempt).map_err(|_| error::corrupt("GitHub run attempt"))?;
+    ranked::take(Lock::GithubRun(run_id));
+    tx.execute(
+        "UPDATE config_github_run SET rerun_attempt = ?2 WHERE run_id = ?1",
+        &[run.into(), from.into()],
+    )?;
+    Ok(GithubRerun {
+        won: true,
+        from: attempt,
+    })
+}
+
+pub(crate) fn github_close_cohort(
+    tx: &mut dyn Tx,
+    claims: &GithubClaims,
+    commit: &str,
+    late: bool,
+) -> Result<GithubCohort, RpcError> {
+    let run_id: u64 = claims
+        .run_id
+        .parse()
+        .map_err(|_| RpcError::unauthenticated("The token names no run".to_owned()))?;
+    let run = lock_run(tx, run_id)?;
+    if github_cohort_closed(tx, run_id)? {
+        return Err(error::conflict("This run already checked in", json!({})));
+    }
+    let pending = github_starts_pending(tx, claims, commit)?;
+    if pending && !late {
+        return Ok(GithubCohort::Waiting);
+    }
+    let held = held_by_run(tx, run_id)?;
+    let mut environments = Vec::with_capacity(held.len());
+    for deployment in held.keys() {
+        environments.push(deployment::environment_of(tx, deployment)?);
+    }
+    crate::scope::lock_all(tx, environments)?;
+    let mut locked = Vec::with_capacity(held.len());
+    for (deployment, services) in &held {
+        locked.push((deployment::load(tx, deployment)?, services));
+    }
+    let at = crate::storage::now().unsigned_abs();
+    let mut accepted = Vec::new();
+    let mut refused = None;
+    for (stored, services) in &locked {
+        for (service, _) in services.iter() {
+            let id = GithubBuildId {
+                deployment: stored.summary.id.clone(),
+                service: service.clone(),
+            };
+            let row = github_row(tx, stored, &id)?;
+            let Some(GithubHold::Dispatched { run }) = row.building_on(run_id).cloned() else {
+                continue;
+            };
+            if !takes_github_runs(stored) || github_rule(tx, &id)?.is_none() {
+                continue;
+            }
+            match github_authorize(tx, &id, claims) {
+                Ok(_) => {}
+                Err(error) if error.code == RpcErrorCode::Unauthenticated => {
+                    refused.get_or_insert(error);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            if row
+                .commit
+                .as_ref()
+                .is_none_or(|pinned| pinned.as_str() != commit)
+            {
+                refused.get_or_insert(
+                    RpcError::conflict(
+                        "This run checked out another commit than the one its build pins"
+                            .to_owned(),
+                    )
+                    .with_details(json!({ "reason": "other_commit" })),
+                );
+                continue;
+            }
+            let github = GithubHold::Accepted { run, at };
+            save_github(
+                tx,
+                &id,
+                BuildStatus::Building,
+                row.message.as_deref(),
+                &row.log,
+                Some(&github),
+            )?;
+            accepted.push(id);
+        }
+    }
+    if accepted.is_empty() {
+        if !late {
+            return Ok(GithubCohort::Waiting);
+        }
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+        if pending {
+            return Err(RpcError::unavailable(
+                "Ployz was still starting this push's builds when the run stopped waiting for them. Deploy again to build it."
+                    .to_owned(),
+            )
+            .with_details(json!({ "reason": "starting" })));
+        }
+        return Err(
+            RpcError::not_found("No build holds this run yet".to_owned())
+                .with_details(json!({ "reason": "no_build" })),
+        );
+    }
+    ranked::take(Lock::GithubRun(run_id));
+    tx.execute(
+        "UPDATE config_github_run SET closed_at = ?2 WHERE run_id = ?1",
+        &[run.into(), crate::storage::now().into()],
+    )?;
+    Ok(GithubCohort::Closed {
+        builds: accepted,
+        timed_out: pending,
+    })
+}
+
+pub(crate) fn github_starts_recorded(
+    tx: &mut dyn Tx,
+    deployment: &DeploymentId,
+    attempt: &str,
+) -> Result<(), RpcError> {
+    tx.execute(
+        "UPDATE config_github_attempt SET starts_recorded_at = ?3 \
+         WHERE deployment_id = ?1 AND runner = ?2 AND starts_recorded_at IS NULL",
+        &[
+            deployment.as_str().into(),
+            attempt.into(),
+            crate::storage::now().into(),
+        ],
+    )
+    .map(drop)
+}
+
+fn github_starts_pending(
+    tx: &mut dyn Tx,
+    claims: &GithubClaims,
+    commit: &str,
+) -> Result<bool, RpcError> {
+    let pending = tx.query(
+        &format!(
+            "SELECT DISTINCT d.id FROM config_github_attempt a \
+             JOIN config_deployment d ON d.id = a.deployment_id \
+             WHERE a.starts_recorded_at IS NULL AND d.status IN ('{}', '{}') \
+             AND a.number = (SELECT MAX(number) FROM config_github_attempt \
+                             WHERE deployment_id = a.deployment_id) \
+             AND EXISTS (SELECT 1 FROM config_build b \
+                         WHERE b.deployment_id = d.id AND b.commit_sha = ?1)",
+            deployment::DeploymentStatus::Queued.as_str(),
+            deployment::DeploymentStatus::Running.as_str(),
+        ),
+        &[commit.into()],
+    )?;
+    let workflow = claims.workflow_ref.split('@').next().unwrap_or_default();
+    for row in &pending {
+        let stored = deployment::load(tx, &row.parse::<DeploymentId>(0, "deployment")?)?;
+        for build in rows(tx, &stored.summary.id)? {
+            if build
+                .commit
+                .as_ref()
+                .is_none_or(|pinned| pinned.as_str() != commit)
+            {
+                continue;
+            }
+            let Some(GithubRule::Push(signed)) = rule_of(tx, &stored, &build.service)? else {
+                continue;
+            };
+            let Some(rule) = crate::auto_rule::opened(&signed) else {
+                continue;
+            };
+            let Ok(source) = rule.github() else {
+                continue;
+            };
+            if source.repository_id.to_string() == claims.repository_id
+                && workflow.ends_with(&format!("/{}", source.workflow))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// What a GitHub build builds.
@@ -1239,11 +1541,17 @@ pub(crate) fn github_check_in(
     ) else {
         return Err(no_longer_wanted());
     };
+    let at = match held {
+        GithubHold::Accepted { at, .. } => *at,
+        GithubHold::Dispatched { .. }
+        | GithubHold::CheckedIn { .. }
+        | GithubHold::Reported { .. } => crate::storage::now().unsigned_abs(),
+    };
     let github = GithubHold::CheckedIn {
         run: held.run().clone(),
         started: Started {
             grant: grant.clone(),
-            at: crate::storage::now().unsigned_abs(),
+            at,
             received: 0,
         },
     };
@@ -1256,6 +1564,8 @@ pub(crate) fn github_check_in(
         Some(&github),
     )
 }
+
+const STOPPED_BEFORE_GRANT: &str = "The runner stopped this build before it started";
 
 /// Take a batch of run `run_id`'s log after it checked in, until its final report.
 /// Lines already taken (a retried batch) are skipped. Returns how many it took.
@@ -1270,7 +1580,32 @@ pub(crate) fn github_report(
     let row = github_row(tx, &stored, id)?;
     let (run, started) = match row.building_on(run_id) {
         Some(GithubHold::CheckedIn { run, started }) => (run, started),
-        Some(GithubHold::Dispatched { .. }) => {
+        Some(GithubHold::Dispatched { .. } | GithubHold::Accepted { .. })
+            if matches!(report.ended, Some(RunEnd::Failed | RunEnd::OutOfTime)) =>
+        {
+            let mut log = row.log.clone();
+            for line in &report.lines {
+                append(&mut log, line);
+            }
+            save_github(
+                tx,
+                id,
+                BuildStatus::Building,
+                row.message.as_deref(),
+                &log,
+                row.stage.github(),
+            )?;
+            let message = match report.ended {
+                Some(RunEnd::OutOfTime) => ployz_decide::github_build::Why::RanOutOfTime.message(),
+                _ => STOPPED_BEFORE_GRANT,
+            };
+            let end = GithubEnd::Failed {
+                message: message.to_owned(),
+            };
+            github_end(tx, id, Some(run_id), &end)?;
+            return Ok(report.lines.len() as u64);
+        }
+        Some(GithubHold::Dispatched { .. } | GithubHold::Accepted { .. }) => {
             return Err(error::conflict("This build has not checked in", json!({})));
         }
         Some(GithubHold::Reported { .. }) | None => {

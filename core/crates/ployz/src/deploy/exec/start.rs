@@ -2,7 +2,7 @@ use super::cleanup;
 use super::report::{Left, left_by};
 use super::stop_first::{Withdrawn, leave_unstopped};
 use super::{Shared, machine_error, stop};
-use crate::deploy::cleanup::EmptyPolicy;
+use crate::deploy::cleanup::{EmptyPolicy, ProxyWait};
 use crate::deploy::machine_calls::CopyLifecycle;
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::machine_calls::SlotPolicy;
@@ -47,7 +47,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
             if let Some(service) = service {
                 shared
                     .report
-                    .leave_unrouted(progress, service, *machine_id, container_id, error);
+                    .leave_failed(progress, service, *machine_id, container_id, error);
             }
             return running();
         }
@@ -63,6 +63,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
                 client,
                 &copy,
                 EmptyPolicy::MayEmpty,
+                ProxyWait::UntilUnlisted,
                 AnonymousVolumes::keep(),
                 cancellation,
             )
@@ -149,7 +150,7 @@ pub(super) async fn remove_stray<C: MachineOperations>(
     };
     shared
         .report
-        .leave_unrouted(progress, service, *machine_id, container_id, error);
+        .leave_failed(progress, service, *machine_id, container_id, error);
 }
 
 const LATE_STRAY: &str = "it came into routing after this deploy planned";
@@ -194,6 +195,7 @@ impl LateStrays {
                 client,
                 copy,
                 EmptyPolicy::RequireOtherIn,
+                ProxyWait::UntilUnlisted,
                 AnonymousVolumes::keep(),
                 cancellation,
             )

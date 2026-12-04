@@ -683,7 +683,7 @@ pub(super) fn completion(
         .is_some_and(|preview| preview.has_observation_gaps())
         || !waiting(view).is_empty()
         || left_a_gap(view)
-        || left_a_copy_running(view)
+        || may_serve_the_old_version(view)
     {
         return Err(Failure::partial());
     }
@@ -694,6 +694,12 @@ pub(super) fn completion(
 fn left_a_gap(view: &DeploymentView) -> bool {
     view.deployment.warnings.iter().any(|warning| {
         matches!(warning, DeploymentWarning::Deploy { warning } if warning.observation_gap().is_some())
+    })
+}
+
+fn may_serve_the_old_version(view: &DeploymentView) -> bool {
+    view.deployment.warnings.iter().any(|warning| {
+        matches!(warning, DeploymentWarning::Deploy { warning } if warning.may_serve_the_old_version())
     })
 }
 
@@ -2343,28 +2349,38 @@ mod tests {
     }
 
     #[test]
-    fn an_applied_deploy_that_left_a_copy_running_is_partial() {
+    fn an_applied_deploy_exits_0_for_a_copy_left_out_of_traffic_and_3_for_one_that_may_still_serve()
+    {
         let mut view = view();
         view.deployment.status = DeploymentStatus::Applied;
         view.deployment.outcome = None;
-        assert!(completion(&view, None, Again::Services(&[]), command).is_ok());
-        view.deployment.warnings = vec![
-            DeploymentWarning::Deploy {
-                warning: ployz_core::DeployWarning::LeftRunning {
-                    service: "shop-production/web".parse().unwrap(),
-                    container_id: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
-                    machine: "one".into(),
-                    reason: "one did not answer".into(),
-                },
+        let left = |reason: &str, unrouted| DeploymentWarning::Deploy {
+            warning: ployz_core::DeployWarning::LeftRunning {
+                service: "shop-production/web".parse().unwrap(),
+                container_id: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
+                machine: "one".into(),
+                reason: reason.into(),
+                unrouted,
+                unanswered: false,
             },
+        };
+        let exit = |view: &DeploymentView| {
+            completion(view, None, Again::Services(&[]), command)
+                .map_or_else(|failure| crate::ui::after_result(&failure), |()| 0)
+        };
+        view.deployment.warnings = vec![left("one did not answer", true)];
+        assert_eq!(exit(&view), 0);
+        view.deployment.warnings = vec![left("proxy on two did not confirm", false)];
+        assert_eq!(exit(&view), 3);
+        view.deployment.warnings = vec![
+            left("one did not answer", true),
             DeploymentWarning::Deploy {
                 warning: ployz_core::DeployWarning::MixedAfterReturn {
-                    machine: "one".into(),
+                    machine: "two".into(),
                 },
             },
         ];
-        let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
-        assert_eq!(crate::ui::after_result(&failure), 3);
+        assert_eq!(exit(&view), 3);
     }
 
     #[test]
@@ -2426,6 +2442,8 @@ mod tests {
                 container_id: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
                 machine: "one".into(),
                 reason: "scale-down removal failed".into(),
+                unrouted: false,
+                unanswered: false,
             },
         });
         let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
@@ -2539,6 +2557,8 @@ mod tests {
                 reason:
                     "machine-3 didn't answer, the next full deploy removes its copy once it is back"
                         .into(),
+                unrouted: false,
+                unanswered: false,
             },
         }];
         let text = crate::ui::progress::settled_text(&frame(&view));

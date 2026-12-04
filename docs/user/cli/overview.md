@@ -362,7 +362,7 @@ CI or when a coding agent runs it, it returns the link at once and exits 4, and 
 `proposal_id`. A denied deploy, or one nobody approved in time, exits 4. When you have no passkey to approve it with,
 `deploy` without an upload doesn't wait, even with `--approve link`: it exits 4 at once, keeps the link for someone
 who has one, and names `ployz device approve --this-device --connect ssh://root@HOST`, which
-approves this computer on the server you connect to. Run it once for each server. An upload from `ployz up` is kept for a day, so approving it after that deploys
+approves this computer on every server through the one you connect to. An upload from `ployz up` is kept for a day, so approving it after that deploys
 nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
@@ -671,10 +671,10 @@ Scripts can tell failures apart by exit code:
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Done. |
+| 0 | Done. A deploy that applied also exits 0 when the only things left are old replicas no proxy sends requests to any more, or a skipped prune. It names them. |
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
-| 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old container running or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
+| 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old replica that may still get requests or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1, unless it went live first and left an old replica running, which exits 3. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
 | 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required` or `secret_required`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
 | 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
@@ -807,7 +807,7 @@ The command ends with the deployment's steps and how long each took, such as
 `building api  +2.1s  41.3s`. Waits are steps too, so a slow deployment shows what it waited
 on: `queued` until a runner picked it up, `health_check`, `waiting_for_new_routes` until every
 proxy lists the new copies, `waiting_for_switch`, `waiting_for_old_routes` until every proxy
-drops the old ones, and `recording` while the runner saves what happened. Work steps include
+drops the old ones (a Service that replaces at most 4 replicas can skip it, unless a proxy still lists older replicas that are gone), and `recording` while the runner saves what happened. Work steps include
 `pulling_images`, `starting`, `switching_traffic`, `stopping_old` and `checking_ingress`. A
 step the deployment stopped in reads `stopped here`. Old
 replicas retire once traffic switched to the new ones. Usually that is after the deployment

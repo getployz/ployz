@@ -1185,13 +1185,17 @@ impl MachineService {
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
         let ensured = local.ensure_container(request.want, admitted).await;
         finish(ensured.map(|ensured| match ensured {
-            ployz_core::EnsuredContainer::Ensured { now, health, .. } => {
-                ployz_core::EnsuredContainer::Ensured {
-                    now,
-                    health,
-                    verified: issued,
-                }
-            }
+            ployz_core::EnsuredContainer::Ensured {
+                now,
+                health,
+                rotation_written,
+                ..
+            } => ployz_core::EnsuredContainer::Ensured {
+                now,
+                health,
+                verified: issued,
+                rotation_written,
+            },
             refused @ ployz_core::EnsuredContainer::Refused { .. } => refused,
         }))
     }
@@ -1294,6 +1298,10 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             let gate = Gate::new(ployz_core::DEPLOY_RULE_CAPABILITY);
             let gate = match refusal.next() {
                 Some(next) => gate.next(next),
+                None => gate,
+            };
+            let gate = match refusal.reason() {
+                Some(reason) => gate.because(reason),
                 None => gate,
             };
             Err(gated(tonic::Code::PermissionDenied, &error, &gate))

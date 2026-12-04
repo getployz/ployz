@@ -1412,6 +1412,19 @@ impl Lifecycle {
         Ok(true)
     }
 
+    pub(crate) async fn fence(
+        &self,
+        _turn: &crate::machine::local_machine::ServiceTurn,
+        container_id: &ContainerId,
+    ) -> Result<(), Error> {
+        let inspected = self.observation.ensure_managed(container_id).await?;
+        self.docker
+            .retired
+            .arm(inspected.bridge_addresses())
+            .await
+            .map_err(|error| Error::AddressFence(Box::new(error)))
+    }
+
     /// Removes `container_id` and its records. Its anonymous volumes go only as
     /// [`Self::replaced`] decides from `volumes`.
     pub async fn remove(

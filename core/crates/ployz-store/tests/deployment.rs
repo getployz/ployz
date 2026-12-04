@@ -702,6 +702,8 @@ fn finished_saves_warnings_without_clearing_unconfirmed_cleanup() {
         machine: "edge".into(),
         container_id: ContainerId::parse("a".repeat(64)).unwrap(),
         reason: "docker is busy".into(),
+        unrouted: false,
+        unanswered: false,
     };
     let finished = store
         .record(
@@ -738,6 +740,8 @@ fn cleanup_migration_keeps_a_runner_deadline_from_the_legacy_document() {
         machine: "edge".into(),
         container_id: ContainerId::parse("a".repeat(64)).unwrap(),
         reason: "docker is busy\0still running".into(),
+        unrouted: false,
+        unanswered: false,
     };
     store
         .record(&id(1), &runner, RunEvidence::Warned(warning.clone()))

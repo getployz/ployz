@@ -61,6 +61,8 @@ fn copy(suffix: u8, machine: &Machine, r#gen: u64) -> ContainerObservation {
         "name": "api",
         "mode": { "mode": "replicated", "replicas": 1 },
         "container": { "image": "example.test/image", "pull_policy": "missing" },
+        "ports": [{ "mode": "ingress", "hostname": "api.example.com", "load_balancer_port": 443,
+                    "container_port": 80, "http_protocol": "http" }],
     }))
     .unwrap();
     ContainerObservation::try_from(ployz_core::ContainerObservationParts {
@@ -293,6 +295,7 @@ impl BootHost for FakeHost {
             now,
             health: None,
             verified: None,
+            rotation_written: false,
         })
     }
 }
@@ -446,6 +449,24 @@ async fn higher_gen_missing_one_ack() {
     );
 
     assert!(pass(&cluster.local, observed).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unpublished_service_retires_its_superseded_copy_without_acks() {
+    let cluster = Cluster::new();
+    let unpublished = |copy: &ContainerObservation| respec(copy.clone(), |spec| spec.ports.clear());
+    let observed = observed(
+        &cluster.local,
+        &[&cluster.local, &cluster.peer, &cluster.proxy],
+        &[],
+        vec![unpublished(&cluster.old), unpublished(&cluster.new)],
+        BTreeMap::new(),
+    );
+
+    assert_eq!(
+        pass(&cluster.local, observed).await,
+        vec![out(&cluster.old)]
+    );
 }
 
 fn newer_image(mut copy: ContainerObservation) -> ContainerObservation {

@@ -81,9 +81,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// the Deploy for a person to approve, and a Server refuses what nobody approved. The
 /// Servers are asked while the Store plans.
 ///
-/// An Agent sandbox's key in `PLOYZ_KEY`, which Cloud hears as an agent, signs nothing: no
-/// Server trusts it, and Cloud takes its Deploy as any keyless caller's. Any other CI or
-/// agent key always signs, with no person to ask, only an edit of
+/// A CI or agent key always signs, with no person to ask, only an edit of
 /// the last version a person approved, as [`silent::sign`] says. Otherwise this computer's
 /// Device key signs Cloud's plan once the person says yes to the lines it shows, or with
 /// `--yes`, which is their yes given up front.

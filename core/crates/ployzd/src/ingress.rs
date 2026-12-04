@@ -3,7 +3,7 @@
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
     IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
-    ServiceContainer, ServingContainer, service_containers,
+    ServiceContainer, ServingContainer, route_acked_services, service_containers,
 };
 use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe, Through};
 use std::{
@@ -64,6 +64,7 @@ pub(crate) struct PublishedRoutes {
     /// `None` while this process can't confirm what Caddy serves.
     pub(crate) addresses:
         Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
+    pub(crate) with_door: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
 }
 
 /// Run the Caddy watcher over `link`, with its files under the daemon's `data_dir` and
@@ -116,6 +117,12 @@ fn serves_nothing(
         return !takes_ingress;
     }
     local.all(|observation| observation.runtime.at_rest())
+}
+
+#[derive(Eq, PartialEq)]
+enum Acked {
+    Unread,
+    Read(BTreeMap<QualifiedService, Option<IngressRouteAck>>),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -184,8 +191,14 @@ impl Input for CaddyInput {
 
 type RoutedAddresses = BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>;
 
-type CaddyLoad = load::CaddyLoad<CaddyInput, RoutedAddresses>;
-type PassOutcome = load::PassOutcome<CaddyInput, RoutedAddresses>;
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Served {
+    public: RoutedAddresses,
+    with_door: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+}
+
+type CaddyLoad = load::CaddyLoad<CaddyInput, Served>;
+type PassOutcome = load::PassOutcome<CaddyInput, Served>;
 
 /// Certificates by file stem: those Caddy loaded last, and those it refused with its reason.
 /// A stem names one site's material, so new material for a refused site is tried again.
@@ -318,7 +331,7 @@ where
     // Every Caddy reload clears passive health counts and re-arms a dead upstream, so an
     // unchanged input is never reloaded.
     let mut load = CaddyLoad::Unapplied;
-    let mut acked = BTreeMap::new();
+    let mut acked = Acked::Unread;
     let mut proxy = ProxyRow::Unread;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
@@ -363,6 +376,31 @@ where
                 ..
             }))
         );
+        if acked == Acked::Unread {
+            match replicated.acked_services_of(&machine.id).await {
+                Ok(services) => {
+                    acked = Acked::Read(
+                        services
+                            .into_iter()
+                            .map(|service| (service, None))
+                            .collect(),
+                    );
+                }
+                Err(error) => {
+                    eprintln!(
+                        "failed to read this Machine's route acks: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                    if wait_before_retry(&shutdown).await {
+                        continue;
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        let Acked::Read(acked) = &mut acked else {
+            continue;
+        };
         if proxy == ProxyRow::Unread {
             match replicated.proxy_disabled(&machine.id).await {
                 Ok(disabled) => {
@@ -402,12 +440,15 @@ where
                 let (routes, projection) =
                     next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
                 let projection = certificates.quarantine(projection);
+                let acked_services =
+                    route_acked_services(containers.iter().map(ServiceContainer::as_observation));
                 Ok((
                     newest_local_ingress(&machine, &containers),
                     serves_nothing(&machine.id, takes_ingress, &containers),
-                    routed_addresses(&projection, &routes),
+                    served(&projection, &routes),
                     projection,
                     routes,
+                    acked_services,
                 ))
             }
             (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
@@ -415,8 +456,9 @@ where
             }
         };
         match input {
-            Ok((caddy, no_caddy, addresses, projection, routes)) => {
-                let acks = route_acks(&projection, &routes);
+            Ok((caddy, no_caddy, served, projection, routes, acked_services)) => {
+                let mut acks = route_acks(&projection, &routes);
+                acks.retain(|service, _| acked_services.contains(service));
                 let input = CaddyInput {
                     projection,
                     caddy,
@@ -468,12 +510,13 @@ where
                             .iter()
                             .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                             .collect();
-                        publish_route_acks(&replicated, &machine.id, &mut acked, acks)
+                        publish_route_acks(&replicated, &machine.id, acked, acks)
                             .await
                             .then_some(published)
                     };
                     route_publishes.send_modify(|publishes| {
                         publishes.addresses = Some(BTreeMap::new());
+                        publishes.with_door = Some(BTreeMap::new());
                         if let Some(published) = published {
                             publishes.count += 1;
                             publishes.routes = published;
@@ -524,7 +567,7 @@ where
                                 },
                             ) =>
                         {
-                            (PassOutcome::Cached { addresses }, Ok(()))
+                            (PassOutcome::Cached { addresses: served }, Ok(()))
                         }
                         Ok(_) => {
                             let result = apply_caddy(
@@ -568,7 +611,7 @@ where
                             };
                             let pass = PassOutcome::Loaded {
                                 input,
-                                addresses,
+                                addresses: served,
                                 applied,
                                 marker_after,
                             };
@@ -614,10 +657,14 @@ where
                 let no_caddy = no_caddy
                     && !matches!(pass, PassOutcome::Unanswered | PassOutcome::CaddyStarted);
                 load = load.after(pass);
-                let addresses = load.claim(through_admin, no_caddy);
+                let (public, with_door) = load
+                    .claim(through_admin, no_caddy)
+                    .map(|served| (Some(served.public), Some(served.with_door)))
+                    .unwrap_or_default();
                 route_publishes.send_if_modified(|publishes| {
-                    let changed = publishes.addresses != addresses;
-                    publishes.addresses = addresses;
+                    let changed = publishes.addresses != public || publishes.with_door != with_door;
+                    publishes.addresses = public;
+                    publishes.with_door = with_door;
                     changed
                 });
                 if derives_again {
@@ -637,7 +684,7 @@ where
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                     .collect();
-                if publish_route_acks(&replicated, &machine.id, &mut acked, acks).await {
+                if publish_route_acks(&replicated, &machine.id, acked, acks).await {
                     route_publishes.send_modify(|publishes| {
                         publishes.count += 1;
                         publishes.routes = published;
@@ -718,8 +765,14 @@ fn publishes_owned_hostname(
     })
 }
 
-fn routed_addresses(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresses {
-    dials(projection, routes, Listeners::Public)
+fn served(projection: &IngressProjection, routes: &ProxyRoutes) -> Served {
+    Served {
+        public: dials(projection, routes, Listeners::Public),
+        with_door: dials(projection, routes, Listeners::WithDoor)
+            .into_iter()
+            .map(|(service, dialed)| (service, dialed.into_keys().collect()))
+            .collect(),
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

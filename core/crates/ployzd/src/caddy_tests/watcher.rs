@@ -840,7 +840,7 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
 }
 
 #[tokio::test]
-async fn ingress_never_reads_or_subscribes_to_ingress_routes() {
+async fn ingress_reads_only_which_services_it_left_rows_for() {
     let WatcherFixture {
         machine,
         state,
@@ -917,12 +917,18 @@ async fn ingress_never_reads_or_subscribes_to_ingress_routes() {
                 && sql.starts_with("INSERT INTO ingress_routes")),
         "{statements:?}"
     );
-    for (kind, sql) in &statements {
-        assert!(
-            *kind == Sent::Transaction || !sql.contains("ingress_routes"),
-            "the ingress read its own acks: {kind:?} {sql}"
-        );
-    }
+    let reads = statements
+        .iter()
+        .filter(|(kind, sql)| *kind != Sent::Transaction && sql.contains("ingress_routes"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reads,
+        vec![&(
+            Sent::Query,
+            "SELECT service_id FROM ingress_routes WHERE machine_id = ?".to_owned()
+        )],
+        "the ingress read its acks beyond the Services it left rows for"
+    );
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -3054,6 +3060,7 @@ async fn watcher_fixture() -> WatcherFixture {
         proxy: Arc::new(Mutex::new(None)),
         config_file: Arc::new(Mutex::new(None)),
         at_disable: Arc::new(Mutex::new(None)),
+        own_rows: Arc::new(Mutex::new(Vec::new())),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -3240,6 +3247,7 @@ struct WatchState {
     proxy: Arc<Mutex<Option<String>>>,
     config_file: Arc<Mutex<Option<PathBuf>>>,
     at_disable: Arc<Mutex<Option<AtDisable>>>,
+    own_rows: Arc<Mutex<Vec<String>>>,
 }
 
 impl WatchState {
@@ -3455,6 +3463,12 @@ async fn query(State(state): State<WatchState>, body: Bytes) -> Response {
                     json!(serde_json::to_string(machine).unwrap()),
                 ]
             }),
+        )
+    } else if statement.query == "SELECT service_id FROM ingress_routes WHERE machine_id = ?" {
+        let services = state.own_rows.lock().unwrap();
+        events(
+            &["service_id"],
+            services.iter().map(|service| vec![json!(service)]),
         )
     } else if statement.query == "SELECT hostname, body FROM certificates ORDER BY hostname" {
         let certificates = state.certificates.lock().unwrap();
@@ -3790,6 +3804,61 @@ async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
         .unwrap();
     assert!(loaded.contains("10.210.1.2:80"), "{loaded}");
     assert_eq!(proxy_disabled(&state), Some(false));
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_proxy_acks_only_services_with_a_hostname() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    state.containers.lock().unwrap().push(observation(
+        2,
+        &machine.id,
+        "worker",
+        Some([10, 210, 1, 3]),
+        Vec::new(),
+    ));
+    state.own_rows.lock().unwrap().push("app/worker".to_owned());
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let admin = TestAdmin::new(load_tx);
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine,
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        watch::channel(Default::default()).0,
+        shutdown.clone(),
+        move || std::future::ready(Ok(Some(admin.clone()))),
+    ));
+
+    next_load(&mut load_rx).await;
+    state.wait_for_ack_transactions(1).await;
+    let written = state.transactions.lock().unwrap().last().unwrap().clone();
+    let services = |prefix: &str| {
+        written
+            .iter()
+            .filter(|statement| statement.query.starts_with(prefix))
+            .map(|statement| statement.params.get(1).cloned().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        services("INSERT INTO ingress_routes"),
+        vec![json!("app/api")]
+    );
+    assert_eq!(
+        services("DELETE FROM ingress_routes"),
+        vec![json!("app/worker")]
+    );
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();

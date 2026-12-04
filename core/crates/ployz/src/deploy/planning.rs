@@ -6,10 +6,10 @@ use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
     CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
     IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss,
-    PlanMode, PreservedVolume, PruneRefusal, QualifiedService, Region, RequestedServiceSpec,
-    RpcError, ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
-    ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
-    explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
+    PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService, Region,
+    RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId, ServiceMode,
+    ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder, VolumeToCreate,
+    WaitingReplicas, explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
 };
 
 use super::{
@@ -137,6 +137,7 @@ pub(super) struct Facts {
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
     pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
+    pub(super) without_hostname: BTreeSet<ContainerId>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
@@ -152,7 +153,113 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
+}
+
+fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
+    let mut targets = BTreeMap::new();
+    spec.ports.iter().all(|port| match port {
+        PortPublication::Ingress {
+            hostname,
+            container_port,
+            ..
+        } => *targets.entry(hostname).or_insert(container_port) == container_port,
+        PortPublication::Host { .. } => true,
+    })
+}
+
+fn skips_proxy_wait(
+    operations: &[DeployOperation],
+    snapshot: &DeploySnapshot,
+    namespace: &Namespace,
+) -> BTreeMap<QualifiedService, super::cleanup::PlannedCopies> {
+    let services: BTreeMap<ContainerId, QualifiedService> = snapshot
+        .containers
+        .iter()
+        .map(|copy| (copy.container_id, copy.identity()))
+        .collect();
+    let mut retired: BTreeMap<QualifiedService, BTreeSet<ContainerId>> = BTreeMap::new();
+    for operation in operations {
+        let retiring = match operation {
+            DeployOperation::ReplaceContainer(replacement) => Some((
+                QualifiedService::new(namespace.clone(), replacement.spec.name.clone()),
+                replacement.old_container_id,
+            )),
+            DeployOperation::RemoveContainer {
+                container_id,
+                purpose: ployz_core::RemoveContainerPurpose::Rollout,
+                ..
+            } => services
+                .get(container_id)
+                .map(|service| (service.clone(), *container_id)),
+            DeployOperation::RemoveContainer { .. }
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::RunContainer { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        };
+        if let Some((service, copy)) = retiring {
+            retired.entry(service).or_default().insert(copy);
+        }
+    }
+    let specs: Vec<(QualifiedService, &ResolvedServiceSpec)> = snapshot
+        .containers
+        .iter()
+        .map(|copy| (copy.identity(), &copy.resolved_spec))
+        .chain(operations.iter().filter_map(|operation| match operation {
+            DeployOperation::ReplaceContainer(replacement) => Some((
+                QualifiedService::new(namespace.clone(), replacement.spec.name.clone()),
+                &replacement.spec,
+            )),
+            DeployOperation::RunContainer { spec, .. } => Some((
+                QualifiedService::new(namespace.clone(), spec.name.clone()),
+                spec,
+            )),
+            DeployOperation::RemoveContainer { .. }
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        }))
+        .collect();
+    retired
+        .into_iter()
+        .filter(|(_, retiring)| retiring.len() <= ployz_core::FENCED_RETIREMENTS)
+        .filter(|(service, _)| {
+            specs
+                .iter()
+                .all(|(of, spec)| of != service || one_target_per_hostname(spec))
+        })
+        .map(|(service, retiring)| {
+            let copies = || {
+                snapshot
+                    .containers
+                    .iter()
+                    .filter(|copy| copy.identity() == service)
+            };
+            let planned_in = copies()
+                .filter(|copy| *copy.rotation() == CopyRotation::In)
+                .map(|copy| copy.container_id)
+                .collect();
+            let in_snapshot = copies().map(|copy| copy.container_id).collect();
+            (
+                service,
+                super::cleanup::PlannedCopies {
+                    planned_in,
+                    retiring,
+                    in_snapshot,
+                },
+            )
+        })
+        .collect()
 }
 
 impl DeployPlan {
@@ -293,6 +400,39 @@ impl DeployPlan {
     pub(super) fn with_acks_unwritten(mut self, machines: &[MachineId]) -> Self {
         self.facts.unobserved_containers.extend(machines);
         self.facts.acks_unwritten.extend(machines);
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_skips_proxy_wait(mut self, services: &[QualifiedService]) -> Self {
+        let in_snapshot: BTreeSet<ContainerId> = self
+            .operations
+            .iter()
+            .filter_map(|operation| match operation {
+                DeployOperation::ReplaceContainer(replacement) => {
+                    Some(replacement.old_container_id)
+                }
+                DeployOperation::RemoveContainer { container_id, .. } => Some(*container_id),
+                DeployOperation::PrepareVolumes { .. }
+                | DeployOperation::WaitHealthy { .. }
+                | DeployOperation::RunContainer { .. }
+                | DeployOperation::StopContainer { .. }
+                | DeployOperation::UpdateContainer(_)
+                | DeployOperation::StopHook { .. }
+                | DeployOperation::RunHook { .. }
+                | DeployOperation::RemoveVolume { .. } => None,
+            })
+            .collect();
+        self.facts.skips_proxy_wait = services
+            .iter()
+            .map(|service| {
+                let copies = super::cleanup::PlannedCopies {
+                    in_snapshot: in_snapshot.clone(),
+                    ..Default::default()
+                };
+                (service.clone(), copies)
+            })
+            .collect();
         self
     }
 
@@ -808,6 +948,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
     let unasked_weighed = planned.unasked_weighed.clone();
+    let skips_proxy_wait = skips_proxy_wait(&planned.operations, snapshot, namespace);
     let placed_on = placed_on(&planned, snapshot, namespace);
     let moves = moves(&planned, snapshot, namespace);
     let preview = DeployPreview {
@@ -875,6 +1016,12 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                         .insert(copy.container_id, copy.machine_id);
                     serving
                 }),
+            without_hostname: snapshot
+                .containers
+                .iter()
+                .filter(|copy| !copy.resolved_spec.publishes_hostname())
+                .map(|copy| copy.container_id)
+                .collect(),
             dropped_large_packets: snapshot
                 .listing_gaps()
                 .filter(|gap| gap.large_packets)
@@ -900,6 +1047,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 })
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
+            skips_proxy_wait,
             strays: planned.strays,
             image_hints: crate::image::ImageHints::Unread,
         },

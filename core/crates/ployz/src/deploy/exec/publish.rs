@@ -1,7 +1,7 @@
 use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
-use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, RotationFailure};
+use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
@@ -10,7 +10,7 @@ use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
-    QualifiedService, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
+    QualifiedService, ResolvedServiceSpec, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
@@ -68,12 +68,11 @@ impl ListedPublishes {
     }
 }
 
-/// The old copies publishes took out of rotation, or that never went In. No proxy
-/// routes them, so they retire once the Deploy's Outcome is out.
 struct Retirement {
     copy: cleanup::Copy,
     ask: AnonymousVolumes,
     running: bool,
+    proxy_wait: ProxyWait,
 }
 
 #[derive(Default)]
@@ -86,11 +85,12 @@ impl Retiring {
 
     pub(super) fn abandon(&self, progress: &Progress, report: &super::report::Report<'_>) {
         for retirement in std::mem::take(&mut *self.0.lock().expect("retiring lock")) {
-            report.unfinished_removal(
+            report.unfinished_retirement(
                 progress,
                 &retirement.copy,
                 retirement.running,
                 Left::Interrupted,
+                false,
             );
         }
     }
@@ -125,13 +125,13 @@ impl Retiring {
             join_all(
                 copies
                     .iter()
-                    .map(|Retirement { copy, ask, running }| async {
+                    .map(|Retirement { copy, ask, running, proxy_wait }| async {
                         let (left, known_running) = if cancellation.is_cancelled() {
                             (Some(Left::Interrupted), *running)
                         } else {
                             tokio::select! {
                                 biased;
-                                removed = cleanup::remove(client, copy, *ask) => {
+                                removed = cleanup::remove(client, copy, proxy_wait.drain(), *ask) => {
                                     (left_unless_done(removed.map(cleanup::Rotated::from)), *running)
                                 }
                                 () = cancellation.cancelled() => (Some(Left::RemovalReplyInterrupted), false),
@@ -139,7 +139,19 @@ impl Retiring {
                         };
                         if let Some(left) = left {
                             left_any.store(true, std::sync::atomic::Ordering::Relaxed);
-                            report.unfinished_removal(progress, copy, known_running, left);
+                            let unrouted = known_running
+                                && tokio::select! {
+                                    biased;
+                                    () = cancellation.cancelled() => false,
+                                    dropped = every_proxy_dropped(client, copy) => dropped,
+                                };
+                            report.unfinished_retirement(
+                                progress,
+                                copy,
+                                known_running,
+                                left,
+                                unrouted,
+                            );
                         }
                     }),
             )
@@ -185,6 +197,7 @@ pub(super) enum Published {
     /// old copies, so those stay where they are.
     Gapped,
     Unconfirmed(cleanup::Unconfirmed),
+    DependentServersUnseen(Vec<MachineId>),
     /// The new copies are listed, but an old copy's Out was not seen through.
     OutUnconfirmed {
         error: ExecutionError,
@@ -206,6 +219,7 @@ pub(super) struct GroupCopies<'a> {
     pub(super) service: &'a QualifiedService,
     pub(super) new: Vec<(usize, MachineId, ContainerId)>,
     pub(super) old: Vec<(MachineId, ContainerId)>,
+    pub(super) dependent_servers: BTreeSet<MachineId>,
 }
 
 pub(super) async fn publish_group<C: MachineOperations>(
@@ -217,7 +231,12 @@ pub(super) async fn publish_group<C: MachineOperations>(
     cancellation: &CancellationToken,
     switched: impl AsyncFnOnce(Switch) -> Permission,
 ) -> Published {
-    let GroupCopies { service, new, old } = copies;
+    let GroupCopies {
+        service,
+        new,
+        old,
+        dependent_servers,
+    } = copies;
     let routed = shared.plan.routed(service);
     let gapped = if routed && !new.is_empty() {
         match route_new(
@@ -237,6 +256,24 @@ pub(super) async fn publish_group<C: MachineOperations>(
     } else {
         None
     };
+    if routed
+        && !new.is_empty()
+        && !dependent_servers.is_empty()
+        && !any_publishes_hostname(operations, &new)
+    {
+        let ids = new.iter().map(|(_, _, id)| *id).collect();
+        let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
+        match cleanup::wait_in_on(client, &dependent_servers, &ids, cancellation).await {
+            Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => waiting.done(),
+            Ok(cleanup::Waited::TimedOut(behind)) => {
+                return Published::DependentServersUnseen(behind.machines);
+            }
+            Ok(cleanup::Waited::Cancelled) => return Published::Cancelled,
+            Err(error) => {
+                return Published::Failed(machine_error(MachineAction::ReadRoutes, error));
+            }
+        }
+    }
     let switch = if new.is_empty() {
         Switch::NotNeeded
     } else if gapped.is_some() {
@@ -300,6 +337,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     service: service.clone(),
                     container_id: *container_id,
                     rotation: CopyRotation::Pending,
+                    publishes_hostname: shared.plan.publishes_hostname(container_id),
                 };
                 shared.report.leave_running(progress, &copy, left_by(error));
                 continue;
@@ -319,7 +357,9 @@ pub(super) async fn publish_group<C: MachineOperations>(
                 let copy = match copy {
                     OldCopy::Observed(copy) => copy,
                     OldCopy::Missing(container_id) => {
-                        if unrouted(client, &machine_id, service, &container_id).await {
+                        if !shared.plan.publishes_hostname(&container_id)
+                            || unrouted(client, &machine_id, service, &container_id).await
+                        {
                             checked.missing += 1;
                         } else {
                             drop(progress.step(StepName::StoppingOld, Some(&service.name)));
@@ -354,14 +394,17 @@ pub(super) async fn publish_group<C: MachineOperations>(
                         .flat_map(|gapped| gapped.machines.iter().copied())
                         .collect();
                     let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
+                    let judged = cleanup::Listed {
+                        ids: ids.clone(),
+                        publishes_hostname: copy.publishes_hostname,
+                    };
                     let left = match cleanup::wait_listed_beside(
                         client,
                         Some(&copy.machine_id),
                         service,
-                        ids,
+                        &judged,
                         &gaps,
                         cancellation,
-                        |_| {},
                     )
                     .await
                     {
@@ -407,19 +450,25 @@ pub(super) async fn publish_group<C: MachineOperations>(
         }
         return Published::Listed;
     }
+    let deadline = Instant::now() + cleanup::ACK_WAIT;
     let sent = join_all(
         outs.iter()
-            .map(|copy| cleanup::send_out(client, copy, EmptyPolicy::RequireOtherIn)),
+            .map(|copy| cleanup::send_out_retrying_last_in(client, copy, cancellation, deadline)),
     )
     .await;
     // An Out that may have landed but was never seen unlisted admits no
     // later rotation change, so the group does not publish.
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
+    let mut fenced = Vec::new();
+    let proxy_wait = shared.plan.proxy_wait(client, None, service, &ids).await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(None) => unlisting.push(copy),
-            Ok(Some(refusal)) => {
+            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
+                fenced.push(copy);
+            }
+            Ok(Ok(_)) => unlisting.push(copy),
+            Ok(Err(refusal)) => {
                 shared.report.unfinished_removal(
                     progress,
                     &copy,
@@ -450,9 +499,12 @@ pub(super) async fn publish_group<C: MachineOperations>(
         }
     }
     if !unlisting.is_empty() {
-        let ids: BTreeSet<ContainerId> = unlisting.iter().map(|copy| copy.container_id).collect();
+        let unlisted = cleanup::Listed {
+            ids: unlisting.iter().map(|copy| copy.container_id).collect(),
+            publishes_hostname: unlisting.iter().any(|copy| copy.publishes_hostname),
+        };
         let waiting = progress.step(StepName::WaitingForOldRoutes, Some(&service.name));
-        let unlisted = cleanup::wait_none_listed(client, service, &ids, cancellation).await;
+        let unlisted = cleanup::wait_none_listed(client, service, &unlisted, cancellation).await;
         let (left, error) = match unlisted.map(cleanup::Waited::failure) {
             Ok(Ok(())) => {
                 waiting.done();
@@ -492,11 +544,15 @@ pub(super) async fn publish_group<C: MachineOperations>(
     }
     // The group retires only once no proxy routes any of its old copies: one left
     // running, such as a copy a gap Server's proxy still routes, holds it switching.
-    let switched = unconfirmed.is_none() && gone.len() + missing == old.len();
-    if switched && !gone.is_empty() {
+    let switched = unconfirmed.is_none() && gone.len() + fenced.len() + missing == old.len();
+    if switched && !(gone.is_empty() && fenced.is_empty()) {
         retiring(operations, progress, &new);
     }
-    shared.retiring.add(gone.into_iter().map(|copy| {
+    let retirements = gone
+        .into_iter()
+        .map(|copy| (copy, ProxyWait::UntilUnlisted))
+        .chain(fenced.into_iter().map(|copy| (copy, ProxyWait::Skip)));
+    shared.retiring.add(retirements.map(|(copy, proxy_wait)| {
         let ask = asks
             .get(&copy.container_id)
             .copied()
@@ -505,6 +561,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
             running: running_old.contains(&copy.container_id),
             copy,
             ask,
+            proxy_wait,
         }
     }));
     match (unconfirmed, gapped) {
@@ -549,6 +606,19 @@ async fn unrouted<C: MachineOperations>(
         })
 }
 
+async fn every_proxy_dropped<C: MachineOperations>(client: &C, copy: &cleanup::Copy) -> bool {
+    client
+        .read_routes_once(None, &copy.service)
+        .await
+        .is_ok_and(|read| {
+            read.complete
+                && read.down.is_empty()
+                && cleanup::still_waiting(&read, &|routed| !routed.contains(&copy.container_id))
+                    .machines
+                    .is_empty()
+        })
+}
+
 /// Move each new copy that started beside the copy it replaces on to retiring it. A
 /// stop-first copy's old one already stopped, so its row stays where it is.
 fn retiring(
@@ -579,6 +649,9 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     copy: &cleanup::Copy,
     gaps: impl IntoIterator<Item = MachineId>,
 ) -> Option<cleanup::Unconfirmed> {
+    if !copy.publishes_hostname {
+        return None;
+    }
     let read = client
         .read_routes(Some(&copy.machine_id), &copy.service)
         .await
@@ -636,15 +709,16 @@ pub(super) async fn route_new<C: MachineOperations>(
     let brought = join_all(
         new.iter()
             .map(|(task, machine_id, container_id)| async move {
+                let spec = operation_at(operations, *task)
+                    .spec()
+                    .expect("a started copy has a spec");
                 let copy = cleanup::Copy {
                     machine_id: *machine_id,
                     service: service.clone(),
                     container_id: *container_id,
                     rotation: CopyRotation::Pending,
+                    publishes_hostname: spec.publishes_hostname(),
                 };
-                let spec = operation_at(operations, *task)
-                    .spec()
-                    .expect("a started copy has a spec");
                 let error =
                     match cleanup::bring_in(client, &copy, Some(shared.plan.run().clone())).await {
                         Ok(brought) => match brought.not_in() {
@@ -664,7 +738,10 @@ pub(super) async fn route_new<C: MachineOperations>(
     )
     .await;
     brought.into_iter().collect::<Result<Vec<()>, _>>()?;
-    let ids: BTreeSet<ContainerId> = new.iter().map(|(_, _, id)| *id).collect();
+    let ids = cleanup::Listed {
+        ids: new.iter().map(|(_, _, id)| *id).collect(),
+        publishes_hostname: any_publishes_hostname(operations, new),
+    };
     // The entry's view, which every group's publish shares: an old copy's owner, which
     // must see the new copies acked before it lets that copy Out, is asked on its own
     // before each Out.
@@ -688,26 +765,29 @@ pub(super) async fn route_new<C: MachineOperations>(
     }
 }
 
+fn any_publishes_hostname(
+    operations: &[DeployOperation],
+    new: &[(usize, MachineId, ContainerId)],
+) -> bool {
+    new.iter().any(|(task, _, _)| {
+        operation_at(operations, *task)
+            .spec()
+            .is_some_and(ResolvedServiceSpec::publishes_hostname)
+    })
+}
+
 async fn wait_new_routes<C: MachineOperations>(
     client: &C,
     service: &QualifiedService,
-    ids: &BTreeSet<ContainerId>,
+    ids: &cleanup::Listed,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Result<cleanup::Waited, RpcError> {
     let deadline = Instant::now() + cleanup::ACK_WAIT;
     let gaps = shared.plan.gaps();
     let late_gaps = {
-        let waited = cleanup::wait_listed_until(
-            client,
-            None,
-            service,
-            ids,
-            gaps,
-            cancellation,
-            |_| {},
-            deadline,
-        );
+        let waited =
+            cleanup::wait_listed_until(client, None, service, ids, gaps, cancellation, deadline);
         tokio::pin!(waited);
         tokio::select! {
             biased;
@@ -727,7 +807,6 @@ async fn wait_new_routes<C: MachineOperations>(
         ids,
         &gaps.union(&late_gaps).copied().collect(),
         cancellation,
-        |_| {},
         deadline,
     )
     .await

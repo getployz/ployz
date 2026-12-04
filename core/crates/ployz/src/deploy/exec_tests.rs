@@ -92,6 +92,7 @@ enum Call {
     Kill(MachineId, ContainerId),
     /// Gone behind the default drain.
     Remove(MachineId, ContainerId),
+    RemoveFenced(MachineId, ContainerId),
     /// Gone with no drain.
     Discard(MachineId, ContainerId),
     /// Gone with no drain, by the slot of a new Container of this kind.
@@ -322,6 +323,7 @@ struct Scripted {
     /// Once this move is applied, a route read sent to this Machine goes
     /// unanswered, as when it is cut off.
     cut_off_after: Option<(Move, MachineId)>,
+    down_after: Option<(Move, MachineId)>,
     /// This many entry route reads go unanswered before the next one answers.
     blipped_entry_reads: Mutex<usize>,
     timed_out_entry_reads: Mutex<usize>,
@@ -390,6 +392,7 @@ impl Scripted {
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
+            down_after: None,
             blipped_entry_reads: Mutex::new(0),
             timed_out_entry_reads: Mutex::new(0),
             unavailable_entry_reads: Mutex::new(0),
@@ -485,20 +488,30 @@ impl Scripted {
             ));
         }
         let lags = machine_id.is_some_and(|machine_id| self.lags(machine_id, true));
+        let mut down = self.down.clone();
+        down.extend(
+            (self.down_after.as_ref())
+                .filter(|(applied, _)| self.moves().contains(applied))
+                .map(|(_, machine)| *machine),
+        );
         Ok(RoutesBatch {
             services: services
                 .iter()
-                .map(|service| ServiceRoutes {
-                    service: service.clone(),
-                    routes: if lags {
+                .map(|service| {
+                    let mut routes = if lags {
                         self.before(service)
                     } else {
                         self.routes(service, true)
-                    },
+                    };
+                    routes.retain(|machine, _| !down.contains(machine));
+                    ServiceRoutes {
+                        service: service.clone(),
+                        routes,
+                    }
                 })
                 .collect(),
             complete: !self.incomplete,
-            down: self.down.clone(),
+            down,
         })
     }
 
@@ -939,6 +952,7 @@ impl Scripted {
                     now: self.now(machine_id, &container_id),
                     health: None,
                     verified: None,
+                    rotation_written: false,
                 });
             }
             Decision::Refused(refusal) => {
@@ -998,6 +1012,7 @@ impl Scripted {
                     now: self.now(machine_id, &container_id),
                     health: Some(verdict),
                     verified: None,
+                    rotation_written: false,
                 });
             }
         }
@@ -1027,6 +1042,7 @@ impl Scripted {
             now: self.now(machine_id, &container_id),
             health: routing.then_some(HealthVerdict::Healthy),
             verified: None,
+            rotation_written: true,
         })
     }
 
@@ -1119,6 +1135,7 @@ impl Scripted {
             } => {
                 let call = match (&container, drain) {
                     (ContainerLocator::Id(id), Drain::DEFAULT) => Call::Remove(machine, *id),
+                    (ContainerLocator::Id(id), Drain::FENCED) => Call::RemoveFenced(machine, *id),
                     (ContainerLocator::Id(id), Drain::NONE) => Call::Discard(machine, *id),
                     (ContainerLocator::Key(slot), Drain::NONE) => {
                         Call::DiscardSlot(machine, slot.kind)
@@ -1193,6 +1210,7 @@ impl Scripted {
                 now,
                 health,
                 verified: None,
+                rotation_written: false,
             })
         };
         let present = |container_id: &ContainerId| self.now(machine_id, container_id);
@@ -1227,7 +1245,7 @@ impl Scripted {
                     self.record(id, |copy| copy.stopped = true);
                 }
                 Call::Restart(_, id) => self.record(id, |copy| copy.stopped = false),
-                Call::Remove(_, id) | Call::Discard(_, id) => {
+                Call::Remove(_, id) | Call::RemoveFenced(_, id) | Call::Discard(_, id) => {
                     self.record(id, |copy| copy.present = false);
                     self.applied(Move::Gone(id));
                 }
@@ -1355,6 +1373,20 @@ impl CopyLifecycle for Scripted {
             Store::Fails => Err(unavailable("the store read failed")),
             Store::Silent => std::future::pending().await,
         }
+    }
+
+    async fn containers_in_own_store(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        Ok(self
+            .copies
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, copy)| copy.present)
+            .map(|(id, copy)| copy.proxied(id))
+            .collect())
     }
 
     async fn ensure_container(
@@ -1748,7 +1780,11 @@ fn spec(
         "update": {
             "order": "start_first",
             "monitor_millis": monitor_millis,
-        }
+        },
+        "ports": [{
+            "mode": "ingress", "hostname": "api.example.com", "load_balancer_port": 443,
+            "container_port": 80, "http_protocol": "http",
+        }],
     }))
     .unwrap();
     spec.pre_deploy = hook_timeout_millis.map(|timeout_millis| ployz_core::PreDeployHook {

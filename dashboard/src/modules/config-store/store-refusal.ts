@@ -42,6 +42,7 @@ export const runnerRefusal = (error: StoreRefused) => {
     case "not_found": return new NotFound(shown);
     case "conflict": return new Conflict(shown);
     case "invalid_argument": return new Validation({ message });
+    case "unavailable": return reason === undefined || !isRunnerReason(reason) ? new BuildGrantUnavailable({ cause: error }) : new Unavailable(shown);
     default: return new BuildGrantUnavailable({ cause: error });
   }
 };
@@ -52,7 +53,8 @@ export const RUNNER_REASONS = {
   not_wanted: "This build already checked in or is no longer wanted.",
   no_rule: "This build runs under no automatic deploy rule.",
   other_commit: "This run checked out another commit than the one its build pins.",
-  servers_lack: "GitHub builds under an automatic deploy rule need a newer Ployz on your servers.",
+  starting: "Ployz was still starting this push's builds when the run stopped waiting for them. Deploy again to build it.",
+  servers_lack: "Your servers can't seal this build's secrets yet: they're missing the Cluster's Sealing Key. Give them access to it, or recover it.",
   other_service: "The grant asks for another Service than its build's.",
   other_repository: "The token is for another repository",
   other_workflow: "The token is for another workflow or branch",

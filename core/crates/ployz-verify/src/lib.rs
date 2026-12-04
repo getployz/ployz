@@ -25,6 +25,8 @@ mod bound_work;
 #[cfg(test)]
 mod bridge_notes;
 #[cfg(test)]
+mod build_cohort;
+#[cfg(test)]
 mod build_handoff;
 #[cfg(test)]
 mod caddy_load;
@@ -44,6 +46,8 @@ mod machine_order;
 mod member_removal;
 #[cfg(test)]
 mod pool_ownership;
+#[cfg(test)]
+mod published_acks;
 #[cfg(test)]
 mod region_placement;
 #[cfg(test)]

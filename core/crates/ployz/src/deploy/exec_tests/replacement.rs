@@ -1259,6 +1259,8 @@ async fn a_removal_beside_a_copy_on_an_unobserved_server_takes_the_live_copy_out
             reason:
                 "machine-3 didn't answer, the next full deploy removes its copy once it is back"
                     .into(),
+            unrouted: false,
+            unanswered: false,
         }]
     );
     client.assert_done();
@@ -1312,6 +1314,8 @@ async fn a_pending_copy_is_removed_beside_a_copy_on_an_unobserved_server() {
             reason:
                 "machine-3 didn't answer, the next full deploy removes its copy once it is back"
                     .into(),
+            unrouted: false,
+            unanswered: false,
         }]
     );
     client.assert_done();

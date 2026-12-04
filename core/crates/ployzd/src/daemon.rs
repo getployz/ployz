@@ -40,7 +40,7 @@ use crate::{
         InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
         RecordOwnerStopped, StoreError,
     },
-    machine_api::{EndsOnShutdown, MachineApi},
+    machine_api::{EndsOnShutdown, Listener, MachineApi},
     machine_api_socket::MachineApiSocket,
     management::{self, ManagementConfig},
     network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
@@ -258,6 +258,10 @@ impl Daemon {
         };
         let mut network =
             NetworkPlane::start(&local_record, &config.data_dir, specs.clone()).await?;
+        let listener = match config.machine_api_address {
+            None => Listener::Mesh,
+            Some(_) => Listener::Open,
+        };
         let machine_api_listener = match config
             .machine_api_address
             .or_else(|| network.as_ref().map(NetworkPlane::machine_api_address))
@@ -317,6 +321,8 @@ impl Daemon {
             ),
             (runtime, _) => runtime,
         };
+        let (route_publishes, published_routes) =
+            tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
         let serving_local = planes::serving_local(
             local.clone(),
             containers.clone(),
@@ -326,7 +332,8 @@ impl Daemon {
         let serving_local = match config.containers {
             ContainerMode::Absent => serving_local.without_docker_or_volume_plugin(),
             ContainerMode::Auto => serving_local,
-        };
+        }
+        .with_published_routes(published_routes.clone());
         let ingest = ImageIngest::new(
             config.containerd_socket.clone(),
             containers.as_ref().map(ContainerRuntime::local_docker),
@@ -353,8 +360,6 @@ impl Daemon {
         let builds_cleaned = builds.cleaned();
         builds.follow(local.watch());
         let (endpoint_chooser, endpoint_choices) = tokio::sync::mpsc::channel(8);
-        let (route_publishes, published_routes) =
-            tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
         let paths = network
             .as_ref()
             .map(NetworkPlane::paths)
@@ -371,6 +376,8 @@ impl Daemon {
             machine_api = machine_api.with_machines(link.view.clone());
         }
         let machine_api = machine_api.build();
+        let tcp_machine_api =
+            EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
@@ -439,7 +446,7 @@ impl Daemon {
                     optional_plane(machine_api_listener, &shutdown, |listener| async {
                         rpc_server()
                             .serve_with_incoming_shutdown(
-                                machine_api.clone(),
+                                tcp_machine_api.clone(),
                                 TcpListenerStream::new(listener),
                                 shutdown.clone().cancelled_owned(),
                             )

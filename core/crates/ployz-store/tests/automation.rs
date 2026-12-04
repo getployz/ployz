@@ -8,8 +8,8 @@
 use ployz_core::{RpcErrorCode, ServiceName};
 use ployz_store::testing::backend::PinAs;
 use ployz_store::{
-    Actor, Automated, Change, Command, ConfigStore, Edit, EnvironmentRef, Publish, SettingPath,
-    SystemEvent, Trusted, Written,
+    Actor, Automated, Change, Command, ConfigStore, Edit, EnvironmentRef, GithubCohort, Publish,
+    SettingPath, SystemEvent, Trusted, Written,
 };
 use serde_json::json;
 
@@ -1398,90 +1398,6 @@ fn approve_rule(
     let prior = kept_rule(store, who).map(|(id, generation, _)| (id, generation));
     let rule = signed_rule(store, who, (9, generation, "main"), true);
     save_with_rule(store, who, &staged_version(store, who), (rule, prior))
-}
-
-type SignedRule = Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>;
-
-/// `generation` of rule `id` on `branch` over web's and api's settings: the latest Saved
-/// revision's, or with `staged` what a Save would save.
-fn signed_rule(
-    store: &ConfigStore,
-    who: &Actor,
-    (id, generation, branch): (u8, u64, &str),
-    staged: bool,
-) -> SignedRule {
-    use ployz_core::authority::rule::{
-        BuildPolicy, Builder, GithubSource, PolicyCache, RuleEvent, RuleService, RuleSource,
-        Runner, template,
-    };
-    use ployz_core::authority::{AutoDeployRule, RuleId, Signed, Signer, SignerKey, Timestamp};
-    let view = store
-        .read(
-            who,
-            &ployz_store::RuleQuery {
-                environment: EnvironmentRef::default(),
-                staged,
-            },
-        )
-        .unwrap();
-    let signer = Signer::from_seed(&[7; 32]);
-    let services = ["api", "web"]
-        .into_iter()
-        .map(|name| {
-            let spec = view
-                .target
-                .iter()
-                .find(|spec| spec.name.as_str() == name)
-                .unwrap();
-            RuleService {
-                name: spec.name.clone(),
-                template: template(spec, &view.namespace).unwrap(),
-                policy: {
-                    let source = view
-                        .sources
-                        .iter()
-                        .find(|source| source.service == spec.name)
-                        .unwrap();
-                    Some(BuildPolicy::derive(
-                        &source.root_dir,
-                        &source.build,
-                        spec,
-                        ["linux/amd64".to_owned()].into(),
-                        PolicyCache::Off,
-                    ))
-                },
-                secrets: None,
-                seeded: None,
-                image_from: None,
-            }
-        })
-        .collect();
-    let rule = AutoDeployRule {
-        proposal: None,
-        preview: None,
-        cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
-        rule: RuleId::from_bytes([id; 16]),
-        generation,
-        namespace: view.namespace,
-        machines: Vec::new(),
-        source: RuleSource::Github(GithubSource {
-            repository_id: 11,
-            owner_id: 1,
-            repository: "acme/web".into(),
-            branch: branch.into(),
-            workflow: ".github/workflows/ployz-build.yml".into(),
-            events: vec![RuleEvent::Push],
-            builder: Builder::pinned(),
-            runner: Runner::GithubHosted,
-        }),
-        services,
-        issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
-        ended: false,
-        signer: SignerKey::Device(ployz_core::DeviceKey::from_bytes(
-            *signer.public().as_bytes(),
-        )),
-    };
-    Box::new(Signed::sign(&rule, &signer).unwrap())
 }
 
 /// Save what is staged at review `version` with `rule`, which the Save's tap signed
@@ -3140,5 +3056,211 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
     assert_eq!(
         unsigned(&store, &who),
         [("api".to_owned(), ployz_store::Needs::Rebuild)]
+    );
+}
+
+fn push_run(run_id: u64) -> ployz_store::GithubRun {
+    ployz_store::GithubRun {
+        run_id,
+        run_url: format!("https://github.com/acme/web/actions/runs/{run_id}"),
+        workflow_ref: "getployz/build/.github/workflows/build.yml@refs/tags/v1".into(),
+        repository: backend::repo_name("acme/web"),
+        installation_id: 7,
+        push: Some(true),
+        attempt: Some(ATTEMPT.into()),
+    }
+}
+
+fn push_claims(run_id: u64) -> ployz_store::GithubClaims {
+    ployz_store::GithubClaims {
+        repository_id: "11".into(),
+        workflow_ref: "acme/web/.github/workflows/ployz-build.yml@refs/heads/main".into(),
+        job_workflow_ref: "getployz/build/.github/workflows/build.yml@refs/tags/v1".into(),
+        run_id: run_id.to_string(),
+        event_name: "push".into(),
+    }
+}
+
+#[test]
+fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let close = |commit, late| store.github_close_cohort(&push_claims(77), commit, late);
+    assert_eq!(close(H1, false).unwrap(), GithubCohort::Waiting);
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    store.github_dispatched(&api, &run).unwrap();
+    assert_eq!(close(H1, false).unwrap(), GithubCohort::Waiting);
+    store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
+
+    assert_eq!(close(H2, false).unwrap(), GithubCohort::Waiting);
+    let other = close(H2, true).unwrap_err();
+    assert_eq!(other.code, RpcErrorCode::Conflict);
+    assert_eq!(other.details.get("reason"), Some(&json!("other_commit")));
+    assert_eq!(
+        close(H1, false).unwrap(),
+        GithubCohort::Closed {
+            builds: vec![api.clone(), web.clone()],
+            timed_out: false,
+        }
+    );
+    assert!(store.github_cohort_closed(77).unwrap());
+    for id in [&api, &web] {
+        let build = match store.github_build(id).unwrap() {
+            ployz_store::GithubHandOff::Held(build) => *build,
+            ployz_store::GithubHandOff::PassedOn { why } => panic!("passed on: {why}"),
+        };
+        assert!(build.accepted, "{id} is accepted");
+    }
+    assert_eq!(close(H1, true).unwrap_err().code, RpcErrorCode::Conflict);
+}
+
+#[test]
+fn a_build_handed_to_a_run_while_it_checks_in_is_taken_by_that_check_in() {
+    if std::env::var_os("PLOYZ_STORE_TEST_POSTGRES").is_none() {
+        return;
+    }
+    let url = backend::fresh_url(&tempfile::tempdir().unwrap());
+    let (store, who) = shop_on(ConfigStore::open(&url, backend::key()).unwrap());
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    store.github_starts_recorded(&pushed, ATTEMPT).unwrap();
+
+    let mut other = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    let mut held = other.transaction().unwrap();
+    held.execute(
+        "UPDATE config_environment SET working_revision = working_revision WHERE id = $1",
+        &[&"00000000-0000-4000-8000-000000000002"],
+    )
+    .unwrap();
+    let queued = |writes: i64| {
+        let waiting = "SELECT COUNT(*) FROM pg_stat_activity \
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        while backend::count(&url, waiting) < writes {}
+    };
+    let (handed, closed) = std::thread::scope(|threads| {
+        let handed = threads.spawn(|| store.github_dispatched(&api, &run));
+        queued(1);
+        let closed = threads.spawn(|| store.github_close_cohort(&push_claims(77), H1, true));
+        queued(2);
+        held.rollback().unwrap();
+        (handed.join().unwrap(), closed.join().unwrap())
+    });
+
+    assert_eq!(handed.unwrap(), ployz_store::GithubRecorded::Held);
+    assert_eq!(
+        closed.unwrap(),
+        GithubCohort::Closed {
+            builds: vec![api, web],
+            timed_out: false,
+        }
+    );
+}
+
+#[test]
+fn only_the_first_deployment_to_find_a_run_ended_reruns_it_and_only_once() {
+    let (store, _) = shop();
+    let first = store.github_claim_rerun(77, 1).unwrap();
+    assert_eq!(first, ployz_store::GithubRerun { won: true, from: 1 });
+    assert_eq!(
+        store.github_claim_rerun(77, 1).unwrap(),
+        ployz_store::GithubRerun {
+            won: false,
+            from: 1
+        }
+    );
+    assert_eq!(
+        store.github_claim_rerun(77, 2).unwrap(),
+        ployz_store::GithubRerun {
+            won: false,
+            from: 1
+        },
+        "the rerun's own attempt ending is not run again"
+    );
+}
+
+#[test]
+fn a_run_that_checks_in_late_with_no_build_is_told_none_is_coming() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let refused = store
+        .github_close_cohort(&push_claims(78), H1, true)
+        .expect_err("no build follows run 78");
+    assert_eq!(refused.code, ployz_core::RpcErrorCode::NotFound);
+    assert_eq!(
+        refused.details.get("reason"),
+        Some(&serde_json::json!("no_build"))
+    );
+
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let late = store
+        .github_close_cohort(&push_claims(78), H1, true)
+        .expect_err("its builds were still starting");
+    assert_eq!(late.code, RpcErrorCode::Unavailable);
+    assert_eq!(late.details.get("reason"), Some(&json!("starting")));
+}
+
+#[test]
+fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
+    store.github_begin(&pushed, ATTEMPT).unwrap();
+    let run = push_run(77);
+    store.github_dispatched(&web, &run).unwrap();
+    assert_eq!(
+        store
+            .github_close_cohort(&push_claims(77), H1, true)
+            .unwrap(),
+        GithubCohort::Closed {
+            builds: vec![web],
+            timed_out: true,
+        }
+    );
+    assert_eq!(
+        store.github_dispatched(&api, &run).unwrap(),
+        ployz_store::GithubRecorded::Refused
+    );
+    let ployz_store::View::BuildLog(log) = store
+        .read(
+            &who,
+            &ployz_store::Query::BuildLog(ployz_store::BuildLogQuery {
+                deployment: pushed,
+                service: ServiceName::parse("api").unwrap(),
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("a build log")
+    };
+    assert_eq!(log.build.status, ployz_store::BuildStatus::Pending);
+    assert_eq!(
+        log.build.message.as_deref(),
+        Some(ployz_store::COHORT_CLOSED)
     );
 }

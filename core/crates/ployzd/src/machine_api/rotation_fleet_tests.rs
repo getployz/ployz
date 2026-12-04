@@ -709,6 +709,12 @@ fn spec(name: &str) -> ResolvedServiceSpec {
     let mut spec = spec_with_sources(Vec::new());
     spec.name = ployz_core::ServiceName::parse(name).unwrap();
     spec.update.monitor_millis = Some(0);
+    spec.ports = vec![ployz_core::PortPublication::Ingress {
+        hostname: ployz_core::IngressHost::parse(format!("{name}.example.com")).unwrap(),
+        load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
+        container_port: std::num::NonZeroU16::new(80).unwrap(),
+        http_protocol: ployz_core::HttpProtocol::Http,
+    }];
     spec
 }
 
@@ -884,6 +890,16 @@ fn rotation_of(reply: &EnsuredContainer) -> CopyRotation {
     observed.rotation().clone()
 }
 
+fn wrote_rotation(reply: &EnsuredContainer) -> bool {
+    matches!(
+        reply,
+        EnsuredContainer::Ensured {
+            rotation_written: true,
+            ..
+        }
+    )
+}
+
 fn ensured(reply: &EnsuredContainer) {
     assert!(
         matches!(reply, EnsuredContainer::Ensured { .. }),
@@ -911,6 +927,7 @@ async fn out_with_an_acked_sibling() {
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
 
     ensured(&reply);
+    assert!(wrote_rotation(&reply), "{reply:?}");
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
     assert!(fleet.node(0).running(a), "Out keeps the Container running");
 }
@@ -1103,6 +1120,7 @@ async fn in_for_an_out_copy_then_repeated_out() {
 
     let repeat = ensure(node, out(a, false, Some(CopyRotation::In))).await;
     ensured(&repeat);
+    assert!(!wrote_rotation(&repeat), "{repeat:?}");
     assert_eq!(rotation_of(&repeat), CopyRotation::Out);
 }
 

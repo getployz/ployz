@@ -802,12 +802,11 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
             "X-Forwarded-Proto": [scheme],
         }}},
         // A slow upstream holds more requests open, so least_conn sends it fewer new ones.
-        // Retry failed requests up to 3 times against other available upstreams.
-        "load_balancing": {"selection_policy": {"policy": "least_conn"}, "retries": 3},
+        "load_balancing": {"selection_policy": {"policy": "least_conn"}, "retries": retries(endpoints.len())},
         // Passive health checking: an upstream failing max_fails requests within
         // fail_duration is skipped until they expire, so one stray error never ejects a
         // Service's only upstream.
-        "health_checks": {"passive": {"fail_duration": nanos(Duration::from_secs(30)), "max_fails": 2}},
+        "health_checks": {"passive": {"fail_duration": nanos(Duration::from_secs(30)), "max_fails": MAX_FAILS}},
         // A powered-off upstream's Machine never answers the dial; give up fast and retry
         // another. A request sent on an idle kept-alive connection to it still waits about
         // 14s for retransmits. An upstream that accepts but never answers would keep its
@@ -820,6 +819,15 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
             "response_header_timeout": nanos(Duration::from_secs(60)),
         },
     })
+}
+
+const MAX_FAILS: usize = 2;
+
+/// A fenced upstream refuses each dial at once and so holds no request, which `least_conn`
+/// then prefers until passive health skips it after [`MAX_FAILS`] failures: `d` fenced
+/// upstreams fail `MAX_FAILS·d` dials before one reaches a live copy.
+fn retries(upstreams: usize) -> usize {
+    (MAX_FAILS * upstreams.saturating_sub(1)).clamp(3, MAX_FAILS * ployz_core::FENCED_RETIREMENTS)
 }
 
 /// Caddy reads a bare number as nanoseconds.
