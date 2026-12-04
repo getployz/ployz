@@ -63,8 +63,8 @@ computer's device, and the device signs every deploy.
 4. Run `ployz get web.domains` for the address, like `web.anon-56br6lsh.ployz.app`.
 
 Volumes and secret variables work too, since the device signs them. Only that device signs in a
-sandbox: a deploy without its signature, such as one through Ployz's MCP tools, is refused, and you deploy
-from that computer instead. To add another server, run
+sandbox: a deploy that needs a new signature, such as one through Ployz's MCP tools, is refused,
+and you deploy from that computer instead. To add another server, run
 `ployz server add root@HOST2 --accept-new-host-key` the same way: `PLOYZ_CONNECT` lets this computer approve its join
 on the first server.
 
@@ -76,8 +76,9 @@ The organization, its servers and its projects are theirs now, and they become i
 agent's key keeps working for 90 more days, and the servers keep trusting the agent's device.
 
 To keep the agent working for you, have it sign in as you. It runs `ployz login` without
-`PLOYZ_KEY` and gives you the link. Approve it, and from then on its deploys are yours: signed by
-the device your servers already trust, with nothing to approve.
+`PLOYZ_KEY` and gives you the link, then `ployz login --wait`. Approve it, and check that `ployz
+status` names you and the kept organization; if not, `ployz org use <organization>`. From then on
+its deploys are yours: signed by the device your servers already trust, with nothing to approve.
 
 Your servers trust only the agent's device until you approve your passkey on them. Copy the
 `ployz device approve …` command **Account** shows beside your passkey, and have the agent run it

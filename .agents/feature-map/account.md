@@ -302,7 +302,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-35 Get an Agent sandbox without an account
 - **Surface:** CLI
 - **Reach:** `curl -fsS -X POST <local>/api/agent/signup`; repeat 6 times within an hour from one address
-- **Proof:** the reply has a `key` of `sandbox_` and 64 hex digits, `organization`, `claimUrl` and `expiresAt` 24 hours out; `PLOYZ_KEY=<key> ployz status` acts in an Organization named Agent sandbox; with `PLOYZ_CONNECT=ssh://root@HOST`, `ployz server add root@HOST --accept-new-host-key` founds a Cluster that trusts this computer's device, `ployz deploy --yes` of an image, a Volume and a secret variable is signed by that device and asks nobody, an unsigned deploy (the `deploy` tool of `ployz mcp` after an image change) is refused with where to sign it, and `ployz server add root@HOST2 --accept-new-host-key` joins a second Server, even run under `timeout`; `sudo ployz server add` on the Server with only the key is refused for its missing first key; `ployz key add --ci` with the key set is refused; the sixth call answers `429`
+- **Proof:** the reply has a `key` of `sandbox_` and 64 hex digits, `organization`, `claimUrl` and `expiresAt` 24 hours out; `PLOYZ_KEY=<key> ployz status` acts in an Organization named Agent sandbox; with `PLOYZ_CONNECT=ssh://root@HOST`, `ployz server add root@HOST --accept-new-host-key` founds a Cluster that trusts this computer's device, `ployz deploy --yes` of an image, a Volume and a secret variable is signed by that device and asks nobody, an unsigned deploy (the `deploy` tool of `ployz mcp` after an image change) is refused with where to sign it, and `ployz server add root@HOST2 --accept-new-host-key` joins a second Server, even run under `timeout`; after the claim, a deploy with the key waits for approval, and once the agent's `ployz login` (without `PLOYZ_KEY`) is approved, its `ployz deploy --yes` asks nobody; `sudo ployz server add` on the Server with only the key is refused for its missing first key; `ployz key add --ci` with the key set is refused; the sixth call answers `429`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud --bare --machines 2`, `server add` with the sandbox key)
 - **Compat:** none
@@ -311,7 +311,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-36 Keep a sandbox with its claim link
 - **Surface:** dashboard
 - **Reach:** open `claimUrl` (`/claim/<secret>`) signed in → **Keep this Organization**; open it again; open a 25-hour-old one; open a bogus secret
-- **Proof:** you become Owner on **Members** and its projects and servers are yours; the agent token keeps working (90 days); reopening reads **Someone already kept this sandbox**; old reads **This sandbox expired**; bogus reads **No sandbox at this link**; after a claim a deploy with the sandbox key asks a person; once the agent's `ployz login` (without `PLOYZ_KEY`) is approved, its `ployz deploy --yes` asks nobody
+- **Proof:** you become Owner on **Members** and its projects and servers are yours; the agent token keeps working (90 days); reopening reads **Someone already kept this sandbox**; old reads **This sandbox expired**; bogus reads **No sandbox at this link**; after a claim a deploy with the sandbox key asks a person
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
