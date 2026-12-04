@@ -113,21 +113,8 @@ pub(crate) fn slot_builder(slot: usize) -> String {
     }
 }
 
-pub(crate) fn retired_builder(slot: usize) -> String {
-    let retired = format!("ployz-free-{}", rustix::process::getuid().as_raw());
-    match slot {
-        0 => retired,
-        slot => format!("{retired}-{slot}"),
-    }
-}
-
-pub(crate) fn slot_builders(slot: usize) -> [String; 2] {
-    [slot_builder(slot), retired_builder(slot)]
-}
-
-/// Whether `volume` is the build cache of a Ployz builder, any user's and any slot's, a
-/// retired Free Build's included: Ployz's own, not data. Its node is `<uid>0`, or `<uid>-<slot>0`
-/// for slots 1 to 255, after `free-` for a Free Build's.
+/// Whether `volume` is the build cache of a Ployz builder, any user's and any slot's:
+/// Ployz's own, not data. Its node is `<uid>0`, or `<uid>-<slot>0` for slots 1 to 255.
 #[must_use]
 pub fn is_builder_cache(volume: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
@@ -143,7 +130,6 @@ pub fn is_builder_cache(volume: &str) -> bool {
     };
     volume
         .strip_prefix("buildx_buildkit_ployz-")
-        .map(|rest| rest.strip_prefix("free-").unwrap_or(rest))
         .and_then(|rest| rest.strip_suffix("_state"))
         .is_some_and(|node| match node.split_once('-') {
             // Buildx appends `0` to the builder name, so a slot's node is `<slot>0`.

@@ -2141,37 +2141,6 @@ async fn an_outside_build_refuses_an_invalid_deployment_and_an_unbuildable_place
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-fn a_retired_free_builds_receipt_serves_no_service() {
-    let (root, _, _) = fixture();
-    let one = ServiceName::parse("one").unwrap();
-    let captured =
-        crate::sdk::preparation::capture(input(&root, vec![git("one", "dockerfile")])).unwrap();
-    let (fingerprint, _) = captured.fingerprints.get(&one).unwrap().clone();
-    let receipt = |free: bool| {
-        let mut receipt = json!({
-            "fingerprint": fingerprint,
-            "variables": "all",
-            "image": {"reference": format!("sha256:{}", "1".repeat(64)), "tags": [],
-                "platforms": ["linux/amd64"], "location": "unused"},
-            "machine_id": machine('a', "builder").machine.id,
-        });
-        if free {
-            receipt["free"] = json!({"image": format!("sha256:{}", "1".repeat(64)),
-                "mac": "0".repeat(64)});
-        }
-        serde_json::from_value::<crate::sdk::BuildReceipt>(receipt).unwrap()
-    };
-    for (free, reused) in [(true, false), (false, true)] {
-        let mut prepared = input(&root, vec![git("one", "dockerfile")]);
-        prepared.build_receipts = BTreeMap::from([(one.clone(), vec![receipt(free)])]);
-        let reusable = crate::sdk::preparation::capture(prepared).unwrap().reusable;
-        assert_eq!(reusable.len(), usize::from(reused), "free receipt {free}");
-    }
-    fs::remove_dir_all(root).unwrap();
-}
-
 /// Two slow destinations take both of the founder's slots. A destination that reports
 /// every layer received frees its slot while its pull still runs, so a third is served
 /// meanwhile; one that predates the report holds its slot until its pull ends.

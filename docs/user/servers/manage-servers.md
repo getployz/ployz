@@ -908,6 +908,22 @@ instead: Ployz names it and says why, upgrades the rest, exits 3, and prints the
 upgrades the skipped servers once they're free. A server already upgrading isn't upgraded twice;
 the command follows the upgrade that's running.
 
+### Upgrading a server from 0.4.0-beta.5 or earlier
+
+Earlier releases left build containers, a build cache and unnamed images that Ployz no longer
+removes. Once the server runs the new release, run this as root on it:
+
+```sh
+for builder in $(docker buildx ls --format '{{.Name}}' 2>/dev/null | grep '^ployz-free-'); do
+  docker buildx rm "$builder" || true
+done
+docker ps -aq --filter name=buildx_buildkit_ployz-free- | xargs -r docker rm -f || true
+docker volume ls -q --filter name=buildx_buildkit_ployz-free- | xargs -r docker volume rm || true
+docker image prune --force --filter label=ployz.build.free=true || true
+```
+
+It's safe to run again: each line skips what's already gone.
+
 ## Servers on different versions
 
 Ployz Cloud and the CLI keep working with servers that run an older Ployz release, back to the

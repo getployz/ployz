@@ -724,49 +724,9 @@ fn label_cache(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
 }
 
 fn discard(docker: &Docker<'_>, slot: usize) -> Result<(), BuildError> {
-    crate::slot_builders(slot).iter().try_for_each(|builder| {
-        match owned(docker, &container(builder))? {
-            Some(id) => tear_down(docker, &id),
-            None => Ok(()),
-        }
-    })?;
-    remove_retired_cache(docker, slot);
-    Ok(())
-}
-
-/// A retired Free Build's cache in `slot`, removed only when it carries this user's
-/// label, as every cache Ployz made does.
-fn remove_retired_cache(docker: &Docker<'_>, slot: usize) {
-    let retired = format!("{}_state", container(&crate::retired_builder(slot)));
-    let removed = docker
-        .run(
-            "list a retired build cache",
-            &[
-                "volume",
-                "ls",
-                "--filter",
-                &format!("label={OWNER_LABEL}={}", owner()),
-                "--filter",
-                &format!("name={retired}"),
-                "--format",
-                "{{.Name}}",
-            ],
-            Streams::Captured,
-        )
-        .and_then(|listed| {
-            if !listed.lines().any(|name| name.trim() == retired) {
-                return Ok(());
-            }
-            docker
-                .run(
-                    "remove a retired build cache",
-                    &["volume", "rm", &retired],
-                    Streams::Captured,
-                )
-                .map(drop)
-        });
-    if let Err(error) = removed {
-        tracing::warn!(%error, volume = %retired, "Could not remove a retired build cache");
+    match owned(docker, &container(&crate::slot_builder(slot)))? {
+        Some(id) => tear_down(docker, &id),
+        None => Ok(()),
     }
 }
 
@@ -1166,7 +1126,7 @@ impl Lock {
                 .collect::<std::collections::BTreeSet<_>>()
         };
         let named = |slot: usize, suffix: &str| {
-            crate::slot_builders(slot).map(|builder| format!("{}{suffix}", container(&builder)))
+            format!("{}{suffix}", container(&crate::slot_builder(slot)))
         };
         let mut found = Self::known_slots(&policy.state_directory);
         // A cache clear runs in the caller's environment, and another
@@ -1192,18 +1152,16 @@ impl Lock {
                     // A cache clear also names a container another made under
                     // any of a slot's names, so it visits that slot too.
                     if caches
-                        && crate::slot_builders(slot)
+                        && slot_names(&crate::slot_builder(slot))
                             .iter()
-                            .flat_map(|builder| slot_names(builder))
-                            .any(|name| listed.contains(&name))
+                            .any(|name| listed.contains(name))
                     {
                         found.push(slot);
                         continue;
                     }
-                    for worker in named(slot, "") {
-                        if listed.contains(&worker) && owned(&docker, &worker)?.is_some() {
-                            found.push(slot);
-                        }
+                    let worker = named(slot, "");
+                    if listed.contains(&worker) && owned(&docker, &worker)?.is_some() {
+                        found.push(slot);
                     }
                 }
                 Ok(())
@@ -1224,11 +1182,10 @@ impl Lock {
                 )
                 .map(|listed| {
                     let listed = names(&listed);
-                    found.extend((0..=usize::from(u8::MAX)).filter(|&slot| {
-                        named(slot, "_state")
-                            .iter()
-                            .any(|cache| listed.contains(cache))
-                    }));
+                    found.extend(
+                        (0..=usize::from(u8::MAX))
+                            .filter(|&slot| listed.contains(&named(slot, "_state"))),
+                    );
                 })
         } else {
             Ok(())
@@ -1306,22 +1263,18 @@ impl Lock {
         };
         // This environment names no other Docker. Docker failing to answer is
         // reported by the attempt itself. One listing finds which names exist.
-        let builders = crate::slot_builders(self.slot);
-        let mut listing = vec!["ps", "--all", "--format", "{{.Names}}"];
-        let filters = builders
-            .iter()
-            .map(|builder| format!("name={builder}"))
-            .collect::<Vec<_>>();
-        for filter in &filters {
-            listing.extend(["--filter", filter]);
-        }
+        let builder = crate::slot_builder(self.slot);
+        let filter = format!("name={builder}");
         let listed = docker
-            .run("list build containers", &listing, Streams::Captured)
+            .run(
+                "list build containers",
+                &["ps", "--all", "--format", "{{.Names}}", "--filter", &filter],
+                Streams::Captured,
+            )
             .ok()?;
         let listed = listed.lines().map(str::trim).collect::<Vec<_>>();
-        builders
-            .iter()
-            .flat_map(|builder| slot_names(builder))
+        slot_names(&builder)
+            .into_iter()
             .filter(|name| listed.contains(&name.as_str()))
             .find(|name| holder(&docker, name).is_ok_and(|holder| holder == Holder::Other))
     }
@@ -1361,7 +1314,6 @@ impl Lock {
     ) -> Result<(), BuildError> {
         let path = self.directory.join(lock_file(self.slot));
         let name = self.name();
-        let builders = crate::slot_builders(self.slot);
         let quarantined = |observed: String| {
             BuildError::Quarantined(format!(
                 "builder {name} stays quarantined: the Build that last used it never confirmed its end, and {observed}. A later Build, daemon start or cache clear recovers it once that changes; its mark is {}",
@@ -1369,17 +1321,9 @@ impl Lock {
             ))
         };
         let mark = crate::owner::Mark::parse(&fs::read_to_string(&path).map_err(lock_error)?);
-        let mut survivors = Vec::new();
-        for builder in &builders {
-            for survivor in mark
-                .survivors(builder)
-                .map_err(|error| quarantined(format!("its processes could not be read: {error}")))?
-            {
-                if !survivors.contains(&survivor) {
-                    survivors.push(survivor);
-                }
-            }
-        }
+        let mut survivors = mark
+            .survivors(&name)
+            .map_err(|error| quarantined(format!("its processes could not be read: {error}")))?;
         if owned_here {
             let here = crate::owner::Process::current().map_err(|error| {
                 quarantined(format!("its processes could not be read: {error}"))
@@ -1428,19 +1372,13 @@ impl Lock {
                 recorder: Some(&recorder),
             };
             // Ask Docker itself, not a Buildx configuration the attempt may not have shared.
-            builders
-                .iter()
-                .try_for_each(|name| {
-                    std::iter::once(container(name))
-                        .chain(HELPERS.iter().map(|helper| format!("{name}-{helper}")))
-                        .try_for_each(|held| match holder(&docker, &held)? {
-                            // Only a worker has a bridge to delete.
-                            Holder::Ployz(id) if held.starts_with(WORKER_PREFIX) => {
-                                tear_down(&docker, &id)
-                            }
-                            Holder::Ployz(id) => docker.remove_container(&id),
-                            Holder::Nobody | Holder::Other => Ok(()),
-                        })
+            slot_names(&name)
+                .into_iter()
+                .try_for_each(|held| match holder(&docker, &held)? {
+                    // Only a worker has a bridge to delete.
+                    Holder::Ployz(id) if held.starts_with(WORKER_PREFIX) => tear_down(&docker, &id),
+                    Holder::Ployz(id) => docker.remove_container(&id),
+                    Holder::Nobody | Holder::Other => Ok(()),
                 })
                 .map_err(|error| {
                     quarantined(format!(
@@ -1530,8 +1468,9 @@ impl Lock {
         };
         let mark = crate::owner::Mark::parse(&text);
         !text.is_empty()
-            && crate::slot_builders(slot).iter().all(|builder| {
-                mark.survivors(builder).is_ok_and(|survivors| {
+            && mark
+                .survivors(&crate::slot_builder(slot))
+                .is_ok_and(|survivors| {
                     !survivors.iter().any(|survivor| {
                         matches!(
                             survivor,
@@ -1539,7 +1478,6 @@ impl Lock {
                         )
                     })
                 })
-            })
     }
 
     /// Whether `slot` in `directory` carries a mark: a Build runs there, or
@@ -2227,15 +2165,14 @@ esac
         );
         drop(Lock::try_acquire_slot(directory.path(), slot, &docker).unwrap());
         let calls = fs::read_to_string(directory.path().join("calls")).unwrap();
-        for builder in crate::slot_builders(slot) {
-            assert!(
-                calls.lines().any(|call| call
-                    == format!(
-                        "unix:///run/user/7/docker.sock rm --force id-buildx_buildkit_{builder}0"
-                    )),
-                "{calls}"
-            );
-        }
+        let builder = crate::slot_builder(slot);
+        assert!(
+            calls.lines().any(|call| call
+                == format!(
+                    "unix:///run/user/7/docker.sock rm --force id-buildx_buildkit_{builder}0"
+                )),
+            "{calls}"
+        );
         assert!(!calls.contains("unix:///var/run/docker.sock"), "{calls}");
     }
 
@@ -2518,24 +2455,15 @@ exit 0
     }
 
     /// What an attempt runs before creating its worker, when it starts in
-    /// none: it removes those of the slot's workers in `owned`, and looks for the
-    /// retired Free Build's cache, which none of these slots has.
+    /// none: it removes the slot's worker when `owned` names it.
     fn fresh_calls(directory: &std::path::Path, slot: usize, owned: &[String]) -> Vec<String> {
         let name = crate::slot_builder(slot);
-        let mut calls = vec![inspect_owner(&container(&name))];
-        for builder in crate::slot_builders(slot) {
-            let worker = container(&builder);
-            calls.push(inspect_owner(&worker));
-            if owned.contains(&worker) {
-                calls.push(format!("stop --time {WORKER_STOP_SECONDS} id-{worker}"));
-                calls.push(format!("rm --force id-{worker}"));
-            }
+        let worker = container(&name);
+        let mut calls = vec![inspect_owner(&worker), inspect_owner(&worker)];
+        if owned.contains(&worker) {
+            calls.push(format!("stop --time {WORKER_STOP_SECONDS} id-{worker}"));
+            calls.push(format!("rm --force id-{worker}"));
         }
-        calls.push(format!(
-            "volume ls --filter label={OWNER_LABEL}={} --filter name={}_state --format {{{{.Name}}}}",
-            owner(),
-            container(&crate::retired_builder(slot))
-        ));
         calls.push(format!("buildx rm --keep-state --keep-daemon {name}"));
         calls.push(format!(
             "volume create --label {OWNER_LABEL}={} {}_state",
@@ -2544,50 +2472,6 @@ exit 0
         ));
         calls.push(create_call(directory, &name));
         calls
-    }
-
-    #[test]
-    fn a_retired_build_cache_goes_only_when_it_carries_this_users_label() {
-        let directory = host_slot();
-        let directory = directory.path();
-        let program = directory.join("docker");
-        let environment = BTreeMap::new();
-        let docker = Docker {
-            program: &program,
-            environment: &environment,
-            working_dir: directory,
-            deadline: crate::Deadline::starting_now(crate::EXECUTION_TIMEOUT),
-            cancellation: None,
-            progress: None,
-            recorder: None,
-        };
-        let retired = format!("{}_state", container(&crate::retired_builder(0)));
-        let removal = format!("volume rm {retired}");
-        let attempt = || {
-            Builder::acquire(
-                &docker,
-                Lock::try_acquire_in(directory).unwrap(),
-                &crate::policy::Resources::default(),
-                None,
-                Reuse::Never,
-            )
-            .unwrap()
-            .finish(Ok(()))
-            .unwrap();
-        };
-        let mut seen = 0;
-
-        fs::write(directory.join("volumes"), &retired).unwrap();
-        attempt();
-        assert!(!calls_since(directory, &mut seen).contains(&removal));
-
-        fs::write(directory.join("labelled"), &retired).unwrap();
-        attempt();
-        assert!(calls_since(directory, &mut seen).contains(&removal));
-
-        fs::write(directory.join("fail-volumes"), "").unwrap();
-        attempt();
-        assert!(!calls_since(directory, &mut seen).contains(&removal));
     }
 
     fn inspect_owner(worker: &str) -> String {
@@ -3035,9 +2919,9 @@ exit 0
         let directory = host_slot();
         let directory = directory.path();
         let unrecorded = container(&crate::slot_builder(9));
-        let free = container(&crate::retired_builder(0));
-        fs::write(directory.join("names"), format!("{unrecorded}\n{free}")).unwrap();
-        fs::write(directory.join("foreign"), format!("{unrecorded}\n{free}")).unwrap();
+        let held = container(&crate::slot_builder(0));
+        fs::write(directory.join("names"), format!("{unrecorded}\n{held}")).unwrap();
+        fs::write(directory.join("foreign"), format!("{unrecorded}\n{held}")).unwrap();
         let policy = crate::HostPolicy {
             state_directory: directory.join("state"),
             configuration_file: directory.join("build.yaml"),
@@ -3047,7 +2931,7 @@ exit 0
         let cleared = crate::clear_cache(&policy);
         assert!(
             matches!(&cleared, Err(BuildError::Prerequisite(reason))
-                if reason.contains(&unrecorded) && reason.contains(&free)),
+                if reason.contains(&unrecorded) && reason.contains(&held)),
             "{cleared:?}"
         );
     }
@@ -3059,7 +2943,7 @@ exit 0
         let workers = [
             container(&crate::slot_builder(0)),
             container(&crate::slot_builder(1)),
-            container(&crate::retired_builder(3)),
+            container(&crate::slot_builder(3)),
         ];
         fs::write(directory.join("names"), workers.join("\n")).unwrap();
         fs::write(directory.join("owned"), workers.join("\n")).unwrap();
@@ -3138,15 +3022,10 @@ exit 0
                 .any(|call| call.ends_with(&foreign) && !call.starts_with("inspect")),
             "{calls:?}"
         );
-        let unlabelled = crate::slot_builders(78)
-            .into_iter()
-            .flat_map(|builder| {
-                let mut names = slot_names(&builder);
-                names.push(format!("{}_state", container(&builder)));
-                names.push(builder);
-                names
-            })
-            .collect::<Vec<_>>();
+        let builder = crate::slot_builder(78);
+        let mut unlabelled = slot_names(&builder);
+        unlabelled.push(format!("{}_state", container(&builder)));
+        unlabelled.push(builder);
         assert!(
             !calls.iter().any(|call| call
                 .split(' ')
@@ -3305,7 +3184,7 @@ exit 0
         )
         .unwrap();
         // This Docker reports every worker as one Ployz made.
-        let workers = crate::slot_builders(slot).map(|builder| container(&builder));
+        let workers = [container(&crate::slot_builder(slot))];
         assert_eq!(
             calls_since(directory.path(), &mut 0),
             fresh_calls(directory.path(), slot, &workers)

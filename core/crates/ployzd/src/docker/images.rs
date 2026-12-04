@@ -26,8 +26,6 @@ const KEEP: usize = 3;
 const KEEP_UNDER_PRESSURE: usize = 1;
 /// Beyond [`KEEP`], an unused image goes once this idle.
 const IDLE_SECONDS: i64 = 7 * 24 * 60 * 60;
-/// An untagged image younger than this stays even when the Docker root is nearly full.
-const FRESH_SECONDS: i64 = 60 * 60;
 const HOLD_SECONDS: i64 = 60 * 60;
 /// Below this free share of the Docker root, keep only [`KEEP_UNDER_PRESSURE`].
 const PRESSURE_FREE_PERCENT: u64 = 20;
@@ -307,7 +305,6 @@ impl Images {
                 now,
             ));
         }
-        references.extend(self.idle_free(now).await?);
         self.remove_unheld(references).await
     }
 
@@ -349,28 +346,12 @@ impl Images {
             }),
         };
         let mut references = swept(&store.images, pressure, now);
-        references.extend(self.idle_free(now).await?);
         if let ClusterServices::Known(services) = services {
             references.extend(orphaned(&store.images, services, now));
             references.sort();
             references.dedup();
         }
         self.remove_unheld(references).await
-    }
-
-    async fn idle_free(&self, now: i64) -> Result<Vec<String>, Error> {
-        let label = format!("{RETIRED_FREE_IMAGE_LABEL}=true");
-        let untagged = self
-            .listed(
-                &HashMap::from([("dangling", vec!["true"]), ("label", vec![label.as_str()])]),
-                true,
-            )
-            .await?;
-        Ok(idle_untagged(
-            &untagged.images,
-            under_pressure(untagged.docker_root),
-            now,
-        ))
     }
 
     /// Remove each reference without force. A reference whose image any Container
@@ -496,22 +477,6 @@ fn orphaned(images: &[ImageSummary], services: &BTreeSet<String>, now: i64) -> V
                     .is_some_and(|service| !services.contains(service))
         })
         .cloned()
-        .collect()
-}
-
-const RETIRED_FREE_IMAGE_LABEL: &str = "ployz.build.free";
-
-fn idle_untagged(images: &[ImageSummary], pressure: bool, now: i64) -> Vec<String> {
-    let idle = if pressure {
-        FRESH_SECONDS
-    } else {
-        IDLE_SECONDS
-    };
-    images
-        .iter()
-        .filter(|image| image.containers == 0 && image.repo_tags.is_empty())
-        .filter(|image| image.last_tagged.is_some_and(|at| now - at > idle))
-        .map(|image| image.id.clone())
         .collect()
 }
 
@@ -770,32 +735,6 @@ mod tests {
             image("unknown", None, 0),
         ];
         assert_eq!(removed(&images, false), ["old"]);
-    }
-
-    #[test]
-    fn an_untagged_image_goes_once_idle_and_unused_and_a_fresh_one_stays_under_pressure() {
-        let untagged = |name: &str, hours_ago: Option<i64>, containers| ImageSummary {
-            repo_tags: Vec::new(),
-            last_tagged: hours_ago.map(|hours| NOW - hours * 60 * 60),
-            ..image(name, None, containers)
-        };
-        let images = [
-            untagged("running", Some(30 * 24), 1),
-            untagged("uncounted", Some(30 * 24), -1),
-            untagged("unknown", None, 0),
-            untagged("loaded", Some(0), 0),
-            untagged("hours", Some(2), 0),
-            untagged("week", Some(8 * 24), 0),
-            image("tagged", Some(30), 0),
-        ];
-        let removed = |pressure| {
-            idle_untagged(&images, pressure, NOW)
-                .into_iter()
-                .map(|id| id.trim_start_matches("sha256:").to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(removed(false), ["week"]);
-        assert_eq!(removed(true), ["hours", "week"]);
     }
 
     #[test]

@@ -344,10 +344,7 @@ fn clear_slot_cache(policy: &HostPolicy, slot: usize) -> Result<Vec<String>, Bui
     let result = (|| {
         docker.require_local()?;
         let mut foreign = Vec::new();
-        for name in crate::slot_builders(slot)
-            .iter()
-            .flat_map(|builder| crate::builder::slot_names(builder))
-        {
+        for name in crate::builder::slot_names(&crate::slot_builder(slot)) {
             if crate::builder::holder(&docker, &name)? == crate::builder::Holder::Other {
                 foreign.push(name);
             }

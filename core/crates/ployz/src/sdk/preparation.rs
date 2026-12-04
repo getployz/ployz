@@ -70,15 +70,11 @@ pub struct BuildReceipt {
     pub variables: BuildVariables,
     pub image: ployz_build::BuiltImage,
     pub machine_id: ployz_core::MachineId,
-    #[serde(default, rename = "free", skip_serializing)]
-    pub(crate) retired_free: Option<serde::de::IgnoredAny>,
 }
 
 impl BuildReceipt {
     pub(crate) fn serves(&self, fingerprint: &str) -> bool {
-        !self.image.platforms.is_empty()
-            && self.fingerprint == fingerprint
-            && self.retired_free.is_none()
+        !self.image.platforms.is_empty() && self.fingerprint == fingerprint
     }
 }
 
@@ -157,7 +153,6 @@ pub(crate) fn receipts(
                         variables: variables.clone(),
                         image: build.built.clone(),
                         machine_id: build.machine_id,
-                        retired_free: None,
                     }
                 }
             };
