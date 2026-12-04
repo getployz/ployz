@@ -1181,8 +1181,10 @@ pub enum MachineSelectorError {
 
 /// Membership Observation of advertised Machines from the responder's admin view.
 ///
-/// The responder is Up. A peer absent from `states` is Down. Selected endpoint
-/// and RTT start empty so the caller can overlay live values.
+/// The responder is Up. A peer absent from `states` is Unknown: the responder's
+/// Corrosion hasn't learned it yet, as while a join gossips, which proves nothing
+/// about it. Selected endpoint and RTT start empty so the caller can overlay live
+/// values.
 #[must_use]
 pub fn synthesize_membership(
     machines: Vec<Machine>,
@@ -1198,9 +1200,10 @@ pub fn synthesize_membership(
             let membership = if &machine.id == responder_id {
                 MembershipObservation::Up
             } else {
-                evidence
-                    .as_ref()
-                    .map_or(MembershipObservation::Down, MembershipEvidence::membership)
+                evidence.as_ref().map_or(
+                    MembershipObservation::Unknown,
+                    MembershipEvidence::membership,
+                )
             };
             MachineObservation {
                 membership_evidence: evidence,

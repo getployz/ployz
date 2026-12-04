@@ -526,7 +526,7 @@ all. Give it a domain instead.
 - **Which Caddy runs?** The one the server's Ployz release ships with. Upgrading Ployz on the
   server moves its web server to the new release's Caddy.
 - **A server that never joined doesn't hold up the next one.** If a token was used but its server
-  never joined, `ployz server ls` lists it as down with no version and warns that it hasn't
+  never joined, `ployz server ls` lists it as unknown with no version and warns that it hasn't
   joined and may still be joining. `ployz status` shows the same. Both name
   `ployz server forget <its ID>`. A join keeps going on the server after
   `ployz server add` stops waiting, so run it only once that server is deleted or won't join,

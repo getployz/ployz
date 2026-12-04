@@ -1660,7 +1660,7 @@ fn hostname_policy_for(
 }
 
 /// Whether `error` says only that `spec`'s Volume sits on a Machine that can't take it
-/// now: down, silent this Deploy, or, for a provisioned Volume, without its storage.
+/// now: not asked, silent this Deploy, or, for a provisioned Volume, without its storage.
 /// Configuration that matches no Machine, or a Volume on a Machine that answered,
 /// still fails the Deploy.
 fn volume_server_away(
@@ -1677,7 +1677,7 @@ fn volume_server_away(
             .mounted_provisioned_volumes()
             .any(|mounted| mounted.source.docker_volume_name() == Some(volume));
         snapshot.machine_named(name).is_some_and(|machine| {
-            machine.membership == MembershipObservation::Down
+            !machine.invites_rpc()
                 || snapshot.silent(machine)
                 || (provisioned && storage::capacity(snapshot, machine).is_err())
         })
