@@ -763,7 +763,7 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
     builds.push(...checkedIn?.builds ?? []);
     failed.push(...checkedIn?.failed ?? []);
   }
-  const budgetMs = acceptedAt === null ? undefined : Math.max(0, acceptedAt + GITHUB_RUN_BUDGET_MS - Date.now());
+  const budgetMs = Math.max(0, (acceptedAt ?? Date.now()) + GITHUB_RUN_BUDGET_MS - Date.now());
   return { builds, failed, cohort, budgetMs };
 });
 

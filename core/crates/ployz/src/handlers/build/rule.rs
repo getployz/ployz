@@ -59,11 +59,11 @@ impl CheckedIn {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CheckIns {
-    builds: Vec<CheckedIn>,
+    pub(super) builds: Vec<CheckedIn>,
     /// How long the run may still build, as Cloud counts it from the check-in.
-    #[serde(default, rename = "budgetMs")]
-    budget_ms: Option<u64>,
-    failed: Vec<Unstartable>,
+    #[serde(rename = "budgetMs")]
+    pub(super) budget_ms: u64,
+    pub(super) failed: Vec<Unstartable>,
 }
 
 /// A build the run took that Cloud failed before it could start, and why.
@@ -71,28 +71,6 @@ pub(super) struct CheckIns {
 pub(super) struct Unstartable {
     pub(super) service: ServiceName,
     pub(super) message: String,
-}
-
-/// What a run's check-in answered.
-pub(super) struct Taken {
-    pub(super) builds: Vec<CheckedIn>,
-    pub(super) failed: Vec<Unstartable>,
-    pub(super) budget: std::time::Duration,
-}
-
-impl CheckIns {
-    /// The builds the run took, the ones that failed before they could start, and how
-    /// long it may build; an older Cloud says nothing of the last, and the run takes
-    /// `fallback`.
-    pub(super) fn taken(self, fallback: std::time::Duration) -> Taken {
-        Taken {
-            builds: self.builds,
-            failed: self.failed,
-            budget: self
-                .budget_ms
-                .map_or(fallback, std::time::Duration::from_millis),
-        }
-    }
 }
 
 /// What a build takes from the relayed rule, once its signature checks.
