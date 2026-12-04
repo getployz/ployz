@@ -55,6 +55,8 @@ pub(super) fn left_by(error: ExecutionError) -> Left {
         | ExecutionError::DependencyHealth { .. }
         | ExecutionError::Hook { .. }
         | ExecutionError::NewerServing { .. }
+        | ExecutionError::StoppedPartway { .. }
+        | ExecutionError::TakenBack { .. }
         | ExecutionError::Cancelled
         | ExecutionError::Unrecognized) => {
             Left::Failed(RpcError::caused(RpcErrorCode::Internal, &error))
@@ -125,7 +127,7 @@ impl<'a> Report<'a> {
         )
     }
 
-    fn machine_name(&self, id: &MachineId) -> String {
+    pub(super) fn machine_name(&self, id: &MachineId) -> String {
         self.names
             .get(id)
             .map_or_else(|| id.to_string(), |name| name.to_string())
@@ -304,7 +306,11 @@ impl<'a> Report<'a> {
     /// A call the client saw go unanswered names its target as away. So does an
     /// unavailable call to the copy's own owner, which covers this client's own
     /// deadline. Any other error says nothing about which Machine is cut off.
-    fn failed_on(&self, machine_id: MachineId, error: RpcError) -> (String, Vec<MachineId>) {
+    pub(super) fn failed_on(
+        &self,
+        machine_id: MachineId,
+        error: RpcError,
+    ) -> (String, Vec<MachineId>) {
         match cleanup::did_not_answer(&self.machine_name(&machine_id), &error) {
             Some(reason) => (reason, vec![machine_id]),
             None => (error.message, Vec::new()),

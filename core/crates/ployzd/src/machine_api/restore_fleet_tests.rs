@@ -95,11 +95,24 @@ fn handed_off_and_stopped<'a>(fleet: &'a Fleet, name: &'a str) -> LocalBoxFuture
     })
 }
 
+fn handed_off_by(node: &Node, copy: ContainerId) -> LocalBoxFuture<'_, Option<DeploymentLogId>> {
+    Box::pin(async move {
+        node.runtime
+            .observation()
+            .inspect_managed(&copy, &node.row.id)
+            .await
+            .unwrap()
+            .handed_off
+            .clone()
+    })
+}
+
 #[tokio::test]
 async fn a_restore_routes_the_copy_a_dead_run_stopped() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let old = handed_off_and_stopped(&fleet, "api").await;
+    assert_eq!(handed_off_by(node, old).await, Some(run(RUN)));
 
     assert_eq!(
         restore(node, RUN, "api").await,
@@ -107,6 +120,7 @@ async fn a_restore_routes_the_copy_a_dead_run_stopped() {
     );
     assert!(node.running(old));
     assert_eq!(node.rotation(old).await, CopyRotation::In);
+    assert_eq!(handed_off_by(node, old).await, None);
     assert_eq!(restore(node, RUN, "api").await, Vec::new());
 }
 

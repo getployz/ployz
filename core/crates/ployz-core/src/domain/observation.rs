@@ -298,6 +298,12 @@ pub struct ContainerObservationParts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub replaced_by: Option<ContainerId>,
+    /// The Deploy run that stopped this copy for a stop-first replacement and hasn't
+    /// finished handing it off, from the owning Machine's own record. A Restore of that
+    /// run on the owner puts the copy back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub handed_off: Option<DeploymentLogId>,
 }
 
 /// How a Machine admitted a Container it made. An observation reports a create through
@@ -1302,6 +1308,7 @@ mod tests {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }

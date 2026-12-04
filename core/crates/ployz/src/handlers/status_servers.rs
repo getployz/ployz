@@ -1,4 +1,5 @@
 use crate::cluster::{Call, Deadline};
+use crate::deploy::cleanup::Handoffs;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
@@ -452,7 +453,9 @@ fn judge(
         }
     }
     for service in services {
+        let stopped = check.stopped_for_deploy(&service, &away, &next);
         let left = check.left_pending(&service, &away, &next);
+        check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &away, complete, now, &next) {
             check.attention.push(short);
         }
@@ -911,6 +914,50 @@ impl Check {
                 .any(|unseen| !matches!(unseen, Unseen::RollingOut(_)))
     }
 
+    fn stopped_for_deploy(
+        &self,
+        service: &ServiceObservation,
+        away: &BTreeSet<MachineId>,
+        next: impl Fn(&[&str]) -> String,
+    ) -> Option<Attention> {
+        let copies = || {
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation)
+        };
+        let not_switched = Handoffs::not_switched(copies());
+        let mut stopped: Vec<&ContainerObservation> = copies()
+            .filter(|copy| !away.contains(&copy.machine_id) && not_switched.holds(copy))
+            .collect();
+        if stopped.is_empty() {
+            return None;
+        }
+        stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
+        let name = self.services.authored_of(&service.identity.name);
+        let hint = next(&["service", "start", name.as_str()]);
+        let machines = stopped
+            .iter()
+            .map(|copy| copy.machine_id)
+            .collect::<BTreeSet<_>>();
+        let message = format!(
+            "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
+            self.names(&machines),
+            crate::ui::pasteable(&hint)
+        );
+        Some(
+            Attention::new(
+                Some(Subject::StoppedForDeploy {
+                    service: service.identity.clone(),
+                    copies: stopped.into_iter().map(|copy| self.copy(copy)).collect(),
+                }),
+                "stopped_for_deploy",
+                message,
+            )
+            .next(hint),
+        )
+    }
+
     /// Outside a rollout, a Pending copy is one no deploy brought In: a deploy whose reply was
     /// lost or whose cleanup failed left it, or a Move of a stopped Service started it. It
     /// takes no traffic, and the next deploy of its Service settles it.
@@ -920,12 +967,20 @@ impl Check {
         away: &BTreeSet<MachineId>,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
+        let handoffs = Handoffs::of(
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation),
+        );
         let mut left: Vec<&ContainerObservation> = service
             .containers
             .iter()
             .map(ServiceContainer::as_observation)
             .filter(|copy| {
-                copy.rotation == Some(CopyRotation::Pending) && !away.contains(&copy.machine_id)
+                copy.rotation == Some(CopyRotation::Pending)
+                    && !away.contains(&copy.machine_id)
+                    && !handoffs.awaits_restore(copy)
             })
             .collect();
         if left.is_empty() {

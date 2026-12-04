@@ -2565,6 +2565,9 @@ fn unread_stop(
     error: &ExecutionError,
     stopped: &BTreeMap<ContainerId, (LogText, LastRun)>,
 ) -> Option<ContainerId> {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        return unread_stop(cause, stopped);
+    }
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },
@@ -2577,6 +2580,10 @@ fn unread_stop(
 }
 
 fn fill_last_run(error: &mut ExecutionError, stopped: &BTreeMap<ContainerId, (LogText, LastRun)>) {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        fill_last_run(cause, stopped);
+        return;
+    }
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },

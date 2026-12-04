@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerLimitsUpdated, ContainerNow, ContainerObservation,
-    ContainerPlacementUpdated, ContainerWant, DeployWarning, EnsuredContainer, HealthVerdict,
-    ImagePulled, IngressDoorsSet, MachineId, MachineName, PrivateAccessSet, QualifiedService,
-    ResolvedServiceSpec, Retry, RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin,
-    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
+    ContainerPlacementUpdated, ContainerWant, DeployWarning, DeploymentLogId, EnsuredContainer,
+    HandoffsRestored, HealthVerdict, ImagePulled, IngressDoorsSet, MachineId, MachineName,
+    PrivateAccessSet, QualifiedService, ResolvedServiceSpec, Retry, RoutesBatch, RoutesRead,
+    RpcError, RpcErrorCode, SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -243,6 +243,7 @@ restart_policy! {
         wait fn ensure_unsettled(&self, machine_id: &MachineId, want: ContainerWant) -> Result<EnsuredContainer, RpcError>;
         wait fn ensure_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<EnsuredContainer, RpcError>;
         wait fn inspect_container(&self, machine_id: &MachineId, container_id: &ContainerId) -> Result<ContainerDetails, RpcError>;
+        wait fn restore_and_fence_handoff(&self, machine_id: &MachineId, run: &DeploymentLogId, service: &QualifiedService) -> Result<HandoffsRestored, RpcError>;
         wait fn read_routes_batch(&self, observer: Option<&MachineId>, services: &BTreeSet<QualifiedService>) -> Result<RoutesBatch, RpcError>;
         watched fn read_routes(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
         watched_once fn read_routes_once(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;

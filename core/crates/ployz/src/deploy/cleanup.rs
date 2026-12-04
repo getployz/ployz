@@ -1,14 +1,16 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
-    CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
-    StopOptions, Unacked,
+    CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HandoffOutcome, HandoffsRestored,
+    HealthVerdict, MachineId, QualifiedService, RestoreStep, RoutesRead, RpcError, RpcErrorCode,
+    RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
 };
+use serde::Serialize;
+use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -929,6 +931,19 @@ pub(crate) enum UserStarted {
     NotIn(Option<HealthVerdict>),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ServiceStarted {
+    Started(UserStarted),
+    HandedBack(HandedBack),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandedBack {
+    Restored,
+    KeptReplacement,
+}
+
 pub(crate) async fn user_stop<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
@@ -980,12 +995,161 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     machine_id: &MachineId,
     container_id: &ContainerId,
 ) -> Result<UserStarted, RpcError> {
+    start_observed(client, &observe(client, machine_id, container_id).await?).await
+}
+
+pub(crate) async fn start_or_take_back_handoff<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+) -> Result<ServiceStarted, RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
-    let copy = Copy::observed(&observed);
-    if !routable(&observed) {
+    let Some(run) = observed.handed_off.clone() else {
+        return start_unless_replaced(client, &observed).await;
+    };
+    let restored = client
+        .restore_and_fence_handoff(machine_id, &run, &observed.identity())
+        .await;
+    after_restore(client, machine_id, container_id, &restored).await
+}
+
+pub(crate) async fn after_restore<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    old: &ContainerId,
+    restored: &Result<HandoffsRestored, RpcError>,
+) -> Result<ServiceStarted, RpcError> {
+    let restored = restored
+        .as_ref()
+        .map_err(|error| not_brought_back(old, error.clone()))?;
+    let outcome = restored
+        .copies
+        .iter()
+        .find(|copy| copy.old == *old)
+        .map(|copy| &copy.outcome);
+    match outcome {
+        Some(HandoffOutcome::Restored) => Ok(ServiceStarted::HandedBack(HandedBack::Restored)),
+        Some(HandoffOutcome::KeptReplacement { .. }) => {
+            Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement))
+        }
+        Some(HandoffOutcome::Failed { step, message }) => {
+            let error = match step {
+                RestoreStep::RemoveReplacement => RpcError::conflict(message.clone()),
+                RestoreStep::StartOld | RestoreStep::BringOldIn => {
+                    RpcError::unavailable(message.clone())
+                }
+            };
+            Err(not_brought_back(
+                old,
+                error.with_details(json!({ "step": step })),
+            ))
+        }
+        Some(HandoffOutcome::Released) | None => {
+            start_unless_replaced(client, &observe(client, machine_id, old).await?).await
+        }
+    }
+}
+
+async fn start_unless_replaced<C: CopyLifecycle>(
+    client: &C,
+    observed: &ContainerObservation,
+) -> Result<ServiceStarted, RpcError> {
+    if matches!(observed.rotation(), CopyRotation::Held(_))
+        && let Some(replacement) = observed.replaced_by
+    {
+        match observe(client, &observed.machine_id, &replacement).await {
+            Ok(now) if *now.rotation() == CopyRotation::In => {
+                return Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement));
+            }
+            Err(error) if error.code != RpcErrorCode::NotFound => return Err(error),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    start_observed(client, observed)
+        .await
+        .map(ServiceStarted::Started)
+}
+
+#[derive(Default)]
+pub(crate) struct Handoffs {
+    stopped: BTreeMap<(MachineId, DeploymentLogId), Vec<ContainerId>>,
+    replacements: BTreeSet<ContainerId>,
+}
+
+impl Handoffs {
+    pub(crate) fn of<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
+        let mut handoffs = Self::default();
+        for copy in copies {
+            if let Some(run) = &copy.handed_off {
+                handoffs
+                    .stopped
+                    .entry((copy.machine_id, run.clone()))
+                    .or_default()
+                    .push(copy.container_id);
+                handoffs.replacements.extend(copy.replaced_by);
+            }
+        }
+        handoffs
+    }
+
+    pub(crate) fn not_switched<'a>(
+        copies: impl IntoIterator<Item = &'a ContainerObservation>,
+    ) -> Self {
+        let copies = copies.into_iter().collect::<Vec<_>>();
+        let routed = copies
+            .iter()
+            .filter(|copy| *copy.rotation() == CopyRotation::In)
+            .map(|copy| copy.container_id)
+            .collect::<BTreeSet<_>>();
+        Self::of(copies.into_iter().filter(|copy| {
+            !copy
+                .replaced_by
+                .is_some_and(|replacement| routed.contains(&replacement))
+        }))
+    }
+
+    pub(crate) fn holds(&self, copy: &ContainerObservation) -> bool {
+        copy.handed_off.as_ref().is_some_and(|run| {
+            self.stopped
+                .get(&(copy.machine_id, run.clone()))
+                .is_some_and(|stopped| stopped.contains(&copy.container_id))
+        })
+    }
+
+    pub(crate) fn awaits_restore(&self, copy: &ContainerObservation) -> bool {
+        copy.handed_off.is_none()
+            && *copy.rotation() != CopyRotation::In
+            && self.replacements.contains(&copy.container_id)
+    }
+}
+
+impl IntoIterator for Handoffs {
+    type Item = ((MachineId, DeploymentLogId), Vec<ContainerId>);
+    type IntoIter =
+        std::collections::btree_map::IntoIter<(MachineId, DeploymentLogId), Vec<ContainerId>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.stopped.into_iter()
+    }
+}
+
+fn not_brought_back(container_id: &ContainerId, error: RpcError) -> RpcError {
+    let message = with_reason(
+        format_args!("Container {container_id} was not brought back"),
+        &error.message,
+    );
+    error.with_message(message)
+}
+
+async fn start_observed<C: CopyLifecycle>(
+    client: &C,
+    observed: &ContainerObservation,
+) -> Result<UserStarted, RpcError> {
+    let copy = Copy::observed(observed);
+    if !routable(observed) {
         return run_pending(client, &copy).await;
     }
-    if never_in(&observed) {
+    if never_in(observed) {
         run_pending(client, &copy).await?;
         return Err(not_admitted(&copy));
     }

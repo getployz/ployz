@@ -680,6 +680,8 @@ pub enum RestoreAttempt<E> {
     NotServing,
     /// A newer Deploy's copy is In, so the old container can never be In again.
     NewerServing,
+    /// A Restore of this run fenced it off the old container; whether it serves again is the Restore's.
+    TakenBack,
     /// The restore, or the wait for the proxies to route the old container, returned `error`.
     Failed { error: E },
 }
@@ -697,6 +699,7 @@ impl<E> RestoreAttempt<E> {
             Self::NewerServing => {
                 "A newer deploy is already serving; the old Container will not serve again."
             }
+            Self::TakenBack => "Left the old Container to `ployz service start`.",
             Self::Failed { .. } => {
                 "Could not restore the old Container. It stays stopped until you deploy the Service again."
             }
@@ -1768,6 +1771,21 @@ pub enum ExecutionError {
     },
     #[error("a newer deploy is already serving {service}")]
     NewerServing { service: QualifiedService },
+    /// Before any step, Restores put back the copies of `services` earlier Deploys
+    /// stopped partway, so this Deploy stopped and the next one plans from them.
+    #[error("{}", stopped_partway(services))]
+    StoppedPartway {
+        /// In plan order.
+        services: Vec<PartwayService>,
+    },
+    /// A Restore of this run fenced it off `service`; `cause` is how the step itself failed.
+    #[error(
+        "`ployz service start` took {service} back while this deploy ran. This deploy stopped."
+    )]
+    TakenBack {
+        service: ServiceName,
+        cause: Box<ExecutionError>,
+    },
     #[error("deploy cancelled")]
     Cancelled,
     /// Sent by a newer Ployz than this one.
@@ -1776,7 +1794,56 @@ pub enum ExecutionError {
     Unrecognized,
 }
 
+/// What the Restores did for one Service whose last Deploy stopped partway.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct PartwayService {
+    pub service: ServiceName,
+    /// Every Restore brought the old version back.
+    pub restored: bool,
+    /// Each Server whose Restore failed, by name, with why.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<String, String>>")]
+    pub failed_on: BTreeMap<String, String>,
+}
+
+fn stopped_partway(services: &[PartwayService]) -> String {
+    let mut sentences = services
+        .iter()
+        .map(|partway| {
+            let service = &partway.service;
+            if !partway.failed_on.is_empty() {
+                let on = partway
+                    .failed_on
+                    .iter()
+                    .map(|(server, reason)| format!("{server} ({})", reason.trim_end_matches('.')))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "{service}'s last deploy stopped partway, and its old version couldn't be brought back on {on}."
+                )
+            } else if partway.restored {
+                format!("{service}'s last deploy stopped partway. Its old version is back.")
+            } else {
+                format!("{service}'s last deploy stopped partway.")
+            }
+        })
+        .collect::<Vec<_>>();
+    sentences.push("Deploy again.".to_owned());
+    sentences.join(" ")
+}
+
 impl ExecutionError {
+    #[must_use]
+    pub fn taken_back(self, service: ServiceName) -> Self {
+        if matches!(self, Self::TakenBack { .. }) {
+            return self;
+        }
+        Self::TakenBack {
+            service,
+            cause: Box::new(self),
+        }
+    }
+
     /// Whether a cancel stopped the work, rather than the work failing. The
     /// cancel may be the Deployment's own, a takeover's or a failure elsewhere in
     /// the run's. A hook whose stop also failed may still run, so that is a failure.

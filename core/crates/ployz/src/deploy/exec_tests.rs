@@ -101,6 +101,7 @@ enum Call {
     /// Limits of a running Container changed in place.
     UpdateLimits(MachineId, ContainerId),
     UpdatePlacement(MachineId, ContainerId),
+    Restore(MachineId, DeploymentLogId),
 }
 
 #[derive(Clone)]
@@ -130,6 +131,12 @@ enum Reply {
 
 struct Step(Call, Reply);
 
+#[derive(Clone, Copy)]
+struct LateRestore {
+    old: ContainerId,
+    new_removed: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Recorded {
     machine_id: MachineId,
@@ -148,6 +155,7 @@ struct Recorded {
     /// The copy its Machine recorded as made to take this one's place, as a Server
     /// advertising the replacement record keeps it.
     replaced_by: Option<ContainerId>,
+    handed_off: Option<DeploymentLogId>,
 }
 
 impl Recorded {
@@ -164,6 +172,7 @@ impl Recorded {
             stopped: false,
             present: true,
             replaced_by: observed.replaced_by,
+            handed_off: observed.handed_off.clone(),
         }
     }
 
@@ -299,7 +308,8 @@ struct Scripted {
     /// A Held ask on this copy is refused before the Machine acts, as under Device
     /// enforcement.
     refused_held: BTreeSet<ContainerId>,
-    runs_refused_by_restore: BTreeSet<DeploymentLogId>,
+    runs_refused_by_restore: Mutex<BTreeSet<DeploymentLogId>>,
+    restored_after_create: Option<LateRestore>,
     /// The reason an unanswered In or Held ask fails with.
     unanswered_reason: &'static str,
     /// This many route reads fail before the next one answers.
@@ -387,7 +397,8 @@ impl Scripted {
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
             refused_held: BTreeSet::new(),
-            runs_refused_by_restore: BTreeSet::new(),
+            runs_refused_by_restore: Mutex::new(BTreeSet::new()),
+            restored_after_create: None,
             unanswered_reason: "no answer before the deadline",
             failed_route_reads: Mutex::new(0),
             read_latency: false,
@@ -449,6 +460,7 @@ impl Scripted {
                 stopped: false,
                 present: true,
                 replaced_by: None,
+                handed_off: None,
             },
         );
         self
@@ -540,6 +552,16 @@ impl Scripted {
         self
     }
 
+    fn with_handoff(mut self, container_id: &ContainerId, run: &DeploymentLogId) -> Self {
+        self.copies
+            .get_mut()
+            .unwrap()
+            .get_mut(container_id)
+            .expect("hand-off on a recorded copy")
+            .handed_off = Some(run.clone());
+        self
+    }
+
     /// The copy was created in a slot keyed `key`, as the daemon labels it.
     fn with_key(mut self, container_id: &ContainerId, key: &str) -> Self {
         self.copies
@@ -617,12 +639,13 @@ impl Scripted {
             .entry(observed.container_id)
             .or_insert_with(|| Recorded::of(&observed));
         let (rotation, r#gen, deploy) = (copy.rotation.clone(), copy.r#gen, copy.deploy.clone());
-        let replaced_by = copy.replaced_by;
+        let (replaced_by, handed_off) = (copy.replaced_by, copy.handed_off.clone());
         observed
             .try_update(|parts| {
                 parts.rotation = Some(rotation);
                 parts.r#gen = Some(r#gen);
                 parts.replaced_by = replaced_by;
+                parts.handed_off = handed_off;
                 if let Some(deploy) = deploy {
                     parts
                         .labels
@@ -689,6 +712,8 @@ impl Scripted {
                 let mut listed = copy.proxied(id);
                 listed
                     .try_update(|parts| {
+                        parts.handed_off.clone_from(&copy.handed_off);
+                        parts.replaced_by = copy.replaced_by;
                         if let Some(deploy) = &copy.deploy {
                             parts.labels.insert(
                                 ployz_core::labels::DEPLOYMENT_ID.into(),
@@ -937,24 +962,35 @@ impl Scripted {
         expect: Option<CopyRotation>,
         allow_empty: bool,
     ) -> Result<EnsuredContainer, RpcError> {
-        if let RotationTarget::Held(run) = &target
-            && self.runs_refused_by_restore.contains(run)
-        {
-            return Ok(EnsuredContainer::Refused {
+        let run_restored = || {
+            Ok(EnsuredContainer::Refused {
                 now: self.now(machine_id, &container_id),
                 refusal: refusal(
                     ContainerRefusalReason::RunRestored,
                     "a Restore refused this run",
                 ),
-            });
+            })
+        };
+        let refused = |run| self.runs_refused_by_restore.lock().unwrap().contains(run);
+        if let RotationTarget::Held(run) = &target
+            && refused(run)
+        {
+            return run_restored();
         }
-        let to = match self.decide(
+        let decision = self.decide(
             machine_id,
             container_id,
             &target,
             expect.as_ref(),
             allow_empty,
-        ) {
+        );
+        if let (Decision::Met | Decision::Write(_), RotationTarget::In { run: Some(run) }) =
+            (&decision, &target)
+            && refused(run)
+        {
+            return run_restored();
+        }
+        let to = match decision {
             Decision::Met
                 if matches!(target, RotationTarget::Held(_))
                     && self.unanswered_held.contains(&container_id)
@@ -1012,14 +1048,19 @@ impl Scripted {
                     }
                     Reply::Settled(_, verdict) => Some(verdict),
                     Reply::Error(error) => return Err(error),
+                    Reply::Refused(reason, _) => {
+                        return Ok(EnsuredContainer::Refused {
+                            now: self.now(machine_id, &container_id),
+                            refusal: refusal(reason, "the restart was refused"),
+                        });
+                    }
                     Reply::Pending => std::future::pending().await,
                     Reply::Listed(_)
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
                     | Reply::Observed(..)
-                    | Reply::ObservedDoor(..)
-                    | Reply::Refused(..) => {
-                        panic!("scripted restart requires Ok, Settled or Error")
+                    | Reply::ObservedDoor(..) => {
+                        panic!("scripted restart requires Ok, Settled, Error or Refused")
                     }
                 }
             } else {
@@ -1209,6 +1250,16 @@ impl Scripted {
             (created, container_id)
         {
             let mut copies = self.copies.lock().unwrap();
+            if let (Some(restore), Some(run)) = (self.restored_after_create, &deploy)
+                && let Some(old) = copies.get_mut(&restore.old)
+            {
+                old.rotation = CopyRotation::In;
+                old.stopped = false;
+                self.runs_refused_by_restore
+                    .lock()
+                    .unwrap()
+                    .insert(run.clone());
+            }
             // The Machine records the copy a new one replaces only when it is of the same
             // Service and kind, In or Held, and no other copy claimed it.
             if let Some(old) = replaces.and_then(|old| copies.get_mut(&old))
@@ -1234,8 +1285,15 @@ impl Scripted {
                     stopped: false,
                     present: true,
                     replaced_by: None,
+                    handed_off: None,
                 },
             );
+            if let Some(new) = copies.get_mut(&id).filter(|_| {
+                self.restored_after_create
+                    .is_some_and(|restore| restore.new_removed)
+            }) {
+                new.present = false;
+            }
         }
         let ensured = |now, health| {
             Ok(EnsuredContainer::Ensured {
@@ -1299,7 +1357,8 @@ impl Scripted {
                 | Call::Inspect(..)
                 | Call::RemoveVolume(_)
                 | Call::UpdateLimits(..)
-                | Call::UpdatePlacement(..) => {}
+                | Call::UpdatePlacement(..)
+                | Call::Restore(..) => {}
             }
         }
         answer
@@ -1581,6 +1640,56 @@ impl CopyLifecycle for Scripted {
                 panic!("scripted inspect requires Observed or Error")
             }
         }
+    }
+
+    async fn restore_and_fence_handoff(
+        &self,
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<ployz_core::HandoffsRestored, RpcError> {
+        unit(self.next(Call::Restore(*machine_id, run.clone())))?;
+        let mut copies = self.copies.lock().unwrap();
+        let here = |copy: &Recorded| {
+            copy.present && copy.machine_id == *machine_id && copy.service == *service
+        };
+        let replacement = copies
+            .iter()
+            .find(|(_, copy)| {
+                here(copy) && copy.deploy.as_ref() == Some(run) && copy.rotation == CopyRotation::In
+            })
+            .map(|(id, _)| *id);
+        let olds = copies
+            .iter()
+            .filter(|(_, copy)| here(copy) && copy.handed_off.as_ref() == Some(run))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        if replacement.is_none() {
+            for copy in copies.values_mut() {
+                if here(copy) && copy.deploy.as_ref() == Some(run) {
+                    copy.present = false;
+                }
+            }
+        }
+        let restored = olds
+            .into_iter()
+            .map(|old| {
+                let copy = copies.get_mut(&old).unwrap();
+                copy.handed_off = None;
+                let outcome = match replacement {
+                    Some(replacement) => {
+                        ployz_core::HandoffOutcome::KeptReplacement { replacement }
+                    }
+                    None => {
+                        copy.rotation = CopyRotation::In;
+                        copy.stopped = false;
+                        ployz_core::HandoffOutcome::Restored
+                    }
+                };
+                ployz_core::HandoffRestored { old, outcome }
+            })
+            .collect();
+        Ok(ployz_core::HandoffsRestored { copies: restored })
     }
 
     async fn read_routes_batch(
@@ -1877,6 +1986,7 @@ fn observation(
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }

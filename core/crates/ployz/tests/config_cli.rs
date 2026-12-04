@@ -2092,6 +2092,7 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
                     log_driver: None,
                     admission: None,
                     replaced_by: None,
+                    handed_off: None,
                 })
                 .unwrap();
             service.listed_containers.lock().unwrap().push(copy);

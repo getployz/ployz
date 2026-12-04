@@ -251,6 +251,8 @@ impl From<ExecutionError> for MoveEnd {
             | ExecutionError::DependencyHealth { .. }
             | ExecutionError::Hook { .. }
             | ExecutionError::NewerServing { .. }
+            | ExecutionError::StoppedPartway { .. }
+            | ExecutionError::TakenBack { .. }
             | ExecutionError::Unrecognized) => Self::NotServing {
                 detail: error_chain::row(&error),
             },

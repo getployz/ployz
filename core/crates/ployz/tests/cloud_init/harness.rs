@@ -547,6 +547,7 @@ impl JoinDaemon {
                         log_driver: None,
                         admission: None,
                         replaced_by: None,
+                        handed_off: None,
                     })
                     .unwrap();
                 containers.push(container.clone());
@@ -1141,6 +1142,7 @@ impl FakeMachine for JoinDaemon {
                             run: None,
                             log_driver: None,
                             admission: None,
+                            handed_off: None,
                             replaced_by: None,
                         })
                         .unwrap();
@@ -1377,6 +1379,7 @@ pub fn ingress_on(machine: &Machine) -> ContainerObservation {
         stopped: false,
         run: None,
         log_driver: None,
+        handed_off: None,
         admission: None,
         replaced_by: None,
     })

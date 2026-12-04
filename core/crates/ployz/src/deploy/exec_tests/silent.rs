@@ -491,6 +491,7 @@ async fn live_and_second(
                             log_driver: None,
                             admission: None,
                             replaced_by: None,
+                            handed_off: None,
                         })
                         .unwrap();
                     RpcResponse::from(ployz_core::EnsuredContainer::Ensured {

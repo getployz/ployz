@@ -35,7 +35,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
     service: Option<&QualifiedService>,
     record: GroupRecord,
     shared: &Shared<'_>,
-) {
+) -> bool {
     let GroupRecord {
         started,
         stopped,
@@ -62,7 +62,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
             }))
             .await;
         }
-        return;
+        return false;
     }
     // Unconfirmed new copies may serve, so they stay and block their Machine.
     let withdrawn = if unread {
@@ -113,7 +113,8 @@ pub(super) async fn restore_group<C: MachineOperations>(
                 Some(
                     RestoreAttempt::Restored
                     | RestoreAttempt::NotServing
-                    | RestoreAttempt::NewerServing,
+                    | RestoreAttempt::NewerServing
+                    | RestoreAttempt::TakenBack,
                 ) => None,
                 Some(RestoreAttempt::LeftHeld) => Some("another Deploy holds it".to_owned()),
                 Some(RestoreAttempt::Failed { error }) => Some(error.to_string()),
@@ -125,15 +126,16 @@ pub(super) async fn restore_group<C: MachineOperations>(
                     Left::NotRestored(Box::new(Left::DeployFailed), why),
                 );
             }
-            (
-                old.machine_id,
-                matches!(attempt, Some(RestoreAttempt::Restored)),
-                may_run,
-            )
+            (old.machine_id, attempt, may_run)
         }
     }))
     .await;
-    let restored = restores.iter().any(|(_, restored, _)| *restored);
+    let restored = restores
+        .iter()
+        .any(|(_, attempt, _)| matches!(attempt, Some(RestoreAttempt::Restored)));
+    let taken_back = restores
+        .iter()
+        .any(|(_, attempt, _)| matches!(attempt, Some(RestoreAttempt::TakenBack)));
     let may_run: BTreeSet<MachineId> = restores
         .iter()
         .filter(|(_, _, may_run)| *may_run)
@@ -179,6 +181,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
         })
     }))
     .await;
+    taken_back
 }
 
 pub(super) enum Withdrawn {
@@ -655,7 +658,7 @@ pub(super) async fn compensate<C: MachineOperations>(
     if held_old.is_none() && new_container.is_none() {
         return unstarted.into();
     }
-    let error = unstarted.error;
+    let mut error = unstarted.error;
     let Row { progress, .. } = row;
     row.running(OperationPhase::Compensating);
     let stop_new_container = match new_container {
@@ -665,12 +668,19 @@ pub(super) async fn compensate<C: MachineOperations>(
         None => None,
     };
     let compensation = match held_old {
-        Some((spec, old)) => ReplacementCompensation::OldStopped {
-            stop_new_container,
-            restore_old_container: restore_old(client, progress, &old, &spec, shared, cancellation)
-                .await
-                .attempt,
-        },
+        Some((spec, old)) => {
+            let restore_old_container =
+                restore_old(client, progress, &old, &spec, shared, cancellation)
+                    .await
+                    .attempt;
+            if matches!(restore_old_container, RestoreAttempt::TakenBack) {
+                error = error.taken_back(operation.spec.name.clone());
+            }
+            ReplacementCompensation::OldStopped {
+                stop_new_container,
+                restore_old_container,
+            }
+        }
         None => match stop_new_container {
             Some(stop_new_container) => {
                 ReplacementCompensation::OldUntouched { stop_new_container }
@@ -737,6 +747,11 @@ pub(super) async fn restore_old<C: MachineOperations>(
         Ok(Err(NotIn::OlderThanIn(_))) => {
             retire_older(client, progress, old, shared).await;
             return ended(RestoreAttempt::NewerServing, false);
+        }
+        Ok(Err(NotIn::Refused(refusal)))
+            if refusal.reason == ContainerRefusalReason::RunRestored =>
+        {
+            return ended(RestoreAttempt::TakenBack, true);
         }
         Ok(Err(NotIn::Refused(refusal))) => {
             return ended(
