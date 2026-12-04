@@ -535,9 +535,10 @@ pub(super) async fn execute_source(
                 image,
                 built,
             },
-            SourceAuthority::Rule(rule),
+            SourceAuthority::Rule { rule, commit },
         ) if built_on == machine_id
             && built.claim.service == service
+            && built.claim.commit == *commit
             && rule.open().is_ok_and(|rule| rule.rule == built.claim.rule)
             && matches!(built.claim.stage, BuildStage::Built { image: built, .. } if made(&image) == Some(built)) =>
         {

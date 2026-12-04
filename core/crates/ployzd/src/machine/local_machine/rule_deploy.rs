@@ -526,7 +526,12 @@ impl LocalMachine {
         if rule.service(service).is_none() || rule.built_by(service) != service {
             return Err(refused(MismatchField::Service));
         }
-        rule.github().map_err(Error::RuleGrantRefused)?;
+        let github = rule.github().map_err(Error::RuleGrantRefused)?;
+        if github.builder.retired() {
+            return Err(Error::RuleGrantRefused(AuthorityRefusal::RetiredBuilder {
+                sha: github.builder.sha.to_string(),
+            }));
+        }
         self.rule_floor(
             cluster,
             &QualifiedService::new(namespace.clone(), service.clone()),

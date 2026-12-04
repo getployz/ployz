@@ -316,11 +316,20 @@ pub(crate) fn routed(
             &stored.summary.environment_id,
             &id,
         )?;
-        // A build under the automatic deploy rule runs only on the rule's builder, which
-        // GitHub runs: a Server would build it with no approval of its own to show, and
-        // every Server that enforces refuses that.
         if signed.contains(&source.service) {
             source.builders = vec![Builder::Servers];
+        } else if super::github::rule_of(tx, stored, &source.service)?.is_some_and(|rule| {
+            crate::auto_rule::opened(rule.signed()).is_some_and(|rule| rule.preview.is_some())
+        }) {
+            if !source.builders.contains(&Builder::Github) && source.message.is_none() {
+                source.message = Some(
+                    "Its preview rule builds it on GitHub, which your Build Order leaves out"
+                        .to_owned(),
+                );
+            }
+            source
+                .builders
+                .retain(|builder| *builder == Builder::Github);
         }
         // A free Build runs only where its image's receipt is made: on a Server, whatever
         // the Build Order says, as an upload's does.

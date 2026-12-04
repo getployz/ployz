@@ -1014,9 +1014,14 @@ impl Run {
                     versions: pinned.versions.clone(),
                 })
             });
-            let ruled = (claimed.rule.as_ref())
-                .filter(|_| matches!(target.build, Build::Git { .. }))
-                .filter(|signed| {
+            let pinned = match &target.build {
+                Build::Git { commit, .. } => {
+                    ployz_core::authority::CommitSha::parse(commit.as_str()).ok()
+                }
+                Build::Upload { .. } => None,
+            };
+            let ruled = (claimed.rule.as_ref().zip(pinned))
+                .filter(|(signed, _)| {
                     signed.open().is_ok_and(|rule| {
                         !rule.ended
                             && rule.preview.is_none()
@@ -1024,7 +1029,10 @@ impl Run {
                             && rule.built_by(service) == service
                     })
                 })
-                .map(|signed| SourceAuthority::Rule(Box::new(signed.clone())));
+                .map(|(signed, commit)| SourceAuthority::Rule {
+                    rule: Box::new(signed.clone()),
+                    commit,
+                });
             if let Some(authority) = signed.or(ruled) {
                 input.source = Some(ployz_build::remote::SourceBuild {
                     namespace: claimed.intent.namespace.clone(),

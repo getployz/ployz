@@ -479,6 +479,41 @@ fn a_members_preview_builds_on_its_pull_requests_push_run() {
 }
 
 #[test]
+fn a_preview_builds_only_on_github_whatever_the_build_order() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &ployz_store::SetBuildOrder {
+                build_order: Some(ployz_store::BuildOrder::ServersThenGithub),
+            },
+        )
+        .unwrap();
+    sign_previews(&store, &who);
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let ada = Actor {
+        principal: Some(ployz_store::Principal::parse("ada").unwrap()),
+        ..who
+    };
+    let permitted = Trusted {
+        permissions: Some(ployz_store::Permission::ALL.iter().copied().collect()),
+        ..cloud()
+    };
+    let automated = store.write_trusted(&ada, &asked(5), &permitted).unwrap();
+    let deployment = &automated.admitted.first().unwrap().deployment.id;
+    assert_eq!(
+        store.sources(deployment).unwrap().first().unwrap().builders,
+        [ployz_store::Builder::Github]
+    );
+}
+
+#[test]
 fn a_preview_runs_a_service_that_runs_the_image_of_one_it_builds() {
     let (store, who) = shop();
     store

@@ -155,18 +155,18 @@ it was approved for.
 A deploy builds each service the rule covers where your Build Order says, as a push does. On
 GitHub, that needs Ployz's rule workflow in the repository; without it, your servers build the
 branch's latest commit themselves, after checking it against the rule. If GitHub skips the build,
-your servers don't take it, and the deployment says why.
+the next builder in your Build Order takes it, and the deployment says why GitHub skipped it.
 A new service from a repository deploys in one prompt, and one the rule already approves asks
 nothing. A deploy reuses an image only when your servers verified it under the rule as it stands
 now. After you approve the rule again, the next deploy builds afresh. When the servers a service may
-run on need platforms other than the ones the rule was approved for, GitHub skips the build and the
+run on need platforms other than the ones the rule was approved for, nothing builds it and the
 deployment says why.
 
 When your servers need an approved device, a deploy builds each service no rule covers on your own
 servers instead. The review shows the repository, branch and latest commit, and your device or
 passkey signs that commit. Your servers fetch it from GitHub and build it themselves. GitHub Actions
-builds are optional: only services an automatic deploy rule covers build there. When you turned
-automatic deploys off for a service the rule covers, the deploy stops before it starts.
+builds are optional: only services an automatic deploy rule covers build there. After you turn
+automatic deploys off, a deploy signs each service's latest commit this way.
 
 A deploy that waits at a link, from a computer with no device key or for an owner or admin in a
 Protected Environment, signs the rule on its [approval page](deployments.md#deploy-with-no-key):

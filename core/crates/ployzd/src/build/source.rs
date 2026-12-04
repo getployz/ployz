@@ -144,7 +144,10 @@ async fn captured(
                 .map_err(|error| error_chain::inline(&error))?;
             (source.repository_id, source.commit, platforms, None)
         }
-        SourceAuthority::Rule(signed) => {
+        SourceAuthority::Rule {
+            rule: signed,
+            commit: pinned,
+        } => {
             let rule = local
                 .check_rule_build(signed, &namespace, &service, Timestamp::now())
                 .await
@@ -156,7 +159,25 @@ async fn captured(
                 .branch_head(source.repository_id, &source.branch, reader.as_ref())
                 .await
                 .map_err(|error| error_chain::inline(&error))?;
+            if head != *pinned {
+                return Err(format!(
+                    "{} moved to {head} after this deployment pinned {pinned}, so this server won't build it. Deploy again.",
+                    source.branch
+                ));
+            }
+            github
+                .owned_by(source.repository_id, source.owner_id, head, reader.as_ref())
+                .await
+                .map_err(|error| error_chain::inline(&error))?;
             let policy = rule.build_policy(&service).ok_or(UNRULED)?;
+            if let Some(platform) = platforms
+                .iter()
+                .find(|platform| !policy.platforms.contains(*platform))
+            {
+                return Err(format!(
+                    "Your servers need {platform}, which your automatic deploy rule doesn't build. Approve the rule again."
+                ));
+            }
             let platforms = policy.platforms.iter().cloned().collect();
             (source.repository_id, head, platforms, Some((rule, policy)))
         }
@@ -216,7 +237,7 @@ async fn captured(
                 .map_err(|refusal| format!("{UNSIGNED} {refusal}"))?;
             Caller::Source(source, namespace)
         }
-        (SourceAuthority::Rule(signed), Some((rule, policy))) => {
+        (SourceAuthority::Rule { rule: signed, .. }, Some((rule, policy))) => {
             let derived = BuildPolicy::derive(
                 input.root_dir,
                 input.settings,
@@ -235,7 +256,7 @@ async fn captured(
                 commit,
             }))
         }
-        (SourceAuthority::Rule(_), None) => return Err(UNRULED.into()),
+        (SourceAuthority::Rule { .. }, None) => return Err(UNRULED.into()),
     };
     let mut build = prepared
         .capture(None)

@@ -20,7 +20,7 @@ async fn named(Path(id): Path<u64>) -> Response {
     if id != REPOSITORY {
         return AxumStatus::NOT_FOUND.into_response();
     }
-    Json(json!({"full_name": "Acme/Web"})).into_response()
+    Json(json!({"full_name": "Acme/Web", "owner": {"id": 7}})).into_response()
 }
 
 async fn head(Path((id, branch)): Path<(u64, String)>) -> Response {

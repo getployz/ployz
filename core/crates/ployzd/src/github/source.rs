@@ -27,6 +27,10 @@ pub enum SourceError {
     Ref { git_ref: String },
     #[error("GitHub names the signed repository {named} now, not {repository}. Deploy again.")]
     Renamed { repository: String, named: String },
+    #[error(
+        "The repository moved to another GitHub owner since the automatic deploy rule was approved"
+    )]
+    Transferred,
     #[error("GitHub did not show the branch's head")]
     Head(#[source] super::head::HeadError),
     #[error("GitHub shows no commit {commit} this Server can read")]
@@ -50,6 +54,12 @@ pub enum SourceError {
 #[derive(Deserialize)]
 struct Named {
     full_name: String,
+    owner: Owner,
+}
+
+#[derive(Deserialize)]
+struct Owner {
+    id: u64,
 }
 
 #[derive(Deserialize)]
@@ -87,17 +97,7 @@ impl GithubApi {
         commit: CommitSha,
         credential: Option<&GithubToken>,
     ) -> Result<(), SourceError> {
-        let named: Named = match self
-            .read(self.repository(repository_id), commit, credential)
-            .await?
-        {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| SourceError::Malformed)?,
-            None => {
-                return Err(SourceError::Unreadable {
-                    commit: commit.to_string(),
-                });
-            }
-        };
+        let named = self.named(repository_id, commit, credential).await?;
         if !named.full_name.eq_ignore_ascii_case(repository) {
             return Err(SourceError::Renamed {
                 repository: repository.to_owned(),
@@ -144,6 +144,42 @@ impl GithubApi {
             commit: commit.to_string(),
             git_ref: git_ref.to_owned(),
         })
+    }
+
+    /// Refuse a repository GitHub no longer lists under `owner_id`, as after a transfer.
+    ///
+    /// # Errors
+    /// Returns [`SourceError::Transferred`], and the other variants when GitHub does not
+    /// answer plainly.
+    pub async fn owned_by(
+        &self,
+        repository_id: u64,
+        owner_id: u64,
+        commit: CommitSha,
+        credential: Option<&GithubToken>,
+    ) -> Result<(), SourceError> {
+        let named = self.named(repository_id, commit, credential).await?;
+        if named.owner.id != owner_id {
+            return Err(SourceError::Transferred);
+        }
+        Ok(())
+    }
+
+    async fn named(
+        &self,
+        repository_id: u64,
+        commit: CommitSha,
+        credential: Option<&GithubToken>,
+    ) -> Result<Named, SourceError> {
+        match self
+            .read(self.repository(repository_id), commit, credential)
+            .await?
+        {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| SourceError::Malformed),
+            None => Err(SourceError::Unreadable {
+                commit: commit.to_string(),
+            }),
+        }
     }
 
     /// Download `commit` of repository `repository_id` as GitHub's gzipped tarball into

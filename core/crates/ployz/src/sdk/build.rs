@@ -37,10 +37,6 @@ pub(super) async fn run(
     reporter: Reporter,
 ) -> Result<BuildOutcome, RpcError> {
     let source = input.source.clone();
-    let commit = source
-        .as_ref()
-        .and_then(|source| input.source_commits.get(&source.service))
-        .and_then(|commit| ployz_core::authority::CommitSha::parse(commit).ok());
     let mut captured = super::capture(input).await?;
     if let Some(source) = &source {
         captured.reusable.retain(|built| match &source.authority {
@@ -48,13 +44,15 @@ pub(super) async fn run(
                 .source
                 .as_ref()
                 .is_some_and(|built| built.source == *source),
-            SourceAuthority::Rule(rule) => built.rule_built.as_ref().is_some_and(|built| {
-                rule.open().is_ok_and(|rule| {
-                    built.claim.rule == rule.rule
-                        && built.claim.generation == rule.generation
-                        && Some(built.claim.commit) == commit
+            SourceAuthority::Rule { rule, commit } => {
+                built.rule_built.as_ref().is_some_and(|built| {
+                    rule.open().is_ok_and(|rule| {
+                        built.claim.rule == rule.rule
+                            && built.claim.generation == rule.generation
+                            && built.claim.commit == *commit
+                    })
                 })
-            }),
+            }
         });
     }
     // An uploaded Service without its source has no target: its receipt alone serves it.
