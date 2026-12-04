@@ -330,7 +330,8 @@ pub enum EnsuredContainer {
         #[ts(optional)]
         verified: Option<crate::authority::VerifiedBuild>,
         /// This call wrote the rotation its want asked for. `false` when the copy already had
-        /// it, and for a want that writes no rotation.
+        /// it, for a want that writes no rotation, and from older daemons.
+        #[serde(default)]
         rotation_written: bool,
     },
     Refused {
