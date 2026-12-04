@@ -626,8 +626,6 @@ pub(crate) fn store(root: &ArgMatches) -> Result<Store<'_>, Error> {
     reachable(root)?.ok_or_else(|| signed_out(leaf_matches(root)))
 }
 
-/// Signed out. A context, such as a standalone Cluster's, still reaches its Servers, but
-/// Projects and deploys live only in Ployz Cloud, so the refusal names that limit.
 fn signed_out(matches: &ArgMatches) -> Error {
     let named = (matches.try_get_one::<String>("context").ok().flatten()).cloned();
     let context = named.or_else(|| {

@@ -4802,8 +4802,6 @@ fn in_dir(
     (output.status.code(), result_of(&output.stdout))
 }
 
-/// Signed out, a context such as a standalone Cluster's still reaches its Servers, so a
-/// command that needs Projects or deploys says those need Ployz Cloud, not only to sign in.
 #[test]
 fn signed_out_store_commands_name_the_context_cloud_is_needed_for() {
     let home = tempfile::tempdir().unwrap();
@@ -4833,8 +4831,6 @@ fn signed_out_store_commands_name_the_context_cloud_is_needed_for() {
     }
 }
 
-/// A CI key deploys only through Ployz Cloud: signed out, `key add --ci` makes nothing,
-/// and a key's deploy over `--connect` refuses before it reaches any Cloud.
 #[test]
 fn a_ci_key_needs_ployz_cloud_and_never_deploys_over_connect() {
     let (code, made) = ployz(None, &["key", "add", "--ci", "--env", "production"]);

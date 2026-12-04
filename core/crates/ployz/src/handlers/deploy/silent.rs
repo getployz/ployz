@@ -151,7 +151,6 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
     ))
 }
 
-/// A CI or agent key's deploy over `--connect` or `--context`, which only Ployz Cloud runs.
 pub(in crate::handlers) fn cloud_only() -> Error {
     Error::coded(
         RpcErrorCode::InvalidArgument,
@@ -171,7 +170,14 @@ pub(in crate::handlers) fn cloud_only() -> Error {
 pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Error> {
     let runtime = super::super::runtime()?;
     let Some(credential) = route::cloud_runs(&runtime, matches)? else {
-        return Err(cloud_only());
+        return Err(match route::names_cluster(matches) {
+            true => cloud_only(),
+            false => Error::coded(
+                RpcErrorCode::InvalidArgument,
+                "A CI or agent key deploys only through Ployz Cloud, and this computer reaches \
+                 none. Nothing signed or deployed.",
+            ),
+        });
     };
     let answer = super::super::cloud_read::servers(&credential)?;
     let mut behind = Behind::default();
