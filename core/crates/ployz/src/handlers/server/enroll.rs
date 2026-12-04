@@ -134,8 +134,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
             if !matches.get_flag("command") && matches.get_one::<String>("wait").is_none() =>
         {
             drop(runtime);
-            let remote = matches.get_one::<String>("destination").is_some();
-            return enroll(root, out, prompted_token(remote)?, cloud, None, &[]);
+            return enroll(root, out, prompted_token(root)?, cloud, None, &[]);
         }
         credential => credential?,
     };
@@ -408,34 +407,63 @@ fn parse_enroll_token(raw: &str, from: &str) -> Result<CloudEnrollToken, Error> 
     Ok(CloudEnrollToken::parse(raw)?)
 }
 
-fn prompted_token(remote: bool) -> Result<CloudEnrollToken, Error> {
+fn prompted_token(root: &ArgMatches) -> Result<CloudEnrollToken, Error> {
+    let way_on = TokenWayOn::of(root)?;
+    if leaf_matches(root).get_flag("yes") {
+        return Err(way_on.refusal("--yes asks nothing"));
+    }
     let token = crate::ui::secret(
         "Enrollment token",
-        |why| no_terminal_for_token(remote, why),
+        |why| way_on.refusal(why),
         "Cancelled. Nothing was enrolled.",
     )?;
     parse_enroll_token(&token, "What you pasted")
 }
 
-/// Run from a script, nothing can answer the prompt. Adding a remote Server, signing in
-/// here is the way on; on the Server itself, `sudo` drops an exported
-/// `PLOYZ_ENROLL_TOKEN`, so name the form that survives it.
-fn no_terminal_for_token(remote: bool, why: crate::ui::Unasked) -> Error {
-    Error::coded(
-        RpcErrorCode::Unauthenticated,
-        format!(
-            "Ployz can't ask for the enrollment token, as {why}. Pass it with --token-stdin, --token-file or {}.",
-            env::ENROLL_TOKEN
-        ),
-    )
-    .hint(Hint::Next(
-        if remote {
-            "ployz login"
+/// Where a `server add` that can't ask for a token goes instead.
+enum TokenWayOn {
+    /// The selected context reaches its Cluster without Cloud.
+    Standalone(Rerun),
+    /// Adding a remote Server, signing in here mints the token.
+    Login,
+    /// On the Server itself, `sudo` drops an exported `PLOYZ_ENROLL_TOKEN`.
+    TokenStdin,
+}
+
+impl TokenWayOn {
+    fn of(root: &ArgMatches) -> Result<Self, Error> {
+        Ok(if context_has_connections(root)? {
+            Self::Standalone(Rerun::again(root).switch("standalone"))
+        } else if leaf_matches(root)
+            .get_one::<String>("destination")
+            .is_some()
+        {
+            Self::Login
         } else {
-            "sudo ployz server add --token-stdin"
-        }
-        .into(),
-    ))
+            Self::TokenStdin
+        })
+    }
+
+    fn refusal(&self, why: impl std::fmt::Display) -> Error {
+        let next = match self {
+            Self::Standalone(rerun) => {
+                return Error::usage(format!(
+                    "Ployz can't ask for the enrollment token, as {why}, and this context's Cluster runs without Cloud. Add --standalone to join it."
+                ))
+                .hint(rerun.clone());
+            }
+            Self::Login => "ployz login",
+            Self::TokenStdin => "sudo ployz server add --token-stdin",
+        };
+        Error::coded(
+            RpcErrorCode::Unauthenticated,
+            format!(
+                "Ployz can't ask for the enrollment token, as {why}. Pass it with --token-stdin, --token-file or {}.",
+                env::ENROLL_TOKEN
+            ),
+        )
+        .hint(Hint::Next(next.into()))
+    }
 }
 
 /// What a Cloud enrollment acts with, and the Organization it enrolls into.
@@ -609,13 +637,7 @@ async fn wait_joined(
 
 /// Without Cloud: found a new context's Cluster, or join the selected context's.
 fn standalone(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
-    let options = super::ConnectionOptions::from_matches(root)?;
-    let config = options.load_or_empty_config()?;
-    let joins = config
-        .context_name(options.context())
-        .and_then(|name| config.contexts.get(name))
-        .is_some_and(|context| !context.connections.is_empty());
-    if joins {
+    if context_has_connections(root)? {
         if founding_cluster_name(leaf_matches(root))?.is_some() {
             crate::enrollment::plan::joined_unnamed();
         }
@@ -626,6 +648,15 @@ fn standalone(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Do
     } else {
         super::init(root, out)
     }
+}
+
+fn context_has_connections(root: &ArgMatches) -> Result<bool, Error> {
+    let options = super::ConnectionOptions::from_matches(root)?;
+    let config = options.load_or_empty_config()?;
+    Ok(config
+        .context_name(options.context())
+        .and_then(|name| config.contexts.get(name))
+        .is_some_and(|context| !context.connections.is_empty()))
 }
 
 pub(in crate::handlers) fn founding_cluster_name(
@@ -1194,7 +1225,7 @@ mod tests {
 
     #[test]
     fn a_missing_terminal_names_the_scripted_token_sources() {
-        let refusal = no_terminal_for_token(false, crate::ui::Unasked::NoTerminal);
+        let refusal = TokenWayOn::TokenStdin.refusal(crate::ui::Unasked::NoTerminal);
         let message = refusal.to_string();
         assert!(!message.contains("Not signed in"), "{message}");
         assert!(message.contains("--token-stdin"), "{message}");
@@ -1206,9 +1237,29 @@ mod tests {
                 .all(|hint| *hint != Hint::Next("ployz login".into()))
         );
         assert!(
-            no_terminal_for_token(true, crate::ui::Unasked::NoTerminal)
+            TokenWayOn::Login
+                .refusal(crate::ui::Unasked::NoTerminal)
                 .hints()
                 .contains(&Hint::Next("ployz login".into()))
+        );
+    }
+
+    #[test]
+    fn a_standalone_context_that_cannot_ask_names_standalone_not_login() {
+        let root = add_matches(&["ployz", "server", "add", "root@host", "--yes"]);
+        let refusal = TokenWayOn::Standalone(Rerun::again(&root).switch("standalone"))
+            .refusal("--yes asks nothing");
+        let message = refusal.to_string();
+        assert!(message.contains("--yes asks nothing"), "{message}");
+        assert!(message.contains("Add --standalone"), "{message}");
+        assert!(!message.contains("--token-stdin"), "{message}");
+        assert!(
+            refusal
+                .hints()
+                .iter()
+                .all(|hint| *hint != Hint::Next("ployz login".into())),
+            "{:?}",
+            refusal.hints()
         );
     }
 }
