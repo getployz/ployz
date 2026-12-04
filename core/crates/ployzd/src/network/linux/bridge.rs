@@ -613,8 +613,11 @@ impl NetworkPlane {
         if let Some(line) = ipv6_firewall_off(host_has_ipv6(), &firewall) {
             eprintln!("{line}");
         }
+        // Tried even when the probe says Docker's IPv6 firewall is off: a dockerd started
+        // before its settings changed may still NAT66 into the mesh.
+        let guarded = fence_container_ipv6();
         let fenced = firewall.is_ok()
-            && fence_container_ipv6()
+            && guarded
                 .inspect_err(|error| {
                     eprintln!(
                         "the {DOCKER_NETWORK_NAME} network stays IPv4-only: the IPv6 mesh fence failed: {error}",
