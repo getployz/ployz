@@ -113,6 +113,7 @@ pub(super) fn warnings(
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::RouteReadUnanswered { .. }
             | DeployWarning::MovedOff { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
@@ -256,6 +257,7 @@ pub(super) fn release_unpicked(
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::RouteReadUnanswered { .. }
             | DeployWarning::MovedOff { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
@@ -315,6 +317,7 @@ pub(super) fn release_unpicked(
         | DeployWarning::CleanupUnconfirmed { .. }
         | DeployWarning::CopiesShare { .. }
         | DeployWarning::NotInStore { .. }
+        | DeployWarning::RouteReadUnanswered { .. }
         | DeployWarning::Unrecognized => true,
     });
     for warning in warnings.iter_mut() {

@@ -7,6 +7,9 @@ repository.workspace = true
 publish = false
 description = "Decision cores the model checks call, pure over plain facts"
 
+[features]
+verify-mutations = []
+
 [dependencies]
 ployz-core.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }

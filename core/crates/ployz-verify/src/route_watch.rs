@@ -36,6 +36,7 @@ pub(crate) const ANSWERED_AFTER_ASKING: &str = "every answer was read after its 
 pub(crate) const ANSWER_NAMES_SERVICE: &str = "every answer's read named the waiter's Service";
 pub(crate) const SPACED: &str = "an observer's reads go out at least ACK_POLL apart";
 pub(crate) const READ_FOR_A_WAITER: &str = "no read goes out while no waiter waits on it";
+pub(crate) const ONE_OUT: &str = "an observer has at most one read out";
 pub(crate) const NOBODY_STUCK: &str = "a waiter left waiting always has a step to take";
 
 const MOVED_ANSWERED: &str = "a waiter whose leader left mid-send takes a later round's answer";
@@ -50,6 +51,7 @@ pub(crate) enum Mutation {
     SendAtOnce,
     /// A dropped waiter leaves nothing, as a future without `Place`'s `Drop` would.
     NoLeave,
+    LeadBesideOut,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -239,7 +241,15 @@ impl Model for RouteWatch {
             }
             Action::Step(at) => {
                 let now = state.now;
-                match state.decide(at, |rounds, ticket| rounds.step(ticket, now)) {
+                let beside = self.variant.proposal() == Some(Mutation::LeadBesideOut);
+                let step = state.decide(at, |rounds, ticket| {
+                    if beside {
+                        rounds.step_beside_out(ticket, now)
+                    } else {
+                        rounds.step(ticket, now)
+                    }
+                });
+                match step {
                     Step::Taken(read) => state.waiter_mut(at).phase = Phase::Took(read),
                     Step::Lead(start) => state.waiter_mut(at).phase = Phase::Opening(start),
                     Step::Wait if state == *last => return None,
@@ -318,6 +328,18 @@ impl Model for RouteWatch {
             }),
             Property::always(SPACED, |_, state: &State| !state.early),
             Property::always(READ_FOR_A_WAITER, |_, state: &State| !state.unwaited),
+            Property::always(ONE_OUT, |_, state: &State| {
+                (0..OBSERVERS).all(|observer| {
+                    state
+                        .waiters
+                        .iter()
+                        .filter(|waiter| {
+                            waiter.observer == observer && matches!(waiter.phase, Phase::Sending(_))
+                        })
+                        .count()
+                        <= 1
+                })
+            }),
             Property::always(NOBODY_STUCK, |model: &Self, state: &State| {
                 if !state.waiters.iter().any(|waiter| waiter.phase.live()) {
                     return true;
@@ -421,6 +443,11 @@ mod tests {
     #[test]
     fn the_leader_waits_for_its_start() {
         breaks(mutated(Mutation::SendAtOnce), SPACED);
+    }
+
+    #[test]
+    fn a_waiter_leads_only_once_the_read_out_is_answered() {
+        breaks(mutated(Mutation::LeadBesideOut), ONE_OUT);
     }
 
     /// A dropped leader that leaves nothing strands the waiters of its round.
