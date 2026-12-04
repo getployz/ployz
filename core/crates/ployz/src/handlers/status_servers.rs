@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
 use clap::ArgMatches;
-use futures_util::{StreamExt, stream};
+use futures_util::future::join_all;
 use ipnet::Ipv4Net;
 use ployz_core::{
     Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
@@ -27,7 +27,6 @@ use crate::deploy::cleanup::ROUTE_WITHIN;
 pub(super) const UNCHECKED: &str =
     "Could not check which copies serve or which Servers picked up the new copies";
 
-const READS_AT_ONCE: usize = 8;
 /// A routed-address read answers from memory. A slow one warns rather than holding up the listing.
 const ROUTED_READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// Docker's restart policy counts a run shorter than this as a failed start, so a copy it
@@ -208,22 +207,21 @@ async fn observe(
             .iter()
             .filter(|observed| observed.invites_rpc())
             .map(|observed| observed.machine.id);
-        stream::iter(up)
-            .map(|machine| async move {
-                let routed = client
-                    .call_shared::<op::ReadRoutedAddresses>(
-                        ReadRoutedAddressesRequest {},
-                        Call::once()
-                            .to(&MachineTarget::from(&machine))
-                            .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
-                    )
-                    .await
-                    .map_err(crate::connect::rpc_error);
-                (machine, routed)
-            })
-            .buffer_unordered(READS_AT_ONCE)
-            .collect()
-            .await
+        join_all(up.map(|machine| async move {
+            let routed = client
+                .call_shared::<op::ReadRoutedAddresses>(
+                    ReadRoutedAddressesRequest {},
+                    Call::once()
+                        .to(&MachineTarget::from(&machine))
+                        .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error);
+            (machine, routed)
+        }))
+        .await
+        .into_iter()
+        .collect::<BTreeMap<_, _>>()
     };
     let live = match client.observe_services(&machines).await {
         Ok(live) => live,
