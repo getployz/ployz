@@ -399,6 +399,10 @@ Ployz Cloud builds your code from GitHub. Connect a repository and turn on autom
 and every push deploys: see [Deploy from GitHub](../deploy/github.md). To deploy a container
 image instead, set it on the service and run `ployz deploy`.
 
+Without Ployz Cloud, `ployz up` deploys the directory you run it in. The first time, it creates a
+project named after the directory and adds a service. In a Git checkout it uploads only the files
+Git keeps, so `.env` and other ignored files stay behind.
+
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github disconnect <login>` disconnects one from this organization only.
 
