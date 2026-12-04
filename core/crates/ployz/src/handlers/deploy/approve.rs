@@ -207,7 +207,7 @@ pub(in crate::handlers) fn sign(
         (signer, &seed, now),
     );
     let mut target = ruled.building(plan.target)?.ok_or_else(unplanned)?;
-    let sources = sourced(store, environment, &ruled.sources, &target)?;
+    let sources = sourced(matches, store, environment, &ruled.sources, &target)?;
     let pins = pin_tags(matches, &target)?;
     let namespace = plan.namespace;
     let minted = birth::mint(&mut target, (&namespace, &plan.volumes), now, |name| {
@@ -1168,6 +1168,7 @@ fn unplanned() -> Error {
 }
 
 fn sourced(
+    matches: &ArgMatches,
     store: &Store,
     environment: &EnvironmentRef,
     views: &[RuleSourceView],
@@ -1206,9 +1207,9 @@ fn sourced(
                         && view.branch.as_deref() == Some(state.branch.as_str())
                 })
                 .find_map(|state| state.latest.as_ref())
-                .and_then(|latest| {
-                    ployz_core::authority::CommitSha::parse(latest.sha.as_str()).ok()
-                });
+                .map(|latest| latest.sha.as_str().to_owned())
+                .or_else(|| branch_head(matches, view))
+                .and_then(|sha| ployz_core::authority::CommitSha::parse(sha.as_str()).ok());
             let Some(commit) = latest else {
                 return Err(refused(format!(
                     "No commit of {name}'s branch is known yet. Try again in a moment."
@@ -1219,6 +1220,21 @@ fn sourced(
             Ok((name.clone(), ReviewedSource { repository, source }))
         })
         .collect()
+}
+
+fn branch_head(matches: &ArgMatches, view: &RuleSourceView) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Commits {
+        commits: Vec<Resolved>,
+    }
+    let branch = view.branch.as_deref()?;
+    let listed: Commits = super::super::github::read_repository(
+        matches,
+        "commits",
+        &json!({ "repository": view.repository, "branch": branch }),
+    )
+    .ok()?;
+    listed.commits.into_iter().next().map(|commit| commit.sha)
 }
 
 /// The plan's target when a Device can sign every spec it ships, once its tags are pinned.

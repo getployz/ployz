@@ -10,6 +10,7 @@ import { beyondEnvironment } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { sourcesQuery } from "#/modules/config-store/store-freshness";
+import { listGithubCommits } from "#/modules/github/github.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyCode } from "@ployz/sdk/authority";
@@ -136,23 +137,29 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     return { kind: "plan", plan: shown.value, tap } satisfies DeployPlan;
   }
   const commits = signer === null || tap.kind !== "ready" || built.length === 0 ? []
-    : yield* commitsOf(access, actor.userId, input.environment, built);
+    : yield* commitsOf(access, actor, input, built);
   const planned: DeployPlan = { kind: "plan", plan, tap, commits };
   return source === null ? planned : { ...planned, source };
 });
 
-const commitsOf = Effect.fn("DeployTap.commits")(function* (access: Access, userId: string, environment: EnvironmentRef, services: readonly string[]) {
+const commitsOf = Effect.fn("DeployTap.commits")(function* (
+  access: Access, actor: Actor, input: Pick<TapInput, "organizationSlug" | "environment">, services: readonly string[],
+) {
   const gate = { approval: "not_required", permissions: access.permissions, environment: access.environment } as const;
   const [rule, heads] = yield* Effect.all([
-    callStore(access.organization.id, userId, { operation: "read", query: { query: "rule", environment, staged: true } }, gate),
-    callStore(access.organization.id, userId, { operation: "read", query: sourcesQuery(environment) }, gate),
+    callStore(access.organization.id, actor.userId, { operation: "read", query: { query: "rule", environment: input.environment, staged: true } }, gate),
+    callStore(access.organization.id, actor.userId, { operation: "read", query: sourcesQuery(input.environment) }, gate),
   ], { concurrency: 2 });
   if (!rule.ok || !heads.ok) return [];
-  return rule.value.sources.flatMap((source): CommitAsked[] => {
+  const asked = rule.value.sources.filter((source) => services.includes(source.service) && source.branch !== null && source.branch !== undefined);
+  return yield* Effect.forEach(asked, (source) => Effect.gen(function* () {
     const latest = heads.value.sources.find((state) => state.service === source.service
-      && state.repository_id === source.repository_id && state.branch === source.branch)?.latest;
-    return services.includes(source.service) && latest !== undefined && latest !== null ? [{ source, commit: latest.sha }] : [];
-  });
+      && state.repository_id === source.repository_id && state.branch === source.branch)?.latest?.sha
+      ?? (yield* listGithubCommits(actor, {
+        organizationSlug: input.organizationSlug, repositoryId: source.repository_id, installationId: null, branch: source.branch ?? "",
+      }).pipe(Effect.map(({ commits }) => commits[0]?.sha), Effect.orElseSucceed(() => undefined)));
+    return latest === undefined ? [] : [{ source, commit: latest } satisfies CommitAsked];
+  }), { concurrency: 4 }).pipe(Effect.map((found) => found.flat()));
 });
 
 const sourceOf = Effect.fn("DeployTap.source")(function* (
