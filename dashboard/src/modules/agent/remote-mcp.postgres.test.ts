@@ -71,7 +71,6 @@ const Structured = Schema.Struct({
   ok: Schema.Boolean,
   request_key: Schema.String,
   approval_required: Schema.optional(Schema.Struct({ approval_id: Schema.String, url: Schema.String })),
-  claim_required: Schema.optional(Schema.Struct({ message: Schema.String, url: Schema.String })),
   refusal: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   value: Schema.optional(Schema.Unknown),
 });
@@ -511,19 +510,6 @@ it.live("a call refused before it runs is recorded once as a failed call under t
     // A tool call carries no client name of its own, so each is named by the registration.
     expect(clients).toEqual(["test agent", "test agent", "test agent", "test agent"]);
   }).pipe(Effect.scoped), 60_000);
-
-it.live("an anonymous Organization's agent hears the claim URL when it adds a custom domain", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    yield* shop.provided(Effect.gen(function* () {
-      const { drizzle } = yield* Database;
-      yield* drizzle.execute(sql`update "user" set is_anonymous = true where id = ${shop.ada.userId}`);
-    }));
-    const refused = yield* agent.call("domain_add", { ...SHOP, service: "web", hostname: "app.example.com" });
-    expect(refused).toMatchObject({ isError: true, body: { ok: false, claim_required: { message: "Claim this Organization to add a custom domain." } } });
-    expect(refused.body.claim_required?.url).toMatch(/^http:\/\/localhost:3000\/claim\/[\w-]{43}$/);
-  }).pipe(Effect.scoped), 30_000);
 
 it.live("a destroying Deploy waits on one approval link, and the person's approval deploys it once", () =>
   Effect.gen(function* () {
