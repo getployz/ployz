@@ -749,6 +749,8 @@ struct WithApproved<'a> {
     prune_skipped: bool,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     unanswered: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    unobserved: BTreeSet<String>,
 }
 
 impl<'a> WithApproved<'a> {
@@ -774,12 +776,22 @@ impl<'a> WithApproved<'a> {
                 Some(machine.clone())
             })
             .collect();
+        let unobserved = (view.preview.iter())
+            .flat_map(|preview| preview.warnings.iter())
+            .chain(
+                (view.deployment.warnings.iter())
+                    .filter_map(ployz_store::DeploymentWarning::as_deploy),
+            )
+            .filter_map(ployz_core::DeployWarning::observation_gap)
+            .map(|(_, gap)| gap.machine_name.to_string())
+            .collect();
         Self {
             view,
             approved,
             forgot,
             prune_skipped: skipped,
             unanswered,
+            unobserved,
         }
     }
 }
@@ -3229,6 +3241,7 @@ mod tests {
         };
         assert_eq!(result(&view).get("prune_skipped"), None);
         assert_eq!(result(&view).get("unanswered"), None);
+        assert_eq!(result(&view).get("unobserved"), None);
         let left = |container: char, machine: &str, reason: &str, unanswered| {
             ployz_store::DeploymentWarning::Deploy {
                 warning: ployz_core::DeployWarning::LeftRunning {
@@ -3287,6 +3300,10 @@ mod tests {
         let pruned = result(&view);
         assert_eq!(pruned.get("prune_skipped"), Some(&serde_json::json!(true)));
         assert_eq!(pruned.get("unanswered"), Some(&serde_json::json!(["edge"])));
+        assert_eq!(
+            pruned.get("unobserved"),
+            Some(&serde_json::json!(["fsn-2"]))
+        );
         view.preview = Some(refused("unadmitted"));
         assert_eq!(
             result(&view).get("prune_skipped"),
