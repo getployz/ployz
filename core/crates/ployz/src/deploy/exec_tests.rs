@@ -325,6 +325,10 @@ struct Scripted {
     cut_off_after: Option<(Move, MachineId)>,
     /// This many entry route reads go unanswered before the next one answers.
     blipped_entry_reads: Mutex<usize>,
+    timed_out_entry_reads: Mutex<usize>,
+    unavailable_entry_reads: Mutex<usize>,
+    unavailable_owner_reads: Mutex<usize>,
+    entry: Option<MachineId>,
     /// What each proxy last routed, kept by the real rule.
     served: Mutex<BTreeMap<MachineId, ployz_core::ProxyRoutes>>,
     /// What the entry Machine's store answers.
@@ -336,6 +340,7 @@ struct Scripted {
     /// What dialing the entry again answers; none when this client can't.
     redial: Option<Result<(), RedialFailure>>,
     redials: Mutex<usize>,
+    closed_session_reads: Option<tokio::sync::Barrier>,
     /// Each Gone sent through `ensure_unsettled` by Container id, and whether it
     /// deletes the Container's anonymous Volumes.
     deleted_volumes: Mutex<Vec<(ContainerId, bool)>>,
@@ -387,6 +392,10 @@ impl Scripted {
             reads_fail_after: None,
             cut_off_after: None,
             blipped_entry_reads: Mutex::new(0),
+            timed_out_entry_reads: Mutex::new(0),
+            unavailable_entry_reads: Mutex::new(0),
+            unavailable_owner_reads: Mutex::new(0),
+            entry: None,
             served: Mutex::new(BTreeMap::new()),
             store: Store::Empty,
             store_reads: Mutex::new(0),
@@ -394,6 +403,7 @@ impl Scripted {
             listed: Mutex::new(Vec::new()),
             redial: None,
             redials: Mutex::new(0),
+            closed_session_reads: None,
             deleted_volumes: Mutex::new(Vec::new()),
         }
     }
@@ -1266,6 +1276,10 @@ impl Session for Scripted {
         *self.redials.lock().unwrap() += 1;
         Some(answer)
     }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.entry
+    }
 }
 
 impl CopyLifecycle for Scripted {
@@ -1328,6 +1342,7 @@ impl CopyLifecycle for Scripted {
         Ok(Listed {
             copies: self.service_containers(service).await?,
             unanswered,
+            omitted: self.down.clone(),
         })
     }
 
@@ -1508,6 +1523,21 @@ impl CopyLifecycle for Scripted {
         observer: Option<&MachineId>,
         services: &BTreeSet<QualifiedService>,
     ) -> Result<RoutesBatch, RpcError> {
+        if observer.is_none() && take_one(&self.timed_out_entry_reads) {
+            return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
+        }
+        if let Some(out) = &self.closed_session_reads {
+            out.wait().await;
+            return Err(crate::connect::closed_session_error());
+        }
+        if observer.is_some() && take_one(&self.unavailable_owner_reads) {
+            return Err(RpcError::unavailable("the owner is restarting"));
+        }
+        if (observer.is_none() || observer == self.entry.as_ref())
+            && take_one(&self.unavailable_entry_reads)
+        {
+            return Err(RpcError::unavailable("the entry Machine is restarting"));
+        }
         if observer.is_none() {
             let mut blipped = self.blipped_entry_reads.lock().unwrap();
             if *blipped > 0 {
@@ -1811,6 +1841,13 @@ fn serving(
         })
         .unwrap();
     observation
+}
+
+fn take_one(left: &Mutex<usize>) -> bool {
+    let mut left = left.lock().unwrap();
+    let taken = *left > 0;
+    *left = left.saturating_sub(1);
+    taken
 }
 
 fn machine(hex: char) -> MachineId {

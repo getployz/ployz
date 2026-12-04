@@ -549,8 +549,10 @@ The error names the file and keeps the underlying error as its cause. A missing 
 
 When a service that builds from a Git branch runs an older commit than the branch's newest,
 `ployz status` adds a line such as `web = 3 commits behind main (9c1d0e4, 2h ago)` and suggests
-`ployz deploy web --latest`. With `--json` these are the `behind` rows. See
-[See what's behind](../deploy/github.md#see-whats-behind).
+`ployz deploy web --latest`. A service whose image tag points to a newer image gets a line such as
+`web = New image for ghcr.io/acme/web:latest (9f8e7d6, 40m ago)`. With `--json` these are the
+`behind` rows. See [See what's behind](../deploy/github.md#see-whats-behind) and
+[Ship a new version of your image](../deploy/docker-image.md#ship-a-new-version-of-your-image).
 
 `ployz status` works signed out too. It shows what it can and says `signed in as no one`.
 

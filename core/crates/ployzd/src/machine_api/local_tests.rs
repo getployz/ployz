@@ -7740,7 +7740,8 @@ mod read_routes {
 
     use futures_util::{SinkExt, StreamExt};
     use ployz_core::{
-        ContainerId, Machine, QualifiedService, ReadRoutesRequest, RoutesRead, RpcError,
+        ContainerId, Machine, QualifiedService, ReadRoutesBatchRequest, ReadRoutesRequest,
+        RoutesRead, RpcError,
     };
     use serde_json::{Value, json};
     use tokio::net::UnixListener;
@@ -7748,7 +7749,7 @@ mod read_routes {
 
     use super::*;
     use crate::corrosion::{
-        AdminClient, IngressRouteAck, IngressRouteChange, ReplicatedStore,
+        AdminClient, ApiClient, IngressRouteAck, IngressRouteChange, ReplicatedStore,
         fake_cluster::{corrosion_db, identity_store},
     };
 
@@ -7849,6 +7850,47 @@ mod read_routes {
             return Err(error.clone());
         }
         Ok(response.decode::<op::ReadRoutes>().unwrap())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_batch_read_while_the_store_stalls_answers_unavailable() {
+        let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let corrosion = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                axum::Router::new().route(
+                    "/v1/queries",
+                    axum::routing::post(std::future::pending::<axum::body::Body>),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let replicated = ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap());
+        let service = MachineService::with_cluster(
+            RecordOwner::spawn(enrolled(&dir)).unwrap(),
+            Some((replicated, AdminClient::new(admin_socket(&dir, Vec::new())))),
+        );
+        let request = op::ReadRoutesBatch::into_request(ReadRoutesBatchRequest {
+            services: BTreeSet::from([api()]),
+        });
+
+        let response = service
+            .read_routes_batch(Request::new(request.encode().unwrap()))
+            .await
+            .unwrap()
+            .into_inner()
+            .decode_response()
+            .unwrap();
+
+        let ployz_core::RpcResponseBody::Error(error) = response.body else {
+            panic!("a stalled store answers no routes");
+        };
+        assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
+        corrosion.abort();
     }
 
     #[tokio::test]

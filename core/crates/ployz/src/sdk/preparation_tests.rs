@@ -943,6 +943,213 @@ async fn deploy_pulls_only_from_a_peer_that_holds_the_destinations_variant() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn pinned_busybox() -> (String, impl Fn(&[&str]) -> MachineImages) {
+    let image = format!("docker.io/library/busybox@sha256:{}", "4".repeat(64));
+    let store = |platforms: &[&str]| MachineImages {
+        containerd_store: true,
+        images: vec![ployz_core::ImageSummary {
+            id: format!("sha256:{}", "4".repeat(64)),
+            repo_tags: vec!["docker.io/library/busybox:1.37.0".into()],
+            created: 0,
+            size: 1,
+            containers: 0,
+            platforms: platforms
+                .iter()
+                .map(|platform| (*platform).to_owned())
+                .collect(),
+            last_tagged: None,
+        }],
+        docker_root: None,
+    };
+    (image, store)
+}
+
+fn running_on(hex: char, name: &str, architecture: &str) -> ployz_core::MachineObservation {
+    let mut machine = machine(hex, name);
+    machine.machine.runtime.architecture = architecture.into();
+    machine
+}
+
+#[tokio::test]
+async fn a_pinned_miss_reads_the_servers_running_it_rather_than_every_server() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    let arm = running_on('b', "arm", "aarch64");
+    let runner = running_on('c', "runner", "x86_64");
+    let bystanders =
+        ['d', 'e', 'f'].map(|hex| running_on(hex, &format!("bystander-{hex}"), "x86_64"));
+    builds.stores.lock().unwrap().extend(
+        [
+            (arm.machine.id, store(&["linux/arm64"])),
+            (runner.machine.id, store(&["linux/amd64"])),
+        ]
+        .into_iter()
+        .chain(
+            bystanders
+                .iter()
+                .map(|bystander| (bystander.machine.id, store(&["linux/amd64"]))),
+        ),
+    );
+    let (client, server) = connected(
+        service.with_machines(
+            [destination.clone(), arm.clone(), runner.clone()]
+                .into_iter()
+                .chain(bystanders)
+                .collect(),
+        ),
+    )
+    .await;
+
+    crate::image::ensure_cluster_image(
+        &client,
+        &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
+            &image,
+            [arm.machine.id, runner.machine.id],
+        )),
+        &destination.machine.id,
+        &image,
+        ployz_core::PullPolicy::Missing,
+    )
+    .await
+    .unwrap();
+
+    let pulls = builds.pulls.lock().unwrap().clone();
+    assert_eq!(pulls.len(), 1);
+    assert_eq!(pulls.first().unwrap().1.platform, "linux/amd64");
+    assert_eq!(
+        builds.opened.lock().unwrap().as_slice(),
+        [runner.machine.id]
+    );
+    assert_eq!(
+        builds.listed.lock().unwrap().as_slice(),
+        [destination.machine.id, runner.machine.id]
+    );
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_stale_hint_leaves_a_missing_image_to_the_registry_and_a_never_image_to_any_peer() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    let stale = running_on('b', "stale", "x86_64");
+    let peer = running_on('c', "peer", "x86_64");
+    builds
+        .stores
+        .lock()
+        .unwrap()
+        .insert(peer.machine.id, store(&["linux/amd64"]));
+    let (client, server) =
+        connected(service.with_machines(vec![destination.clone(), stale.clone(), peer.clone()]))
+            .await;
+    let ensure = |policy| {
+        let client = client.clone();
+        let image = image.clone();
+        async move {
+            crate::image::ensure_cluster_image(
+                &client,
+                &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
+                    &image,
+                    [stale.machine.id],
+                )),
+                &destination.machine.id,
+                &image,
+                policy,
+            )
+            .await
+        }
+    };
+
+    ensure(ployz_core::PullPolicy::Missing).await.unwrap();
+    assert!(builds.pulls.lock().unwrap().is_empty());
+    assert_eq!(
+        builds.listed.lock().unwrap().as_slice(),
+        [destination.machine.id, stale.machine.id]
+    );
+
+    ensure(ployz_core::PullPolicy::Never).await.unwrap();
+    assert_eq!(builds.opened.lock().unwrap().as_slice(), [peer.machine.id]);
+    assert_eq!(builds.pulls.lock().unwrap().len(), 1);
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_registry_pull_after_a_stale_hint_copies_from_any_peer() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    let stale = running_on('b', "stale", "x86_64");
+    let peer = running_on('c', "peer", "x86_64");
+    builds
+        .stores
+        .lock()
+        .unwrap()
+        .insert(peer.machine.id, store(&["linux/amd64"]));
+    let (client, server) = connected(
+        service
+            .with_machines(vec![destination.clone(), stale.clone(), peer.clone()])
+            .fail_pulls_on(destination.machine.id),
+    )
+    .await;
+
+    crate::image::pull_cluster_image(
+        &client,
+        &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
+            &image,
+            [stale.machine.id],
+        )),
+        &destination.machine.id,
+        &image,
+        ployz_core::PullPolicy::Missing,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(builds.opened.lock().unwrap().as_slice(), [peer.machine.id]);
+    assert_eq!(builds.pulls.lock().unwrap().len(), 1);
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_never_image_reads_every_server_whatever_the_hints() {
+    let (root, service, builds) = fixture();
+    let (image, store) = pinned_busybox();
+    let destination = running_on('a', "destination", "x86_64");
+    let runner = running_on('b', "runner", "x86_64");
+    let peer = running_on('c', "peer", "x86_64");
+    builds.stores.lock().unwrap().extend([
+        (runner.machine.id, store(&["linux/amd64"])),
+        (peer.machine.id, store(&["linux/amd64"])),
+    ]);
+    let (client, server) =
+        connected(service.with_machines(vec![destination.clone(), runner.clone(), peer.clone()]))
+            .await;
+
+    crate::image::ensure_cluster_image(
+        &client,
+        &crate::image::ImageHolders::hinted_by(crate::image::ImageHints::running(
+            &image,
+            [runner.machine.id],
+        )),
+        &destination.machine.id,
+        &image,
+        ployz_core::PullPolicy::Never,
+    )
+    .await
+    .unwrap();
+
+    let listed = builds.listed.lock().unwrap().clone();
+    assert!(listed.contains(&peer.machine.id), "{listed:?}");
+    assert_eq!(builds.pulls.lock().unwrap().len(), 1);
+    server.abort();
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn builder_selection_filters_observations_without_using_service_policy_or_cpu_architecture() {
     let (root, service, builds) = fixture();
