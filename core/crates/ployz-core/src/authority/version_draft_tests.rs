@@ -541,12 +541,11 @@ fn turning_image_deploys_on_signs_a_registry_rule_over_that_repositorys_services
     assert_eq!(rule.well_formed(), Ok(()));
     // A Save of the same settings signs nothing more.
     assert_eq!(images_saved(Some(&rule), images.clone(), false), None);
-    // A changed setting signs nothing on a Save: only the card approves it again.
+    // A changed setting renews the live rule with the next Save or Deploy.
     let mut changed = rule.clone();
     changed.services[0].template =
         crate::authority::PayloadDigest::parse(&"cd".repeat(32)).unwrap();
-    assert_eq!(images_saved(Some(&changed), images.clone(), false), None);
-    let next = images_saved(Some(&changed), images.clone(), true).unwrap();
+    let next = images_saved(Some(&changed), images.clone(), false).unwrap();
     assert_eq!(
         (next.rule, next.generation, next.source),
         (rule.rule, 2, RuleSource::Registry(registry()))

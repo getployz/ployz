@@ -455,9 +455,8 @@ fn view_of(
             else {
                 continue;
             };
-            let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
-            let login = crate::registry::uses_login(service);
-            let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, login))?;
+            let follows = crate::tag_follow::followed_tag(tx, id, service)?.is_some();
+            let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
             view.paused = Some(follows && !free && !approved.contains(&view.service));
         }
         for view in &mut sources {
@@ -471,7 +470,9 @@ fn view_of(
             };
             let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
             let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
-            view.paused = Some(follows && !free && !approved.contains(&view.service));
+            let held = (changed_all.iter())
+                .any(|name| *name == view.service || view.shared_by.contains(name));
+            view.paused = Some(follows && (held || (!free && !approved.contains(&view.service))));
         }
     }
     Ok(RuleView {

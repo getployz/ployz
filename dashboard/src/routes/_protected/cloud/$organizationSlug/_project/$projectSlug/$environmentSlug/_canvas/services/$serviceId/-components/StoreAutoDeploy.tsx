@@ -16,8 +16,8 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
   const paused = usePaused(state);
   if (!row || (state.source !== "git" && state.source !== "image")) return null;
-  const hint = paused === "never" ? "Starts with your next deploy."
-    : paused === "kept" ? "Paused. Your next deploy resumes it."
+  const hint = paused === "unsigned" ? "Starts with your next deploy."
+    : paused === "uncovered" ? "Paused. Your next deploy resumes it."
     : (state.source === "git" && row.note) || FOLLOWS[state.source];
   return (
     <SettingsRow label="Auto-deploy" hint={hint} commit="change" control={
@@ -27,8 +27,7 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   );
 }
 
-/** Whether this Service's Auto-deploy waits for its next Deploy to sign a rule: `never` signed for its source, or a `kept` one no longer covers it. */
-function usePaused(state: StoreService): "never" | "kept" | null {
+function usePaused(state: StoreService): "unsigned" | "uncovered" | null {
   const read = useStoreView(state.organizationSlug, ruleQuery(state.environment));
   if (!read.ok) return null;
   const view = read.value;
@@ -38,5 +37,5 @@ function usePaused(state: StoreService): "never" | "kept" | null {
   const on = image?.paused === true && image.registry !== undefined ? { registry: image.registry }
     : built?.paused === true && built.branch ? { repository_id: built.repository_id, branch: built.branch } : null;
   if (on === null) return null;
-  return keptRules(view).some((rule) => rule.preview === undefined && sameSource(rule.source, on)) ? "kept" : "never";
+  return keptRules(view).some((rule) => rule.preview === undefined && sameSource(rule.source, on)) ? "uncovered" : "unsigned";
 }

@@ -95,7 +95,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
-  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, signer === null);
+  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, input.services, actor.userId, signer === null);
   const versions = unsigned.length === 0 || asks ? Effect.succeed<DeployTap>({ kind: "off" })
     : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: SIGNS });
   let tap: DeployTap;
@@ -120,7 +120,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
 });
 
 const sourceOf = Effect.fn("DeployTap.source")(function* (
-  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources">, userId: string, classify: boolean,
+  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources">, services: readonly string[], userId: string, classify: boolean,
 ) {
   const read = yield* callStore(access.organization.id, userId, {
     operation: "read", query: { query: "rule", environment, staged: true },
@@ -134,7 +134,7 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (
   let need: ReturnType<typeof sourceNeed>;
   let on: SourceOn | null;
   try {
-    on = reopens(view, plan.sources ?? []) ?? paused(view);
+    on = reopens(view, plan.sources ?? []) ?? pausedSource(view, services);
     need = sourceNeed(view);
   } catch {
     return unread;
@@ -144,11 +144,12 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (
   return { kind: "sign", view, unchecked: need === "servers" } satisfies DeploySource;
 });
 
-/** The branch or repository of the first Service whose Auto-deploy waits for a rule, which the Deploy's tap signs. */
-function paused(view: RuleView): SourceOn | null {
-  const built = view.sources.find((source) => source.paused === true && source.branch);
+function pausedSource(view: RuleView, services: readonly string[]): SourceOn | null {
+  const ships = (name: string) => services.length === 0 || services.includes(name);
+  const built = view.sources.find((source) => source.paused === true && source.branch
+    && (ships(source.service) || (source.shared_by ?? []).some(ships)));
   if (built?.branch) return { repository_id: built.repository_id, branch: built.branch };
-  const image = (view.images ?? []).find((candidate) => candidate.paused === true && candidate.registry !== undefined);
+  const image = (view.images ?? []).find((candidate) => candidate.paused === true && candidate.registry !== undefined && ships(candidate.service));
   return image?.registry === undefined ? null : { registry: image.registry };
 }
 

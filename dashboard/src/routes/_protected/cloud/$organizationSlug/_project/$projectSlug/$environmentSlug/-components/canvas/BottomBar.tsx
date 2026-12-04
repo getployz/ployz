@@ -31,7 +31,6 @@ import { CanvasKeepOut } from "#/modules/canvas/routed-edges";
  */
 export const BottomBarSlot = createContext<HTMLElement | null>(null);
 
-/** Opens the bar's Details from outside the canvas, such as a Service's Update. */
 export const OpenReview = createContext<RefObject<(() => void) | null>>({ current: null });
 
 const DEPLOYED_SHOWS_MS = 6_000;
@@ -50,8 +49,7 @@ type BottomBarProps = {
   /** What the bar counts as changes: edits not yet saved. Defaults to `totalChanges`. */
   stagedChanges?: number;
   moves?: number;
-  /** Services whose Auto-deploy waits for the next Deploy to sign its rule. */
-  paused?: readonly string[];
+  pausedServices?: readonly string[];
   waits?: ReviewProps["waits"];
   /** The latest Save when it is all there is to deploy: part of it is neither applied nor shipped by a Deploy in flight, which may ship the rest. */
   undeployedSave?: number | null;
@@ -101,7 +99,7 @@ export function BottomBar({
   totalChanges,
   stagedChanges = totalChanges,
   moves = 0,
-  paused = [],
+  pausedServices = [],
   waits,
   undeployedSave = null,
   ranNothingSave = null,
@@ -134,7 +132,7 @@ export function BottomBar({
   const wasOpen = useRef(false);
   // Oldest first: the oldest holds, or is next for, the Environment's one run.
   const active = [...newestFirst].reverse();
-  const hasChanges = totalChanges > 0 || canSave || paused.length > 0;
+  const hasChanges = totalChanges > 0 || canSave || pausedServices.length > 0;
   // One Save at a time: a second sends the same version and comes back stale.
   const saveable = canSave && !busy.has("saving") && !busy.has("deploying");
   // A double click admits one Deploy: Deploy waits until the Store answers.
@@ -234,7 +232,7 @@ export function BottomBar({
   const subject = toDeploy(stagedChanges > 0 || undeployedSave === null ? stagedChanges + moves : 0, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
   // With only a Save left to deploy, Discard all returns to that Save: nothing would change.
   const nothingToDiscard = subject.kind === "save";
-  const counted = countedWords(subject) ?? (paused.length > 0 ? "Auto-deploy paused" : null);
+  const counted = countedWords(subject) ?? (pausedServices.length > 0 ? "Auto-deploy paused" : null);
   const staged = hasChanges ? (
     <Row staged title={busy.has("discarding") ? "Discarding…" : ((counted ?? "Changes to save") + (notSet > 0 ? ` · ${notSet} not set` : ""))}
       shortTitle={counted ?? "To save"} detail={null}>
@@ -281,7 +279,7 @@ export function BottomBar({
 
   const reviewProps = {
     environment: params.environmentSlug, groups, totalChanges, unsavedChanges: Math.min(stagedChanges, totalChanges), waits,
-    canDeploy: deployable, asks, canSave: saveable, ranNothingSave,
+    canDeploy: deployable, pausedServices, asks, canSave: saveable, ranNothingSave,
     onClose: () => setOpen(false), onDeploy: () => deploy(), message, onMessageChange: setMessage, busy, discarding,
     onSave: save,
     onDiscardAll: nothingToDiscard ? undefined : discardAll,

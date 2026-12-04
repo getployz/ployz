@@ -169,9 +169,9 @@ pub type TermsFor<'a> = &'a dyn Fn(Option<&AutoDeployRule>) -> RuleTerms;
 /// on every Server it may place one on. With `on` the person asked for that branch's or
 /// repository's rule, so it is signed even when the kept one approves, and one they ended
 /// starts again; without it, a Save or Deploy renews only a live rule of a branch, or
-/// signs the first rule of an Environment whose Services build from one branch. A rule
-/// for a registry renews only with `on`. `terms` names a new rule when none is kept for
-/// its source, and seeds the births it mints.
+/// signs the first rule of an Environment whose Services build from one branch, and renews
+/// a live rule of a registry. `terms` names a new rule when none is kept for its source,
+/// and seeds the births it mints.
 ///
 /// # Errors
 /// Whatever [`AutoDeployRule::draft`] refuses.
@@ -299,7 +299,14 @@ fn candidates(basis: &RuleBasis, on: Option<&SourceOn>) -> Vec<Covered> {
             let unruled = (basis.kept().iter()).all(|kept| kept.source.github().is_none());
             let one =
                 branches.len() == 1 && (basis.sources.iter()).all(|source| source.branch.is_some());
-            match (live.is_empty(), unruled && one) {
+            let registries = (basis.kept().into_iter())
+                .filter(|kept| !kept.ended)
+                .filter_map(|kept| kept.source.registry().cloned())
+                .map(|source| {
+                    let names = basis.image_services(&source);
+                    Covered::Images(source, names)
+                });
+            let github: Vec<Covered> = match (live.is_empty(), unruled && one) {
                 (true, true) => (branches.into_iter())
                     .map(|(repository_id, branch)| {
                         let names = basis.on_branch(repository_id, &branch);
@@ -307,7 +314,8 @@ fn candidates(basis: &RuleBasis, on: Option<&SourceOn>) -> Vec<Covered> {
                     })
                     .collect(),
                 _ => live,
-            }
+            };
+            github.into_iter().chain(registries).collect()
         }
     };
     (covered.into_iter())

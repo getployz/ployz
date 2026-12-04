@@ -218,7 +218,7 @@ fn follow(
     Ok(Some(summary))
 }
 
-fn followed_tag(
+pub(crate) fn followed_tag(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     service: &SavedServiceIntent,

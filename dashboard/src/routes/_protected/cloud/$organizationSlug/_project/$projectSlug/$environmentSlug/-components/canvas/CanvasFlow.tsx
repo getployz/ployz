@@ -245,12 +245,11 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
   const staged = mergeRestoreGroups(storeGroups, placements.groups);
-  // Alone, a commit an Auto-deploy push is about to ship isn't a change to deploy.
-  const moving = hasSomethingToSave || staged.some((group) => group.changeCount > 0) ? sources
-    : new Map([...sources].filter(([, state]) => !state.auto_deploy));
-  const groups = withCommitRows(staged, moving, images);
+  const deploysAnyway = hasSomethingToSave || staged.some((group) => group.changeCount > 0);
+  const notPushedSoon = new Map([...sources].filter(([, state]) => !state.auto_deploy));
+  const groups = withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images);
   const rules = useCachedStoreView(params.organizationSlug, ruleQuery(ref));
-  const paused = rules?.ok ? [...rules.value.sources, ...rules.value.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
+  const pausedServices = rules?.ok ? [...rules.value.sources, ...rules.value.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
@@ -262,7 +261,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         totalChanges={changes(groups)}
         stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount)}
         moves={changes(groups) - changes(staged)}
-        paused={paused}
+        pausedServices={pausedServices}
         waits={waits}
         undeployedSave={draftCount === 0 && diff.total_count > 0 ? diff.saved : null}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}
