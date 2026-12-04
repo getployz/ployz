@@ -1016,23 +1016,15 @@ def provision(run, backend, node, daemon, wait_for_binaries):
                         # Every joiner's `server add` opens SSH to the founder at once; sshd's default drops past 10.
                         " mkdir -p /etc/ssh/sshd_config.d; printf 'MaxStartups 200\\n' > /etc/ssh/sshd_config.d/ployz-verify.conf;"
                         " systemctl start ssh.socket ssh.service"])
-    # Boat's snapshot predates the installer turning on live-restore; a Server without it loses its containers when Docker stops.
-    if not getattr(backend, "installs_per_run", False):
-        backend.exec(node, ["bash", "-ec", """
-[ "$(docker info -f '{{.LiveRestoreEnabled}}')" = true ] && exit
-python3 -c 'import json, pathlib; path = pathlib.Path("/etc/docker/daemon.json")
-config = json.loads(path.read_text()) if path.exists() else {}
-path.write_text(json.dumps({**config, "live-restore": True}, indent=2) + "\\n")'
-systemctl reload docker
-[ "$(docker info -f '{{.LiveRestoreEnabled}}')" = true ] || { echo "Docker didn't turn on live-restore" >&2; exit 1; }
-"""])
     if getattr(backend, "installs_per_run", False):
         wait_for_binaries()
         install_host(run, backend, node, daemon)
     elif daemon["source"] in LOCAL or daemon["version"] != run["bootstrap_release"]:
+        ensure_live_restore(backend, node)
         wait_for_binaries()
         install(run, backend, node, daemon)
     else:
+        ensure_live_restore(backend, node)
         # The release and its units are already installed in this image.
         backend.exec(node, ["bash", "-ec", """
 observe=
@@ -1041,6 +1033,17 @@ systemctl enable --now ployz.socket ployz-volume-plugin.socket ployz.service $ob
 """])
     node["address"] = backend.address(node)
     node["ssh"], node["endpoint"] = backend.ssh(node), endpoint(node["address"])
+
+
+def ensure_live_restore(backend, node):
+    backend.exec(node, ["bash", "-ec", """
+[ "$(docker info -f '{{.LiveRestoreEnabled}}')" = true ] && exit
+python3 -c 'import json, pathlib; path = pathlib.Path("/etc/docker/daemon.json")
+config = json.loads(path.read_text()) if path.exists() else {}
+path.write_text(json.dumps({**config, "live-restore": True}, indent=2) + "\\n")'
+systemctl reload docker
+[ "$(docker info -f '{{.LiveRestoreEnabled}}')" = true ] || { echo "Docker didn't turn on live-restore" >&2; exit 1; }
+"""])
 
 
 ROLES = ("builds", "services", "ingress")
@@ -1146,7 +1149,6 @@ def enroll(run, commands, node, private, roles=None, region=None):
     # --no-install requires --storage none, yet managed Volumes work: the image ran `ployzd install --storage zfs`,
     # and the daemon creates the Machine Pool on the first Volume, as on a real Server.
     public = public_ip(node["address"])
-    # A standalone founder names its Cluster; a release CLI that predates Cluster Names takes no name.
     founder = "cloud" not in run and run.get("machines", [node])[0] is node and cli_takes_cluster_name(run)
     result = cli(run, commands, ["--json", "server", "add", node["ssh"],
                        *(passkey_choice(run) if "cloud" in run else ["--standalone"]), "--no-install", "--storage",
