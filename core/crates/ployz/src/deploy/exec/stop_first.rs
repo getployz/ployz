@@ -327,6 +327,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
                     service,
                     container_id: *container_id,
                     rotation: CopyRotation::In,
+                    publishes_hostname: true,
                 };
                 shared
                     .report
@@ -731,17 +732,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
             );
         }
     }
-    let copies = BTreeSet::from([old.container_id]);
-    let attempt = match cleanup::wait_listed(
-        client,
-        &old.machine_id,
-        &old.service,
-        &copies,
-        cancellation,
-        |_| {},
-    )
-    .await
-    {
+    let attempt = match cleanup::wait_listed(client, old, cancellation).await {
         Ok(wait) => match wait.failure() {
             Ok(()) => RestoreAttempt::Restored,
             Err(failure) => failed(shared.report.failed(failure, MachineAction::ReadRoutes).1),

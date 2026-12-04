@@ -75,7 +75,7 @@ $ ployz deploy --yes
 
 stderr:
 ```
-api  Volume cache new and empty, Volume data new and empty, Placement changed
+api  Volume cache new, Volume data new, Placement changed
 web  No setting changes
 Add --show-signed to see every detail and the exact text your key signs.
 Deploying #7 of shop/production

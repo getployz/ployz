@@ -1495,6 +1495,24 @@ impl ReplicatedStore {
             .await
     }
 
+    pub(crate) async fn acked_services_of(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<BTreeSet<QualifiedService>, Error> {
+        let query = self
+            .api
+            .query(Statement::new(
+                INGRESS_ROUTES_OF_MACHINE,
+                [json!(machine_id)],
+            ))
+            .await?;
+        Ok(query
+            .rows(["service_id"])?
+            .into_iter()
+            .filter_map(|[service]| QualifiedService::parse(service.as_str()?).ok())
+            .collect())
+    }
+
     pub(crate) async fn service_ingress_routes(
         &self,
         service: &QualifiedService,
@@ -1807,6 +1825,8 @@ const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
 const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
+const INGRESS_ROUTES_OF_MACHINE: &str =
+    "SELECT service_id FROM ingress_routes WHERE machine_id = ?";
 const SERVICE_INGRESS_ROUTES: &str =
     "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id = ?";
 pub(super) const SERVICES_INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id IN (SELECT value FROM json_each(?))";

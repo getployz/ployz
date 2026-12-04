@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    ContainerAddress, ContainerId, ContainerObservation, ContainerRuntimeObservation, CopyRotation,
-    HealthObservation, MachineId, QualifiedService, ServiceContainer, ServingShape,
+    ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
+    ContainerRuntimeObservation, CopyRotation, HealthObservation, MachineId, QualifiedService,
+    ServiceContainer, ServingShape,
 };
 
 /// Proof that a Service Container is In, may serve, and is addressed.
@@ -126,6 +127,31 @@ pub fn proxy_routes(
             (service, route)
         })
         .collect()
+}
+
+/// The Services that get a Route Ack in this view: each with a Service Container, in any rotation, whose spec publishes an Ingress Hostname.
+#[must_use]
+pub fn route_acked_services<'view>(
+    view: impl IntoIterator<Item = &'view ContainerObservation>,
+) -> BTreeSet<QualifiedService> {
+    view.into_iter()
+        .filter(|copy| publishes_hostname(copy))
+        .map(ContainerObservation::identity)
+        .collect()
+}
+
+/// Whether `service` is one of [`route_acked_services`] in this view.
+#[must_use]
+pub fn is_route_acked<'view>(
+    view: impl IntoIterator<Item = &'view ContainerObservation>,
+    service: &QualifiedService,
+) -> bool {
+    view.into_iter()
+        .any(|copy| copy.identity() == *service && publishes_hostname(copy))
+}
+
+fn publishes_hostname(copy: &ContainerObservation) -> bool {
+    copy.kind == ContainerKind::ServiceContainer && copy.resolved_spec.publishes_hostname()
 }
 
 /// The copies of `routes` a client can reach now, for what a proxy dials or answers.

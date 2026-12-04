@@ -163,6 +163,7 @@ fn ended(status: BuildStatus, owed: bool) -> GithubFinish {
 fn claims() -> GithubClaims {
     GithubClaims {
         repository_id: "11".into(),
+        workflow_ref: WORKFLOW.into(),
         job_workflow_ref: WORKFLOW.into(),
         run_id: RUN.to_string(),
         event_name: "workflow_dispatch".into(),

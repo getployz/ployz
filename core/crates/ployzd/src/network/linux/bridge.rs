@@ -23,7 +23,10 @@ use crate::docker_image::is_not_found;
 use crate::network::{
     NetworkError, WIREGUARD_INTERFACE_NAME, checked_command,
     docker_firewall::Ipv6Off,
-    firewall::{BridgeFence, docker_ipv6_firewall, fence_container_ipv6, write_fence_file},
+    firewall::{
+        BridgeFence, docker_ipv6_firewall, docker_user_chain, fence_container_ipv6,
+        write_fence_file,
+    },
 };
 
 use super::NetworkPlane;
@@ -613,8 +616,12 @@ impl NetworkPlane {
         if let Some(line) = ipv6_firewall_off(host_has_ipv6(), &firewall) {
             eprintln!("{line}");
         }
+        let mesh_fence = match fence_container_ipv6() {
+            Err(error) if docker_user_chain() => return Err(error),
+            other => other,
+        };
         let fenced = firewall.is_ok()
-            && fence_container_ipv6()
+            && mesh_fence
                 .inspect_err(|error| {
                     eprintln!(
                         "the {DOCKER_NETWORK_NAME} network stays IPv4-only: the IPv6 mesh fence failed: {error}",

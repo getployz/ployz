@@ -323,6 +323,7 @@ struct Scripted {
     /// Once this move is applied, a route read sent to this Machine goes
     /// unanswered, as when it is cut off.
     cut_off_after: Option<(Move, MachineId)>,
+    down_after: Option<(Move, MachineId)>,
     /// This many entry route reads go unanswered before the next one answers.
     blipped_entry_reads: Mutex<usize>,
     timed_out_entry_reads: Mutex<usize>,
@@ -391,6 +392,7 @@ impl Scripted {
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
+            down_after: None,
             blipped_entry_reads: Mutex::new(0),
             timed_out_entry_reads: Mutex::new(0),
             unavailable_entry_reads: Mutex::new(0),
@@ -486,20 +488,30 @@ impl Scripted {
             ));
         }
         let lags = machine_id.is_some_and(|machine_id| self.lags(machine_id, true));
+        let mut down = self.down.clone();
+        down.extend(
+            (self.down_after.as_ref())
+                .filter(|(applied, _)| self.moves().contains(applied))
+                .map(|(_, machine)| *machine),
+        );
         Ok(RoutesBatch {
             services: services
                 .iter()
-                .map(|service| ServiceRoutes {
-                    service: service.clone(),
-                    routes: if lags {
+                .map(|service| {
+                    let mut routes = if lags {
                         self.before(service)
                     } else {
                         self.routes(service, true)
-                    },
+                    };
+                    routes.retain(|machine, _| !down.contains(machine));
+                    ServiceRoutes {
+                        service: service.clone(),
+                        routes,
+                    }
                 })
                 .collect(),
             complete: !self.incomplete,
-            down: self.down.clone(),
+            down,
         })
     }
 
@@ -1363,6 +1375,20 @@ impl CopyLifecycle for Scripted {
         }
     }
 
+    async fn containers_in_own_store(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        Ok(self
+            .copies
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, copy)| copy.present)
+            .map(|(id, copy)| copy.proxied(id))
+            .collect())
+    }
+
     async fn ensure_container(
         &self,
         machine_id: &MachineId,
@@ -1754,7 +1780,11 @@ fn spec(
         "update": {
             "order": "start_first",
             "monitor_millis": monitor_millis,
-        }
+        },
+        "ports": [{
+            "mode": "ingress", "hostname": "api.example.com", "load_balancer_port": 443,
+            "container_port": 80, "http_protocol": "http",
+        }],
     }))
     .unwrap();
     spec.pre_deploy = hook_timeout_millis.map(|timeout_millis| ployz_core::PreDeployHook {

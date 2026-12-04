@@ -8,7 +8,7 @@ use std::{
 
 use ployz_core::{
     Claim, ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
-    QualifiedService,
+    QualifiedService, ResolvedServiceSpec,
 };
 
 use crate::corrosion::{
@@ -27,6 +27,10 @@ pub(crate) enum Ackers {
 }
 
 impl Ackers {
+    pub(crate) fn must_ack(&self, spec: &ResolvedServiceSpec) -> bool {
+        *self != Self::NoneMustAck && spec.publishes_hostname()
+    }
+
     pub(crate) fn complete(&self) -> bool {
         matches!(self, Self::Known(machines) if !machines.is_empty()) || *self == Self::NoneMustAck
     }

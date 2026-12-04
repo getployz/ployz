@@ -9,7 +9,9 @@ fn image(name: &str, image: &str) -> RequestedServiceSpec {
     serde_json::from_value(serde_json::json!({
         "name": name,
         "mode": { "mode": "replicated", "replicas": 1 },
-        "container": { "image": image, "pull_policy": "always" }
+        "container": { "image": image, "pull_policy": "always" },
+        "ports": [{ "mode": "ingress", "hostname": "web.example.com", "load_balancer_port": 443,
+                    "container_port": 80, "http_protocol": "http" }],
     }))
     .unwrap()
 }
@@ -88,7 +90,7 @@ async fn report_names_left_running() {
     assert_eq!(
         left_running(&warnings),
         [format!(
-            "app/web copy {} left running on one (proxy on two did not confirm). The next deploy cleans it up.",
+            "app/web copy {} left running on one and may still get requests (proxy on two did not confirm). The next deploy cleans it up.",
             &old.as_str()[..12]
         )],
         "{warnings:?}"
@@ -102,7 +104,7 @@ async fn interrupting_cleanup_names_the_copy_left_running() {
     assert_eq!(
         left_running(&warnings),
         [format!(
-            "app/web copy {} left running on one (interrupted). The next deploy cleans it up.",
+            "app/web copy {} left running on one and may still get requests (interrupted). The next deploy cleans it up.",
             &old.as_str()[..12]
         )],
         "{warnings:?}"

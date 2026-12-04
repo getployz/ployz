@@ -269,6 +269,17 @@ impl Schedule {
         &self.slot(index).group
     }
 
+    pub(crate) fn dependent_servers_of(&self, service: &ServiceName) -> BTreeSet<MachineId> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.group.dependencies().contains(service))
+            .flat_map(|slot| slot.group.steps.iter().flat_map(Stage::tasks))
+            .map(|task| self.task(*task))
+            .filter(|task| matches!(task.kind, TaskKind::Start | TaskKind::Hook))
+            .map(|task| task.machine)
+            .collect()
+    }
+
     pub(crate) fn group_of(&self, task: usize) -> usize {
         self.slots
             .iter()

@@ -3,7 +3,7 @@
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
     IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
-    ServiceContainer, ServingContainer, service_containers,
+    ServiceContainer, ServingContainer, route_acked_services, service_containers,
 };
 use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe, Through};
 use std::{
@@ -117,6 +117,12 @@ fn serves_nothing(
         return !takes_ingress;
     }
     local.all(|observation| observation.runtime.at_rest())
+}
+
+#[derive(Eq, PartialEq)]
+enum Acked {
+    Unread,
+    Read(BTreeMap<QualifiedService, Option<IngressRouteAck>>),
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -325,7 +331,7 @@ where
     // Every Caddy reload clears passive health counts and re-arms a dead upstream, so an
     // unchanged input is never reloaded.
     let mut load = CaddyLoad::Unapplied;
-    let mut acked = BTreeMap::new();
+    let mut acked = Acked::Unread;
     let mut proxy = ProxyRow::Unread;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
@@ -370,6 +376,31 @@ where
                 ..
             }))
         );
+        if acked == Acked::Unread {
+            match replicated.acked_services_of(&machine.id).await {
+                Ok(services) => {
+                    acked = Acked::Read(
+                        services
+                            .into_iter()
+                            .map(|service| (service, None))
+                            .collect(),
+                    );
+                }
+                Err(error) => {
+                    eprintln!(
+                        "failed to read this Machine's route acks: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                    if wait_before_retry(&shutdown).await {
+                        continue;
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        let Acked::Read(acked) = &mut acked else {
+            continue;
+        };
         if proxy == ProxyRow::Unread {
             match replicated.proxy_disabled(&machine.id).await {
                 Ok(disabled) => {
@@ -409,12 +440,15 @@ where
                 let (routes, projection) =
                     next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
                 let projection = certificates.quarantine(projection);
+                let acked_services =
+                    route_acked_services(containers.iter().map(ServiceContainer::as_observation));
                 Ok((
                     newest_local_ingress(&machine, &containers),
                     serves_nothing(&machine.id, takes_ingress, &containers),
                     served(&projection, &routes),
                     projection,
                     routes,
+                    acked_services,
                 ))
             }
             (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
@@ -422,8 +456,9 @@ where
             }
         };
         match input {
-            Ok((caddy, no_caddy, served, projection, routes)) => {
-                let acks = route_acks(&projection, &routes);
+            Ok((caddy, no_caddy, served, projection, routes, acked_services)) => {
+                let mut acks = route_acks(&projection, &routes);
+                acks.retain(|service, _| acked_services.contains(service));
                 let input = CaddyInput {
                     projection,
                     caddy,
@@ -475,7 +510,7 @@ where
                             .iter()
                             .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                             .collect();
-                        publish_route_acks(&replicated, &machine.id, &mut acked, acks)
+                        publish_route_acks(&replicated, &machine.id, acked, acks)
                             .await
                             .then_some(published)
                     };
@@ -649,7 +684,7 @@ where
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                     .collect();
-                if publish_route_acks(&replicated, &machine.id, &mut acked, acks).await {
+                if publish_route_acks(&replicated, &machine.id, acked, acks).await {
                     route_publishes.send_modify(|publishes| {
                         publishes.count += 1;
                         publishes.routes = published;

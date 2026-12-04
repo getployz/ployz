@@ -40,7 +40,7 @@ use crate::{
         InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
         RecordOwnerStopped, StoreError,
     },
-    machine_api::{EndsOnShutdown, MachineApi},
+    machine_api::{EndsOnShutdown, Listener, MachineApi},
     machine_api_socket::MachineApiSocket,
     management::{self, ManagementConfig},
     network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
@@ -258,6 +258,10 @@ impl Daemon {
         };
         let mut network =
             NetworkPlane::start(&local_record, &config.data_dir, specs.clone()).await?;
+        let listener = match config.machine_api_address {
+            None => Listener::Mesh,
+            Some(_) => Listener::Open,
+        };
         let machine_api_listener = match config
             .machine_api_address
             .or_else(|| network.as_ref().map(NetworkPlane::machine_api_address))
@@ -372,6 +376,8 @@ impl Daemon {
             machine_api = machine_api.with_machines(link.view.clone());
         }
         let machine_api = machine_api.build();
+        let tcp_machine_api =
+            EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
@@ -426,12 +432,8 @@ impl Daemon {
             .as_ref()
             .filter(|_| !prefetched.is_empty())
             .map(|runtime| {
-                crate::images::prefetch(
-                    runtime.local_docker().client().clone(),
-                    prefetched,
-                    shutdown.clone(),
-                )
-                .shared()
+                crate::images::prefetch(runtime.local_docker(), prefetched, shutdown.clone())
+                    .shared()
             });
         // The Collector and the Image Ingest helper pull only after the prefetch, so on a
         // slow disk they don't hold up the images a join waits on.
@@ -444,7 +446,7 @@ impl Daemon {
                     optional_plane(machine_api_listener, &shutdown, |listener| async {
                         rpc_server()
                             .serve_with_incoming_shutdown(
-                                machine_api.clone(),
+                                tcp_machine_api.clone(),
                                 TcpListenerStream::new(listener),
                                 shutdown.clone().cancelled_owned(),
                             )

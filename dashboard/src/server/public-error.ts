@@ -73,6 +73,7 @@ export class BuildGrantUnavailable extends Data.TaggedError("BuildGrantUnavailab
 /** A dependency Cloud needs, such as a Machine it must reach, is not answering yet; the caller retries. */
 export class Unavailable extends Data.TaggedError("Unavailable")<{
   readonly message: string;
+  readonly reason?: string;
   readonly cause?: unknown;
 } & UserFacing> {
   readonly publicErrorCategory = "unavailable" as const;

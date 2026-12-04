@@ -200,7 +200,7 @@ or a command's exit code and output.
 
 If the server doesn't answer while Ployz stops the new replica, Ployz keeps trying for up to a
 minute. If it still can't stop it, the deploy names the replica, with why in parentheses, for
-example `my-app-production/web copy 3f9c1e2a7b04 left running on web-2 (web-2 did not answer). The next deploy cleans it up.`
+example `my-app-production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.`
 The reason can also read `transport error` when the connection to the server failed.
 If the connection dropped while the replica was being created, the deploy says the create may
 have happened anyway instead, since Ployz never learned the replica's ID. Either way that replica
@@ -398,7 +398,7 @@ for.
 ## Old and new versions answer at once
 
 `If web-2 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy.`
-or `my-app-production/web copy 3f9c1e2a7b04 left running on web-2 (web-2 did not answer). The next deploy cleans it up.`
+or `my-app-production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.`
 
 On the deployment's page in the dashboard the same lines say "the next full deploy", such as
 `web copy 3f9c1e2a7b04 left running on web-2 (web-2 did not answer). The next full deploy cleans it up.`,

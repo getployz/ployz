@@ -422,6 +422,10 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0065_image_observation",
         Step::Sql(include_str!("migrations/0065_image_observation.sql")),
     ),
+    (
+        "0066_github_cohort",
+        Step::Sql(include_str!("migrations/0066_github_cohort.sql")),
+    ),
 ];
 
 enum Step {

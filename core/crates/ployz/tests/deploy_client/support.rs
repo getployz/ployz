@@ -1221,15 +1221,24 @@ impl FakeMachine for DeployService {
             return Err(Status::deadline_exceeded("docker did not answer"));
         }
         let service = self.identity(&inspect.container_id);
-        let spec = spec(service.name.as_str())
-            .to_resolved(
-                ServiceId::random(),
-                ResolvedUpdateConfig {
-                    order: UpdateOrder::StartFirst,
-                    monitor_millis: None,
-                },
-            )
-            .expect("volume graph is scoped");
+        let listed = self
+            .listed_containers
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|listed| listed.container_id == inspect.container_id)
+            .map(|listed| listed.resolved_spec.clone());
+        let spec = listed.unwrap_or_else(|| {
+            spec(service.name.as_str())
+                .to_resolved(
+                    ServiceId::random(),
+                    ResolvedUpdateConfig {
+                        order: UpdateOrder::StartFirst,
+                        monitor_millis: None,
+                    },
+                )
+                .expect("volume graph is scoped")
+        });
         reply(ContainerDetails {
             image_id: None,
             last_check: None,

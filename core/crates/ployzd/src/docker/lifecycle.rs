@@ -630,6 +630,7 @@ impl Lifecycle {
         } else if let ImagePull::Policy(credential) = creating.image
             && let Err(error) = crate::docker_image::prepare(
                 &self.docker.client,
+                &self.docker.flights,
                 &spec.container.image,
                 spec.container.pull_policy,
                 credential,
@@ -764,6 +765,7 @@ impl Lifecycle {
         };
         if let Err(error) = crate::docker_image::prepare(
             &self.docker.client,
+            &self.docker.flights,
             &spec.container.image,
             spec.container.pull_policy,
             credential,

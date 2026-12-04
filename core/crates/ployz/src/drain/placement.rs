@@ -955,6 +955,7 @@ pub(crate) async fn relocate<C: MachineOperations>(
         service: old.service.clone(),
         container_id: started.container_id,
         rotation: CopyRotation::Pending,
+        publishes_hostname: spec.publishes_hostname(),
     };
     let not_in = match cleanup::bring_in(client, &new, started.deploy.clone())
         .await
@@ -1029,15 +1030,7 @@ async fn listed<C: MachineOperations>(
     name: &(dyn Fn(&MachineId) -> MachineRef + Sync),
     cancellation: &CancellationToken,
 ) -> Relocated {
-    let listed = cleanup::wait_listed(
-        client,
-        &new.machine_id,
-        &new.service,
-        &BTreeSet::from([new.container_id]),
-        cancellation,
-        |_| {},
-    )
-    .await;
+    let listed = cleanup::wait_listed(client, new, cancellation).await;
     let unconfirmed = match listed {
         Ok(waited) => waited
             .failure()

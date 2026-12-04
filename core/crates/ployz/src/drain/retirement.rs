@@ -14,15 +14,9 @@ pub(crate) async fn let_go<C: CopyLifecycle>(
     name: &(dyn Fn(&MachineId) -> MachineRef + Sync),
     cancellation: &CancellationToken,
 ) -> OldCopyEnd {
-    let unlisted = cleanup::wait_unlisted(
-        client,
-        &copy.machine_id,
-        &copy.service,
-        &copy.container_id,
-        cancellation,
-    )
-    .await
-    .map(cleanup::Waited::failure);
+    let unlisted = cleanup::wait_unlisted(client, copy, cancellation)
+        .await
+        .map(cleanup::Waited::failure);
     let ended = match unlisted {
         Ok(Ok(())) => cleanup::remove(client, copy, Drain::DEFAULT, AnonymousVolumes::keep())
             .await
