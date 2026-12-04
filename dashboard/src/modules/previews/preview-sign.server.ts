@@ -12,11 +12,6 @@ import { previewRuleQuery } from "./previews.contract";
 /** What each Server that enforces device approval needs to take a preview rule a passkey signed. */
 const PREVIEW_RULE_NEEDS = ["ployz.container.deploy-rule.v1", "ployz.container.preview-rule.v1"];
 
-/**
- * What signing Preview settings, or a commit a preview deploys, needs: the Cluster's key the rule names and the person's passkeys every enforcing
- * Server trusts (null when none enforces, so any passkey answers), and for a rule, the digest each tag it runs pins to.
- * Anything else is why it can't, in words the sheet shows.
- */
 export type PreviewSigning =
   | { readonly kind: "refused"; readonly message: string }
   | {
@@ -32,14 +27,13 @@ export const preparePreviewSigning = Effect.fn("PreviewSigning.prepare")(functio
   readonly organizationSlug: string;
   /** The start-from's Namespace, whose Containers the Servers list. */
   readonly namespace: string;
-  /** The preview rule being signed, whose tags Cloud reads from the Store itself, never from the browser. */
-  readonly rule?: PreviewRuleQuery;
+  readonly ruleQuery?: PreviewRuleQuery;
 }) {
   const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy");
   if (access.kind !== "member") return { kind: "refused", message: "Ask a member of your organization to approve this." } satisfies PreviewSigning;
   let tags: string[] = [];
-  if (input.rule !== undefined) {
-    const read = yield* callStore(access.organization.id, actor.userId, { operation: "read", query: previewRuleQuery(input.rule) },
+  if (input.ruleQuery !== undefined) {
+    const read = yield* callStore(access.organization.id, actor.userId, { operation: "read", query: previewRuleQuery(input.ruleQuery) },
       { approval: "not_required", permissions: access.permissions, environment: access.environment });
     if (!read.ok) return { kind: "refused", message: read.refusal.message } satisfies PreviewSigning;
     const images = new Set(read.value.images.map((image) => image.service));

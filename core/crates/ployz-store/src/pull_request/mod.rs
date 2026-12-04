@@ -1102,7 +1102,7 @@ fn make(
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
-    crate::auto_rule::pin_preview_images(rule, &mut environment.working);
+    crate::auto_rule::pin_covered_images(rule, &mut environment.working);
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
     // deploy on push whatever the start-from's says; wait for CI and watch paths stay.

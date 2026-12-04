@@ -436,8 +436,8 @@ pub struct PinnedService {
 }
 
 impl PinnedService {
-    /// The image a Service saved as `image` runs in a preview: `image` itself when it
-    /// names a digest, else this pin when it pins that tag, else none.
+    /// The image a Service saved as `image` runs in a preview: this pin, when `image` is
+    /// it or the tag it pins, else none.
     #[must_use]
     pub fn runs(&self, image: &str) -> Option<String> {
         if super::deploy::content_addressed(image) {

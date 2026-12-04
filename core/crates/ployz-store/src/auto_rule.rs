@@ -687,11 +687,7 @@ pub(crate) fn approved(
         .collect()
 }
 
-/// `intent`, a preview's copy of its Parent, with each Service preview rule `rule` pins
-/// running the image it pins: the digest the tag it saves ran as when the rule was signed.
-/// A Service whose saved image the rule no longer pins keeps it, which the rule doesn't
-/// cover.
-pub(crate) fn pin_preview_images(rule: &AutoDeployRule, intent: &mut SavedEnvironmentIntent) {
+pub(crate) fn pin_covered_images(rule: &AutoDeployRule, intent: &mut SavedEnvironmentIntent) {
     let Some(preview) = &rule.preview else {
         return;
     };

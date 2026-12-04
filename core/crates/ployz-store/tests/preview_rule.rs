@@ -89,7 +89,6 @@ fn shop() -> (ConfigStore, Actor) {
     shop_running(PINNED)
 }
 
-/// [`shop`], with its Postgres running `db_image`.
 fn shop_running(db_image: &str) -> (ConfigStore, Actor) {
     let store = backend::open();
     let who = Actor::system(OrganizationId::parse("org").unwrap());
@@ -269,7 +268,6 @@ fn sign_previews(store: &ConfigStore, who: &Actor) -> AutoDeployRule {
     sign_previews_pinning(store, who, serde_json::json!({}))
 }
 
-/// [`sign_previews`], with the digest Cloud looked up for each tag in `pins`.
 fn sign_previews_pinning(
     store: &ConfigStore,
     who: &Actor,
@@ -282,7 +280,9 @@ fn sign_previews_pinning(
     };
     let view = store.read_trusted(who, &query, &cloud()).unwrap();
     let mut view = serde_json::to_value(&view).unwrap();
-    view["pins"] = pins;
+    view.as_object_mut()
+        .unwrap()
+        .insert("pins".to_owned(), pins);
     let basis: PreviewBasis = serde_json::from_value(view).unwrap();
     let rule = AutoDeployRule::draft_preview(&basis, terms()).unwrap();
     let set = SetPrPlan {
@@ -398,9 +398,6 @@ fn every_preview_of_a_signed_preview_rule_runs_under_it() {
     }
 }
 
-/// A Parent's database saved as a tag, such as a dashboard preset, runs in each preview as
-/// the digest the tag ran as when previews were turned on, which its Server admits. Once
-/// the Parent names another tag, the rule no longer covers it.
 #[test]
 fn a_preview_runs_a_tagged_image_as_the_digest_its_rule_pins() {
     const TAGGED: &str =

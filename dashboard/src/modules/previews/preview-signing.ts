@@ -22,8 +22,8 @@ const machineIds = Schema.decodeUnknownSync(Schema.Array(rustMachineIdSchema));
 
 const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
-async function signing(organizationSlug: string, namespace: string, rule?: PreviewRuleQuery) {
-  const ready = await preparePreviewSigningServerFn({ data: { organizationSlug, namespace, rule } });
+async function signing(organizationSlug: string, namespace: string, ruleQuery?: PreviewRuleQuery) {
+  const ready = await preparePreviewSigningServerFn({ data: { organizationSlug, namespace, ruleQuery } });
   if (ready.kind === "refused") throw new PreviewSignRefused(ready.message);
   return ready;
 }
@@ -46,13 +46,8 @@ const drafted = <T>(draft: () => T) => {
   }
 };
 
-/** A preview rule drafted for the person's passkey, which [`signPreviewRule`] answers. */
 export type PreviewRuleDraft = { readonly body: string; readonly passkeys: Awaited<ReturnType<typeof signing>>["passkeys"] };
 
-/**
- * The preview rule for `view` on `servers`, drafted before anyone is asked for a passkey, with each tag pinned to the
- * digest Cloud looks up for the rule `query` names. Throws [`PreviewSignRefused`] with why it can't be signed.
- */
 export async function draftPreviewRule(input: {
   readonly organizationSlug: string;
   readonly queryClient: QueryClient;
@@ -76,7 +71,6 @@ export async function draftPreviewRule(input: {
   return { body: draft.body, passkeys: ready.passkeys };
 }
 
-/** `draft`, answered by the person's passkey. */
 export const signPreviewRule = (draft: PreviewRuleDraft): Promise<Signed> => answer(draft.body, draft.passkeys);
 
 /** The ending generation of the preview rule `view` keeps, answered by the person's passkey. */

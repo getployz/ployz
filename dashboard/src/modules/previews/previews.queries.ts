@@ -28,10 +28,8 @@ export function usePreviewRule(organizationSlug: string, query: PreviewRuleQuery
   return useQuery({ ...options, staleTime: Infinity, queryFn: query ? options.queryFn : skipToken, placeholderData: keepPreviousData });
 }
 
-/**
- * The preview rule `view` drafts for `servers`, ready for the person's passkey. Drafted once as the sign sheet opens, so
- * anything that stops the rule shows before the passkey is asked for.
- */
+const DRAFTED_ONCE = { retry: false, staleTime: Infinity, gcTime: 0 } as const;
+
 export function usePreviewRuleDraft(input: {
   readonly organizationSlug: string;
   readonly queryClient: QueryClient;
@@ -43,7 +41,7 @@ export function usePreviewRuleDraft(input: {
   return useQuery({
     queryKey: ["preview-rule-draft", input.organizationSlug, input.query, input.servers, input.view],
     queryFn: () => draftPreviewRule(input),
-    retry: false, gcTime: 0, staleTime: Infinity, refetchOnWindowFocus: false,
+    ...DRAFTED_ONCE,
   });
 }
 

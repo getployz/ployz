@@ -926,7 +926,7 @@ pub(super) fn not_covered(
     let Some(home) = rule.machines.first() else {
         return Ok(None);
     };
-    crate::auto_rule::pin_preview_images(&rule, &mut saved.intent);
+    crate::auto_rule::pin_covered_images(&rule, &mut saved.intent);
     let sample = PreviewNamespace::mint(&rule.rule, home, [0; 4]);
     let target = match deployment::query::preview_target(tx, who, (parent, &saved.intent), &sample)
     {
