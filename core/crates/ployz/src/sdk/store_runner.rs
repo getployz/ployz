@@ -131,11 +131,20 @@ fn signed_deployment(deployment: &Value, full: &Value) -> Value {
 }
 
 fn revoked_source(claimed: &Claimed, service: &ServiceName) -> Option<String> {
+    let built = claimed
+        .sources
+        .iter()
+        .find(|source| source.service == *service)?;
+    let branch = built.branch.as_ref()?;
     claimed.rules.iter().find_map(|signed| {
         let rule = signed.open().ok()?;
         let github = rule.source.github()?;
-        (rule.ended && rule.preview.is_none() && rule.service(service).is_some())
-            .then(|| format!("{}:{}", github.repository, github.branch))
+        (rule.ended
+            && rule.preview.is_none()
+            && rule.service(service).is_some()
+            && github.repository_id == built.repository_id.get()
+            && github.branch == branch.as_str())
+        .then(|| format!("{}:{}", github.repository, github.branch))
     })
 }
 
@@ -147,7 +156,7 @@ fn revoked_refusal(error: RpcError, revoked: Option<&str>) -> RpcError {
             RpcError::new(
                 error.code,
                 format!(
-                    "Automatic deploys from {source} are revoked, so your servers refuse to build its pushes. Run ployz deploy to approve them again."
+                    "Automatic deploys from {source} are revoked, so your servers refuse this build. Run ployz deploy to approve them again."
                 ),
             )
         }

@@ -297,7 +297,7 @@ deploy of another environment from it builds on your servers.
 - **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When pushes to more
   than one branch deploy, name one with `--branch`. Pushes to that branch no longer deploy on
   those servers, until a deploy approves the rule again. A push's deployment fails with
-  `Automatic deploys from acme/web:main are revoked, so your servers refuse to build its pushes. Run ployz deploy to approve them again.`
+  `Automatic deploys from acme/web:main are revoked, so your servers refuse this build. Run ployz deploy to approve them again.`
 - **A server checks the approval's time.** It refuses a rule approved more than 10 minutes ahead
   of its own clock. Fix the clock on the device or the server, and pushes deploy again.
 - **An older approval stops starting containers.** Once a server has seen a newer approval of

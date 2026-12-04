@@ -2848,7 +2848,7 @@ fn a_build_refused_after_its_rule_ended_says_the_rule_was_revoked() {
     let shown = revoked_refusal(refused(), Some("acme/web:main"));
     assert_eq!(
         error_chain::row(&shown),
-        "Automatic deploys from acme/web:main are revoked, so your servers refuse to build its pushes. Run ployz deploy to approve them again."
+        "Automatic deploys from acme/web:main are revoked, so your servers refuse this build. Run ployz deploy to approve them again."
     );
     let unchanged = error_chain::row(&refused());
     assert_eq!(
