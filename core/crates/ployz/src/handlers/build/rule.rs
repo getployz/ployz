@@ -344,10 +344,21 @@ impl Cloud {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| status.canonical_reason().unwrap_or("refused").to_owned());
-        Err(Error::unavailable(format!(
-            "Ployz Cloud refused the build (HTTP {}): {message}",
-            status.as_u16()
-        )))
+        let code = match status.as_u16() {
+            400 | 413 => RpcErrorCode::InvalidArgument,
+            401 | 403 => RpcErrorCode::Unauthenticated,
+            404 => RpcErrorCode::NotFound,
+            409 => RpcErrorCode::Conflict,
+            _ => RpcErrorCode::Unavailable,
+        };
+        Err(Error::detailed(
+            code,
+            format!(
+                "Ployz Cloud refused the build (HTTP {}): {message}",
+                status.as_u16()
+            ),
+            serde_json::json!({ "status": status.as_u16() }),
+        ))
     }
 }
 

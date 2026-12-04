@@ -845,7 +845,7 @@ impl ConfigStore {
         )
     }
 
-    /// The GitHub build run `runId` holds while it builds, or null.
+    /// The first GitHub build run `runId` holds that has not checked in, or null.
     ///
     /// # Errors
     /// Returns a storage error.
@@ -858,6 +858,16 @@ impl ConfigStore {
                 .map(|build| build.map(|build| build.to_string()))
         })
         .await
+    }
+
+    /// Whether run `runId` still holds a build without its final report.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub async fn github_run_open(&self, run_id: i64) -> Result<serde_json::Value> {
+        let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
+        self.run(move |store| store.github_run_open(run_id)).await
     }
 
     /// A rule build's runner checks in on its push's run, with the OIDC `claims` Cloud
@@ -894,8 +904,9 @@ impl ConfigStore {
         )
     }
 
-    /// Relay a rule build's grant ask to a Machine, with `reader` for its head read.
-    /// Resolves to the Machine's Management Identity in hex.
+    /// Relay a rule build's grant ask for `build`, which the run must hold, to a Machine,
+    /// with `reader` for its head read. Resolves to the Machine's Management Identity in
+    /// hex.
     ///
     /// # Errors
     /// As `githubRuleCheckIn`, `invalid_argument` for an ask that is not one, and the
@@ -903,19 +914,21 @@ impl ConfigStore {
     #[napi(ts_return_type = "Promise<{ machine: string; foreign: string[] }>")]
     pub async fn github_rule_grant(
         &self,
+        build: String,
         #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
         #[napi(ts_arg_type = "unknown")] ask: serde_json::Value,
         #[napi(ts_arg_type = "string | null")] reader: Option<String>,
         #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        let claims = claims_of(claims)?;
+        let (build, claims) = (github_id(&build)?, claims_of(claims)?);
         let ask: ployz::sdk::RuleAsk = decode(ask, "Expected a rule build's grant ask")?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
         to_json(
             ployz::sdk::github_rule_grant(
                 Arc::clone(&self.store),
+                build,
                 claims,
                 ask,
                 reader.map(ployz_core::GithubToken::new),
