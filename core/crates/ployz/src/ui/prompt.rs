@@ -102,8 +102,6 @@ fn tty() -> io::Result<File> {
 
 pub(crate) const CHOICE_REQUIRED: &str = "choice_required";
 pub(crate) const SECRET_REQUIRED: &str = "secret_required";
-/// An allowed change that stands for later ones too, such as turning on automatic deploys,
-/// waiting for `--yes` in a run nobody can be asked in.
 pub(crate) const ALLOWED_NEEDS_CONFIRM: &str = "allowed_needs_confirm";
 
 /// The terminal to ask on, or the refusal naming why this run can't ask.

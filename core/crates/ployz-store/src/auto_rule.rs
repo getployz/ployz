@@ -152,6 +152,11 @@ impl RuleView {
     }
 }
 
+/// Why a CI or agent key's deploy that turns on or widens automatic deploys waits for a
+/// person: only a person signs a rule.
+pub const ONLY_A_PERSON_SIGNS_RULES: &str = "This turns on automatic deploys, and only a person \
+     can: they approve this deploy by link, or turn on Deploy every push once in Ployz Cloud.";
+
 /// What signing a rule with a Deploy does to automatic deploys.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

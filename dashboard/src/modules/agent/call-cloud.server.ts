@@ -270,7 +270,6 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
   }
 });
 
-/** What the Organization's rules decide for `caller`'s deploy to `environment`, as the Deploy itself is decided. */
 const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: Caller, environment: EnvironmentRef, destroys: boolean) {
   const organizationId = caller.organization.id;
   const place = yield* readStore(organizationId, { query: "namespace", environment });
@@ -282,12 +281,11 @@ const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: 
     rules: yield* organizationRules(organizationId),
   });
   const decision = destroys && row.destroying !== null ? row.destroying : row;
-  const rule = `Rule: ${decision.rule.id} (${decision.rule.source}).`;
   const reason = decision.effect === "deny" ? decision.reason ?? "This deploy is refused."
     : decision.effect === "allow" ? "This deploy is allowed."
     : decision.answers === "protector" ? "This deploy waits for an owner or admin to approve it by link."
     : "This deploy waits for a person to approve it by link.";
-  return { decision: decision.effect, reason: `${reason} ${rule}` };
+  return { decision: decision.effect, reason, rule: `${decision.rule.id} (${decision.rule.source})` };
 });
 
 const volumeRunInput = (run: VolumeRun, name: string): VolumeRunInput => {

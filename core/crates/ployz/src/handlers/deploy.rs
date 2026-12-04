@@ -455,24 +455,22 @@ pub(super) fn upload_and_ship(
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
-    let mut asked = None;
     // An upload builds an image no Device can name before it exists.
-    let device = match &listing {
-        Some(_) => None,
+    let (device, asked) = match &listing {
+        Some(_) => (None, None),
         None => match approve::sign(matches, store, (&environment, &services), edits) {
-            // Unsigned, so Cloud makes a link a person approves.
-            Err(error) if link && wants_a_person(matches, &error) => None,
+            // Unsigned, so Cloud makes a link a person approves and this waits on it.
+            Err(error) if link && wants_a_person(matches, &error) => (None, None),
             Err(error) if ui::unasked().is_some() && wants_a_person(matches, &error) => {
                 let reason = error.report().message;
                 ui::note(&reason);
-                asked = Some(reason);
-                None
+                (None, Some(reason))
             }
             Err(error) if wants_a_person(matches, &error) => {
                 let error = error.hint(Hint::from(store.again().set("approve", "link")));
                 return Err(staged.unstage(store, error));
             }
-            signed => signed.map_err(|error| staged.unstage(store, error))?,
+            signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
     // Under `--forget-older` every version this Device signed is marked to forget.

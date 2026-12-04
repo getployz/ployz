@@ -391,36 +391,35 @@ pub(super) fn rm(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
     out.done(&answer, format_args!("Removed rule {}.", answer.removed))
 }
 
-/// What Cloud's rules give this login for a deploy, which a run nobody can be asked in
-/// acts on and `deploy --plan` shows.
 #[derive(Debug, Serialize)]
 pub(super) struct Decision {
     #[serde(rename = "decision")]
     pub(super) effect: Effect,
-    /// What decides it, ending with the rule behind it.
     pub(super) reason: String,
-    /// The Organization rule behind it, by ID, which an owner or admin removes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) organization_rule: Option<String>,
 }
 
 impl Decision {
-    /// The decision for a Config Store this CLI runs itself, which no Organization rule
-    /// reaches.
     pub(super) fn own_store() -> Self {
         Self {
             effect: Effect::Allow,
             reason: "This deploy is allowed: this computer runs its Config Store.".to_owned(),
+            rule: None,
             organization_rule: None,
+        }
+    }
+
+    pub(super) fn said(&self) -> String {
+        match &self.rule {
+            Some(rule) => format!("{} Rule: {rule}.", self.reason),
+            None => self.reason.clone(),
         }
     }
 }
 
-/// What Cloud's rules give `credential` for a deploy to `environment`, one that `destroys`
-/// something or not.
-///
-/// # Errors
-/// Returns Cloud's error when it can't answer.
 pub(super) async fn deploy_decision(
     credential: &cloud::account::Credential,
     environment: &ployz_store::EnvironmentSummary,
@@ -441,19 +440,19 @@ pub(super) async fn deploy_decision(
         (Some(destroying), true) => destroying,
         _ => rule.outcome,
     };
-    let by = format!("Rule: {} ({}).", outcome.rule.id, outcome.rule.source);
     let reason = match (outcome.effect, outcome.reason, outcome.answers) {
-        (_, Some(reason), _) => format!("{reason} {by}"),
-        (Effect::Allow, None, _) => format!("This deploy is allowed. {by}"),
-        (Effect::Deny, None, _) => format!("This deploy is refused. {by}"),
+        (_, Some(reason), _) => reason,
+        (Effect::Allow, None, _) => "This deploy is allowed.".to_owned(),
+        (Effect::Deny, None, _) => "This deploy is refused.".to_owned(),
         (Effect::Ask, None, Some(Answerer::Protector)) => {
-            format!("This deploy waits for an owner or admin to approve it. {by}")
+            "This deploy waits for an owner or admin to approve it.".to_owned()
         }
-        (Effect::Ask, None, _) => format!("This deploy waits for a person to approve it. {by}"),
+        (Effect::Ask, None, _) => "This deploy waits for a person to approve it.".to_owned(),
     };
     Ok(Decision {
         effect: outcome.effect,
         reason,
+        rule: Some(format!("{} ({})", outcome.rule.id, outcome.rule.source)),
         organization_rule: (outcome.rule.source == "organization").then_some(outcome.rule.id),
     })
 }

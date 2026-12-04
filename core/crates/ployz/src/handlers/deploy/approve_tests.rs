@@ -681,7 +681,6 @@ fn a_service_running_anothers_build_is_refused_once_its_own_settings_changed() {
     assert!(error.report().message.contains("covers worker"));
 }
 
-/// A rule that turns on every push to main of acme/web for web.
 fn pushes_to_web(confirm: &[&str]) -> ployz_core::authority::RuleSummary {
     ployz_core::authority::RuleSummary {
         namespace: "app".to_owned(),
@@ -711,12 +710,11 @@ fn decided(effect: Effect, organization_rule: Option<&str>) -> Decision {
     Decision {
         effect,
         reason: "Rule says so.".to_owned(),
+        rule: None,
         organization_rule: organization_rule.map(str::to_owned),
     }
 }
 
-/// Catches a headless run that is never asked signing past a standing rule, a person's
-/// data, Cloud's ask or deny, or stopping a plain deploy Cloud allows.
 #[test]
 fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     let approved = [approved(&spec(PINNED))];

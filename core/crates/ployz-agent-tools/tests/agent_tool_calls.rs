@@ -118,12 +118,12 @@ enum Cloud {
     Act(Act),
 }
 
-/// Ployz Cloud's built-in rules alone: an agent's deploy asks a person.
 fn no_cloud(cloud: Cloud) -> Result<Value, RpcError> {
     match cloud {
         Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
             "decision": "ask",
-            "reason": "This deploy waits for a person to approve it by link. Rule: agent:deploy (built-in).",
+            "reason": "This deploy waits for a person to approve it by link.",
+            "rule": "agent:deploy (built-in)",
         })),
         Cloud::Ask(query) => panic!("no Cloud in this test: {query:?}"),
         Cloud::Act(act) => panic!("no Cloud in this test: {act:?}"),
@@ -4501,8 +4501,6 @@ fn review_says_every_agent_deploy_asks_on_cloud_and_none_does_locally() {
     assert_eq!(local["decision"], json!("allow"), "{local}");
 }
 
-/// An Organization allow lets an agent's deploy go, except one that turns on automatic
-/// deploys: only a person signs that rule, so the review says it asks.
 #[test]
 fn review_asks_for_a_deploy_that_turns_on_automatic_deploys_even_where_rules_allow() {
     let store = shop();
@@ -4510,7 +4508,8 @@ fn review_asks_for_a_deploy_that_turns_on_automatic_deploys_even_where_rules_all
     let allowed = &mut |cloud: Cloud| match cloud {
         Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
             "decision": "allow",
-            "reason": "This deploy is allowed. Rule: r (organization).",
+            "reason": "This deploy is allowed.",
+            "rule": "r (organization)",
         })),
         Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
         Cloud::Act(act) => panic!("unexpected act: {act:?}"),

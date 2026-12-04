@@ -14,8 +14,8 @@ use super::refusal::Refusal;
 use super::step::{Ask, CloudQuery, Gate, version_for_loss};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    Admit, BatchCommand, Deploy, DiffQuery, Discard, DomainChange, Latest, NodeChange, Publish,
-    RuleQuery, ServicesQuery, SettingPath, VolumeName, Written,
+    Admit, BatchCommand, Deploy, DiffQuery, Discard, DomainChange, Latest, NodeChange,
+    ONLY_A_PERSON_SIGNS_RULES, Publish, RuleQuery, ServicesQuery, SettingPath, VolumeName, Written,
 };
 
 /// The longest value a review line shows before it cuts.
@@ -59,7 +59,11 @@ impl Tool for Review {
             .collect::<Vec<_>>();
         let automatic_deploys = rule.signs();
         let decision = match cx.is_local() {
-            true => Decided::allowed("This computer runs the Config Store."),
+            true => Decided {
+                decision: Verdict::Allow,
+                reason: "This computer runs the Config Store.".to_owned(),
+                rule: None,
+            },
             false => {
                 let asked = cx.read(vec![Ask::Cloud(CloudQuery::DeployDecision {
                     environment: scope,
@@ -67,13 +71,13 @@ impl Tool for Review {
                 })])?;
                 let decided: Decided = cx.cloud(asked.into_iter().next())?;
                 match automatic_deploys {
-                    Some(change) if change.widens() && decided.decision == "allow" => Decided {
-                        decision: "ask".to_owned(),
-                        reason: "This turns on automatic deploys, and only a person can: they \
-                                 approve the deploy by link, or turn on Deploy every push once in \
-                                 Ployz Cloud."
-                            .to_owned(),
-                    },
+                    Some(change) if change.widens() && decided.decision == Verdict::Allow => {
+                        Decided {
+                            decision: Verdict::Ask,
+                            reason: ONLY_A_PERSON_SIGNS_RULES.to_owned(),
+                            rule: None,
+                        }
+                    }
                     _ => decided,
                 }
             }
@@ -95,6 +99,7 @@ impl Tool for Review {
             "lines": region.into_iter().chain(diff.changes.iter().flat_map(|change| lines(change, &labels))).collect::<Vec<_>>(),
             "decision": decision.decision,
             "reason": decision.reason,
+            "rule": decision.rule,
             "automatic_deploys": automatic_deploys,
             "destroys": destroys,
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
@@ -102,20 +107,19 @@ impl Tool for Review {
     }
 }
 
-/// What the Organization's rules decide for a deploy: allow, ask or deny, and why.
 #[derive(serde::Deserialize)]
 struct Decided {
-    decision: String,
+    decision: Verdict,
     reason: String,
+    rule: Option<String>,
 }
 
-impl Decided {
-    fn allowed(reason: &str) -> Self {
-        Self {
-            decision: "allow".to_owned(),
-            reason: reason.to_owned(),
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Verdict {
+    Allow,
+    Ask,
+    Deny,
 }
 
 /// One node's change as plain lines: the node, then each Setting.
