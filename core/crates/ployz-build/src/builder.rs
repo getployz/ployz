@@ -1032,7 +1032,7 @@ impl Lock {
             if cancellation.is_cancelled() {
                 return Err(BuildError::Cancelled);
             }
-            match Self::acquire_slot(directory, 0, docker, cancellation.binds()) {
+            match Self::acquire_slot(directory, 0, docker, cancellation.cleanup_stop()) {
                 Err(BuildError::Busy) if std::time::Instant::now() < deadline => {
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
@@ -1057,7 +1057,6 @@ impl Lock {
         Self::acquire_slot(directory, slot, docker, None)
     }
 
-    /// [`Self::try_acquire_slot`], recovering the slot only until `ended`.
     fn acquire_slot(
         directory: &std::path::Path,
         slot: usize,

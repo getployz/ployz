@@ -947,7 +947,6 @@ struct StepsReport {
     /// A rule build's image token, in its final report.
     #[serde(default)]
     image_token: Option<String>,
-    /// A final report with no image whose run stopped it at its build budget.
     #[serde(default)]
     out_of_time: bool,
 }

@@ -135,10 +135,16 @@ impl WorkEvidence {
 pub struct Cancellation {
     token: tokio_util::sync::CancellationToken,
     spawning: std::sync::Arc<std::sync::Mutex<()>>,
-    /// Cleanup stops at it too, so a removal it interrupts leaves the slot marked.
-    binding: bool,
-    /// What cleanup stops at instead, when it does not stop at this.
-    cleanup: Option<std::sync::Arc<Cancellation>>,
+    cleanup: Cleanup,
+}
+
+/// What a [`Cancellation`]'s cleanup stops at.
+#[derive(Clone, Debug, Default)]
+enum Cleanup {
+    #[default]
+    Unbounded,
+    ThisToken,
+    UntilAnother(std::sync::Arc<Cancellation>),
 }
 
 impl Cancellation {
@@ -161,36 +167,32 @@ impl Cancellation {
         self.token.cancelled()
     }
 
-    /// Run `spawn` unless cancelled, under the lock [`Self::cancel`] takes: `None` once
-    /// cancelled.
-    /// A cancellation `token`'s holder drives that cleanup obeys as well: a caller's last
-    /// moment, past which nothing may run.
     #[must_use]
     pub fn binding(token: tokio_util::sync::CancellationToken) -> Self {
         Self {
-            binding: true,
+            cleanup: Cleanup::ThisToken,
             ..Self::from(token)
         }
     }
 
-    /// `self`, with the work it stops ending its cleanup at `ended`.
     #[must_use]
     pub fn cleaning_until(self, ended: tokio_util::sync::CancellationToken) -> Self {
         Self {
-            cleanup: Some(std::sync::Arc::new(Self::binding(ended))),
+            cleanup: Cleanup::UntilAnother(std::sync::Arc::new(Self::binding(ended))),
             ..self
         }
     }
 
-    /// What cleanup obeys: `self` when binding, else the one it ends cleanup at.
-    pub(crate) fn binds(&self) -> Option<&Self> {
-        if self.binding {
-            Some(self)
-        } else {
-            self.cleanup.as_deref()
+    pub(crate) fn cleanup_stop(&self) -> Option<&Self> {
+        match &self.cleanup {
+            Cleanup::Unbounded => None,
+            Cleanup::ThisToken => Some(self),
+            Cleanup::UntilAnother(ended) => Some(ended),
         }
     }
 
+    /// Run `spawn` unless cancelled, under the lock [`Self::cancel`] takes: `None` once
+    /// cancelled.
     pub(crate) fn spawn<T>(&self, spawn: impl FnOnce() -> T) -> Option<T> {
         let _spawning = self.spawning.lock().expect("spawn lock");
         (!self.token.is_cancelled()).then(spawn)
@@ -204,8 +206,7 @@ impl From<tokio_util::sync::CancellationToken> for Cancellation {
         Self {
             token,
             spawning: std::sync::Arc::default(),
-            binding: false,
-            cleanup: None,
+            cleanup: Cleanup::Unbounded,
         }
     }
 }
