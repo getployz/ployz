@@ -307,7 +307,6 @@ fn own_acks(
 ) -> BTreeMap<QualifiedService, BTreeSet<ContainerId>> {
     routed(observed.routes.clone(), &api())
         .remove(&local.id)
-        .and_then(|row| row.acked().cloned())
         .map(|containers| BTreeMap::from([(api(), containers)]))
         .unwrap_or_default()
 }

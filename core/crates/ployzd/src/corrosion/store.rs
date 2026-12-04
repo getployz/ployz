@@ -984,21 +984,6 @@ impl ReplicatedStore {
         .await
     }
 
-    pub(crate) async fn services_containers(
-        &self,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<ReplicatedObservations<ContainerObservation, ContainerId>, Error> {
-        let services = services
-            .iter()
-            .map(|service| json!([service.namespace, service.name]))
-            .collect::<Vec<_>>();
-        self.container_rows(Statement::new(
-            SERVICES_CONTAINERS,
-            [json!(serde_json::to_string(&services)?)],
-        ))
-        .await
-    }
-
     async fn container_rows(
         &self,
         statement: Statement,
@@ -1835,7 +1820,6 @@ fn volume_incomplete(machine_id: &MachineId, name: &DockerVolumeName) -> Stateme
 
 /// Every row of an observation table, as its base read and its subscriptions select it.
 const CONTAINERS_QUERY: &str = "SELECT id, machine_id, container FROM containers";
-pub(super) const SERVICES_CONTAINERS: &str = "SELECT id, machine_id, container FROM containers WHERE (namespace, service_name) IN (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)) ORDER BY id";
 const MACHINES_QUERY: &str = "SELECT id, info FROM machines";
 const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
@@ -1860,15 +1844,6 @@ pub(crate) struct IngressRouteAck {
 pub(crate) enum IngressRouteRow {
     Acked(IngressRouteAck),
     UnknownContainers,
-}
-
-impl IngressRouteRow {
-    pub(crate) fn acked(&self) -> Option<&BTreeSet<ContainerId>> {
-        match self {
-            Self::Acked(ack) => Some(&ack.containers),
-            Self::UnknownContainers => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

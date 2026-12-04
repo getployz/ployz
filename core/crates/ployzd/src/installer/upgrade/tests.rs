@@ -1,13 +1,13 @@
 //! Upgrade attempt and worker contracts against fake systemd.
 
 use std::{
-    collections::BTreeSet,
     convert::Infallible,
     task::{Context, Poll},
 };
 
 use ployz_core::{
-    ContractDescription, MachineId, MachineVersion, OpaquePayload, PROTOCOL_MAJOR, RpcResponse,
+    CapabilityName, ContractDescription, MachineId, MachineVersion, OpaquePayload, PROTOCOL_MAJOR,
+    RpcResponse,
 };
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -47,6 +47,17 @@ case "$1" in
   show)
 if [ -e "$root/crashing-$version" ]; then start; fi
 read -r pid < "$root/main-pid"; echo "$pid" ;;
+esac"#;
+
+const RESET_FENCE_IPTABLES: &str = r#"root="$PLOYZ_INSTALLER_CONTRACT_ROOT"
+echo "iptables $*" >> "$root/iptables.log"
+case "$*" in
+  *"-C DOCKER-USER -o ployz -j PLOYZ-RETIRED") [ ! -e "$root/unhooked" ] ;;
+  *"-D DOCKER-USER -o ployz -j PLOYZ-RETIRED") : > "$root/unhooked" ;;
+  *"-L PLOYZ-RETIRED") [ ! -e "$root/unchained" ] ;;
+  *"-F PLOYZ-RETIRED") ;;
+  *"-X PLOYZ-RETIRED") [ -e "$root/unhooked" ] && : > "$root/unchained" ;;
+  *) exit 1 ;;
 esac"#;
 
 #[test]
@@ -386,6 +397,8 @@ async fn upgrade_worker_contract() {
         "before-activation",
         "already-installed",
         "other-line",
+        "downgrade-before-fence",
+        "downgrade-fence-aware",
     ] {
         let fixture = fixture(case);
         let root = fixture.path();
@@ -412,10 +425,10 @@ async fn run_worker_case(root: &Path, case: &str) {
     let mark = |marker: &str| fs::write(root.join(marker), "").unwrap();
     write_existing_daemon(
         &paths,
-        if case == "other-line" {
-            "0.9.9"
-        } else {
-            "1.2.2"
+        match case {
+            "other-line" => "0.9.9",
+            "downgrade-before-fence" | "downgrade-fence-aware" => "1.2.4",
+            _ => "1.2.2",
         },
     );
     match case {
@@ -437,6 +450,12 @@ async fn run_worker_case(root: &Path, case: &str) {
         }
         "activation-restored" => fs::write(&paths.systemd_dir, "blocked").unwrap(),
         "other-line" => mark("broken-1.2.3"),
+        "downgrade-before-fence" | "downgrade-fence-aware" => {
+            if case == "downgrade-fence-aware" {
+                mark("fence-aware-1.2.3");
+            }
+            write_script(&root.join("commands/iptables"), RESET_FENCE_IPTABLES);
+        }
         "soak-restored" => mark("crashing-1.2.3"),
         "restore-failed" => {
             mark("broken-1.2.3");
@@ -637,6 +656,25 @@ async fn run_worker_case(root: &Path, case: &str) {
             assert_eq!(transitions(root), started);
             assert_ne!(unit_files(&paths), units_before, "no restore across lines");
         }
+        "downgrade-before-fence" => {
+            assert_eq!(
+                outcome,
+                MachineUpgradeOutcome::Succeeded { version: target }
+            );
+            assert!(
+                root.join("unhooked").exists(),
+                "the reset fence's hook stayed"
+            );
+            assert!(root.join("unchained").exists(), "PLOYZ-RETIRED stayed");
+        }
+        "downgrade-fence-aware" => {
+            assert_eq!(
+                outcome,
+                MachineUpgradeOutcome::Succeeded { version: target }
+            );
+            assert!(!root.join("unhooked").exists());
+            assert!(!root.join("unchained").exists());
+        }
         other => panic!("unknown upgrade worker case {other}"),
     }
     assert!(
@@ -704,17 +742,31 @@ impl tonic::codegen::Service<http::Request<tonic::body::Body>> for FakeMachineAp
 
     fn call(&mut self, request: http::Request<tonic::body::Body>) -> Self::Future {
         let running = fs::read_to_string(&self.0).unwrap_or_default();
+        let running = running.trim().to_owned();
+        let fence_aware = self
+            .0
+            .with_file_name(format!("fence-aware-{running}"))
+            .exists();
         Box::pin(async move {
             Ok(
                 tonic::server::Grpc::new(tonic::codec::ProstCodec::default())
-                    .unary(Contract(running.trim().to_owned()), request)
+                    .unary(
+                        Contract {
+                            version: running,
+                            fence_aware,
+                        },
+                        request,
+                    )
                     .await,
             )
         })
     }
 }
 
-struct Contract(String);
+struct Contract {
+    version: String,
+    fence_aware: bool,
+}
 
 impl tonic::server::UnaryService<OpaquePayload> for Contract {
     type Response = OpaquePayload;
@@ -725,8 +777,12 @@ impl tonic::server::UnaryService<OpaquePayload> for Contract {
             RpcResponse::from(ContractDescription {
                 machine_id: MachineId::random(),
                 protocol_major: PROTOCOL_MAJOR,
-                daemon_version: self.0.clone(),
-                capabilities: BTreeSet::new(),
+                daemon_version: self.version.clone(),
+                capabilities: self
+                    .fence_aware
+                    .then(|| CapabilityName::parse(ployz_core::RETIRED_FENCE_CAPABILITY).unwrap())
+                    .into_iter()
+                    .collect(),
                 sealing: None,
                 attest: None,
             })

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ployz_core::{
@@ -22,6 +23,11 @@ pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 /// nobody. A gap keeps every old copy the silent proxy may still route.
 pub(crate) const STRAGGLER_WAIT: Duration = Duration::from_secs(60);
 pub(crate) use ployz_core::ACK_WAIT;
+pub(crate) const UNANSWERED_READS_FOR: Duration = Duration::from_secs(30);
+
+pub(crate) fn unanswered_read(error: &RpcError) -> bool {
+    error.code == RpcErrorCode::Unavailable || error.target_unanswered() || error.timed_out()
+}
 
 pub(crate) fn fresh_run() -> DeploymentLogId {
     DeploymentLogId::parse(uuid::Uuid::new_v4().simple().to_string())
@@ -255,7 +261,9 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
         return Ok(Waited::Done);
     }
     wait_routes(
-        || client.read_routes(observer, service),
+        client,
+        observer,
+        service,
         |routed| copies.ids.is_subset(routed),
         gaps,
         cancellation,
@@ -276,7 +284,9 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
         return Ok(Waited::Done);
     }
     wait_routes(
-        || client.read_routes(None, service),
+        client,
+        None,
+        service,
         |routed| routed.is_disjoint(&copies.ids),
         &BTreeSet::new(),
         cancellation,
@@ -294,7 +304,9 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
         return Ok(Waited::Done);
     }
     wait_routes(
-        || client.read_routes(Some(&copy.machine_id), &copy.service),
+        client,
+        Some(&copy.machine_id),
+        &copy.service,
         |routed| !routed.contains(&copy.container_id),
         &BTreeSet::new(),
         cancellation,
@@ -303,23 +315,39 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     .await
 }
 
-async fn wait_routes<Read>(
-    read: impl Fn() -> Read,
+async fn wait_routes<C: CopyLifecycle>(
+    client: &C,
+    observer: Option<&MachineId>,
+    service: &QualifiedService,
     satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     deadline: Instant,
-) -> Result<Waited, RpcError>
-where
-    Read: Future<Output = Result<RoutesRead, RpcError>>,
-{
+) -> Result<Waited, RpcError> {
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
+    let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
         let read = tokio::select! {
-            read = read() => read?,
+            read = client.read_routes_once(observer, service) => read,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+        };
+        let read = match read {
+            Ok(read) => read,
+            Err(error) if !unanswered_read(&error) => return Err(error),
+            Err(error) => {
+                if let ControlFlow::Break(end) = heard.unanswered(error, asked, observer, deadline)
+                {
+                    return end;
+                }
+                client.route_read_unanswered(observer);
+                tokio::select! {
+                    () = tokio::time::sleep_until(asked + ACK_POLL) => {}
+                    () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+                }
+                continue;
+            }
         };
         let waiting = still_waiting(&read, &satisfied);
         for machine in read.routes.keys() {
@@ -350,12 +378,62 @@ where
         if Instant::now() >= deadline {
             return Ok(Waited::TimedOut(waiting));
         }
+        heard.answered(waiting);
         // From when this read was asked, so waiters on one shared round ask for the
         // next together.
         tokio::select! {
             () = tokio::time::sleep_until(asked + ACK_POLL) => {}
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         }
+    }
+}
+
+#[derive(Default)]
+struct Heard {
+    last_waiting: Option<Unconfirmed>,
+    silence: Option<Silence>,
+}
+
+struct Silence {
+    since: Instant,
+    reads: u32,
+}
+
+impl Heard {
+    fn answered(&mut self, waiting: Unconfirmed) {
+        self.last_waiting = Some(waiting);
+        self.silence = None;
+    }
+
+    fn unanswered(
+        &mut self,
+        error: RpcError,
+        asked: Instant,
+        observer: Option<&MachineId>,
+        deadline: Instant,
+    ) -> ControlFlow<Result<Waited, RpcError>> {
+        let silence = self.silence.get_or_insert(Silence {
+            since: asked,
+            reads: 0,
+        });
+        silence.reads += 1;
+        tracing::warn!(
+            target: crate::trace::TARGET,
+            observer = observer
+                .map_or_else(|| String::from("entry"), ToString::to_string)
+                .as_str(),
+            code = error.code.as_str(),
+            error = error.message.as_str(),
+            reads = silence.reads,
+            "a route read went unanswered"
+        );
+        if silence.since.elapsed() >= UNANSWERED_READS_FOR {
+            return ControlFlow::Break(Err(error));
+        }
+        if Instant::now() < deadline {
+            return ControlFlow::Continue(());
+        }
+        ControlFlow::Break(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
 }
 

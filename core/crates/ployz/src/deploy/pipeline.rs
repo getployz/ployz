@@ -696,6 +696,12 @@ async fn plan_scoped(
     let (cut, ends) = census.cut();
     let cut = vouch_for_unasked(cut, &snapshot.unasked)?;
     let tail = CensusTail::of(&snapshot, &cut, ends);
+    let mut unheard = unlisted(&snapshot, &cut);
+    unheard.extend(
+        cut.outstanding
+            .iter()
+            .filter_map(|machine| Some((*machine, cut.missed.get(machine)?.clone()))),
+    );
     let unanswered = uncovered(&snapshot, &cut, roster_in(rows, pruning_through));
     snapshot.census = Some(super::Census {
         containers: cut.containers,
@@ -709,6 +715,7 @@ async fn plan_scoped(
     let refused = |error: DeployError| planning::Widen::Refused(Box::new(error));
     let plan = plan_deploy(intent, &snapshot).map_err(|error| refused(error.into()))?;
     planning::witnessed(&plan, &snapshot, intent)?;
+    planning::hooks_run_alone(&plan, &snapshot, &unheard)?;
     let may_hide_on_an_unheard_server = |service: &&ployz_core::ServiceName| {
         view.containers()
             .chain(&snapshot.containers)
@@ -721,6 +728,7 @@ async fn plan_scoped(
     {
         return Err(planning::Widen::Unheard {
             service: service.clone(),
+            does: "starts a copy",
             machine,
             why: Box::new(why.clone()),
         });
@@ -896,6 +904,27 @@ fn unsampled(roster: &[MachineObservation], entry: MachineId) -> bool {
         && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)
 }
 
+fn listed(snapshot: &DeploySnapshot, machine: &MachineId) -> bool {
+    !snapshot.unasked.contains(machine)
+        && !snapshot.listing_gaps().any(|gap| gap.machine == *machine)
+}
+
+fn unlisted(snapshot: &DeploySnapshot, cut: &CensusCut) -> BTreeMap<MachineId, RpcError> {
+    snapshot
+        .machines
+        .iter()
+        .filter(|machine| machine.invites_rpc())
+        .map(|machine| machine.machine.id)
+        .filter(|machine| !cut.answered.contains(machine) && !listed(snapshot, machine))
+        .map(|machine| {
+            let why = cut.missed.get(&machine).cloned().unwrap_or_else(|| {
+                RpcError::unavailable("it began taking calls after the deploy listed its Servers")
+            });
+            (machine, why)
+        })
+        .collect()
+}
+
 fn uncovered(
     snapshot: &DeploySnapshot,
     cut: &CensusCut,
@@ -952,6 +981,7 @@ fn uncovered(
 struct CensusCut {
     containers: Vec<ployz_core::ContainerObservation>,
     answered: BTreeSet<MachineId>,
+    outstanding: BTreeSet<MachineId>,
     missed: BTreeMap<MachineId, RpcError>,
 }
 
@@ -1000,6 +1030,7 @@ impl CensusLane {
                     cut.missed.insert(*machine, error.clone());
                 }
                 None => {
+                    cut.outstanding.insert(*machine);
                     cut.missed.insert(
                         *machine,
                         RpcError::unanswered_target(

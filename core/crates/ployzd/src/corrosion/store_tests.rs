@@ -16,7 +16,7 @@ use super::fake_cluster::{
 };
 use super::{
     IngressRouteAck, IngressRouteChange, IngressRouteRow, ReplicatedStore,
-    store::{RuntimeOverlay, SERVICES_CONTAINERS, SERVICES_INGRESS_ROUTES, publishable_machine},
+    store::{RuntimeOverlay, SERVICES_INGRESS_ROUTES, publishable_machine},
 };
 use crate::corrosion::{ApiClient, Statement};
 use crate::machine::{
@@ -3357,25 +3357,6 @@ fn route_reads_by_service_search_the_service_index() {
         details
             .iter()
             .any(|detail| detail.contains("USING INDEX idx_ingress_routes_service_id")),
-        "{details:?}"
-    );
-}
-
-#[test]
-fn container_reads_by_services_search_the_service_index() {
-    let db = corrosion_db();
-    let mut plan = db
-        .prepare(&format!("EXPLAIN QUERY PLAN {SERVICES_CONTAINERS}"))
-        .unwrap();
-    let details = plan
-        .query_map(["[]"], |row| row.get::<_, String>(3))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert!(
-        details
-            .iter()
-            .any(|detail| detail.contains("USING INDEX idx_containers_namespace_service")),
         "{details:?}"
     );
 }

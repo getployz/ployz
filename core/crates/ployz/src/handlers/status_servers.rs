@@ -261,7 +261,6 @@ async fn observe(
                         .call_shared::<op::ReadRoutes>(
                             ReadRoutesRequest {
                                 service: service.identity.clone(),
-                                rows_only: true,
                             },
                             Call::once()
                                 .to(&MachineTarget::from(&reader))

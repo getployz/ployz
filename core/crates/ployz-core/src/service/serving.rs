@@ -154,23 +154,6 @@ fn publishes_hostname(copy: &ContainerObservation) -> bool {
     copy.kind == ContainerKind::ServiceContainer && copy.resolved_spec.publishes_hostname()
 }
 
-/// The copies of `service` this view shows In and able to serve.
-#[must_use]
-pub fn serving_in_view<'view>(
-    view: impl IntoIterator<Item = &'view ContainerObservation>,
-    service: &QualifiedService,
-) -> BTreeSet<ContainerId> {
-    view.into_iter()
-        .filter(|copy| {
-            copy.kind == ContainerKind::ServiceContainer
-                && copy.identity() == *service
-                && *copy.rotation() == CopyRotation::In
-                && copy.runtime.may_serve()
-        })
-        .map(|copy| copy.container_id)
-        .collect()
-}
-
 /// The copies of `routes` a client can reach now, for what a proxy dials or answers.
 ///
 /// A kept route may list a copy seen stopped or withdrawn for its stop, as a Volume

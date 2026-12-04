@@ -3812,7 +3812,7 @@ async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
 }
 
 #[tokio::test]
-async fn once_every_server_advertises_it_a_proxy_acks_only_services_with_a_hostname() {
+async fn a_proxy_acks_only_services_with_a_hostname() {
     let WatcherFixture {
         machine,
         state,
@@ -3820,14 +3820,6 @@ async fn once_every_server_advertises_it_a_proxy_acks_only_services_with_a_hostn
         server,
         directory,
     } = watcher_fixture().await;
-    state
-        .machine
-        .lock()
-        .unwrap()
-        .as_mut()
-        .expect("watch fixture has a Machine row")
-        .runtime
-        .capabilities = ployz_core::served_capabilities();
     state.containers.lock().unwrap().push(observation(
         2,
         &machine.id,

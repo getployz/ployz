@@ -99,7 +99,9 @@ async fn soak(paths: &InstallPaths, target: &MachineVersion) -> Result<(), Insta
             ),
         ));
     }
-    super::host::verify_daemon_contract(&paths.socket(), target).await
+    super::host::verify_daemon_contract(&paths.socket(), target)
+        .await
+        .map(drop)
 }
 
 /// The unit files `install-units` writes, and the fence file a downgrade removes, as an attempt

@@ -60,11 +60,6 @@ pub struct CertificateMaterialPublished {}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadRoutesRequest {
     pub service: QualifiedService,
-    /// Answer only each proxy's own row. A caller that judges from its copies' specs whether
-    /// a wait needs acks sends it; without it a Service no copy in the reader's view
-    /// publishes is answered for each proxy without a row.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub rows_only: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -88,9 +83,6 @@ pub struct RoutesRead {
 pub struct ReadRoutesBatchRequest {
     #[serde(default)]
     pub services: BTreeSet<QualifiedService>,
-    /// As [`ReadRoutesRequest::rows_only`].
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub rows_only: bool,
 }
 
 /// [`RoutesRead`] for several Services, read against one membership sample.

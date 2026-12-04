@@ -451,11 +451,7 @@ where
         match input {
             Ok((caddy, no_caddy, addresses, projection, routes, acked_services)) => {
                 let mut acks = route_acks(&projection, &routes);
-                if every_machine_advertises(&replicated, ployz_core::PUBLISHED_ACKS_CAPABILITY)
-                    .await
-                {
-                    acks.retain(|service, _| acked_services.contains(service));
-                }
+                acks.retain(|service, _| acked_services.contains(service));
                 let input = CaddyInput {
                     projection,
                     caddy,
@@ -477,11 +473,7 @@ where
                         let (path, config) = (config_file.clone(), caddy::closed_config(&machine));
                         off_runtime(move || caddy::write_config(&path, &config)).await
                     };
-                    let drop_acks = every_machine_advertises(
-                        &replicated,
-                        ployz_core::INGRESS_DISABLE_CAPABILITY,
-                    )
-                    .await;
+                    let drop_acks = every_machine_skips_disabled_acks(&replicated).await;
                     let wanted = ProxyRow::Disabled {
                         acks_dropped: drop_acks,
                     };
@@ -807,11 +799,11 @@ fn dials(
         .collect()
 }
 
-async fn every_machine_advertises(replicated: &ReplicatedStore, capability: &str) -> bool {
+async fn every_machine_skips_disabled_acks(replicated: &ReplicatedStore) -> bool {
     replicated
         .machines()
         .await
-        .is_ok_and(|machines| crate::route_acks::every_machine_advertises(&machines, capability))
+        .is_ok_and(|machines| crate::route_acks::every_machine_skips_disabled_acks(&machines))
 }
 
 async fn publish_route_acks(

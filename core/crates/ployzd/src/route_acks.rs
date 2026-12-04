@@ -7,7 +7,7 @@ use std::{
 };
 
 use ployz_core::{
-    Claim, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
+    Claim, ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
     QualifiedService, ResolvedServiceSpec,
 };
 
@@ -29,19 +29,6 @@ pub(crate) enum Ackers {
 impl Ackers {
     pub(crate) fn must_ack(&self, spec: &ResolvedServiceSpec) -> bool {
         *self != Self::NoneMustAck && spec.publishes_hostname()
-    }
-
-    pub(crate) fn listed(&self) -> impl Iterator<Item = MachineId> + '_ {
-        let (named, unnamed) = match self {
-            Self::Known(named) => (Some(named), None),
-            Self::Incomplete { named, unnamed } => (Some(named), Some(unnamed)),
-            Self::NoneMustAck | Self::Unread => (None, None),
-        };
-        named
-            .into_iter()
-            .flat_map(BTreeMap::keys)
-            .chain(unnamed.into_iter().flatten())
-            .copied()
     }
 
     pub(crate) fn complete(&self) -> bool {
@@ -175,18 +162,13 @@ pub(crate) fn required_ackers(
 pub(crate) fn every_machine_skips_disabled_acks(
     machines: &ReplicatedObservations<Machine, MachineId>,
 ) -> bool {
-    every_machine_advertises(machines, ployz_core::INGRESS_DISABLE_CAPABILITY)
-}
-
-pub(crate) fn every_machine_advertises(
-    machines: &ReplicatedObservations<Machine, MachineId>,
-    capability: &str,
-) -> bool {
     machines.incomplete_ids.is_empty()
-        && machines
-            .observations
-            .iter()
-            .all(|machine| machine.runtime.claim(capability) == Claim::Advertises)
+        && machines.observations.iter().all(|machine| {
+            machine
+                .runtime
+                .claim(ployz_core::INGRESS_DISABLE_CAPABILITY)
+                == Claim::Advertises
+        })
 }
 
 /// Only explicit Down evidence counts: a Machine with no evidence is unknown, not Down.
@@ -200,24 +182,30 @@ fn reported_down(
         && states.is_some_and(|states| states.get(&address) == Some(&MembershipEvidence::Down))
 }
 
-pub(crate) type Routes = BTreeMap<MachineId, IngressRouteRow>;
-
 pub(crate) fn routed(
     rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
     service: &QualifiedService,
-) -> Routes {
+) -> BTreeMap<MachineId, BTreeSet<ContainerId>> {
     rows.into_iter()
         .filter(|((_, routed), _)| routed == service)
-        .map(|((machine, _), row)| (machine, row))
+        .filter_map(|((machine, _), row)| match row {
+            IngressRouteRow::Acked(ack) => Some((machine, ack.containers)),
+            IngressRouteRow::UnknownContainers => None,
+        })
         .collect()
 }
 
 pub(crate) fn routed_by_service(
     rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
-) -> BTreeMap<QualifiedService, Routes> {
-    let mut routed = BTreeMap::<_, Routes>::new();
+) -> BTreeMap<QualifiedService, BTreeMap<MachineId, BTreeSet<ContainerId>>> {
+    let mut routed = BTreeMap::<_, BTreeMap<_, _>>::new();
     for ((machine, service), row) in rows {
-        routed.entry(service).or_default().insert(machine, row);
+        if let IngressRouteRow::Acked(ack) = row {
+            routed
+                .entry(service)
+                .or_default()
+                .insert(machine, ack.containers);
+        }
     }
     routed
 }

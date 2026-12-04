@@ -23,8 +23,8 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{
     corrosion::{
-        AdminClient, Error as CorrosionError, IngressRouteAck, IngressRouteRow, MachineView,
-        ReplicatedObservations, ReplicatedStore, wait_for_catch_up,
+        AdminClient, Error as CorrosionError, IngressRouteRow, MachineView, ReplicatedObservations,
+        ReplicatedStore, wait_for_catch_up,
     },
     ingress::PublishedRoutes,
     machine::{LocalMachine, LocalMachineError},
@@ -133,16 +133,10 @@ fn candidates<'a>(
         .filter(|copy| copy.machine_id == *local)
         .filter_map(|copy| {
             let service = copy.identity();
-            let published = membership.ackers.must_ack(&copy.resolved_spec);
             let mut routes = routed(routes.clone(), &service);
-            routes.insert(
-                *local,
-                IngressRouteRow::Acked(IngressRouteAck {
-                    containers: own.get(&service).cloned().unwrap_or_default(),
-                }),
-            );
+            routes.insert(*local, own.get(&service).cloned().unwrap_or_default());
             let acked = |sibling: &ContainerObservation| {
-                if !published {
+                if !membership.ackers.must_ack(&copy.resolved_spec) {
                     return sibling.runtime.may_serve();
                 }
                 membership
@@ -150,7 +144,6 @@ fn candidates<'a>(
                     .unacked(|proxy| {
                         routes
                             .get(proxy)
-                            .and_then(IngressRouteRow::acked)
                             .is_some_and(|routed| routed.contains(&sibling.container_id))
                     })
                     .is_empty()

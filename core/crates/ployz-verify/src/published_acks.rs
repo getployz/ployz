@@ -9,7 +9,7 @@ use ployz_core::{
     ContainerAddress, ContainerId, ContainerKind, ContainerObservation, ContainerObservationParts,
     ContainerRuntimeObservation, CopyRotation, HealthObservation, MachineId, Namespace,
     ProxyRoutes, QualifiedService, ResolvedServiceSpec, RoutesRead, ServiceContainer,
-    carried_in_view, is_route_acked, proxy_routes, serving_containers, serving_in_view,
+    carried_in_view, is_route_acked, proxy_routes, serving_containers,
 };
 use stateright::{Model, Property};
 
@@ -251,7 +251,6 @@ pub(crate) struct State {
     acks: [Option<Copies>; PROXIES],
     views: [View; REPLICAS],
     proxies: [Proxy; PROXIES],
-    gate_open: bool,
     run: Run,
     boot: Boot,
     restarts: u8,
@@ -281,7 +280,6 @@ pub(crate) enum Action {
     Sync { replica: Replica, row: Synced },
     Restart(ProxyAt),
     BootPass,
-    GateOpens,
 }
 
 fn container_id(copy: CopyAt) -> ContainerId {
@@ -472,21 +470,10 @@ impl PublishedAcks {
 
     fn read(self, state: &State, replica: Replica) -> RoutesRead {
         let view = state.view(replica);
-        let routes = if self.mutated(Mutation::JudgesByView) && !state.acked_in(replica) {
-            let serving = serving_in_view(&state.observed(replica), &service());
-            ProxyAt::ALL
-                .into_iter()
-                .map(|proxy| {
-                    let routed = view.ack(proxy).map_or_else(|| serving.clone(), Copies::ids);
-                    (proxy.replica().machine(), Some(routed))
-                })
-                .collect()
-        } else {
-            ProxyAt::ALL
-                .into_iter()
-                .map(|proxy| (proxy.replica().machine(), view.ack(proxy).map(Copies::ids)))
-                .collect()
-        };
+        let routes = ProxyAt::ALL
+            .into_iter()
+            .map(|proxy| (proxy.replica().machine(), view.ack(proxy).map(Copies::ids)))
+            .collect();
         RoutesRead {
             routes,
             complete: true,
@@ -590,7 +577,7 @@ impl PublishedAcks {
         } else {
             state.acked_in(at.replica())
         };
-        let wanted = route.is_some() && (!state.gate_open || published);
+        let wanted = route.is_some() && published;
         let row = state.ack(at);
         let (memory, row) = match (wanted, proxy.memory) {
             (true, Memory::Wrote(wrote)) if wrote == ack => (proxy.memory, row),
@@ -697,7 +684,7 @@ impl Model for PublishedAcks {
             })
             .map(|((old, new), entry_lags)| {
                 let routed = Copies::of(OLD);
-                let ack = Some(routed);
+                let ack = old.then_some(routed);
                 let view = View {
                     copies: [
                         Row::Live {
@@ -718,7 +705,11 @@ impl Model for PublishedAcks {
                 };
                 let proxy = Proxy {
                     route: Some(routed),
-                    memory: Memory::Wrote(routed),
+                    memory: if old {
+                        Memory::Wrote(routed)
+                    } else {
+                        Memory::Absent
+                    },
                     dials: if old { routed } else { Copies::default() },
                 };
                 State {
@@ -727,7 +718,6 @@ impl Model for PublishedAcks {
                     acks: view.acks,
                     views: [view, view, entry],
                     proxies: [proxy; PROXIES],
-                    gate_open: false,
                     run: Run::Start,
                     boot: Boot::NotRestarted,
                     restarts: self.restarts,
@@ -783,9 +773,6 @@ impl Model for PublishedAcks {
         }
         if state.boot == Boot::Due {
             actions.push(Action::BootPass);
-        }
-        if !state.gate_open {
-            actions.push(Action::GateOpens);
         }
     }
 
@@ -918,7 +905,6 @@ impl Model for PublishedAcks {
                 }
                 state.boot = Boot::Ran;
             }
-            Action::GateOpens => state.gate_open = true,
         }
         Some(state)
     }
@@ -938,7 +924,6 @@ impl Model for PublishedAcks {
             }),
             Property::always(NO_STALE_ROWS, |model: &Self, state: &State| {
                 !model.quiescent(state)
-                    || !state.gate_open
                     || ProxyAt::ALL
                         .into_iter()
                         .all(|proxy| state.ack(proxy).is_none() || state.acked_in(proxy.replica()))
@@ -1071,7 +1056,6 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                     "P1's boot pass sets C0 Out".to_owned()
                 }
             }
-            Action::GateOpens => "every Machine now advertises published-only acks".to_owned(),
         };
         let _ = writeln!(story, "  {line}");
     }
