@@ -604,10 +604,7 @@ impl VersionsAsked {
                 .pins
                 .get(image)
                 .ok_or_else(|| DraftError::Unpinned(spec.name.clone()))?;
-            let names_tag = pin
-                .strip_prefix(image.as_str())
-                .is_some_and(|digest| digest.starts_with('@'));
-            if !names_tag || !content_addressed(pin) {
+            if !super::deploy::pins_tag(image, pin) {
                 return Err(DraftError::OtherImage(spec.name.clone()));
             }
             pins.insert(spec.name.clone(), pin.clone());

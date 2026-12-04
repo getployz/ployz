@@ -663,7 +663,13 @@ fn open_one(
             (live, trusted),
             asked.as_ref(),
         )?;
-        create(tx, who, &start, (event, trusted, &namespace), approval)
+        create(
+            tx,
+            who,
+            &start,
+            (event, trusted, &namespace),
+            (approval, &terms),
+        )
     })?;
     *live = self::live(tx, who)?;
     automation::record(&start.summary.id, Ok(deployed), automated)?;
@@ -914,12 +920,13 @@ pub(super) fn not_covered(
     let Some(parent) = &plan.start_from else {
         return Ok(None);
     };
-    let Some(saved) = crate::review::latest_saved(tx, parent)? else {
+    let Some(mut saved) = crate::review::latest_saved(tx, parent)? else {
         return Ok(None);
     };
     let Some(home) = rule.machines.first() else {
         return Ok(None);
     };
+    crate::auto_rule::pin_preview_images(&rule, &mut saved.intent);
     let sample = PreviewNamespace::mint(&rule.rule, home, [0; 4]);
     let target = match deployment::query::preview_target(tx, who, (parent, &saved.intent), &sample)
     {

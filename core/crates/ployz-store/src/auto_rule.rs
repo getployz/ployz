@@ -687,6 +687,27 @@ pub(crate) fn approved(
         .collect()
 }
 
+/// `intent`, a preview's copy of its Parent, with each Service preview rule `rule` pins
+/// running the image it pins: the digest the tag it saves ran as when the rule was signed.
+/// A Service whose saved image the rule no longer pins keeps it, which the rule doesn't
+/// cover.
+pub(crate) fn pin_preview_images(rule: &AutoDeployRule, intent: &mut SavedEnvironmentIntent) {
+    let Some(preview) = &rule.preview else {
+        return;
+    };
+    for service in &mut intent.services {
+        let ServiceSource::Image { image, .. } = &mut service.config.source else {
+            continue;
+        };
+        if let Some(runs) = (preview.pinned.iter())
+            .find(|pinned| pinned.name == service.config.private_dns)
+            .and_then(|pinned| pinned.runs(image))
+        {
+            *image = runs;
+        }
+    }
+}
+
 /// The first of `target`, a preview's specs lowered from `saved` in preview `namespace`,
 /// that preview rule `rule` doesn't approve: one whose settings, build or build secrets
 /// changed since it was signed, or one it doesn't name. Every Server would refuse it, so

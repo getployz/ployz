@@ -6,6 +6,11 @@ import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 const PrepareInput = Schema.Struct({
   organizationSlug: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty()),
   namespace: Schema.String.check(Schema.isMaxLength(256)),
+  rule: Schema.optional(Schema.Struct({
+    project: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+    repository: Schema.String.check(Schema.isMaxLength(256)),
+    start_from: Schema.String.check(Schema.isMaxLength(256)),
+  })),
 });
 
 /** The Cluster's key a preview rule names, and the passkeys the Servers trust to sign it. */
