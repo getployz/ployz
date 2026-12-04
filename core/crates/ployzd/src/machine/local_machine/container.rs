@@ -790,8 +790,6 @@ impl Installed {
             .await?))
     }
 
-    /// Takes the Service's stop turn around the fence, so no removal of the copy, and no
-    /// create that reuses its address, lands between the read of its address and its arm.
     async fn fence_once_own_proxy_dropped(
         &self,
         containers: &crate::docker::ContainerRuntime,
@@ -819,8 +817,8 @@ impl Installed {
         {
             tracing::warn!("drain of {container} ended while this Server's proxy still routed it");
         }
-        let _turn = self.stop_turn(service).await?;
-        match containers.lifecycle().fence(container).await {
+        let turn = self.stop_turn(service).await?;
+        match containers.lifecycle().fence(&turn, container).await {
             Err(crate::docker::Error::ContainerNotFound(_)) => Ok(()),
             fenced => Ok(fenced?),
         }
@@ -841,7 +839,7 @@ fn own_proxy_dropped(
         return ployz_decide::retired_fence::own_proxy_dropped(OwnProxy::Absent, service, copy);
     };
     let published = published.borrow_and_update();
-    let own = match &published.dials {
+    let own = match &published.with_door {
         Some(dials) => OwnProxy::Dials(dials),
         None => OwnProxy::Unconfirmed,
     };

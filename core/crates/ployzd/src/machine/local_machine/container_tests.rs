@@ -2804,7 +2804,7 @@ mod stopped_on_request {
             ployz_core::ServiceName::parse("api").unwrap(),
         );
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes {
-            dials: Some(BTreeMap::from([(
+            with_door: Some(BTreeMap::from([(
                 api,
                 std::collections::BTreeSet::from([copy]),
             )])),
@@ -2841,7 +2841,7 @@ mod stopped_on_request {
             !stop_sent(&fixture),
             "the copy stopped while this Server's proxy still routed it"
         );
-        publish.send_modify(|published| published.dials = Some(BTreeMap::new()));
+        publish.send_modify(|published| published.with_door = Some(BTreeMap::new()));
 
         let removed = tokio::time::timeout(Duration::from_secs(10), removal)
             .await

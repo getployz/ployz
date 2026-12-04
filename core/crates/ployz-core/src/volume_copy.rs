@@ -90,7 +90,7 @@ impl From<CreationKey> for String {
 }
 
 /// The most old copies of one Service a Deploy retires without waiting for every proxy to
-/// drop them. Each Ingress Proxy retries a request past that many fenced upstreams.
+/// drop them.
 pub const FENCED_RETIREMENTS: usize = 4;
 
 /// How long the Machine keeps a running Container out of ingress before it

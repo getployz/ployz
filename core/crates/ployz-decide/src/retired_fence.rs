@@ -50,9 +50,7 @@ pub const fn disarms(remove: Remove) -> bool {
 /// What this Machine's own Ingress Proxy serves, as this daemon process last confirmed it.
 #[derive(Clone, Copy, Debug)]
 pub enum OwnProxy<'a> {
-    /// The Machine runs no Ingress Proxy.
     Absent,
-    /// This process has not confirmed what Caddy serves since it started.
     Unconfirmed,
     /// The copies Caddy's confirmed config dials on any listener, by Service.
     Dials(&'a BTreeMap<QualifiedService, BTreeSet<ContainerId>>),

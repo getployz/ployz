@@ -64,9 +64,7 @@ pub(crate) struct PublishedRoutes {
     /// `None` while this process can't confirm what Caddy serves.
     pub(crate) addresses:
         Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
-    /// The copies Caddy's confirmed config dials on any listener, the Tunnel Door's
-    /// included, by Service. `None` while this process can't confirm what Caddy serves.
-    pub(crate) dials: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
+    pub(crate) with_door: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
 }
 
 /// Run the Caddy watcher over `link`, with its files under the daemon's `data_dir` and
@@ -187,12 +185,10 @@ impl Input for CaddyInput {
 
 type RoutedAddresses = BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>;
 
-/// What a Caddy load serves: the copies its public listeners dial, with their addresses,
-/// and those any listener dials.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Served {
-    addresses: RoutedAddresses,
-    dials: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+    public: RoutedAddresses,
+    with_door: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
 }
 
 type CaddyLoad = load::CaddyLoad<CaddyInput, Served>;
@@ -485,7 +481,7 @@ where
                     };
                     route_publishes.send_modify(|publishes| {
                         publishes.addresses = Some(BTreeMap::new());
-                        publishes.dials = Some(BTreeMap::new());
+                        publishes.with_door = Some(BTreeMap::new());
                         if let Some(published) = published {
                             publishes.count += 1;
                             publishes.routes = published;
@@ -626,14 +622,14 @@ where
                 let no_caddy = no_caddy
                     && !matches!(pass, PassOutcome::Unanswered | PassOutcome::CaddyStarted);
                 load = load.after(pass);
-                let (addresses, dials) = load
+                let (public, with_door) = load
                     .claim(through_admin, no_caddy)
-                    .map(|served| (Some(served.addresses), Some(served.dials)))
+                    .map(|served| (Some(served.public), Some(served.with_door)))
                     .unwrap_or_default();
                 route_publishes.send_if_modified(|publishes| {
-                    let changed = publishes.addresses != addresses || publishes.dials != dials;
-                    publishes.addresses = addresses;
-                    publishes.dials = dials;
+                    let changed = publishes.addresses != public || publishes.with_door != with_door;
+                    publishes.addresses = public;
+                    publishes.with_door = with_door;
                     changed
                 });
                 if derives_again {
@@ -736,8 +732,8 @@ fn publishes_owned_hostname(
 
 fn served(projection: &IngressProjection, routes: &ProxyRoutes) -> Served {
     Served {
-        addresses: dials(projection, routes, Listeners::Public),
-        dials: dials(projection, routes, Listeners::WithDoor)
+        public: dials(projection, routes, Listeners::Public),
+        with_door: dials(projection, routes, Listeners::WithDoor)
             .into_iter()
             .map(|(service, dialed)| (service, dialed.into_keys().collect()))
             .collect(),

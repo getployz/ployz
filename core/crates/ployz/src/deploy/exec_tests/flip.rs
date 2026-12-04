@@ -4967,11 +4967,10 @@ fn recorded(
     steps
 }
 
-/// `targets` are the container ports `api.example.test` routes to on every copy.
-fn scaled_to_one(client: &Scripted, targets: &[u16]) -> crate::deploy::DeployPlan {
+fn scaled_to_one(client: &Scripted, container_ports: &[u16]) -> crate::deploy::DeployPlan {
     let mut snapshot = client.snapshot();
     let copies = u32::try_from(snapshot.containers.len()).unwrap();
-    let ports: Vec<ployz_core::PortPublication> = targets
+    let ports: Vec<ployz_core::PortPublication> = container_ports
         .iter()
         .map(|port| {
             serde_json::from_value(serde_json::json!({

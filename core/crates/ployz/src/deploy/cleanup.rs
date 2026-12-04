@@ -465,36 +465,31 @@ impl ProxyWait {
     }
 }
 
-/// A Service's copies a Deploy may retire without the proxy wait, and those its plan found In.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Unwaited {
+pub(crate) struct PlannedCopies {
     pub(crate) planned_in: BTreeSet<ContainerId>,
     pub(crate) retiring: BTreeSet<ContainerId>,
-    /// The Service's copies in the plan's snapshot, whose specs the plan checked.
-    pub(crate) known: BTreeSet<ContainerId>,
+    pub(crate) in_snapshot: BTreeSet<ContainerId>,
 }
 
-/// Whether every proxy `read` names lists only copies the plan knows or `new`, and at most
-/// [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it retries past all of them: those it
-/// lists that were neither planned In nor among `new`, and every copy this Deploy retires.
 pub(crate) fn retries_cover(
     read: &RoutesRead,
-    unwaited: &Unwaited,
-    new: &BTreeSet<ContainerId>,
+    planned: &PlannedCopies,
+    brought_in: &BTreeSet<ContainerId>,
 ) -> bool {
     read.complete
         && read.routes.values().all(|listed| {
             listed.as_ref().is_some_and(|listed| {
                 if !listed
                     .iter()
-                    .all(|copy| unwaited.known.contains(copy) || new.contains(copy))
+                    .all(|copy| planned.in_snapshot.contains(copy) || brought_in.contains(copy))
                 {
                     return false;
                 }
                 let stale: BTreeSet<&ContainerId> = listed
                     .iter()
-                    .filter(|copy| !unwaited.planned_in.contains(copy) && !new.contains(copy))
-                    .chain(&unwaited.retiring)
+                    .filter(|copy| !planned.planned_in.contains(copy) && !brought_in.contains(copy))
+                    .chain(&planned.retiring)
                     .collect();
                 stale.len() <= ployz_core::FENCED_RETIREMENTS
             })
@@ -533,8 +528,7 @@ pub(crate) async fn take_out<C: CopyLifecycle>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Sent {
     Wrote,
-    /// The copy was Out already, or was never routed.
-    Already,
+    Unwritten,
 }
 
 /// Asks the copy Out without waiting for proxies to drop it, giving the Machine's
@@ -545,7 +539,7 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
     empty: EmptyPolicy,
 ) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
     if !matches!(copy.rotation, CopyRotation::In | CopyRotation::Held(_)) {
-        return Ok(Ok(Sent::Already));
+        return Ok(Ok(Sent::Unwritten));
     }
     let want = ContainerWant::Out {
         container: copy.locator(),
@@ -558,7 +552,7 @@ pub(crate) async fn send_out<C: CopyLifecycle>(
                 rotation_written: true,
                 ..
             } => Ok(Sent::Wrote),
-            EnsuredContainer::Ensured { .. } => Ok(Sent::Already),
+            EnsuredContainer::Ensured { .. } => Ok(Sent::Unwritten),
             EnsuredContainer::Refused { refusal, .. } => Err(refusal),
         },
     )

@@ -1410,7 +1410,11 @@ impl Lifecycle {
         Ok(true)
     }
 
-    pub async fn fence(&self, container_id: &ContainerId) -> Result<(), Error> {
+    pub(crate) async fn fence(
+        &self,
+        _turn: &crate::machine::local_machine::ServiceTurn,
+        container_id: &ContainerId,
+    ) -> Result<(), Error> {
         let inspected = self.observation.ensure_managed(container_id).await?;
         self.docker
             .retired

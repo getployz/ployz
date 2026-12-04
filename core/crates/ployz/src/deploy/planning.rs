@@ -153,11 +153,9 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
-    pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::Unwaited>,
+    pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
 }
 
-/// A hostname routed to two target ports lists each copy twice in one upstream pool, so its
-/// fenced copies could outnumber what a proxy retries past.
 fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
     let mut targets = BTreeMap::new();
     spec.ports.iter().all(|port| match port {
@@ -174,7 +172,7 @@ fn skips_proxy_wait(
     operations: &[DeployOperation],
     snapshot: &DeploySnapshot,
     namespace: &Namespace,
-) -> BTreeMap<QualifiedService, super::cleanup::Unwaited> {
+) -> BTreeMap<QualifiedService, super::cleanup::PlannedCopies> {
     let services: BTreeMap<ContainerId, QualifiedService> = snapshot
         .containers
         .iter()
@@ -250,13 +248,13 @@ fn skips_proxy_wait(
                 .filter(|copy| *copy.rotation() == CopyRotation::In)
                 .map(|copy| copy.container_id)
                 .collect();
-            let known = copies().map(|copy| copy.container_id).collect();
+            let in_snapshot = copies().map(|copy| copy.container_id).collect();
             (
                 service,
-                super::cleanup::Unwaited {
+                super::cleanup::PlannedCopies {
                     planned_in,
                     retiring,
-                    known,
+                    in_snapshot,
                 },
             )
         })
@@ -392,7 +390,7 @@ impl DeployPlan {
 
     #[cfg(test)]
     pub(super) fn with_skips_proxy_wait(mut self, services: &[QualifiedService]) -> Self {
-        let known: BTreeSet<ContainerId> = self
+        let in_snapshot: BTreeSet<ContainerId> = self
             .operations
             .iter()
             .filter_map(|operation| match operation {
@@ -413,11 +411,11 @@ impl DeployPlan {
         self.facts.skips_proxy_wait = services
             .iter()
             .map(|service| {
-                let unwaited = super::cleanup::Unwaited {
-                    known: known.clone(),
+                let copies = super::cleanup::PlannedCopies {
+                    in_snapshot: in_snapshot.clone(),
                     ..Default::default()
                 };
-                (service.clone(), unwaited)
+                (service.clone(), copies)
             })
             .collect();
         self

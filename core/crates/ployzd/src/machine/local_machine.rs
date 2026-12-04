@@ -63,8 +63,6 @@ pub struct LocalMachine {
     /// awaits to know a call queued behind it.
     #[cfg(test)]
     floor_asked: Arc<tokio::sync::watch::Sender<usize>>,
-    /// How many times a Gone's drain has parked on its own proxy's next publish, which a
-    /// test awaits to know the drain is past its floor.
     #[cfg(test)]
     fence_parked: Arc<tokio::sync::watch::Sender<usize>>,
     #[cfg(test)]
@@ -120,6 +118,7 @@ pub(crate) use container::{EnsurePause, EnsurePausePoint};
 #[cfg(test)]
 pub(crate) use private_access::Pacing;
 pub(crate) use switch::{KeyChangeHeld, SwitchGuard};
+pub(crate) use turns::ServiceTurn;
 mod join_approval;
 mod management_client;
 mod push_target;
