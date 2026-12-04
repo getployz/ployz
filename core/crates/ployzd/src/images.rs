@@ -52,7 +52,7 @@ pub(crate) const FIRST: [&str; 3] = [crate::corrosion::IMAGE, PAUSE, CADDY];
 /// stops; a pull that fails is left to the start that needs the image, which pulls it again
 /// and reports.
 pub(crate) async fn prefetch(
-    docker: bollard::Docker,
+    docker: crate::docker::LocalDocker,
     images: &[&'static str],
     shutdown: tokio_util::sync::CancellationToken,
 ) {
@@ -60,7 +60,8 @@ pub(crate) async fn prefetch(
         let pulled = tokio::select! {
             () = shutdown.cancelled() => return,
             pulled = crate::docker_image::prepare_image(
-                &docker,
+                docker.client(),
+                docker.flights(),
                 image,
                 ployz_core::PullPolicy::Missing,
                 None,

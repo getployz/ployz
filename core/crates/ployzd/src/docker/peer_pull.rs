@@ -589,6 +589,10 @@ pub(crate) async fn pull_from_ingest(
     gone: &CancellationToken,
     id: Option<PeerPullId>,
 ) -> Result<(), Error> {
+    crate::progress::phase(ployz_core::ServerPhase::Pulling {
+        layers_done: 0,
+        layers: 0,
+    });
     docker.peer_pulls.sweep();
     let report = id.map(|id| docker.peer_pulls.sends.report(id));
     let delivered = deliver(docker, pull, source, platform, gone, report).await;
@@ -873,10 +877,10 @@ async fn pull(
     let mut downloads = crate::docker_image::Downloads::begin();
     let output = docker
         .output_lines(&["pull", "--platform", platform, from], |line| {
-            crate::progress::moved();
             if let Some((id, status)) = line.split_once(": ") {
                 downloads.saw(id, status.trim_end());
             }
+            crate::progress::phase(downloads.phase());
             if let Some(sent) = &mut sent
                 && sent.layers.received(line)
             {
@@ -1126,6 +1130,12 @@ mod tests {
         let frames = frames_during(&mut stream, span).await;
         drop(stream);
         assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
+        assert!(
+            frames
+                .iter()
+                .all(|(_, work)| work.phase.step() == ployz_core::ServerStep::Pulling),
+            "{frames:?}"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

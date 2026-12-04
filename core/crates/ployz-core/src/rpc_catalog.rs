@@ -184,6 +184,8 @@ macro_rules! rpc_catalog {
                 /// The daemon mints a Build Grant for a holder's own key and returns no grant secret.
                 BUILD_GRANT_HOLDER_CAPABILITY: ("ployz.build.grant.holder.v1", Always),
                 BUILD_GRANT_RULE_CAPABILITY: ("ployz.build.grant.rule.v1", Always),
+                /// A Machine that takes no ingress and runs no Ingress Proxy closes its Caddy config and says so in its `proxy:` row, and `ReadRoutes`, `ReadRoutesBatch`, the LastIn guard and the boot pass skip a Machine whose row says so. It drops its own route acks only once every Machine advertises this.
+                INGRESS_DISABLE_CAPABILITY: ("ployz.ingress.disable.v1", Cluster),
                 /// `SetIngressDoors` takes the Tunnel Door with a `sealed_token`, and places the Tunnel Connector.
                 SET_INGRESS_TUNNEL_CAPABILITY: ("ployz.ingress.tunnel.v1", Cluster),
                 /// `SetPrivateAccess` takes a person's approval of its sealed auth key and turns Private Access on for an Operator only with one.
@@ -214,6 +216,8 @@ macro_rules! rpc_catalog {
                 CONTAINER_REPLACES_CAPABILITY: ("ployz.container.replaces.v1", Container),
                 /// A Service spec may carry replica rows ([`RequestedServiceSpec::rows`](crate::RequestedServiceSpec::rows)), which the Machine reads and signs over.
                 PLACEMENT_ROWS_CAPABILITY: ("ployz.placement.rows.v1", Container),
+                /// A new TCP connection to a removed Container's bridge address gets a reset until the daemon hands that address to a new Container, which clears it first. A release that doesn't advertise this never clears one.
+                RETIRED_FENCE_CAPABILITY: ("ployz.container.retired-fence.v1", Always),
             }
         }
     };

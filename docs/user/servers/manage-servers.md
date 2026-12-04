@@ -92,6 +92,20 @@ and `metrics` still work for them in the CLI: Ployz Cloud reads the servers for 
 each server's newest 200 lines at most, so `logs --follow` needs an owner or admin. An admin
 moved to member loses this access within 5 minutes.
 
+### Use Ployz on a server without root
+
+On a server, `ployz` and `--connect ssh://USER@HOST` reach Ployz through its local socket, which
+root and members of the server's `ployz` group can use, with the same full access. The install
+adds the user that ran it with `sudo`, and `ployz server add USER@HOST` adds `USER`. To let
+another user in, run this on the server; it takes effect at their next login or SSH connection:
+
+```sh
+sudo usermod -aG ployz USER
+```
+
+Anyone in the group can do anything root can do with Ployz on that server, so add only users you
+would give root. Installing Ployz and setting a fresh server's first key still need root.
+
 ### Approve a device
 
 `exec` and `service port-forward` need an approved device. Until yours is approved, they refuse
@@ -255,7 +269,7 @@ A server you add trusts the passkeys of the server that admits it; see
 
 While your servers trust no passkey of yours and no device of yours can approve one, the
 dashboard shows no install line when you add a server. It shows the command that makes a server
-trust your passkey instead. Run it as root on the server:
+trust your passkey instead. Run it on the server; members of its `ployz` group can leave out `sudo`:
 
 ```sh
 sudo ployz key add pk1_…
@@ -263,8 +277,8 @@ sudo ployz key add pk1_…
 
 It changes only the server you run it on, and names the servers that still don't trust the key.
 Run it on each of them. It also takes a device's key, as `ployz server add --command` prints it.
-It reaches the server through its local socket, which admits root and members of the `ployz`
-group, so anyone in that group can add a key. Until a server trusts your passkey, deploy from an
+Anyone in the server's `ployz` group can add a key; see
+[Use Ployz on a server without root](#use-ployz-on-a-server-without-root). Until a server trusts your passkey, deploy from an
 approved device with `ployz deploy`, which also signs the automatic deploy rule unless you turned
 it off, and turn Private Access on with `ployz private-access on`.
 
@@ -621,8 +635,14 @@ server holds port 80, the switch goes back off and the section says why: **Could
 traffic · Port 80 is in use on web-1. Free it, then try again.** Fix the cause and click **Retry**.
 If it still can't start, the section says why again and the switch stays off.
 
-From the CLI, `ployz server set web-1 --accepts-ingress=false` turns the role off but leaves the web
-server running; use the switch to stop it. `--accepts-ingress=true` turns the role on before it
+A deploy waits for the new replicas to be routed only on servers that take web traffic or still run
+a web server.
+
+From the CLI, `ployz server set web-1 --accepts-ingress=false` does what the switch does: it turns the
+role off, then removes the web server and says `Removed the web server on web-1.` If the web server
+can't be removed, it says so, prints the command that tries again, and exits with code 3. While a
+server still runs an older Ployz, it only turns the role off and says `Web traffic is off on web-1.
+Its web server keeps running until every Server is upgraded.` `--accepts-ingress=true` turns the role on before it
 starts the web server, so while the web server starts, the line under the switch reads **The web server
 isn't running, so your domains don't point here.** When the role was off and the command sees that no
 web server is left on the server, it turns the role back off and says why. That happens when something
@@ -818,6 +838,15 @@ or Ployz Cloud may need something the older release lacks. On 0.3.0-beta.6 or ea
 reach the server through the relay at all, and upgrading it again may take
 [SSH](#servers-on-02-or-030-beta6-and-earlier). In a script, under
 `--json` or without a terminal, Ployz refuses the downgrade unless you pass `--allow-downgrade`.
+
+If you move a server back to 0.4.0-beta.5 or earlier some other way, some of its new containers
+refuse connections from other servers until it reboots, or until you run this on it:
+
+```bash
+sudo iptables -D DOCKER-USER -o ployz -j PLOYZ-RETIRED
+sudo iptables -F PLOYZ-RETIRED
+sudo iptables -X PLOYZ-RETIRED
+```
 
 Ployz releases are signed, starting with the first release after 0.3.0-beta.2. A server checks
 the signature before it installs a release, and refuses one that isn't signed by Ployz or that

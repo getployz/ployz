@@ -1562,7 +1562,10 @@ impl FakeMachine for DeployService {
         let images = self
             .builds
             .as_ref()
-            .map(|builds| builds.images(machine))
+            .map(|builds| {
+                builds.listed.lock().unwrap().push(machine);
+                builds.images(machine)
+            })
             .unwrap_or(MachineImages {
                 containerd_store: self.builds.is_some(),
                 images: Vec::new(),
@@ -1750,7 +1753,16 @@ impl FakeMachine for DeployService {
         else {
             return Err(Status::invalid_argument("expected pull_image"));
         };
-        if self.pull_failures.contains(&machine) {
+        let held = pull.policy != ployz_core::PullPolicy::Always
+            && self.builds.as_ref().is_some_and(|builds| {
+                let content = ployz_core::ImageRef::new(&pull.image).content_text();
+                builds
+                    .images(machine)
+                    .images
+                    .iter()
+                    .any(|summary| Some(summary.id.as_str()) == content)
+            });
+        if self.pull_failures.contains(&machine) && !held {
             return reply(self.pull_failure.clone());
         }
         self.image_pulls.lock().unwrap().push(ImagePullCall {

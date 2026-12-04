@@ -85,6 +85,7 @@ pub(crate) async fn credential(
 pub(crate) fn env_token() -> Option<Result<String, LoginError>> {
     crate::ci_key::from_env().map(|key| match key {
         crate::ci_key::EnvKey::Key(seed) => Ok(crate::ci_key::cloud_token(&seed)),
+        crate::ci_key::EnvKey::Sandbox(token) => Ok(token),
         crate::ci_key::EnvKey::Legacy => Err(LoginError::LegacyToken),
         crate::ci_key::EnvKey::Malformed => Err(LoginError::TokenMalformed),
     })

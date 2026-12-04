@@ -1,18 +1,20 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use ployz_core::{
     ContainerDetails, ContainerId, ContainerLimitsUpdated, ContainerNow, ContainerObservation,
-    ContainerPlacementUpdated, ContainerWant, EnsuredContainer, HealthVerdict, ImagePulled,
-    IngressDoorsSet, MachineId, PrivateAccessSet, QualifiedService, ResolvedServiceSpec, Retry,
-    RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin, SetIngressDoorsRequest,
-    SetPrivateAccessRequest, SlotKey,
+    ContainerPlacementUpdated, ContainerWant, DeployWarning, EnsuredContainer, HealthVerdict,
+    ImagePulled, IngressDoorsSet, MachineId, MachineName, PrivateAccessSet, QualifiedService,
+    ResolvedServiceSpec, Retry, RoutesBatch, RoutesRead, RpcError, RpcErrorCode, SealedLogin,
+    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::deploy::progress::Progress;
 use crate::image::ImageHolders;
 
 use super::route_watch::RouteWatch;
@@ -24,11 +26,22 @@ pub(in crate::deploy) const RESTART_POLL: Duration = Duration::from_millis(250);
 pub(crate) struct RestartTolerant<'a, C> {
     inner: &'a C,
     cancellation: &'a CancellationToken,
-    /// How many times the entry was dialed again. Calls that met the same closed
-    /// session dial it once between them.
-    sessions: tokio::sync::Mutex<u64>,
+    redials: tokio::sync::Mutex<Redials>,
     /// The run's route-ack reads, shared by every Service waiting on them.
     routes: RouteWatch,
+    unanswered_reads: Option<UnansweredReads<'a>>,
+}
+
+#[derive(Default)]
+struct Redials {
+    tried: u64,
+    last: Option<Result<(), RedialFailure>>,
+}
+
+struct UnansweredReads<'a> {
+    progress: &'a Progress,
+    names: &'a BTreeMap<MachineId, MachineName>,
+    warned: Mutex<BTreeSet<Option<MachineId>>>,
 }
 
 impl<'a, C: Session> RestartTolerant<'a, C> {
@@ -36,25 +49,39 @@ impl<'a, C: Session> RestartTolerant<'a, C> {
         Self {
             inner,
             cancellation,
-            sessions: tokio::sync::Mutex::new(0),
+            redials: tokio::sync::Mutex::default(),
             routes: RouteWatch::default(),
+            unanswered_reads: None,
+        }
+    }
+
+    pub(in crate::deploy) fn warning_of_unanswered_reads(
+        self,
+        progress: &'a Progress,
+        names: &'a BTreeMap<MachineId, MachineName>,
+    ) -> Self {
+        Self {
+            unanswered_reads: Some(UnansweredReads {
+                progress,
+                names,
+                warned: Mutex::default(),
+            }),
+            ..self
         }
     }
 
     async fn session(&self) -> u64 {
-        *self.sessions.lock().await
+        self.redials.lock().await.tried
     }
 
-    /// Dial the entry again, unless another call already has since `seen`.
     async fn redial_since(&self, seen: u64) -> Option<Result<(), RedialFailure>> {
-        let mut sessions = self.sessions.lock().await;
-        if *sessions != seen {
-            return Some(Ok(()));
+        let mut redials = self.redials.lock().await;
+        if redials.tried != seen {
+            return redials.last.clone();
         }
         let answer = self.inner.redial().await;
-        if matches!(answer, Some(Ok(()))) {
-            *sessions += 1;
-        }
+        redials.tried += 1;
+        redials.last.clone_from(&answer);
         answer
     }
 }
@@ -115,28 +142,69 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 }
 
 impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
-    /// [`CopyLifecycle::read_routes`] from the run's shared rounds, each round's batch
-    /// sent again while its Machine restarts.
-    async fn watched_routes(
+    async fn watched_routes_once(
         &self,
         observer: Option<&MachineId>,
         service: &QualifiedService,
     ) -> Result<RoutesRead, RpcError> {
+        let observer = self.entry_as_none(observer);
         self.routes
             .read(observer, service, |services| async move {
-                self.waited(|| self.inner.read_routes_batch(observer, &services))
-                    .await
+                let seen = self.session().await;
+                let batch = self.inner.read_routes_batch(observer, &services).await;
+                match &batch {
+                    Err(error) if crate::connect::on_closed_session(error) => {
+                        match self.redial_since(seen).await {
+                            Some(Err(RedialFailure::Refused(refusal))) => Err(refusal),
+                            Some(Ok(()) | Err(RedialFailure::Failed)) | None => batch,
+                        }
+                    }
+                    Ok(_) | Err(_) => batch,
+                }
             })
             .await
     }
 }
 
-impl<C> Session for RestartTolerant<'_, C> {}
+impl<C: Session> RestartTolerant<'_, C> {
+    fn entry_as_none<'m>(&self, observer: Option<&'m MachineId>) -> Option<&'m MachineId> {
+        observer.filter(|machine| Some(**machine) != self.inner.entry())
+    }
+}
+
+impl<C: Session> Session for RestartTolerant<'_, C> {
+    fn route_read_unanswered(&self, observer: Option<&MachineId>) {
+        let Some(reads) = &self.unanswered_reads else {
+            return;
+        };
+        let observer = self.entry_as_none(observer);
+        let first = reads
+            .warned
+            .lock()
+            .expect("unanswered reads lock")
+            .insert(observer.copied());
+        if !first {
+            return;
+        }
+        let machine = observer
+            .copied()
+            .or_else(|| self.inner.entry())
+            .map(|machine| {
+                reads
+                    .names
+                    .get(&machine)
+                    .map_or_else(|| machine.to_string(), ToString::to_string)
+            });
+        reads
+            .progress
+            .warn(DeployWarning::RouteReadUnanswered { machine });
+    }
+}
 
 // Each method names its restart policy. `wait` resends while the Machine is
 // restarting, so its daemon side must converge on a resend. `once` sends one
 // time and names why a resend is unsafe. `watched` answers from the run's shared
-// route rounds, each sent as `wait` does. A row without a policy does not parse.
+// route rounds, each read sent again as `wait` does. A row without a policy does not parse.
 macro_rules! restart_policy {
     ($($trait:ident { $($policy:ident $(($reason:literal))? fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* })*) => {
         $(
@@ -156,7 +224,10 @@ macro_rules! restart_policy {
         $self.inner.$name($($arg),*).await
     };
     (@send watched $self:ident $name:ident $($arg:ident)*) => {
-        $self.watched_routes($($arg),*).await
+        $self.waited(|| $self.watched_routes_once($($arg),*)).await
+    };
+    (@send watched_once $self:ident $name:ident $($arg:ident)*) => {
+        $self.watched_routes_once($($arg),*).await
     };
 }
 
@@ -173,6 +244,7 @@ restart_policy! {
         wait fn inspect_container(&self, machine_id: &MachineId, container_id: &ContainerId) -> Result<ContainerDetails, RpcError>;
         wait fn read_routes_batch(&self, observer: Option<&MachineId>, services: &BTreeSet<QualifiedService>) -> Result<RoutesBatch, RpcError>;
         watched fn read_routes(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
+        watched_once fn read_routes_once(&self, observer: Option<&MachineId>, service: &QualifiedService) -> Result<RoutesRead, RpcError>;
     }
     DeployOperations {
         wait fn prepare_volumes(&self, machine_id: &MachineId, specs: &[ployz_core::ServiceStorageSpec]) -> Result<ployz_core::PreparedVolumes, RpcError>;
