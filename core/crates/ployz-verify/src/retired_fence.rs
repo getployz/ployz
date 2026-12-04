@@ -474,6 +474,7 @@ fn service_container(id: usize, at: u8, rotation: RowRotation) -> ServiceContain
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .expect("a Container observation"),
     )

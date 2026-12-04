@@ -1094,11 +1094,10 @@ pub enum PlanError {
     HostPortConflict { service: ServiceName },
     #[error("capacity unknown: an eligible Machine did not return fresh bridge telemetry")]
     CapacityUnknown,
-    /// The eligible Servers lack free addresses in the Service's part for its new copies.
     #[error(
-        "Not enough free {part} addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
+        "Not enough free addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
     )]
-    InsufficientCapacity { part: ployz_core::AddressPart },
+    InsufficientCapacity,
     #[error("no machines available that satisfy all constraints: {constraints}")]
     NoEligibleMachines { constraints: EliminatingConstraints },
     #[error("service mode cannot be changed")]
@@ -1155,27 +1154,6 @@ pub enum PlanError {
     VolumeOriginsUnchecked {
         service: ServiceName,
         /// The Servers left out for it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
-    /// The Service's new Containers carry a Free receipt, and every Server it could run on
-    /// is too old to take one.
-    #[error(
-        "Upgrade {} first. {service} builds without approval, which needs a newer Ployz on the server it runs on.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    FreeReceiptsUntaken {
-        service: ServiceName,
-        /// The Servers left out for it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
-    /// A Server this Deploy could place on runs a ployz that doesn't count its free
-    /// addresses by part, so the Deploy can't tell whether a new copy fits there.
-    #[error(
-        "Upgrade {} first. Deploys now check each Server's free addresses before they start anything, which only a newer Ployz reports. Nothing changed.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    AddressPartsUnreported {
-        /// The Servers that lack it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
     /// No Server in a region the Service runs in can run it.
@@ -1496,9 +1474,7 @@ impl PlanError {
 
     /// This refusal's row: its code on each surface and whether it holds again.
     pub(crate) fn refusal(&self) -> Refusal {
-        use RpcErrorCode::{
-            Conflict, Internal, InvalidArgument as Invalid, Unavailable, Unsupported,
-        };
+        use RpcErrorCode::{Conflict, Internal, InvalidArgument as Invalid, Unavailable};
         use ployz_core::CodedRefusal as _;
         let row = |cli, rpc, preparation, same_again| Refusal {
             cli,
@@ -1527,7 +1503,7 @@ impl PlanError {
             // Rests on the Service holding the Volume today, which another Deploy can change.
             Self::VolumeHandoverCycle { .. } => row(Conflict, Invalid, Invalid, false),
             Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }
@@ -1548,11 +1524,7 @@ impl PlanError {
             ),
             Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
-            | Self::VolumeOriginsUnchecked { .. }
-            | Self::FreeReceiptsUntaken { .. } => row(Conflict, Conflict, Internal, false),
-            Self::AddressPartsUnreported { .. } => {
-                row(Unsupported, Unsupported, Unsupported, false)
-            }
+            | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1603,7 +1575,7 @@ impl PlanError {
             | Self::HostnameConflict { .. }
             | Self::VolumeHandoverCycle { .. }
             | Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }
@@ -1617,8 +1589,6 @@ impl PlanError {
             | Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
-            | Self::FreeReceiptsUntaken { .. }
-            | Self::AddressPartsUnreported { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1643,15 +1613,9 @@ impl PlanError {
                 serde_json::json!({ "reason": "volume_server_takes_no_services" })
             }
             Self::FirstCopyUnfit { .. } => serde_json::json!({ "reason": "first_copy_unfit" }),
-            Self::VolumeOriginsUnchecked { names, .. }
-            | Self::FreeReceiptsUntaken { names, .. } => serde_json::json!({
+            Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
-            }),
-            Self::AddressPartsUnreported { names } => serde_json::json!({
-                "reason": "upgrade_required",
-                "servers": names,
-                "capability": ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
             }),
             Self::RegionUnmatched { regions } => {
                 let mut details = serde_json::json!({
@@ -1730,7 +1694,7 @@ impl PlanError {
             | Self::HostnameConflict { .. }
             | Self::VolumeHandoverCycle { .. }
             | Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }

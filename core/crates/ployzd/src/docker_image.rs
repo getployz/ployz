@@ -42,73 +42,10 @@ pub(crate) enum ImagePull<'auth> {
     Policy(Credential<'auth>),
     /// A deploy's pull phase already placed the image; creation uses it as is.
     Prepared,
-    /// A drain copied this image, by its content, here; creation runs exactly it, whatever
-    /// the spec's tag names now. Unsigned, it runs only once this Machine pulled it from
-    /// the spec's repository by digest, with no login.
     Pinned(&'auth ployz_core::ImageDigest),
-    /// A Free Build loaded this image, and its receipt held: creation runs exactly it from
-    /// this Machine's store, never pulled, whatever the spec's image names.
-    Free(&'auth FreeImage),
     /// The image a Volume start placed here before its promote, by the ID it read then:
     /// creation runs that ID and reaches no registry, wherever the tag points since.
-    /// Unsigned, the ID must be one a free pull placed; any other is pulled again as
-    /// [`Self::Policy`] is.
     Placed(&'auth str),
-}
-
-/// An image a Free Build of this Cluster loaded, by its ID: a receipt whose MAC held under
-/// this Machine's Sealing Key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct FreeImage(ployz_core::ImageDigest);
-
-impl FreeImage {
-    /// The image `receipt` names, once its MAC holds under this Machine's Sealing Key.
-    ///
-    /// # Errors
-    /// Returns [`FreeImageRefusal::NotThisCluster`] for a receipt no Machine of this
-    /// Cluster made, and the key's own error when this Machine holds no usable key.
-    pub(crate) fn check(
-        receipt: &ployz_core::FreeReceipt,
-        sealing: &crate::sealed_env::SealingKeyStore,
-    ) -> Result<Self, crate::docker::Error> {
-        if sealing.made_free_receipt(receipt)? {
-            Ok(Self(receipt.image.clone()))
-        } else {
-            Err(crate::docker::Error::FreeImage(
-                FreeImageRefusal::NotThisCluster(receipt.image.clone()),
-            ))
-        }
-    }
-
-    pub(crate) fn id(&self) -> &ployz_core::ImageDigest {
-        &self.0
-    }
-
-    /// `image` as if its receipt held, for a test past the check.
-    #[cfg(test)]
-    pub(crate) fn for_test(image: ployz_core::ImageDigest) -> Self {
-        Self(image)
-    }
-}
-
-/// Why an unsigned creation won't run the image its Free receipt names.
-#[derive(Debug, thiserror::Error)]
-pub enum FreeImageRefusal {
-    #[error("no Server of this Cluster made the receipt for image {0}")]
-    NotThisCluster(ployz_core::ImageDigest),
-    #[error("image {0} isn't on this Server; copy it here, then create the Container again")]
-    Absent(ployz_core::ImageDigest),
-    #[error("the image ID {pinned} and the Free receipt's image {receipt} differ; send one")]
-    Conflicts {
-        pinned: ployz_core::ImageDigest,
-        receipt: ployz_core::ImageDigest,
-    },
-}
-
-/// `image`'s repository, registry and port kept, pinned to `id`: `repo:tag` becomes
-/// `repo@sha256:…`.
-pub(crate) fn pinned_reference(image: &str, id: &ployz_core::ImageDigest) -> String {
-    format!("{}@{id}", ployz_core::image_repository(image))
 }
 
 /// Make an image the daemon runs for itself present as `policy` asks, pulling with `auth`
@@ -516,62 +453,19 @@ fn last_part(image: &str) -> &str {
     image.rsplit('/').next().unwrap_or(image)
 }
 
-/// Why this Machine does not run an image under a spec nothing signed.
 #[derive(Debug, thiserror::Error)]
-pub enum UnsignedImage {
-    #[error("this Server could not pull the image with no login")]
-    Pull(#[source] Error),
+pub enum PrivateRegistry {
     #[error("the image's registry {0} could not be found")]
     Unresolved(String, #[source] std::io::Error),
     #[error("the image's registry {0} answers on a local or private address")]
     Private(String),
-    #[error("the registry named no digest for the image")]
-    NoDigest,
-    #[error("the image changed while its Container was created")]
-    Moved,
-    #[error("this Server has not pulled it, and its pull policy is never")]
-    NeverPulled,
-}
-
-/// Pull `image` from a public registry with no login, whatever is here under its name,
-/// and answer the ID of the image that pull placed. A tag is resolved to its digest first,
-/// with no login, and only the digest is pulled: the pull writes no name, so a tag here
-/// keeps naming what a caller with Full access put under it.
-pub(crate) async fn pull_public(
-    docker: &Docker,
-    flights: &Flights,
-    image: &str,
-) -> Result<String, UnsignedImage> {
-    require_public_registry(image).await?;
-    let pinned = match ployz_core::ImageRef::new(image).digest {
-        Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
-        None => {
-            let digest = docker
-                .inspect_registry_image(&tagged(image), None)
-                .await
-                .map_err(UnsignedImage::Pull)?
-                .descriptor
-                .digest
-                .ok_or(UnsignedImage::NoDigest)?;
-            format!("{}@{digest}", ployz_core::image_repository(image))
-        }
-    };
-    pull_image(docker, flights, &pinned, None)
-        .await
-        .map_err(UnsignedImage::Pull)?;
-    docker
-        .inspect_image(&pinned)
-        .await
-        .map_err(UnsignedImage::Pull)?
-        .id
-        .ok_or(UnsignedImage::NoDigest)
 }
 
 /// Why this Machine does not run an image under a registry rule.
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryPull {
     #[error(transparent)]
-    Registry(UnsignedImage),
+    Registry(PrivateRegistry),
     #[error("the Service's registry login doesn't open for this image")]
     Login(#[source] Box<crate::docker::Error>),
     #[error("this Server couldn't ask the registry for the image")]
@@ -746,17 +640,17 @@ fn registry_target(registry: &str) -> String {
 
 /// Refuse a registry on this Machine or its private networks: reaching one proves
 /// nothing about who else can.
-async fn require_public_registry(image: &str) -> Result<(), UnsignedImage> {
+async fn require_public_registry(image: &str) -> Result<(), PrivateRegistry> {
     let Some(registry) = ployz_core::image_registry(image) else {
         return Ok(());
     };
     let target = registry_target(registry);
     let mut addresses = tokio::net::lookup_host(&target)
         .await
-        .map_err(|error| UnsignedImage::Unresolved(registry.to_owned(), error))?
+        .map_err(|error| PrivateRegistry::Unresolved(registry.to_owned(), error))?
         .peekable();
     if addresses.peek().is_none() || addresses.any(|address| !public(address.ip())) {
-        return Err(UnsignedImage::Private(registry.to_owned()));
+        return Err(PrivateRegistry::Private(registry.to_owned()));
     }
     Ok(())
 }
@@ -969,7 +863,7 @@ mod tests {
             assert!(
                 matches!(
                     require_public_registry(image).await,
-                    Err(UnsignedImage::Private(_))
+                    Err(PrivateRegistry::Private(_))
                 ),
                 "{image}"
             );

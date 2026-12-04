@@ -50,15 +50,6 @@ fn spec(image: &str) -> ResolvedServiceSpec {
 }
 
 fn place(image: &str, servers: Vec<MachineObservation>) -> Result<MachineId, StayReason> {
-    place_carrying(image, servers, false)
-}
-
-/// Where a copy goes, carrying a Free receipt when `free`.
-fn place_carrying(
-    image: &str,
-    servers: Vec<MachineObservation>,
-    free: bool,
-) -> Result<MachineId, StayReason> {
     let spec = spec(image);
     let snapshot = DeploySnapshot {
         machines: servers,
@@ -69,7 +60,6 @@ fn place_carrying(
         &spec.to_requested(),
         &Namespace::parse("app").unwrap(),
         &snapshot,
-        free,
     )
 }
 
@@ -96,45 +86,6 @@ fn a_tag_spec_moves_only_to_a_server_that_pins_its_image() {
     // A digest names its content, so any Server runs it.
     let digest = format!("app@sha256:{}", "7".repeat(64));
     assert_eq!(place(&digest, vec![older.clone()]), Ok(older.machine.id));
-}
-
-/// A copy that carries a Free receipt moves only to a Server that takes one, though an
-/// older Server fits too; when only older Servers fit, the drain says to upgrade them.
-#[test]
-fn a_free_copy_moves_only_to_a_server_that_takes_its_receipt() {
-    let image = format!("ployz-build/api@sha256:{}", "7".repeat(64));
-    let older = server('a', Some(PINNED));
-    let current = server(
-        'b',
-        Some(&[
-            ENSURE_PINNED_CONTAINER_CAPABILITY,
-            ployz_core::FREE_RECEIPT_CAPABILITY,
-        ]),
-    );
-    for servers in [
-        vec![older.clone(), current.clone()],
-        vec![current.clone(), older.clone()],
-    ] {
-        assert_eq!(
-            place_carrying(&image, servers, true),
-            Ok(current.machine.id)
-        );
-    }
-    let refused = place_carrying(&image, vec![older.clone()], true);
-    assert_eq!(
-        refused,
-        Err(StayReason::needs_upgrade(vec![MachineRef::from(
-            &older.machine
-        )]))
-    );
-    assert!(
-        refused
-            .unwrap_err()
-            .to_string()
-            .contains("upgrade with `ployz server upgrade`")
-    );
-    // A copy that carries none goes to any Server.
-    assert_eq!(place(&image, vec![older.clone()]), Ok(older.machine.id));
 }
 
 /// A Server whose row claims nothing may still be asked. If its daemon then turns the
@@ -359,6 +310,7 @@ fn copy_of(hex: char, on: &MachineObservation, spec: &ResolvedServiceSpec) -> Co
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }
@@ -386,7 +338,7 @@ fn a_moved_copy_keeps_to_the_row_the_others_leave_short() {
         vec![spec.rows.get(1..).unwrap().to_vec()]
     );
     assert!(matches!(
-        destination_in(&spec, &held, &moved.namespace, &snapshot, false),
+        destination_in(&spec, &held, &moved.namespace, &snapshot),
         Err(StayReason::NoDestination { .. })
     ));
 }
@@ -412,7 +364,6 @@ fn a_copy_off_a_server_that_left_its_pool_moves_into_the_pool() {
             &shares(&spec, &snapshot, &moved),
             &moved.namespace,
             &snapshot,
-            false
         ),
         Ok(boat.machine.id)
     );
@@ -439,7 +390,6 @@ fn a_drained_copy_refills_the_row_its_server_still_matches() {
             &shares(&spec, snapshot, &moved),
             &moved.namespace,
             snapshot,
-            false,
         )
     };
     assert_eq!(to(&snapshot), Ok(red.machine.id));
@@ -508,7 +458,6 @@ fn a_drained_copy_follows_its_preferences_without_ever_staying_put_for_them() {
                 machines: servers,
                 ..Default::default()
             },
-            false,
         )
     };
     let id = |hex: char| MachineId::parse(hex.to_string().repeat(32)).unwrap();

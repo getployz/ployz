@@ -4,12 +4,13 @@ use thiserror::Error;
 
 use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
-    CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
-    IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss,
-    PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService, Region,
-    RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId, ServiceMode,
-    ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder, VolumeToCreate,
-    WaitingReplicas, explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
+    CopyMove, CopyRotation, DataLoss, DependencyCondition, DeploymentLogId, DockerVolumeName,
+    HookContainer, IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace,
+    ObservedDataLoss, PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService,
+    Region, RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId,
+    ServiceMode, ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder,
+    VolumeToCreate, WaitingReplicas, explicit_ingress_hosts, hostname_owners,
+    same_service_mode_kind,
 };
 
 use super::{
@@ -153,6 +154,7 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
 }
@@ -947,6 +949,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 }
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
+    let not_switched = super::cleanup::Handoffs::not_switched(&snapshot.containers);
     let unasked_weighed = planned.unasked_weighed.clone();
     let skips_proxy_wait = skips_proxy_wait(&planned.operations, snapshot, namespace);
     let placed_on = placed_on(&planned, snapshot, namespace);
@@ -1049,6 +1052,14 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .cloned(),
             skips_proxy_wait,
             strays: planned.strays,
+            handed_off: snapshot
+                .containers
+                .iter()
+                .filter(|copy| not_switched.holds(copy))
+                .filter_map(|copy| {
+                    Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
+                })
+                .collect(),
             image_hints: crate::image::ImageHints::Unread,
         },
         unasked_weighed,
@@ -1807,10 +1818,6 @@ fn hostname_policy_for(
     Ok(warnings)
 }
 
-/// Whether `error` says only that `spec`'s Volume sits on a Machine that can't take it
-/// now: down, silent this Deploy, or, for a provisioned Volume, without its storage.
-/// Configuration that matches no Machine, or a Volume on a Machine that answered,
-/// still fails the Deploy.
 fn volume_server_away(
     error: &PlanError,
     snapshot: &DeploySnapshot,
@@ -1825,7 +1832,7 @@ fn volume_server_away(
             .mounted_provisioned_volumes()
             .any(|mounted| mounted.source.docker_volume_name() == Some(volume));
         snapshot.machine_named(name).is_some_and(|machine| {
-            machine.membership == MembershipObservation::Down
+            !machine.invites_rpc()
                 || snapshot.silent(machine)
                 || (provisioned && storage::capacity(snapshot, machine).is_err())
         })
@@ -1926,11 +1933,7 @@ fn assemble_plan(
     let name_errors_with_service = requested.len() > 1;
     let blocks_unmountable = intent.options.mode().blocks_unmountable();
     let unasked_weighed = std::cell::RefCell::default();
-    let mut reservations = PlacementReservations::new(
-        snapshot,
-        address_parts(&intent.namespace, &requested, &intent.options),
-        &unasked_weighed,
-    );
+    let mut reservations = PlacementReservations::new(snapshot, &unasked_weighed);
     let mut blocked =
         volume_plan.reserve_shared(&requested, &services, &mut reservations, &intent.options)?;
     let mut budget = ServiceBudget {
@@ -2073,13 +2076,7 @@ fn assemble_plan(
             continue;
         }
         waiting.extend(waits);
-        warnings.extend(moved_off(
-            spec,
-            &intent.namespace,
-            snapshot,
-            &intent.options,
-            &operations,
-        ));
+        warnings.extend(moved_off(spec, &intent.namespace, snapshot, &operations));
         if let Some(machine_id) = operations.iter().find_map(|operation| match operation {
             DeployOperation::RunContainer { machine_id, .. }
             | DeployOperation::ReplaceContainer(ReplacementOperation { machine_id, .. }) => {
@@ -2223,7 +2220,6 @@ fn moved_off(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
-    options: &PlanOptions,
     operations: &[DeployOperation],
 ) -> Vec<DeployWarning> {
     if !matches!(requested.mode, ServiceMode::Replicated { .. }) {
@@ -2250,8 +2246,7 @@ fn moved_off(
     if started_on.is_empty() {
         return Vec::new();
     }
-    let candidates =
-        snapshot.candidates(requested, namespace, options.free.contains(&requested.name));
+    let candidates = snapshot.candidates(requested, namespace);
     [Exclusion::Down, Exclusion::Silent, Exclusion::Unreached]
         .into_iter()
         .flat_map(|why| candidates.excluded(why))
@@ -2794,21 +2789,21 @@ fn place_service<'snapshot>(
                 && PlacementState::keeps_container(container, requested, options, landing)
         }));
         if requested.pre_deploy.is_some() && up_to_date < replicas {
-            placement.release_hooks(&requested.name, hooks);
+            placement.release_hooks(hooks);
         }
         let relevant = machines
             .iter()
             .map(|machine| machine.machine.id)
             .collect::<Vec<_>>();
-        capacity_error = Some(placement.capacity_error_for(&relevant, &requested.name));
+        capacity_error = Some(placement.capacity_error_for(&relevant));
         machines.retain(|machine| {
             current.iter().any(|container| {
                 container.as_observation().machine_id == machine.machine.id
                     && PlacementState::keeps_container(container, requested, options, landing)
-            }) || placement.capacity_fits(&machine.machine.id, &requested.name, 1)
+            }) || placement.capacity_fits(&machine.machine.id, 1)
         });
         if machines.is_empty() {
-            return Err(placement.capacity_error_for(&relevant, &requested.name));
+            return Err(placement.capacity_error_for(&relevant));
         }
     }
     let steer = placement.steer(requested, &machines);
@@ -2843,11 +2838,7 @@ fn place_service<'snapshot>(
             Err(error) => return Err(error),
         }
     }
-    Err(refused.unwrap_or_else(|| {
-        budget
-            .placement
-            .capacity_error_for(&anchors, &requested.name)
-    }))
+    Err(refused.unwrap_or_else(|| budget.placement.capacity_error_for(&anchors)))
 }
 
 fn place_copies(
@@ -2928,14 +2919,14 @@ fn spread_machines<'snapshot>(
     order: Order,
 ) -> Result<(Vec<&'snapshot MachineObservation>, Vec<RegionAway>), PlanError> {
     if spread.regions().is_empty() {
-        let mut machines = eligible_machines(spread.requested(), namespace, snapshot, options)?;
+        let mut machines = eligible_machines(spread.requested(), namespace, snapshot)?;
         order.apply(&mut machines, namespace, spread.requested(), options);
         return Ok((machines, Vec::new()));
     }
     let mut machines = Vec::new();
     let mut unmatched = Vec::new();
     for share in spread.regions() {
-        match eligible_machines(&share.spec, namespace, snapshot, options) {
+        match eligible_machines(&share.spec, namespace, snapshot) {
             Ok(mut eligible) => {
                 if order == Order::Legacy {
                     order.apply(&mut eligible, namespace, &share.spec, options);
@@ -2967,9 +2958,8 @@ fn eligible_machines<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
-    options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let candidates = placement_candidates(requested, namespace, snapshot, options)?;
+    let candidates = placement_candidates(requested, namespace, snapshot)?;
     let mut unknown = Vec::new();
     let mut machines = Vec::new();
     for (machine, eligibility) in &candidates {
@@ -3120,43 +3110,6 @@ fn transfers(operations: &[DeployOperation], current: &[ServiceContainer]) -> bo
     change.values().any(|count| *count < 0) && change.values().any(|count| *count > 0)
 }
 
-/// The part of the Machine Subnet each of `services` takes its new addresses in, as its
-/// Servers will admit it. A Service the Deploy signs or a rule vouches for is Signed. Any
-/// other create Cloud's runner makes reaches its Servers at Operator access, which is
-/// Free. A person's own CLI reaches them at Full access, which is Signed whatever receipt
-/// the copy carries.
-fn address_parts(
-    namespace: &Namespace,
-    services: &[RequestedServiceSpec],
-    options: &PlanOptions,
-) -> capacity::Parts {
-    let operator_access = matches!(
-        options.mode(),
-        ployz_core::PlanMode::Runner {
-            operator: ployz_core::Operator::Cloud,
-            ..
-        }
-    );
-    std::sync::Arc::new(
-        services
-            .iter()
-            .map(|spec| {
-                let admission = if operator_access && !options.signs(&spec.name) {
-                    ployz_core::Admission::Free
-                } else {
-                    ployz_core::Admission::Signed
-                };
-                let part = ployz_core::part_of(
-                    &ployz_core::QualifiedService::new(namespace.clone(), spec.name.clone()),
-                    Some(admission),
-                    spec.volume_graph(),
-                );
-                (spec.name.clone(), part)
-            })
-            .collect(),
-    )
-}
-
 pub(crate) fn place_one(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
@@ -3199,17 +3152,13 @@ pub(crate) fn place_one(
     Ok(machine.machine.id)
 }
 
-/// The Machines that could take one more Container of a running replicated Service:
-/// eligible, with a free bridge endpoint and its host ports. Never empty. A drain can't
-/// tell whether its Servers admit the copy Signed or Free, which rests on who drives it,
-/// so it counts the whole bridge rather than one part of it.
 pub(crate) fn destinations<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
     options: &PlanOptions,
 ) -> Result<Vec<&'snapshot MachineObservation>, PlanError> {
-    let mut machines = eligible_machines(requested, namespace, snapshot, options)?;
+    let mut machines = eligible_machines(requested, namespace, snapshot)?;
     Order::Weighted.apply(&mut machines, namespace, requested, options);
     let free = |id: &MachineId| {
         snapshot.capacity.as_ref().map_or(Some(1), |capacity| {
@@ -3240,11 +3189,7 @@ pub(crate) fn destinations<'snapshot>(
     {
         Err(PlanError::CapacityUnknown)
     } else {
-        Err(PlanError::InsufficientCapacity {
-            part: *address_parts(namespace, std::slice::from_ref(requested), options)
-                .get(&requested.name)
-                .expect("the parts name every Service they're asked for"),
-        })
+        Err(PlanError::InsufficientCapacity)
     }
 }
 
@@ -3254,7 +3199,7 @@ pub(crate) fn share_waits(
     snapshot: &DeploySnapshot,
 ) -> bool {
     matches!(
-        eligible_machines(held, namespace, snapshot, &PlanOptions::default()),
+        eligible_machines(held, namespace, snapshot),
         Err(PlanError::RegionUnmatched { .. })
     )
 }
@@ -3264,10 +3209,8 @@ fn placement_candidates<'snapshot>(
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &'snapshot DeploySnapshot,
-    options: &PlanOptions,
 ) -> Result<Vec<(&'snapshot MachineObservation, ServicePlacementEligibility)>, PlanError> {
-    let candidates =
-        snapshot.candidates(requested, namespace, options.free.contains(&requested.name));
+    let candidates = snapshot.candidates(requested, namespace);
     let placeable = candidates.placeable();
     if placeable.is_empty() {
         return Err(placement_error(requested, &candidates));
@@ -3381,13 +3324,6 @@ fn placement_error(spec: &RequestedServiceSpec, candidates: &Candidates<'_>) -> 
         return PlanError::VolumeOriginsUnchecked {
             service: spec.name.clone(),
             names: unchecked,
-        };
-    }
-    let behind = names(Exclusion::TakesNoFreeReceipt);
-    if !behind.is_empty() {
-        return PlanError::FreeReceiptsUntaken {
-            service: spec.name.clone(),
-            names: behind,
         };
     }
     let mut constraints = Vec::new();

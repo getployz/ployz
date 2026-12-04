@@ -685,12 +685,6 @@ stdout:
     "telemetry": {
       "bridge": {
         "bridge_attached_endpoints": 1,
-        "bridge_free_addresses": {
-          "free": 63,
-          "open": 125,
-          "preview": 32,
-          "signed_data": 32
-        },
         "bridge_free_endpoints": 252,
         "bridge_usable_endpoints": 253
       },

@@ -56,16 +56,6 @@ const UNIT_ONLY: &[(&str, &str, &str)] = &[
         "with a rule and its proof",
         "rule_grant_tests::a_valid_token_mints_and_its_secrets_open_only_for_the_build",
     ),
-    (
-        ployz_core::BUILD_FREE_CAPABILITY,
-        "sealed values",
-        "build::tests::free::a_free_build_refuses_private_material_as_it_arrives_and_never_opens_it",
-    ),
-    (
-        ployz_core::BUILD_FREE_CAPABILITY,
-        "no secret",
-        "build::tests::free::a_free_build_loads_its_image_untagged_with_its_clusters_receipt_and_reads_no_login, with machine_api::local::tests::an_unsigned_creation_runs_a_free_builds_image_only_by_its_clusters_receipt",
-    ),
 ];
 
 struct Enforcing {
@@ -547,6 +537,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 json!({"container_id": id, "spec": spec("api", "nginx:1.29-alpine")}),
             )
         }
+        (ployz_core::RESTORE_HANDOFF_CAPABILITY, _) => unary::<op::RestoreHandoff>(json!({
+            "run": "b".repeat(32), "service": "default/api",
+        })),
         (ployz_core::PREPARE_VOLUMES_CAPABILITY, _) => {
             unary::<op::PrepareVolumes>(json!({"specs": []}))
         }
@@ -620,9 +613,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         })),
         (ployz_core::PULL_IMAGE_CAPABILITY, _) => unary::<op::PullImage>(json!({
             "image": PINNED_NGINX, "policy": "missing", "registry_auth": null,
-        })),
-        (ployz_core::PULL_FREE_IMAGE_CAPABILITY, _) => unary::<op::PullFreeImage>(json!({
-            "image": "nginx:1.29-alpine", "policy": "missing",
         })),
         (ployz_core::PULL_IMAGE_FROM_MACHINE_CAPABILITY, branch) => {
             let image = if branch == "tag" {
@@ -966,7 +956,7 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
                 "{case:?}: the create after it was not refused: {answer:?}"
             );
         }
-        "a following unsigned EnsureContainer create that uses it pulls the image again itself" => {
+        "a following unsigned EnsureContainer create that uses it is refused" => {
             let seen = pulls(machine);
             let want = want_of("api", spec("api", "nginx:1.29-alpine"), true);
             let answer = send(
@@ -975,19 +965,10 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
             )
             .await;
             assert!(
-                !answer.for_authority() && pulls(machine) == seen + 1,
-                "{case:?}: the create after it did not pull: {answer:?}"
-            );
-        }
-        "the Machine pulls the image itself" => {
-            assert_eq!(pulls(machine), 1, "{case:?}");
-        }
-        "the Machine pulls the image by digest and writes no name" => {
-            assert_eq!(pulls(machine), 1, "{case:?}");
-            assert_eq!(
-                machine.fake.images.lock().unwrap().get("nginx:1.29-alpine"),
-                None,
-                "{case:?}: the tag was written"
+                matches!(&answer, Answer::Refused { capability: Some(name), .. }
+                    if name == ployz_core::SIGNED_VERSION_CAPABILITY)
+                    && pulls(machine) == seen,
+                "{case:?}: the create after it was not refused: {answer:?}"
             );
         }
         "the key stays on the Machine" | "the key installed is the one the Cluster publishes" => {
@@ -1654,80 +1635,6 @@ mod revoked {
             downgraded_before_its_turn(&machine, device, caller.pull_image(pull).answered()).await;
         assert!(!tagged(&machine, "redis:7-alpine"), "{answer:?}");
         refused_naming(&answer, ployz_core::PULL_IMAGE_CAPABILITY);
-        machine.remove();
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_free_pull_queued_while_its_device_slot_goes_pulls_as_an_operator() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let device = device_in_two_slots(&machine).await;
-        let caller = machine
-            .service
-            .clone()
-            .with_management_client(device.into());
-        let pull = request::<op::PullFreeImage>(json!({
-            "image": "redis:7-alpine", "policy": "always",
-        }));
-        let before = machine.fake.requests.lock().unwrap().len();
-        let answer =
-            downgraded_before_its_turn(&machine, device, caller.pull_free_image(pull).answered())
-                .await;
-        assert!(matches!(answer, Answer::Served), "{answer:?}");
-        assert!(!tagged(&machine, "redis:7-alpine"), "{answer:?}");
-        // Only an Operator's pull asks the registry what the tag names, then pulls that.
-        let resolved = machine
-            .fake
-            .requests
-            .lock()
-            .unwrap()
-            .iter()
-            .skip(before)
-            .filter(|(method, path)| {
-                *method == http::Method::GET && path.contains("/distribution/redis:7-alpine/")
-            })
-            .count();
-        assert_eq!(resolved, 1, "{answer:?}");
-        machine.remove();
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn an_operators_free_pull_with_a_login_is_refused_before_it_pulls() {
-        let machine = Enforcing::new().await;
-        let sealed = crate::sealed_env::test_support::Cluster::new().seal_login(
-            "docker.io",
-            &ployz_core::RegistryAuth {
-                username: None,
-                password: "token".into(),
-            },
-        );
-        for login in [
-            json!({ "registry_auth": {"username": "bot", "password": "token"} }),
-            json!({ "registry_login": sealed }),
-        ] {
-            let mut pull = json!({ "image": "redis:7-alpine", "policy": "always" });
-            pull.as_object_mut()
-                .unwrap()
-                .extend(login.as_object().unwrap().clone());
-            let pull: ployz_core::PullFreeImageRequest = serde_json::from_value(pull).unwrap();
-            let answer = machine
-                .unary(
-                    op::PullFreeImage::PATH,
-                    &op::PullFreeImage::into_request(pull),
-                )
-                .await;
-            refused_naming(&answer, ployz_core::PULL_FREE_IMAGE_CAPABILITY);
-            let pulled = machine
-                .fake
-                .requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(_, path)| {
-                    path.contains("/images/create") || path.contains("/distribution/")
-                });
-            assert!(!pulled, "{login}: {answer:?}");
-        }
         machine.remove();
     }
 

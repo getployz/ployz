@@ -39,6 +39,8 @@ export type GithubObservationOperation =
   | "resolve_file_ref"
   | "list_files"
   | "fetch_contents"
+  | "list_commits"
+  | "resolve_commit"
   | "installation_token"
   | "download_source"
   | "fetch_workflow"
@@ -642,6 +644,64 @@ export const readGithubRepositoryContents = Effect.fn("Github.readGithubReposito
         }),
       ]),
     });
+  },
+);
+
+const commitResponseSchema = Schema.Struct({
+  sha: githubExactShaSchema,
+  commit: Schema.Struct({
+    message: Schema.String,
+    author: Schema.NullOr(Schema.Struct({ name: Schema.String })),
+    committer: Schema.NullOr(Schema.Struct({ date: githubTimestampSchema })),
+  }),
+  author: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+});
+
+export type GithubCommit = { readonly sha: string; readonly message: string; readonly author: string | null; readonly committed_at: string | null };
+
+const commitOf = (observed: typeof commitResponseSchema.Type): GithubCommit => ({
+  sha: observed.sha,
+  message: observed.commit.message.split("\n", 1)[0] ?? "",
+  author: observed.author?.login ?? observed.commit.author?.name ?? null,
+  committed_at: observed.commit.committer?.date ?? null,
+});
+
+export const PICKER_COMMITS = 20;
+
+export const listGithubBranchCommits = Effect.fn("Github.listGithubBranchCommits")(
+  function* (access: GithubAccess, repositoryFullName: string, branch: string, limit: number) {
+    const api = yield* GithubApi;
+    const observed = yield* api.json({
+      access,
+      path: `/repos/${encodeGithubPath(repositoryFullName)}/commits?sha=${encodeURIComponent(branch)}&per_page=${limit}`,
+      operation: "list_commits",
+      schema: Schema.Array(commitResponseSchema),
+    });
+    return observed.map(commitOf);
+  },
+);
+
+export const resolveGithubCommit = Effect.fn("Github.resolveGithubCommit")(
+  function* (access: GithubAccess, repositoryFullName: string, prefix: string) {
+    const operation = "resolve_commit";
+    if (!/^[0-9a-f]{4,40}$/iu.test(prefix)) {
+      return yield* githubObservationError({ code: "not_found", operation, retriable: false });
+    }
+    const api = yield* GithubApi;
+    const observed = yield* api.json({
+      access,
+      path: `/repos/${encodeGithubPath(repositoryFullName)}/commits/${prefix.toLowerCase()}`,
+      operation,
+      schema: commitResponseSchema,
+    }).pipe(Effect.catchIf(
+      // GitHub answers 422 for a prefix that names no commit, or several.
+      (cause) => cause instanceof GithubObservationError && cause.status === 422,
+      () => githubObservationError({ code: "not_found", operation, retriable: false }),
+    ));
+    if (!observed.sha.startsWith(prefix.toLowerCase())) {
+      return yield* githubObservationError({ code: "invalid_response", operation, retriable: false });
+    }
+    return commitOf(observed);
   },
 );
 

@@ -718,7 +718,9 @@ async fn a_preview_rules_grant_binds_its_cache_off() {
     fixture
         .admit_changed("off", |rule, claim, _| {
             cached(rule);
-            claim.policy = PolicyDigest::of(&rule.build_policy(&web()).unwrap()).unwrap();
+            claim.policy =
+                PolicyDigest::of(&rule.build_policy(&web(), &CommitAuthority::Head).unwrap())
+                    .unwrap();
         })
         .await
         .unwrap();
@@ -902,4 +904,325 @@ pub(crate) fn github_mut(rule: &mut AutoDeployRule) -> &mut GithubSource {
         RuleSource::Github(source) => source,
         RuleSource::Registry(_) => panic!("a GitHub rule"),
     }
+}
+
+pub(crate) fn api() -> ServiceName {
+    ServiceName::parse("api").unwrap()
+}
+
+pub(crate) fn with_api(rule: &mut AutoDeployRule) {
+    let api = RuleService {
+        name: api(),
+        ..rule.services[0].clone()
+    };
+    rule.services.insert(0, api);
+}
+
+impl Fixture {
+    pub(crate) fn pick(
+        &self,
+        rule: &AutoDeployRule,
+        commit: CommitSha,
+    ) -> ployz_core::authority::SelectedCommit {
+        ployz_core::authority::SelectedCommit {
+            cluster: self.cluster,
+            namespace: rule.namespace.clone(),
+            rule: rule.rule,
+            generation: rule.generation,
+            rule_body_sha256: ployz_core::authority::RuleBodyDigest::of(
+                &Signed::sign(rule, &self.signer).unwrap(),
+            ),
+            repository_id: rule.source.github().unwrap().repository_id,
+            commit,
+            builder_service: web(),
+            run_services: vec![web()],
+            issued_at: now(),
+            signer: SignerKey::Device(self.signer.public().into()),
+            proposal: None,
+        }
+    }
+
+    pub(crate) fn picked(&self, pick: &ployz_core::authority::SelectedCommit) -> CommitAuthority {
+        CommitAuthority::Selected(Signed::sign(pick, &self.signer).unwrap())
+    }
+}
+
+fn picking<'a>(
+    fixture: &'a Fixture,
+    edit: impl FnOnce(&mut AutoDeployRule, &mut ployz_core::authority::SelectedCommit) + 'a,
+) -> impl FnOnce(&mut AutoDeployRule, &mut BuildClaim, &mut RuleGrant) + 'a {
+    move |rule, claim, grant| {
+        with_api(rule);
+        rule.services[1].policy.as_mut().unwrap().cache = PolicyCache::Actions;
+        let mut pick = fixture.pick(rule, fork());
+        edit(rule, &mut pick);
+        let authority = fixture.picked(&pick);
+        claim.commit = fork();
+        claim.policy =
+            PolicyDigest::of(&rule.build_policy(&grant.service, &authority).unwrap()).unwrap();
+        claim.authority = authority.clone();
+        grant.commit = fork();
+        grant.authority = authority;
+    }
+}
+
+#[tokio::test]
+async fn a_picked_commit_is_granted_on_a_run_of_the_branch_head() {
+    let fixture = fixture().await;
+    let admitted = fixture
+        .admit_changed("picked", picking(&fixture, |_, _| {}))
+        .await
+        .unwrap();
+    assert_eq!(admitted.commit, fork());
+}
+
+#[tokio::test]
+async fn a_pick_opens_only_its_own_producer_commit_and_rule_body() {
+    let fixture = fixture().await;
+    refused(
+        fixture
+            .admit_changed("api", |rule, claim, grant| {
+                picking(&fixture, |_, _| {})(rule, claim, grant);
+                claim.service = api();
+                grant.service = api();
+                claim.policy =
+                    PolicyDigest::of(&rule.build_policy(&api(), &grant.authority).unwrap())
+                        .unwrap();
+            })
+            .await,
+        "a picked commit",
+    );
+    refused(
+        fixture
+            .admit_changed("other-commit", |rule, claim, grant| {
+                picking(&fixture, |_, _| {})(rule, claim, grant);
+                claim.commit = commit();
+                grant.commit = commit();
+            })
+            .await,
+        "a picked commit",
+    );
+    refused(
+        fixture
+            .admit_changed(
+                "other-body",
+                picking(&fixture, |rule, _| {
+                    rule.services[1].template = PayloadDigest::parse(&"cd".repeat(32)).unwrap();
+                }),
+            )
+            .await,
+        "a picked commit",
+    );
+}
+
+#[tokio::test]
+async fn a_picked_build_that_turns_the_cache_on_is_refused() {
+    let fixture = fixture().await;
+    refused(
+        fixture
+            .admit_changed("cache", |rule, claim, grant| {
+                picking(&fixture, |_, _| {})(rule, claim, grant);
+                claim.policy =
+                    PolicyDigest::of(rule.service(&web()).unwrap().policy.as_ref().unwrap())
+                        .unwrap();
+            })
+            .await,
+        "an audience",
+    );
+}
+
+#[tokio::test]
+async fn a_pick_under_an_older_generation_is_refused_once_a_newer_one_is_seen() {
+    let fixture = fixture().await;
+    fixture
+        .admit_changed("next", |rule, claim, grant| {
+            rule.generation += 1;
+            claim.generation = rule.generation;
+            let _ = grant;
+        })
+        .await
+        .unwrap();
+    let refused_old = fixture
+        .admit_changed("old-pick", picking(&fixture, |_, _| {}))
+        .await;
+    assert!(
+        matches!(refused_old, Err(Error::RuleGrantRefused(_))),
+        "{refused_old:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pick_under_a_preview_rule_is_refused() {
+    let fixture = fixture().await;
+    refused(
+        fixture
+            .admit_changed("preview", |rule, claim, grant| {
+                picking(&fixture, |_, _| {})(rule, claim, grant);
+                previewing(rule);
+                rule.preview.as_mut().unwrap().pushers = Vec::new();
+                claim.policy =
+                    PolicyDigest::of(&rule.build_policy(&web(), &grant.authority).unwrap())
+                        .unwrap();
+            })
+            .await,
+        "a picked commit",
+    );
+}
+
+#[tokio::test]
+async fn a_pick_issued_before_a_forget_is_refused() {
+    let fixture = fixture().await;
+    let forget = ployz_core::authority::version::Forget {
+        service: ployz_core::QualifiedService::parse("app/web").unwrap(),
+        signed_at: Timestamp::from_millis(now().as_millis() - 30_000).unwrap(),
+    };
+    fixture
+        .machine
+        .approvals
+        .raise_floors(fixture.cluster, vec![forget], now())
+        .await
+        .unwrap();
+    let admitted = fixture
+        .admit_changed("forgotten", |rule, claim, grant| {
+            rule.issued_at = now();
+            picking(&fixture, |_, pick| {
+                pick.issued_at = Timestamp::from_millis(now().as_millis() - 40_000).unwrap();
+            })(rule, claim, grant);
+        })
+        .await;
+    assert!(
+        matches!(
+            admitted,
+            Err(Error::RuleGrantRefused(AuthorityRefusal::Forgotten { .. }))
+        ),
+        "{admitted:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pick_by_a_key_this_machine_doesnt_trust_is_refused() {
+    let fixture = fixture().await;
+    let stranger = Signer::from_seed(&[8; 32]);
+    let admitted = fixture
+        .admit_changed("stranger", |rule, claim, grant| {
+            picking(&fixture, |_, _| {})(rule, claim, grant);
+            let mut pick = fixture.pick(rule, fork());
+            pick.signer = SignerKey::Device(stranger.public().into());
+            let authority = CommitAuthority::Selected(Signed::sign(&pick, &stranger).unwrap());
+            claim.authority = authority.clone();
+            grant.authority = authority;
+        })
+        .await;
+    assert!(
+        matches!(
+            admitted,
+            Err(Error::RuleGrantRefused(AuthorityRefusal::UnknownKey { .. }))
+        ),
+        "{admitted:?}"
+    );
+}
+
+/// GitHub as [`github`] answers it, while `key rm` of `removed` reaches the Machine as it
+/// checks the token.
+struct KeyRemovedDuringWait<'a> {
+    github: FixedGithub,
+    machine: &'a LocalMachine,
+    removed: DeviceKey,
+}
+
+impl Github for KeyRemovedDuringWait<'_> {
+    async fn claims(
+        &self,
+        rule: &AutoDeployRule,
+        token: &str,
+        authority: &ployz_core::authority::CommitAuthority,
+        now: Timestamp,
+    ) -> Result<GithubClaims, ProofRefusal> {
+        let key = self.removed;
+        self.machine
+            .owner
+            .mutate(move |store| {
+                store
+                    .remove_key(
+                        &crate::machine::KeyChangeHeld::for_test(),
+                        ployz_core::authority::KeyRef::Signing { key },
+                    )
+                    .unwrap()
+            })
+            .await
+            .unwrap();
+        self.github.claims(rule, token, authority, now).await
+    }
+
+    async fn head(
+        &self,
+        repository_id: u64,
+        branch: &str,
+        reader: Option<&GithubToken>,
+    ) -> Result<CommitSha, HeadError> {
+        self.github.head(repository_id, branch, reader).await
+    }
+}
+
+#[tokio::test]
+async fn a_pick_whose_key_is_removed_while_github_answers_is_refused() {
+    let fixture = fixture().await;
+    let picker = Signer::from_seed(&[9; 32]);
+    let device = DeviceKey::from(picker.public());
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| store.approve_device(device).unwrap())
+        .await
+        .unwrap();
+    let mut rule = fixture.rule();
+    let mut claim = fixture.claim(&rule);
+    let mut grant = fixture.grant(&rule, String::new());
+    picking(&fixture, |_, _| {})(&mut rule, &mut claim, &mut grant);
+    let mut pick = fixture.pick(&rule, fork());
+    pick.signer = SignerKey::Device(picker.public().into());
+    let authority = CommitAuthority::Selected(Signed::sign(&pick, &picker).unwrap());
+    claim.authority = authority.clone();
+    grant.authority = authority;
+    grant.proof = GithubToken::new(fixture.token(&claim, "removed"));
+    grant.rule = Signed::sign(&rule, &fixture.signer).unwrap();
+    let github = KeyRemovedDuringWait {
+        github: github(commit()),
+        machine: &fixture.machine,
+        removed: picker.public().into(),
+    };
+    let admitted = fixture
+        .machine
+        .admit_rule_grant(
+            &grant,
+            Some(&holder()),
+            Some(&fixture.record()),
+            &github,
+            now(),
+        )
+        .await;
+    assert!(
+        matches!(
+            admitted,
+            Err(Error::RuleGrantRefused(AuthorityRefusal::UnknownKey { .. }))
+        ),
+        "{admitted:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_pick_dated_ahead_of_the_clock_is_refused_under_a_current_rule() {
+    let fixture = fixture().await;
+    let admitted = fixture
+        .admit_changed(
+            "ahead",
+            picking(&fixture, |_, pick| {
+                pick.issued_at = Timestamp::from_millis(now().as_millis() + 3_600_000).unwrap();
+            }),
+        )
+        .await;
+    assert!(
+        matches!(admitted, Err(Error::RuleGrantRefused(_))),
+        "{admitted:?}"
+    );
 }

@@ -175,7 +175,6 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         input,
         mut intent,
         warnings,
-        uploaded,
         ..
     } = match lowered(tx, &stored, &saved) {
         Ok(lowered) => lowered,
@@ -188,21 +187,7 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         }
         Err(error) => return Err(error),
     };
-    let sources = build::routed(tx, &stored, &saved, &intent.target)?;
-    let owner = organization(tx, &id)?;
-    // A Service built from an upload lowers only once the runner built it, so it is
-    // judged here as its upload builds it.
-    let built: Vec<_> = intent.target.iter().chain(&uploaded).cloned().collect();
-    let free = super::versions::free_builds(
-        tx,
-        (
-            &stored.summary.environment_id,
-            owner.as_str(),
-            stored.namespace(),
-        ),
-        &saved,
-        (&stored.nodes, &built),
-    )?;
+    let sources = build::routed(tx, &stored, &saved)?;
     if starting {
         // Every other claimed Deployment of the Environment loses its runner, its runner
         // lease lapsed or not; each keeps its runner column for an Interrupted record.
@@ -253,22 +238,17 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
     let ended_runs = ended_runs(tx, &stored.summary)?;
     // Whoever admitted the Deployment: a redeploy a person asked for reuses a rule-built
     // image, and each Server checks the rule, the token and the branch head itself.
-    let rule = crate::auto_rule::stored(tx, &stored.summary.environment_id)?;
-    let generation = rule
-        .as_ref()
-        .and_then(crate::auto_rule::opened)
-        .map(|rule| rule.generation);
-    let image_tokens = match generation {
-        None => BTreeMap::new(),
-        // A build that ended before the Store kept its token's terms was built under
-        // the rule as it stands, for the push.
-        Some(generation) => build::image_tokens(tx, &id, |token| build::ImageToken {
+    let rules = crate::auto_rule::stored(tx, &stored.summary.environment_id)?;
+    let opened: Vec<_> = rules.iter().filter_map(crate::auto_rule::opened).collect();
+    let image_tokens = build::image_tokens(tx, &id, |service, token| {
+        let rule = crate::auto_rule::naming(&opened, service)?;
+        Some(build::ImageToken {
             token,
             image: String::new(),
-            generation,
+            generation: rule.generation,
             authority: ployz_core::authority::CommitAuthority::Head,
-        })?,
-    };
+        })
+    })?;
     let verified = build::verified(tx, &id)?;
     intent.options.recreate = super::versions::recreates(tx, &id)?;
     let ran = super::versions::pinned(
@@ -302,13 +282,12 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         uploads,
         build_order,
         ended_runs,
-        rule,
+        rules,
         image_tokens,
         verified,
         ran,
         tags,
         closes,
-        free,
         admitted_prune,
     })))
 }

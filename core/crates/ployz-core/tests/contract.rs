@@ -1564,9 +1564,9 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
                 answer: AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     };
     assert_eq!(
@@ -1607,6 +1607,7 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
             container: ContainerLocator::Id(id),
             drain: Drain::try_from(250).unwrap(),
             stop: StopOptions::default(),
+            run: None,
         }
     );
     let gone: EnsureContainerRequest = serde_json::from_value(json!({

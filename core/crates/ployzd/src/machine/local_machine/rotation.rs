@@ -18,12 +18,13 @@ use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, MachineId,
-    QualifiedService, ResolvedServiceSpec, Routed, RunRotation, RunTarget,
+    QualifiedService, ResolvedServiceSpec, Routed, RunRotation, RunTarget, SlotKey,
 };
+use ployz_decide::handoff::{self, RunEffect};
 use ployz_decide::rotation::{Checked, RotationWant, decide};
 
-use super::{AdmittedSpec, Error, LocalMachine, not_found_refusal, redacted, refuse};
-use crate::docker::{ContainerRuntime, published_spec};
+use super::{AdmittedSpec, Error, LocalMachine, ServiceTurn, not_found_refusal, redacted, refuse};
+use crate::docker::{Handoff, published_spec};
 use crate::live_routes::Heard;
 use crate::mesh_peer::{confirmed_row, supersedes};
 use crate::route_acks::Membership;
@@ -36,6 +37,7 @@ struct CopyState {
     r#gen: Gen,
     rotation: CopyRotation,
     spec: ResolvedServiceSpec,
+    created_by_run: Option<DeploymentLogId>,
 }
 
 impl CopyState {
@@ -46,8 +48,18 @@ impl CopyState {
             r#gen: observed.copy_gen(),
             rotation: observed.rotation().clone(),
             spec: observed.resolved_spec.clone(),
+            created_by_run: observed.deploy_label(),
         }
     }
+}
+
+enum HandoffWrite {
+    None,
+    Mark(Handoff),
+    WhileHandedOff {
+        old: ContainerId,
+        run: DeploymentLogId,
+    },
 }
 
 /// What the LastIn guard read before the turn: each live proxy's answer about the
@@ -95,6 +107,7 @@ impl LocalMachine {
         locator: ContainerLocator,
         want: RotationWant,
         expect: Option<CopyRotation>,
+        handoff: Option<SlotKey>,
     ) -> Result<EnsuredContainer, Error> {
         let now = self.container_now(&locator).await?;
         let Some(observed) = now.present() else {
@@ -109,7 +122,18 @@ impl LocalMachine {
                 rotation_written: false,
             }),
             Checked::Refused(refusal) => Ok(refused(now, refusal)),
-            Checked::Allowed(_) => self.write(copy, want, expect, None).await,
+            Checked::Allowed(_) => {
+                let handoff = match (&want, handoff) {
+                    (RotationWant::Held(run), Some(slot)) => HandoffWrite::Mark(Handoff {
+                        old: observed.container_id,
+                        run: run.clone(),
+                        service: copy.service.clone(),
+                        slot,
+                    }),
+                    _ => HandoffWrite::None,
+                };
+                self.write(copy, (want, None), expect, None, handoff).await
+            }
         }
     }
 
@@ -118,16 +142,23 @@ impl LocalMachine {
     pub(super) async fn route_in(
         &self,
         container: RunTarget,
-        run: Option<DeploymentLogId>,
-        expect: Option<CopyRotation>,
+        (run, expect): (Option<DeploymentLogId>, Option<CopyRotation>),
+        tagged: Option<DeploymentLogId>,
         admitted: Option<AdmittedSpec>,
     ) -> Result<EnsuredContainer, Error> {
         let want = RotationWant::In { run: run.clone() };
+        let acting = super::acting_run(&container, tagged.as_ref());
         let locator = match &container {
             RunTarget::New(new) => ContainerLocator::Key(new.slot.clone()),
             RunTarget::Existing(locator) => locator.clone(),
         };
         let now = self.container_now(&locator).await?;
+        if acting.is_none()
+            && let ContainerLocator::Id(id) = &locator
+            && let Some(run) = self.docker()?.observation().open_restore(id).await?
+        {
+            return Ok(refused(now, handoff::restoring(&run)));
+        }
         let copy = match (&now, &container) {
             (ContainerNow::Present(observed), _) => CopyState::of(observed),
             (ContainerNow::Absent { .. }, RunTarget::New(new)) => CopyState {
@@ -139,6 +170,7 @@ impl LocalMachine {
                 r#gen: new.r#gen,
                 rotation: CopyRotation::Pending,
                 spec: new.resolved_spec.clone(),
+                created_by_run: new.deployment_id.clone(),
             },
             (ContainerNow::Absent { .. }, RunTarget::Existing(_)) => {
                 return Ok(refused(now, not_found_refusal(&locator)));
@@ -153,7 +185,18 @@ impl LocalMachine {
         };
         let met = match checked {
             Checked::Refused(refusal) => return Ok(refused(now, refusal)),
-            Checked::Met => true,
+            Checked::Met => {
+                if let Some(run) = &acting
+                    && self
+                        .docker()?
+                        .observation()
+                        .run_refused(run, &copy.service)
+                        .await?
+                {
+                    return Ok(refused(now, handoff::refusal(run)));
+                }
+                true
+            }
             Checked::Allowed(_) => false,
         };
         // A copy already In still runs: Met only skips the rotation write.
@@ -165,8 +208,10 @@ impl LocalMachine {
                         run: run.clone(),
                         expect: expect.clone(),
                     },
+                    run: tagged,
                 },
                 admitted,
+                None,
             )
             .await?;
         if met {
@@ -214,7 +259,71 @@ impl LocalMachine {
             spec: copy.spec,
             ..CopyState::of(observed)
         };
-        self.write(copy, want, expect, Some(health)).await
+        self.write(
+            copy,
+            (want, acting),
+            expect,
+            Some(health),
+            HandoffWrite::None,
+        )
+        .await
+    }
+
+    pub(super) async fn restore_in(
+        &self,
+        old: ContainerId,
+        run: DeploymentLogId,
+    ) -> Result<EnsuredContainer, Error> {
+        let locator = ContainerLocator::Id(old);
+        let now = self.container_now(&locator).await?;
+        let Some(observed) = now.present() else {
+            return Ok(refused(now, not_found_refusal(&locator)));
+        };
+        let health = self
+            .settle_health(&old, &observed.resolved_spec, None)
+            .await?;
+        if health != HealthVerdict::Healthy {
+            return Ok(EnsuredContainer::Ensured {
+                now: redacted(self.container_now(&locator).await?),
+                health: Some(health),
+                verified: None,
+                rotation_written: false,
+            });
+        }
+        let want = RotationWant::In {
+            run: Some(run.clone()),
+        };
+        let expect = Some(CopyRotation::Held(run.clone()));
+        self.write(
+            CopyState::of(observed),
+            (want, None),
+            expect,
+            Some(health),
+            HandoffWrite::WhileHandedOff { old, run },
+        )
+        .await
+    }
+
+    pub(super) async fn take_out_replacement(
+        &self,
+        replacement: ContainerId,
+        old: ContainerId,
+        run: DeploymentLogId,
+    ) -> Result<EnsuredContainer, Error> {
+        let locator = ContainerLocator::Id(replacement);
+        let now = self.container_now(&locator).await?;
+        let Some(observed) = now.present() else {
+            return Ok(refused(now, not_found_refusal(&locator)));
+        };
+        let expect = Some(CopyRotation::Held(run.clone()));
+        self.write(
+            CopyState::of(observed),
+            (RotationWant::Out { allow_empty: true }, None),
+            expect,
+            None,
+            HandoffWrite::WhileHandedOff { old, run },
+        )
+        .await
     }
 
     /// Starts an existing copy of `service` for an In want, as [`start_fenced`] does,
@@ -223,15 +332,21 @@ impl LocalMachine {
         &self,
         service: QualifiedService,
         id: ContainerId,
-        run: Option<DeploymentLogId>,
-        expect: Option<CopyRotation>,
+        (run, expect): (Option<DeploymentLogId>, Option<CopyRotation>),
+        acting: Option<DeploymentLogId>,
         switch: Option<super::SwitchGuard>,
     ) -> Result<Option<ContainerRefusal>, Error> {
-        self.finish_service(&service, move |local| async move {
+        self.finish_service(&service.clone(), move |local| async move {
             let _switch = switch;
-            let containers = local.docker()?;
             local.refuse_operator_hook(&id).await?;
-            start_fenced(&local, containers, &id, run, expect.as_ref()).await
+            start_fenced(
+                &local,
+                &service,
+                &id,
+                (run, expect.as_ref()),
+                acting.as_ref(),
+            )
+            .await
         })
         .await
     }
@@ -241,9 +356,10 @@ impl LocalMachine {
     async fn write(
         &self,
         copy: CopyState,
-        want: RotationWant,
+        (want, acting): (RotationWant, Option<DeploymentLogId>),
         expect: Option<CopyRotation>,
         health: Option<HealthVerdict>,
+        handoff: HandoffWrite,
     ) -> Result<EnsuredContainer, Error> {
         let id = copy
             .id
@@ -294,9 +410,61 @@ impl LocalMachine {
                         ..copy
                     };
                     let to = match local.check(&copy, &want, expect.as_ref(), reads).await? {
-                        Checked::Met => return Ok(Written::Met),
+                        Checked::Met => {
+                            if let Some(run) = &acting
+                                && containers
+                                    .observation()
+                                    .run_refused(run, &copy.service)
+                                    .await?
+                            {
+                                return Ok(Written::Refused(handoff::refusal(run)));
+                            }
+                            return Ok(Written::Met);
+                        }
                         Checked::Refused(refusal) => return Ok(Written::Refused(refusal)),
                         Checked::Allowed(to) => to,
+                    };
+                    let effect = match (&want, &handoff) {
+                        (_, HandoffWrite::WhileHandedOff { .. })
+                        | (RotationWant::Out { .. }, _) => None,
+                        (RotationWant::Held(run), _) => Some(RunEffect::Hold { run }),
+                        (RotationWant::In { .. }, _) => Some(RunEffect::bring_up(
+                            acting.as_ref(),
+                            copy.created_by_run.as_ref(),
+                            &copy.rotation,
+                        )),
+                    };
+                    if let Some(run) = effect.and_then(RunEffect::fenced_run)
+                        && containers
+                            .observation()
+                            .run_refused(run, &copy.service)
+                            .await?
+                    {
+                        return Ok(Written::Refused(handoff::refusal(run)));
+                    }
+                    if let Some(RunEffect::PublishPending { .. } | RunEffect::BringUpUnclaimed) =
+                        effect
+                        && let Some(run) = containers.observation().open_restore(&id).await?
+                    {
+                        return Ok(Written::Refused(handoff::restoring(&run)));
+                    }
+                    let mark = match handoff {
+                        HandoffWrite::None => None,
+                        HandoffWrite::Mark(mark) => Some(mark),
+                        HandoffWrite::WhileHandedOff { old, run } => {
+                            if containers
+                                .observation()
+                                .handoff(&old)
+                                .await?
+                                .is_none_or(|handoff| handoff.run != run)
+                            {
+                                return Ok(Written::Refused(refuse(
+                                    ContainerRefusalReason::RotationMismatch,
+                                    "the hand-off ended before this step of the Restore",
+                                )));
+                            }
+                            None
+                        }
                     };
                     if let RotationWant::In { .. } = want {
                         let runtime = containers.observation().inspect_runtime(&id).await?;
@@ -304,7 +472,7 @@ impl LocalMachine {
                             return Ok(Written::NotRunning(runtime));
                         }
                     }
-                    turn.write(&to).await?;
+                    turn.write(&to, mark.as_ref()).await?;
                     Ok(Written::Wrote)
                 }
             })
@@ -738,16 +906,20 @@ fn is_sibling(copy: &CopyState, observed: &ContainerObservation) -> bool {
 /// against this Machine's record, so a refused In starts nothing. The caller holds the
 /// copy's Service claim.
 pub(super) async fn start_fenced(
-    local: &crate::machine::local_machine::Checked,
-    containers: &ContainerRuntime,
+    local: &ServiceTurn,
+    service: &QualifiedService,
     id: &ContainerId,
-    run: Option<DeploymentLogId>,
-    expect: Option<&CopyRotation>,
+    (run, expect): (Option<DeploymentLogId>, Option<&CopyRotation>),
+    acting: Option<&DeploymentLogId>,
 ) -> Result<Option<ContainerRefusal>, Error> {
+    let containers = local.docker()?;
     let turn = containers.lifecycle().rotation_turn(id).await?;
     match decide(turn.rotation(), &RotationWant::In { run }, expect) {
         Checked::Refused(refusal) => return Ok(Some(refusal)),
         Checked::Met | Checked::Allowed(_) => {}
+    }
+    if let Some(refusal) = super::restored_start(local, service, id, acting).await? {
+        return Ok(Some(refusal));
     }
     local.start_checked(containers, id).await?;
     drop(turn);

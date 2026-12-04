@@ -129,6 +129,7 @@ pub async fn github_start(
     };
     let deployment = for_build(&built.input, &id.service)?;
     let commit = built.commit;
+    let reuses_only = built.reuses_only;
     let mut receipt: Option<BuildReceipt> = built
         .receipt
         .and_then(|receipt| serde_json::from_value(receipt).ok());
@@ -151,10 +152,22 @@ pub async fn github_start(
         }
         Err(error) => Err(error),
     };
+    let mut refused = None;
+    if reuses_only && !matches!(outside, Ok(OutsideBuild::Reuse { .. })) {
+        refused = Some(GithubEnd::Failed {
+            message: match &outside {
+                Err(error) => format!(
+                    "Cloud couldn't read your Servers: {}",
+                    error_chain::row(error)
+                ),
+                Ok(_) => ployz_store::IMAGE_GONE.to_owned(),
+            },
+        });
+    }
     // Any other build under the rule is for the platforms it signed, when those are what
     // the Service's Servers run.
-    let mut refused = None;
     if let Some(rule) = approved
+        && refused.is_none()
         && let Some(github) = rule.source.github()
         && !matches!(outside, Ok(OutsideBuild::Reuse { .. }))
     {
@@ -449,6 +462,10 @@ pub struct RuleCheckIn {
     /// of the branch head and every Server checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<ployz_core::authority::Signed<ployz_core::authority::CommitApproval>>,
+    /// A person's pick of the commit under the rule, for the Services it names, which the
+    /// runner claims in place of the branch head and every Server checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<ployz_core::authority::Signed<ployz_core::authority::SelectedCommit>>,
 }
 
 /// What [`github_rule_check_ins`] answers: one check-in per build the run took that
@@ -513,6 +530,7 @@ pub async fn github_rule_check_ins(
                     attest,
                     service: id.service,
                     approval: built.approval,
+                    selected: built.selected,
                 })
             });
         match taken {
@@ -1126,7 +1144,6 @@ pub async fn github_finish(
                             platforms: platforms.to_vec(),
                             location: "build-grant".to_owned(),
                         },
-                        free: None,
                     };
                     GithubEnd::Built {
                         receipt: serde_json::to_value(receipt).expect("a build receipt is JSON"),

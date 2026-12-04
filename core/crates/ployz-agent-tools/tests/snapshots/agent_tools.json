@@ -292,7 +292,7 @@
             "properties": {
               "autoDeploy": {
                 "default": true,
-                "description": "Deploy the Environment's Saved State on each GitHub App push to its branch. Takes effect at once.",
+                "description": "Deploy the Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
                 "examples": [
                   false
                 ],
@@ -1783,8 +1783,8 @@
             "type": "array"
           },
           "at": {
-            "description": "As latest, for the one Service named, at this digest of its image's repository.",
-            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The one Service named, at this full commit SHA or image digest.",
+            "pattern": "^([0-9a-f]{40}|sha256:[0-9a-f]{64})$",
             "type": "string"
           },
           "environment": {

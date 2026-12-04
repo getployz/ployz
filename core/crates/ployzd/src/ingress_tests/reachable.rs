@@ -71,6 +71,7 @@ fn copy(suffix: u8, machine: MachineId, rotation: CopyRotation) -> ContainerObse
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }

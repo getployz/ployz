@@ -199,12 +199,10 @@ pub fn pinned(store: &ConfigStore, automated: &Automated, service: &str) -> Opti
         .map(String::from)
 }
 
-/// Sign `generation` of a registry rule for `<host>/acme/worker` over Service worker's
-/// settings as they are Saved.
 pub fn signed_registry_rule_on(
     store: &ConfigStore,
     who: &Actor,
-    generation: u64,
+    (id, generation): (u8, u64),
     host: &str,
 ) -> Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>> {
     use ployz_core::authority::rule::{RegistrySource, RuleService, RuleSource, template};
@@ -227,7 +225,7 @@ pub fn signed_registry_rule_on(
     let rule = AutoDeployRule {
         proposal: None,
         cluster: ployz_core::SealingPublicKey::from_bytes([3; 32]),
-        rule: RuleId::from_bytes([5; 16]),
+        rule: RuleId::from_bytes([id; 16]),
         generation,
         namespace: view.namespace.clone(),
         machines: Vec::new(),
@@ -276,7 +274,7 @@ pub fn registry_worker(store: &ConfigStore, who: &Actor) -> String {
         super::sealed_login_for("ghcr.io", "worker"),
     );
     publish(store, who);
-    let rule = signed_registry_rule_on(store, who, 1, "ghcr.io");
+    let rule = signed_registry_rule_on(store, who, (5, 1), "ghcr.io");
     let staged: crate::RuleView = store
         .read(
             who,
@@ -299,6 +297,7 @@ pub fn registry_worker(store: &ConfigStore, who: &Actor) -> String {
                     rule,
                     births: Default::default(),
                     prior: None,
+                    withdrawals: Vec::new(),
                 }),
             }),
             &Trusted::default(),
@@ -322,6 +321,8 @@ pub fn registry_worker(store: &ConfigStore, who: &Actor) -> String {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -440,6 +441,7 @@ pub fn approve_push_rule(store: &ConfigStore, who: &Actor) {
                     rule,
                     births: Default::default(),
                     prior: None,
+                    withdrawals: Vec::new(),
                 }),
             }),
             &permitted,

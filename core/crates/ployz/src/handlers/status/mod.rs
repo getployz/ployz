@@ -379,10 +379,11 @@ fn status_record(status: &Status) -> Fields {
                 | Subject::StaleAddress { service, .. }
                 | Subject::NotServing { service, .. }
                 | Subject::LeftPending { service, .. }
+                | Subject::StoppedForDeploy { service, .. }
                 | Subject::NoCopies { service },
             ) => Cow::Owned(crate::ui::escaped(&service.name.to_string())),
             Some(
-                Subject::Down { machine }
+                Subject::Away { machine }
                 | Subject::DiskFull { machine, .. }
                 | Subject::UnderBuildFloor { machine, .. },
             ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),

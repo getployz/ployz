@@ -101,6 +101,8 @@ fn admit(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )
@@ -5076,7 +5078,7 @@ fn each_service_builds_from_its_own_upload_and_cloud_keeps_it() {
                     .map(|name| ServiceName::parse(*name).unwrap())
                     .collect(),
                 version: None,
-                upload,
+                upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5085,6 +5087,8 @@ fn each_service_builds_from_its_own_upload_and_cloud_keeps_it() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -5183,7 +5187,7 @@ fn deploy_sent(store: &ConfigStore, who: &Actor, n: u8, upload: Option<char>) ->
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
-                upload: upload.map(digested),
+                upload: upload.map(digested).map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5192,6 +5196,8 @@ fn deploy_sent(store: &ConfigStore, who: &Actor, n: u8, upload: Option<char>) ->
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -5304,7 +5310,7 @@ fn a_reupload_stays_kept_whether_a_retry_of_an_older_upload_comes_before_or_afte
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
-                        upload,
+                        upload: upload.map(Box::new),
                         accept_volume_loss: Vec::new(),
                         message: None,
                         prune: false,
@@ -5313,6 +5319,8 @@ fn a_reupload_stays_kept_whether_a_retry_of_an_older_upload_comes_before_or_afte
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &Trusted::default(),
                 )
@@ -5364,56 +5372,6 @@ fn a_reupload_stays_kept_whether_a_retry_of_an_older_upload_comes_before_or_afte
     }
 }
 
-/// A Service built from an upload that reaches no data builds free, as a Git one does,
-/// though its spec lowers only once the runner built it: the claim judges it as its
-/// upload builds it. An Image Service never builds.
-#[test]
-fn an_uploaded_service_that_reaches_no_data_builds_free() {
-    let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &CreateService {
-                id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000005").unwrap(),
-                environment: EnvironmentRef::default(),
-                name: ServiceName::parse("app").unwrap(),
-                image: None,
-                template: None,
-            },
-        )
-        .unwrap();
-    store
-        .write_trusted(
-            &who,
-            &Admit::Deploy(Deploy {
-                id: id(1),
-                environment: EnvironmentRef::default(),
-                services: Vec::new(),
-                version: None,
-                upload: Some(UploadedSource {
-                    digest: ployz_core::UploadDigest::parse("d".repeat(64)).unwrap(),
-                    base: None,
-                    uploader: None,
-                }),
-                accept_volume_loss: Vec::new(),
-                message: None,
-                prune: false,
-                no_prune: false,
-                versions: Vec::new(),
-                copies: Vec::new(),
-                recreate: Vec::new(),
-                rule: None,
-            }),
-            &ployz_store::Trusted::default(),
-        )
-        .unwrap();
-    let claimed = store.claim(&id(1), &runner("runner-a")).unwrap();
-    assert_eq!(
-        claimed.free,
-        std::collections::BTreeSet::from([ServiceName::parse("app").unwrap()])
-    );
-}
-
 #[test]
 fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back() {
     let (store, who) = shop();
@@ -5445,7 +5403,7 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
-                upload,
+                upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5454,6 +5412,8 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -5580,7 +5540,7 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 environment: staging,
                 services: Vec::new(),
                 version: None,
-                upload: Some(upload),
+                upload: Some(Box::new(upload)),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5589,6 +5549,8 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -5627,7 +5589,7 @@ fn cloud_names_the_uploader_and_uploaded_builds_report_like_git_ones() {
             services: Vec::new(),
             version: None,
             // A caller can't name the uploader: only Cloud's authentication does.
-            upload: Some(upload(Some("mallory"))),
+            upload: Some(Box::new(upload(Some("mallory")))),
             accept_volume_loss: Vec::new(),
             message: None,
             prune: false,
@@ -5636,6 +5598,8 @@ fn cloud_names_the_uploader_and_uploaded_builds_report_like_git_ones() {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }));
         // Cloud names who acts and what they hold; the Deployment records them as its
         // admitter and uploader.
@@ -5723,6 +5687,8 @@ fn a_deploy_message_shows_on_the_deployment_and_its_retry() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
     };
@@ -5776,7 +5742,7 @@ fn deploying_a_service_with_nothing_to_run_is_refused_naming_it() {
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
     assert_eq!(
         refused.message,
-        "blank has nothing to run yet: add an image, connect a repository, or run ployz up in its directory"
+        "blank has nothing to run yet: add an image or connect a repository"
     );
     assert_eq!(refused.details["service"], "blank");
     // Deploying other Services leaves it out.
@@ -6246,6 +6212,8 @@ fn deploy_choosing(
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     choose(&mut deploy);
     store.write_trusted(who, &Admit::Deploy(deploy), trusted)
@@ -6776,6 +6744,8 @@ fn agent_deploys_only(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted {
             approval,
@@ -6812,11 +6782,11 @@ fn agent_deploys_upload(
             environment: EnvironmentRef::default(),
             services: Vec::new(),
             version: None,
-            upload: Some(UploadedSource {
+            upload: Some(Box::new(UploadedSource {
                 digest: ployz_core::UploadDigest::parse(upload.to_string().repeat(64)).unwrap(),
                 base: None,
                 uploader: None,
-            }),
+            })),
             accept_volume_loss: Vec::new(),
             message: None,
             prune: false,
@@ -6825,6 +6795,8 @@ fn agent_deploys_upload(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted {
             approval,
@@ -8218,7 +8190,7 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
                     environment: EnvironmentRef::default(),
                     services: vec![ServiceName::parse("web").unwrap()],
                     version: None,
-                    upload: upload.map(digested),
+                    upload: upload.map(digested).map(Box::new),
                     accept_volume_loss: Vec::new(),
                     message: None,
                     prune: false,
@@ -8227,6 +8199,8 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -8294,7 +8268,7 @@ fn verifier_a_failed_upload_keeps_the_upload_a_partial_retry_applied() {
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 version: None,
-                upload: Some(digested('c')),
+                upload: Some(Box::new(digested('c'))),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -8303,6 +8277,8 @@ fn verifier_a_failed_upload_keeps_the_upload_a_partial_retry_applied() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -8340,7 +8316,7 @@ fn verifier_a_successful_no_op_retry_keeps_the_service_on_the_retried_upload() {
                     environment: EnvironmentRef::default(),
                     services: vec![ServiceName::parse("web").unwrap()],
                     version: None,
-                    upload: upload.map(digested),
+                    upload: upload.map(digested).map(Box::new),
                     accept_volume_loss: Vec::new(),
                     message: None,
                     prune: false,
@@ -8349,6 +8325,8 @@ fn verifier_a_successful_no_op_retry_keeps_the_service_on_the_retried_upload() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -9151,6 +9129,7 @@ fn a_deploy_plan_lowers_exactly_what_its_runner_is_handed() {
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -9171,6 +9150,8 @@ fn a_deploy_plan_lowers_exactly_what_its_runner_is_handed() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -9209,6 +9190,7 @@ fn redeploy_plan(store: &ConfigStore, who: &Actor, source: u8) -> ployz_store::P
                 services: Vec::new(),
                 target: true,
                 deployment: Some(id(source)),
+                at: Default::default(),
             },
         )
         .unwrap()
@@ -9236,6 +9218,7 @@ fn a_redeploy_plan_lowers_what_its_runner_is_handed_whatever_was_saved_since() {
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -9298,6 +9281,7 @@ fn a_redeploy_plan_names_no_services_and_only_a_deployment_of_its_environment() 
                 services,
                 target: true,
                 deployment: Some(id(source)),
+                at: Default::default(),
             },
         )
     };
@@ -9319,6 +9303,7 @@ fn a_plan_lowers_its_target_only_when_asked() {
                 services: Vec::new(),
                 target: false,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -9344,6 +9329,7 @@ fn a_narrowed_plan_lowers_only_the_services_it_ships() {
                     services,
                     target: true,
                     deployment: None,
+                    at: Default::default(),
                 },
             )
             .unwrap();
@@ -10061,6 +10047,7 @@ fn signed_spec(
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -10196,6 +10183,8 @@ fn admit_with(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )
@@ -10534,6 +10523,8 @@ fn admit_services(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )
@@ -10601,6 +10592,8 @@ fn a_key_that_signs_only_the_service_it_deploys_ships_a_service_it_references_un
                     copies: Vec::new(),
                     recreate,
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -10651,6 +10644,8 @@ fn a_retry_of_a_rotation_recreates_what_the_rotation_did() {
                 }],
                 recreate: vec![web.clone()],
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -10687,6 +10682,7 @@ fn a_deploy_of_one_service_runs_each_version_its_plan_asks_a_device_to_sign() {
                 services: vec![ServiceName::parse("web").unwrap()],
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -10844,50 +10840,6 @@ fn a_deploy_keeps_only_versions_of_its_own_services_and_never_replaces_a_kept_on
     assert!(kept.contains(&later.statement), "{kept:?}");
 }
 
-/// A drained copy carries the Free receipt of the image it runs, though a later free
-/// Build of the Service gave another; an image no free Build gave carries none.
-#[test]
-fn a_drain_reads_the_free_receipt_of_the_image_a_copy_runs() {
-    let (store, who) = shop();
-    admit(&store, &who, 1, &[], None).unwrap();
-    let a = runner("runner-a");
-    store.claim(&id(1), &a).unwrap();
-    let image = |hex: &str| format!("sha256:{}", hex.repeat(64));
-    let free = |hex: &str| json!({"image": image(hex), "mac": "b".repeat(64)});
-    let web = ServiceName::parse("web").unwrap();
-    for hex in ["1", "2"] {
-        let receipt = json!({"fingerprint": "f".repeat(64), "free": free(hex)});
-        store
-            .record(
-                &id(1),
-                &a,
-                RunEvidence::Built([(web.clone(), receipt)].into()),
-            )
-            .unwrap();
-    }
-    let digest = signed_spec(&store, &who, "web", P1);
-    let read = |hex: &str| {
-        store
-            .read(
-                &who,
-                &ployz_store::VersionsQuery {
-                    namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
-                    service: web.clone(),
-                    digest,
-                    image: Some(
-                        ployz_core::authority::BuiltImageDigest::parse(&image(hex)).unwrap(),
-                    ),
-                },
-            )
-            .unwrap()
-            .free
-    };
-    for hex in ["1", "2"] {
-        assert_eq!(read(hex), Some(serde_json::from_value(free(hex)).unwrap()));
-    }
-    assert_eq!(read("3"), None);
-}
-
 /// Leave Deployment `n` as 0049 leaves one admitted before the Store kept what each
 /// Deployment ran.
 fn legacy(url: &str, n: u8) {
@@ -10993,6 +10945,7 @@ fn plan_at(store: &ConfigStore, who: &Actor, environment: EnvironmentRef) -> plo
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap()
@@ -11050,38 +11003,23 @@ fn unsigned(store: &ConfigStore, who: &Actor) -> Vec<(String, ployz_store::Needs
 }
 
 #[test]
-fn a_plan_asks_to_sign_a_service_that_reaches_data_until_a_kept_version_covers_its_run() {
+fn a_plan_asks_to_sign_each_service_until_a_kept_version_covers_its_run() {
     let (store, who) = shop();
     data_volume(&store, &who);
-    // api reaches nothing a Server keeps from Cloud.
+    let api = ("api".to_owned(), ployz_store::Needs::Version);
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api.clone()]
     );
     admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
     apply(&store, 1);
     // web runs its tag as #1 pinned it, which its kept version covers.
     set_replicas(&store, &who, "api", 2);
-    assert_eq!(unsigned(&store, &who), []);
+    assert_eq!(unsigned(&store, &who), std::slice::from_ref(&api));
     set(&store, &who, "web.env.GREETING", json!("hello"));
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
-    );
-}
-
-/// Once a person signed web, every Server keeps its name for a signed Container, so a
-/// later Deploy asks to sign it even though it reaches no data.
-#[test]
-fn a_plan_asks_to_sign_a_service_that_ran_signed_though_it_reaches_no_data() {
-    let (store, who) = shop();
-    assert_eq!(unsigned(&store, &who), []);
-    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
-    apply(&store, 1);
-    set(&store, &who, "web.env.GREETING", json!("hello"));
-    assert_eq!(
-        unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api]
     );
 }
 
@@ -11094,14 +11032,15 @@ fn a_plan_asks_for_a_digest_for_a_tag_pulled_with_a_login() {
         "web.registryCredential",
         ployz_store::testing::sealed_login("pull-token"),
     );
+    let api = ("api".to_owned(), ployz_store::Needs::Version);
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Digest)]
+        [("web".to_owned(), ployz_store::Needs::Digest), api.clone()]
     );
     set(&store, &who, "web.image", json!(P1));
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api]
     );
 }
 
@@ -11779,6 +11718,8 @@ fn admit_copies(
             copies,
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )

@@ -467,7 +467,7 @@ fn unique_name(snapshot: &DeploySnapshot, machine: &Machine) -> Option<MachineNa
 }
 
 impl Planned {
-    pub(crate) fn fits(&self, snapshot: &DeploySnapshot, free: bool) -> Result<(), MoveRefusal> {
+    pub(crate) fn fits(&self, snapshot: &DeploySnapshot) -> Result<(), MoveRefusal> {
         if self.already_in_on_to.is_some() {
             return Ok(());
         }
@@ -480,7 +480,6 @@ impl Planned {
             &self.share_on_to,
             &service.namespace,
             &onto,
-            free,
         )
         .map(drop)
         .map_err(|reason| MoveRefusal::DoesNotFit {
@@ -502,7 +501,7 @@ impl Client {
             let machines = self.machines().await?;
             let snapshot = self.deploy_snapshot(machines).await?;
             let planned = plan(&snapshot, service, to, from)?;
-            planned.fits(&snapshot, false)?;
+            planned.fits(&snapshot)?;
             Ok::<_, MoveRefusal>(planned)
         };
         match planned.await {
@@ -517,12 +516,10 @@ impl Client {
     pub(crate) async fn move_choices(
         &mut self,
         service: &ServiceSelector,
-        approvals: Approvals,
     ) -> Result<Vec<MoveSource>, MoveRefusal> {
         let machines = self.machines().await?;
         let (seen, unread) = self.deploy_snapshot(machines).await?.without_unread();
         let unanswered = !unread.is_empty();
-        let approved = Approved::new(self.clone(), approvals);
         let mut sources = Vec::new();
         for source in move_sources(&seen, &unread, service)? {
             let source = seen.machine(source).expect("a source is in the snapshot");
@@ -534,7 +531,7 @@ impl Client {
                 } else {
                     let to = MachineTarget::from(&target.machine.id);
                     let fits = match plan(&seen, service, &to, Some(&from)) {
-                        Ok(planned) => self.fits_carried(&seen, &planned, &approved).await,
+                        Ok(planned) => planned.fits(&seen),
                         Err(refusal) => Err(refusal),
                     };
                     match destination_refused(fits)? {
@@ -568,7 +565,7 @@ impl Client {
         let snapshot = self.deploy_snapshot(machines).await?;
         let planned = plan(&snapshot, service, to, from)?;
         let mut approved = Approved::new(self.clone(), approvals);
-        self.fits_carried(&snapshot, &planned, &approved).await?;
+        planned.fits(&snapshot)?;
         if cancellation.is_cancelled() {
             return Err(MoveRefusal::Cancelled);
         }
@@ -626,18 +623,6 @@ impl Client {
             old,
             avoids: planned.avoids.filter(|_| confirmed || !finishing),
         })
-    }
-
-    async fn fits_carried(
-        &self,
-        snapshot: &DeploySnapshot,
-        planned: &Planned,
-        approved: &Approved,
-    ) -> Result<(), MoveRefusal> {
-        let free = approved
-            .carries_free(&planned.copy.namespace, &planned.copy.resolved_spec)
-            .await;
-        planned.fits(snapshot, free)
     }
 }
 

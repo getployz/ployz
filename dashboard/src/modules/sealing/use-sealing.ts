@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ClientSealedValue, SecretValue } from "@ployz/sdk";
-import { sealedValueProblem, sealValue } from "@ployz/sdk/authority";
 import { freshSealing, sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import { SealError } from "#/modules/sealing/seal-error";
 
@@ -44,6 +43,7 @@ async function sealer(queryClient: QueryClient, organizationSlug: string): Promi
   const fresh = await freshSealing(queryClient, organizationSlug, () => new SealError(UNREAD));
   const { sealing, organizationId } = fresh;
   if (sealing.state === "no_server") throw new SealError(NO_SERVER);
+  const { sealedValueProblem, sealValue } = await import("@ployz/sdk/authority");
   const seal = async ({ key, value, target }: SealItem): Promise<ClientSealedValue> => {
     const problem = sealedValueProblem(key, value);
     if (problem !== null) throw new SealError(problem);

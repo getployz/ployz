@@ -12,7 +12,6 @@ import { asRecord, asString, canonicalJson, projectJsonValue } from "#/lib/json"
 import type { JsonObject, JsonValue } from "#/db/tables";
 import { type CallOrigin, FEEDBACK_TYPES, recordAgentCall, reporterOf, SENTIMENTS, sessionIdOf, type WhatHappened } from "#/modules/agent/agent-calls.server";
 import { grantClaimsOf, oauthCaller } from "#/modules/identity/caller.server";
-import { claimUrlFor } from "#/modules/sandbox/claim-required.server";
 import { ORGANIZATION_TOKEN_PREFIX } from "#/modules/identity/organization-token.server";
 import { REQUEST_KEY_HEADER, requestKeyOf } from "#/modules/operations/keyed.server";
 import { MCP_SCOPES, mcpEndpoints } from "#/modules/agent/mcp-auth.server";
@@ -62,8 +61,7 @@ const toolValidates: jsonSchemaValidator = {
 type Run = <A, E>(effect: Effect.Effect<A, E, RemoteServices>) => Promise<A>;
 type RemoteServices =
   | Effect.Services<ReturnType<typeof runAgentCall>>
-  | Effect.Services<ReturnType<typeof oauthCaller>>
-  | Effect.Services<ReturnType<typeof claimUrlFor>>;
+  | Effect.Services<ReturnType<typeof oauthCaller>>;
 
 /**
  * What every result's `structuredContent` holds, as `text` and `resultOf` write it; an answer's own fields stay open.
@@ -84,15 +82,6 @@ const RESULT: JsonObject = {
       },
       required: ["code", "message"],
     },
-    claim_required: {
-      type: "object",
-      description: "A human must claim the Organization before the call can run.",
-      properties: {
-        message: { type: "string", description: "Why the call needs a claimed Organization." },
-        url: { type: "string", description: "Where a person claims it." },
-      },
-      required: ["message", "url"],
-    },
   },
   required: ["ok"],
 };
@@ -100,17 +89,8 @@ const RESULT: JsonObject = {
 const text = (body: JsonObject, isError: boolean): CallToolResult =>
   ({ isError, content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body });
 
-type Claim = { message: string; url: string };
-
-const resultOf = (tool: string, result: AgentResult, key: string, link: () => string, claim: Claim | null): CallToolResult => {
+const resultOf = (tool: string, result: AgentResult, key: string, link: () => string): CallToolResult => {
   const { outcome } = result;
-  if (claim !== null) {
-    return {
-      isError: true,
-      content: [{ type: "text", text: `${claim.message} A human must claim it first: open ${claim.url} and sign in with GitHub, then call this tool again.` }],
-      structuredContent: { ok: false, claim_required: claim, request_key: key },
-    };
-  }
   const answer = tool === "proposal_present" && result.held?.status === "presented" ? withCard(outcome, link()) : outcome;
   return text(asRecord({ ...answer, request_key: key }) ?? { ok: outcome.ok, request_key: key }, !outcome.ok);
 };
@@ -256,9 +236,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
           requestState: await asking.codec.mint({ proposal_id: result.held.proposal_id, tool: tool.name, input_digest: digest, request_key: key }, ctx),
         });
       }
-      const refused = "refusal" in result.outcome ? result.outcome.refusal : null;
-      const claim = refused?.code === "claim_required" ? { message: refused.message, url: await run(claimUrlFor(caller.organization.id)) } : null;
-      return resultOf(tool.name, result, key, link, claim);
+      return resultOf(tool.name, result, key, link);
     });
   }
   server.registerTool(FEEDBACK_TOOL, {

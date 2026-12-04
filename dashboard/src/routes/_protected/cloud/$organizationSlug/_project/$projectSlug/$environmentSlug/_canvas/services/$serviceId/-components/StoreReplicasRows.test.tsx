@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import type { SharedRegion } from "#/modules/config-store/deploy-waits";
-import { regionOptions } from "#/modules/machines/server-regions";
+import { regionOptions } from "#/modules/machines/server-region-rules";
 import { StoreReplicasRows } from "./StoreReplicasRows";
 
 let servers: { name: string; region: string; labels?: Record<string, string> }[] = [];

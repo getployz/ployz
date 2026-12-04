@@ -423,6 +423,7 @@ mod plan {
         HealthObservation, LocalMachinePhase, MachineId, Namespace, NewContainer,
         ResolvedServiceSpec, RunRotation, RunTarget, ServiceName, SlotKey, StopOptions,
     };
+    use ployz_decide::handoff::StopBy;
     use serde_json::json;
 
     use super::super::{ContainerStep, plan_container};
@@ -479,6 +480,7 @@ mod plan {
                 log_driver: None,
                 admission: None,
                 replaced_by: None,
+                handed_off: None,
             })
             .unwrap(),
         )
@@ -516,6 +518,7 @@ mod plan {
                 ..new_container("img")
             }),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -537,7 +540,6 @@ mod plan {
             answer: ployz_core::AnswerWhen::Started,
             image_id: None,
             replaces: None,
-            free_receipt: None,
         }
     }
 
@@ -545,6 +547,7 @@ mod plan {
         ContainerWant::Running {
             container: RunTarget::New(new_container(image)),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -552,6 +555,7 @@ mod plan {
         ContainerWant::Running {
             container: RunTarget::Existing(ContainerLocator::Id(id('a'))),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -560,6 +564,7 @@ mod plan {
             container: ContainerLocator::Id(id('a')),
             drain: Drain::DEFAULT,
             stop: StopOptions::default(),
+            run: None,
         }
     }
 
@@ -604,9 +609,17 @@ mod plan {
                     id: id('a'),
                     drain: Drain::DEFAULT,
                     stop: StopOptions::default(),
+                    by: StopBy::Person,
                 },
             ),
-            (stopped(), exited("img"), ContainerStep::Hold(id('a'))),
+            (
+                stopped(),
+                exited("img"),
+                ContainerStep::Hold {
+                    id: id('a'),
+                    by: StopBy::Person,
+                },
+            ),
             (gone(), absent(), ContainerStep::Done),
             (
                 ContainerWant::Gone {
@@ -795,6 +808,7 @@ mod plan {
                     id: id('a'),
                     drain: Drain::DEFAULT,
                     stop: StopOptions::default(),
+                    by: StopBy::Person,
                 }
             );
             assert_eq!(
@@ -871,7 +885,13 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
 
     assert!(matches!(
         local
-            .create_and_start(new.clone(), Runs::Spec, None, admitted.clone(), None)
+            .create_and_start(
+                new.clone(),
+                Runs::Spec,
+                (None, None),
+                admitted.clone(),
+                None
+            )
             .await
             .unwrap(),
         super::Made::Acted(_, None)
@@ -891,7 +911,7 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
     }
     assert!(matches!(
         local
-            .create_and_start(new, Runs::Spec, None, admitted, None)
+            .create_and_start(new, Runs::Spec, (None, None), admitted, None)
             .await
             .unwrap(),
         super::Made::Acted(_, None)
@@ -992,6 +1012,7 @@ mod settled {
         ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -1704,60 +1725,6 @@ esac
             .count()
     }
 
-    /// A free create whose request read the name before a signed create kept it, then
-    /// waited for its turn: it reads the name again in that turn, and makes nothing.
-    #[tokio::test]
-    async fn a_free_create_reads_the_kept_name_again_in_its_turn() {
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        fake.images.lock().unwrap().insert(
-            "nginx:1.29-alpine".into(),
-            Some(format!("sha256:{}", "b".repeat(64))),
-        );
-        let mut new = new_container("settled");
-        new.resolved_spec.container.image = "nginx:1.29-alpine".into();
-        let want = run(new);
-        let admitted = local
-            .clone()
-            .at_operator_scope()
-            .admit_spec(&want, None, &[], crate::machine::Admit::Record)
-            .await
-            .unwrap();
-        assert!(admitted.as_ref().is_some_and(|spec| !spec.signed()));
-        let api = ployz_core::QualifiedService::parse("app/api").unwrap();
-        local
-            .replicated()
-            .unwrap()
-            .keep_signed_service(&api)
-            .await
-            .unwrap();
-
-        let reply = local.ensure_container(want, admitted).await;
-
-        assert!(
-            matches!(
-                reply,
-                Err(super::super::Error::DeployRefused(
-                    ployz_core::authority::AuthorityRefusal::SignedName { ref service }
-                )) if *service == api
-            ),
-            "{reply:?}"
-        );
-        assert!(
-            fake.named_containers
-                .as_ref()
-                .unwrap()
-                .lock()
-                .unwrap()
-                .is_empty()
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
     /// Ployz Cloud never learns of a create this Server's own socket admitted, so it keeps
     /// no name a later Cloud deploy of the Service would be refused under, and reports
     /// free like one.
@@ -1790,117 +1757,6 @@ esac
                 .unwrap()
         );
         std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_operator_pinned_start_runs_the_pinned_image_not_the_tag() {
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        let (want, pin) = pinned_run();
-        // The tag names another public image here by now.
-        fake.images.lock().unwrap().insert(
-            "nginx:1.29-alpine".into(),
-            Some(format!("sha256:{}", "b".repeat(64))),
-        );
-        let admitted = local
-            .clone()
-            .at_operator_scope()
-            .admit_spec(&want, None, &[], crate::machine::Admit::Record)
-            .await
-            .unwrap();
-        assert!(admitted.as_ref().is_some_and(|spec| !spec.signed()));
-
-        let reply = local.ensure_container(want, admitted).await.unwrap();
-
-        let EnsuredContainer::Ensured {
-            now: ContainerNow::Present(observed),
-            ..
-        } = reply
-        else {
-            panic!("expected the pinned Container, got {reply:?}");
-        };
-        let containers = fake.named_containers.as_ref().unwrap().lock().unwrap();
-        let made = containers
-            .values()
-            .find(|container| container["Id"] == observed.container_id.as_str())
-            .unwrap();
-        assert_eq!(made["Image"], pin.as_str());
-        drop(containers);
-        // Nothing signed it, so the Machine pulled exactly that image itself.
-        assert!(
-            fake.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(_, path)| { path.ends_with("/images/create") })
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    /// A tag built or pulled with Full access is what a later Full start runs, with the
-    /// Service's data. An Operator's start pulls its own image and must leave that tag.
-    #[tokio::test]
-    async fn an_operator_start_runs_its_own_pull_and_leaves_the_tag() {
-        for policy in [
-            ployz_core::PullPolicy::Missing,
-            ployz_core::PullPolicy::Always,
-        ] {
-            let Settling {
-                local,
-                fake,
-                data_dir,
-            } = settling().await;
-            let (local, _replica) = with_replica(local).await;
-            let built = Some(format!("sha256:{}", "b".repeat(64)));
-            let served = format!("sha256:{}", "e".repeat(64));
-            fake.images
-                .lock()
-                .unwrap()
-                .insert("nginx:1.29-alpine".into(), built.clone());
-            fake.registry
-                .lock()
-                .unwrap()
-                .insert("nginx:1.29-alpine".into(), served.clone());
-            let mut new = new_container("settled");
-            new.resolved_spec.update.monitor_millis = Some(0);
-            new.resolved_spec.container.image = "nginx:1.29-alpine".into();
-            new.resolved_spec.container.pull_policy = policy;
-            let want = run(new);
-            let admitted = local
-                .clone()
-                .at_operator_scope()
-                .admit_spec(&want, None, &[], crate::machine::Admit::Record)
-                .await
-                .unwrap();
-            assert!(admitted.as_ref().is_some_and(|spec| !spec.signed()));
-
-            let reply = local.ensure_container(want, admitted).await.unwrap();
-
-            let EnsuredContainer::Ensured {
-                now: ContainerNow::Present(observed),
-                ..
-            } = reply
-            else {
-                panic!("{policy:?}: expected the Container, got {reply:?}");
-            };
-            let containers = fake.named_containers.as_ref().unwrap().lock().unwrap();
-            let made = containers
-                .values()
-                .find(|container| container["Id"] == observed.container_id.as_str())
-                .unwrap();
-            assert_eq!(made["Image"], served.as_str(), "{policy:?}");
-            drop(containers);
-            assert_eq!(
-                fake.images.lock().unwrap().get("nginx:1.29-alpine"),
-                Some(&built),
-                "{policy:?}: the tag moved"
-            );
-            std::fs::remove_dir_all(data_dir).unwrap();
-        }
     }
 
     fn volume_start(
@@ -2242,64 +2098,6 @@ esac
         }
     }
 
-    /// An unsigned create that adopts a Container another request made in its slot, from
-    /// another Free Build's image, never starts it.
-    #[tokio::test]
-    async fn an_adopted_container_serves_a_receipt_only_for_its_image() {
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        let image = |hex: &str| {
-            crate::docker_image::FreeImage::for_test(
-                ployz_core::ImageDigest::parse(format!("sha256:{}", hex.repeat(64))).unwrap(),
-            )
-        };
-        let new = new_container("settled");
-        let admitted = local
-            .clone()
-            .at_operator_scope()
-            .admit_spec(&run(new.clone()), None, &[], crate::machine::Admit::Record)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(!admitted.signed());
-        let first = local
-            .create_and_start(
-                new.clone(),
-                Runs::Free(image("a")),
-                None,
-                admitted.clone(),
-                None,
-            )
-            .await
-            .unwrap();
-        assert!(
-            matches!(first, super::super::Made::Acted(_, None)),
-            "{first:?}"
-        );
-        let started = starts(&fake);
-
-        // A second request read the slot empty, then its create adopted the first one's.
-        let adopted = local
-            .create_and_start(new, Runs::Free(image("b")), None, admitted, None)
-            .await
-            .unwrap();
-
-        assert!(
-            matches!(
-                &adopted,
-                super::super::Made::Acted(_, Some(refusal))
-                    if refusal.reason == ployz_core::ContainerRefusalReason::ImageDiffers
-            ),
-            "{adopted:?}"
-        );
-        assert_eq!(starts(&fake), started, "nothing else started");
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
     // Catches a preview Writer's start pulling its image with no login, which a private
     // registry refuses though the start carried the Service's sealed login.
     #[tokio::test]
@@ -2441,6 +2239,7 @@ mod stopped_on_request {
                 ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
+                    run: None,
                 },
             )
             .await
@@ -2458,6 +2257,7 @@ mod stopped_on_request {
             ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(self.id)),
                 rotation: RunRotation::Pending,
+                run: None,
             }
         }
 
@@ -2466,6 +2266,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(self.id),
                 drain: Drain::NONE,
                 stop: StopOptions::default(),
+                run: None,
             }
         }
 
@@ -2504,6 +2305,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(self.id),
                 drain: Drain::try_from(500).unwrap(),
                 stop: StopOptions::default(),
+                run: None,
             };
             let ensuring = tokio::spawn(async move { ensure(&local, want).await });
             tokio::time::timeout(
@@ -2545,6 +2347,7 @@ mod stopped_on_request {
                     container: ContainerLocator::Id(self.id),
                     drain,
                     stop: StopOptions::default(),
+                    run: None,
                 },
             )
             .await;
@@ -2772,6 +2575,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(fixture.id),
                 run: run.clone(),
                 expect: None,
+                handoff: None,
             },
             ContainerWant::Out {
                 container: ContainerLocator::Id(fixture.id),
@@ -3378,6 +3182,7 @@ mod reserved_lifecycle {
             container: ContainerLocator::Id(id),
             drain: Drain::NONE,
             stop: StopOptions::default(),
+            run: None,
         }
     }
 
@@ -3587,13 +3392,13 @@ mod anonymous_volumes {
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces,
-                free_receipt: None,
             };
             let reply = self
                 .local
                 .ensure_full_access(ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
+                    run: None,
                 })
                 .await
                 .unwrap();
@@ -3613,7 +3418,7 @@ mod anonymous_volumes {
         async fn rotate(&self, id: ContainerId, rotation: CopyRotation) {
             let lifecycle = self.local.docker().unwrap().lifecycle();
             let turn = lifecycle.rotation_turn(&id).await.unwrap();
-            turn.write(&rotation).await.unwrap();
+            turn.write(&rotation, None).await.unwrap();
         }
 
         async fn stop(&self, id: ContainerId) {
@@ -3622,6 +3427,7 @@ mod anonymous_volumes {
                     container: ContainerLocator::Id(id),
                     drain: Drain::NONE,
                     stop: StopOptions::default(),
+                    run: None,
                 })
                 .await
                 .unwrap();

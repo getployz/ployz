@@ -325,7 +325,6 @@ macro_rules! pass_through {
 impl MachineRpc for MachineService {
     type ExecStream = RpcStream;
     type BuildStream = RpcStream;
-    type BuildFreeStream = RpcStream;
     type TailLogsStream = RpcStream;
     type RuntimeChangesStream = RuntimeChangesStream;
     type EnsureContainerStream = ProgressStream;
@@ -334,8 +333,8 @@ impl MachineRpc for MachineService {
     type RemoveVolumeStream = ProgressStream;
     type RemoveVolumeExactStream = ProgressStream;
     type PullImageStream = ProgressStream;
-    type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
+    type RestoreHandoffStream = ProgressStream;
 
     pass_through! {
         enroll,
@@ -542,6 +541,15 @@ impl MachineRpc for MachineService {
         }))
     }
 
+    async fn restore_handoff(&self, request: Request<OpaquePayload>) -> Progressed {
+        let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
+        let request = expect::<op::RestoreHandoff>(request)?;
+        Ok(served(&local.clone(), asked, async move {
+            finish(local.restore_handoff(request).await)
+        }))
+    }
+
     async fn update_container_limits(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::UpdateContainerLimits>(request)?;
@@ -709,23 +717,6 @@ impl MachineRpc for MachineService {
             request.into_inner(),
             self.builds.clone(),
             containers.sealing().clone(),
-            ployz_build::Access::Full,
-        )))
-    }
-
-    async fn build_free(
-        &self,
-        request: Request<tonic::Streaming<OpaquePayload>>,
-    ) -> Result<Response<Self::BuildFreeStream>, Status> {
-        let containers = self
-            .containers()
-            .map_err(|error| Status::unavailable(error.message))?;
-        Ok(Response::new(crate::build::start(
-            self.at(&request),
-            request.into_inner(),
-            self.builds.clone(),
-            containers.sealing().clone(),
-            ployz_build::Access::Free,
         )))
     }
 
@@ -868,18 +859,6 @@ impl MachineRpc for MachineService {
                 return respond(RpcError::invalid_argument("image is required"));
             }
             finish(local.pull_image(request).await)
-        }))
-    }
-
-    async fn pull_free_image(&self, request: Request<OpaquePayload>) -> Progressed {
-        let local = self.at(&request);
-        let asked = request.get_ref().asks_progress();
-        let request = expect::<op::PullFreeImage>(request)?;
-        Ok(served(&local.clone(), asked, async move {
-            if request.image.is_empty() {
-                return respond(RpcError::invalid_argument("image is required"));
-            }
-            finish(local.pull_free_image(request).await)
         }))
     }
 
@@ -1161,7 +1140,7 @@ impl MachineService {
             Err(error) => return local_error(error),
         };
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
-        let ensured = local.ensure_container(request.want, admitted).await;
+        let ensured = Box::pin(local.ensure_container(request.want, admitted)).await;
         finish(ensured.map(|ensured| match ensured {
             ployz_core::EnsuredContainer::Ensured {
                 now,
@@ -1201,6 +1180,7 @@ fn pinned_shape(want: &ployz_core::ContainerWant) -> Option<RpcError> {
     let ployz_core::ContainerWant::Running {
         container: ployz_core::RunTarget::New(new),
         rotation: ployz_core::RunRotation::Pending,
+        ..
     } = want
     else {
         return Some(pinned_refusal(
@@ -1400,7 +1380,8 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         | LocalMachineError::DeviceIsPasskey(_)
         | LocalMachineError::KeyHeld { .. }
         | LocalMachineError::KeyIsClient(_)
-        | LocalMachineError::CredentialHeld { .. } => {
+        | LocalMachineError::CredentialHeld { .. }
+        | LocalMachineError::RunRestored(_) => {
             Ok(RpcError::caused(RpcErrorCode::Conflict, &error))
         }
         LocalMachineError::JoinerCannotFollowDoors { ref joiner } => Ok(RpcError::unsupported(

@@ -1478,6 +1478,7 @@ fn observation(
         log_driver: None,
         admission: Some(Admission::Signed),
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }

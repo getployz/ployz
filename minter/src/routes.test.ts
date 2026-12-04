@@ -207,6 +207,8 @@ const RUN = {
   check_suite_url: `${API}${repo}/check-suites/1`,
   workflow_url: `${API}${repo}/actions/workflows/1`,
   actor: { login: "someone" },
+  head_repository: { id: REPOSITORY },
+  run_attempt: 1,
 };
 const OTHER_RUN = { ...RUN, id: 8, path: ".github/workflows/release.yml", html_url: "https://github.test/lab/app/actions/runs/8" };
 const runRoutes: StubRoutes = {
@@ -221,14 +223,14 @@ describe("run routes", () => {
   it("/v1/run returns only the run's metadata", async () => {
     const minter = harness(runRoutes);
     const response = await minter.call("/v1/run", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
-    expect(response.body).toStrictEqual({ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", conclusion: "success" });
+    expect(response.body).toStrictEqual({ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", conclusion: "success", attempt: 1 });
     expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { actions: "read" }, repository_ids: [REPOSITORY] });
   });
 
   it("/v1/runs lists only build workflow runs, with only their metadata", async () => {
     const minter = harness(runRoutes);
     const response = await minter.call("/v1/runs", { installation_id: INSTALLATION, repository_id: REPOSITORY, head_sha: HEAD, event: "push" });
-    expect(response.body).toStrictEqual({ runs: [{ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed" }] });
+    expect(response.body).toStrictEqual({ runs: [{ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", attempt: 1 }] });
     const [list] = sent(minter.calls, "GET", `${repo}/actions/workflows/ployz-build.yml/runs`);
     expect(Object.fromEntries(list?.query ?? [])).toEqual({ head_sha: HEAD, event: "push", per_page: "20" });
   });
@@ -265,6 +267,36 @@ describe("run routes", () => {
     const response = await minter.call("/v1/cancel", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
     expect(response.status).not.toBe(200);
     expect(minter.audit[0]).toMatchObject({ outcome: "failed", run_id: 7, github_status: 409 });
+  });
+});
+
+describe("/v1/rerun", () => {
+  const rerun = `${repo}/actions/runs/7/rerun`;
+  const routes = (workflow: string, run: Record<string, unknown> = RUN): StubRoutes => ({
+    ...runRoutes,
+    [`GET ${repo}/actions/runs/7`]: () => json(run),
+    [`GET ${WORKFLOW_FILE}`]: (call) => call.query.get("ref") === HEAD ? raw(workflow) : notFound(),
+    [`POST ${rerun}`]: () => json({}, 201),
+  });
+  const body = { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 };
+
+  it("runs a completed push run again when its own commit holds a canonical workflow", async () => {
+    const minter = harness(routes(CANONICAL_WORKFLOW));
+    expect(await minter.call("/v1/rerun", body)).toEqual({ status: 200, body: {} });
+    expect(sent(minter.calls, "POST", rerun)).toHaveLength(1);
+    expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { contents: "read", actions: "write" }, repository_ids: [REPOSITORY] });
+  });
+
+  it.each([
+    ["a workflow at the run's commit that isn't canonical", routes(TODAY_WORKFLOW.replace("Ployz build", "Evil build"))],
+    ["a run of another workflow", { ...routes(CANONICAL_WORKFLOW), [`GET ${repo}/actions/runs/7`]: () => json(OTHER_RUN) }],
+    ["a dispatched run", routes(CANONICAL_WORKFLOW, { ...RUN, event: "workflow_dispatch" })],
+    ["a run still in progress", routes(CANONICAL_WORKFLOW, { ...RUN, status: "in_progress", conclusion: null })],
+    ["a run of a fork's commit", routes(CANONICAL_WORKFLOW, { ...RUN, head_repository: { id: 99 } })],
+  ])("refuses %s", async (_, stub) => {
+    const minter = harness(stub);
+    expect((await minter.call("/v1/rerun", body)).status).toBe(400);
+    expect(sent(minter.calls, "POST", rerun)).toEqual([]);
   });
 });
 

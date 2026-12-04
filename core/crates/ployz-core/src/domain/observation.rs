@@ -298,18 +298,23 @@ pub struct ContainerObservationParts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub replaced_by: Option<ContainerId>,
+    /// The Deploy run that stopped this copy for a stop-first replacement and hasn't
+    /// finished handing it off, from the owning Machine's own record. A Restore of that
+    /// run on the owner puts the copy back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub handed_off: Option<DeploymentLogId>,
 }
 
 /// How a Machine admitted a Container it made. An observation reports a create through
-/// the Machine's own socket as [`Self::Free`], since no Device signed it, while the
-/// Container's address part counts that create as [`Self::Signed`].
+/// the Machine's own socket as [`Self::Free`], since no Device signed it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Admission {
     /// A key or an automatic deploy rule vouched for its spec.
     Signed,
-    /// Admitted because its spec reaches no data, or the Machine kept no record of how it
-    /// was admitted.
+    /// No key or rule vouched for its spec, or the Machine kept no record of how it was
+    /// admitted.
     Free,
 }
 
@@ -1302,6 +1307,7 @@ mod tests {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }

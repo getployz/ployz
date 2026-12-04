@@ -425,57 +425,6 @@ async fn a_pulled_image_answers_only_after_docker_holds_it() {
     std::fs::remove_dir_all(data_dir).unwrap();
 }
 
-/// A Full creation runs the tag by name, so a Full caller's pull, such as a direct
-/// Device's before its Deploy creates anything, must leave the tag naming what the
-/// registry serves: on a Server that lacks it, and over an older one when pulled `always`.
-#[tokio::test]
-async fn a_full_callers_pull_leaves_the_tag_its_creation_runs() {
-    let image = "example.test/api:1";
-    let served = format!("sha256:{}", "e".repeat(64));
-    for (held, policy) in [
-        (None, ployz_core::PullPolicy::Missing),
-        (
-            Some(format!("sha256:{}", "b".repeat(64))),
-            ployz_core::PullPolicy::Always,
-        ),
-    ] {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-full-pull").await;
-        fake.images
-            .lock()
-            .unwrap()
-            .insert(image.into(), held.clone());
-        fake.registry
-            .lock()
-            .unwrap()
-            .insert(image.into(), served.clone());
-        service
-            .pull_free_image(Request::new(
-                op::PullFreeImage::into_request(ployz_core::PullFreeImageRequest {
-                    image: image.into(),
-                    policy,
-                    registry_auth: None,
-                    registry_login: None,
-                })
-                .encode()
-                .unwrap(),
-            ))
-            .answered()
-            .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap()
-            .decode::<op::PullFreeImage>()
-            .unwrap();
-        assert_eq!(
-            fake.images.lock().unwrap().get(image),
-            Some(&Some(served.clone())),
-            "held {held:?}"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-}
-
 #[tokio::test]
 async fn keyed_creation_replays_conflicts_and_obeys_new_work_admission() {
     use serde_json::json;
@@ -3911,11 +3860,21 @@ mod set_volume_copy {
             3,
             "Docker made nothing beside the two holders and the helper"
         );
-        held(service.local.start_container(kept, None).await.unwrap_err());
+        held(
+            service
+                .local
+                .start_container(kept, None, None)
+                .await
+                .unwrap_err(),
+        );
         assert_eq!(running(&fake), 1, "{:?}", holder_status(&fake));
 
         set_exited(&fake, &writer);
-        service.local.start_container(kept, None).await.unwrap();
+        service
+            .local
+            .start_container(kept, None, None)
+            .await
+            .unwrap();
         server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
@@ -3960,10 +3919,18 @@ mod set_volume_copy {
             "{labels}"
         );
 
-        service.local.start_container(shared, None).await.unwrap();
+        service
+            .local
+            .start_container(shared, None, None)
+            .await
+            .unwrap();
         start_holder(&fake, &shared);
         assert_eq!(running(&fake), 2, "{:?}", holder_status(&fake));
-        let refused = service.local.start_container(kept, None).await.unwrap_err();
+        let refused = service
+            .local
+            .start_container(kept, None, None)
+            .await
+            .unwrap_err();
         assert!(
             matches!(
                 refused,
@@ -6550,19 +6517,6 @@ mod ensure_container {
         }
 
         impl Enforced {
-            /// Give the Machine a replica of its own, where an Operator's unsigned create
-            /// looks up the names kept signed. Keep the returned server running.
-            async fn with_replica(&mut self) -> tokio::task::JoinHandle<()> {
-                let (replicated, server) = crate::corrosion::fake_cluster::store().await;
-                let admin = crate::corrosion::AdminClient::new("/no/such/admin.sock");
-                self.service.local = self
-                    .service
-                    .local
-                    .clone()
-                    .with_cluster(Some((replicated, admin)));
-                server
-            }
-
             /// The service a restarted daemon builds over the same record and Docker.
             fn restarted(&self) -> MachineService {
                 let mut service = MachineService::with_cluster(self.store.clone(), None)
@@ -7186,32 +7140,7 @@ mod ensure_container {
 
         #[tokio::test]
         #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_operator_runs_a_spec_that_reaches_no_data_with_no_signature() {
-            let mut fixture = enforced("ployzd-free-spec").await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let free = spec(PUBLIC);
-            let seen = requests(&fixture.fake).len();
-
-            // The caller's word that the image is already here is not taken.
-            let mut first = new_want("service_container", "k1", &free);
-            first["container"]["new"]["image_prepared"] = json!(true);
-            present(&deploy_ensure(service, first, None).await.unwrap());
-            let second = new_want("service_container", "k2", &free);
-            present(&deploy_ensure(service, second, None).await.unwrap());
-
-            assert_eq!(creates(&fixture.fake, seen), 2);
-            assert_eq!(
-                pulls(&fixture.fake, seen),
-                1,
-                "this Machine pulls the image itself, once"
-            );
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_operator_spec_that_reaches_data_is_refused_with_no_signature() {
+        async fn an_operator_spec_is_refused_with_no_signature() {
             let fixture = enforced("ployzd-data-spec").await;
             let service = &fixture.service;
             let cluster = crate::sealed_env::test_support::Cluster::new();
@@ -7232,22 +7161,23 @@ mod ensure_container {
             );
             let seen = requests(&fixture.fake).len();
 
-            for (spec, reach) in [
-                (sealed, "opens a secret"),
-                (volume, "mounts a volume"),
-                (reaching(PUBLIC), "reaches its server"),
-            ] {
-                deploy_refused(
-                    deploy_ensure(service, new_want("service_container", "k1", &spec), None).await,
-                    reach,
-                );
-            }
             let mut login = new_want("service_container", "k1", &spec(PUBLIC));
             login["container"]["new"]["registry_auth"] = json!({"password": "p"});
-            deploy_refused(
-                deploy_ensure(service, login, None).await,
-                "pulls its image with a login",
-            );
+            let mut prepared = new_want("service_container", "k1", &spec(PUBLIC));
+            prepared["container"]["new"]["image_prepared"] = json!(true);
+            for want in [
+                new_want("service_container", "k1", &spec(PUBLIC)),
+                prepared,
+                new_want("service_container", "k1", &sealed),
+                new_want("service_container", "k1", &volume),
+                new_want("service_container", "k1", &reaching(PUBLIC)),
+                login,
+            ] {
+                deploy_refused(
+                    deploy_ensure(service, want, None).await,
+                    "Nothing signed this deploy",
+                );
+            }
             assert_eq!(creates(&fixture.fake, seen), 0, "nothing reached Docker");
             assert_eq!(pulls(&fixture.fake, seen), 0, "nothing reached Docker");
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
@@ -7304,7 +7234,7 @@ mod ensure_container {
                         None,
                     )
                     .await,
-                    "reaches its server",
+                    "Nothing signed this deploy",
                 );
             }
 
@@ -7415,283 +7345,6 @@ mod ensure_container {
                 json!({"nofile": {"soft": -1, "hard": -1}});
 
             present(&ensure(&fixture.service, run_new("k1", unlimited)).await);
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_unsigned_creation_follows_its_pull_policy() {
-            let mut fixture = enforced("ployzd-free-pull-policy").await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let with_policy = |image: &str, policy: &str| {
-                let mut spec = spec(image);
-                spec["container"]["pull_policy"] = json!(policy);
-                spec
-            };
-            let seen = requests(&fixture.fake).len();
-
-            // `always` asks the registry each time: a tag may have moved.
-            for key in ["k1", "k2"] {
-                let always = with_policy(PUBLIC, "always");
-                deploy_ensure(service, new_want("service_container", key, &always), None)
-                    .await
-                    .unwrap();
-            }
-            assert_eq!(pulls(&fixture.fake, seen), 2);
-
-            // `never` runs only an image this Machine already pulled itself.
-            let here = with_policy(PUBLIC, "never");
-            deploy_ensure(service, new_want("service_container", "k3", &here), None)
-                .await
-                .unwrap();
-            let absent = "8.8.8.8/api@sha256:00000000000000000000000000000000000000000000000000000000000000cc";
-            fixture
-                .fake
-                .images
-                .lock()
-                .unwrap()
-                .insert(absent.into(), None);
-            let elsewhere = with_policy(absent, "never");
-            let refused = deploy_ensure(
-                service,
-                new_want("service_container", "k4", &elsewhere),
-                None,
-            )
-            .await
-            .unwrap();
-            assert!(
-                format!("{refused:?}").contains("its pull policy is never"),
-                "{refused:?}"
-            );
-            assert_eq!(pulls(&fixture.fake, seen), 2);
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        /// The image a Free Build loaded runs unsigned only by a receipt this Cluster
-        /// made for that content, from what this Server already holds.
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn an_unsigned_creation_runs_a_free_builds_image_only_by_its_clusters_receipt() {
-            let (data_dir, store, service, fake, runtime, cluster) =
-                fake_docker_service_sealing("ployzd-free-receipt").await;
-            let mut fixture = enforce((data_dir, store, service, fake, runtime)).await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let built =
-                ployz_core::ImageDigest::parse(format!("sha256:{}", "d".repeat(64))).unwrap();
-            let other =
-                ployz_core::ImageDigest::parse(format!("sha256:{}", "e".repeat(64))).unwrap();
-            let receipt = cluster.store().free_receipt(&built).unwrap();
-            let carrying = |key: &str, receipt: &ployz_core::FreeReceipt| {
-                let mut want = new_want("service_container", key, &spec(PUBLIC));
-                want["container"]["new"]["free_receipt"] = json!(receipt);
-                want
-            };
-            let created_images = |since: usize| -> Vec<Value> {
-                fixture.fake.request_bodies.lock().unwrap()[since..]
-                    .iter()
-                    .filter(|(path, _)| path.ends_with("/containers/create"))
-                    .map(|(_, body)| body["Image"].clone())
-                    .collect()
-            };
-            let refused = |reply: EnsuredContainer, why: &str| {
-                assert!(format!("{reply:?}").contains(why), "{reply:?}");
-            };
-            let seen = requests(&fixture.fake).len();
-            let bodies = fixture.fake.request_bodies.lock().unwrap().len();
-
-            // Another Cluster's receipt, or this one's moved onto other content, runs nothing.
-            let elsewhere = crate::sealed_env::test_support::Cluster::new()
-                .store()
-                .free_receipt(&built)
-                .unwrap();
-            let moved = ployz_core::FreeReceipt {
-                image: other.clone(),
-                mac: receipt.mac,
-            };
-            for (key, forged) in [("k1", &elsewhere), ("k2", &moved)] {
-                refused(
-                    deploy_ensure(service, carrying(key, forged), None)
-                        .await
-                        .unwrap(),
-                    "no Server of this Cluster made the receipt",
-                );
-            }
-            assert_eq!(creates(&fixture.fake, seen), 0);
-
-            // The receipt runs exactly its image, never pulled, and again for the same
-            // content under another slot.
-            for key in ["k3", "k4"] {
-                present(
-                    &deploy_ensure(service, carrying(key, &receipt), None)
-                        .await
-                        .unwrap(),
-                );
-            }
-            assert_eq!(
-                created_images(bodies),
-                [json!(built.as_str()), json!(built.as_str())]
-            );
-            assert_eq!(pulls(&fixture.fake, seen), 0);
-
-            // A receipt for content this Server doesn't hold, as after a copy that broke off,
-            // makes nothing and pulls nothing.
-            fixture
-                .fake
-                .images
-                .lock()
-                .unwrap()
-                .insert(other.as_str().into(), None);
-            let absent = cluster.store().free_receipt(&other).unwrap();
-            refused(
-                deploy_ensure(service, carrying("k5", &absent), None)
-                    .await
-                    .unwrap(),
-                "isn't on this Server",
-            );
-            assert_eq!(creates(&fixture.fake, seen), 2);
-            assert_eq!(pulls(&fixture.fake, seen), 0);
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        /// A slot that already holds a Free Build's image answers a receipt only when it
-        /// names that image: never as already running, and never by starting what is there.
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn a_reused_slot_answers_a_receipt_only_for_the_image_it_holds() {
-            let (data_dir, store, service, fake, runtime, cluster) =
-                fake_docker_service_sealing("ployzd-free-reuse").await;
-            let mut fixture = enforce((data_dir, store, service, fake, runtime)).await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let built =
-                ployz_core::ImageDigest::parse(format!("sha256:{}", "d".repeat(64))).unwrap();
-            let other =
-                ployz_core::ImageDigest::parse(format!("sha256:{}", "e".repeat(64))).unwrap();
-            let receipt = cluster.store().free_receipt(&built).unwrap();
-            let elsewhere = cluster.store().free_receipt(&other).unwrap();
-            let forged = ployz_core::FreeReceipt {
-                image: built.clone(),
-                mac: elsewhere.mac,
-            };
-            // One spec, so each request names the same creation in the slot.
-            let public = spec(PUBLIC);
-            let carrying = |key: &str, receipt: &ployz_core::FreeReceipt| {
-                let mut want = new_want("service_container", key, &public);
-                want["container"]["new"]["free_receipt"] = json!(receipt);
-                want
-            };
-            for state in ["running", "exited"] {
-                let key = format!("k-{state}");
-                let first = present(
-                    &deploy_ensure(service, carrying(&key, &receipt), None)
-                        .await
-                        .unwrap(),
-                )
-                .container_id;
-                for container in fixture
-                    .fake
-                    .named_containers
-                    .as_ref()
-                    .unwrap()
-                    .lock()
-                    .unwrap()
-                    .values_mut()
-                    .filter(|container| container["Id"] == json!(first.as_str()))
-                {
-                    container["State"] = json!({"Status": state});
-                }
-                let seen = requests(&fixture.fake).len();
-
-                for (wrong, why) in [
-                    (&elsewhere, "not the pinned"),
-                    (&forged, "no Server of this Cluster made the receipt"),
-                ] {
-                    let reply = deploy_ensure(service, carrying(&key, wrong), None)
-                        .await
-                        .unwrap();
-                    assert!(format!("{reply:?}").contains(why), "{state}: {reply:?}");
-                }
-                assert_eq!(
-                    ends_with(&requests_since(&fixture.fake, seen), Method::POST, "/start").count(),
-                    0,
-                    "{state}: nothing started"
-                );
-                assert_eq!(creates(&fixture.fake, seen), 0, "{state}: nothing made");
-            }
-            std::fs::remove_dir_all(fixture.data_dir).unwrap();
-        }
-
-        /// A pin and a Free receipt that name different images settle nothing: an empty
-        /// slot makes neither, and a slot holding the pinned image neither answers it as
-        /// running nor starts it.
-        #[tokio::test]
-        #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn a_pin_and_a_receipt_for_different_images_run_neither() {
-            let (data_dir, store, service, fake, runtime, cluster) =
-                fake_docker_service_sealing("ployzd-free-pin-conflict").await;
-            let mut fixture = enforce((data_dir, store, service, fake, runtime)).await;
-            let _replica = fixture.with_replica().await;
-            let service = &fixture.service;
-            let a = ployz_core::ImageDigest::parse(format!("sha256:{}", "d".repeat(64))).unwrap();
-            let b = ployz_core::ImageDigest::parse(format!("sha256:{}", "e".repeat(64))).unwrap();
-            let receipt_a = cluster.store().free_receipt(&a).unwrap();
-            let receipt_b = cluster.store().free_receipt(&b).unwrap();
-            // A tag, as the pinned route takes.
-            let tagged = spec("8.8.8.8/api:1");
-            let pinned = |key: &str| {
-                let mut want = new_want("service_container", key, &tagged);
-                let new = &mut want["container"]["new"];
-                new["image_id"] = json!(a);
-                new["free_receipt"] = json!(receipt_b);
-                new["image_prepared"] = json!(true);
-                new["answer"] = json!("settled");
-                want
-            };
-            let pinned_ensure = |want: Value| async move {
-                let request = Request::new(
-                    op::EnsurePinnedContainer::into_request(
-                        serde_json::from_value(json!({"want": want})).unwrap(),
-                    )
-                    .encode()
-                    .unwrap(),
-                );
-                service
-                    .ensure_pinned_container(as_operator(request, true))
-                    .answered()
-                    .await
-                    .unwrap()
-                    .into_inner()
-                    .decode_response()
-                    .unwrap()
-                    .decode::<op::EnsurePinnedContainer>()
-                    .unwrap()
-            };
-            let differ = "differ; send one";
-
-            let seen = requests(&fixture.fake).len();
-            let empty = pinned_ensure(pinned("k-empty")).await;
-            assert!(format!("{empty:?}").contains(differ), "{empty:?}");
-            assert_eq!(
-                creates(&fixture.fake, seen),
-                0,
-                "an empty slot makes nothing"
-            );
-
-            // The slot already holds A, made from A's receipt.
-            let mut held = new_want("service_container", "k-held", &tagged);
-            held["container"]["new"]["free_receipt"] = json!(receipt_a);
-            present(&deploy_ensure(service, held, None).await.unwrap());
-            let seen = requests(&fixture.fake).len();
-            let reused = pinned_ensure(pinned("k-held")).await;
-            assert!(format!("{reused:?}").contains(differ), "{reused:?}");
-            assert_eq!(
-                ends_with(&requests_since(&fixture.fake, seen), Method::POST, "/start").count(),
-                0,
-                "nothing started"
-            );
-            assert_eq!(creates(&fixture.fake, seen), 0, "nothing made");
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
         }
 

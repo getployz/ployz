@@ -111,14 +111,16 @@ export const probeIngressServers = Effect.fn("ClusterDomain.probeIngressServers"
     !containersUnobserved && !awake.has(machineId) && !unobserved.has(machineId);
   const closed = answering("closed");
   const silent = closed.filter((server) => !isDown(server)).map(({ machineId, address }) => ({ machineId, address }));
+  const unknown = new Set(ingress.filter(({ membership }) => !["up", "suspect", "down"].includes(membership)).map(({ machine }) => machine.id));
+  const uncheckable = silent.filter(({ address }) => isIPv6(address));
   return {
     kind: "probed",
     reachable: answering("ployz").map(({ machineId, address }) => ({ machineId, address })),
     unreachable: silent.filter(({ address }) => !isIPv6(address)),
     taken: answering("taken").map(({ machineId, address }) => ({ machineId, address })),
     down: closed.filter(isDown),
-    unchecked: silent.filter(({ address }) => isIPv6(address)),
-    offline,
+    unchecked: uncheckable.filter(({ machineId }) => !unknown.has(machineId)),
+    offline: [...offline, ...uncheckable.filter(({ machineId }) => unknown.has(machineId))],
   } satisfies IngressProbe;
 }, Effect.scoped, Effect.catch((error) =>
   Effect.logWarning("No runtime frame for the Cluster Domain sync; records stay as published.", error)

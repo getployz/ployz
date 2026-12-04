@@ -360,10 +360,9 @@ hasn't started by then, or Cloud stops answering, it says so with the link. A de
 stops with the reason given. With `--json` or `--detach`, or with no person at a terminal, as in
 CI or when a coding agent runs it, it returns the link at once and exits 4, and `--json` also gives the
 `proposal_id`. A denied deploy, or one nobody approved in time, exits 4. When you have no passkey to approve it with,
-`deploy` without an upload doesn't wait, even with `--approve link`: it exits 4 at once, keeps the link for someone
+`deploy` doesn't wait, even with `--approve link`: it exits 4 at once, keeps the link for someone
 who has one, and names `ployz device approve --this-device --connect ssh://root@HOST`, which
-approves this computer on every server through the one you connect to. An upload from `ployz up` is kept for a day, so approving it after that deploys
-nothing. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
+approves this computer on every server through the one you connect to. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
 
@@ -379,7 +378,7 @@ the key can't sign alone.
 PLOYZ_APPROVE=link ployz deploy --json
 ```
 
-`ployz up` and `ployz deployment redeploy` take `--approve link` too. A redeploy waits on a link
+`ployz deployment redeploy` takes `--approve link` too. A redeploy waits on a link
 when Ployz Cloud asks a person to approve it, as it does for an agent's. A rollback's own question
 is still yours: answer it at the terminal or pass `--yes`.
 
@@ -394,28 +393,15 @@ ployz approval wait 6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a
 `ployz approval wait` waits up to 10 minutes again, then follows the deployment and exits as the
 deploy would have. A denied link exits 4.
 
-## Deploy a directory
+## Deploy your code
 
-> [!WARNING]
-> In a Git checkout, `ployz up` uploads only the files Git keeps, tracked or not, and leaves out
-> `.git` and every file Git ignores, such as `.env` and `node_modules`. It stops if `git` can't
-> list them. If you committed `.env` before, Git still keeps it, so add it to `.gitignore` and
-> run `git rm --cached .env`. Outside a Git checkout it uploads every file in the directory, so move secrets out
-> of it first.
+Ployz Cloud builds your code from GitHub. Connect a repository and turn on automatic deploys,
+and every push deploys: see [Deploy from GitHub](../deploy/github.md). To deploy a container
+image instead, set it on the service and run `ployz deploy`.
 
-From your app's directory:
-
-```sh
-ployz up
-```
-
-The first time, Ployz creates a project named after the directory, adds a service with an https
-address, builds your app, deploys it and prints the address. In an empty directory it stops
-before it creates anything, with `Nothing to deploy` and exit code 2.
-`ployz up --server root@203.0.113.10` adds that server over SSH first, as `ployz server add` does.
-
-An upload can be at most 95 MiB compressed. To deploy on every push instead, see
-[Deploy from GitHub](../deploy/github.md).
+Without Ployz Cloud, `ployz up` deploys the directory you run it in. The first time, it creates a
+project named after the directory and adds a service. In a Git checkout it uploads only the files
+Git keeps, so `.env` and other ignored files stay behind.
 
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github disconnect <login>` disconnects one from this organization only.
@@ -538,9 +524,12 @@ connection but never answers takes 5 seconds to give up on, and status tries eac
 A check that can't finish adds no row. Instead it warns why, naming the servers that didn't
 answer when it knows them, so no row doesn't prove a server answered. Status then exits 3, as it
 does when a server is down or didn't answer, so a script can tell its servers weren't all checked.
-A server that never joined shows as **Down** too, but it doesn't make status exit 3, since it never
-ran anything to miss. A server whose add is still running looks the same, so if `ployz server ls`
-keeps showing it down with no version, take it out with `ployz server forget`.
+A server that the server status asked hasn't learned of yet, as for a minute or two after it joins
+a large cluster, shows as `Unknown to the Server status asked. It may still be joining.` and also
+makes status exit 3; `ployz server ls` lists it as `unknown`. A server that never joined shows
+too, but it doesn't make status exit 3, since it never ran anything to miss. A server whose add is
+still running looks the same, so if `ployz server ls` keeps showing it unknown with no
+version, take it out with `ployz server forget`.
 While a deployment runs, status skips the copy check on purpose, and that alone doesn't make it exit 3. A context or `--connect` that reaches Ployz on this server
 through its local socket never gets this row; the **this server** line covers it. Signed in to Cloud, status asks
 Cloud for server access once per run. The first `ployz status` or other server command for a
@@ -609,6 +598,15 @@ When you removed the service from your config but haven't deployed since,
 `next` is plain `ployz deploy`. A replica on a down server isn't named. While a server joins, or
 Cloud moves a volume, a replica that's still starting can be named until it's in routing.
 
+When a deploy stopped a replica for a new one that hasn't taken over yet, `ployz status` says
+``web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run
+`ployz service start web` to bring the old version back.`` With `--json` the row has reason
+`stopped_for_deploy`, the `service` and `copies` in the same shape as above, and its `next` is
+`ployz service start web`. `ployz service start` then brings the old version back on those servers,
+which stops that deploy there even if it's still running. With `--json`, each replica it brought
+back has `handed_back` `restored`, or `kept_replacement` where the deploy already switched to its
+new replica.
+
 This check has limits:
 
 - A replica removed outside Ployz, for example with `docker rm`, is unseen, so status can't name
@@ -639,7 +637,7 @@ Add `--json` to any command to get one JSON object instead of text. A coding age
 without asking: when Ployz recognizes one, every command that takes `--json` answers as if it
 were given, and so does its error. Commands that pass bytes through, such as `ployz exec`,
 `--help`, `--version` and a command line Ployz can't parse stay as they are. A stream, such as `ployz logs`,
-prints JSON Lines instead: one object per line. `ployz deploy`, `ployz up`, `ployz deployment redeploy` and
+prints JSON Lines instead: one object per line. `ployz deploy`, `ployz deployment redeploy` and
 `ployz server add` print events as they happen, one per line, and end with the same result
 object as the last line:
 

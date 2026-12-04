@@ -666,10 +666,6 @@ pub(crate) struct Lowered {
     /// then Config file references whose resolved value may break the file or is
     /// left empty.
     pub(crate) warnings: Vec<DeploymentWarning>,
-    /// Each Service that builds from an upload, which `intent` leaves out, lowered as its
-    /// upload builds it, so a claim can tell what it reaches. Empty when that lowering
-    /// fails.
-    pub(crate) uploaded: Vec<ployz_core::RequestedServiceSpec>,
 }
 
 impl Lowered {
@@ -1033,21 +1029,6 @@ pub(super) fn lower(
     };
     let none = |_: &str| false;
     let intent = checked(with(true, &none))?;
-    let uploaded = checked(with(true, &|_| true)).map_or_else(
-        |_| Vec::new(),
-        |every| {
-            every
-                .target
-                .into_iter()
-                .filter(|spec| {
-                    intent
-                        .target
-                        .iter()
-                        .all(|lowered| lowered.name != spec.name)
-                })
-                .collect()
-        },
-    );
     // Only the Services this Deploy ships, the named ones and what they reference;
     // the rest ride along unchanged.
     let shipped: BTreeSet<ServiceName> = if narrowed {
@@ -1096,7 +1077,6 @@ pub(super) fn lower(
         shipped,
         intent,
         warnings,
-        uploaded,
     })
 }
 

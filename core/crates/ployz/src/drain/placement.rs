@@ -544,14 +544,11 @@ fn refusal(
             .iter()
             .find(|container| promoted(snapshot, service, container).is_none())?
     };
-    // Whether the copy carries a Free receipt is the Config Store's to say, which this
-    // plan doesn't read; the move asks before it picks a Server.
     destination_in(
         spec,
         &shares(spec, snapshot, placed),
         &service.namespace,
         snapshot,
-        false,
     )
     .err()
 }
@@ -591,39 +588,16 @@ fn serves_healthy(runtime: &ContainerRuntimeObservation) -> bool {
     )
 }
 
-/// The Server for one more Container of `spec`. A spec whose image is a tag moves only
-/// to a Server that copies its image by ID, so a Server whose row lacks the pinned route
-/// is left out; when only such Servers fit, they need upgrading. A copy that carries a
-/// Free receipt (`free`) moves only to a Server that takes one, by the same rule.
 pub(crate) fn destination(
     spec: &ResolvedServiceSpec,
     requested: &RequestedServiceSpec,
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
-    free: bool,
 ) -> Result<MachineId, StayReason> {
-    let options = PlanOptions {
-        free: if free {
-            BTreeSet::from([requested.name.clone()])
-        } else {
-            BTreeSet::new()
-        },
-        ..PlanOptions::default()
-    };
-    let no_destination = |error: PlanError| {
-        if let PlanError::FreeReceiptsUntaken { names, .. } = &error {
-            return StayReason::needs_upgrade(
-                names
-                    .iter()
-                    .filter_map(|name| snapshot.machine_named(name))
-                    .map(|observed| MachineRef::from(&observed.machine))
-                    .collect(),
-            );
-        }
-        StayReason::NoDestination {
-            detail: error_chain::row(&error),
-            upgrade: Vec::new(),
-        }
+    let options = PlanOptions::default();
+    let no_destination = |error: PlanError| StayReason::NoDestination {
+        detail: error_chain::row(&error),
+        upgrade: Vec::new(),
     };
     if content_addressed(&spec.container.image) {
         return place_one(requested, namespace, snapshot, &options).map_err(no_destination);
@@ -752,14 +726,13 @@ fn destination_in(
     shares: &[RequestedServiceSpec],
     namespace: &Namespace,
     snapshot: &DeploySnapshot,
-    free: bool,
 ) -> Result<MachineId, StayReason> {
     let mut refused = StayReason::NoDestination {
         detail: "every row of its replicas has its copies".to_owned(),
         upgrade: Vec::new(),
     };
     for held in shares {
-        match destination(spec, held, namespace, snapshot, free) {
+        match destination(spec, held, namespace, snapshot) {
             Ok(id) => return Ok(id),
             Err(reason) => refused = reason,
         }
@@ -957,7 +930,7 @@ pub(crate) async fn relocate<C: MachineOperations>(
         rotation: CopyRotation::Pending,
         publishes_hostname: spec.publishes_hostname(),
     };
-    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone())
+    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone(), None)
         .await
         .map(cleanup::BroughtIn::not_in)
     {
@@ -1118,13 +1091,11 @@ async fn move_one(
     let source = machine(snapshot, &container.machine_id);
     let from = MachineRef::from(source);
     let spec = &container.resolved_spec;
-    let free = client.carries_free(&container.namespace, spec).await;
     let dest = destination_in(
         spec,
         &shares(spec, snapshot, container),
         &container.namespace,
         snapshot,
-        free,
     )
     .map_err(|reason| match reason {
         StayReason::NoDestination { detail, upgrade } if upgrade.is_empty() => {
@@ -1477,11 +1448,7 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(
-                            1,
-                            1,
-                            ployz_core::FreeAddresses::each(1),
-                        ),
+                        ployz_core::BridgeEndpointCapacity::new(1, 1),
                     )]
                     .into(),
                 ),
@@ -1520,8 +1487,6 @@ mod tests {
         }]
     }
 
-    /// A drain can't tell whether the destination admits the copy Signed or Free, so it
-    /// counts the whole bridge: a Server with room in any part takes the move.
     #[test]
     fn a_drain_counts_the_whole_bridge() {
         let service = QualifiedService::parse("app/api").unwrap();
@@ -1530,14 +1495,7 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(
-                            253,
-                            253 - free_endpoints,
-                            ployz_core::FreeAddresses {
-                                open: 0,
-                                ..ployz_core::FreeAddresses::each(5)
-                            },
-                        ),
+                        ployz_core::BridgeEndpointCapacity::new(253, 253 - free_endpoints),
                     )]
                     .into(),
                 ),
@@ -1829,6 +1787,7 @@ mod tests {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }

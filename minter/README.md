@@ -17,6 +17,7 @@ Every route is `POST` with a JSON body. A body with an unknown field is refused.
 | `/v1/run` | Reads one build workflow run, metadata only |
 | `/v1/dispatch` | Dispatches `ployz-build.yml` on a branch, only when the file at the branch head is canonical |
 | `/v1/cancel` | Cancels a build workflow run |
+| `/v1/rerun` | Runs a completed push run of the build workflow again, only when the file at the run's commit is canonical |
 | `/v1/check` | Creates or updates the Ployz check on a commit |
 | `/v1/comment` | Writes the App's one comment on a pull request, a single line after a marker the minter adds, or deletes it |
 | `/v1/connect` | Exchanges a connect code and returns the person's login and installations, never their token |
@@ -57,7 +58,7 @@ The operator deploys the minter. No CI job does. It runs as an AWS Lambda behind
 | `GITHUB_APP_CLIENT_SECRET` | The App's client secret |
 | `MINTER_CLOUD_ORIGIN` | Cloud's origin, which the minter puts in every dispatch's `cloud` input |
 
-The Lambda role may call `kms:Sign` on that key and nothing else. Cloud's IAM user may call `lambda:InvokeFunctionUrl` on the function and nothing else. The Lambda entry signs only with KMS, dispatches only the templates in `src/canonical-workflows.json`, and refuses any request that IAM did not authenticate.
+The Lambda role may call `kms:Sign` on that key and write its own log group, and nothing else. Cloud's IAM user may call `lambda:InvokeFunctionUrl` on the function, and `lambda:InvokeFunction` on it only with `lambda:InvokedViaFunctionUrl` true, and nothing else: AWS requires both for a Function URL with `AWS_IAM` auth. The Lambda entry signs only with KMS, dispatches only the templates in `src/canonical-workflows.json`, and refuses any request that IAM did not authenticate.
 
 ## Test
 

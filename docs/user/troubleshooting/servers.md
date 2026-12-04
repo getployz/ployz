@@ -871,8 +871,8 @@ instead.
 ## Ployz stops because Docker uses its nftables firewall
 
 `journalctl -u ployz` says `Docker doesn't pass forwarded IPv4 through iptables' DOCKER-USER chain`
-and Ployz doesn't start its network. Ployz keeps unsigned containers away from services that hold
-a volume with iptables rules that Docker runs only with its default iptables firewall. The line
+and Ployz doesn't start its network. Containers on other servers reach this server's through an
+iptables rule that Docker runs only with its default iptables firewall. The line
 names the setting that turns it off when Ployz finds one, such as
 `/etc/docker/daemon.json sets "firewall-backend": "nftables"` or
 `dockerd runs with --iptables=false`. Remove it, then run:
@@ -885,10 +885,9 @@ sudo systemctl restart ployz
 ## Virtual machines on another bridge lose their network after you install Ployz
 
 Ployz turns on the Linux setting that sends traffic between containers on one bridge through the
-firewall, so it can keep unsigned containers away from services that hold a volume. The setting
-covers every bridge on the server, so traffic on another bridge, such as KVM's `br0` or LXC's
-`lxcbr0`, now meets Docker's firewall, which drops forwarded traffic it doesn't know. Allow that
-bridge, as Docker's own documentation does:
+firewall. The setting covers every bridge on the server, so traffic on another bridge, such as
+KVM's `br0` or LXC's `lxcbr0`, now meets Docker's firewall, which drops forwarded traffic it
+doesn't know. Allow that bridge, as Docker's own documentation does:
 
 ```sh
 sudo iptables -I DOCKER-USER -i br0 -o br0 -j ACCEPT

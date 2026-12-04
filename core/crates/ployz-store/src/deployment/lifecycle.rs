@@ -17,8 +17,8 @@ pub(crate) enum Admission<'a> {
     /// This one, waiting for CI, in place: same push, numbered next as it queues.
     /// It supersedes only the queued one.
     Promote(&'a DeploymentId),
-    /// A new one, numbered next, that ships only what already runs: it supersedes
-    /// only the queued one, and what waits for CI still waits.
+    /// A new one, numbered next, that ships only what already runs or a followed tag's
+    /// new image: it supersedes only the queued one, and what waits for CI still waits.
     Beside(&'a DeploymentId),
 }
 
@@ -74,9 +74,7 @@ pub(crate) fn admit(
     // A Service with nothing to run would fail the whole Deploy on the Servers.
     if let (None, Some(name)) = (&upload, frozen.sourceless.first()) {
         return Err(error::invalid(
-            format!(
-                "{name} has nothing to run yet: add an image, connect a repository, or run ployz up in its directory"
-            ),
+            format!("{name} has nothing to run yet: add an image or connect a repository"),
             json!({ "service": name }),
         ));
     }

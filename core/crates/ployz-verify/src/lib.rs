@@ -11,7 +11,8 @@
 //! `ployz_decide::standing` in `runner_standing`, `ployz_decide::volume_delete` in `volume_delete`, `ployz_decide::route_rounds` in `route_watch`, `RouteEvidence` from `ployz_decide::caddy_load` and `ployz_decide::fenced_skip` in `published_acks`, `ployz_decide::retired_fence` in `retired_fence`, `ployz_decide::volume_root`
 //! and `volume_floor` in `volume_marks`, `plan`, `ployz_decide::volume_size` and
 //! `volume_floor` in `volume_runs`, `MachineUpgradeOutcome::is_terminal` in
-//! `upgrade_attempt`, the `ployz_decide::service_floor` decisions in `service_floor`, the
+//! `upgrade_attempt`, the `ployz_decide::service_floor` decisions in `service_floor`,
+//! `ployz_decide::rule_mark` in `rule_end`, the
 //! Deploy planner itself (`ployz::deploy::preview_deploy`) in `region_placement` and
 //! `first_placement`, and `ployz_core::admit_plain_mount` in `first_placement`. The other modules re-state their protocol's decisions by hand, and a
 //! decision that moves into `ployz-decide` is called, never re-stated.
@@ -57,13 +58,19 @@ mod retired_fence;
 #[cfg(test)]
 mod route_watch;
 #[cfg(test)]
+mod rule_end;
+#[cfg(test)]
 mod runner_standing;
 #[cfg(test)]
 mod runtime_rows;
 #[cfg(test)]
+mod selected_commit;
+#[cfg(test)]
 mod service_floor;
 #[cfg(test)]
 mod sign_in_store;
+#[cfg(test)]
+mod stop_first_restore;
 #[cfg(test)]
 mod trash_restore;
 #[cfg(test)]

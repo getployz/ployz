@@ -14,8 +14,8 @@ use super::refusal::Refusal;
 use super::step::{Gate, version_for_loss};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    Admit, BatchCommand, Deploy, DiffQuery, Discard, DomainChange, Latest, NodeChange, Publish,
-    ServicesQuery, SettingPath, VolumeName, Written,
+    Admit, BatchCommand, CommitSha, Deploy, DiffQuery, Discard, DomainChange, Latest, NodeChange,
+    Publish, ServicesQuery, SettingPath, VolumeName, Written,
 };
 
 /// The longest value a review line shows before it cuts.
@@ -242,10 +242,10 @@ tool_input! {
         /// When every Service deploys, keep running Services that are not in the Environment.
         #[serde(default)]
         no_prune: bool,
-        /// As latest, for the one Service named, at this digest of its image's repository.
+        /// The one Service named, at this full commit SHA or image digest.
         #[serde(default)]
-        #[schemars(with = "Option<String>", pattern("^sha256:[0-9a-f]{64}$"))]
-        at: Option<ployz_core::ImageDigest>,
+        #[schemars(pattern("^([0-9a-f]{40}|sha256:[0-9a-f]{64})$"))]
+        at: Option<String>,
         /// Deploy the named Services as last saved, at their branch's newest commit or their tag's newest image. Staged changes stay staged. Needs services.
         #[serde(default)]
         latest: bool,
@@ -305,11 +305,20 @@ impl Tool for DeployInput {
                 },
             }));
         }
-        let at = match (self.at, self.services.as_slice()) {
-            (None, _) => std::collections::BTreeMap::new(),
-            (Some(digest), [service]) => {
-                std::collections::BTreeMap::from([(service.clone(), digest)])
-            }
+        let (digests, commits) = match (self.at, self.services.as_slice()) {
+            (None, _) => (BTreeMap::new(), BTreeMap::new()),
+            (Some(at), [service]) => match at.starts_with("sha256:") {
+                true => {
+                    let digest = ployz_core::ImageDigest::parse(&at)
+                        .map_err(|_| Refusal::invalid("at isn't a digest or a commit", "at"))?;
+                    (BTreeMap::from([(service.clone(), digest)]), BTreeMap::new())
+                }
+                false => {
+                    let commit = CommitSha::parse(at)
+                        .map_err(|_| Refusal::invalid("at isn't a digest or a commit", "at"))?;
+                    (BTreeMap::new(), BTreeMap::from([(service.clone(), commit)]))
+                }
+            },
             (Some(_), _) => {
                 return Err(Refusal::invalid(
                     "at deploys one Service: name only that one",
@@ -321,7 +330,14 @@ impl Tool for DeployInput {
         let here = cx.one(&ServicesQuery {
             environment: scope.clone(),
         })?;
-        let admit = if self.latest || !at.is_empty() {
+        if self.latest && !commits.is_empty() {
+            return Err(Refusal::invalid(
+                "latest deploys the newest commit; omit it to deploy the commit in at",
+                "latest",
+            )
+            .into());
+        }
+        let admit = if self.latest || !digests.is_empty() {
             if self.services.is_empty() {
                 return Err(
                     Refusal::invalid("latest deploys the services named", "services").into(),
@@ -339,7 +355,7 @@ impl Tool for DeployInput {
                 environment: scope,
                 services: self.services,
                 message: self.message,
-                at,
+                at: digests,
             })
         } else {
             Admit::Deploy(Deploy {
@@ -356,6 +372,8 @@ impl Tool for DeployInput {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: commits,
+                selected: Vec::new(),
             })
         };
         let deployment = cx.write(&admit)?;

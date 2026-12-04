@@ -162,11 +162,12 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.stopSignal", "value": null, "default": null, "apply": "staged" },
             { "path": "web.template", "value": null, "default": null, "apply": "immediate" },
             { "path": "web.updateOrder", "value": null, "default": null, "apply": "staged" },
+            { "path": "web.autoDeploy", "value": false, "default": false, "apply": "immediate" },
         ])
     );
     assert_eq!(
         json!(view.values),
-        json!({ "image": "nginx:1", "maxRetries": 10, "privateDns": "web", "replicas": 1, "restartPolicy": "unless-stopped", "stopGracePeriod": 30 })
+        json!({ "autoDeploy": false, "image": "nginx:1", "maxRetries": 10, "privateDns": "web", "replicas": 1, "restartPolicy": "unless-stopped", "stopGracePeriod": 30 })
     );
 }
 
@@ -189,7 +190,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 16);
+    assert_eq!(all.settings.len(), 17);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 

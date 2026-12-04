@@ -1,10 +1,3 @@
-//! Which specs this Machine makes a Container from. A spec that reaches data needs a
-//! signature this Machine checks itself: a signed version a trusted key signed, an
-//! automatic deploy rule's proof of its build, or a caller at Full access.
-//! A spec that reaches no data runs for any caller. Who admitted a Container, and when, is
-//! kept with it, and an Operator's start of it is checked against the keys trusted then and
-//! its Service's floor. A hook runs once, when it is created.
-
 use std::{io, sync::Arc};
 
 use ployz_core::{
@@ -14,7 +7,7 @@ use ployz_core::{
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionFacts, deploy::Creation, needs_signature, version,
+        VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
 };
 use ployz_decide::service_floor::{self, Refused, Signature};
@@ -50,25 +43,25 @@ pub(crate) enum AdmittedBy {
         rule: RuleId,
         generation: u64,
         issued_at: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<KeptSelected>,
     },
     /// This Server's own socket, or the daemon itself, at the time it asked.
     Local {
         service: QualifiedService,
         at: Timestamp,
     },
-    /// A spec that reaches no data.
-    Free,
+    #[serde(rename = "free")]
+    Legacy,
 }
 
 impl AdmittedBy {
-    /// What the Container's address part counts. A key, a rule or this Machine's own
-    /// caller vouched for every admission but [`Self::Free`].
     pub(crate) fn admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } | Self::Local { .. } => {
                 ployz_core::Admission::Signed
             }
-            Self::Free => ployz_core::Admission::Free,
+            Self::Legacy => ployz_core::Admission::Free,
         }
     }
 
@@ -78,7 +71,7 @@ impl AdmittedBy {
     pub(crate) fn name_admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } => ployz_core::Admission::Signed,
-            Self::Local { .. } | Self::Free => ployz_core::Admission::Free,
+            Self::Local { .. } | Self::Legacy => ployz_core::Admission::Free,
         }
     }
 }
@@ -97,6 +90,13 @@ pub(crate) enum Admit {
 pub(crate) enum KeptKey {
     Device(SigningPublicKey),
     Passkey(DeviceCode),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeptSelected {
+    pub(crate) signer: KeptKey,
+    pub(crate) issued_at: Timestamp,
 }
 
 impl KeptKey {
@@ -153,7 +153,7 @@ impl Standing {
         by: &AdmittedBy,
         unread: fn(io::Error) -> E,
     ) -> Result<Result<(), AuthorityRefusal>, E> {
-        if *by == AdmittedBy::Free {
+        if *by == AdmittedBy::Legacy {
             return Ok(Ok(()));
         }
         let record = self.owner.record();
@@ -211,9 +211,20 @@ impl Standing {
                 rule,
                 generation,
                 issued_at,
-            } => match self.rules.rule_generation(*rule, unread).await? {
+                selected,
+            } => match self.rules.newest_rule_mark(*rule, unread).await? {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
-                Some(newest) if newest == *generation => stands(*issued_at, floor(service).await?),
+                _ if selected.is_some_and(|selected| !selected.signer.trusted(&trusted)) => Err(
+                    selected.map_or(AuthorityRefusal::UnknownPasskey, |selected| {
+                        gone_key(selected.signer.untrusted())
+                    }),
+                ),
+                Some(newest) if newest.admits(*generation) => {
+                    let floor = floor(service).await?;
+                    stands(*issued_at, floor).and_then(|()| {
+                        selected.map_or(Ok(()), |selected| stands(selected.issued_at, floor))
+                    })
+                }
                 Some(_) => Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::Generation,
                 }),
@@ -222,7 +233,7 @@ impl Standing {
                 }),
             },
             AdmittedBy::Local { service, at } => stands(*at, floor(service).await?),
-            AdmittedBy::Free => Ok(()),
+            AdmittedBy::Legacy => Ok(()),
         })
     }
 }
@@ -338,7 +349,7 @@ impl AdmittedSpec {
 
     /// Whether a signature or Full access stands behind the spec.
     pub(crate) fn signed(&self) -> bool {
-        self.by != AdmittedBy::Free
+        self.by != AdmittedBy::Legacy
     }
 
     pub(crate) fn by(&self) -> &AdmittedBy {
@@ -378,7 +389,7 @@ impl AdmittedSpec {
                 .as_ref()
                 .is_some_and(|reach| reach.values.contains(value)),
             AdmittedBy::Rule { .. } | AdmittedBy::Local { .. } => true,
-            AdmittedBy::Free => false,
+            AdmittedBy::Legacy => false,
         }
     }
 
@@ -467,7 +478,7 @@ impl AdmittedSpec {
                     at: Timestamp::now(),
                 }
             } else {
-                AdmittedBy::Free
+                AdmittedBy::Legacy
             },
             standing: None,
             verified: None,
@@ -579,24 +590,17 @@ impl LocalMachine {
                 Err(error) => return Err(error),
             }
         }
-        let by = if let Scope::Full(full) = scope {
-            let reach = Reach::of(new.slot.kind, &new.resolved_spec).map_err(|_| {
-                refused(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Payload,
-                })
-            })?;
-            self.full_access(full, service.clone(), reach).await?
-        } else if let Some(reach) = needs_signature(
-            creation(new),
-            new.registry_auth.is_some() || new.registry_login.is_some(),
-        ) {
+        let Scope::Full(full) = scope else {
             return Err(refused(
-                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature { reach }),
+                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
             ));
-        } else {
-            // A spec that reaches no data runs whatever came with it.
-            AdmittedBy::Free
         };
+        let reach = Reach::of(new.slot.kind, &new.resolved_spec).map_err(|_| {
+            refused(AuthorityRefusal::Mismatch {
+                field: MismatchField::Payload,
+            })
+        })?;
+        let by = self.full_access(full, service.clone(), reach).await?;
         if self.name_refuses(&by, new.slot.kind, &service).await? {
             return Err(refused(
                 unapproved.unwrap_or(AuthorityRefusal::SignedName { service }),
@@ -625,7 +629,7 @@ impl LocalMachine {
         }
         let replicated = match by {
             AdmittedBy::Keys { .. } | AdmittedBy::Rule { .. } => return Ok(false),
-            AdmittedBy::Free => self.replicated()?,
+            AdmittedBy::Legacy => self.replicated()?,
             AdmittedBy::Local { .. } if service.namespace == Namespace::system() => {
                 return Ok(false);
             }
@@ -823,9 +827,9 @@ impl LocalMachine {
                 answer: AnswerWhen::default(),
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
             }),
             rotation: rotation.clone(),
+            run: None,
         };
         let admit = if check { Admit::Check } else { Admit::Record };
         let admitted = self
@@ -1081,10 +1085,8 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             Some(text) => text,
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
-        AuthorityRefusal::NeedsSignature { reach } => {
-            return format!(
-                "This service {reach}, so this server runs it only from a deploy an approved device signed."
-            );
+        AuthorityRefusal::NeedsSignature => {
+            "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule."
         }
         AuthorityRefusal::SignedName { service } => {
             return format!(
@@ -1106,7 +1108,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
         }
         AuthorityRefusal::Expired => "The device's approval expired. Deploy again.",
         AuthorityRefusal::RetiredBuilder { .. } => {
-            "This automatic deploy rule pins a builder Ployz no longer trusts. Approve again under Automatic deploys."
+            "This automatic deploy rule pins a builder Ployz no longer trusts. Your next deploy signs a new rule."
         }
         // A CI or agent key is a key too, and a removed one is unknown here by kind.
         AuthorityRefusal::UnknownKey { .. } => {

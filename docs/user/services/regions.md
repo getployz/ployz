@@ -33,7 +33,7 @@ record, such as the one that started the cluster, comes first. The others follow
 approved them to join, which can differ from the order they finished joining. When two servers tie, the one with the lowest subnet comes first.
 `ployz get @environment.region` shows the region.
 
-This holds however you make the environment: in Ployz Cloud, with `ployz env new` or `ployz up`,
+This holds however you make the environment: in Ployz Cloud, with `ployz env new`,
 as a new project's first environment, or through the [Ployz agent](../account/agent-sidebar.md).
 
 A server with no region counts as `default`. An environment you made before regions runs in

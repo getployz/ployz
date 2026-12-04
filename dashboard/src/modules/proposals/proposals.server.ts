@@ -17,7 +17,7 @@ import { runCommand } from "#/modules/commands/commands.server";
 import { OPERATION_MOVED, operationDigest } from "#/modules/operations/gate.server";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
 import { environmentProtected, findService } from "#/modules/config-store/store-lookup.server";
-import { admission, isPending, moved, namesReview, versionService } from "#/modules/deploy-approval/deploy-tap";
+import { admission, isPending, moved, namesReview, pickedService, pickStands, type SignedPick, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { sourceServices } from "#/modules/deploy-approval/signed-source.server";
 import { refusal, refused, type StoreRefusal } from "#/lib/refusal";
@@ -444,13 +444,12 @@ const halted = Effect.fn("Proposals.halted")(function* (row: ProposalRow, index:
 /** The request key that admits step `index` once: a second run of the same step replays the first. */
 const stepKey = (row: Pick<ProposalRow, "id">, index: number) => `proposal-${row.id}-${index}`;
 
-/** `command` without its automatic deploy rule: only the approver's tap signs one, and a denied Deploy keeps none. */
-const ruleless = ({ rule: _rule, ...command }: AdmitDeploy): AdmitDeploy => command;
+const withoutRuleOrPicks = ({ rule: _rule, selected: _selected, ...command }: AdmitDeploy): AdmitDeploy => command;
 
 /** A Deploy that can't go is denied, and the passkey's signed versions are dropped with it: nothing is left to admit later. */
 const deniedDeploy = Effect.fn("Proposals.deniedDeploy")(function* (row: ProposalRow, index: number, reason: string) {
   const { drizzle } = yield* Database;
-  const cleared = row.steps.map((step): ProposalStep => isDeploy(step) ? { ...step, deploy: { ...step.deploy, command: { ...ruleless(step.deploy.command), versions: [] } } } : step);
+  const cleared = row.steps.map((step): ProposalStep => isDeploy(step) ? { ...step, deploy: { ...step.deploy, command: { ...withoutRuleOrPicks(step.deploy.command), versions: [] } } } : step);
   yield* drizzle.update(operationProposals).set({ status: "denied", reason: reason.slice(0, 1024), steps: cleared, halt: null, updatedAt: sql`now()` })
     .where(and(eq(operationProposals.id, row.id), eq(operationProposals.status, "approved")));
   return { index, reason } satisfies ProposalHalt;
@@ -717,7 +716,7 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
  * statement as its operation, so it stands for `passkey`.
  */
 export type ProposalDecision =
-  | { readonly approve: { readonly passkey?: PasskeyAssertion; readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule } }
+  | { readonly approve: { readonly passkey?: PasskeyAssertion; readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule; readonly selected?: readonly SignedPick[] } }
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
@@ -733,7 +732,9 @@ const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.
  */
 const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider: Decider, row: ProposalRow, approve: Extract<ProposalDecision, { approve: unknown }>["approve"]) {
   const statement = yield* Effect.promise(() => proposalStatement(row));
-  const carried = [...(approve.versions ?? []).map((version) => version.statement), ...(approve.rule === undefined ? [] : [approve.rule.rule])];
+  const carried = [
+    ...(approve.versions ?? []).map((version) => version.statement), ...(approve.rule === undefined ? [] : [approve.rule.rule]), ...approve.selected ?? [],
+  ];
   const bundle = carried[0]?.proposal;
   if (carried.length > 0) {
     if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
@@ -762,25 +763,30 @@ const settled = (row: ProposalRow): Decided =>
  * not. It re-plans first: a plan that moved denies the proposal, a Pending value waits for the approval page to fill it,
  * and the rest is the link's own check, `admission`, run again on the fresh plan with what the passkey signed.
  */
-const approvedDeploy = Effect.fn("Proposals.approvedDeploy")(function* (decider: Decider, row: ProposalRow, step: DeployStep, versions: readonly PostedVersion[], rule: SavedRule | undefined) {
+const approvedDeploy = Effect.fn("Proposals.approvedDeploy")(function* (
+  decider: Decider, row: ProposalRow, step: DeployStep, versions: readonly PostedVersion[], rule: SavedRule | undefined, selected: readonly SignedPick[],
+) {
   const { command } = step.deploy;
   const refuse = (message: string) => ({ message }) as const;
   const access = yield* requireAccessById({ userId: decider.userId }, row.organizationId, "changes:deploy");
   const isProtected = yield* placeProtected(row);
   if (isProtected && (access.kind !== "member" || !protector(access))) return refuse("Only an owner or admin can approve a deploy to a Protected Environment.");
-  const planned = yield* prepareDeployTap(decider, { organizationSlug: decider.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: true });
+  const planned = yield* prepareDeployTap(decider, { organizationSlug: decider.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: true, at: command.at });
   if (planned.kind === "refused") return refuse(isPending(planned.details) ? "A password has no value yet. Approve this deploy on its approval page." : planned.message);
   if (step.deploy.review === undefined) return refuse("Approve this deploy on its approval page.");
   if (command.version !== null && command.version !== undefined && !namesReview(planned.plan.version, command.version)) return { moved: true } as const;
+  if (!selected.every((pick) => pickStands(pick, planned.plan.picks ?? []))) return refuse("This version changed while the page was open. Approve it again.");
   // The asker's own versions still count: the decider signs only the Services those leave open.
   const signed = new Set(versions.map(versionService));
   const kept = (command.versions ?? []).filter((version) => !signed.has(versionService(version)));
   const admits = admission({
     plan: planned.plan, servers: planned.tap, source: planned.source, covered: new Set([...kept, ...versions].map(versionService)),
     rule: rule === undefined ? { kind: "none" } : { kind: "signed", sourced: sourceServices(rule, versions) },
+    carriedPickBuilders: new Set(selected.map(pickedService)),
   });
   if (admits.kind !== "admit") return refuse(admits.reason);
-  const approved: AdmitDeploy = { ...ruleless(command), versions: [...kept, ...versions] };
+  const approved: AdmitDeploy = { ...withoutRuleOrPicks(command), versions: [...kept, ...versions] };
+  if (selected.length > 0) approved.selected = [...selected];
   return { step: { ...step, deploy: { ...step.deploy, command: rule === undefined ? approved : { ...approved, rule } } } satisfies DeployStep };
 });
 
@@ -816,7 +822,7 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   const [first] = row.steps;
   let steps = row.steps;
   if (first !== undefined && isDeploy(first)) {
-    const checked = yield* approvedDeploy(decider, row, first, decision.approve.versions ?? [], decision.approve.rule);
+    const checked = yield* approvedDeploy(decider, row, first, decision.approve.versions ?? [], decision.approve.rule, decision.approve.selected ?? []);
     if ("moved" in checked) {
       yield* deny(DEPLOY_MOVED);
       return { ok: false, message: DEPLOY_MOVED } satisfies Decided;

@@ -154,52 +154,7 @@ pub struct PullImageRequest {
     pub registry_login: Option<crate::SealedLogin>,
 }
 
-/// Make one image present on this Machine as `policy` asks, the way the caller's own
-/// creation there will read it. An Operator's creation runs only what it pulled itself
-/// from a public registry, so for an Operator this pulls with no login, records only the
-/// image ID that pull placed and writes no name. A Full creation runs the tag by name, so
-/// for a caller with Full access this is [`PullImageRequest`].
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PullFreeImageRequest {
-    pub image: String,
-    pub policy: crate::PullPolicy,
-    /// Credentials for a private image, read only for a caller with Full access; used for
-    /// this pull only, never stored.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub registry_auth: Option<crate::RegistryAuth>,
-    /// A sealed login, which a free pull never opens: a Machine refuses the pull rather
-    /// than drop it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub registry_login: Option<crate::SealedLogin>,
-}
-
-/// What a Server answers for each image a Free Build loaded: the image's ID, and a MAC
-/// over it under a key every Server of the Cluster derives from its Sealing Key. Cloud
-/// carries it to an unsigned creation, which then runs exactly that image, and can't make
-/// one: a creation's Server refuses a receipt whose MAC doesn't hold under its own key.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct FreeReceipt {
-    pub image: crate::ImageDigest,
-    pub mac: FreeImageMac,
-}
-
-crate::value::hex_newtype!(
-    /// HMAC-SHA256 over [`FreeReceipt::input`], under a key every Server of the Cluster
-    /// derives from its Sealing Key and nothing else can.
-    FreeImageMac, "free image MAC", 32, "", "64 lowercase hex digits"
-);
-
-impl FreeReceipt {
-    /// The bytes a receipt is a MAC of: a fixed prefix and the image ID.
-    #[must_use]
-    pub fn input(image: &crate::ImageDigest) -> Vec<u8> {
-        let mut input = crate::separation::FREE_IMAGE.to_vec();
-        input.extend(image.as_str().as_bytes());
-        input
-    }
-}
-
-/// Successful `PullImage`, `PullFreeImage` and `PullImageFromMachine` payload.
+/// Successful `PullImage` and `PullImageFromMachine` payload.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ImagePulled {
     /// The ports the image's config exposes, as Docker reports them. A Machine that

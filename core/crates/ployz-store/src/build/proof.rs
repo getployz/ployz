@@ -55,7 +55,7 @@ impl VerifiedClaim {
 pub(crate) fn image_tokens(
     tx: &mut dyn Tx,
     id: &DeploymentId,
-    terms: impl Fn(String) -> ImageToken,
+    terms: impl Fn(&ServiceName, String) -> Option<ImageToken>,
 ) -> Result<BTreeMap<ServiceName, ImageToken>, RpcError> {
     Ok(rows(tx, id)?
         .into_iter()
@@ -72,7 +72,7 @@ pub(crate) fn image_tokens(
                     RunEnd::Built {
                         image_token: Some(token),
                         ..
-                    } => Some(terms(token.clone())),
+                    } => terms(&row.service, token.clone()),
                     RunEnd::Built { .. } | RunEnd::Failed | RunEnd::OutOfTime => None,
                 })?;
             Some((row.service, token))
@@ -80,21 +80,12 @@ pub(crate) fn image_tokens(
         .collect())
 }
 
-/// What a Server issued for each Service Deployment `id` built or reused under a rule,
-/// once it checked the image online: this Deployment's own, or its source's for a
-/// redeploy. Only one issued under the rule and generation its Environment keeps now
-/// counts: a Server refuses any other with the current rule.
 pub(crate) fn verified(
     tx: &mut dyn Tx,
     id: &DeploymentId,
 ) -> Result<BTreeMap<ServiceName, VerifiedClaim>, RpcError> {
     let stored = deployment::load(tx, id)?;
-    let Some(current) = crate::auto_rule::stored(tx, &stored.summary.environment_id)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened)
-    else {
-        return Ok(BTreeMap::new());
-    };
+    let current = crate::auto_rule::kept(tx, &stored.summary.environment_id)?;
     Ok(rows(tx, id)?
         .into_iter()
         .filter(|row| {
@@ -105,7 +96,9 @@ pub(crate) fn verified(
         })
         .filter_map(|row| Some((row.service, row.verified?)))
         .filter(|(_, kept)| {
-            (kept.claim.rule, kept.claim.generation) == (current.rule, current.generation)
+            (current.iter()).any(|current| {
+                (kept.claim.rule, kept.claim.generation) == (current.rule, current.generation)
+            })
         })
         .collect())
 }
@@ -162,7 +155,7 @@ pub(crate) fn verified_proof(
     // confirms each.
     let named = format!("%{}%", hex_of(&image));
     let kept_rules = tx.query(
-        "SELECT DISTINCT r.rule FROM config_auto_deploy_rule r \
+        "SELECT DISTINCT r.rule FROM config_auto_deploy_rules r \
          JOIN config_deployment d ON d.environment_id = r.environment_id \
          WHERE d.organization_id = ?1 AND d.namespace = ?2",
         &[organization.into(), namespace.as_str().into()],
@@ -179,7 +172,7 @@ pub(crate) fn verified_proof(
         rows.extend(tx.query(
             "SELECT r.rule, b.verified FROM config_build b \
              JOIN config_deployment d ON d.id = b.deployment_id \
-             JOIN config_auto_deploy_rule r ON r.environment_id = d.environment_id \
+             JOIN config_auto_deploy_rules r ON r.environment_id = d.environment_id \
              WHERE b.organization_id = ?1 AND d.namespace = ?2 AND b.service = ?3 \
                AND b.verified LIKE ?4 \
              ORDER BY d.admitted DESC, d.id",
@@ -200,6 +193,7 @@ pub(crate) fn verified_proof(
         if kept.image() == Some(image)
             && kept.claim.service == *current.built_by(service)
             && (kept.claim.rule, kept.claim.generation) == (current.rule, current.generation)
+            && runs(&kept.claim.authority, service)
         {
             return Ok(Some(RuleProof {
                 rule,
@@ -210,6 +204,15 @@ pub(crate) fn verified_proof(
         }
     }
     Ok(None)
+}
+
+fn runs(authority: &CommitAuthority, service: &ServiceName) -> bool {
+    match authority {
+        CommitAuthority::Selected(selected) => selected
+            .open()
+            .is_ok_and(|selected| selected.run_services.contains(service)),
+        CommitAuthority::Head | CommitAuthority::Approved(_) => true,
+    }
 }
 
 fn hex_of(image: &BuiltImageDigest) -> String {

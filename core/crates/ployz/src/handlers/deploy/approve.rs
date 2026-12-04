@@ -8,21 +8,23 @@ use std::time::Duration;
 
 use clap::ArgMatches;
 use ployz_core::authority::{
-    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts, RuleId,
-    RuleSummary, RuleTerms, ServiceVersion, SignerKey, Timestamp, Unknown, birth,
+    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
+    RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion, Signed,
+    SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
-    version_draft::{SourceNeed, source_need, source_rule},
+    version_draft::{PushBranch, SourceNeed, SourceOn, reopens, source_need, source_rule},
 };
 use ployz_core::{
     Claim, ContainerObservation, EnvironmentValues, Hint, InspectRequest, MachineId,
     MachineObservation, MachineTarget, Namespace, RequestedServiceSpec, RpcErrorCode,
-    SIGNED_VERSION_CAPABILITY, SealingPublicKey, ServiceName, cluster_sealing_key, op,
+    SELECTED_COMMIT_CAPABILITY, SIGNED_VERSION_CAPABILITY, SealingPublicKey, ServiceName,
+    cluster_sealing_key, op,
 };
 use ployz_store::{
-    EnvironmentRef, Parent, ParentQuery, PlanQuery, PostedVersion, RulePrior, RuleQuery, SavedRule,
-    TagPin,
+    CommitSha, EnvironmentRef, Parent, ParentQuery, Pick, PlanQuery, PostedVersion, RulePrior,
+    RuleQuery, SavedRule, TagPin,
 };
 use serde_json::json;
 
@@ -46,6 +48,7 @@ pub(in crate::handlers) struct DeviceApproval {
     /// The automatic deploy rule this Device signed with the versions, for what the Deploy
     /// saves.
     pub(in crate::handlers) rule: Option<SavedRule>,
+    pub(in crate::handlers) selected: Vec<Signed<SelectedCommit>>,
 }
 
 /// The Cluster as this Device sees it: the Sealing key every Server holds and the
@@ -59,6 +62,7 @@ pub(in crate::handlers) struct Enforcing {
     pub(in crate::handlers) names: BTreeMap<ployz_core::MachineId, String>,
     /// Each Server that can't be shown to check a signed version.
     pub(in crate::handlers) behind: Behind,
+    pub(in crate::handlers) cannot_check_picks: Vec<String>,
 }
 
 /// Servers that can't be shown to check what this Device signs, by name.
@@ -100,14 +104,22 @@ pub(in crate::handlers) fn sign(
     store: &Store,
     (environment, services): (&EnvironmentRef, &[ServiceName]),
     edits: &[ImageEdit],
+    at: &BTreeMap<ServiceName, CommitSha>,
 ) -> Result<Option<DeviceApproval>, Error> {
     let plan_query = PlanQuery {
         environment: environment.clone(),
         services: services.to_vec(),
         target: true,
         deployment: None,
+        at: at.clone(),
     };
     if let Some(key) = silent::key(matches)? {
+        if !at.is_empty() {
+            return Err(Error::usage(
+                "A CI or agent key can't pick a version. Deploy it from your own device or \
+                 Ployz Cloud.",
+            ));
+        }
         if !crate::agent_login::acting() && store.heard_as_agent()? {
             return Ok(None);
         }
@@ -118,6 +130,12 @@ pub(in crate::handlers) fn sign(
     }
     let key = crate::device::key::path(&super::super::config_path(matches)?);
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
+        if !at.is_empty() {
+            return Err(Error::usage(
+                "This computer has no device key to sign the version. Deploy it from Ployz \
+                 Cloud. Nothing deployed.",
+            ));
+        }
         return Ok(None);
     };
     let (decide, decided) = std::sync::mpsc::channel();
@@ -149,14 +167,43 @@ pub(in crate::handlers) fn sign(
         Probe::Signing(enforcing) => enforcing,
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
-    let plan = plan?;
+    if !at.is_empty() && !enforcing.cannot_check_picks.is_empty() {
+        return Err(outdated(
+            matches,
+            &enforcing.cannot_check_picks,
+            SELECTED_COMMIT_CAPABILITY,
+        ));
+    }
+    let mut plan = plan?;
+    let picks = std::mem::take(&mut plan.picks);
+    if !at.is_empty() && picks.is_empty() {
+        return Err(Error::coded(
+            RpcErrorCode::Unsupported,
+            "Ployz Cloud can't deploy a version yet. Nothing deployed.",
+        ));
+    }
+    if let Some(pick) = picks.iter().find(|pick| !asked_for(pick, at)) {
+        return Err(Error::detailed(
+            RpcErrorCode::InvalidArgument,
+            format!(
+                "Ployz Cloud asked to deploy {} at {}, which you didn't pick. Nothing deployed.",
+                pick.builder_service, pick.commit
+            ),
+            json!({ "service": pick.builder_service, "commit": pick.commit }),
+        ));
+    }
     let now = Timestamp::now();
     let seed = birth::seed();
     let signer = SignerKey::Device(signing.device_key());
+    let refresh: Vec<ServiceName> = (picks.iter())
+        .filter(|pick| pick.refresh)
+        .map(|pick| pick.builder_service.clone())
+        .collect();
     let ruled = source(
         matches,
         store,
-        (environment, &plan.version),
+        (environment, &plan.version, &plan.sources),
+        &refresh,
         &enforcing,
         (signer, &seed, now),
     );
@@ -220,27 +267,79 @@ pub(in crate::handlers) fn sign(
     if forget_older {
         crate::ui::note(forgetting(&approved));
     }
-    let source = ruled.drafted;
-    if approved.is_empty() && source.is_none() {
+    for row in picked(&picks) {
+        crate::ui::note(crate::ui::escaped(&row));
+    }
+    let Ruled {
+        signed: kept_signed,
+        drafted: source,
+        ..
+    } = ruled;
+    let renewed_by_this_deploy = |pick: &Pick| {
+        source
+            .as_ref()
+            .is_some_and(|drafted| drafted.rule.service(&pick.builder_service).is_some())
+    };
+    let selecting: Vec<&Pick> = (picks.iter())
+        .filter(|pick| pick.signs || pick.refresh || renewed_by_this_deploy(pick))
+        .collect();
+    if let Some(pick) = selecting
+        .iter()
+        .find(|pick| pick.refresh && source.is_none())
+    {
+        return Err(Error::detailed(
+            RpcErrorCode::InvalidArgument,
+            format!(
+                "{} needs its automatic deploys approved again to deploy this version. \
+                 Deploy it from Ployz Cloud. Nothing deployed.",
+                pick.builder_service
+            ),
+            json!({ "service": pick.builder_service }),
+        ));
+    }
+    if approved.is_empty() && source.is_none() && selecting.is_empty() {
         return Ok(Some(DeviceApproval {
             versions: Vec::new(),
             version: plan.version,
             approved,
             rule: None,
+            selected: Vec::new(),
         }));
     }
     if let Some(drafted) = &source {
         super::super::github_rule::show(plan.environment.name.as_str(), &drafted.summary);
+        for withdrawal in &drafted.withdrawals {
+            super::super::github_rule::withdrawn(withdrawal);
+        }
     }
+    let picked_services: Vec<ServiceName> = (selecting.iter())
+        .flat_map(|pick| pick.run_services.iter().cloned())
+        .collect();
+    for pick in &selecting {
+        crate::ui::note(crate::ui::escaped(&format!(
+            "Signs {} at {} for {} in {namespace}",
+            pick.builder_service,
+            pick.commit,
+            listed(
+                &pick
+                    .run_services
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            ),
+        )));
+    }
+    let signs_picks = !selecting.is_empty();
     let signed_at = consent(
         (
             &namespace,
             &approved,
             source.as_ref().map(|drafted| &drafted.summary),
+            &picked_services,
         ),
         store.again().switch("yes"),
         |question, refusal, declined| {
-            if flag(matches, "yes") {
+            if flag(matches, "yes") && !signs_picks {
                 return Ok(());
             }
             if crate::cli::approves_by_link(matches) && !forget_older {
@@ -281,21 +380,165 @@ pub(in crate::handlers) fn sign(
             })
         })
         .collect::<Result<_, Error>>()?;
+    let mut under: Vec<(AutoDeployRule, RuleBodyDigest)> = (kept_signed.iter())
+        .filter_map(|signed| Some((signed.open().ok()?, RuleBodyDigest::of(signed))))
+        .collect();
     let rule = source
         .map(|drafted| {
+            let signed = signing.sign(&drafted.rule)?;
+            under.insert(0, (drafted.rule, RuleBodyDigest::of(&signed)));
             Ok::<_, Error>(SavedRule {
-                rule: Box::new(signing.sign(&drafted.rule)?),
+                rule: Box::new(signed),
                 births: drafted.births,
                 prior: drafted.prior,
+                withdrawals: (drafted.withdrawals.iter())
+                    .map(|withdrawal| signing.sign(withdrawal))
+                    .collect::<Result<_, _>>()?,
             })
         })
         .transpose()?;
+    let selected = selecting
+        .into_iter()
+        .map(|pick| {
+            let names = |(rule, _): &&(AutoDeployRule, RuleBodyDigest)| {
+                rule.service(&pick.builder_service).is_some()
+            };
+            let Some((rule, digest)) = (under.iter().filter(names))
+                .find(|(rule, _)| !rule.ended)
+                .or_else(|| under.iter().find(names))
+            else {
+                return Err(unruled(pick));
+            };
+            let Some(github) = rule.source.github() else {
+                return Err(unruled(pick));
+            };
+            if rule.namespace != namespace {
+                return Err(unruled(pick));
+            }
+            let commit = ployz_core::authority::CommitSha::parse(pick.commit.as_str())
+                .map_err(Error::command)?;
+            signing.sign(&SelectedCommit {
+                cluster: enforcing.cluster,
+                namespace: rule.namespace.clone(),
+                rule: rule.rule,
+                generation: rule.generation,
+                rule_body_sha256: *digest,
+                repository_id: github.repository_id,
+                commit,
+                builder_service: pick.builder_service.clone(),
+                run_services: pick.run_services.clone(),
+                issued_at: signed_at,
+                signer,
+                proposal: None,
+            })
+        })
+        .collect::<Result<_, Error>>()?;
     Ok(Some(DeviceApproval {
         versions,
         version: plan.version,
         approved,
         rule,
+        selected,
     }))
+}
+
+fn unruled(pick: &Pick) -> Error {
+    Error::detailed(
+        RpcErrorCode::InvalidArgument,
+        format!(
+            "No automatic deploy rule builds {}, so this version can't deploy. Nothing deployed.",
+            pick.builder_service
+        ),
+        json!({ "service": pick.builder_service }),
+    )
+}
+
+/// Whether this Device's own `--at` named `pick`: its commit, for a Service it builds or
+/// runs.
+fn asked_for(pick: &Pick, at: &BTreeMap<ServiceName, CommitSha>) -> bool {
+    at.iter().any(|(service, commit)| {
+        *commit == pick.commit
+            && (pick.builder_service == *service || pick.run_services.contains(service))
+    })
+}
+
+pub(super) fn picked(picks: &[Pick]) -> Vec<String> {
+    let mut rows = Vec::new();
+    for pick in picks {
+        let commit = match &pick.running {
+            Some(running) if *running != pick.commit => {
+                format!("Commit {} → {}", running.short(), pick.commit.short())
+            }
+            _ => format!("Commit {}", pick.commit.short()),
+        };
+        rows.extend((pick.run_services.iter()).map(|service| format!("{service}  {commit}")));
+        if pick.auto_deploy {
+            rows.push("  Next push replaces it".to_owned());
+        }
+    }
+    rows
+}
+
+pub(in crate::handlers) fn at(
+    matches: &ArgMatches,
+    store: &Store,
+    (environment, services): (&EnvironmentRef, &[ServiceName]),
+) -> Result<BTreeMap<ServiceName, CommitSha>, Error> {
+    let Some(given) = matches.try_get_one::<String>("at").ok().flatten() else {
+        return Ok(BTreeMap::new());
+    };
+    let [service] = services else {
+        return Err(Error::usage(
+            "Name one service to deploy at a commit, like: ployz deploy web --at 3f2a91c",
+        ));
+    };
+    let prefix = commit_prefix(given)?;
+    if let Ok(full) = CommitSha::parse(prefix.clone()) {
+        return Ok(BTreeMap::from([(service.clone(), full)]));
+    }
+    let view = store.read(&RuleQuery {
+        environment: environment.clone(),
+        staged: true,
+    })?;
+    let source = (view.sources.iter())
+        .find(|source| source.service == *service || source.shared_by.contains(service))
+        .ok_or_else(|| {
+            Error::detailed(
+                RpcErrorCode::InvalidArgument,
+                format!("{service} doesn't build from a repository, so it has no commit to pick"),
+                json!({ "service": service }),
+            )
+        })?;
+    let resolved: Resolved = super::super::github::read_repository(
+        matches,
+        "commit",
+        &json!({ "repository": source.repository, "ref": prefix }),
+    )?;
+    match CommitSha::parse(resolved.sha) {
+        Ok(full) if full.as_str().starts_with(&prefix) => {
+            Ok(BTreeMap::from([(service.clone(), full)]))
+        }
+        _ => Err(Error::detailed(
+            RpcErrorCode::NotFound,
+            format!("No commit {prefix} in {}", source.repository),
+            json!({ "service": service, "commit": prefix }),
+        )),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Resolved {
+    sha: String,
+}
+
+fn commit_prefix(given: &str) -> Result<String, Error> {
+    let prefix = given.trim().to_ascii_lowercase();
+    if (4..=40).contains(&prefix.len()) && prefix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(prefix);
+    }
+    Err(Error::usage(
+        "--at takes a commit SHA or its first digits, like 3f2a91c, or an image digest, like sha256:…",
+    ))
 }
 
 /// An automatic deploy rule drafted for this Device to sign with a Deploy's versions.
@@ -304,18 +547,16 @@ struct Drafted {
     births: Births,
     prior: Option<RulePrior>,
     summary: RuleSummary,
+    withdrawals: Vec<AutoDeployRule>,
 }
 
-/// The automatic deploy rule a Deploy's Git Services build under, as this review reads it:
-/// the one the Environment keeps, and the one this Device signs with the versions, which
-/// replaces it.
 #[derive(Default)]
 struct Ruled {
-    kept: Option<AutoDeployRule>,
+    kept: Vec<AutoDeployRule>,
+    signed: Vec<Signed<AutoDeployRule>>,
     drafted: Option<Drafted>,
     /// Where each Saved Git Service builds from, as this review stands.
     sources: Vec<RuleSourceView>,
-    /// The Services the kept rule covers whose settings it no longer approves.
     changed: Vec<ServiceName>,
     /// Why the rule couldn't be read for this review, when it couldn't.
     unread: Option<&'static str>,
@@ -333,23 +574,38 @@ impl Ruled {
             return Ok(None);
         };
         let (built, signed): (Vec<_>, Vec<_>) = target.into_iter().partition(built);
-        let standing = match &self.drafted {
-            Some(drafted) => Some((&drafted.rule, true)),
-            None => self.kept.as_ref().map(|kept| (kept, false)),
+        let drafted = self.drafted.as_ref().map(|drafted| &drafted.rule);
+        let replaced = |kept: &AutoDeployRule| {
+            drafted.is_some_and(|drafted| drafted.rule == kept.rule)
+                || (self.drafted.iter())
+                    .flat_map(|drafted| &drafted.withdrawals)
+                    .any(|withdrawal| withdrawal.rule == kept.rule)
         };
+        let standing: Vec<(&AutoDeployRule, bool)> = (drafted.into_iter().map(|rule| (rule, true)))
+            .chain(
+                (self.drafted.iter())
+                    .flat_map(|drafted| &drafted.withdrawals)
+                    .map(|rule| (rule, true)),
+            )
+            .chain(
+                self.kept
+                    .iter()
+                    .filter(|kept| !replaced(kept))
+                    .map(|kept| (kept, false)),
+            )
+            .collect();
         for spec in &built {
             let name = &spec.name;
-            let message = match (self.unread, standing) {
-                (Some(why), _) => {
+            let approved =
+                (standing.iter()).any(|(rule, drafted)| self.approves(rule, *drafted, name));
+            let message = match self.unread {
+                Some(why) => {
                     format!("{why}, so {name} can't build under it. Nothing deployed.")
                 }
-                (None, Some((rule, drafted))) if self.approves(rule, drafted, name) => continue,
-                (None, Some((rule, _))) if rule.ended => format!(
-                    "Automatic deploys are off for {name}. Turn on Deploy every push to deploy it."
-                ),
-                (None, _) => format!(
+                None if approved => continue,
+                None => format!(
                     "No automatic deploy rule covers {name} as it stands, so your servers won't \
-                     build it. Turn on Deploy every push, then deploy again."
+                     build it. Nothing deployed."
                 ),
             };
             return Err(Error::detailed(
@@ -381,15 +637,11 @@ impl Ruled {
     }
 }
 
-/// The rule the Environment keeps, and the one a Deploy at review `version` signs with its
-/// versions when what it saves isn't what the kept rule approves, drafted as the
-/// dashboard's Deploy tap drafts it. No draft when it needs none, or after a warning when
-/// it can't be read or drafted: the Deploy goes on without it, and pushes wait. A rule the
-/// person ended stays ended.
 fn source(
     matches: &ArgMatches,
     store: &Store,
-    (environment, version): (&EnvironmentRef, &str),
+    (environment, version, sourced): (&EnvironmentRef, &str, &[ServiceName]),
+    refresh: &[ServiceName],
     enforcing: &Enforcing,
     (signer, seed, issued_at): (SignerKey, &[u8; 16], Timestamp),
 ) -> Ruled {
@@ -423,6 +675,7 @@ fn source(
     let kept = basis.kept();
     let ruled = |drafted| Ruled {
         kept: kept.clone(),
+        signed: view.rules.clone(),
         drafted,
         sources: view.sources.clone(),
         changed: view.changed.clone(),
@@ -437,29 +690,41 @@ fn source(
     {
         return ruled(None);
     }
-    // A registry rule is approved in the dashboard alone; this Deploy signs versions.
-    if source_need(&basis) == SourceNeed::None
-        || kept
-            .as_ref()
-            .is_some_and(|kept| kept.source.registry().is_some())
-    {
+    let renews = || {
+        (basis.sources.iter())
+            .find(|source| refresh.contains(&source.service))
+            .and_then(|source| {
+                Some(PushBranch {
+                    repository_id: source.repository_id,
+                    branch: source.branch.clone()?,
+                })
+            })
+    };
+    let on = reopens(&basis, sourced)
+        .or_else(renews)
+        .map(SourceOn::Branch);
+    if on.is_none() && source_need(&basis) == SourceNeed::None {
         return ruled(None);
     }
-    let terms = RuleTerms {
-        cluster: enforcing.cluster,
-        machines: enforcing.machines.clone(),
-        owner_id: 0,
-        builder: (kept.as_ref())
+    let terms = |kept: Option<&AutoDeployRule>| {
+        let kept_builder = kept
             .and_then(|kept| kept.source.github())
-            .map_or_else(Builder::pinned, |kept| kept.builder.clone()),
-        platform: renewed_platform(kept.as_ref()),
-        // The births the versions mint come from the same seed, so a Volume both mount is
-        // born once.
-        new_rule: RuleId::from_bytes(*seed),
-        issued_at,
-        signer,
+            .map(|kept| kept.builder.clone());
+        RuleTerms {
+            cluster: enforcing.cluster,
+            machines: enforcing.machines.clone(),
+            owner_id: 0,
+            builder: match (&on, kept_builder) {
+                (None, Some(kept)) => kept,
+                (Some(_), _) | (None, None) => Builder::pinned(),
+            },
+            platform: renewed_platform(kept),
+            new_rule: RuleId::from_bytes(*seed),
+            issued_at,
+            signer,
+        }
     };
-    let mut rule = match source_rule(&mut basis, terms, None) {
+    let mut rule = match source_rule(&mut basis, &terms, on.as_ref()) {
         Ok(Some(rule)) => rule,
         Ok(None) => return ruled(None),
         Err(error) => {
@@ -481,15 +746,19 @@ fn source(
             return ruled(None);
         }
     }
+    let kept = basis.kept_branch(github.repository_id, &github.branch);
     let summary = rule.summary(&basis);
+    let prior = kept.map(|kept| RulePrior {
+        rule: kept.rule,
+        generation: kept.generation,
+    });
+    let withdrawals = rule.withdrawals(&basis);
     ruled(Some(Drafted {
-        prior: kept.as_ref().map(|kept| RulePrior {
-            rule: kept.rule,
-            generation: kept.generation,
-        }),
+        prior,
         births: basis.minted,
         rule,
         summary,
+        withdrawals,
     }))
 }
 
@@ -636,15 +905,20 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
 /// which every version signed for it carries, so a forget reaches each version signed
 /// before the yes, not only those signed before the prompt.
 fn consent(
-    (namespace, approved, rule): (&Namespace, &[ApprovedChange], Option<&RuleSummary>),
+    (namespace, approved, rule, picked): (
+        &Namespace,
+        &[ApprovedChange],
+        Option<&RuleSummary>,
+        &[ServiceName],
+    ),
     yes: Rerun,
     mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<Timestamp, Error> {
-    // A Deploy whose only signature is the rule asks about the Services it builds.
     let services: Vec<&str> = match (approved, rule) {
         ([], Some(rule)) => (rule.services.iter())
             .map(|service| service.name.as_str())
             .collect(),
+        ([], None) => picked.iter().map(ServiceName::as_str).collect(),
         _ => (approved.iter())
             .map(|change| change.service.as_str())
             .collect(),
@@ -1015,7 +1289,11 @@ fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool
         .map(|observed| (observed.machine.id, observed.machine.name.to_string()))
         .collect();
     let mut behind = Behind::default();
+    let mut cannot_check_picks = Vec::new();
     for machine in observed.iter().map(|observed| &observed.machine) {
+        if machine.runtime.claim(SELECTED_COMMIT_CAPABILITY) != Claim::Advertises {
+            cannot_check_picks.push(machine.name.to_string());
+        }
         match machine.runtime.device_enforcement {
             None => {
                 behind.unverified.push(machine.name.to_string());
@@ -1038,7 +1316,11 @@ fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool
             None => behind.unverified.push(machine.name.to_string()),
         }
     }
-    for names in [&mut behind.outdated, &mut behind.unverified] {
+    for names in [
+        &mut behind.outdated,
+        &mut behind.unverified,
+        &mut cannot_check_picks,
+    ] {
         names.sort_unstable();
         names.dedup();
     }
@@ -1047,6 +1329,7 @@ fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool
         machines,
         names,
         behind,
+        cannot_check_picks,
     })
 }
 

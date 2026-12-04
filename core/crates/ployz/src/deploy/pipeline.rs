@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use ployz_core::{
-    Claim, DataLossConfirmation, DeploymentLogId, IngressHost, MachineId, MachineObservation,
-    MachineTarget, Namespace, ObservedDataLoss, PortPublication, RpcError, UnconfirmedDataLoss,
+    DataLossConfirmation, DeploymentLogId, IngressHost, MachineId, MachineObservation, Namespace,
+    ObservedDataLoss, PortPublication, RpcError, UnconfirmedDataLoss,
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -325,59 +325,6 @@ impl Approved {
     }
 }
 
-/// Of `machines`, each whose row lacks `capability`, or whose row claims nothing and
-/// whose daemon, asked, says it lacks it. One that doesn't answer isn't named: a read
-/// through it fails on its own, as any read of a Server away does.
-pub(crate) async fn lacking(
-    client: &Client,
-    capability: &str,
-    machines: impl Iterator<Item = &ployz_core::Machine>,
-) -> Vec<ployz_core::MachineName> {
-    let asks = machines.map(|machine| async move {
-        let lacks = match machine.runtime.claim(capability) {
-            Claim::Advertises => false,
-            Claim::Lacks => true,
-            Claim::Unclaimed => client
-                .supports(Some(&MachineTarget::from(&machine.id)), capability)
-                .await
-                .is_ok_and(|supports| !supports),
-        };
-        lacks.then(|| machine.name.clone())
-    });
-    futures_util::future::join_all(asks)
-        .await
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
-fn capacity_unknown(error: &PlanError) -> bool {
-    matches!(error, PlanError::CapacityUnknown)
-        || matches!(error, PlanError::Service { source, .. } if capacity_unknown(source))
-}
-
-/// A Server whose daemon counts no free addresses by part reports no capacity a Deploy
-/// can place against: name the Servers the Deploy found without capacity when each of
-/// them lacks that count.
-async fn address_parts_unreported(client: &Client, snapshot: &DeploySnapshot) -> Option<PlanError> {
-    let capacity = snapshot.capacity.as_ref()?;
-    let unreported = snapshot
-        .machines
-        .iter()
-        .map(|observed| &observed.machine)
-        .filter(|machine| !capacity.contains_key(&machine.id))
-        .collect::<Vec<_>>();
-    let names = lacking(
-        client,
-        ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
-        unreported.iter().copied(),
-    )
-    .await;
-    // Only when no Server is missing for another reason does an upgrade answer the refusal.
-    (!names.is_empty() && names.len() == unreported.len())
-        .then_some(PlanError::AddressPartsUnreported { names })
-}
-
 fn observed_destroy_loss(
     preview: &DeployPreview,
     volumes: super::VolumeFate,
@@ -634,7 +581,7 @@ async fn plan_gathered(
         pruning_through,
     ))
     .await?;
-    let mut plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    let mut plan = Box::pin(preview_gathered(&snapshot, intent)).await?;
     plan.hint_images(hints);
     Ok((plan, CensusTail::default()))
 }
@@ -864,7 +811,7 @@ fn roster_in(rows: &Rows, pruning_through: Option<MachineId>) -> Roster {
 fn unsampled(roster: &[MachineObservation], entry: MachineId) -> bool {
     let mut peers = roster
         .iter()
-        .filter(|machine| machine.machine.id != entry)
+        .filter(|machine| machine.machine.id != entry && !machine.unarrived())
         .peekable();
     peers.peek().is_some()
         && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)
@@ -1067,19 +1014,10 @@ impl CensusTail {
 }
 
 async fn preview_gathered(
-    client: &Client,
     snapshot: &DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    let preview = match plan_deploy(intent, snapshot) {
-        Err(error) if capacity_unknown(&error) => {
-            return Err(address_parts_unreported(client, snapshot)
-                .await
-                .unwrap_or(error)
-                .into());
-        }
-        planned => planned?,
-    };
+    let preview = plan_deploy(intent, snapshot)?;
     finish_preview(snapshot, intent, preview).await
 }
 

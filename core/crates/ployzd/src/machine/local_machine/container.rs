@@ -10,6 +10,8 @@ use ployz_core::ServerPhase;
 use ployz_core::authority::MismatchField;
 use std::sync::Arc;
 use std::time::Duration;
+
+use futures_util::future::BoxFuture;
 use tracing::Instrument as _;
 
 use ployz_core::{
@@ -19,9 +21,9 @@ use ployz_core::{
     CopyRotation, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason,
     ImagePulled, ImagesRemoved, KeptVolumes, KeptVolumesRemoved, ListKeptVolumesRequest,
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
-    PruneImagesRequest, PullFreeImageRequest, PullImageFromMachineRequest, PullImageRequest,
-    QualifiedService, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget,
-    RpcError, RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
+    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
+    RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
+    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -34,12 +36,13 @@ use super::{
     turns::{ExclusiveTurn, Installed, ServiceTurn},
 };
 use crate::docker::{
-    ClusterServices, ContainerCreated, ContainerRequest, ContainerRuntime, ImageIngest,
+    ClusterServices, ContainerCreated, ContainerRequest, ContainerRuntime, Handoff, ImageIngest,
     RotationTurn, SweepPressure, Withdrawal, same_creation,
 };
 use crate::docker_image::{Credential, ImagePull};
 use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
 use crate::images::DoorSpecs;
+use ployz_decide::handoff::{self, RunEffect, StopBy};
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
 use ployz_decide::volume_delete::{Designated, VolumeDelete, volume_delete};
 
@@ -429,11 +432,18 @@ impl LocalMachine {
         &self,
         container_id: ContainerId,
         switch: Option<SwitchGuard>,
-    ) -> Result<(), Error> {
+        acting: Option<DeploymentLogId>,
+    ) -> Result<Option<ContainerRefusal>, Error> {
         let service = self.service_of(&container_id).await?;
-        self.finish_service(&service, move |local| async move {
+        self.finish_service(&service.clone(), move |local| async move {
             let _switch = switch;
-            local.start_kept(local.docker()?, &container_id).await
+            if let Some(refusal) =
+                restored_start(&local, &service, &container_id, acting.as_ref()).await?
+            {
+                return Ok(Some(refusal));
+            }
+            local.start_kept(local.docker()?, &container_id).await?;
+            Ok(None)
         })
         .await
     }
@@ -451,22 +461,6 @@ impl LocalMachine {
             .identity())
     }
 
-    /// Place the image a Writer start's Create runs, under shared admission like
-    /// [`Self::pull_free_image`], and read its ID, so that Create, after the promote,
-    /// runs that ID and reaches no registry. The ID the admission resolved, as a
-    /// registry rule's pull does, comes first, and a promote's `recorded` ID must agree
-    /// with it. A signed start the admission resolved no ID for takes the `recorded`
-    /// one, or else pulls `spec`'s image with the Service's sealed `login`. An unsigned
-    /// start pulls as [`Images::pull_free`] does whatever the record says, since only
-    /// that pull proves an image public.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, the login or pull is
-    /// refused or fails, Docker no longer holds the image chosen, or the `recorded` ID
-    /// is not the one the admission resolved.
-    ///
-    /// [`Images::pull_free`]: crate::docker::Images::pull_free
     pub(crate) async fn place_holder_image(
         &self,
         spec: ResolvedServiceSpec,
@@ -474,6 +468,9 @@ impl LocalMachine {
         recorded: Option<String>,
         login: Option<ployz_core::SealedLogin>,
     ) -> Result<PlacedHolder, Error> {
+        if !admitted.signed() {
+            return Err(crate::docker::Error::Unsigned.into());
+        }
         self.finish_shared(move |local| async move {
             let docker = local.docker()?;
             let images = docker.images();
@@ -490,8 +487,8 @@ impl LocalMachine {
                     .into());
                 }
                 (None, Some(resolved), _) => images.placed(resolved.as_str()).await?,
-                (None, None, Some(id)) if admitted.signed() => images.placed(&id).await?,
-                (None, None, _) if admitted.signed() => {
+                (None, None, Some(id)) => images.placed(&id).await?,
+                (None, None, None) => {
                     let credential = match &login {
                         Some(login) => Credential::Sealed {
                             login,
@@ -501,7 +498,6 @@ impl LocalMachine {
                     };
                     images.place(image, policy, credential).await?
                 }
-                (None, None, _) => images.pull_free(image, policy).await?,
             };
             Ok(PlacedHolder { admitted, id })
         })
@@ -677,7 +673,10 @@ impl Installed {
             service: self.service_of(container).await?,
             fence,
         };
-        self.stop_checked(container, drain, stop, guard).await
+        Ok(self
+            .stop_checked(container, drain, stop, guard)
+            .await?
+            .map(StopOutcome::observed))
     }
 
     /// The rotation is read before the withdrawal, so a copy In is never taken out of
@@ -689,15 +688,15 @@ impl Installed {
         &self,
         service: &QualifiedService,
         container: &ContainerId,
-        target: RotationTarget,
+        departure: Departure<'_>,
         drain: Drain,
         stop: &StopOptions,
-    ) -> Result<Result<ContainerObservation, ContainerRefusal>, Error> {
+    ) -> Result<Result<StopOutcome, ContainerRefusal>, Error> {
         let guard = Leaving {
             containers: self.docker()?,
             container,
             service,
-            target: &target,
+            departure,
         };
         self.stop_checked(container, drain, stop, guard).await
     }
@@ -719,7 +718,7 @@ impl Installed {
         drain: Drain,
         stop: &StopOptions,
         guard: G,
-    ) -> Result<Result<ContainerObservation, G::Refusal>, Error> {
+    ) -> Result<Result<StopOutcome, G::Refusal>, Error> {
         let containers = self.docker()?;
         let machine_id = self.record().id();
         let observed = containers
@@ -727,7 +726,7 @@ impl Installed {
             .inspect_managed(container, &machine_id)
             .await?;
         if !is_running(&observed.runtime) {
-            return Ok(Ok(observed));
+            return Ok(Ok(StopOutcome::AlreadyStopped(observed)));
         }
         let _withdrawal = match guard.withdraw(self).await? {
             Ok(withdrawal) => withdrawal,
@@ -784,10 +783,12 @@ impl Installed {
             containers.lifecycle().record_stop(container, &run).await?;
         }
         drop(turn);
-        Ok(Ok(containers
-            .observation()
-            .inspect_managed(container, &machine_id)
-            .await?))
+        Ok(Ok(StopOutcome::Stopped(
+            containers
+                .observation()
+                .inspect_managed(container, &machine_id)
+                .await?,
+        )))
     }
 
     async fn fence_once_own_proxy_dropped(
@@ -821,6 +822,19 @@ impl Installed {
         match containers.lifecycle().fence(&turn, container).await {
             Err(crate::docker::Error::ContainerNotFound(_)) => Ok(()),
             fenced => Ok(fenced?),
+        }
+    }
+}
+
+enum StopOutcome {
+    AlreadyStopped(ContainerObservation),
+    Stopped(ContainerObservation),
+}
+
+impl StopOutcome {
+    fn observed(self) -> ContainerObservation {
+        match self {
+            Self::AlreadyStopped(observed) | Self::Stopped(observed) => observed,
         }
     }
 }
@@ -1278,20 +1292,6 @@ impl LocalMachine {
         }
     }
 
-    /// Remove the Free Builds' images that went idle, as each Free Build ends, so a
-    /// Server only Cloud deploys to never keeps them all.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, or Docker cannot list
-    /// images or Containers.
-    pub(crate) async fn prune_free_images(&self) -> Result<ImagesRemoved, Error> {
-        self.finish_mutation(move |local| async move {
-            Ok(local.docker()?.images().prune_free_images().await?)
-        })
-        .await
-    }
-
     /// This Machine's Kept Volumes, each measured if there is time.
     ///
     /// # Errors
@@ -1423,54 +1423,6 @@ impl LocalMachine {
             }
         }
         Ok(request)
-    }
-
-    /// Pull one image as the creation it serves does, under shared admission like
-    /// [`Self::pull_image`]: a Full caller's creation runs the tag by name, so the tag is
-    /// what this places, and an Operator's runs what the tag names, which this pulls
-    /// without writing it.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, or the pull is refused or
-    /// fails.
-    pub(crate) async fn pull_free_image(
-        &self,
-        request: PullFreeImageRequest,
-    ) -> Result<ImagePulled, Error> {
-        // What a free pull places runs with no signature, so a login never makes it.
-        let operator = matches!(self.scope_now()?, Scope::Operator);
-        if request.registry_login.is_some() || (operator && request.registry_auth.is_some()) {
-            return Err(Error::PullRefused(
-                ployz_core::RpcError::invalid_argument(
-                    "A free pull carries no registry login: sign the Service to pull its private image.",
-                )
-                .with_details(serde_json::json!({
-                    "target": self.record().id().to_string(),
-                    "capability": ployz_core::PULL_FREE_IMAGE_CAPABILITY,
-                })),
-            ));
-        }
-        self.finish_shared_with_caller(move |local, gone| async move {
-            let images = local.docker()?.images();
-            let pulled = match local.scope() {
-                Scope::Full(_) => {
-                    gone.run_until_cancelled(images.pull_image(
-                        &request.image,
-                        request.policy,
-                        Credential::Auth(request.registry_auth.as_ref()),
-                    ))
-                    .await
-                }
-                Scope::Operator => {
-                    gone.run_until_cancelled(images.pull_free_image(&request.image, request.policy))
-                        .await
-                }
-            };
-            let exposed_ports = pulled.ok_or(Error::CallerLeft)??;
-            Ok(ImagePulled { exposed_ports })
-        })
-        .await
     }
 
     /// Pull one image from peer ingest under shared admission: transfers run side by
@@ -1645,31 +1597,34 @@ impl LocalMachine {
                 expect,
             } => {
                 crate::progress::phase(ServerPhase::Rotating);
-                self.rotate(container, RotationWant::Out { allow_empty }, expect)
+                self.rotate(container, RotationWant::Out { allow_empty }, expect, None)
                     .await
             }
             ContainerWant::Held {
                 container,
                 run,
                 expect,
+                handoff,
             } => {
                 crate::progress::phase(ServerPhase::Rotating);
-                self.rotate(container, RotationWant::Held(run), expect)
+                self.rotate(container, RotationWant::Held(run), expect, handoff)
                     .await
             }
             ContainerWant::Running {
                 container,
                 rotation: RunRotation::In { run, expect },
+                run: tagged,
             } => {
                 crate::progress::phase(ServerPhase::Rotating);
-                self.route_in(container, run, expect, admitted).await
+                self.route_in(container, (run, expect), tagged, admitted)
+                    .await
             }
             want @ (ContainerWant::Running {
                 rotation: RunRotation::Pending,
                 ..
             }
             | ContainerWant::Stopped { .. }
-            | ContainerWant::Gone { .. }) => self.ensure_docker(want, admitted).await,
+            | ContainerWant::Gone { .. }) => self.ensure_docker(want, admitted, None).await,
         };
         if runs
             && self
@@ -1826,10 +1781,11 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         if !self.wants_reserved(&want).await? {
             // Boxed so the reserved check keeps every ensure's future the size it was.
-            return Box::pin(self.ensure_unlocked(want, admitted)).await;
+            return Box::pin(self.ensure_unlocked(want, admitted, replaced)).await;
         }
         // A stop or remove of a door or the router waits for its route under way, so the
         // route never finds the Container it just started gone under it. The work is detached
@@ -1841,7 +1797,7 @@ impl LocalMachine {
         tokio::spawn(
             crate::progress::carried(async move {
                 let _doors = doors;
-                local.ensure_unlocked(want, admitted).await
+                local.ensure_unlocked(want, admitted, replaced).await
             })
             .in_current_span(),
         )
@@ -1852,6 +1808,7 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         let settled_spec = if let ContainerWant::Running {
             container: RunTarget::New(new),
@@ -1863,7 +1820,7 @@ impl LocalMachine {
         } else {
             None
         };
-        let ensured = self.converge_container(want, admitted).await?;
+        let ensured = self.converge_container(want, admitted, replaced).await?;
         let Some((spec, deploy)) = settled_spec else {
             return Ok(ensured);
         };
@@ -2055,6 +2012,7 @@ impl LocalMachine {
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         if matches!(
             want,
@@ -2069,72 +2027,107 @@ impl LocalMachine {
             return tokio::spawn(
                 crate::progress::carried(async move {
                     local.wait_for_creates().await;
-                    local.converge_now(want, admitted).await
+                    local.converge_now(want, admitted, replaced).await
                 })
                 .in_current_span(),
             )
             .await?;
         }
-        Box::pin(self.converge_now(want, admitted)).await
+        Box::pin(self.converge_now(want, admitted, replaced)).await
     }
 
-    /// The one image `want` may run. A pin and a receipt that name different images are
-    /// refused. An unsigned creation's receipt must hold under this Machine's key; a signed
-    /// creation ignores the receipt.
-    fn runs(&self, want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Result<Runs, Error> {
+    fn runs(want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Runs {
         let ContainerWant::Running {
             container: RunTarget::New(new),
             ..
         } = want
         else {
-            return Ok(Runs::Spec);
+            return Runs::Spec;
         };
-        if let (Some(pinned), Some(receipt)) = (&new.image_id, &new.free_receipt)
-            && *pinned != receipt.image
-        {
-            return Err(crate::docker::Error::FreeImage(
-                crate::docker_image::FreeImageRefusal::Conflicts {
-                    pinned: pinned.clone(),
-                    receipt: receipt.image.clone(),
-                },
-            )
-            .into());
-        }
-        let unsigned = admitted.is_some_and(|admitted| !admitted.signed());
         // A registry rule's pull, admitted already, governs over the caller's pin, which
         // admission refused when it named other content.
-        let pinned = admitted
+        admitted
             .and_then(AdmittedSpec::pin)
-            .or(new.image_id.as_ref());
-        match (&new.free_receipt, pinned) {
-            (Some(receipt), _) if unsigned => Ok(Runs::Free(
-                crate::docker_image::FreeImage::check(receipt, self.docker()?.sealing())?,
-            )),
-            (_, Some(pinned)) => Ok(Runs::Pinned(pinned.clone())),
-            (_, None) => Ok(Runs::Spec),
-        }
+            .or(new.image_id.as_ref())
+            .map_or(Runs::Spec, |pinned| Runs::Pinned(pinned.clone()))
+    }
+
+    fn stop_copy(
+        &self,
+        service: QualifiedService,
+        id: ContainerId,
+        (drain, stop): (Drain, StopOptions),
+        by: StopBy,
+    ) -> BoxFuture<'_, Result<Option<ContainerRefusal>, Error>> {
+        Box::pin(async move {
+            let (stopping, stopped_by) = (service.clone(), by.clone());
+            let stopped = self
+                .finish_installed(move |local| async move {
+                    local
+                        .stop_out_of_rotation(
+                            &stopping,
+                            &id,
+                            Departure::Stop(&stopped_by),
+                            drain,
+                            &stop,
+                        )
+                        .await
+                })
+                .await?;
+            match stopped {
+                Ok(StopOutcome::AlreadyStopped(_)) => self.hold_stopped(service, id, by).await,
+                Ok(StopOutcome::Stopped(_)) => Ok(None),
+                Err(refusal) => Ok(Some(refusal)),
+            }
+        })
+    }
+
+    fn hold_stopped(
+        &self,
+        service: QualifiedService,
+        id: ContainerId,
+        by: StopBy,
+    ) -> BoxFuture<'_, Result<Option<ContainerRefusal>, Error>> {
+        Box::pin(async move {
+            let claimed = service.clone();
+            self.finish_service(&claimed, move |local| async move {
+                let containers = local.docker()?;
+                let leaving = Leaving {
+                    containers,
+                    container: &id,
+                    service: &service,
+                    departure: Departure::Stop(&by),
+                };
+                let turn = match leaving.leave().await? {
+                    Ok(turn) => turn,
+                    Err(refusal) => return Ok(Some(refusal)),
+                };
+                containers.lifecycle().stop(&id, None, None).await?;
+                drop(turn);
+                Ok(None)
+            })
+            .await
+        })
     }
 
     async fn converge_now(
         &self,
         want: ContainerWant,
         admitted: Option<AdmittedSpec>,
+        replaced: Option<Handoff>,
     ) -> Result<EnsuredContainer, Error> {
         let locator = want_locator(&want);
         let fence = start_fence(&want);
+        let acting = match &want {
+            ContainerWant::Running { container, run, .. } => acting_run(container, run.as_ref()),
+            ContainerWant::Stopped { .. }
+            | ContainerWant::Gone { .. }
+            | ContainerWant::Out { .. }
+            | ContainerWant::Held { .. } => None,
+        };
         let replan = (!self.in_switch.held()).then(|| want.clone());
         let mut now = self.container_now(&locator).await?;
-        // The one image this request may run, settled before any Container serves it:
-        // every branch below reads it, never the pin or the receipt.
-        let runs = match self.runs(&want, admitted.as_ref()) {
-            Ok(runs) => runs,
-            Err(error) => {
-                return Ok(EnsuredContainer::Refused {
-                    now: redacted(now),
-                    refusal: create_refusal(error)?,
-                });
-            }
-        };
+        let runs = Self::runs(&want, admitted.as_ref());
         let admission = admitted
             .as_ref()
             .map_or(ployz_core::Admission::Free, AdmittedSpec::admission);
@@ -2180,7 +2173,13 @@ impl LocalMachine {
                 });
             }
             ContainerStep::CreateAndStart(new) => match self
-                .create_and_start(new, runs, fence, admitted.ok_or_else(unadmitted)?, switch)
+                .create_and_start(
+                    new,
+                    runs,
+                    (fence, acting),
+                    admitted.ok_or_else(unadmitted)?,
+                    switch,
+                )
                 .await?
             {
                 Made::Refused(refusal) => Some(refusal),
@@ -2198,41 +2197,26 @@ impl LocalMachine {
                     }
                     Some(_) | None => match fence {
                         Some((run, expect)) => {
-                            self.start_routed(service_of(&now)?, id, run, expect, switch)
+                            self.start_routed(service_of(&now)?, id, (run, expect), acting, switch)
                                 .await?
                         }
-                        None => {
-                            self.start_container(id, switch).await?;
-                            None
-                        }
+                        None => self.start_container(id, switch, acting).await?,
                     },
                 }
             }
-            ContainerStep::Stop { id, drain, stop } => {
+            ContainerStep::Stop {
+                id,
+                drain,
+                stop,
+                by,
+            } => {
                 crate::progress::phase(ServerPhase::Stopping);
-                let service = service_of(&now)?;
-                self.finish_installed(move |local| async move {
-                    Ok(local
-                        .stop_out_of_rotation(&service, &id, RotationTarget::Stopped, drain, &stop)
-                        .await?
-                        .err())
-                })
-                .await?
+                self.stop_copy(service_of(&now)?, id, (drain, stop), by)
+                    .await?
             }
-            ContainerStep::Hold(id) => {
+            ContainerStep::Hold { id, by } => {
                 crate::progress::phase(ServerPhase::Stopping);
-                self.finish_service(&service_of(&now)?, move |local| async move {
-                    let containers = local.docker()?;
-                    let turn =
-                        match leave_rotation(containers, &id, &RotationTarget::Stopped).await? {
-                            Ok(turn) => turn,
-                            Err(refusal) => return Ok(Some(refusal)),
-                        };
-                    containers.lifecycle().stop(&id, None, None).await?;
-                    drop(turn);
-                    Ok(None)
-                })
-                .await?
+                self.hold_stopped(service_of(&now)?, id, by).await?
             }
             ContainerStep::StopThenRemove {
                 id,
@@ -2247,7 +2231,9 @@ impl LocalMachine {
                         .stop_out_of_rotation(
                             &service,
                             &id,
-                            RotationTarget::Gone,
+                            replaced
+                                .as_ref()
+                                .map_or(Departure::Removal, Departure::Replaced),
                             drain,
                             &StopOptions::default(),
                         )
@@ -2262,8 +2248,14 @@ impl LocalMachine {
                     let turn = local.service_turn(&service).await?;
                     let containers = local.docker()?;
                     removed(
-                        remove_out_of_rotation(&turn, containers, &id, anonymous_volumes.into())
-                            .await,
+                        remove_out_of_rotation(
+                            &turn,
+                            containers,
+                            &id,
+                            anonymous_volumes.into(),
+                            replaced.as_ref(),
+                        )
+                        .await,
                     )
                 })
                 .await?
@@ -2284,8 +2276,14 @@ impl LocalMachine {
                     };
                     let containers = local.docker()?;
                     removed(
-                        remove_out_of_rotation(&turn, containers, &id, anonymous_volumes.into())
-                            .await,
+                        remove_out_of_rotation(
+                            &turn,
+                            containers,
+                            &id,
+                            anonymous_volumes.into(),
+                            replaced.as_ref(),
+                        )
+                        .await,
                     )
                 })
                 .await?
@@ -2384,7 +2382,7 @@ impl LocalMachine {
         &self,
         new: NewContainer,
         runs: Runs,
-        fence: Option<StartFence>,
+        (fence, acting): (Option<StartFence>, Option<DeploymentLogId>),
         admitted: AdmittedSpec,
         switch: Option<SwitchGuard>,
     ) -> Result<Made, Error> {
@@ -2393,6 +2391,15 @@ impl LocalMachine {
             .finish_create(&service.clone(), move |local| async move {
                 crate::progress::phase(ServerPhase::Creating);
                 let _switch = switch;
+                if let Some(run) = &acting
+                    && local
+                        .docker()?
+                        .observation()
+                        .run_refused(run, &service)
+                        .await?
+                {
+                    return Ok(Made::Refused(handoff::refusal(run)));
+                }
                 let sealing = local.docker()?.sealing().clone();
                 let created = local
                     .create_container_admitted(CreationFacts {
@@ -2403,7 +2410,6 @@ impl LocalMachine {
                         deployment_id: new.deployment_id,
                         r#gen: new.r#gen,
                         image: match (&runs, new.image_prepared) {
-                            (Runs::Free(free), _) => ImagePull::Free(free),
                             (Runs::Pinned(pin), _) => ImagePull::Pinned(pin),
                             (Runs::Spec, true) => ImagePull::Prepared,
                             // A sealed login opens only if this pull reaches a registry.
@@ -2452,16 +2458,21 @@ impl LocalMachine {
                 if let Some((run, expect)) = fence {
                     let refusal = rotation::start_fenced(
                         &local,
-                        containers,
+                        &service,
                         &created.container_id,
-                        run,
-                        expect.as_ref(),
+                        (run, expect.as_ref()),
+                        acting.as_ref(),
                     )
                     .await?;
                     return Ok(acted(refusal));
                 }
                 // A create may adopt a Container another request made, so its start is
                 // checked as any other.
+                if let Some(refusal) =
+                    restored_start(&local, &service, &created.container_id, acting.as_ref()).await?
+                {
+                    return Ok(acted(Some(refusal)));
+                }
                 local
                     .start_checked(containers, &created.container_id)
                     .await?;
@@ -2490,7 +2501,6 @@ impl LocalMachine {
         let record = self.record();
         let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
         // Before its Volumes are ensured, so a refused preview leaves nothing here.
-        // As the address part counts it: this Server's own socket vouches as a key does.
         ployz_core::admit_preview(
             &machine.id,
             namespace,
@@ -2504,10 +2514,6 @@ impl LocalMachine {
                 .await?
                 .map_err(Error::PreviewRefused)?;
         }
-        // Only a key or a rule keeps a name: Cloud never learns of a deploy through this
-        // Server's own socket, so a name it kept would refuse every later Cloud deploy of a
-        // Service that reaches no data. System Containers are skipped: the replica may be
-        // one of them.
         let keeps_name = admitted.admission() == ployz_core::Admission::Signed
             && kind == ContainerKind::ServiceContainer
             && *namespace != Namespace::system();
@@ -2529,6 +2535,14 @@ impl LocalMachine {
                     admitted,
                     admission: async {
                         let identity = QualifiedService::new(namespace.clone(), spec.name.clone());
+                        if let Some(run) = (RunEffect::Create {
+                            deployment: deployment_id.as_ref(),
+                        })
+                        .fenced_run()
+                            && containers.observation().run_refused(run, &identity).await?
+                        {
+                            return Err(Error::RunRestored(run.clone()));
+                        }
                         match identity.reserved() {
                             Some(ReservedKind::Router) => {
                                 let network = Box::pin(self.cluster_network()).await?;
@@ -2694,7 +2708,58 @@ struct Leaving<'a> {
     containers: &'a ContainerRuntime,
     container: &'a ContainerId,
     service: &'a QualifiedService,
-    target: &'a RotationTarget,
+    departure: Departure<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum Departure<'a> {
+    Stop(&'a StopBy),
+    Removal,
+    Replaced(&'a Handoff),
+}
+
+impl Departure<'_> {
+    fn target(self) -> RotationTarget {
+        match self {
+            Self::Stop(_) => RotationTarget::Stopped,
+            Self::Removal | Self::Replaced(_) => RotationTarget::Gone,
+        }
+    }
+}
+
+impl<'a> Leaving<'a> {
+    async fn rotation_turn(&self) -> Result<Result<RotationTurn<'a>, ContainerRefusal>, Error> {
+        if let Departure::Stop(by) = self.departure
+            && let Some(run) = (RunEffect::Stop { by }).fenced_run()
+            && self
+                .containers
+                .observation()
+                .run_refused(run, self.service)
+                .await?
+        {
+            return Ok(Err(handoff::refusal(run)));
+        }
+        if let Departure::Replaced(handoff) = self.departure
+            && let Some(refusal) = handoff_ended(self.containers, handoff).await?
+        {
+            return Ok(Err(refusal));
+        }
+        leave_rotation(self.containers, self.container, &self.departure.target()).await
+    }
+
+    async fn leave(&self) -> Result<Result<RotationTurn<'a>, ContainerRefusal>, Error> {
+        let turn = match self.rotation_turn().await? {
+            Ok(turn) => turn,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if let Departure::Stop(StopBy::Person) = self.departure {
+            self.containers
+                .lifecycle()
+                .release_handoff(self.container)
+                .await?;
+        }
+        Ok(Ok(turn))
+    }
 }
 
 impl<'a> StopGuard for Leaving<'a> {
@@ -2703,11 +2768,11 @@ impl<'a> StopGuard for Leaving<'a> {
     type Held = ();
 
     fn records(&self) -> bool {
-        *self.target == RotationTarget::Stopped
+        matches!(self.departure, Departure::Stop(_))
     }
 
     fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
-        fences_on_stop(self.target, observed.rotation()).then_some(self.service)
+        fences_on_stop(&self.departure.target(), observed.rotation()).then_some(self.service)
     }
 
     /// Marked under the Service's claim shared, as [`Fence`]'s is.
@@ -2716,7 +2781,8 @@ impl<'a> StopGuard for Leaving<'a> {
         local: &Installed,
     ) -> Result<Result<Withdrawal, ContainerRefusal>, Error> {
         let _claim = local.withdrawal_claim(self.service).await;
-        Ok(leave_rotation(self.containers, self.container, self.target)
+        Ok(self
+            .rotation_turn()
             .await?
             .map(|_turn| self.containers.lifecycle().withdraw(*self.container)))
     }
@@ -2730,9 +2796,7 @@ impl<'a> StopGuard for Leaving<'a> {
     }
 
     async fn check(&self) -> Result<Result<(), ContainerRefusal>, Error> {
-        Ok(leave_rotation(self.containers, self.container, self.target)
-            .await?
-            .map(|_turn| ()))
+        Ok(self.leave().await?.map(|_turn| ()))
     }
 }
 
@@ -2792,11 +2856,15 @@ enum ContainerStep {
     Start(ContainerId),
     /// Stops a Container already at rest, so its Server holds it there rather than
     /// restarting a stranded ingress.
-    Hold(ContainerId),
+    Hold {
+        id: ContainerId,
+        by: StopBy,
+    },
     Stop {
         id: ContainerId,
         drain: Drain,
         stop: StopOptions,
+        by: StopBy,
     },
     StopThenRemove {
         id: ContainerId,
@@ -2922,6 +2990,7 @@ fn plan_docker(
             container,
             drain,
             stop,
+            run,
         } => match present {
             None => not_found(&container),
             Some(observed) if in_rotation(observed.rotation(), &RotationTarget::Stopped) => {
@@ -2934,8 +3003,12 @@ fn plan_docker(
                 id: observed.container_id,
                 drain,
                 stop,
+                by: run.map_or(StopBy::Person, StopBy::Run),
             },
-            Some(observed) => ContainerStep::Hold(observed.container_id),
+            Some(observed) => ContainerStep::Hold {
+                id: observed.container_id,
+                by: run.map_or(StopBy::Person, StopBy::Run),
+            },
         },
         ContainerWant::Gone {
             container,
@@ -2996,6 +3069,36 @@ fn start_fence(want: &ContainerWant) -> Option<StartFence> {
     }
 }
 
+pub(super) fn acting_run(
+    container: &RunTarget,
+    tagged: Option<&DeploymentLogId>,
+) -> Option<DeploymentLogId> {
+    match (tagged, container) {
+        (Some(run), _) => Some(run.clone()),
+        (None, RunTarget::New(new)) => new.deployment_id.clone(),
+        (None, RunTarget::Existing(_)) => None,
+    }
+}
+
+async fn restored_start(
+    turn: &ServiceTurn,
+    service: &QualifiedService,
+    id: &ContainerId,
+    acting: Option<&DeploymentLogId>,
+) -> Result<Option<ContainerRefusal>, Error> {
+    let containers = turn.docker()?;
+    let observation = containers.observation();
+    if acting.is_none()
+        && let Some(run) = observation.open_restore(id).await?
+    {
+        return Ok(Some(handoff::restoring(&run)));
+    }
+    Ok(observation
+        .restored_start(id, service, acting)
+        .await?
+        .map(|run| handoff::refusal(&run)))
+}
+
 async fn leave_rotation<'a>(
     containers: &'a crate::docker::ContainerRuntime,
     container: &ContainerId,
@@ -3015,7 +3118,13 @@ async fn remove_out_of_rotation(
     containers: &crate::docker::ContainerRuntime,
     container: &ContainerId,
     volumes: crate::docker::VolumeDisposal,
+    replaced: Option<&Handoff>,
 ) -> Result<Option<ContainerRefusal>, Error> {
+    if let Some(handoff) = replaced
+        && let Some(refusal) = handoff_ended(containers, handoff).await?
+    {
+        return Ok(Some(refusal));
+    }
     match leave_rotation(containers, container, &RotationTarget::Gone).await {
         Ok(Ok(turn)) => turn.remove(volumes, false).await?,
         Ok(Err(refusal)) => return Ok(Some(refusal)),
@@ -3028,6 +3137,19 @@ async fn remove_out_of_rotation(
         Err(error) => return Err(error),
     }
     Ok(None)
+}
+
+async fn handoff_ended(
+    containers: &crate::docker::ContainerRuntime,
+    handoff: &Handoff,
+) -> Result<Option<ContainerRefusal>, Error> {
+    let now = containers.observation().handoff(&handoff.old).await?;
+    Ok((now.as_ref() != Some(handoff)).then(|| {
+        refuse(
+            ContainerRefusalReason::RotationMismatch,
+            "the hand-off ended before the Restore removed the replacement",
+        )
+    }))
 }
 
 fn removed(
@@ -3078,13 +3200,10 @@ fn refuse(reason: ContainerRefusalReason, message: impl Into<String>) -> Contain
     }
 }
 
-/// The one image a request may run: what its spec names, an image ID it is pinned to,
-/// or a Free Build's image whose receipt held. Every Container the request names runs it.
 #[derive(Debug)]
 enum Runs {
     Spec,
     Pinned(ployz_core::ImageDigest),
-    Free(crate::docker_image::FreeImage),
 }
 
 impl Runs {
@@ -3092,7 +3211,6 @@ impl Runs {
         match self {
             Self::Spec => None,
             Self::Pinned(id) => Some(id),
-            Self::Free(free) => Some(free.id()),
         }
     }
 }
@@ -3135,6 +3253,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
         reason = "only create-path errors a driver can act on become refusals"
     )]
     let reason = match &error {
+        Error::RunRestored(run) => return Ok(handoff::refusal(run)),
         Error::NotParticipating => ContainerRefusalReason::NotParticipating,
         Error::IngressProxyServiceSpec(_) => ContainerRefusalReason::InvalidIngress,
         Error::Docker(
@@ -3160,8 +3279,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             | Docker::ImageAbsent { .. }
             | Docker::PlacedImageGone { .. }
             | Docker::PlacedImageDisagrees { .. }
-            | Docker::UnsignedImage(_)
-            | Docker::FreeImage(_)
+            | Docker::Unsigned
             | Docker::DiskFull { .. }
             | Docker::RegistryLogin(
                 LoginRefused::Uppercase(_)
@@ -3226,6 +3344,8 @@ impl PlacedHolder {
 
 #[path = "drain_idle.rs"]
 mod drain_idle;
+#[path = "restore.rs"]
+mod restore;
 #[path = "rotation.rs"]
 mod rotation;
 

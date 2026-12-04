@@ -9,16 +9,16 @@ use futures_util::future::join_all;
 pub(crate) use ployz_core::global_creation_key;
 use ployz_core::{
     BridgeEndpointCapacity, ContainerAction, ContainerId, ContainerObservation, ContainerWant,
-    CopyRole, DataLoss, DataLossConfirmation, Departed, DescribeContractRequest, DockerVolumeId,
-    DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest, Forgotten,
-    IngressDoorsSet, InspectRequest, InspectStorageRequest, LeaveRequest, Left,
+    CopyRole, DataLoss, DataLossConfirmation, Departed, DeploymentLogId, DescribeContractRequest,
+    DockerVolumeId, DockerVolumeName, EnsureContainerRequest, EnvironmentValues, ForgetRequest,
+    Forgotten, IngressDoorsSet, InspectRequest, InspectStorageRequest, LeaveRequest, Left,
     ListContainersRequest, ListImagesRequest, ListMachinesRequest, ListVolumesRequest,
     ListedProjection, LiveServices, LocalMachineRemoved, MACHINE_STORAGE_OBSERVATION_CAPABILITY,
     Machine, MachineFailure, MachineId, MachineImages, MachineLabelKey, MachineName,
     MachineObservation, MachineStorageObservation, MachineSuccess, MachineTarget, MachineUpdate,
     NameMatches, ObservedDataLoss, ObservedVolume, OpaquePayload, PartialResult, PrivateAccessSet,
-    REMOVE_VOLUME_EXACT_CAPABILITY, RUNTIME_CHANGES_CAPABILITY, RemoveVolumeRequest,
-    RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
+    QualifiedService, REMOVE_VOLUME_EXACT_CAPABILITY, RUNTIME_CHANGES_CAPABILITY,
+    RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
     SetIngressDoorsRequest, SetPrivateAccessRequest, StopOptions, StorageCapacity,
     UnconfirmedDataLoss, VolumeInventory, VolumeMatch, VolumeRemoval, VolumeRemovalOutcome,
     derive_live_services, op,
@@ -37,8 +37,8 @@ use crate::{
     },
     context::{Connection, ConnectionSource},
     deploy::{
-        DeploySnapshot, VolumeSnapshot,
-        cleanup::{self, UserStarted},
+        CopyLifecycle, DeploySnapshot, VolumeSnapshot,
+        cleanup::{self, ServiceStarted, UserStarted},
     },
 };
 
@@ -55,6 +55,7 @@ mod routes;
 mod routing_tests;
 mod session;
 
+pub use crate::deploy::cleanup::HandedBack;
 pub(crate) use call::setup_outcome;
 pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replay, Wait, Waiting};
 pub(crate) use container_health::HealthWaitError;
@@ -63,16 +64,12 @@ pub(crate) use routes::FullRoutes;
 pub(crate) use session::Refusal;
 use session::Session;
 
-/// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
-/// and the rule's proof that approve it, and for an unsigned creation of a Free Build's
-/// image, that image's Free receipt.
 #[derive(Default)]
 pub struct Carried {
     /// A rule's proof, with the login of what's applied for a registry rule: one value, so
     /// no creation takes the rule without its login.
     pub rule: Option<ployz_core::authority::KeptRule>,
     pub versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
-    pub free: Option<ployz_core::FreeReceipt>,
 }
 
 /// Reply timeout for mutations on a live Machine, which may be mid-Deploy and
@@ -1090,8 +1087,7 @@ impl Client {
             >,
     {
         // Boxed so a Deploy's nested ensure futures fit a test thread's stack.
-        let request =
-            Box::pin(self.ensure_request(&MachineTarget::from(machine_id), want, carry)).await?;
+        let request = Box::pin(self.ensure_request(want, carry)).await?;
         let payload = R::into_request(request)
             .encode()
             .map_err(|error| rpc_error(ConnectError::Codec(error)))?;
@@ -1100,11 +1096,8 @@ impl Client {
             .map_err(|error| answered_by(machine_id, error))
     }
 
-    /// The one place an `EnsureContainer` is built: it asks `carry` for what goes with
-    /// `want`. A creation that carries a Free receipt goes only to a Machine that takes one.
     async fn ensure_request(
         &self,
-        target: &MachineTarget,
         mut want: ContainerWant,
         carry: impl AsyncFnOnce(&ContainerWant) -> Carried,
     ) -> Result<EnsureContainerRequest, RpcError> {
@@ -1124,16 +1117,6 @@ impl Client {
             }
             kept.proof
         });
-        if let ContainerWant::Running {
-            container: ployz_core::RunTarget::New(new),
-            ..
-        } = &mut want
-        {
-            if carried.free.is_some() {
-                crate::build::admit_free(self, target, &new.slot.service).await?;
-            }
-            new.free_receipt = carried.free;
-        }
         Ok(EnsureContainerRequest {
             want,
             rule,
@@ -1148,13 +1131,24 @@ impl Client {
         signal: Option<String>,
         grace_period_seconds: Option<u16>,
         cancellation: &CancellationToken,
-    ) -> PartialResult<ContainerId, ContainerOperationFailure> {
+    ) -> PartialResult<ChangedCopy, ContainerOperationFailure> {
+        let copies = service
+            .containers_for(action)
+            .map(|container| container.as_observation())
+            .collect::<Vec<_>>();
+        let handoffs = match action {
+            ContainerAction::Start => cleanup::Handoffs::of(copies.iter().copied()),
+            ContainerAction::Stop | ContainerAction::Restart | ContainerAction::Remove => {
+                cleanup::Handoffs::default()
+            }
+        };
         let mut tasks = JoinSet::new();
         let mut task_targets = HashMap::new();
-        for container in service.containers_for(action) {
-            let observation = container.as_observation();
-            let machine_id = observation.machine_id;
-            let container_id = observation.container_id;
+        for copy in copies {
+            if handoffs.holds(copy) || handoffs.awaits_restore(copy) {
+                continue;
+            }
+            let (machine_id, container_id) = (copy.machine_id, copy.container_id);
             let handle = tasks.spawn(change_on_machine(
                 self.clone(),
                 machine_id,
@@ -1166,7 +1160,18 @@ impl Client {
                 },
                 cancellation.clone(),
             ));
-            task_targets.insert(handle.id(), (machine_id, container_id));
+            task_targets.insert(handle.id(), vec![(machine_id, container_id)]);
+        }
+        for ((machine_id, run), olds) in handoffs {
+            let targets = olds.iter().map(|old| (machine_id, *old)).collect();
+            let handle = tasks.spawn(hand_back(
+                self.clone(),
+                machine_id,
+                run,
+                service.identity.clone(),
+                olds,
+            ));
+            task_targets.insert(handle.id(), targets);
         }
         let mut outcomes = PartialResult {
             successes: Vec::new(),
@@ -1175,16 +1180,36 @@ impl Client {
         };
         while let Some(joined) = tasks.join_next_with_id().await {
             match joined {
-                Ok((id, Ok(success))) => {
+                Ok((id, changed)) => {
                     task_targets.remove(&id);
-                    outcomes.successes.push(success);
-                }
-                Ok((id, Err(failure))) => {
-                    task_targets.remove(&id);
-                    outcomes.failures.push(failure);
+                    for Changed {
+                        machine_id,
+                        container_id,
+                        handed_back,
+                    } in changed
+                    {
+                        match handed_back {
+                            Ok(handed_back) => outcomes.successes.push(MachineSuccess {
+                                machine_id,
+                                value: ChangedCopy {
+                                    container_id,
+                                    handed_back,
+                                },
+                            }),
+                            Err(error) => outcomes.failures.push(MachineFailure {
+                                machine_id,
+                                error: ContainerOperationFailure {
+                                    container_id,
+                                    error,
+                                },
+                            }),
+                        }
+                    }
                 }
                 Err(error) => {
-                    if let Some((machine_id, container_id)) = task_targets.remove(&error.id()) {
+                    for (machine_id, container_id) in
+                        task_targets.remove(&error.id()).unwrap_or_default()
+                    {
                         outcomes.failures.push(MachineFailure {
                             machine_id,
                             error: ContainerOperationFailure {
@@ -1783,12 +1808,6 @@ impl StreamRpc for op::Build {
     const ENTRY_ONLY: bool = true;
 }
 
-impl StreamRpc for op::BuildFree {
-    const PATH: &'static str = op::BuildFree::PATH;
-    const CLIENT_STREAM: bool = true;
-    const ENTRY_ONLY: bool = true;
-}
-
 impl StreamRpc for op::Exec {
     const PATH: &'static str = op::Exec::PATH;
     const CLIENT_STREAM: bool = true;
@@ -2055,6 +2074,12 @@ pub(crate) fn unanswered_kept(error: ConnectError) -> RpcError {
     }
 }
 
+struct Changed {
+    machine_id: MachineId,
+    container_id: ContainerId,
+    handed_back: Result<Option<HandedBack>, RpcError>,
+}
+
 async fn change_on_machine(
     client: Client,
     machine_id: MachineId,
@@ -2062,8 +2087,8 @@ async fn change_on_machine(
     action: ContainerAction,
     stop: StopOptions,
     cancellation: CancellationToken,
-) -> Result<MachineSuccess<ContainerId>, MachineFailure<ContainerOperationFailure>> {
-    match change_container_rpc(
+) -> Vec<Changed> {
+    let changed = change_container_rpc(
         &client,
         &machine_id,
         &container_id,
@@ -2071,20 +2096,37 @@ async fn change_on_machine(
         stop,
         &cancellation,
     )
+    .await;
+    vec![Changed {
+        machine_id,
+        container_id,
+        handed_back: changed,
+    }]
+}
+
+async fn hand_back(
+    client: Client,
+    machine_id: MachineId,
+    run: DeploymentLogId,
+    service: QualifiedService,
+    olds: Vec<ContainerId>,
+) -> Vec<Changed> {
+    let restored = client
+        .restore_and_fence_handoff(&machine_id, &run, &service)
+        .await;
+    join_all(olds.into_iter().map(|old| {
+        let (client, restored) = (&client, &restored);
+        async move {
+            Changed {
+                machine_id,
+                container_id: old,
+                handed_back: cleanup::after_restore(client, &machine_id, &old, restored)
+                    .await
+                    .and_then(handed_back),
+            }
+        }
+    }))
     .await
-    {
-        Ok(()) => Ok(MachineSuccess {
-            machine_id,
-            value: container_id,
-        }),
-        Err(error) => Err(MachineFailure {
-            machine_id,
-            error: ContainerOperationFailure {
-                container_id,
-                error,
-            },
-        }),
-    }
 }
 
 async fn change_container_rpc(
@@ -2094,22 +2136,36 @@ async fn change_container_rpc(
     action: ContainerAction,
     stop: StopOptions,
     cancellation: &CancellationToken,
-) -> Result<(), RpcError> {
+) -> Result<Option<HandedBack>, RpcError> {
     match action {
-        ContainerAction::Start => cleanup::user_start(client, machine_id, container_id)
-            .await
-            .and_then(admitted),
+        ContainerAction::Start => {
+            cleanup::start_or_take_back_handoff(client, machine_id, container_id)
+                .await
+                .and_then(handed_back)
+        }
         ContainerAction::Restart => {
             cleanup::user_restart(client, machine_id, container_id, stop, cancellation)
                 .await
                 .and_then(admitted)
+                .map(|()| None)
         }
         ContainerAction::Stop => {
-            cleanup::user_stop(client, machine_id, container_id, stop, cancellation).await
+            cleanup::user_stop(client, machine_id, container_id, stop, cancellation)
+                .await
+                .map(|()| None)
         }
         ContainerAction::Remove => {
-            cleanup::user_remove(client, machine_id, container_id, cancellation).await
+            cleanup::user_remove(client, machine_id, container_id, cancellation)
+                .await
+                .map(|()| None)
         }
+    }
+}
+
+fn handed_back(started: ServiceStarted) -> Result<Option<HandedBack>, RpcError> {
+    match started {
+        ServiceStarted::Started(started) => admitted(started).map(|()| None),
+        ServiceStarted::HandedBack(handed_back) => Ok(Some(handed_back)),
     }
 }
 
@@ -2125,6 +2181,12 @@ fn admitted(started: UserStarted) -> Result<(), RpcError> {
 #[cfg(test)]
 #[path = "cluster_tests.rs"]
 mod tests;
+
+#[derive(Clone, Debug)]
+pub struct ChangedCopy {
+    pub container_id: ContainerId,
+    pub handed_back: Option<HandedBack>,
+}
 
 #[derive(Clone, Debug)]
 pub struct ContainerOperationFailure {

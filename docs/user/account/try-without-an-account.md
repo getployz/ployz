@@ -62,7 +62,9 @@ computer's device, and the device signs every deploy.
 
 4. Run `ployz get web.domains` for the address, like `web.anon-56br6lsh.ployz.app`.
 
-Volumes and secret variables work too, since the device signs them. To add another server, run
+Volumes and secret variables work too, since the device signs them. Only that device signs in a
+sandbox: a deploy that needs a new signature, such as one through Ployz's MCP tools, is refused,
+and you deploy from that computer instead. To add another server, run
 `ployz server add root@HOST2 --accept-new-host-key` the same way: `PLOYZ_CONNECT` lets this computer approve its join
 on the first server.
 
@@ -72,6 +74,13 @@ Send the person the `claimUrl`. They open it and sign in with GitHub, and they k
 on their way back. A person who is already signed in clicks **Keep this Organization** instead.
 The organization, its servers and its projects are theirs now, and they become its owner. The
 agent's key keeps working for 90 more days, and the servers keep trusting the agent's device.
+
+To keep the agent working for you, have it sign in as you. It runs `ployz login` without
+`PLOYZ_KEY` and gives you the link, then `ployz login --wait`. Approve it, and check that `ployz
+status` names you and the kept organization. If it names someone else, the agent runs `ployz
+logout` and signs in again for you to approve; if only the organization differs, `ployz org use
+<organization>`. From then on
+its deploys are yours: signed by the device your servers already trust, with nothing to approve.
 
 Your servers trust only the agent's device until you approve your passkey on them. Copy the
 `ployz device approve …` command **Account** shows beside your passkey, and have the agent run it
@@ -94,8 +103,8 @@ Until someone keeps the sandbox, these wait for a claim.
 - connect GitHub
 
 Each one stops with **Claim this Organization** and the claim link. Open it, sign in, and try
-again. Generated addresses work before a claim. Once a person owns the organization, an agent's
-deploy asks them first, as in any organization. See [Approve a deploy](connect-an-agent.md#approve-a-deploy).
+again. Generated addresses work before a claim. Once a person owns the organization, a deploy
+with the sandbox key asks them first, as any agent's does, until the agent signs in as them. See [Approve a deploy](connect-an-agent.md#approve-a-deploy).
 
 ## When nobody claims it
 

@@ -77,7 +77,12 @@ fn an_image_a_preview_runs_must_name_its_digest_before_anyone_signs() {
     assert_eq!(preview.pinned[0].name.as_str(), "db");
     assert_eq!(rule.services[0].name.as_str(), "web");
     assert_eq!(
-        rule.build_policy(&rule.services[0].name).unwrap().cache,
+        rule.build_policy(
+            &rule.services[0].name,
+            &crate::authority::CommitAuthority::Head
+        )
+        .unwrap()
+        .cache,
         PolicyCache::Off
     );
 }

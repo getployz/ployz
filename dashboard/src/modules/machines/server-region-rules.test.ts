@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { firstServerRegion, regionLabels, regionOptions } from "./server-regions";
+import { firstServerRegion, regionLabels, regionOptions } from "./server-region-rules";
 
 const server = (subnet: string | null, region: string | null, joinedAt: number | null = null) => ({ subnet, joinedAt, region });
 

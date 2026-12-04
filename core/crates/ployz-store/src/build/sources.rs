@@ -160,7 +160,7 @@ fn pin_stored(
 
 /// Add a pending build of `service` to Deployment `id`, of `commit` or of an upload,
 /// unless it has one.
-pub(super) fn pending(
+pub(crate) fn pending(
     tx: &mut dyn Tx,
     id: &DeploymentId,
     service: &ServiceName,
@@ -192,9 +192,10 @@ pub(crate) fn retried(
     tx.execute(
         "INSERT INTO config_build \
          (deployment_id, service, organization_id, commit_sha, status, message, log, \
-          receipt, image_token, verified, commit_approval, reservable) \
+          receipt, image_token, verified, commit_approval, selected_commit, reuses_only, \
+          reservable) \
          SELECT ?1, service, organization_id, commit_sha, 'pending', NULL, '', receipt, \
-          image_token, verified, commit_approval, 1 \
+          image_token, verified, commit_approval, selected_commit, reuses_only, 1 \
          FROM config_build WHERE deployment_id = ?2",
         &[id.as_str().into(), source.as_str().into()],
     )
@@ -212,9 +213,9 @@ pub(crate) fn pin_running(
     tx.execute(
         "INSERT INTO config_build \
          (deployment_id, service, organization_id, commit_sha, status, message, log, \
-          commit_approval) \
+          commit_approval, selected_commit) \
          SELECT ?1, b.service, b.organization_id, b.commit_sha, 'pending', NULL, '', \
-          b.commit_approval \
+          b.commit_approval, b.selected_commit \
          FROM config_build b JOIN config_applied a ON a.deployment_id = b.deployment_id \
          WHERE a.environment_id = ?2 AND a.node_id = ?3 AND b.service = ?4 \
          AND b.commit_sha IS NOT NULL",
@@ -252,35 +253,15 @@ pub(crate) fn uploads_of(
 /// The Git Services `stored` builds, with the Builders each tries.
 pub(crate) fn sources_of(tx: &mut dyn Tx, stored: &Stored) -> Result<Vec<GitSource>, RpcError> {
     let saved = deployment::saved_at(tx, &stored.summary.environment_id, stored.summary.saved)?;
-    // A Deployment that doesn't lower fails its claim; until then its builds route as any.
-    let target = match deployment::lowered(tx, stored, &saved) {
-        Ok(lowered) => lowered.intent.target,
-        Err(refused) if refused.code == ployz_core::RpcErrorCode::InvalidArgument => Vec::new(),
-        Err(error) => return Err(error),
-    };
-    routed(tx, stored, &saved, &target)
+    routed(tx, stored, &saved)
 }
 
-/// The Git Services `stored` builds from `saved`, each with the Builders it tries: only
-/// GitHub for one that builds under the automatic deploy rule, and only the Servers for a
-/// free Build of `target`.
 pub(crate) fn routed(
     tx: &mut dyn Tx,
     stored: &Stored,
     saved: &ployz_core::config::SavedEnvironmentIntent,
-    target: &[ployz_core::RequestedServiceSpec],
 ) -> Result<Vec<GitSource>, RpcError> {
     let organization = deployment::organization(tx, &stored.summary.id)?;
-    let free = deployment::versions::free_builds(
-        tx,
-        (
-            &stored.summary.environment_id,
-            organization.as_str(),
-            stored.namespace(),
-        ),
-        saved,
-        (&stored.nodes, target),
-    )?;
     let mut sources = Vec::new();
     for (id, mut source) in git_sources(tx, stored, saved)? {
         (source.builders, source.preferred_machine) = builders::walk(
@@ -303,11 +284,6 @@ pub(crate) fn routed(
             source
                 .builders
                 .retain(|builder| *builder == Builder::Github);
-        }
-        // A free Build runs only where its image's receipt is made: on a Server, whatever
-        // the Build Order says, as an upload's does.
-        if free.contains(&source.service) {
-            source.builders = vec![Builder::Servers];
         }
         sources.push(source);
     }

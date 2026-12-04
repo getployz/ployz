@@ -12,7 +12,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [S4](#s4) | Deploy pipeline from the CLI | 21 |
 | [S5](#s5) | Builds on Servers | 13 |
 | [S6](#s6) | Ingress, certificates and private networking | 28 |
-| [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, fence | 18 |
+| [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, upgrade | 18 |
 | [S8](#s8) | Server lifecycle without Cloud: keys, devices, drain, remove, forget, mesh | 24 |
 | [S9](#s9) | Install paths on bare hosts | 19 |
 | [C1](#c1) | Sign-in, account, Organizations, members and tokens | 28 |
@@ -152,7 +152,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [BLD-11](builds.md#bld-11-give-builds-more-time-or-time-out-a-waiting-build) Give builds more time, or time out a waiting build
 - [BLD-12](builds.md#bld-12-cap-a-builds-cpu-memory-and-cache-with-buildyaml) Cap a build's CPU, memory and cache with build.yaml
 - [BLD-13](builds.md#bld-13-clear-the-build-cache) Clear the build cache
-- [BLD-14](builds.md#bld-14-old-built-images-and-unused-free-build-images-are-cleaned-up) Old built images and unused free-build images are cleaned up
+- [BLD-14](builds.md#bld-14-old-built-images-are-cleaned-up) Old built images are cleaned up
 - [BLD-15](builds.md#bld-15-a-builder-stays-quarantined-while-an-unconfirmed-build-still-runs) A builder stays quarantined while an unconfirmed build still runs
 - [BLD-21](builds.md#bld-21-prefer-a-builder-for-one-service) Prefer a builder for one service
 - [BLD-22](builds.md#bld-22-source-size-submodule-and-lfs-refusals) Source size, submodule and LFS refusals
@@ -183,7 +183,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [NET-32](networking.md#net-32-services-on-different-servers-reach-each-other-over-wireguard) Services on different Servers reach each other over WireGuard
 - [NET-33](networking.md#net-33-a-container-keeps-its-private-address-across-docker-and-server-restarts) A container keeps its private address across Docker and Server restarts
 - [NET-34](networking.md#net-34-containers-and-the-ingress-proxy-get-ipv6) Containers and the Ingress Proxy get IPv6
-- [NET-35](networking.md#net-35-only-signed-containers-reach-a-service-that-holds-a-volume) Only signed containers reach a Service that holds a Volume
+- [NET-35](networking.md#net-35-containers-keep-reaching-each-other-across-servers-through-an-upgrade-from-the-volume-fence) Containers keep reaching each other across Servers through an upgrade from the volume fence
 - [NET-36](networking.md#net-36-ping-and-raw-sockets-dont-work-inside-a-service) ping and raw sockets don't work inside a Service
 - [NET-37](networking.md#net-37-a-private-name-that-ran-signed-stays-signed) A private name that ran signed stays signed
 - [NET-39](networking.md#net-39-name-or-rename-a-standalone-cluster) Name or rename a Standalone Cluster
@@ -193,7 +193,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## S7
 
-**Volumes on one Cluster: storage, Trash, writers, fence.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-volume-marks, verify-pool-ownership.
+**Volumes on one Cluster: storage, Trash, writers, upgrade.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-volume-marks, verify-pool-ownership.
 
 - [VOL-02](volumes.md#vol-02-add-a-volume-from-the-cli) Add a Volume from the CLI
 - [VOL-04](volumes.md#vol-04-list-an-environments-volumes-and-what-the-next-deploy-does) List an Environment's Volumes and what the next deploy does
@@ -406,7 +406,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [BLD-05](builds.md#bld-05-a-build-reads-sealed-values) A build reads sealed values
 - [BLD-09](builds.md#bld-09-read-the-build-log) Read the build log
 - [BLD-10](builds.md#bld-10-choose-which-servers-run-builds-and-how-many-at-once) Choose which Servers run builds and how many at once
-- [BLD-16](builds.md#bld-16-builds-of-services-that-reach-no-data-need-no-approval) Builds of services that reach no data need no approval
 - [BLD-17](builds.md#bld-17-add-the-github-actions-build-workflow-to-a-repository) Add the GitHub Actions build workflow to a repository
 - [BLD-18](builds.md#bld-18-build-on-github-actions-and-push-to-a-server) Build on GitHub Actions and push to a Server
 - [BLD-19](builds.md#bld-19-github-skips-a-build-and-the-next-builder-takes-it) GitHub skips a build and the next builder takes it

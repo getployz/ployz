@@ -4,9 +4,9 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use ployz_core::{
-    ContainerDetails, ContainerId, DeviceCode, InspectRequest, LocalMachinePhase, MachineDetails,
-    MachineId, MachineName, MachineToken, MachineUpdated, ManagementClientLabel, PublicIpDiscovery,
-    RpcError, UpdateMachineRequest,
+    ContainerDetails, ContainerId, DeploymentLogId, DeviceCode, InspectRequest, LocalMachinePhase,
+    MachineDetails, MachineId, MachineName, MachineToken, MachineUpdated, ManagementClientLabel,
+    PublicIpDiscovery, RpcError, UpdateMachineRequest,
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -104,7 +104,7 @@ mod preview_close;
 mod private_access;
 mod register;
 mod reserved;
-pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec};
+pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec, KeptSelected};
 #[cfg(test)]
 pub(crate) use bound::STOP_WITHIN;
 pub use bound::{Bound, Cause, Recheck, Seen, Tie, Work};
@@ -192,6 +192,8 @@ pub enum Error {
     MemberRemoved(MachineId),
     #[error("Machine is not participating")]
     NotParticipating,
+    #[error("a Restore refused Deploy run {0} for this Service on this Server")]
+    RunRestored(DeploymentLogId),
     #[error("Cluster store is not available")]
     ClusterStoreUnavailable,
     #[error("Cluster network is not published yet")]
@@ -524,16 +526,6 @@ impl LocalMachine {
     /// the daemon stopped. A step that fails is warned about and the other still runs, and
     /// what it could not place stays as it is until the operator asks again.
     pub(crate) async fn restore_held_at_boot(&self) {
-        // The daemon's first firewall install closed the preview sets; no two previews meet
-        // until this writes them again.
-        if let Ok(containers) = self.docker()
-            && let Err(error) = containers.lifecycle().sync_preview_fence().await
-        {
-            tracing::warn!(
-                error = %ployz_core::error_chain::inline(&error),
-                "could not write the preview fence; each preview's own Containers on this Server can't reach each other until one of its Containers starts"
-            );
-        }
         if let Err(error) = self.restore_private_access().await {
             tracing::warn!(
                 error = %ployz_core::error_chain::inline(&error),

@@ -62,7 +62,7 @@ impl PreviewBasis {
     pub fn rule_basis(&self) -> RuleBasis {
         RuleBasis {
             namespace: self.sample.clone(),
-            rule: self.rule.clone(),
+            rules: self.rule.iter().cloned().collect(),
             sources: self.sources.clone(),
             images: self.images.clone(),
             target: self.target.clone(),
