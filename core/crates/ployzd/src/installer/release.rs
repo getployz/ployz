@@ -541,7 +541,23 @@ async fn replace_older_cli(bin_dir: &Path) -> Result<(), Error> {
     let stage = staging_directory(bin_dir)?;
     let archive_path = stage.path().join(archive);
     write_private(&archive_path, &bytes, "stage CLI archive")?;
-    extract_archive(&archive_path, stage.path())?;
+    let extracted = Command::new("tar")
+        .args(["--no-same-owner", "-xzf"])
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(stage.path())
+        .kill_on_drop(true)
+        .status()
+        .await
+        .map_err(|source| Error::Io {
+            stage: "extract staged CLI archive",
+            source,
+        })?;
+    if !extracted.success() {
+        return Err(Error::Verification(format!(
+            "extracting {archive} exited with {extracted}"
+        )));
+    }
     let staged = stage.path().join("ployz");
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).map_err(|source| {
         Error::Io {

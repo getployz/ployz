@@ -1,25 +1,18 @@
-use ployz_core::{ContainerId, QualifiedService, labels::ServiceLabels};
+use ployz_core::{ContainerId, PROVISIONED_VOLUME_DRIVER, QualifiedService, labels::ServiceLabels};
 
 use super::{Lifecycle, inspect::Inspected};
 use crate::mutation::{self, MutationGate};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum StorageRefusal {
-    InstallationActive,
-    StorageUnavailable,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct StillDown {
+pub(crate) struct FailedStart {
     pub(crate) service: Option<QualifiedService>,
     pub(crate) error: String,
-    pub(crate) refusal: StorageRefusal,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RefusedStarts {
     InstallationActive,
-    Started { still_down: Vec<StillDown> },
+    Tried,
 }
 
 impl Lifecycle {
@@ -35,26 +28,36 @@ impl Lifecycle {
             Err(mutation::Error::Busy) => return Ok(RefusedStarts::InstallationActive),
             Err(error) => return Err(error),
         };
-        let mut still_down = Vec::new();
+        for container_id in candidates {
+            let _ = self
+                .recovery
+                .start_unasked(self, container_id, refused_by_storage)
+                .await;
+        }
+        Ok(RefusedStarts::Tried)
+    }
+
+    /// Each of `candidates` Docker should run but whose last start failed.
+    pub(crate) async fn failed_starts(&self, candidates: &[ContainerId]) -> Vec<FailedStart> {
+        let mut failed = Vec::new();
         for container_id in candidates {
             let Ok(inspected) = self.observation.ensure_managed(container_id).await else {
                 continue;
             };
-            let Some(refusal) = storage_refusal(&inspected) else {
+            if inspected.never_restarts() {
                 continue;
-            };
-            if let Err(error) = self.start(container_id).await {
-                still_down.push(StillDown {
+            }
+            if let Some(error) = inspected.start_error() {
+                failed.push(FailedStart {
                     service: inspected
                         .labels()
                         .and_then(|labels| ServiceLabels::parse(labels).ok())
                         .map(|service| service.identity),
-                    error: ployz_core::error_chain::inline(&error),
-                    refusal,
+                    error: error.to_owned(),
                 });
             }
         }
-        Ok(RefusedStarts::Started { still_down })
+        failed
     }
 
     pub(crate) async fn managed_at_rest(&self) -> Result<Vec<ContainerId>, super::Error> {
@@ -68,17 +71,12 @@ impl Lifecycle {
     }
 }
 
-fn storage_refusal(inspected: &Inspected) -> Option<StorageRefusal> {
-    if inspected.never_restarts() {
-        return None;
-    }
-    let error = inspected.start_error()?;
-    if error.contains(&mutation::Error::Busy.to_string()) {
-        Some(StorageRefusal::InstallationActive)
-    } else if error.contains(crate::dataset_layout::MOUNT_ROOT) || error.contains("/VolumeDriver.")
-    {
-        Some(StorageRefusal::StorageUnavailable)
-    } else {
-        None
-    }
+fn refused_by_storage(inspected: &Inspected) -> bool {
+    !inspected.never_restarts()
+        && inspected.start_error().is_some_and(|error| {
+            error.contains(&mutation::Error::Busy.to_string())
+                || error.contains(crate::dataset_layout::MOUNT_ROOT)
+                || (error.contains("/VolumeDriver.")
+                    && error.contains(&format!("driver \"{PROVISIONED_VOLUME_DRIVER}\"")))
+        })
 }

@@ -79,6 +79,35 @@ impl IngressRecovery {
         stranded.gates.remove(container_id);
     }
 
+    /// Start `container_id` if `wanted` still agrees on a fresh inspect, unless a request
+    /// stopped it or is stopping it.
+    pub(super) async fn start_unasked(
+        &self,
+        runtime: &Lifecycle,
+        container_id: &ContainerId,
+        wanted: impl FnOnce(&super::inspect::Inspected) -> bool,
+    ) -> Result<bool, Error> {
+        let gate = self
+            .stranded()
+            .await
+            .gates
+            .entry(*container_id)
+            .or_default()
+            .clone();
+        let _gate = gate.lock().await;
+        if self.stranded().await.held.contains(container_id)
+            || runtime.standing.is_withdrawn(container_id)
+        {
+            return Ok(false);
+        }
+        let inspected = runtime.observation.ensure_managed(container_id).await?;
+        if !wanted(&inspected) {
+            return Ok(false);
+        }
+        runtime.start_inspected(container_id, &inspected).await?;
+        Ok(true)
+    }
+
     #[cfg(test)]
     pub(super) async fn is_held(&self, container_id: &ContainerId) -> bool {
         self.stranded().await.held.contains(container_id)

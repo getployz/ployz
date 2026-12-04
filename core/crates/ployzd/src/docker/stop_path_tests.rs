@@ -580,12 +580,7 @@ async fn a_container_an_upgrade_refused_starts_once_the_upgrade_is_over() {
         .start_refused(&gate, &[doors.holder])
         .await
         .unwrap();
-    assert_eq!(
-        after,
-        RefusedStarts::Started {
-            still_down: Vec::new()
-        }
-    );
+    assert_eq!(after, RefusedStarts::Tried);
     assert!(
         doors
             .calls()
@@ -617,12 +612,7 @@ async fn a_container_ployz_stopped_stays_down_after_an_upgrade() {
         .await
         .unwrap();
 
-    assert_eq!(
-        after,
-        RefusedStarts::Started {
-            still_down: Vec::new()
-        }
-    );
+    assert_eq!(after, RefusedStarts::Tried);
     assert!(
         !doors
             .calls()
@@ -631,7 +621,7 @@ async fn a_container_ployz_stopped_stays_down_after_an_upgrade() {
 }
 
 #[tokio::test]
-async fn a_container_an_upgrade_refused_that_still_wont_start_is_named() {
+async fn a_container_that_still_wont_start_after_an_upgrade_is_named() {
     let doors = Doors::new().await;
     doors.set_state(
         &doors.holder,
@@ -641,20 +631,23 @@ async fn a_container_an_upgrade_refused_that_still_wont_start_is_named() {
     let dirs = tempfile::tempdir().unwrap();
     let gate = crate::mutation::MutationGate::new(dirs.path(), dirs.path());
 
-    let down = doors
+    let tried = doors
         .runtime
         .lifecycle()
         .start_refused(&gate, &[doors.holder])
         .await
         .unwrap();
+    let failed = doors
+        .runtime
+        .lifecycle()
+        .failed_starts(&[doors.holder])
+        .await;
 
-    let RefusedStarts::Started { still_down: down } = down else {
-        panic!("no installation is active");
-    };
-    let names: Vec<_> = down
+    assert_eq!(tried, RefusedStarts::Tried);
+    let names: Vec<_> = failed
         .iter()
-        .map(|still| {
-            still
+        .map(|failed| {
+            failed
                 .service
                 .as_ref()
                 .map(|service| service.name.to_string())
@@ -685,12 +678,7 @@ async fn a_container_whose_pool_was_missing_at_boot_starts_once_storage_answers(
         .await
         .unwrap();
 
-    assert_eq!(
-        after,
-        RefusedStarts::Started {
-            still_down: Vec::new()
-        }
-    );
+    assert_eq!(after, RefusedStarts::Tried);
     assert!(
         doors
             .calls()
