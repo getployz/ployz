@@ -398,8 +398,6 @@ struct NeedsManagementConnection;
 )]
 struct NeedsDirectDevice;
 
-/// Details go with it because a CLI before 0.4 prints a daemon's own message only from a
-/// status that carries them.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "This Server runs Ployz {}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
@@ -407,11 +405,8 @@ struct NeedsDirectDevice;
 )]
 struct OlderCli;
 
-/// The refusal of a change to Containers, Images or Volumes from a ployz CLI that doesn't name
-/// itself in its user agent, as none before this check does: this Server never completes its
-/// Deploy or Service command. Its reads and Server upgrades still go through.
 fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>> {
-    const CHANGES: [&str; 10] = [
+    const UNFINISHABLE_FOR_OLDER_CLI: [&str; 10] = [
         op::EnsureContainer::PATH,
         op::UpdateContainerLimits::PATH,
         op::PrepareVolumes::PATH,
@@ -427,12 +422,13 @@ fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>>
         .headers()
         .get(http::header::USER_AGENT)
         .and_then(|agent| agent.to_str().ok())
-        .is_some_and(|agent| agent.starts_with("ployz/"));
-    (!current && CHANGES.contains(&request.uri().path())).then(|| {
+        .is_some_and(ployz_core::is_ployz_client);
+    (!current && UNFINISHABLE_FOR_OLDER_CLI.contains(&request.uri().path())).then(|| {
+        let rendered_by_older_cli = serde_json::json!({});
         ployz_core::rpc::hinted_status(
             tonic::Code::PermissionDenied,
             &OlderCli,
-            serde_json::json!({}),
+            rendered_by_older_cli,
         )
         .into_http()
     })

@@ -20,9 +20,13 @@ pub const OPERATOR_SCOPE_HEADER: &str = "ployz-operator-scope";
 /// as it forwards it over the mesh. A target takes it at Full scope only from a mesh peer
 /// and never with [`CLOUD_ROUTED_HEADER`]; every other ingress drops it.
 pub const LOCAL_RELAY_HEADER: &str = "ployz-local-relay";
-/// The user agent a ployz client puts ahead of tonic's own. A ployz CLI before 0.4 sends
-/// only tonic's.
+const CLIENT_USER_AGENT_PREFIX: &str = "ployz/";
 pub const CLIENT_USER_AGENT: &str = concat!("ployz/", env!("CARGO_PKG_VERSION"));
+
+#[must_use]
+pub fn is_ployz_client(user_agent: &str) -> bool {
+    user_agent.starts_with(CLIENT_USER_AGENT_PREFIX)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingRequest {
