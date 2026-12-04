@@ -21,7 +21,7 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const image = settingText(state.rows.get("image")?.value);
   const saved = state.service.change !== "create";
   if (state.source === "image" && (image.includes("@sha256:") || state.rows.get("registryCredential")?.value != null
-    || state.changes.has("image") || state.changes.has("registryCredential") || (saved && !followable.has(state.service.id)))) return null;
+    || (saved && (state.changes.has("image") || state.changes.has("registryCredential") || !followable.has(state.service.id))))) return null;
   const hint = paused === "unsigned" ? "Starts with your next deploy."
     : paused === "uncovered" ? "Paused. Your next deploy resumes it."
     : (state.source === "git" && row.note) || FOLLOWS[state.source];

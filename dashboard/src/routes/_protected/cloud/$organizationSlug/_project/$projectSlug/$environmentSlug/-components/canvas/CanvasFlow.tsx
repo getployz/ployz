@@ -266,10 +266,14 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     if (plain) return actions.deploy(message, choice);
     if (shipping.current) return;
     shipping.current = true;
-    const id = crypto.randomUUID();
-    void writer.commit({ command: "admit", admit: "latest", id, environment: ref, services: moved, message: message?.trim() || null })
-      .then(() => navigate(deploymentDestination(params, id)), () => undefined)
-      .finally(() => { shipping.current = false; });
+    void Promise.all(moved.map((service) => {
+      const id = crypto.randomUUID();
+      return writer.commit({ command: "admit", admit: "latest", id, environment: ref, services: [service], message: message?.trim() || null })
+        .then(() => id, () => null);
+    })).then((ids) => {
+      const first = ids.find((id) => id !== null);
+      if (first) void navigate(deploymentDestination(params, first));
+    }).finally(() => { shipping.current = false; });
   };
   return (
     <>
