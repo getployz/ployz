@@ -7517,6 +7517,7 @@ mod read_live_routes {
                 service: api(),
                 asked: Asked::Every,
                 satisfied: BTreeSet::new(),
+                budget_ms: 5_000,
             }],
             within_ms: 5_000,
         });

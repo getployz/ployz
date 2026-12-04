@@ -183,6 +183,8 @@ pub(crate) const NO_SPURIOUS_LAST_IN: &str =
 pub(crate) const RESTART_OUT_ROUTED: &str = "the restart Out rule sets a publishing copy Out only once every proxy not Down dials its newest publishing sibling";
 pub(crate) const DEPENDENT_SEES_NEW: &str =
     "a dependent starts only once its target's view lists the new copy In";
+pub(crate) const LAST_IN_FRESH: &str =
+    "LastIn lets an Out through only on answers read after the Out was asked";
 pub(crate) const FENCED_SKIP_KNOWN: &str = "when the run stops the old copy without its unlisting, no proxy the skip didn't see Down routes a copy the plan never saw";
 
 const REMOVAL_FINISHES: &str = "a Deploy that removes the hostname finishes";
@@ -210,6 +212,9 @@ pub(crate) enum Mutation {
     UnsureAsNew,
     CountsAnyRead,
     SkipTrustsUnknownCopies,
+    /// LastIn keeps the reads it had before the Out was asked, as a reader kept per copy
+    /// would.
+    LastInReusesEarlierReads,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -421,6 +426,7 @@ pub(crate) struct Broke {
     restart_out: bool,
     dependent_early: bool,
     fenced_unknown: bool,
+    last_in_stale: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -739,8 +745,10 @@ impl PublishedAcks {
             return answer(state.proxy(proxy).evidence, question).map(routed_map);
         };
         let read = state.lane(lane).newest?;
+        let reused = reader == Reader::LastIn && self.mutated(Mutation::LastInReusesEarlierReads);
         let counts = self.mutated(Mutation::CountsAnyRead)
-            || (read.fresh & reader.bit() != 0 && read.asked.asked().covers(&question.asked()));
+            || ((reused || read.fresh & reader.bit() != 0)
+                && read.asked.asked().covers(&question.asked()));
         if !counts {
             return None;
         }
@@ -1166,6 +1174,11 @@ impl Model for PublishedAcks {
             }
             Action::SendOut => {
                 if self.last_in_allows(&state) {
+                    state.broke.last_in_stale |= self.question(&state, Reader::LastIn).is_some()
+                        && !state.is_down(ProxyAt::P2)
+                        && LaneAt::of(OWNER, ProxyAt::P2)
+                            .and_then(|lane| state.lane(lane).newest)
+                            .is_some_and(|read| read.fresh & Reader::LastIn.bit() == 0);
                     state.write_copy(
                         OLD,
                         Row::Live {
@@ -1367,7 +1380,9 @@ impl Model for PublishedAcks {
                 state.floor(reader);
             }
         }
-        if !self.mutated(Mutation::CountsAnyRead) {
+        if !self.mutated(Mutation::CountsAnyRead)
+            && !self.mutated(Mutation::LastInReusesEarlierReads)
+        {
             state.forget_stale_reads();
         }
         Some(state)
@@ -1392,6 +1407,7 @@ impl Model for PublishedAcks {
             Property::always(FENCED_SKIP_KNOWN, |_, state: &State| {
                 !state.broke.fenced_unknown
             }),
+            Property::always(LAST_IN_FRESH, |_, state: &State| !state.broke.last_in_stale),
             Property::sometimes(LATE_READ_SET_ASIDE, |_, state: &State| state.late_set_aside),
         ];
         if self.fenced {
@@ -1780,6 +1796,14 @@ mod tests {
                 },
             ),
             G2_PUBLIC,
+        );
+    }
+
+    #[test]
+    fn last_in_judges_only_reads_sent_after_the_out_was_asked() {
+        breaks(
+            mutated(Mutation::LastInReusesEarlierReads, SHIPPED),
+            LAST_IN_FRESH,
         );
     }
 

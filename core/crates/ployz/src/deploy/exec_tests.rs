@@ -328,6 +328,7 @@ struct Scripted {
     lingering: Mutex<BTreeMap<ContainerId, usize>>,
     lagging: Mutex<BTreeMap<MachineId, usize>>,
     rowless: Mutex<BTreeMap<MachineId, usize>>,
+    outs_asked: Mutex<usize>,
     /// Route reads answer that the Machine list is not replicated in full.
     incomplete: bool,
     /// Once this move is applied, every route read fails.
@@ -407,6 +408,7 @@ impl Scripted {
             lingering: Mutex::new(BTreeMap::new()),
             lagging: Mutex::new(BTreeMap::new()),
             rowless: Mutex::new(BTreeMap::new()),
+            outs_asked: Mutex::new(0),
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
@@ -976,6 +978,9 @@ impl Scripted {
             && refused(run)
         {
             return run_restored();
+        }
+        if matches!(target, RotationTarget::Out) {
+            *self.outs_asked.lock().unwrap() += 1;
         }
         let decision = self.decide(
             machine_id,
@@ -2445,6 +2450,62 @@ async fn an_out_answered_after_its_deadline_is_given_up_at_the_deadline() {
     assert_eq!(tokio::time::Instant::now(), deadline);
     assert!(error.timed_out() && error.reply_lost(), "{error:?}");
     client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_out_is_resent_only_once_the_owner_reads_another_copy_routed() {
+    let (owner, other_machine) = (machine('1'), machine('2'));
+    let (old, other) = (container('a'), container('b'));
+    let copy = crate::deploy::cleanup::Copy {
+        machine_id: owner,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+    for flips_in in [Some(Duration::from_secs(3)), None] {
+        let client = Scripted::new(Vec::new())
+            .with_copy(&owner, &old, CopyRotation::In)
+            .with_copy(&other_machine, &other, CopyRotation::Pending);
+        let deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
+        let flip = async {
+            if let Some(after) = flips_in {
+                tokio::time::sleep(after).await;
+                assert_eq!(
+                    *client.outs_asked.lock().unwrap(),
+                    1,
+                    "no resend before then"
+                );
+                client.record(other, |copy| copy.rotation = CopyRotation::In);
+            }
+        };
+
+        let cancellation = CancellationToken::new();
+        let (sent, ()) = tokio::join!(
+            crate::deploy::cleanup::send_out_retrying_last_in(
+                &client,
+                &copy,
+                &cancellation,
+                deadline,
+            ),
+            flip,
+        );
+
+        match flips_in {
+            Some(_) => {
+                assert!(matches!(sent, Ok(Ok(_))), "{sent:?}");
+                assert_eq!(*client.outs_asked.lock().unwrap(), 2);
+            }
+            None => {
+                let Ok(Err(refusal)) = &sent else {
+                    panic!("the copy is left In: {sent:?}");
+                };
+                assert_eq!(refusal.reason, ContainerRefusalReason::LastIn);
+                assert_eq!(tokio::time::Instant::now(), deadline);
+                assert_eq!(*client.outs_asked.lock().unwrap(), 1);
+            }
+        }
+    }
 }
 
 #[test]

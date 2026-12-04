@@ -692,17 +692,21 @@ impl LocalMachine {
             })
             .collect::<Vec<ContainerObservation>>();
         let heard = match (self.route_waits(), copy.id) {
-            (Some(waits), Some(id)) if membership.ackers.complete() && !named.is_empty() => {
+            (Some(waits), Some(_)) if membership.ackers.complete() && !named.is_empty() => {
                 let candidates = named
                     .iter()
                     .map(|candidate| candidate.container_id)
                     .collect::<BTreeSet<_>>();
                 waits
                     .read_out(
-                        id,
                         copy.service.clone(),
                         Asked::Copies(candidates.clone()),
                         &membership.proxies(),
+                        |heard| {
+                            candidates
+                                .iter()
+                                .any(|candidate| heard.routes_in(&copy.service, candidate))
+                        },
                         |heard| {
                             candidates.iter().any(|candidate| {
                                 membership

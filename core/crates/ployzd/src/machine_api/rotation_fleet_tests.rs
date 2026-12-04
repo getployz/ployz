@@ -358,6 +358,7 @@ impl Fleet {
                         .and_then(|mut answer| answer.remove(service))
                         .is_some_and(|routed| {
                             routed.keys().copied().collect::<BTreeSet<_>>() == want
+                                && routed.values().all(|routed| *routed == Routed::In)
                         })
                 }),
             )
@@ -515,6 +516,7 @@ impl Fleet {
                 service: service.clone(),
                 asked: Asked::Every,
                 satisfied: BTreeSet::new(),
+                budget_ms: 5_000,
             }],
             within_ms: 5_000,
         });

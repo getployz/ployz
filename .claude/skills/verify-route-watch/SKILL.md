@@ -14,6 +14,7 @@ The properties, in one sentence each:
 - One observer's reads go out at least `ACK_POLL` apart.
 - An observer has at most one read out.
 - No read goes out unless a waiter still waits on a Service it names.
+- An observer's lane reads a proxy only while one of its waiters has a read out.
 - While any waiter is still waiting, some step other than a join or a drop is open to it, so nobody waits forever.
 
 Each `sometimes` is reached: a waiter whose leader was dropped mid-send takes a later read's answer, a round whose first leader was dropped before sending is led by another waiter and answered, two waiters share one read, and both observers have a read out at once.
@@ -28,6 +29,7 @@ Green means the shipped model keeps every property and reaches every `sometimes`
 
 - `the_leader_waits_for_its_start`: the leader sends as soon as it leads, so two reads go out within `ACK_POLL`.
 - `a_waiter_leads_only_once_the_read_out_is_answered`: a waiter leads the round open now while its observer's earlier read is still out (`Rounds::step_beside_out`, behind ployz-decide's `verify-mutations` feature), so one observer has two reads out.
+- `a_lane_stops_reading_once_its_polls_return`: a lane keeps reading after its observer's last read was answered, as a lane that outlived its wait would.
 - `a_dropped_waiter_leaves_its_round`: a dropped waiter leaves nothing, as a future without `Place`'s `Drop` would, so a dropped leader strands its round.
 
 ## Real bug or model error

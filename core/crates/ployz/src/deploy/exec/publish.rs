@@ -619,6 +619,7 @@ fn asking(service: &QualifiedService, copies: &BTreeSet<ContainerId>) -> RouteQu
         service: service.clone(),
         asked: Asked::Copies(copies.clone()),
         satisfied: BTreeSet::new(),
+        budget_ms: cleanup::budget(cleanup::ROUTE_WITHIN),
     }
 }
 

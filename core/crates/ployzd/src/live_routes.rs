@@ -28,6 +28,7 @@ const POLL: Duration = Duration::from_millis(200);
 const REFRESH: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(30);
 const READER_TTL: Duration = Duration::from_secs(5);
+const BUDGET: Duration = ployz_core::ACK_WAIT;
 
 pub(crate) type Question = BTreeMap<QualifiedService, Asked>;
 pub(crate) type Answer = BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>;
@@ -110,6 +111,8 @@ struct Reader {
     question: Question,
     deadline: Instant,
     satisfied: bool,
+    polls: usize,
+    delivered: u64,
     heard: Arc<Notify>,
 }
 
@@ -151,6 +154,7 @@ impl LiveRoutes {
             heard: Arc::new(Notify::new()),
             lanes: BTreeMap::new(),
             local: false,
+            polls: 0,
         };
         watch.proxies(proxies);
         watch
@@ -165,6 +169,7 @@ pub(crate) struct Watch {
     heard: Arc<Notify>,
     lanes: BTreeMap<MachineId, Arc<Lane>>,
     local: bool,
+    polls: usize,
 }
 
 impl Watch {
@@ -220,6 +225,8 @@ impl Watch {
                 question: self.question.clone(),
                 deadline: self.deadline,
                 satisfied: false,
+                polls: self.polls,
+                delivered: 0,
                 heard: Arc::clone(&self.heard),
             });
             if !state.driving {
@@ -237,6 +244,20 @@ impl Watch {
         for lane in self.lanes.values() {
             if let Some(reader) = lock(&lane.state).readers.get_mut(&self.id) {
                 reader.deadline = deadline;
+            }
+            lane.wake.notify_one();
+        }
+    }
+
+    fn polled(&mut self, polling: bool) {
+        if polling {
+            self.polls += 1;
+        } else {
+            self.polls = self.polls.saturating_sub(1);
+        }
+        for lane in self.lanes.values() {
+            if let Some(reader) = lock(&lane.state).readers.get_mut(&self.id) {
+                reader.polls = self.polls;
             }
             lane.wake.notify_one();
         }
@@ -263,6 +284,29 @@ impl Watch {
             heard.insert(self.shared.local, Heard::of(answer));
         }
         heard
+    }
+
+    fn delivered(&self) -> BTreeMap<MachineId, u64> {
+        self.lanes
+            .iter()
+            .filter_map(|(proxy, lane)| {
+                let state = lock(&lane.state);
+                let reader = state.readers.get(&self.id)?;
+                Some((*proxy, reader.delivered))
+            })
+            .collect()
+    }
+
+    /// Whether every proxy has an answer and each one this reader isn't satisfied with
+    /// delivered a read since `since`.
+    fn settled(&self, since: &BTreeMap<MachineId, u64>) -> bool {
+        let fresh = self.lanes.iter().all(|(proxy, lane)| {
+            let state = lock(&lane.state);
+            state.readers.get(&self.id).is_none_or(|reader| {
+                reader.satisfied || since.get(proxy).is_none_or(|was| reader.delivered > *was)
+            })
+        });
+        fresh && self.heard().values().all(|heard| *heard != Heard::Waiting)
     }
 
     pub(crate) fn satisfied(&self, proxy: &MachineId, satisfied: bool) {
@@ -322,8 +366,13 @@ struct Next {
 async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
     loop {
         let wake = lane.wake.notified();
-        let Some(next) = next_read(&shared, &lane) else {
-            return;
+        let next = match next_read(&shared, &lane) {
+            Turn::Gone => return,
+            Turn::Idle => {
+                wake.await;
+                continue;
+            }
+            Turn::Read(next) => next,
         };
         let now = Instant::now();
         let bound = READ_BOUND.min(next.deadline.saturating_duration_since(now.max(next.at)));
@@ -369,27 +418,43 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
             heard,
         });
         state.reached_directly = reached;
-        for reader in state.readers.values() {
+        for reader in state.readers.values_mut() {
+            reader.delivered += 1;
             reader.heard.notify_one();
         }
     }
 }
 
-fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Option<Next> {
+enum Turn {
+    Gone,
+    Idle,
+    Read(Next),
+}
+
+fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Turn {
     let mut lanes = lock(&shared.lanes);
     let mut state = lock(&lane.state);
     if state.readers.is_empty() {
         state.driving = false;
         lanes.remove(&lane.proxy);
-        return None;
+        return Turn::Gone;
     }
-    let period = if state.readers.values().all(|reader| reader.satisfied) {
+    let now = Instant::now();
+    let polling: Vec<&Reader> = state
+        .readers
+        .values()
+        .filter(|reader| reader.polls > 0 && now < reader.deadline)
+        .collect();
+    let Some(deadline) = polling.iter().map(|reader| reader.deadline).max() else {
+        return Turn::Idle;
+    };
+    let period = if polling.iter().all(|reader| reader.satisfied) {
         REFRESH
     } else {
         POLL
     };
     let mut question = Question::new();
-    for reader in state.readers.values() {
+    for reader in polling {
         for (service, asked) in &reader.question {
             let joined = match question.remove(service) {
                 Some(joined) => joined.joined(asked),
@@ -398,9 +463,9 @@ fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Option<Next> {
             question.insert(service.clone(), joined);
         }
     }
-    Some(Next {
-        at: state.sent.map_or_else(Instant::now, |sent| sent + period),
-        deadline: state.readers.values().map(|reader| reader.deadline).max()?,
+    Turn::Read(Next {
+        at: state.sent.map_or(now, |sent| sent + period),
+        deadline,
         address: state.address,
         question,
     })
@@ -468,7 +533,6 @@ pub(crate) struct Waits {
 #[derive(Default)]
 struct Kept {
     waits: HashMap<u64, KeptWait>,
-    readers_by_out: HashMap<ContainerId, u64>,
     next: u64,
     sweeping: bool,
 }
@@ -478,6 +542,34 @@ struct KeptWait {
     service: QualifiedService,
     asked: Asked,
     until: Instant,
+    idle_since: Option<Instant>,
+}
+
+impl KeptWait {
+    fn ends(&self) -> Instant {
+        self.idle_since
+            .map_or(self.until, |idle| self.until.min(idle + READER_TTL))
+    }
+}
+
+struct Polling {
+    kept: Arc<Mutex<Kept>>,
+    readers: Vec<u64>,
+}
+
+impl Drop for Polling {
+    fn drop(&mut self) {
+        let mut kept = lock(&self.kept);
+        let now = Instant::now();
+        for reader in &self.readers {
+            if let Some(wait) = kept.waits.get_mut(reader) {
+                wait.watch.polled(false);
+                if wait.watch.polls == 0 {
+                    wait.idle_since = Some(now);
+                }
+            }
+        }
+    }
 }
 
 impl Waits {
@@ -495,69 +587,115 @@ impl Waits {
         proxies: &[Proxy],
         within: Duration,
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
-        self.read_until(questions, proxies, within, |heard| {
-            heard
+        let readers = self.start(questions, proxies);
+        let since: Vec<_> = {
+            let kept = lock(&self.kept);
+            readers
                 .iter()
-                .all(|heard| heard.values().all(|heard| *heard != Heard::Waiting))
+                .map(|reader| {
+                    kept.waits
+                        .get(reader)
+                        .map(|wait| wait.watch.delivered())
+                        .unwrap_or_default()
+                })
+                .collect()
+        };
+        let kept = Arc::clone(&self.kept);
+        self.read_until(readers, within, move |readers| {
+            let kept = lock(&kept);
+            readers.iter().zip(&since).all(|(reader, since)| {
+                kept.waits
+                    .get(reader)
+                    .is_none_or(|wait| wait.watch.settled(since))
+            })
         })
         .await
     }
 
     pub(crate) async fn read_out(
         &self,
-        copy: ContainerId,
         service: QualifiedService,
         asked: Asked,
         proxies: &[Proxy],
+        confirms: impl Fn(&Heard) -> bool,
         done: impl Fn(&BTreeMap<MachineId, Heard>) -> bool,
     ) -> BTreeMap<MachineId, Heard> {
-        let token = {
-            let kept = lock(&self.kept);
-            kept.readers_by_out.get(&copy).map(|reader| RouteToken {
-                observer: self.observer,
-                reader: *reader,
-            })
-        };
         let question = RouteQuestion {
-            token,
+            token: None,
             service,
             asked,
             satisfied: BTreeSet::new(),
+            budget_ms: millis(READ_BOUND),
         };
-        let Some((token, heard)) = self
-            .read_until(vec![question], proxies, READ_BOUND, |heard| {
-                heard.iter().all(&done)
-            })
-            .await
-            .pop()
-        else {
-            return BTreeMap::new();
-        };
-        lock(&self.kept).readers_by_out.insert(copy, token.reader);
-        heard
+        let readers = self.start(vec![question], proxies);
+        let _polling = self.polling(&readers);
+        let end = Instant::now() + READ_BOUND;
+        loop {
+            let (heard, changed) = {
+                let kept = lock(&self.kept);
+                let Some(wait) = readers.first().and_then(|reader| kept.waits.get(reader)) else {
+                    return BTreeMap::new();
+                };
+                let heard = wait.watch.heard();
+                for (proxy, heard) in &heard {
+                    wait.watch.satisfied(proxy, confirms(heard));
+                }
+                (heard, wait.watch.changed())
+            };
+            if done(&heard) || Instant::now() >= end {
+                return heard;
+            }
+            tokio::select! {
+                () = changed => {}
+                () = tokio::time::sleep_until(end) => {}
+            }
+        }
+    }
+
+    fn start(&self, questions: Vec<RouteQuestion>, proxies: &[Proxy]) -> Vec<u64> {
+        let mut kept = lock(&self.kept);
+        let now = Instant::now();
+        let readers = questions
+            .into_iter()
+            .map(|question| self.keep(&mut kept, question, proxies, now))
+            .collect();
+        if !kept.sweeping {
+            kept.sweeping = true;
+            tokio::spawn(self.clone().sweep());
+        }
+        readers
+    }
+
+    fn polling(&self, readers: &[u64]) -> Polling {
+        let mut kept = lock(&self.kept);
+        for reader in readers {
+            if let Some(wait) = kept.waits.get_mut(reader) {
+                wait.watch.polled(true);
+                wait.idle_since = None;
+            }
+        }
+        Polling {
+            kept: Arc::clone(&self.kept),
+            readers: readers.to_vec(),
+        }
     }
 
     async fn read_until(
         &self,
-        questions: Vec<RouteQuestion>,
-        proxies: &[Proxy],
+        readers: Vec<u64>,
         within: Duration,
-        done: impl Fn(&[BTreeMap<MachineId, Heard>]) -> bool,
+        done: impl Fn(&[u64]) -> bool,
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
-        let readers: Vec<u64> = {
-            let mut kept = lock(&self.kept);
-            let until = Instant::now() + READER_TTL;
-            let readers = questions
-                .into_iter()
-                .map(|question| self.keep(&mut kept, question, proxies, until))
-                .collect();
-            if !kept.sweeping {
-                kept.sweeping = true;
-                tokio::spawn(self.clone().sweep());
-            }
+        let _polling = self.polling(&readers);
+        let until = {
+            let kept = lock(&self.kept);
             readers
+                .iter()
+                .filter_map(|reader| kept.waits.get(reader).map(|wait| wait.until))
+                .max()
         };
-        let end = Instant::now() + within.min(READ_BOUND);
+        let now = Instant::now();
+        let end = until.map_or(now, |until| until.min(now + within.min(READ_BOUND)));
         loop {
             let (heard, changed): (Vec<_>, Vec<_>) = {
                 let kept = lock(&self.kept);
@@ -571,7 +709,7 @@ impl Waits {
                     })
                     .unzip()
             };
-            if done(&heard) || Instant::now() >= end {
+            if done(&readers) || Instant::now() >= end {
                 return readers
                     .iter()
                     .zip(heard)
@@ -601,14 +739,16 @@ impl Waits {
         kept: &mut Kept,
         question: RouteQuestion,
         proxies: &[Proxy],
-        until: Instant,
+        now: Instant,
     ) -> u64 {
         let RouteQuestion {
             token,
             service,
             asked,
             satisfied,
+            budget_ms,
         } = question;
+        let until = now + Duration::from_millis(u64::from(budget_ms)).min(BUDGET);
         let reused = token
             .filter(|token| token.observer == self.observer)
             .map(|token| token.reader)
@@ -632,6 +772,7 @@ impl Waits {
                     service,
                     asked,
                     until,
+                    idle_since: None,
                 },
             );
             reader
@@ -653,26 +794,24 @@ impl Waits {
             let next = {
                 let mut kept = lock(&self.kept);
                 let now = Instant::now();
-                kept.waits.retain(|_, wait| now < wait.until);
-                let Kept {
-                    waits,
-                    readers_by_out,
-                    ..
-                } = &mut *kept;
-                readers_by_out.retain(|_, reader| waits.contains_key(reader));
+                kept.waits.retain(|_, wait| now < wait.ends());
                 if kept.waits.is_empty() {
                     kept.sweeping = false;
                     return;
                 }
                 kept.waits
                     .values()
-                    .map(|wait| wait.until)
+                    .map(KeptWait::ends)
                     .min()
                     .unwrap_or(now + READER_TTL)
             };
             tokio::time::sleep_until(next).await;
         }
     }
+}
+
+pub(crate) fn millis(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

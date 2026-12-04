@@ -117,6 +117,10 @@ pub struct RouteQuestion {
     /// Proxies the wait already has what it needs from, read again only every second.
     #[serde(default)]
     pub satisfied: BTreeSet<MachineId>,
+    /// How long the wait has left. The observer reads proxies for it only while a
+    /// question of it is in flight, and never past this.
+    #[serde(default)]
+    pub budget_ms: u32,
 }
 
 /// Ask the target Machine to read each live proxy's own answer to each question, under

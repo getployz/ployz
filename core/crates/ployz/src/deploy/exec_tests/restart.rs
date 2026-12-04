@@ -916,6 +916,7 @@ async fn route_reads_out_when_the_entry_session_closes_share_one_failed_redial()
         service: api(),
         asked: ployz_core::Asked::Every,
         satisfied: BTreeSet::new(),
+        budget_ms: 0,
     };
 
     let reads = futures_util::future::join_all(

@@ -330,6 +330,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                         service: service.clone(),
                         asked: Asked::Every,
                         satisfied: BTreeSet::new(),
+                        budget_ms: 0,
                     }],
                     within_ms: 0,
                 },

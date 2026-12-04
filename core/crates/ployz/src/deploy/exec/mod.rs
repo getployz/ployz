@@ -1386,6 +1386,7 @@ impl<'a> PlanFacts<'a> {
             service: service.clone(),
             asked: ployz_core::Asked::Every,
             satisfied: BTreeSet::new(),
+            budget_ms: cleanup::budget(cleanup::ROUTE_WITHIN),
         };
         match client.read_routes(observer, &question).await {
             Ok(read) if cleanup::retries_cover(&read, planned, brought_in) => {

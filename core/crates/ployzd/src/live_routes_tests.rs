@@ -26,6 +26,11 @@ use super::{
 };
 use crate::ingress::PublishedRoutes;
 
+fn polling(mut watch: Watch) -> Watch {
+    watch.polled(true);
+    watch
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum Ended {
     Done(BTreeMap<MachineId, Heard>),
@@ -270,11 +275,11 @@ async fn a_silent_proxy_holds_up_no_other_and_never_counts() {
         id: local,
         address: SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 3),
     };
-    let watch = live.watch(
+    let watch = polling(live.watch(
         [healthy, silent, local_proxy],
         question(&[1]),
         start + Duration::from_secs(30),
-    );
+    ));
     let cancel = CancellationToken::new();
 
     let Ended::Done(heard) = watch
@@ -311,11 +316,11 @@ async fn a_read_counts_only_from_its_readers_floor_and_question() {
         Mode::Gated(Arc::clone(&gate)),
     );
     let deadline = Instant::now() + Duration::from_secs(30);
-    let first = live.watch([proxy], question(&[1]), deadline);
+    let first = polling(live.watch([proxy], question(&[1]), deadline));
     fake.asked(1).await;
-    let wider = live.watch([proxy], question(&[2]), deadline);
+    let wider = polling(live.watch([proxy], question(&[2]), deadline));
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let mut later = live.watch([proxy], question(&[1]), deadline);
+    let mut later = polling(live.watch([proxy], question(&[1]), deadline));
     gate.add_permits(1);
     let cancel = CancellationToken::new();
     first
@@ -375,6 +380,7 @@ async fn a_wait_s_token_counts_a_read_slower_than_one_question() {
         service: api(),
         asked: Asked::Copies(BTreeSet::from([copy(1)])),
         satisfied: BTreeSet::new(),
+        budget_ms: 5_000,
     };
     let within = Duration::from_millis(200);
 
@@ -410,15 +416,107 @@ async fn a_wait_s_token_counts_a_read_slower_than_one_question() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_wait_reads_only_while_one_of_its_polls_is_out() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let waits = Waits::new(live);
+    let asking = |token| RouteQuestion {
+        token,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1)])),
+        satisfied: BTreeSet::new(),
+        budget_ms: 60_000,
+    };
+
+    let [(token, heard)] = waits
+        .read(vec![asking(None)], &[proxy], Duration::from_secs(1))
+        .await
+        .try_into()
+        .unwrap();
+    assert!(answered_in(&heard[&proxy.id], &[1]), "{heard:?}");
+    let read = fake.sent().len();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(fake.sent().len(), read, "no read goes out between polls");
+
+    waits
+        .read(vec![asking(Some(token))], &[proxy], Duration::from_secs(1))
+        .await;
+    assert!(fake.sent().len() > read, "the next poll reads again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_out_judges_only_reads_sent_after_it_was_asked() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let waits = Waits::new(live);
+    let proxies = [proxy];
+    let out = || {
+        waits.read_out(
+            api(),
+            Asked::Every,
+            &proxies,
+            |heard| heard.routes_in(&api(), &copy(1)),
+            |heard| heard.values().all(Heard::answered),
+        )
+    };
+
+    let heard = out().await;
+    assert!(answered_in(&heard[&proxy.id], &[1]), "{heard:?}");
+    fake.set(&proxy, |proxy| proxy.mode = Mode::Hangs);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let start = Instant::now();
+    let heard = out().await;
+
+    assert!(
+        !heard[&proxy.id].answered(),
+        "the earlier Out's answer is not this one's: {heard:?}"
+    );
+    assert_eq!(Instant::now(), start + READ_BOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_s_budget_bounds_its_reads() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Hangs);
+    let waits = Waits::new(live);
+    let start = Instant::now();
+    let question = RouteQuestion {
+        token: None,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1)])),
+        satisfied: BTreeSet::new(),
+        budget_ms: 300,
+    };
+
+    let [(_, heard)] = waits
+        .read(vec![question], &[proxy], READ_BOUND)
+        .await
+        .try_into()
+        .unwrap();
+
+    assert_eq!(Instant::now(), start + Duration::from_millis(300));
+    assert!(!heard[&proxy.id].answered());
+    tokio::task::yield_now().await;
+    assert_eq!(
+        fake.state.lock().unwrap().dropped,
+        [start + Duration::from_millis(300)],
+        "the read ends with the question's budget"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_later_failure_or_another_machine_s_answer_replaces_an_answer() {
     let fake = Fake::new();
     let (live, _, _published) = lanes(&fake);
     let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
-    let watch = live.watch(
+    let watch = polling(live.watch(
         [proxy],
         question(&[1]),
         Instant::now() + Duration::from_secs(30),
-    );
+    ));
     let cancel = CancellationToken::new();
     watch
         .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
@@ -457,11 +555,11 @@ async fn an_unreached_proxy_is_read_once_through_a_proxy_this_machine_reached() 
     let (live, _, _published) = lanes(&fake);
     let reached = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
     let cut_off = fake.add(MachineId::random(), 2, Some(routes(&[1])), Mode::Unreached);
-    let watch = live.watch(
+    let watch = polling(live.watch(
         [reached, cut_off],
         question(&[1]),
         Instant::now() + Duration::from_secs(30),
-    );
+    ));
     let cancel = CancellationToken::new();
     let Ended::Done(_) = watch
         .until(|heard| answered_in(&heard[&cut_off.id], &[1]), &cancel)
@@ -484,11 +582,11 @@ async fn a_satisfied_reader_slows_its_lane_to_a_refresh_every_second() {
     let fake = Fake::new();
     let (live, _, _published) = lanes(&fake);
     let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
-    let watch = live.watch(
+    let watch = polling(live.watch(
         [proxy],
         question(&[1]),
         Instant::now() + Duration::from_secs(60),
-    );
+    ));
     tokio::time::sleep(Duration::from_millis(1999)).await;
     let polled = fake.sent().len();
     assert_eq!(polled, 10, "a waiting reader reads every 200 ms");
@@ -513,7 +611,7 @@ async fn reads_end_with_their_readers_and_never_outlive_the_deadline() {
     let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Hangs);
     let start = Instant::now();
     let deadline = start + Duration::from_secs(1);
-    let watch = live.watch([proxy], question(&[1]), deadline);
+    let watch = polling(live.watch([proxy], question(&[1]), deadline));
     let cancel = CancellationToken::new();
     let Ended::TimedOut(heard) = watch
         .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
@@ -531,11 +629,11 @@ async fn reads_end_with_their_readers_and_never_outlive_the_deadline() {
     );
     drop(watch);
 
-    let watch = live.watch(
+    let watch = polling(live.watch(
         [proxy],
         question(&[1]),
         Instant::now() + Duration::from_secs(30),
-    );
+    ));
     fake.asked(2).await;
     cancel.cancel();
     assert_eq!(watch.until(|_| false, &cancel).await, Ended::Cancelled);

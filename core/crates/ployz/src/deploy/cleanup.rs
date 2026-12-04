@@ -22,6 +22,10 @@ pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, retries_cover};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 pub(crate) const ROUTE_WITHIN: Duration = Duration::from_secs(5);
+
+pub(crate) fn budget(left: Duration) -> u32 {
+    u32::try_from(left.as_millis()).unwrap_or(u32::MAX)
+}
 /// How long a proxy may stay silent once every other proxy has confirmed a route change
 /// before its Server counts as a gap. A live proxy that missed the change still rereads
 /// the store on its 30 s safety tick, so two ticks covers a slow load; a stopped or
@@ -344,12 +348,14 @@ async fn wait_routes<C: CopyLifecycle>(
         service: service.clone(),
         asked: Asked::Copies(copies.clone()),
         satisfied: BTreeSet::new(),
+        budget_ms: budget(deadline.saturating_duration_since(Instant::now())),
     };
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
+        question.budget_ms = budget(deadline.saturating_duration_since(asked));
         let read = tokio::select! {
             read = client.poll_routes(observer, &question) => read,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
@@ -711,7 +717,6 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
         .reply_lost_from(&copy.machine_id)
     };
     loop {
-        let asked = Instant::now();
         let sent = tokio::select! {
             biased;
             sent = send_out(client, copy, EmptyPolicy::RequireOtherIn) => sent?,
@@ -725,18 +730,82 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
             Err(refusal) => refusal,
         };
         if refusal.reason != ContainerRefusalReason::LastIn
-            || Instant::now().max(asked + ACK_POLL) >= deadline
+            || !routed_elsewhere(client, copy, cancellation, deadline).await
         {
             return Ok(Err(refusal));
         }
+    }
+}
+
+/// Waits on `copy`'s owner until reads it sends from now on show another copy of its
+/// Service routed In by every proxy it lists and doesn't report Down. False at the
+/// deadline or on cancellation.
+async fn routed_elsewhere<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    cancellation: &CancellationToken,
+    deadline: Instant,
+) -> bool {
+    let mut question = RouteQuestion {
+        token: None,
+        service: copy.service.clone(),
+        asked: Asked::Every,
+        satisfied: BTreeSet::new(),
+        budget_ms: 0,
+    };
+    let mut asked = Instant::now();
+    loop {
         tokio::select! {
             () = tokio::time::sleep_until(asked + ACK_POLL) => {}
-            () = cancellation.cancelled() => return Ok(Err(refusal)),
+            () = cancellation.cancelled() => return false,
+            () = tokio::time::sleep_until(deadline) => return false,
         }
-        if cancellation.is_cancelled() || Instant::now() >= deadline {
-            return Ok(Err(refusal));
+        asked = Instant::now();
+        question.budget_ms = budget(deadline.saturating_duration_since(asked));
+        let read = tokio::select! {
+            read = client.poll_routes(Observer::Machine(copy.machine_id), &question) => read,
+            () = cancellation.cancelled() => return false,
+            () = tokio::time::sleep_until(deadline) => return false,
+        };
+        if let Ok(read) = read {
+            question.token = read.token;
+            let routing = |routed: &BTreeMap<ContainerId, Routed>| {
+                routed
+                    .iter()
+                    .any(|(other, routed)| *other != copy.container_id && *routed == Routed::In)
+            };
+            question.satisfied = read
+                .routes
+                .iter()
+                .filter(|(_, routed)| routed.as_ref().is_some_and(routing))
+                .map(|(machine, _)| *machine)
+                .collect();
+            if in_on_every_proxy(&read, &copy.container_id) {
+                return true;
+            }
         }
     }
+}
+
+fn in_on_every_proxy(read: &RoutesRead, leaving: &ContainerId) -> bool {
+    let live: Vec<_> = read
+        .routes
+        .iter()
+        .filter(|(machine, _)| !read.down.contains(*machine))
+        .map(|(_, routed)| routed.as_ref())
+        .collect();
+    read.complete
+        && !live.is_empty()
+        && live
+            .iter()
+            .flatten()
+            .flat_map(|routed| routed.keys())
+            .any(|other| {
+                other != leaving
+                    && live.iter().all(|routed| {
+                        routed.is_some_and(|routed| routed.get(other) == Some(&Routed::In))
+                    })
+            })
 }
 
 /// Why `copy`'s owner never read the new copies listed. Nothing was asked of `copy`.

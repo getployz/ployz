@@ -66,6 +66,7 @@ fn question(service: &QualifiedService) -> RouteQuestion {
         service: service.clone(),
         asked: Asked::Every,
         satisfied: BTreeSet::new(),
+        budget_ms: 0,
     }
 }
 

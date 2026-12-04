@@ -678,6 +678,7 @@ impl BootHost for DaemonHost {
                 service,
                 asked,
                 satisfied: BTreeSet::new(),
+                budget_ms: crate::live_routes::millis(READ_BOUND),
             })
             .collect();
         waits
