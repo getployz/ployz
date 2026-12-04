@@ -72,7 +72,8 @@ async fn running_build_finishes_after_build_acceptance_is_revoked() {
         fs::remove_file(fixture.root.join("hold-build")).unwrap();
     };
     let (outcome, ()) = tokio::join!(
-        capture.execute_remote_images(
+        ployz::build::execute_remote_images(
+            capture,
             &client,
             fixture.machine.id,
             None,

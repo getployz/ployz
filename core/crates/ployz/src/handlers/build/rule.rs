@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use super::BuildCommandError;
 use crate::handlers::Error;
-use crate::sdk::preparation::{BuildInput, Prepared};
+use ployz_build::preparation::{BuildInput, Prepared};
 
 /// What Cloud relays to a rule build at check-in. None of it is trusted here: the
 /// Machine checks the rule and the audience, and the secrets open only with the real

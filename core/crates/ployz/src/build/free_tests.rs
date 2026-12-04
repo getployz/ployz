@@ -43,7 +43,7 @@ fn message(error: ConnectError) -> String {
 /// pull an image ID no registry has. So the Deploy stops first, naming that Server.
 #[test]
 fn a_free_build_names_each_server_its_service_may_run_on_that_cant_run_it() {
-    let intent = super::super::tests::intent(&["web", "api"]);
+    let intent = ployz_build::checkout::test_support::intent(&["web", "api"]);
     let machines = [
         server(
             1,

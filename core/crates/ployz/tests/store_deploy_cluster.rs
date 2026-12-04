@@ -1083,9 +1083,10 @@ async fn builds_an_upload_then_reuses_it() {
         source.path().join("Dockerfile.alt"),
     )
     .unwrap();
-    let digest =
-        ployz_core::UploadDigest::parse(ployz::build::content_digest(source.path()).unwrap())
-            .unwrap();
+    let digest = ployz_core::UploadDigest::parse(
+        ployz_build::checkout::content_digest(source.path()).unwrap(),
+    )
+    .unwrap();
 
     let deploy = |n: u8, upload: bool| {
         let store = Arc::clone(&store);

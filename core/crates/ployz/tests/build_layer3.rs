@@ -1,9 +1,7 @@
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc, time::Duration};
 
-use ployz::{
-    build::{BuildSpec, CapturedBuild, Recipe},
-    sdk::{PreparationInput, PreparedDeploy, Session},
-};
+use ployz::sdk::{PreparationInput, PreparedDeploy, Session};
+use ployz_build::checkout::{BuildSpec, CapturedBuild, Recipe};
 use ployz_core::{DeployOutcome, RpcError};
 use ployz_testkit::{Cluster, ClusterPlan, poll_until};
 use serde_json::{Value, json};
@@ -202,7 +200,7 @@ fn capture(root: &Path, image: &str, variables: Value, recipe: Recipe) -> Captur
         .unwrap(),
     )
     .unwrap();
-    ployz::build::capture(
+    ployz_build::checkout::capture(
         &intent,
         BTreeMap::from([(
             "app".parse().unwrap(),

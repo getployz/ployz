@@ -26,7 +26,7 @@ pub(crate) fn free_destinations(
         .target
         .iter()
         .filter(|spec| free.contains(&spec.name))
-        .flat_map(|spec| super::platforms::placeable(spec, &intent.namespace, machines))
+        .flat_map(|spec| ployz_build::checkout::placeable(spec, &intent.namespace, machines))
         .filter(|machine| !takes_free_receipts(&machine.machine))
         .map(|machine| machine.machine.name.to_string())
         .collect();

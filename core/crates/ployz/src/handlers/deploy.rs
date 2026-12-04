@@ -399,7 +399,7 @@ pub(super) fn upload_and_ship(
     let listing = source
         .as_deref()
         .map(|dir| {
-            crate::build::UploadListing::read(dir)
+            ployz_build::checkout::UploadListing::read(dir)
                 .map(|listing| (dir, listing))
                 .map_err(unreadable(dir))
         })
@@ -1961,10 +1961,10 @@ fn provenance(deployment: &DeploymentSummary) -> Option<String> {
 
 /// Why `dir` couldn't be read: its ignore rules are the user's input; a missing
 /// directory is `not_found`; anything else is the CLI's own failure.
-pub(super) fn unreadable(dir: &Path) -> impl Fn(crate::build::Error) -> Error + '_ {
+pub(super) fn unreadable(dir: &Path) -> impl Fn(ployz_build::checkout::Error) -> Error + '_ {
     move |error| {
         let message = format!("Could not read {}.", dir.display());
-        let code = if matches!(error, crate::build::Error::Invalid(_)) {
+        let code = if matches!(error, ployz_build::checkout::Error::Invalid(_)) {
             RpcErrorCode::InvalidArgument
         } else if !dir.exists() {
             RpcErrorCode::NotFound
@@ -1979,7 +1979,7 @@ pub(super) fn unreadable(dir: &Path) -> impl Fn(crate::build::Error) -> Error + 
 /// at, if any, with whether it holds changes that commit doesn't.
 fn uploaded_source(
     dir: &Path,
-    listing: &crate::build::UploadListing,
+    listing: &ployz_build::checkout::UploadListing,
 ) -> Result<UploadedSource, Error> {
     let digest = listing.digest().map_err(unreadable(dir))?;
     let digest =
