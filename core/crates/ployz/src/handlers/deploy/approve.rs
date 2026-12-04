@@ -276,6 +276,7 @@ pub(in crate::handlers) fn sign(
                     image: change.image.clone(),
                 }),
                 births,
+                source: None,
             })
         })
         .collect::<Result<_, Error>>()?;

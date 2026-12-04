@@ -105,6 +105,42 @@ pub(crate) fn pin_admitted(
     pin_stored(tx, &stored, (commits, approval), trusted)
 }
 
+/// Pin `service`'s build in `stored` to the commit of the source a person signed for it,
+/// in the write that admits the version: the signature approves the commit, so no pull
+/// request's admission is checked.
+///
+/// # Errors
+/// Returns `invalid_argument` when `stored` builds no Git Service `service` from the
+/// signed repository, or already pinned another commit for it, or a storage error.
+pub(crate) fn pin_signed(
+    tx: &mut dyn Tx,
+    stored: &Stored,
+    service: &ServiceName,
+    source: &ployz_core::authority::SignedSource,
+) -> Result<(), RpcError> {
+    let built = unrouted(tx, stored)?.into_iter().find(|built| {
+        built.service == *service && u64::from(built.repository_id) == source.repository_id
+    });
+    let Some(built) = built else {
+        return Err(error::invalid(
+            format!("This Deployment builds {service} from no repository its signed source names"),
+            json!({ "service": service, "repository_id": source.repository_id }),
+        ));
+    };
+    let commit = CommitSha::parse(source.commit.to_string())?;
+    if built
+        .commit
+        .as_ref()
+        .is_some_and(|pinned| *pinned != commit)
+    {
+        return Err(error::invalid(
+            format!("This Deployment already builds another commit of {service}"),
+            json!({ "service": service, "commit": commit }),
+        ));
+    }
+    pending(tx, &stored.summary.id, service, Some(&commit))
+}
+
 fn pin_stored(
     tx: &mut dyn Tx,
     stored: &Stored,

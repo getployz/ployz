@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{
     AutoDeployRule, Births, BuiltImageDigest, CopyStep, KeptRule, PayloadDigest, ProposalRef,
-    Purpose, RuleProof, ServiceVersion, Signed, SignerKey, Statement, Timestamp,
-    deploy::content_addressed, version::MAX_PRESENTED,
+    Purpose, RuleProof, ServiceVersion, Signed, SignedSource, SignerKey, SourceBuilt, Statement,
+    Timestamp, deploy::content_addressed, version::MAX_PRESENTED,
 };
 use ployz_core::{
     MachineId, Namespace, OperationId, RequestedServiceSpec, RpcError, SealingPublicKey,
@@ -43,6 +43,11 @@ pub struct PostedVersion {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<Births>")]
     pub births: Births,
+    /// The source a person signed for a Git Service, whose image token the signed spec
+    /// names in place of an image. The Store pins its commit as what the Service builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<SignedSource>,
 }
 
 /// A Saved image reference that names a tag, and the content-addressed image a client
@@ -64,6 +69,12 @@ pub struct RanService {
     /// The image its tag was pinned to. None when it runs its Saved image as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<TagPin>,
+    /// The source a person signed, whose image token `digest` covers in place of an image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SignedSource>,
+    /// A Server's build of `source`, which a later creation of the same spec runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<SourceBuilt>,
 }
 
 /// What a runner sends for one Service it creates: the pin to write into its spec, the
@@ -114,8 +125,9 @@ enum Origin {
 /// # Errors
 /// Returns `invalid_argument` for a statement whose body doesn't parse, names another
 /// Namespace or a Service `id` doesn't deploy, or names a Service an earlier statement
-/// already named, or a pin that isn't content-addressed; what recording a birth refuses;
-/// or a storage error.
+/// already named, a pin that isn't content-addressed, a source beside a pin or whose
+/// image token the statement's digest doesn't cover; what pinning a source's commit or
+/// recording a birth refuses; or a storage error.
 pub(crate) fn post(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -161,6 +173,13 @@ pub(crate) fn post(
             }
         })
         .collect();
+    let target = match posted.iter().any(|version| version.source.is_some()) {
+        true => {
+            let saved = super::held_revision(tx, &stored)?;
+            super::lowered(tx, &stored, &saved)?.intent.target
+        }
+        false => Vec::new(),
+    };
     let organization = organization(tx, id)?;
     let mut record = record_of(tx, id)?;
     let mut named = BTreeSet::new();
@@ -169,6 +188,7 @@ pub(crate) fn post(
         statement,
         pin,
         births: minted,
+        source,
     } in posted
     {
         let body = statement.open().map_err(|refusal| {
@@ -206,6 +226,25 @@ pub(crate) fn post(
                 json!({ "service": body.service, "image": pin.image }),
             ));
         }
+        if let Some(source) = source {
+            let signs = pin.is_none()
+                && target
+                    .iter()
+                    .find(|spec| spec.name == body.service)
+                    .and_then(|spec| token_spec(spec, source))
+                    .and_then(|spec| PayloadDigest::of(&spec, stored.namespace()).ok())
+                    == Some(body.digest);
+            if !signs {
+                return Err(error::invalid(
+                    format!(
+                        "The signed version of {} doesn't sign its source as this deploy builds it",
+                        body.service
+                    ),
+                    json!({ "service": body.service }),
+                ));
+            }
+            crate::build::pin_signed(tx, &stored, &body.service, source)?;
+        }
         let text = json_text(statement)?;
         let hash = hex::encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()));
         let parent = body.parent.map(|parent| parent.to_string());
@@ -231,6 +270,8 @@ pub(crate) fn post(
             RanService {
                 digest: body.digest,
                 pin: pin.clone(),
+                source: source.clone(),
+                built: None,
             },
         );
         births.extend(
@@ -521,6 +562,11 @@ pub struct Running {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pin: Option<TagPin>,
+    /// A Server's build of the source `spec` names by its image token, which a creation
+    /// of `spec` runs in place of the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub built: Option<SourceBuilt>,
     /// Newest first, at most as many as one request carries.
     pub versions: Vec<Signed<ServiceVersion>>,
 }
@@ -556,6 +602,7 @@ pub(crate) fn running(
                 Running {
                     spec: Box::new(spec),
                     pin: ran.pin.clone(),
+                    built: ran.built.clone(),
                     versions,
                 },
             );
@@ -601,8 +648,9 @@ fn signed_parent(
     Ok(None)
 }
 
-/// The spec Deployment `id` ran `service` with, its tag pinned as `ran` says, when it
-/// applied `service` and the spec still lowers to the digest `ran` names.
+/// The spec Deployment `id` ran `service` with, its tag pinned as `ran` says and its
+/// signed source's image token in place of its image, when it applied `service` and the
+/// spec still lowers to the digest `ran` names.
 fn ran_spec(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -626,7 +674,53 @@ fn ran_spec(
         }
         spec.container.image.clone_from(&pin.image);
     }
+    if let Some(source) = &ran.source {
+        spec = token_spec(&spec, source)?;
+    }
     (PayloadDigest::of(&spec, stored.namespace()).ok() == Some(ran.digest)).then_some(spec)
+}
+
+/// `spec` naming `source`'s image token in place of its image: the spec a person signs
+/// for a Git Service's source.
+fn token_spec(spec: &RequestedServiceSpec, source: &SignedSource) -> Option<RequestedServiceSpec> {
+    let mut spec = spec.clone();
+    spec.container.image = source.image().ok()?;
+    Some(spec)
+}
+
+/// Record each of `built` on the Service of Deployment `id` it was built for, when that
+/// Service runs the source it built, so a later creation of the same spec runs its image.
+/// Only `runner`, which holds the Deployment, writes it.
+///
+/// # Errors
+/// Returns `conflict` when another runner holds the Deployment, a storage error, or
+/// `corrupt` for a record that doesn't read.
+pub(crate) fn keep_source_built(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    runner: &crate::RunnerId,
+    built: &BTreeMap<ServiceName, SourceBuilt>,
+) -> Result<(), RpcError> {
+    let stored = super::load(tx, id)?;
+    if stored.summary.runner.as_ref() != Some(runner) {
+        return Err(error::conflict(
+            "Another runner holds this Deployment",
+            json!({ "deployment": id }),
+        ));
+    }
+    let recorded = record_of(tx, id)?;
+    let mut record = recorded.clone();
+    for (service, built) in built {
+        if let Some(ran) = record.services.get_mut(service)
+            && ran.source.as_ref() == Some(&built.source)
+        {
+            ran.built = Some(built.clone());
+        }
+    }
+    if record == recorded {
+        return Ok(());
+    }
+    write_record(tx, id, &record)
 }
 
 /// Whether `stored` put the Service that runs as `service` into Applied State. A
@@ -674,6 +768,11 @@ pub struct VersionsView {
     /// creation of it carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub free: Option<ployz_core::FreeReceipt>,
+    /// A Server's build of a signed source that made `image`. The versions that cover a
+    /// creation of it are kept under the digest of its spec with the source's image token
+    /// in place of `image`, which only the reader can compute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<Box<SourceBuilt>>,
 }
 
 /// [`VersionsView`] as TypeScript reads it: ts-rs flattens no `Option`, so the kept
@@ -690,10 +789,13 @@ pub struct VersionsFields {
     /// creation of it carries.
     #[ts(optional)]
     pub free: Option<ployz_core::FreeReceipt>,
+    #[ts(optional)]
+    pub built: Option<Box<SourceBuilt>>,
 }
 
 /// What `organization` keeps for the spec `query` names: its signed versions and, for an
-/// image a rule built, the newest verified build under the Environment's rule now.
+/// image a rule built, the newest verified build under the Environment's rule now, and for
+/// an image a Server built from a signed source, the newest such build.
 ///
 /// # Errors
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
@@ -717,15 +819,49 @@ pub(crate) fn versions(
         },
         None => None,
     };
-    let free = match query.image {
-        Some(image) => free_receipt(tx, organization, service, image)?,
-        None => None,
+    let (free, built) = match query.image {
+        Some(image) => (
+            free_receipt(tx, organization, service, image)?,
+            source_built(tx, organization, service, image)?.map(Box::new),
+        ),
+        None => (None, None),
     };
     Ok(VersionsView {
         versions,
         rule,
         free,
+        built,
     })
+}
+
+/// The newest Server's build of a signed source a Deployment of `service` in `namespace`
+/// kept that made `image`.
+fn source_built(
+    tx: &mut dyn Tx,
+    organization: &str,
+    (namespace, service): (&Namespace, &ServiceName),
+    image: BuiltImageDigest,
+) -> Result<Option<SourceBuilt>, RpcError> {
+    let rows = tx.query(
+        "SELECT ran FROM config_deployment \
+         WHERE organization_id = ?1 AND namespace = ?2 AND ran LIKE ?3 \
+         ORDER BY admitted DESC, number DESC",
+        &[
+            organization.into(),
+            namespace.as_str().into(),
+            format!("%{image}%").as_str().into(),
+        ],
+    )?;
+    for row in &rows {
+        let built = parse(row.text(0)?)?
+            .services
+            .remove(service)
+            .and_then(|ran| ran.built);
+        if let Some(built) = built.filter(|built| built.image == image) {
+            return Ok(Some(built));
+        }
+    }
+    Ok(None)
 }
 
 /// The sealed login of what's applied for `service` in `namespace`: the one the Deployment
@@ -995,6 +1131,8 @@ pub(crate) fn record_approved(tx: &mut dyn Tx) -> Result<(), RpcError> {
                         tag: spec.container.image.clone(),
                         image,
                     }),
+                    source: None,
+                    built: None,
                 });
         }
         if record != recorded {
@@ -1019,7 +1157,12 @@ fn would_run(
 fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanService> {
     PayloadDigest::of(spec, namespace)
         .ok()
-        .map(|digest| RanService { digest, pin: None })
+        .map(|digest| RanService {
+            digest,
+            pin: None,
+            source: None,
+            built: None,
+        })
 }
 
 /// Each Service of `target` that reaches data and that no signed version kept for what a
@@ -1330,6 +1473,8 @@ fn reused(
     Ok(moved.then_some(RanService {
         digest,
         pin: last.pin,
+        source: None,
+        built: None,
     }))
 }
 

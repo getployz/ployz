@@ -340,6 +340,7 @@ mod tests {
                         versions,
                         rule,
                         free: None,
+                        built: None,
                     },
                 )
             })

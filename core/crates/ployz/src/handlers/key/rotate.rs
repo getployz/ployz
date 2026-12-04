@@ -812,6 +812,7 @@ fn redeploy(
             statement,
             pin: service.pin.clone(),
             births: BTreeMap::new(),
+            source: None,
         });
     }
     let admitted = store
