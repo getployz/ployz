@@ -864,7 +864,7 @@ pub(super) fn docker_ipv6_firewall() -> Result<(), Ipv6Off> {
     }
 }
 
-fn docker_user_chain() -> bool {
+pub(super) fn docker_user_chain() -> bool {
     command_succeeds("ip6tables", &["-t", "filter", "-S", "DOCKER-USER"])
 }
 
