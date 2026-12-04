@@ -73,7 +73,7 @@ export function useCreateStoreDatabase(organizationSlug: string) {
     let sealed: Promise<ConfigCommand> | undefined;
     const seal = async () => {
       const key = passwordKey(preset);
-      const value = await (await sealing.sealer())({ key, value: madeSecret(GENERATED_PASSWORD), target: { environment: target.environmentId, service } });
+      const value = await (await sealing.sealer())({ key, value: await madeSecret(GENERATED_PASSWORD), target: { environment: target.environmentId, service } });
       return databaseCommand(preset, ids, { ...value, generated: GENERATED_PASSWORD });
     };
     const shown = databaseCommand(preset, ids, { sealing: true });

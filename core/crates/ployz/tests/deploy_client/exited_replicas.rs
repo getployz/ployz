@@ -114,6 +114,8 @@ async fn run(service: DeployService) -> (DeploymentStatus, DeploymentView) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )

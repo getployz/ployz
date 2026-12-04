@@ -543,6 +543,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Progress",
     ),
     (
+        "RestoreHandoff",
+        "restore_handoff",
+        "ployz.container.restore-handoff.v1",
+        "Container",
+        "Operator",
+        "Progress",
+    ),
+    (
         "TailLogs",
         "tail_logs",
         "ployz.logs.tail.v1",
@@ -617,6 +625,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.container.deploy-registry-rule.v1", "Always"),
     ("ployz.rule.passkey.v1", "Always"),
     ("ployz.container.preview-rule.v1", "Always"),
+    ("ployz.container.selected-commit.v1", "Always"),
     ("ployz.authority.scoped-keys.v1", "Always"),
     ("ployz.authority.parent-versions.v1", "Always"),
     ("ployz.authority.key-prior.v1", "Always"),

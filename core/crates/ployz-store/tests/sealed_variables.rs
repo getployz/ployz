@@ -135,6 +135,8 @@ fn try_deploy(store: &ConfigStore) -> Result<ployz_store::Claimed, RpcError> {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &ployz_store::Trusted::default(),
     )?;

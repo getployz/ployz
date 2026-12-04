@@ -116,7 +116,7 @@ fn admit(
                 environment: EnvironmentRef::default(),
                 services: services.iter().map(|service| name(service)).collect(),
                 version: None,
-                upload,
+                upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -125,6 +125,8 @@ fn admit(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap()
@@ -306,6 +308,8 @@ fn a_narrowed_deploy_lists_the_services_it_references_among_those_it_ships() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -674,6 +678,7 @@ fn planned_restarts(store: &ConfigStore, who: &Actor, services: &[&str]) -> Opti
                 services: services.iter().map(|service| name(service)).collect(),
                 target: false,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap()

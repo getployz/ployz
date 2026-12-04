@@ -113,6 +113,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: nothing signs a preview rule yet; Cloud must deploy one only to a Server advertising it. An older daemon refuses the rule for its unknown `preview` field, so a preview deploy there fails closed",
     ),
     (
+        "ployz.container.selected-commit.v1",
+        "gated: Cloud picks a commit only when every paired Server advertises it, refusing with \"Upgrade {name} first.\" before any prompt or dispatch. An older daemon refuses the unknown `selected` authority, so a pick there fails closed",
+    ),
+    (
         "ployz.authority.scoped-keys.v1",
         "fails closed: an older daemon never stores a grant, so it refuses a CI or agent key's signature as an unknown key, refuses a Key step that trusts one for its unknown kind, and an older joiner refuses a join approval carrying grants for its unknown field. A client that signs with a CI or agent key checks for it",
     ),
@@ -343,6 +347,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.image.pull-from-machine.sent.v1",
         "falls back: the runner asks it beside each peer pull it lends a holder slot for; an older daemon ignores the pull's `id` and refuses the question, and the runner keeps the slot until the pull ends, as before",
+    ),
+    (
+        "ployz.container.restore-handoff.v1",
+        "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.machine.join.device-approval.v1",

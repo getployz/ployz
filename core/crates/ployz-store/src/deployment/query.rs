@@ -19,7 +19,7 @@ use crate::deployment::loss::{VolumeLoss, removed};
 use crate::deployment::{self, DeploymentSummary, DeploymentView};
 use crate::error;
 use crate::followup::{FollowUp, Place};
-use crate::id::{DeploymentId, EnvironmentId, Hostname};
+use crate::id::{CommitSha, DeploymentId, EnvironmentId, Hostname};
 use crate::review::{self, NodeChange};
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
@@ -69,6 +69,11 @@ pub struct PlanQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deployment: Option<DeploymentId>,
+    /// With `target`, plan deploying each commit a person picked, by the Service they
+    /// named: the one that builds it, or one that runs its image.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, CommitSha>>")]
+    pub at: BTreeMap<ServiceName, CommitSha>,
 }
 
 /// The authored review of a Deploy. What only the Servers can decide is `unresolved`.
@@ -131,6 +136,11 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub sources: Vec<ServiceName>,
+    /// When the query asked for `target`: what deploying each commit of its `at` takes.
+    /// Absent from an older Store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::Pick>>")]
+    pub picks: Vec<crate::Pick>,
 }
 
 /// A Service a Deploy ships that its Servers run only signed, and nothing signed covers.
@@ -138,12 +148,6 @@ pub struct PlanView {
 pub struct Unsigned {
     pub service: ServiceName,
     pub needs: Needs,
-    /// For [`Needs::Rule`]: the person ended the rule, which only the Deploy every push
-    /// switch turns back on. A field of its own, so a client that predates it still reads
-    /// the plan.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(optional, as = "Option<bool>")]
-    pub ended: bool,
 }
 
 /// What a Service in [`PlanView::unsigned`] needs before a person's Deploy can run it.
@@ -396,7 +400,7 @@ pub(crate) fn plan(
         None,
         opening.as_ref(),
     )?;
-    let (lowered, volumes, unsigned, sources) = match query.target {
+    let (lowered, volumes, unsigned, sources, picks) = match query.target {
         true => {
             // The specs of the Services it ships, for a Device to approve before it
             // admits the Deploy.
@@ -423,9 +427,29 @@ pub(crate) fn plan(
                 &target,
                 (&frozen.nodes, &lowered),
             )?;
-            (Some(lowered), volumes, unsigned, sources)
+            let picks = deployment::pick::picks(
+                tx,
+                (
+                    &environment.summary.id,
+                    who.organization.as_str(),
+                    &namespace,
+                ),
+                &target,
+                (&frozen.nodes, &lowered),
+                &query.at,
+            )?
+            .into_iter()
+            .map(|picked| picked.pick)
+            .collect();
+            (Some(lowered), volumes, unsigned, sources, picks)
         }
-        false => (None, PlannedVolumes::new(), Vec::new(), Vec::new()),
+        false => (
+            None,
+            PlannedVolumes::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ),
     };
     let regions = target
         .services
@@ -493,6 +517,7 @@ pub(crate) fn plan(
         volumes,
         unsigned,
         sources,
+        picks,
     })
 }
 
@@ -546,6 +571,7 @@ fn redeploy_plan(
         volumes,
         unsigned: Vec::new(),
         sources: Vec::new(),
+        picks: Vec::new(),
     })
 }
 

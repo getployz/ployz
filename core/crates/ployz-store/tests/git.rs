@@ -432,6 +432,8 @@ fn admit(store: &ConfigStore, who: &Actor, n: u8, services: &[&str]) -> Deployme
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -1225,6 +1227,8 @@ fn admit_numbered(store: &ConfigStore, who: &Actor, n: u64) -> DeploymentId {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -2682,7 +2686,6 @@ fn every_setting_set_must_apply_to_the_source_the_whole_edit_leaves() {
         ("web.buildMethod", json!("railpack")),
         ("web.branch", json!("main")),
         ("web.rootDir", json!("/apps/web")),
-        ("web.autoDeploy", json!(false)),
     ] {
         let named = format!("{}: ", path.trim_start_matches("web."));
         for changes in [
@@ -2709,8 +2712,15 @@ fn every_setting_set_must_apply_to_the_source_the_whole_edit_leaves() {
 
     // Nothing hidden survives the switch: a later repository builds with the defaults.
     store
-        .write(&who, &edit(vec![set("web.image", json!("nginx:4"))]))
+        .write(
+            &who,
+            &edit(vec![
+                set("web.image", json!("nginx:4")),
+                set("web.autoDeploy", json!(false)),
+            ]),
+        )
         .unwrap();
+    assert_eq!(source(&store, &who), SourceKind::Image);
     store
         .write_trusted(
             &who,

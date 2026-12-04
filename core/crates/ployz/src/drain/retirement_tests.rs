@@ -228,6 +228,15 @@ impl CopyLifecycle for Cluster {
         unreachable!("retirement inspects nothing")
     }
 
+    async fn restore_and_fence_handoff(
+        &self,
+        _machine_id: &MachineId,
+        run: &ployz_core::DeploymentLogId,
+        _service: &QualifiedService,
+    ) -> Result<ployz_core::HandoffsRestored, RpcError> {
+        unreachable!("retirement restores nothing: {run}")
+    }
+
     async fn read_routes_batch(
         &self,
         observer: Option<&MachineId>,

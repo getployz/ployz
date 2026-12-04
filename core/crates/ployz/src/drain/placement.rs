@@ -957,7 +957,7 @@ pub(crate) async fn relocate<C: MachineOperations>(
         rotation: CopyRotation::Pending,
         publishes_hostname: spec.publishes_hostname(),
     };
-    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone())
+    let not_in = match cleanup::bring_in(client, &new, started.deploy.clone(), None)
         .await
         .map(cleanup::BroughtIn::not_in)
     {
@@ -1829,6 +1829,7 @@ mod tests {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }

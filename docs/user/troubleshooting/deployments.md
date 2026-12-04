@@ -362,6 +362,22 @@ shows up here.
 The line goes away once enough replicas serve. A replica removed outside Ployz, for example with
 `docker rm`, is unseen, so status can't name it.
 
+## Status says a deploy is replacing a service
+
+``web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run `ployz service start web` to bring the old version back.``
+
+A **Stop first** or **Rolling** deploy stopped the old replica to start its new one. While that
+deploy runs, the line clears once the new replica takes over. If no deploy is running, the deploy
+ended first. Bring the old version back:
+
+```sh
+ployz service start web
+```
+
+That stops the deploy on those servers, even if it's still running. Then fix what stopped it and
+deploy again. A deploy of `web` also brings the old version back first, then stops and asks you to
+deploy again. See [When a deploy stops partway](../deploy/zero-downtime.md#when-a-deploy-stops-partway).
+
 ## Status says a service runs no copies
 
 `api = No copies running. For a global Service, no Server matches its placement.`
@@ -669,6 +685,9 @@ this release. Stop the command and deploy again.
 ## My push didn't deploy
 
 - **Auto-deploy** is off under **Settings → Source**, or the push went to another Git branch.
+  **Deploy** still builds the branch's newest commit.
+- You revoked automatic deploys under **Settings → Automatic deploys**. The next **Deploy** of
+  the service shows `Approves pushes from acme/web on main` and signs the rule again with it.
 - **Watch paths** are set and the push changed none of those files.
 - **Wait for CI** is on: the deployment reads **Waiting for CI** until the checks pass, or
   **CI failed** when one failed. If no checks ran, it waits for your next push. Re-run the check

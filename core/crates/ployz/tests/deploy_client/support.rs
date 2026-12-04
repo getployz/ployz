@@ -895,6 +895,7 @@ impl DeployService {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }
@@ -1279,6 +1280,7 @@ impl FakeMachine for DeployService {
                     run: None,
                     log_driver: None,
                     admission: None,
+                    handed_off: None,
                     replaced_by: None,
                 },
             )
@@ -2000,6 +2002,7 @@ pub(super) fn running_container_in(
         stopped: false,
         run: None,
         log_driver: None,
+        handed_off: None,
         admission: None,
         replaced_by: None,
     })

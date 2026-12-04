@@ -6,7 +6,7 @@ import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { protector, protectorOnly } from "#/modules/config-store/protected.server";
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
-import { admission, isPending, namesReview, versionService } from "#/modules/deploy-approval/deploy-tap";
+import { admission, isPending, namesReview, pickedService, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { type Caller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import type { DeployReview } from "#/modules/proposals/proposal";
@@ -58,13 +58,17 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   const keyed = command.rule !== undefined;
   const planned = yield* prepareDeployTap(caller, {
     organizationSlug: caller.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: !keyed,
+    at: command.at,
   }).pipe(Effect.catchIf((error) => error instanceof Forbidden || error instanceof NotFound, () => Effect.succeed(null)));
   if (planned === null) return null;
   const pending = planned.kind === "refused" && isPending(planned.details);
   if (planned.kind === "refused" && !pending) return null;
   const plan = planned.kind === "plan" ? planned.plan : null;
   // A Pending plan has nothing to sign yet: the approval page makes the value, then plans.
-  const admits = planned.kind === "plan" ? admission({ plan: planned.plan, servers: planned.tap, source: planned.source, covered, rule: { kind: "none" } })
+  const admits = planned.kind === "plan" ? admission({
+    plan: planned.plan, servers: planned.tap, source: planned.source, covered, rule: { kind: "none" },
+    carriedPickBuilders: new Set((command.selected ?? []).map(pickedService)),
+  })
     : { kind: "admit", source: false } as const;
   // Only a Deploy that may ask waits on a person when Cloud couldn't reach the Servers. Anyone else's queues as it always did,
   // and each Server checks it.
@@ -85,10 +89,9 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     if (diff === null) return null;
     version = diff.version;
   }
-  // Only the approver's tap signs the rule the Deploy keeps: the asker's is dropped.
-  const { rule: _rule, ...ruleless } = command;
+  const { rule: _rule, selected: _selected, ...withoutRuleOrPicks } = command;
   let bound: AdmitDeploy = {
-    ...ruleless, services: [...command.services ?? []], version,
+    ...withoutRuleOrPicks, services: [...command.services ?? []], version,
     environment: { project: place.environment.project, environment: place.environment.name },
   };
   // A Pending value has no review yet: the approval page makes it, and the Store's review is read then.

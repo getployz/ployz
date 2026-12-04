@@ -935,6 +935,7 @@ impl LocalMachine {
             ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(created.container_id)),
                 rotation: rotation.clone(),
+                run: None,
             },
             None,
         ))

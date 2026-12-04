@@ -57,6 +57,9 @@ pub enum SystemEvent {
     /// direction: the Store records it in the Volume's fixed storage, Applied State
     /// and, where it still says the old size, Working State, at once.
     VolumeResized(VolumeResized),
+    /// The digest a followed image tag points at now, or that Cloud couldn't read it: a
+    /// moved digest deploys the Services that follow the tag.
+    TagObserved(crate::tag_follow::TagObserved),
 }
 
 /// A branch's head as Cloud read it just now, and what changed since `base`.
@@ -193,6 +196,9 @@ pub(crate) fn system(
         }),
         SystemEvent::VolumeResized(resized) => {
             crate::volume::size::record(tx, &who, resized, trusted).map(|()| Automated::default())
+        }
+        SystemEvent::TagObserved(observed) => {
+            crate::tag_follow::observed(tx, &who, observed, trusted)
         }
     }
 }
@@ -597,15 +603,13 @@ fn admit(
     deployment::ship_shared_images(&saved.intent, &mut names)?;
     // A push of a live rule's branch deploys only the settings the rule approves: any
     // other Deployment would fail on every Server, so it waits for a person instead.
-    let rule = crate::auto_rule::stored(tx, id)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened);
-    if let Some(rule) = rule.filter(|rule| {
+    let rule = crate::auto_rule::kept(tx, id)?.into_iter().find(|rule| {
         !rule.ended
             && crate::auto_rule::branch(rule).is_some_and(|(repository, branch)| {
                 repository == push.repository_id && branch == push.branch
             })
-    }) {
+    });
+    if let Some(rule) = rule {
         let target = crate::deployment::query::saved_target(
             tx,
             who,
@@ -693,7 +697,7 @@ fn admit(
             tx,
             who,
             (&environment, &saved),
-            (&names, plan.retire()),
+            (&names, plan.retire(), true),
             (cluster_domain.as_ref(), &pins, None),
             admission,
             trusted,
@@ -752,7 +756,8 @@ fn last_built(
 
 /// Admit the Store's own Deployment of Saved revision `saved` of `environment`:
 /// `services` and the teardown of `retire`, from [`deployment::retirements`]
-/// (neither: every Service, removing any other its Namespace runs), with
+/// (neither: every Service, removing any other its Namespace runs), with `every_saved`
+/// each other Saved change too, with
 /// generated domains under `cluster_domain` and each Git Service of `pins` pinned
 /// to its commit, as `admission` queues it. It deletes only the Volume data
 /// accepted when `saved` was saved, while the Servers still show the same.
@@ -760,7 +765,7 @@ pub(crate) fn auto_admit(
     tx: &mut dyn Tx,
     who: &Actor,
     (environment, saved): (&scope::Environment, &review::Saved),
-    (services, retire): (&[ServiceName], &[deployment::Retire]),
+    (services, retire, every_saved): (&[ServiceName], &[deployment::Retire], bool),
     (cluster_domain, pins, approval): (
         Option<&Hostname>,
         &BTreeMap<ServiceName, CommitSha>,
@@ -807,7 +812,7 @@ pub(crate) fn auto_admit(
             deployment::Scope {
                 targeting: deployment::Targeting::Named(deployment::Narrow {
                     services,
-                    every_saved: true,
+                    every_saved,
                 }),
                 retire,
                 losses: &losses,

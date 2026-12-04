@@ -60,6 +60,7 @@ const config = defineConfig({
     nitro({
       plugins: ['./src/server/config-check.nitro.ts', './src/server/unhandled-errors.nitro.ts'],
       rollupConfig: { external: [PLOYZ_SDK_AND_SUBPATHS] },
+      compressPublicAssets: { gzip: true, brotli: true },
       routeRules: { '/**': { headers: { ...SECURITY_HEADERS } } },
     }),
     viteReact(),

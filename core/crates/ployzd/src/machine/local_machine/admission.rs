@@ -50,6 +50,8 @@ pub(crate) enum AdmittedBy {
         rule: RuleId,
         generation: u64,
         issued_at: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected: Option<KeptSelected>,
     },
     /// This Server's own socket, or the daemon itself, at the time it asked.
     Local {
@@ -97,6 +99,13 @@ pub(crate) enum Admit {
 pub(crate) enum KeptKey {
     Device(SigningPublicKey),
     Passkey(DeviceCode),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeptSelected {
+    pub(crate) signer: KeptKey,
+    pub(crate) issued_at: Timestamp,
 }
 
 impl KeptKey {
@@ -211,9 +220,20 @@ impl Standing {
                 rule,
                 generation,
                 issued_at,
-            } => match self.rules.rule_generation(*rule, unread).await? {
+                selected,
+            } => match self.rules.newest_rule_mark(*rule, unread).await? {
                 _ if !signer.trusted(&trusted) => Err(signer.untrusted()),
-                Some(newest) if newest == *generation => stands(*issued_at, floor(service).await?),
+                _ if selected.is_some_and(|selected| !selected.signer.trusted(&trusted)) => Err(
+                    selected.map_or(AuthorityRefusal::UnknownPasskey, |selected| {
+                        gone_key(selected.signer.untrusted())
+                    }),
+                ),
+                Some(newest) if newest.admits(*generation) => {
+                    let floor = floor(service).await?;
+                    stands(*issued_at, floor).and_then(|()| {
+                        selected.map_or(Ok(()), |selected| stands(selected.issued_at, floor))
+                    })
+                }
                 Some(_) => Err(AuthorityRefusal::Mismatch {
                     field: MismatchField::Generation,
                 }),
@@ -826,6 +846,7 @@ impl LocalMachine {
                 free_receipt: None,
             }),
             rotation: rotation.clone(),
+            run: None,
         };
         let admit = if check { Admit::Check } else { Admit::Record };
         let admitted = self
@@ -1106,7 +1127,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
         }
         AuthorityRefusal::Expired => "The device's approval expired. Deploy again.",
         AuthorityRefusal::RetiredBuilder { .. } => {
-            "This automatic deploy rule pins a builder Ployz no longer trusts. Approve again under Automatic deploys."
+            "This automatic deploy rule pins a builder Ployz no longer trusts. Your next deploy signs a new rule."
         }
         // A CI or agent key is a key too, and a removed one is unknown here by kind.
         AuthorityRefusal::UnknownKey { .. } => {

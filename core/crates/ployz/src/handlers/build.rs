@@ -450,7 +450,8 @@ fn built_under_rule(
     (cancellation, grace): (&CancellationToken, &CancellationToken),
 ) -> Result<(Pushed, ployz_core::GithubToken, CapturedBuild), Error> {
     let service = checked_in.service.clone();
-    let relayed = rule::open(&checked_in.rule, &service)?;
+    let authority = checked_in.authority()?;
+    let relayed = rule::open(&checked_in.rule, &service, &authority)?;
     // Frozen once: the policy is checked against exactly what is captured and built.
     let prepared = prepare(PreparationInput {
         deployment: checked_in.deployment.clone(),
@@ -459,7 +460,6 @@ fn built_under_rule(
         ..PreparationInput::default()
     })?;
     let policy = rule::policy(&relayed, &service, &prepared)?.clone();
-    let authority = checked_in.authority();
     let keys = rule::Keys::generate();
     let grant_claim = rule::grant_claim(
         checked_in,

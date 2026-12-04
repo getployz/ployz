@@ -1263,3 +1263,47 @@ fn branches_stand_alone_after_upgrade_and_nothing_deploys_or_is_deleted() {
         sealed
     );
 }
+
+#[test]
+fn an_environments_rule_is_its_first_rule_after_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = backend::fresh_url(&dir);
+    let (store, who) =
+        ployz_store::testing::shop::shop_on(ConfigStore::open(&url, backend::key()).unwrap());
+    ployz_store::testing::shop::registry_worker(&store, &who);
+    let rules = |store: &ConfigStore| -> Vec<(String, u64)> {
+        let view: ployz_store::RuleView = store
+            .read(
+                &who,
+                &ployz_store::RuleQuery {
+                    environment: EnvironmentRef::default(),
+                    staged: false,
+                },
+            )
+            .unwrap();
+        (view.rules.iter())
+            .map(|rule| {
+                let rule = rule.open().unwrap();
+                (rule.rule.to_string(), rule.generation)
+            })
+            .collect()
+    };
+    let before = rules(&store);
+    assert_eq!(before.len(), 1, "{before:?}");
+    drop(store);
+    run(
+        &url,
+        "CREATE TABLE config_auto_deploy_rule (
+             environment_id TEXT PRIMARY KEY,
+             rule TEXT NOT NULL,
+             generation BIGINT NOT NULL,
+             ended BIGINT NOT NULL
+         );
+         INSERT INTO config_auto_deploy_rule
+             SELECT environment_id, rule, generation, ended FROM config_auto_deploy_rules;
+         DROP TABLE config_auto_deploy_rules;
+         DELETE FROM config_migration WHERE name = '0067_auto_deploy_rules';",
+    );
+    let store = ConfigStore::open(&url, backend::key()).unwrap();
+    assert_eq!(rules(&store), before);
+}

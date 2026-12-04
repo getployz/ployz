@@ -423,6 +423,7 @@ mod plan {
         HealthObservation, LocalMachinePhase, MachineId, Namespace, NewContainer,
         ResolvedServiceSpec, RunRotation, RunTarget, ServiceName, SlotKey, StopOptions,
     };
+    use ployz_decide::handoff::StopBy;
     use serde_json::json;
 
     use super::super::{ContainerStep, plan_container};
@@ -479,6 +480,7 @@ mod plan {
                 log_driver: None,
                 admission: None,
                 replaced_by: None,
+                handed_off: None,
             })
             .unwrap(),
         )
@@ -516,6 +518,7 @@ mod plan {
                 ..new_container("img")
             }),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -545,6 +548,7 @@ mod plan {
         ContainerWant::Running {
             container: RunTarget::New(new_container(image)),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -552,6 +556,7 @@ mod plan {
         ContainerWant::Running {
             container: RunTarget::Existing(ContainerLocator::Id(id('a'))),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -560,6 +565,7 @@ mod plan {
             container: ContainerLocator::Id(id('a')),
             drain: Drain::DEFAULT,
             stop: StopOptions::default(),
+            run: None,
         }
     }
 
@@ -604,9 +610,17 @@ mod plan {
                     id: id('a'),
                     drain: Drain::DEFAULT,
                     stop: StopOptions::default(),
+                    by: StopBy::Person,
                 },
             ),
-            (stopped(), exited("img"), ContainerStep::Hold(id('a'))),
+            (
+                stopped(),
+                exited("img"),
+                ContainerStep::Hold {
+                    id: id('a'),
+                    by: StopBy::Person,
+                },
+            ),
             (gone(), absent(), ContainerStep::Done),
             (
                 ContainerWant::Gone {
@@ -795,6 +809,7 @@ mod plan {
                     id: id('a'),
                     drain: Drain::DEFAULT,
                     stop: StopOptions::default(),
+                    by: StopBy::Person,
                 }
             );
             assert_eq!(
@@ -871,7 +886,13 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
 
     assert!(matches!(
         local
-            .create_and_start(new.clone(), Runs::Spec, None, admitted.clone(), None)
+            .create_and_start(
+                new.clone(),
+                Runs::Spec,
+                (None, None),
+                admitted.clone(),
+                None
+            )
             .await
             .unwrap(),
         super::Made::Acted(_, None)
@@ -891,7 +912,7 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
     }
     assert!(matches!(
         local
-            .create_and_start(new, Runs::Spec, None, admitted, None)
+            .create_and_start(new, Runs::Spec, (None, None), admitted, None)
             .await
             .unwrap(),
         super::Made::Acted(_, None)
@@ -992,6 +1013,7 @@ mod settled {
         ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
+            run: None,
         }
     }
 
@@ -2270,7 +2292,7 @@ esac
             .create_and_start(
                 new.clone(),
                 Runs::Free(image("a")),
-                None,
+                (None, None),
                 admitted.clone(),
                 None,
             )
@@ -2284,7 +2306,7 @@ esac
 
         // A second request read the slot empty, then its create adopted the first one's.
         let adopted = local
-            .create_and_start(new, Runs::Free(image("b")), None, admitted, None)
+            .create_and_start(new, Runs::Free(image("b")), (None, None), admitted, None)
             .await
             .unwrap();
 
@@ -2441,6 +2463,7 @@ mod stopped_on_request {
                 ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
+                    run: None,
                 },
             )
             .await
@@ -2458,6 +2481,7 @@ mod stopped_on_request {
             ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(self.id)),
                 rotation: RunRotation::Pending,
+                run: None,
             }
         }
 
@@ -2466,6 +2490,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(self.id),
                 drain: Drain::NONE,
                 stop: StopOptions::default(),
+                run: None,
             }
         }
 
@@ -2504,6 +2529,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(self.id),
                 drain: Drain::try_from(500).unwrap(),
                 stop: StopOptions::default(),
+                run: None,
             };
             let ensuring = tokio::spawn(async move { ensure(&local, want).await });
             tokio::time::timeout(
@@ -2545,6 +2571,7 @@ mod stopped_on_request {
                     container: ContainerLocator::Id(self.id),
                     drain,
                     stop: StopOptions::default(),
+                    run: None,
                 },
             )
             .await;
@@ -2772,6 +2799,7 @@ mod stopped_on_request {
                 container: ContainerLocator::Id(fixture.id),
                 run: run.clone(),
                 expect: None,
+                handoff: None,
             },
             ContainerWant::Out {
                 container: ContainerLocator::Id(fixture.id),
@@ -3378,6 +3406,7 @@ mod reserved_lifecycle {
             container: ContainerLocator::Id(id),
             drain: Drain::NONE,
             stop: StopOptions::default(),
+            run: None,
         }
     }
 
@@ -3594,6 +3623,7 @@ mod anonymous_volumes {
                 .ensure_full_access(ContainerWant::Running {
                     container: RunTarget::New(new),
                     rotation: RunRotation::Pending,
+                    run: None,
                 })
                 .await
                 .unwrap();
@@ -3613,7 +3643,7 @@ mod anonymous_volumes {
         async fn rotate(&self, id: ContainerId, rotation: CopyRotation) {
             let lifecycle = self.local.docker().unwrap().lifecycle();
             let turn = lifecycle.rotation_turn(&id).await.unwrap();
-            turn.write(&rotation).await.unwrap();
+            turn.write(&rotation, None).await.unwrap();
         }
 
         async fn stop(&self, id: ContainerId) {
@@ -3622,6 +3652,7 @@ mod anonymous_volumes {
                     container: ContainerLocator::Id(id),
                     drain: Drain::NONE,
                     stop: StopOptions::default(),
+                    run: None,
                 })
                 .await
                 .unwrap();

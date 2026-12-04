@@ -524,7 +524,7 @@ commands! {
     ApproveRule(crate::ApproveRule) -> Rule(crate::RuleView) as *
         needs ChangesDeploy
         agent none "A person's Device signs a rule that deploys every push of a branch."
-        => crate::auto_rule::approve(tx, who, c);
+        => crate::auto_rule::end(tx, who, c);
     /// Deploy a member's pull request as a preview now.
     DeployPreview(crate::DeployPullRequestPreview) -> Automated(crate::Automated)
         needs ChangesDeploy

@@ -126,7 +126,7 @@ pub(super) fn deploy_command(command: Command) -> Command {
         )
         .arg(
             value("at", None)
-                .value_name("DIGEST")
+                .value_name("VERSION")
                 .requires("service")
                 .conflicts_with_all([
                     "plan",
@@ -139,9 +139,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
                     "upload",
                 ])
                 .help(
-                    "Deploy the Service as last saved, at this digest of its image's \
-                     repository, like sha256:…. Its saved image keeps the tag, and staged \
-                     changes stay staged",
+                    "Deploy the Service at this commit, by its SHA or first digits, or at \
+                     this digest of its image, like sha256:…. Staged changes stay staged",
                 ),
         )
         .arg(
@@ -325,19 +324,27 @@ fn picked(
     matches: &ArgMatches,
     services: &[ServiceName],
 ) -> Result<BTreeMap<ServiceName, ployz_core::ImageDigest>, Error> {
-    let Some(digest) = matches.get_one::<String>("at") else {
+    let Some(given) = matches.get_one::<String>("at") else {
         return Ok(BTreeMap::new());
     };
+    if !given.starts_with("sha256:") {
+        if matches.get_flag("latest") {
+            return Err(Error::usage(
+                "--latest deploys the newest commit; drop it to deploy the commit you named.",
+            ));
+        }
+        return Ok(BTreeMap::new());
+    }
     let [service] = services else {
         return Err(Error::coded(
             RpcErrorCode::InvalidArgument,
             "--at deploys one Service: name only that one.",
         ));
     };
-    let digest = ployz_core::ImageDigest::parse(digest.as_str()).map_err(|_| {
+    let digest = ployz_core::ImageDigest::parse(given.as_str()).map_err(|_| {
         Error::coded(
             RpcErrorCode::InvalidArgument,
-            format!("{digest} isn't a digest. Write it as sha256: and 64 hex characters."),
+            format!("{given} isn't a digest. Write it as sha256: and 64 hex characters."),
         )
     })?;
     Ok(BTreeMap::from([(service.clone(), digest)]))
@@ -361,6 +368,7 @@ fn recreates(
         services: Vec::new(),
         target: true,
         deployment: None,
+        at: Default::default(),
     })?;
     Ok(plan
         .target
@@ -452,13 +460,14 @@ pub(super) fn upload_and_ship(
         .map(|(dir, listing)| uploaded_source(dir, listing))
         .transpose()?;
     let id = DeploymentId::parse(mint())?;
+    let at = approve::at(matches, store, (&environment, &services))?;
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
     // An upload builds an image no Device can name before it exists.
     let (device, asked) = match &listing {
         Some(_) => (None, None),
-        None => match approve::sign(matches, store, (&environment, &services), edits) {
+        None => match approve::sign(matches, store, (&environment, &services), edits, &at) {
             // Unsigned, so Cloud makes a link a person approves and this waits on it.
             Err(error) if link && wants_a_person(matches, &error) => (None, None),
             Err(error) if ui::unasked().is_some() && wants_a_person(matches, &error) => {
@@ -506,7 +515,7 @@ pub(super) fn upload_and_ship(
                     environment: environment.clone(),
                     services: services.clone(),
                     version,
-                    upload: upload.clone(),
+                    upload: upload.clone().map(Box::new),
                     accept_volume_loss,
                     message: message.clone(),
                     prune: false,
@@ -519,6 +528,10 @@ pub(super) fn upload_and_ship(
                     rule: (device.as_ref())
                         .and_then(|device| device.rule.clone())
                         .map(Box::new),
+                    at: at.clone(),
+                    selected: (device.as_ref())
+                        .map(|device| device.selected.clone())
+                        .unwrap_or_default(),
                 }))
                 .or_else(|refused| match keyless {
                     true => linked::keyless(out, store, refused, &id, approval),
@@ -555,6 +568,7 @@ fn approval(matches: &ArgMatches) -> linked::Approval {
 fn wants_a_person(matches: &ArgMatches, error: &Error) -> bool {
     error.report().code == RpcErrorCode::ConfirmationRequired
         && !approve::flag(matches, "forget-older")
+        && matches.try_get_one::<String>("at").ok().flatten().is_none()
 }
 
 /// The plan event: the nodes `view`'s Deployment targets, as Cloud admitted it.
@@ -1775,6 +1789,7 @@ fn plan(
         services,
         target: false,
         deployment: None,
+        at: Default::default(),
     })?;
     let hint = store
         .again()

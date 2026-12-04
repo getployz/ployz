@@ -98,7 +98,7 @@ version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-pu
 - **A service a rule built from GitHub:** use **Redeploy** or **Roll back** on the deployment
   that ran the build you want back. A server runs it under the rule while the rule's approval
   stands, even after the branch moved on. After you approve the rule again, it runs only builds
-  pushed since, so revert the commit on the branch and push instead.
+  pushed since, so [deploy that commit](github.md#deploy-a-specific-commit) instead.
 - **Redeploy** and **Roll back** in the dashboard, `ployz deployment redeploy` and a redeploy by
   [the agent](../account/agent-sidebar.md) sign nothing. They send the signature Ployz Cloud
   kept for each version that deployment ran, so a server runs a version a device signed, and

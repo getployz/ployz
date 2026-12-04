@@ -17,8 +17,8 @@ pub(crate) enum Admission<'a> {
     /// This one, waiting for CI, in place: same push, numbered next as it queues.
     /// It supersedes only the queued one.
     Promote(&'a DeploymentId),
-    /// A new one, numbered next, that ships only what already runs: it supersedes
-    /// only the queued one, and what waits for CI still waits.
+    /// A new one, numbered next, that ships only what already runs or a followed tag's
+    /// new image: it supersedes only the queued one, and what waits for CI still waits.
     Beside(&'a DeploymentId),
 }
 

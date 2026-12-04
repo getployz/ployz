@@ -238,6 +238,7 @@ async fn a_machine_that_never_settles_a_container_is_named() {
         ContainerWant::Running {
             container: RunTarget::Existing(ContainerLocator::Id(container('a'))),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await
@@ -280,6 +281,7 @@ async fn a_machine_silent_while_a_global_start_checks_its_slot_is_named() {
                 free_receipt: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await
@@ -449,6 +451,7 @@ async fn live_and_second(
                             ContainerWant::Running {
                                 container: RunTarget::New(new),
                                 rotation: RunRotation::Pending,
+                                ..
                             },
                             None,
                         ) => (
@@ -460,6 +463,7 @@ async fn live_and_second(
                             ContainerWant::Running {
                                 container: RunTarget::Existing(_),
                                 rotation: RunRotation::In { .. },
+                                ..
                             },
                             Some((spec, r#gen)),
                         ) => (spec, r#gen, ployz_core::CopyRotation::In),
@@ -487,6 +491,7 @@ async fn live_and_second(
                             log_driver: None,
                             admission: None,
                             replaced_by: None,
+                            handed_off: None,
                         })
                         .unwrap();
                     RpcResponse::from(ployz_core::EnsuredContainer::Ensured {

@@ -45,6 +45,7 @@ mod service;
 mod settings;
 mod stand_alone;
 mod storage;
+mod tag_follow;
 mod teardown;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -78,6 +79,7 @@ pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuil
 pub use client_sealed::SecretValue;
 pub use command::*;
 pub use deployment::loss::{VolumeLoss, docker_volume};
+pub use deployment::pick::{IMAGE_GONE, Pick};
 pub use deployment::{
     CiVerdict, Claimed, CleanupStatus, DeployedNode, DeploymentStatus, DeploymentStep,
     DeploymentSummary, DeploymentView, DeploymentWarning, FailedAt, Failure, GitPush,
@@ -131,6 +133,7 @@ pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
 };
 pub use storage::Converted;
+pub use tag_follow::TagObserved;
 pub use teardown::{
     AppliedVolume, EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView, OrganizationRemoved,
     ProjectsQuery, ProjectsView, ProtectedView, RemovedBecause, SeenProtection,
@@ -587,6 +590,20 @@ impl ConfigStore {
         self.storage
             .write(|tx| automation::system(tx, organization, event, trusted))
             .map(Written::Automated)
+    }
+
+    /// Each public tag an image Service with Auto-deploy on runs in the Organization, once,
+    /// whose next digest lookup is due at `now`, seconds since the epoch. In-process only.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn followed_tags(
+        &self,
+        organization: &OrganizationId,
+        now: i64,
+    ) -> Result<Vec<String>, RpcError> {
+        self.storage
+            .read(|tx| tag_follow::due(tx, organization, now))
     }
 
     /// The head of a branch the Store last saw, which Cloud compares a new head from.

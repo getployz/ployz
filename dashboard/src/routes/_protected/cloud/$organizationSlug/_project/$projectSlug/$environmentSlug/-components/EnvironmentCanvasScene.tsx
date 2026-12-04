@@ -2,7 +2,7 @@ import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { replicaCount } from "#/modules/config-store/volume-sharing";
 import { CANVAS_FIT_VIEW } from "./canvas/constants";
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -20,7 +20,7 @@ import { CanvasInspectorOverlay } from "./CanvasInspectorOverlay";
 import { useCanvasInspectorSelection } from "./useCanvasInspectorSelection";
 import { LOADING_NODE, canvasNodeTypes } from "./canvas/canvas-node-types";
 import { useStorePendingNodes } from "#/modules/config-store/store-pending";
-import { BottomBarSlot } from "./canvas/BottomBar";
+import { BottomBarSlot, OpenReview } from "./canvas/BottomBar";
 import { CanvasFlow } from "./canvas/CanvasFlow";
 import { useCanvasCopies } from "./canvas/useCanvasCopies";
 import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
@@ -156,8 +156,10 @@ export function EnvironmentCanvasScene() {
   const canvasKey = `${organizationSlug}/${projectSlug}/${environmentSlug}`;
   const { selectedNodeId, selectedServiceId } = useCanvasInspectorSelection();
   const [bottomBarSlot, setBottomBarSlot] = useState<HTMLElement | null>(null);
+  const openReview = useRef<(() => void) | null>(null);
 
   return (
+    <OpenReview.Provider value={openReview}>
     <BottomBarSlot.Provider value={bottomBarSlot}>
     <CanvasInspectorOverlay
       selection={selectedNodeId ? {
@@ -176,5 +178,6 @@ export function EnvironmentCanvasScene() {
       <StoreRenameLock className="h-full"><Outlet /></StoreRenameLock>
     </CanvasInspectorOverlay>
     </BottomBarSlot.Provider>
+    </OpenReview.Provider>
   );
 }

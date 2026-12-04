@@ -119,6 +119,8 @@ fn pinned() -> (Arc<ConfigStore>, Actor, GithubBuildId) {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     });
     store
         .write_trusted(&who, &deploy, &Trusted::default())
@@ -530,6 +532,7 @@ fn ruled(first: &DeploymentId, then: &DeploymentId) -> (Arc<ConfigStore>, Github
                     rule: Box::new(Signed::sign(&rule, &signer).unwrap()),
                     births: Default::default(),
                     prior: None,
+                    withdrawals: Vec::new(),
                 }),
             },
             &Trusted::default(),
@@ -560,6 +563,8 @@ fn ruled(first: &DeploymentId, then: &DeploymentId) -> (Arc<ConfigStore>, Github
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         });
         store.write_trusted(&person, &deploy, &permitted).unwrap();
         store

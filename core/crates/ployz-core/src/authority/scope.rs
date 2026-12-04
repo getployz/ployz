@@ -222,6 +222,8 @@ pub enum Ask<'a> {
     Rule,
     /// One commit approved for one preview of a preview rule.
     Commit,
+    /// One commit picked for named Services under an ordinary rule.
+    Selected,
     Key,
     Join,
     PrivateAccess,
@@ -243,6 +245,7 @@ impl Ask<'_> {
             Self::Version { .. } => "a version of this Service",
             Self::Rule => "an automatic deploy rule",
             Self::Commit => "a preview's commit",
+            Self::Selected => "a picked commit",
             Self::Key => "a key change",
             Self::Join => "a join",
             Self::PrivateAccess => "Private Access",
@@ -256,9 +259,12 @@ impl Ask<'_> {
             Self::Version {
                 reaches_host: true, ..
             } => CapSet::bit(Cap::Spec) | CapSet::bit(Cap::HostReach),
-            Self::Version { .. } | Self::Rule | Self::Commit | Self::Copy | Self::Trash => {
-                CapSet::bit(Cap::Spec)
-            }
+            Self::Version { .. }
+            | Self::Rule
+            | Self::Commit
+            | Self::Selected
+            | Self::Copy
+            | Self::Trash => CapSet::bit(Cap::Spec),
             Self::Key => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess => CapSet::bit(Cap::Join),
         })

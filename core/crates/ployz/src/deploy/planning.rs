@@ -4,12 +4,13 @@ use thiserror::Error;
 
 use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
-    CopyMove, CopyRotation, DataLoss, DependencyCondition, DockerVolumeName, HookContainer,
-    IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace, ObservedDataLoss,
-    PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService, Region,
-    RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId, ServiceMode,
-    ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder, VolumeToCreate,
-    WaitingReplicas, explicit_ingress_hosts, hostname_owners, same_service_mode_kind,
+    CopyMove, CopyRotation, DataLoss, DependencyCondition, DeploymentLogId, DockerVolumeName,
+    HookContainer, IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace,
+    ObservedDataLoss, PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService,
+    Region, RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId,
+    ServiceMode, ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder,
+    VolumeToCreate, WaitingReplicas, explicit_ingress_hosts, hostname_owners,
+    same_service_mode_kind,
 };
 
 use super::{
@@ -153,6 +154,7 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
 }
@@ -947,6 +949,7 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
 }
 
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
+    let not_switched = super::cleanup::Handoffs::not_switched(&snapshot.containers);
     let unasked_weighed = planned.unasked_weighed.clone();
     let skips_proxy_wait = skips_proxy_wait(&planned.operations, snapshot, namespace);
     let placed_on = placed_on(&planned, snapshot, namespace);
@@ -1049,6 +1052,14 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .cloned(),
             skips_proxy_wait,
             strays: planned.strays,
+            handed_off: snapshot
+                .containers
+                .iter()
+                .filter(|copy| not_switched.holds(copy))
+                .filter_map(|copy| {
+                    Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
+                })
+                .collect(),
             image_hints: crate::image::ImageHints::Unread,
         },
         unasked_weighed,

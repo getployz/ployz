@@ -795,6 +795,8 @@ fn a_deploy_asks_to_delete_a_volume_a_deploy_in_flight_creates() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted {
                 volumes: Some(held_on_a()),
@@ -1388,8 +1390,6 @@ fn a_status_or_conclusion_github_adds_later_reads_other() {
     assert_eq!(conclusion, ployz_store::CheckConclusion::Other);
 }
 
-/// Sign `generation` of an automatic deploy rule over web's and api's settings and keep it
-/// with a Save of what is staged, as turning on Deploy every push does.
 fn approve_rule(
     store: &ConfigStore,
     who: &Actor,
@@ -1429,6 +1429,7 @@ fn save_with_rule_as(
             accept_volume_loss: Vec::new(),
             rule: Some(ployz_store::SavedRule {
                 rule,
+                withdrawals: Vec::new(),
                 births: Default::default(),
                 prior: prior.map(|(id, generation)| ployz_store::RulePrior {
                     rule: ployz_core::authority::RuleId::from_bytes([id; 16]),
@@ -1464,7 +1465,7 @@ fn kept_rule(store: &ConfigStore, who: &Actor) -> Option<(u8, u64, String)> {
             },
         )
         .unwrap();
-    let rule = view.rule?.open().unwrap();
+    let rule = view.rules.into_iter().next()?.open().unwrap();
     Some((
         rule.rule.as_bytes()[0],
         rule.generation,
@@ -1553,7 +1554,6 @@ fn a_save_that_keeps_a_rule_without_its_review_saves_nothing_staged_after_the_ta
     assert_eq!(staged_version(&store, &who), moved, "nothing was saved");
 }
 
-/// End rule 9 at `generation`, as turning off Deploy every push does.
 fn end_rule(store: &ConfigStore, who: &Actor, generation: u64) {
     use ployz_core::authority::{Signed, Signer};
     let mut rule = signed_rule(store, who, (9, generation, "main"), false)
@@ -1582,6 +1582,7 @@ fn deploy_with_rule(
 ) -> Result<ployz_store::DeploymentSummary, ployz_core::RpcError> {
     let saved = ployz_store::SavedRule {
         rule,
+        withdrawals: Vec::new(),
         births: Default::default(),
         prior: prior.map(|(id, generation)| ployz_store::RulePrior {
             rule: ployz_core::authority::RuleId::from_bytes([id; 16]),
@@ -1614,6 +1615,8 @@ fn deploy_at(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: rule.map(Box::new),
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &permitted(),
     )
@@ -1859,7 +1862,7 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
     assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
     assert_eq!(
         refused.message,
-        "Automatic deploys are off for api, web. Turn on Deploy every push to deploy them."
+        "Automatic deploys were revoked for api, web. Deploy again to approve them."
     );
     assert_eq!(staged_version(&store, &who), version, "nothing was saved");
     let kept: ployz_store::RuleView = store
@@ -1871,7 +1874,7 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
             },
         )
         .unwrap();
-    let kept = kept.rule.unwrap().open().unwrap();
+    let kept = kept.rules.into_iter().next().unwrap().open().unwrap();
     assert!(kept.ended && kept.generation == 2, "{kept:?}");
 }
 
@@ -1885,6 +1888,7 @@ fn plan(store: &ConfigStore, who: &Actor) -> ployz_store::PlanView {
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap()
@@ -2048,7 +2052,6 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
             ("api".to_owned(), Needs::Rebuild)
         ]
     );
-    // Once the person turns automatic deploys off, only the switch turns them on again.
     end_rule(&store, &who, 3);
     assert_eq!(
         unsigned(&store, &who),
@@ -2057,13 +2060,67 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
             ("api".to_owned(), Needs::Rule)
         ]
     );
-    assert_eq!(
-        serde_json::to_value(&plan(&store, &who).unsigned).unwrap(),
-        json!([
-            { "service": "web", "needs": "rule", "ended": true },
-            { "service": "api", "needs": "rule", "ended": true }
-        ]),
-        "a client that predates `ended` still reads the need"
+    assert_eq!(sources(&store, &who, &[]), ["web", "api"]);
+}
+
+#[test]
+fn a_deploy_signs_a_revoked_rule_again_only_with_its_own_source_step() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    end_rule(&store, &who, 2);
+    assert_eq!(sources(&store, &who, &[]), ["web", "api"]);
+
+    set(&store, &who, "web.env.GREETING", json!("hello"));
+    publish(&store, &who);
+    assert_eq!(kept_rule(&store, &who), Some((9, 2, "main".to_owned())));
+    let ended = store
+        .read(
+            &who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: false,
+            },
+        )
+        .unwrap()
+        .rules
+        .into_iter()
+        .next()
+        .unwrap()
+        .open()
+        .unwrap();
+    assert!(ended.ended, "a Save with no Source step leaves it revoked");
+
+    set(&store, &who, "web.env.GREETING", json!("again"));
+    let version = staged_version(&store, &who);
+    let signed = signed_rule(&store, &who, (9, 3, "main"), true);
+    deploy_with_rule(&store, &who, &version, (signed, Some((9, 2)))).unwrap();
+    assert_eq!(kept_rule(&store, &who), Some((9, 3, "main".to_owned())));
+    assert_eq!(sources(&store, &who, &[]), Vec::<String>::new());
+}
+
+#[test]
+fn turning_auto_deploy_off_keeps_the_service_in_the_rule_a_tap_drafts() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    set(&store, &who, "web.autoDeploy", json!("false"));
+
+    let view = store
+        .read(
+            &who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: true,
+            },
+        )
+        .unwrap();
+
+    let services = view.basis().branch_services();
+    let names: Vec<&str> = services.iter().map(ServiceName::as_str).collect();
+    assert!(
+        names.contains(&"web") && names.contains(&"api"),
+        "{names:?}"
     );
 }
 
@@ -2101,7 +2158,7 @@ fn a_push_under_a_rule_deploys_when_only_the_commit_changed() {
             &ployz_store::RunnerId::parse("runner").unwrap(),
         )
         .unwrap();
-    assert!(claimed.rule.is_some(), "the runner relays the rule");
+    assert!(!claimed.rules.is_empty(), "the runner relays the rule");
     // A policy setting no Server reads changes nothing the rule approves.
     set(&store, &who, "web.waitForCi", json!(false));
     publish(&store, &who);
@@ -2128,8 +2185,8 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert_eq!(
         reasons(&automated),
         vec![
-            "web changed since the automatic deploy rule was approved. Approve again under \
-             Automatic deploys."
+            "web changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
     // Approved again over the new settings, the next push deploys.
@@ -2144,8 +2201,8 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert_eq!(
         reasons(&automated),
         vec![
-            "web changed since the automatic deploy rule was approved. Approve again under \
-             Automatic deploys."
+            "web changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
 }
@@ -2162,8 +2219,8 @@ fn a_new_service_on_the_rules_branch_holds_the_push_and_shows_in_the_rule_view()
     assert_eq!(
         reasons(&automated),
         vec![
-            "worker changed since the automatic deploy rule was approved. Approve again \
-             under Automatic deploys."
+            "worker changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
     // The view the dashboard reads names what holds the push, so it can be approved.
@@ -2198,8 +2255,9 @@ fn a_rule_approved_on_its_own_is_refused_and_says_where_to_turn_it_on() {
         .unwrap_err();
 
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
-    assert!(
-        refused.message.contains("Turn on Deploy every push"),
+    assert_eq!(
+        refused.message,
+        ployz_store::RULE_APPROVE_GONE,
         "{refused:?}"
     );
     assert_eq!(kept_rule(&store, &who), None);
@@ -2211,39 +2269,102 @@ fn a_rule_approved_on_its_own_is_refused_and_says_where_to_turn_it_on() {
 
 // Catches an Off a page drafted before the rule moved to another branch ending the new rule.
 #[test]
-fn an_off_read_before_the_rule_moved_to_another_branch_saves_nothing() {
+fn services_moving_to_another_branch_come_off_the_old_rule_in_the_same_save() {
     let (store, who) = shop();
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
     let dev = signed_rule(&store, &who, (8, 1, "dev"), true);
-    save_with_rule(
-        &store,
-        &who,
-        &staged_version(&store, &who),
-        (dev, Some((9, 1))),
-    )
-    .unwrap();
+    let twice =
+        save_with_rule(&store, &who, &staged_version(&store, &who), (dev, None)).unwrap_err();
+    assert_eq!(twice.code, RpcErrorCode::Conflict, "{twice:?}");
+    assert!(
+        twice
+            .message
+            .contains("approved under two automatic deploy rules"),
+        "{twice:?}"
+    );
+
+    let dev = signed_rule(&store, &who, (8, 1, "dev"), true);
+    let main = ended(&signed_rule(&store, &who, (9, 2, "main"), true));
+    save_withdrawing(&store, &who, &staged_version(&store, &who), dev, vec![main]).unwrap();
+    assert_eq!(
+        kept_rules(&store, &who),
+        vec![
+            (8, 1, "dev".to_owned(), false),
+            (9, 2, "main".to_owned(), true)
+        ]
+    );
 
     let stale = store
         .write(
             &who,
             &ployz_store::ApproveRule {
                 environment: EnvironmentRef::default(),
-                rule: {
-                    use ployz_core::authority::{Signed, Signer};
-                    let mut main = signed_rule(&store, &who, (9, 2, "main"), false)
-                        .open()
-                        .unwrap();
-                    main.ended = true;
-                    Box::new(Signed::sign(&main, &Signer::from_seed(&[7; 32])).unwrap())
-                },
+                rule: ended(&signed_rule(&store, &who, (9, 2, "main"), false)),
                 births: Default::default(),
             },
         )
         .unwrap_err();
-
     assert_eq!(stale.code, RpcErrorCode::Conflict, "{stale:?}");
-    assert_eq!(kept_rule(&store, &who), Some((8, 1, "dev".to_owned())));
+}
+
+fn ended(rule: &SignedRule) -> SignedRule {
+    use ployz_core::authority::{Signed, Signer};
+    let mut rule = rule.open().unwrap();
+    rule.ended = true;
+    rule.services.clear();
+    Box::new(Signed::sign(&rule, &Signer::from_seed(&[7; 32])).unwrap())
+}
+
+fn save_withdrawing(
+    store: &ConfigStore,
+    who: &Actor,
+    version: &str,
+    rule: SignedRule,
+    withdrawals: Vec<SignedRule>,
+) -> Result<Written, ployz_core::RpcError> {
+    store.write_trusted(
+        who,
+        &Command::Publish(Publish {
+            id: None,
+            environment: EnvironmentRef::default(),
+            version: Some(version.to_owned()),
+            message: None,
+            accept_volume_loss: Vec::new(),
+            rule: Some(ployz_store::SavedRule {
+                rule,
+                withdrawals: withdrawals.into_iter().map(|rule| *rule).collect(),
+                births: Default::default(),
+                prior: None,
+            }),
+        }),
+        &Trusted::default(),
+    )
+}
+
+fn kept_rules(store: &ConfigStore, who: &Actor) -> Vec<(u8, u64, String, bool)> {
+    let view: ployz_store::RuleView = store
+        .read(
+            who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: false,
+            },
+        )
+        .unwrap();
+    let mut rules: Vec<_> = (view.rules.into_iter())
+        .map(|rule| {
+            let rule = rule.open().unwrap();
+            (
+                rule.rule.as_bytes()[0],
+                rule.generation,
+                rule.source.github().unwrap().branch.clone(),
+                rule.ended,
+            )
+        })
+        .collect();
+    rules.sort();
+    rules
 }
 
 #[test]
@@ -2397,7 +2518,7 @@ fn a_persons_redeploy_of_a_rule_built_image_carries_the_rule_and_its_token() {
     let claimed = store
         .claim(&again.id, &ployz_store::RunnerId::parse("runner").unwrap())
         .unwrap();
-    assert!(claimed.rule.is_some());
+    assert!(!claimed.rules.is_empty());
     assert_eq!(
         claimed
             .image_tokens
@@ -2425,7 +2546,7 @@ fn a_verified_build_rides_a_rollback_and_a_drain_of_its_image() {
     built_on_github(&store, &build_id(&pushed, "web"), 41, "token-1", &image);
     let runner = ployz_store::RunnerId::parse("runner").unwrap();
     let claimed = store.claim(&pushed, &runner).unwrap();
-    let namespace = claimed.rule.as_ref().unwrap().open().unwrap().namespace;
+    let namespace = claimed.rules.first().unwrap().open().unwrap().namespace;
     let web = ServiceName::parse("web").unwrap();
     let kept = verified_web(1);
     store
@@ -2536,7 +2657,7 @@ fn a_redeploy_reusing_its_sources_image_keeps_that_images_token() {
 /// Sign `generation` of a registry rule for `ghcr.io/acme/worker` over worker's settings
 /// as they are Saved.
 fn signed_registry_rule(store: &ConfigStore, who: &Actor, generation: u64) -> SignedRule {
-    signed_registry_rule_on(store, who, generation, "ghcr.io")
+    signed_registry_rule_on(store, who, (5, generation), "ghcr.io")
 }
 
 // Catches a registry rule that leaves every Deploy of a new digest waiting for a tap, or
@@ -2655,14 +2776,9 @@ fn a_registry_rules_proof_comes_with_no_login_once_the_newest_deploy_froze_none(
         )
         .unwrap();
     publish(&store, &who);
-    let rule = signed_registry_rule_on(&store, &who, 2, "docker.io");
-    save_with_rule(
-        &store,
-        &who,
-        &staged_version(&store, &who),
-        (rule, Some((5, 1))),
-    )
-    .unwrap();
+    let rule = signed_registry_rule_on(&store, &who, (6, 1), "docker.io");
+    let old = ended(&signed_registry_rule_on(&store, &who, (5, 2), "ghcr.io"));
+    save_withdrawing(&store, &who, &staged_version(&store, &who), rule, vec![old]).unwrap();
     deploy(&store, &who, "00000000-0000-4000-8000-000000000109");
     run(&store, "00000000-0000-4000-8000-000000000109");
 
@@ -2717,6 +2833,8 @@ fn deploy(store: &ConfigStore, who: &Actor, id: &str) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -2990,8 +3108,8 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
     assert_eq!(
         reasons(&automated),
         vec![
-            "worker changed since the automatic deploy rule was approved. Approve again \
-             under Automatic deploys."
+            "worker changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
     let view: ployz_store::RuleView = store
@@ -3274,4 +3392,261 @@ fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
         log.build.message.as_deref(),
         Some(ployz_store::COHORT_CLOSED)
     );
+}
+
+fn plan_pick(store: &ConfigStore, who: &Actor, commit: &str) -> ployz_store::Pick {
+    let web = ServiceName::parse("web").unwrap();
+    let plan: ployz_store::PlanView = store
+        .read_trusted(
+            who,
+            &ployz_store::PlanQuery {
+                services: vec![web.clone()],
+                target: true,
+                at: [(web, ployz_store::CommitSha::parse(commit).unwrap())].into(),
+                ..ployz_store::PlanQuery::default()
+            },
+            &permitted(),
+        )
+        .unwrap();
+    let [pick] = plan.picks.as_slice() else {
+        panic!("one pick: {plan:?}");
+    };
+    pick.clone()
+}
+
+fn picked(
+    store: &ConfigStore,
+    who: &Actor,
+    commit: &str,
+) -> ployz_core::authority::Signed<ployz_core::authority::SelectedCommit> {
+    use ployz_core::authority::{
+        CommitSha, RuleBodyDigest, SelectedCommit, Signed, Signer, SignerKey, Timestamp,
+    };
+    let view: ployz_store::RuleView = store
+        .read(
+            who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: false,
+            },
+        )
+        .unwrap();
+    let kept = view
+        .rules
+        .into_iter()
+        .find(|rule| rule.open().is_ok_and(|rule| !rule.ended))
+        .unwrap();
+    let rule = kept.open().unwrap();
+    let signer = Signer::from_seed(&[7; 32]);
+    let web = ServiceName::parse("web").unwrap();
+    let selected = SelectedCommit {
+        cluster: rule.cluster,
+        namespace: rule.namespace.clone(),
+        rule: rule.rule,
+        generation: rule.generation,
+        rule_body_sha256: RuleBodyDigest::of(&kept),
+        repository_id: 11,
+        commit: CommitSha::parse(commit).unwrap(),
+        builder_service: web.clone(),
+        run_services: vec![web],
+        issued_at: Timestamp::from_millis(1_800_000_000_000).unwrap(),
+        signer: SignerKey::Device(ployz_core::DeviceKey::from_bytes(
+            *signer.public().as_bytes(),
+        )),
+        proposal: None,
+    };
+    Signed::sign(&selected, &signer).unwrap()
+}
+
+fn deploy_pick(
+    store: &ConfigStore,
+    commit: &str,
+    n: u8,
+    selected: Vec<ployz_core::authority::Signed<ployz_core::authority::SelectedCommit>>,
+) -> Result<ployz_store::DeploymentSummary, ployz_core::RpcError> {
+    let web = ServiceName::parse("web").unwrap();
+    store.write_trusted(
+        &person(),
+        &ployz_store::Admit::Deploy(ployz_store::Deploy {
+            id: ployz_store::DeploymentId::parse(format!(
+                "00000000-0000-4000-8000-0000000007{n:02}"
+            ))
+            .unwrap(),
+            environment: EnvironmentRef::default(),
+            services: vec![web.clone()],
+            version: None,
+            upload: None,
+            accept_volume_loss: Vec::new(),
+            message: None,
+            prune: false,
+            no_prune: false,
+            versions: Vec::new(),
+            copies: Vec::new(),
+            recreate: Vec::new(),
+            rule: None,
+            at: [(web, ployz_store::CommitSha::parse(commit).unwrap())].into(),
+            selected,
+        }),
+        &permitted(),
+    )
+}
+
+#[test]
+fn a_picked_commit_builds_under_its_signed_pick_on_the_rules_branch_and_leaves_auto_deploy_on() {
+    use ployz_core::authority::CommitAuthority;
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+
+    let pick = plan_pick(&store, &who, H2);
+    assert!(pick.signs && !pick.refresh && pick.auto_deploy, "{pick:?}");
+    assert_eq!(pick.run_services, [ServiceName::parse("web").unwrap()]);
+
+    let statement = picked(&store, &who, H2);
+    let deployed = deploy_pick(&store, H2, 1, vec![statement.clone()]).unwrap();
+    let web = build_id(&deployed.id, "web");
+
+    let built = store.github_input(&web).unwrap();
+    assert_eq!(built.commit.as_str(), H2, "the Deployment froze the pick");
+    assert_eq!(built.selected, Some(statement.clone()));
+    assert!(matches!(
+        store.github_rule(&web).unwrap(),
+        Some(ployz_store::GithubRule::Dispatch(_))
+    ));
+    built_on_github(
+        &store,
+        &web,
+        41,
+        "token-1",
+        &format!("ployz-build/web@sha256:{}", "e".repeat(64)),
+    );
+    let token = store.github_input(&web).unwrap().image_token.unwrap();
+    assert_eq!(token.authority, CommitAuthority::Selected(statement));
+    let pushed = system(&store, &push(None, Some(H3), None));
+    assert_eq!(pushed.admitted.len(), 1, "{pushed:?}");
+}
+
+#[test]
+fn a_pick_that_signs_is_refused_without_its_statement_or_with_one_under_another_generation() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let stale = picked(&store, &who, H2);
+    approve_rule(&store, &who, 2).unwrap();
+
+    for selected in [Vec::new(), vec![stale], vec![picked(&store, &who, H3)]] {
+        let refused = deploy_pick(&store, H2, 1, selected).unwrap_err();
+        assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
+    }
+}
+
+#[test]
+fn a_pick_a_verified_head_build_covers_asks_nothing_and_never_builds_again() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let image = format!("ployz-build/web@sha256:{}", "d".repeat(64));
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    built_on_github(&store, &build_id(&pushed, "web"), 41, "token-1", &image);
+    let runner = ployz_store::RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&pushed, &runner).unwrap();
+    let web = ServiceName::parse("web").unwrap();
+    store
+        .keep_verified(&pushed, &runner, &[(web, verified_web(1))].into())
+        .unwrap();
+    backend::finish(&store, &pushed, claimed);
+
+    assert!(
+        !plan_pick(&store, &who, H1).signs,
+        "the verified head build covers web"
+    );
+    assert!(plan_pick(&store, &who, H2).signs, "nothing verified H2");
+
+    let deployed = deploy_pick(&store, H1, 1, Vec::new()).unwrap();
+    let id = build_id(&deployed.id, "web");
+    let built = store.github_input(&id).unwrap();
+    assert_eq!(built.commit.as_str(), H1);
+    assert!(
+        built.reuses_only,
+        "with its image gone it fails, never rebuilds"
+    );
+    assert_eq!(built.selected, None);
+
+    store.github_begin(&id.deployment, ATTEMPT).unwrap();
+    store
+        .github_pass_on(
+            &id,
+            &ployz_store::GithubEnd::Failed {
+                message: ployz_store::IMAGE_GONE.to_owned(),
+            },
+            None,
+            ATTEMPT,
+        )
+        .unwrap();
+    assert!(plan_pick(&store, &who, H1).signs);
+
+    let (store, who) = (store, who);
+    approve_rule(&store, &who, 2).unwrap();
+    assert!(plan_pick(&store, &who, H1).signs);
+}
+
+#[test]
+fn a_pick_whose_reused_image_a_server_refused_asks_again() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let image = format!("ployz-build/web@sha256:{}", "d".repeat(64));
+    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
+        .deployment
+        .id
+        .clone();
+    built_on_github(&store, &build_id(&pushed, "web"), 41, "token-1", &image);
+    let runner = ployz_store::RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&pushed, &runner).unwrap();
+    let web = ServiceName::parse("web").unwrap();
+    store
+        .keep_verified(&pushed, &runner, &[(web, verified_web(1))].into())
+        .unwrap();
+    backend::finish(&store, &pushed, claimed);
+    assert!(!plan_pick(&store, &who, H1).signs);
+
+    let reused = deploy_pick(&store, H1, 1, Vec::new()).unwrap();
+    let claimed = store.claim(&reused.id, &runner).unwrap();
+    backend::confirm(&store, &reused.id, &claimed, &[], 0);
+    let op = serde_json::json!({"type": "remove_container", "machine_id": "a".repeat(32),
+                                "container_id": format!("{:064x}", 0)});
+    let outcome = serde_json::json!({
+        "type": "failed", "completed": [],
+        "failed": {"type": "operation", "operation": op, "error": {"type": "cancelled"}},
+        "unexecuted": []
+    });
+    store
+        .record(
+            &reused.id,
+            &runner,
+            ployz_store::RunEvidence::Executed {
+                progress: Vec::new(),
+                outcome: Box::new(serde_json::from_value(outcome).unwrap()),
+                removed: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(
+        plan_pick(&store, &who, H1).signs,
+        "a refused reuse asks for a fresh pick"
+    );
+}
+
+#[test]
+fn an_ended_rule_takes_a_pick_only_with_a_new_generation() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    end_rule(&store, &who, 2);
+
+    let pick = plan_pick(&store, &who, H2);
+    assert!(pick.signs && pick.refresh, "{pick:?}");
 }

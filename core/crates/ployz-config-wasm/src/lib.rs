@@ -135,12 +135,13 @@ fn refused(path: &str, message: &str) -> ConfigError {
 #[serde(deny_unknown_fields)]
 struct EndInput {
     view: RuleBasis,
+    rule: ployz_core::authority::RuleId,
     issued_at: Timestamp,
     signer: SignerKey,
 }
 
-/// The generation that turns the rule kept in `view` off, as [`AutoDeployRule::ending`]
-/// builds it.
+/// The generation that turns the rule `rule` kept in `view` off, as
+/// [`AutoDeployRule::ending`] builds it.
 ///
 /// # Errors
 /// Rejects malformed input, and a view whose rule is missing or already off.
@@ -148,7 +149,7 @@ struct EndInput {
 pub fn auto_deploy_rule_end_body(input: &str) -> Result<String, JsError> {
     let input: EndInput =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft = AutoDeployRule::ending(&input.view, input.issued_at, input.signer)
+    let draft = AutoDeployRule::ending(&input.view, input.rule, input.issued_at, input.signer)
         .map_err(|error| JsError::new(&error.to_string()))?
         .drafted(&input.view)
         .map_err(|error| JsError::new(&error.to_string()))?;
@@ -302,6 +303,21 @@ pub fn source_need(view: &str) -> Result<String, JsError> {
     let view: RuleBasis =
         serde_json::from_str(view).map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&version_draft::source_need(&view))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// [`version_draft::reopens`] for the Store's rule `view` and the Service names in
+/// `building`: the branch, or `null`.
+///
+/// # Errors
+/// Rejects a malformed view or name.
+#[wasm_bindgen]
+pub fn reopens(view: &str, building: &str) -> Result<String, JsError> {
+    let view: RuleBasis =
+        serde_json::from_str(view).map_err(|error| JsError::new(&error.to_string()))?;
+    let building: Vec<ployz_core::ServiceName> =
+        serde_json::from_str(building).map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&version_draft::reopens(&view, &building))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 

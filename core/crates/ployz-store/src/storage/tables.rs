@@ -50,7 +50,7 @@ mod tests {
         "config_migration",
         // Keyed by an Environment no Organization removal can reach: none is left once
         // its Projects are gone.
-        "config_auto_deploy_rule",
+        "config_auto_deploy_rules",
     ];
 
     /// Every `config_*` table is swept by a list, reached by a cascade from the
