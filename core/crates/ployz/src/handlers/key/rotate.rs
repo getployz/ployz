@@ -475,6 +475,8 @@ pub(super) struct CarriedVersion {
     pub(super) version: ServiceVersion,
     pub(super) image: String,
     pub(super) pin: Option<TagPin>,
+    /// The source a Server built the image from, whose token the version signs.
+    pub(super) source: Option<ployz_core::authority::SignedSource>,
 }
 
 /// What the old key signed that runs now, in each place its grant names, checked here.
@@ -549,6 +551,7 @@ fn carried(store: &Store, old: &TrustedGrant, applied: &Applied) -> Result<Vec<C
                 version,
                 image: ran.spec.container.image.clone(),
                 pin: ran.pin.clone(),
+                source: ran.built.as_ref().map(|built| built.source.clone()),
             });
         }
         if !versions.is_empty() {
@@ -791,6 +794,9 @@ fn redeploy(
                     }
                     spec.container.image.clone_from(&pin.image);
                 }
+                if let Some(source) = &service.source {
+                    spec.container.image = source.image().ok()?;
+                }
                 Some(spec)
             });
         let same = planned
@@ -812,7 +818,7 @@ fn redeploy(
             statement,
             pin: service.pin.clone(),
             births: BTreeMap::new(),
-            source: None,
+            source: service.source.clone(),
         });
     }
     let admitted = store

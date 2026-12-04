@@ -291,6 +291,7 @@ fn rotate_while(
                         version,
                         image: running.spec.container.image.clone(),
                         pin: None,
+                        source: None,
                     }],
                 });
             }
