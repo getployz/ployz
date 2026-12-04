@@ -2361,6 +2361,7 @@ mod tests {
                 machine: "one".into(),
                 reason: reason.into(),
                 unrouted,
+                unanswered: false,
             },
         };
         let exit = |view: &DeploymentView| {
@@ -2442,6 +2443,7 @@ mod tests {
                 machine: "one".into(),
                 reason: "scale-down removal failed".into(),
                 unrouted: false,
+                unanswered: false,
             },
         });
         let failure = completion(&view, None, Again::Services(&[]), command).unwrap_err();
@@ -2556,6 +2558,7 @@ mod tests {
                     "machine-3 didn't answer, the next full deploy removes its copy once it is back"
                         .into(),
                 unrouted: false,
+                unanswered: false,
             },
         }];
         let text = crate::ui::progress::settled_text(&frame(&view));

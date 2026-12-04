@@ -1330,6 +1330,7 @@ fn copies_left_running_take_the_check_mark_off_the_switched_row_and_count_in_the
         machine: "alpha".into(),
         reason: reason.into(),
         unrouted: false,
+        unanswered: false,
     };
     let frame = Frame {
         run: Run::CatchUp(MachineId::parse("1".repeat(32)).unwrap()),

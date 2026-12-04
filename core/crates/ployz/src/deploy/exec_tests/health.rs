@@ -1354,7 +1354,7 @@ async fn a_left_copy_the_deploy_cannot_remove_is_named_and_holds_up_no_service()
     );
     assert_eq!(
         warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        [super::flip::left_unrouted(
+        [super::flip::left_running(
             &left,
             "machine-1",
             "Docker did not answer"
@@ -1392,7 +1392,7 @@ async fn a_new_copy_the_deploy_could_not_remove_is_named_in_its_result() {
     );
     assert_eq!(
         warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        [super::flip::left_unrouted(
+        [super::flip::left_running(
             &new,
             "machine-1",
             "Docker did not answer"

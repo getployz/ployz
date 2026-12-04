@@ -123,10 +123,7 @@ impl<'a> Report<'a> {
             .map_or_else(|| id.to_string(), |name| name.to_string())
     }
 
-    /// A copy this run couldn't remove that never went In: its own new one, or one an
-    /// ended run left. No proxy routes it once its Machine is back, and the next
-    /// Deploy removes it.
-    pub(super) fn leave_unrouted(
+    pub(super) fn leave_failed(
         &self,
         progress: &Progress,
         service: &QualifiedService,
@@ -134,8 +131,15 @@ impl<'a> Report<'a> {
         container_id: ContainerId,
         error: RpcError,
     ) {
-        let (reason, _) = self.failed_on(machine_id, error);
-        self.name(progress, service, machine_id, container_id, reason, true);
+        let (reason, away) = self.failed_on(machine_id, error);
+        progress.warn(DeployWarning::LeftRunning {
+            service: service.clone(),
+            container_id,
+            machine: self.machine_name(&machine_id),
+            reason,
+            unrouted: false,
+            unanswered: away.contains(&machine_id),
+        });
     }
 
     /// A copy this run couldn't remove, for `reason`, which keeps running.
@@ -147,24 +151,13 @@ impl<'a> Report<'a> {
         container_id: ContainerId,
         reason: String,
     ) {
-        self.name(progress, service, machine_id, container_id, reason, false);
-    }
-
-    fn name(
-        &self,
-        progress: &Progress,
-        service: &QualifiedService,
-        machine_id: MachineId,
-        container_id: ContainerId,
-        reason: String,
-        unrouted: bool,
-    ) {
         progress.warn(DeployWarning::LeftRunning {
             service: service.clone(),
             container_id,
             machine: self.machine_name(&machine_id),
             reason,
-            unrouted,
+            unrouted: false,
+            unanswered: false,
         });
     }
 
@@ -196,8 +189,9 @@ impl<'a> Report<'a> {
         copy: &cleanup::Copy,
         running: bool,
         left: Left,
+        unrouted: bool,
     ) {
-        self.unfinished(progress, copy, running, left, true);
+        self.unfinished(progress, copy, running, left, unrouted);
     }
 
     fn unfinished(
@@ -235,6 +229,7 @@ impl<'a> Report<'a> {
             machine: self.machine_name(&copy.machine_id),
             reason,
             unrouted,
+            unanswered: away.contains(&copy.machine_id),
         });
         if unrouted {
             return;

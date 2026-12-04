@@ -637,11 +637,12 @@ A service that failed to deploy keeps its old replica too, since that may be the
 
 ```text
 ! my-app-production/web copy 3f9c1e2a7b04 left running on web-2, no longer serving (web-2 did not answer). The next deploy removes it.
-! my-app-production/web copy 8d21f0c9e5a3 left running on web-1 and may still serve the old version (proxy on web-2 did not confirm). The next deploy cleans it up.
+! my-app-production/web copy 8d21f0c9e5a3 left running on web-1 and may still get requests (proxy on web-2 did not confirm). The next deploy cleans it up.
 ```
 
-A replica no longer serving gets no requests, so the deploy exits 0. One that may still serve
-keeps answering alongside the new ones, so the deploy exits 3. Either way, to remove it, wait until
+A replica no longer serving gets no requests: every proxy confirmed it out of traffic. When that's
+the only thing a deploy left, it exits 0. A replica that may still get requests can answer
+alongside the new ones, so the deploy exits 3. Either way, to remove it, wait until
 the server shows online on the **Servers** page, then deploy the whole environment again: click
 **Redeploy** on the newest deployment, or run `ployz deploy`.
 

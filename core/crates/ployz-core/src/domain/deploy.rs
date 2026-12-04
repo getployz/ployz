@@ -1273,6 +1273,9 @@ pub enum DeployWarning {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(optional, as = "Option<bool>")]
         unrouted: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        unanswered: bool,
     },
     /// Cleanup could not confirm the removal of this copy.
     CleanupUnconfirmed {
@@ -1473,6 +1476,7 @@ impl Display for DeployWarning {
                 machine,
                 reason,
                 unrouted,
+                ..
             } => {
                 let copy = container_id.as_str().get(..12).unwrap_or(container_id.as_str());
                 if *unrouted {
@@ -1483,7 +1487,7 @@ impl Display for DeployWarning {
                 } else {
                     write!(
                         f,
-                        "{service} copy {copy} left running on {machine} and may still serve the old version ({reason}). The next deploy cleans it up."
+                        "{service} copy {copy} left running on {machine} and may still get requests ({reason}). The next deploy cleans it up."
                     )
                 }
             }

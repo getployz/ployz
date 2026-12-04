@@ -1955,7 +1955,7 @@ pub(super) async fn reported_warnings<C: MachineOperations>(
 
 pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> String {
     format!(
-        "{} copy {} left running on {machine} and may still serve the old version ({reason}). The next deploy cleans it up.",
+        "{} copy {} left running on {machine} and may still get requests ({reason}). The next deploy cleans it up.",
         api(),
         &copy.as_str()[..12]
     )
@@ -3957,6 +3957,52 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
     assert_eq!(
         warnings,
         [left_unrouted(&one, "machine-1", "machine-1 did not answer")]
+    );
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serving() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let plan = vec![
+        global_replacement(&first, &one, UpdateOrder::StartFirst),
+        global_replacement(&second, &two, UpdateOrder::StartFirst),
+    ];
+    let client = Scripted {
+        down_after: Some((Move::To(one, CopyRotation::Out), first)),
+        ..Scripted::new(vec![
+            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+            observed(Call::Inspect(first, one), running()),
+            observed(Call::Inspect(second, two), running()),
+            Step(
+                Call::Remove(first, one),
+                Reply::Error(RpcError::unanswered_target(
+                    RpcErrorCode::Internal,
+                    "target Machine RPC timed out".into(),
+                )),
+            ),
+            ok(Call::Remove(second, two)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let (outcome, warnings) =
+        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        warnings,
+        [
+            left_running(&one, "machine-1", "machine-1 did not answer"),
+            mixed_after_return("machine-1"),
+        ]
     );
     client.assert_done();
 }

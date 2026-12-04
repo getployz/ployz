@@ -2391,6 +2391,7 @@ fn a_deployment_shows_what_it_left_out_and_what_its_servers_warned() {
             machine: "db-1".into(),
             reason: reason.into(),
             unrouted: false,
+            unanswered: false,
         },
     ] {
         store
