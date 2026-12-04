@@ -62,9 +62,12 @@ pub const WRITER_ROUTE: &str = "Volume.Copy.Writer";
 pub const PULL_ROUTE: &str = "Volume.Copy.Pull";
 /// The slot destroyed with its copy.
 pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
-/// A Baton pass's point on a Volume's writer root: with `fix`, the filesystem synced and
-/// that snapshot taken when absent; then the newest snapshot of any name.
-pub const BATON_POINT_ROUTE: &str = "Ployz.Baton.Point";
+/// A snapshot of a Volume's writer root taken when named and absent, its filesystem
+/// synced first, then that Volume's snapshots pruned; answers its newest snapshot.
+pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
+/// The Volume loop's hour: an Hourly snapshot of each writer root written since its newest,
+/// then every Volume's snapshots pruned as the Pool's room calls for.
+pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
 /// The dataset a send of `target` reads, with the snapshot's GUID and origin, observed in
 /// one answer under the plugin's mutation, so no receive replaces the copy between them.
 pub const SEND_POINT_ROUTE: &str = "Volume.SendPoint";
@@ -165,14 +168,39 @@ pub struct DestroyRequest {
     pub discard: bool,
 }
 
-/// The point a Baton pass fixes, or the newest snapshot a start reads.
+/// A snapshot a Baton pass, a person or a Deploy asks for, or the newest one a start reads.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct BatonPointRequest {
+pub struct SnapshotTakeRequest {
     pub name: DockerVolumeName,
-    /// `pass-<8 hex>-<number>`: the snapshot the pass fixes. Pass snapshots of the same
-    /// birth beyond the newest two are destroyed.
+    /// `<kind>-<key>`, as `ployz_decide::snapshots` names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fix: Option<String>,
+    pub snapshot: Option<String>,
+    /// Points a Baton record names, which pruning never lets go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<SnapshotGuid>,
+}
+
+/// The snapshot a take named, and the Volume's newest after it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct TakenSnapshot {
+    pub taken: Option<SnapshotGuid>,
+    pub newest: Option<SnapshotGuid>,
+}
+
+/// One hour of the Volume loop.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SnapshotTickRequest {
+    /// The UTC hour, `YYYYMMDDHH`, the Hourly snapshots are named by.
+    pub hour: String,
+    #[serde(default)]
+    pub keep: Vec<SnapshotGuid>,
+}
+
+/// What one hour of the Volume loop did.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct SnapshotTicked {
+    pub taken: Vec<String>,
+    pub pruned: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
