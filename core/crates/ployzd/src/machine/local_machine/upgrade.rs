@@ -5,6 +5,7 @@ use ployz_core::{
 };
 
 use super::{Caller, Checked, Error, LocalMachine, Scope};
+use crate::docker::{RefusedStarts, StorageRefusal};
 use crate::installer::upgrade::ReleaseChoice;
 
 impl LocalMachine {
@@ -30,7 +31,7 @@ impl LocalMachine {
         if let Some(attempt) =
             crate::installer::upgrade::replay(&request, &data_dir, &run_dir).await?
         {
-            return self.restart_refused(attempt).await;
+            return self.settle_upgrade(attempt).await;
         }
         let super::turns::ExclusiveInstallation {
             local,
@@ -52,10 +53,7 @@ impl LocalMachine {
         .map_err(Into::into)
     }
 
-    /// An installed release is a success only once the Containers its installation kept from
-    /// starting run again. Until the installation is over the attempt still reads as running,
-    /// and one that won't start fails the attempt, naming its Service.
-    pub(super) async fn restart_refused(
+    pub(super) async fn settle_upgrade(
         &self,
         attempt: MachineUpgradeAttempt,
     ) -> Result<MachineUpgradeAttempt, Error> {
@@ -66,20 +64,23 @@ impl LocalMachine {
         };
         let lifecycle = containers.lifecycle();
         let candidates = lifecycle.managed_at_rest().await?;
-        let Some(down) = lifecycle
+        let still_down = match lifecycle
             .start_refused(self.owner.mutation_gate(), &candidates)
             .await?
-        else {
-            return Ok(MachineUpgradeAttempt {
-                outcome: MachineUpgradeOutcome::Running {
-                    stage: MachineUpgradeStage::Readiness,
-                },
-                ..attempt
-            });
+        {
+            RefusedStarts::InstallationActive => {
+                return Ok(MachineUpgradeAttempt {
+                    outcome: MachineUpgradeOutcome::Running {
+                        stage: MachineUpgradeStage::Readiness,
+                    },
+                    ..attempt
+                });
+            }
+            RefusedStarts::Started { still_down } => still_down,
         };
-        let down: Vec<_> = down
+        let down: Vec<_> = still_down
             .into_iter()
-            .filter(|still| still.by_installation)
+            .filter(|still| still.refusal == StorageRefusal::InstallationActive)
             .collect();
         let Some(first) = down.first() else {
             return Ok(attempt);

@@ -219,7 +219,10 @@ impl Inspected {
         self.start_error().is_some()
     }
 
-    /// Why Docker's last start of this container failed, while it stays at rest.
+    pub(crate) fn never_restarts(&self) -> bool {
+        self.restart_policy() == Some(RestartPolicyNameEnum::NO)
+    }
+
     pub(crate) fn start_error(&self) -> Option<&str> {
         if !matches!(self.status(), Some("created" | "exited")) {
             return None;

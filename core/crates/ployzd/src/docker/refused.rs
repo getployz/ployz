@@ -1,40 +1,41 @@
-//! Containers whose start failed because their Volume's storage was unavailable: the Volume
-//! plugin refused the mount while a Ployz installation was active, or answered nothing while
-//! the Machine Pool was missing. Docker never retries such a start, so the daemon makes it
-//! again once no installation is active, and keeps trying until the storage is back.
-
-use bollard::models::RestartPolicyNameEnum;
 use ployz_core::{ContainerId, QualifiedService, labels::ServiceLabels};
 
 use super::{Lifecycle, inspect::Inspected};
 use crate::mutation::{self, MutationGate};
 
-/// A Container whose start storage refused, and that still didn't start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StorageRefusal {
+    InstallationActive,
+    StorageUnavailable,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct StillDown {
     pub(crate) service: Option<QualifiedService>,
     pub(crate) error: String,
-    /// Its refused start was an installation's, not a missing Machine Pool's.
-    pub(crate) by_installation: bool,
+    pub(crate) refusal: StorageRefusal,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RefusedStarts {
+    InstallationActive,
+    Started { still_down: Vec<StillDown> },
 }
 
 impl Lifecycle {
-    /// Start each of `candidates` whose last start failed on its Volume's storage, holding
-    /// off installations meanwhile. `None` while an installation is still active.
-    ///
-    /// # Errors
-    /// When the installation evidence can't be read.
+    /// Docker never retries a start that its Volume's storage refused, so the daemon makes it
+    /// again, holding off installations while it does.
     pub(crate) async fn start_refused(
         &self,
         gate: &MutationGate,
         candidates: &[ContainerId],
-    ) -> Result<Option<Vec<StillDown>>, mutation::Error> {
+    ) -> Result<RefusedStarts, mutation::Error> {
         let _installation_held_off = match gate.try_mutation() {
             Ok(guard) => guard,
-            Err(mutation::Error::Busy) => return Ok(None),
+            Err(mutation::Error::Busy) => return Ok(RefusedStarts::InstallationActive),
             Err(error) => return Err(error),
         };
-        let mut down = Vec::new();
+        let mut still_down = Vec::new();
         for container_id in candidates {
             let Ok(inspected) = self.observation.ensure_managed(container_id).await else {
                 continue;
@@ -42,25 +43,20 @@ impl Lifecycle {
             let Some(refusal) = storage_refusal(&inspected) else {
                 continue;
             };
-            let by_installation = refusal.contains(&mutation::Error::Busy.to_string());
             if let Err(error) = self.start(container_id).await {
-                down.push(StillDown {
+                still_down.push(StillDown {
                     service: inspected
                         .labels()
                         .and_then(|labels| ServiceLabels::parse(labels).ok())
                         .map(|service| service.identity),
                     error: ployz_core::error_chain::inline(&error),
-                    by_installation,
+                    refusal,
                 });
             }
         }
-        Ok(Some(down))
+        Ok(RefusedStarts::Started { still_down })
     }
 
-    /// Every managed Container here that is at rest, for [`Self::start_refused`].
-    ///
-    /// # Errors
-    /// When Docker can't list them.
     pub(crate) async fn managed_at_rest(&self) -> Result<Vec<ContainerId>, super::Error> {
         Ok(self
             .docker
@@ -72,14 +68,17 @@ impl Lifecycle {
     }
 }
 
-/// Why storage refused the Container's last start. Docker keeps a failed start's error until
-/// a start succeeds, and a stop Ployz makes clears the restart policy first, so a Container
-/// someone stopped since has none.
-fn storage_refusal(inspected: &Inspected) -> Option<&str> {
-    if inspected.restart_policy() == Some(RestartPolicyNameEnum::NO) {
+fn storage_refusal(inspected: &Inspected) -> Option<StorageRefusal> {
+    if inspected.never_restarts() {
         return None;
     }
-    inspected.start_error().filter(|error| {
-        error.contains(crate::dataset_layout::MOUNT_ROOT) || error.contains("/VolumeDriver.")
-    })
+    let error = inspected.start_error()?;
+    if error.contains(&mutation::Error::Busy.to_string()) {
+        Some(StorageRefusal::InstallationActive)
+    } else if error.contains(crate::dataset_layout::MOUNT_ROOT) || error.contains("/VolumeDriver.")
+    {
+        Some(StorageRefusal::StorageUnavailable)
+    } else {
+        None
+    }
 }

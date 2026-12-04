@@ -407,8 +407,6 @@ async fn work(
     result.map_err(Error::Upgrade)
 }
 
-/// Record that `attempt` installed its release but left Services down, so `server show` and
-/// every resend report the failure. A receipt another attempt replaced since is left alone.
 pub(crate) fn record_services_down(
     data_dir: &Path,
     attempt: MachineUpgradeAttempt,

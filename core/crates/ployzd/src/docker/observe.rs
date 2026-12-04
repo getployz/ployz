@@ -318,10 +318,10 @@ impl ContainerRuntime {
             .await?;
         self.first_synced
             .send_if_modified(|synced| !std::mem::replace(synced, true));
-        // Besides a Container whose start its Volume's storage refused, the Ingress doors are
-        // the only Service Containers the daemon starts unasked, and only while this Machine participates and accepts ingress. It starts an
-        // existing holder or Caddy, or restarts a Caddy or connector left in its owner's
-        // old network; it never creates, replaces, moves or removes one.
+        // The daemon starts an Ingress door unasked only while this Machine participates and
+        // accepts ingress. It starts an existing holder or Caddy, or restarts a Caddy or
+        // connector left in its owner's old network; it never creates, replaces, moves or
+        // removes one.
         // Started after the guard drops, so a slow Docker start never stalls publication.
         // A reset that takes the guard meanwhile removes the container anyway. The record
         // is read again here, so a policy change that committed during publication holds.

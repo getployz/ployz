@@ -31,6 +31,7 @@ mod placement;
 mod recovery;
 mod refused;
 pub(crate) use peer_pull::ImageProxy;
+pub(crate) use refused::{RefusedStarts, StorageRefusal};
 mod private_access;
 mod processes;
 mod spec_store;

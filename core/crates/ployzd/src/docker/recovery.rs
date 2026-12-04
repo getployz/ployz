@@ -1,9 +1,8 @@
 //! Repair of the Ingress doors a scan finds stranded, and the holds that keep a requested
-//! stop from being undone by it. Besides a Container whose start its Volume's storage refused,
-//! the Ingress doors are the only Service Containers the daemon starts unasked: it starts an existing holder or Caddy, or restarts a Caddy or
-//! connector left in its owner's old network, and never creates, replaces, moves or
-//! removes one. Docker's own restart policy covers a door that ran and died; this covers
-//! the ones it does not.
+//! stop from being undone by it. It starts an existing holder or Caddy, or restarts a Caddy or
+//! connector left in its owner's old network, and never creates, replaces, moves or removes
+//! one. Docker's own restart policy covers a door that ran and died; this covers the ones it
+//! does not.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

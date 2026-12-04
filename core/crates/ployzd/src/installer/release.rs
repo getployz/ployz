@@ -504,13 +504,17 @@ pub(super) fn restore_previous(paths: &InstallPaths) -> Result<(), Error> {
         })
 }
 
-/// Bring the `ployz` CLI that the install script put in `bin_dir` to this daemon's release,
-/// so commands run on the Server match its daemon. Leaves an absent CLI, a newer one, and one
-/// that reports no release.
-///
-/// # Errors
-/// When the CLI's release can't be fetched, verified or put in place.
 pub async fn update_cli(bin_dir: &Path) -> Result<(), Error> {
+    let limit = super::host::INSTALL_UNITS_TIMEOUT.saturating_sub(Duration::from_secs(20));
+    timeout(limit, replace_older_cli(bin_dir))
+        .await
+        .map_err(|_| Error::Command {
+            stage: "update the ployz CLI".into(),
+            message: format!("timed out after {}s", limit.as_secs()),
+        })?
+}
+
+async fn replace_older_cli(bin_dir: &Path) -> Result<(), Error> {
     let installed = bin_dir.join("ployz");
     if !installed.is_file() {
         return Ok(());

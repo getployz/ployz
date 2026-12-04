@@ -29,8 +29,6 @@ use tokio::{
 
 const DIAL_STDIO_SOCKET_TIMEOUT: Duration = Duration::from_secs(20);
 const STDOUT_FLUSH_BOUND: Duration = Duration::from_secs(2);
-/// Under the 60 s an installer from 0.3 on gives `install-units` before it fails the upgrade.
-const CLI_UPDATE_TIMEOUT: Duration = Duration::from_secs(40);
 
 #[derive(Parser)]
 #[command(about = "Ployz Machine daemon")]
@@ -282,19 +280,12 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
     }) = &args.command
     {
         ployzd::installer::write_units(bin_dir, run_dir, systemd_dir).map_err(io::Error::other)?;
-        match tokio::time::timeout(CLI_UPDATE_TIMEOUT, ployzd::installer::update_cli(bin_dir)).await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!(
+        if let Err(error) = ployzd::installer::update_cli(bin_dir).await {
+            eprintln!(
                 "{} stays on its release: {error}",
                 bin_dir.join("ployz").display(),
                 error = ployz_core::error_chain::inline(&error),
-            ),
-            Err(_) => eprintln!(
-                "{} stays on its release: the download took over {}s",
-                bin_dir.join("ployz").display(),
-                CLI_UPDATE_TIMEOUT.as_secs(),
-            ),
+            );
         }
         return Ok(ExitCode::SUCCESS);
     }

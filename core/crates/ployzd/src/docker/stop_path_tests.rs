@@ -1,7 +1,5 @@
 //! The order of Docker calls on the paths that stop, retire, create and repair the Ingress
-//! doors, recorded against the fake Docker. Besides a Container whose start its
-//! Volume's storage refused, the Ingress Proxy is the only Container the daemon starts
-//! unasked, so these sequences are what a restructure must not change.
+//! doors, recorded against the fake Docker.
 
 use std::{
     collections::BTreeMap,
@@ -14,6 +12,7 @@ use super::{
     ContainerRuntime, Error,
     lifecycle::ContainerRequest,
     recovery::Repair,
+    refused::RefusedStarts,
     test_support::{FakeDocker, container_request, fake_runtime_with, machine},
 };
 use crate::images::DoorSpecs;
@@ -571,7 +570,7 @@ async fn a_container_an_upgrade_refused_starts_once_the_upgrade_is_over() {
         .start_refused(&gate, &[doors.holder])
         .await
         .unwrap();
-    assert_eq!(during, None);
+    assert_eq!(during, RefusedStarts::InstallationActive);
     assert!(doors.calls().is_empty());
 
     gate.clear_active("upgrade").unwrap();
@@ -581,7 +580,12 @@ async fn a_container_an_upgrade_refused_starts_once_the_upgrade_is_over() {
         .start_refused(&gate, &[doors.holder])
         .await
         .unwrap();
-    assert_eq!(after, Some(Vec::new()));
+    assert_eq!(
+        after,
+        RefusedStarts::Started {
+            still_down: Vec::new()
+        }
+    );
     assert!(
         doors
             .calls()
@@ -613,7 +617,12 @@ async fn a_container_ployz_stopped_stays_down_after_an_upgrade() {
         .await
         .unwrap();
 
-    assert_eq!(after, Some(Vec::new()));
+    assert_eq!(
+        after,
+        RefusedStarts::Started {
+            still_down: Vec::new()
+        }
+    );
     assert!(
         !doors
             .calls()
@@ -637,9 +646,11 @@ async fn a_container_an_upgrade_refused_that_still_wont_start_is_named() {
         .lifecycle()
         .start_refused(&gate, &[doors.holder])
         .await
-        .unwrap()
         .unwrap();
 
+    let RefusedStarts::Started { still_down: down } = down else {
+        panic!("no installation is active");
+    };
     let names: Vec<_> = down
         .iter()
         .map(|still| {
@@ -674,7 +685,12 @@ async fn a_container_whose_pool_was_missing_at_boot_starts_once_storage_answers(
         .await
         .unwrap();
 
-    assert_eq!(after, Some(Vec::new()));
+    assert_eq!(
+        after,
+        RefusedStarts::Started {
+            still_down: Vec::new()
+        }
+    );
     assert!(
         doors
             .calls()
