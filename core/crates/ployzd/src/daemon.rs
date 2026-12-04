@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{FutureExt as _, TryStreamExt as _};
+use futures_util::FutureExt as _;
 use ployz_core::{
     CORROSION_API_ADDRESS, LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT,
     startup_refusal::StartupRefusal,
@@ -22,7 +22,7 @@ use tokio::{
     sync::watch,
     task::JoinHandle,
 };
-use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+use tokio_stream::wrappers::UnixListenerStream;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
@@ -447,11 +447,8 @@ impl Daemon {
                         rpc_server()
                             .serve_with_incoming_shutdown(
                                 tcp_machine_api.clone(),
-                                TcpListenerStream::new(listener).inspect_ok(|stream| {
-                                    if let Err(error) = stream.set_nodelay(true) {
-                                        tracing::warn!(%error, "mesh connection keeps Nagle on");
-                                    }
-                                }),
+                                tonic::transport::server::TcpIncoming::from(listener)
+                                    .with_nodelay(Some(true)),
                                 shutdown.clone().cancelled_owned(),
                             )
                             .await
