@@ -28,8 +28,6 @@ export function usePreviewRule(organizationSlug: string, query: PreviewRuleQuery
   return useQuery({ ...options, staleTime: Infinity, queryFn: query ? options.queryFn : skipToken, placeholderData: keepPreviousData });
 }
 
-const DRAFTED_ONCE = { retry: false, staleTime: Infinity, gcTime: 0 } as const;
-
 export function usePreviewRuleDraft(input: {
   readonly organizationSlug: string;
   readonly queryClient: QueryClient;
@@ -41,7 +39,7 @@ export function usePreviewRuleDraft(input: {
   return useQuery({
     queryKey: ["preview-rule-draft", input.organizationSlug, input.query, input.servers, input.view],
     queryFn: () => draftPreviewRule(input),
-    ...DRAFTED_ONCE,
+    staleTime: Infinity, gcTime: 0, retry: false,
   });
 }
 

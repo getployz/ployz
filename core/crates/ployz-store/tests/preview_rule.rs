@@ -13,12 +13,13 @@ use ployz_core::{
 };
 use ployz_store::testing::backend;
 use ployz_store::{
-    Actor, AddDomain, Admit, AuthorizedRepository, ClusterDomain, ClusterDomainStatus, ConfigStore,
-    CreateEnvironment, CreateGitService, CreateProject, CreateService, CreateVolume, Deploy,
-    DeployPullRequestPreview, DeploymentId, DomainEvidence, Edit, EnvironmentId, EnvironmentName,
-    EnvironmentRef, Hostname, Mount, NotDeployed, OrganizationId, PreviewOutcome, PreviewRuleQuery,
-    PreviewsQuery, ProjectId, ProjectName, PullRequest, RunEvidence, RunnerId, SealingRecipient,
-    ServiceLineageId, SetPrPlan, SettingPath, Signers, SystemEvent, Trusted, VolumeId, VolumeName,
+    Actor, AddDomain, Admit, AuthorizedRepository, BranchHead, ClusterDomain, ClusterDomainStatus,
+    ConfigStore, CreateEnvironment, CreateGitService, CreateProject, CreateService, CreateVolume,
+    Deploy, DeployPullRequestPreview, DeploymentId, DomainEvidence, Edit, EnvironmentId,
+    EnvironmentName, EnvironmentRef, Hostname, Mount, NotDeployed, OrganizationId, PreviewOutcome,
+    PreviewRuleQuery, PreviewsQuery, ProjectId, ProjectName, PullRequest, RunEvidence, RunnerId,
+    SealingRecipient, ServiceLineageId, SetPrPlan, SettingPath, Signers, SystemEvent, Trusted,
+    VolumeId, VolumeName,
 };
 
 const PINNED: &str =
@@ -483,6 +484,57 @@ fn a_preview_runs_a_tagged_image_as_the_digest_its_rule_pins() {
         Some(&serde_json::json!("db")),
         "{refused:?}"
     );
+}
+
+#[test]
+fn a_live_preview_runs_the_digest_its_rule_pins_now_at_its_next_push() {
+    let digest = |n: char| format!("postgres:18@sha256:{}", n.to_string().repeat(64));
+    let (store, who) = shop_running("postgres:18");
+    sign_previews_pinning(
+        &store,
+        &who,
+        serde_json::json!({"postgres:18": digest('2')}),
+    );
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    sign_previews_pinning(
+        &store,
+        &who,
+        serde_json::json!({"postgres:18": digest('3')}),
+    );
+    let pushed = store
+        .system(
+            &who.organization,
+            &SystemEvent::BranchHead(BranchHead {
+                repository_id: backend::repo_id(11),
+                branch: backend::git_branch("search-5"),
+                base: None,
+                head: Some(backend::sha("2222222222222222222222222222222222222222")),
+                changed: None,
+            }),
+            &cloud(),
+        )
+        .unwrap();
+    let ployz_store::Written::Automated(pushed) = pushed else {
+        panic!("a push writes Automated");
+    };
+    let admitted = pushed
+        .admitted
+        .first()
+        .expect("the push redeploys the preview");
+    let claimed = store
+        .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let db = (claimed.intent.target.iter())
+        .find(|spec| spec.name.as_str() == "db")
+        .unwrap();
+    assert_eq!(db.container.image, digest('3'));
 }
 
 /// A start-from setting changed since the rule was signed: deploying a preview is refused

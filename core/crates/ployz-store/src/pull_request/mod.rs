@@ -986,9 +986,9 @@ fn create(
     who: &Actor,
     start: &Environment,
     (event, trusted, preview): (&PullRequest, &Trusted, &PreviewNamespace),
-    (approval, rule): (Option<&Signed<CommitApproval>>, &AutoDeployRule),
+    approval: Option<&Signed<CommitApproval>>,
 ) -> Result<Option<automation::Deploy>, RpcError> {
-    let Some(made) = make(tx, who, start, (event, trusted, preview), rule)? else {
+    let Some(made) = make(tx, who, start, (event, trusted, preview))? else {
         return Ok(None);
     };
     let Made {
@@ -1078,7 +1078,6 @@ fn make(
     who: &Actor,
     start: &Environment,
     (event, trusted, preview): (&PullRequest, &Trusted, &PreviewNamespace),
-    rule: &AutoDeployRule,
 ) -> Result<Option<Made>, RpcError> {
     let working = &start.working;
     let ours = |source: &ServiceSource| source.builds_repository(event.repository_id.get());
@@ -1102,7 +1101,6 @@ fn make(
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
-    crate::auto_rule::pin_covered_images(rule, &mut environment.working);
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
     // deploy on push whatever the start-from's says; wait for CI and watch paths stay.

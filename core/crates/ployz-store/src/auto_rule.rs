@@ -1,6 +1,6 @@
 use ployz_core::authority::{
-    AutoDeployRule, Births, BuildPolicy, PlannedVolumes, RuleBasis, RuleId, RuleSource,
-    SealedDigest, Signed,
+    AutoDeployRule, Births, BuildPolicy, PinnedService, PlannedVolumes, RuleBasis, RuleId,
+    RuleSource, SealedDigest, Signed,
     rule::{preview_template, template},
     rule_draft::{RuleImageView, RuleSourceView},
     version_draft::{SourceNeed, source_need},
@@ -687,15 +687,12 @@ pub(crate) fn approved(
         .collect()
 }
 
-pub(crate) fn pin_covered_images(rule: &AutoDeployRule, intent: &mut SavedEnvironmentIntent) {
-    let Some(preview) = &rule.preview else {
-        return;
-    };
+pub(crate) fn pin_covered_images(pinned: &[PinnedService], intent: &mut SavedEnvironmentIntent) {
     for service in &mut intent.services {
         let ServiceSource::Image { image, .. } = &mut service.config.source else {
             continue;
         };
-        if let Some(runs) = (preview.pinned.iter())
+        if let Some(runs) = (pinned.iter())
             .find(|pinned| pinned.name == service.config.private_dns)
             .and_then(|pinned| pinned.runs(image))
         {
