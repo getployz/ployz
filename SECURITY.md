@@ -26,9 +26,9 @@ Ployz runs your workloads on **your own Servers**. **Ployz Cloud** stores your c
 
 The property everything else rests on:
 
-> **Ployz Cloud, or anyone holding only a Cloud credential, can't make your Servers run code, read your secrets or Volumes, or reach the host, unless a key your Servers trust signed that exact change.**
+> **Ployz Cloud, or anyone holding only a Cloud credential, can't make your Servers read your secrets or Volumes, or reach the host, unless a key your Servers trust signed that change or a rule that covers it.**
 
-Your Servers trust two kinds of key: a **Device** (the key on a computer you approved with `ployz device approve`) and the keys you chose when you set the cluster up. A passkey approves changes in the dashboard. Everything else (agent tokens, CI keys, Cloud sessions) acts in Cloud and needs a trusted signer's approval to reach your Servers.
+Your Servers trust two kinds of key: a **Device** (the key on a computer you approved with `ployz device approve`) and the keys you chose when you set the cluster up. A passkey approves changes in the dashboard. A CI key is trusted only to ship a new image of a version a trusted key already signed. Everything else (agent tokens, Cloud sessions) acts in Cloud and needs a trusted signer's approval to reach your Servers.
 
 ## Who can already do what
 
@@ -45,7 +45,7 @@ The severity of a report depends on which of these boundaries it crosses.
 ## In scope
 
 - Someone who isn't signed in reads or changes data, or runs code.
-- **Ployz Cloud, or a Cloud-only credential (session, agent token, CI key), gets a Server to run a workload, open a secret or Volume, or reach the host without a trusted signature for that change.** This is the one we most want to hear about.
+- **Ployz Cloud, or a Cloud-only credential (session, agent token), gets a Server to run a workload that opens a secret or Volume or reaches the host, without a trusted signature for that change.** This is the one we most want to hear about.
 - A CI key changes anything beyond the image of a signed version, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.
@@ -75,7 +75,7 @@ If you can reach one of these with less privilege, it's in scope at a higher sev
 - **An approved Device has full access.** There's no partial Device. Approving a computer, including one an agent drives, gives it everything on those Servers. Remove it with `ployz device rm`.
 - **Agent detection is a convenience, not a boundary.** Permission rules for agents running on your own computer rely on detecting the agent harness, and an agent can hide that. Rules for remote agents and CI keys are enforced by credential.
 - **Root on one Server reaches the whole cluster.** Each Server holds the cluster's sealing key and can relay a Device approval to the other Servers.
-- **A Git Service's image is whatever your own Server builds from the signed commit and recipe.** Floating base-image tags and package registries are trusted at build time.
+- **A Git Service's image is whatever your own Server, or GitHub Actions in your repository, builds from the signed commit and recipe.** Floating base-image tags and package registries are trusted at build time.
 - **Approving is your call.** If you sign or approve a change that runs hostile code, Ployz runs it.
 
 ## Severity
