@@ -137,7 +137,6 @@ export function renameReferences(text: string, owner: string, service: string, k
 const SERVICE_VARIABLE = /^([^.]+)\.env\.([^.]+)$/u;
 const isText = Schema.is(Schema.String);
 
-/** The variables of `view` that reference variable `key` of Service `service`, as `SERVICE.KEY`: what a rename switches. */
 export function variableReferrers(view: EnvironmentView, service: string, key: string): string[] {
   return view.settings.flatMap(({ path, value }) => {
     const [, owner, own] = SERVICE_VARIABLE.exec(path) ?? [];

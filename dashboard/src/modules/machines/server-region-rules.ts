@@ -3,7 +3,6 @@ import { firstServerRegion as firstRegion, parseRegion, parseRegionName } from "
 import { Schema } from "effect";
 import { DEFAULT_REGION, regionName, type RegionOption } from "#/modules/machines/server-regions";
 
-/** The Engine's one region key rule, here as the SDK's `parseRegion` runs it. */
 export const REGION_RULE = "A region is up to 63 letters, digits, hyphens, underscores and dots.";
 
 export function isRegionKey(value: string): boolean {
@@ -19,7 +18,6 @@ export const RegionSchema = Schema.String.check(Schema.makeFilter<string>((value
 
 const NAME_RULE = "A region’s name is 1 to 40 characters on one line.";
 
-/** Why `name` can't be a region's name, in the Engine's rule, or null when it can. */
 export function regionNameProblem(name: string): string | null {
   try {
     parseRegionName(name);
@@ -29,28 +27,16 @@ export function regionNameProblem(name: string): string | null {
   }
 }
 
-/**
- * Each distinct Server `region` label that is a region, plus the default region, which a Server can join before any
- * Server is in it. A label that is no region (`eu/west`, from an older Ployz) is left out, as the Engine leaves it.
- */
 export function regionLabels(machines: readonly { readonly region: string | null }[]): string[] {
   return [...new Set([DEFAULT_REGION, ...machines.flatMap(({ region }) => region === null || !isRegionKey(region) ? [] : [region])])].sort();
 }
 
-/**
- * The region a new Environment runs in, by the Engine's one rule, which this hands every Server to: that of the
- * Cluster's first Server, in lowercase as placement reads it. A Server with no region is in default.
- */
 export function firstServerRegion(
   machines: readonly { readonly subnet: string | null; readonly joinedAt: number | null; readonly region: string | null }[],
 ): string {
   return firstRegion(machines.map(({ subnet, joinedAt, region }) => ({ subnet, joined: joinedAt, region })));
 }
 
-/**
- * Every region there is with its Servers: each a Server is in, each given a name, and each of `kept`. One with no
- * Servers is listed too, so a choice can say why it can't be made.
- */
 export function regionOptions(
   machines: readonly { readonly name: string; readonly region: string | null }[],
   names: readonly NamedRegion[] | undefined,

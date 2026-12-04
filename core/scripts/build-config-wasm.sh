@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Regenerate the SDK's only config implementation: the pure Rust rules as WASM, with wasm-bindgen's loader beside it.
 set -euo pipefail
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_dir"
