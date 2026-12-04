@@ -103,6 +103,8 @@ export function CanvasFlow({
   useKeyboardFocusModality();
   useRefitOnWidthChange(flowReady && !focusNode);
   const creator = useCanvasCreator(getViewportCenter);
+  const [serviceCreatorOpened, setServiceCreatorOpened] = useState(false);
+  if (creator.open === "service" && !serviceCreatorOpened) setServiceCreatorOpened(true);
   const openCreated = useOpenCreatedService(params);
   const createBlankService = useBlankServiceCreator(params, environmentId);
   const createVolume = useVolumeCreator(params.organizationSlug, environmentId);
@@ -165,7 +167,7 @@ export function CanvasFlow({
 
       <StoreBottomBar store={store} />
 
-      <Suspense>
+      {serviceCreatorOpened && <Suspense>
         <ServiceCreatorDialog
           open={creator.open === "service"}
           onOpenChange={(open) => creator.setOpen("service", open)}
@@ -179,7 +181,7 @@ export function CanvasFlow({
             if (stillHere) await openCreated(created);
           }}
         />
-      </Suspense>
+      </Suspense>}
       <VolumeCreatorDialog
         organizationSlug={params.organizationSlug}
         open={creator.open === "volume"}
