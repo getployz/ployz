@@ -28,6 +28,7 @@ import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { session } from "#/modules/identity/tables";
 import { recordUpgradeAttempt } from "#/modules/server-upgrade/server-upgrade.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
+import { ownedNamespaces } from "#/modules/config-store/store-namespaces.server";
 import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
@@ -760,7 +761,7 @@ describe("callCloud", () => {
       const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
       const services = yield* storeTestCloud({ inngest });
       const userId = yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
-      const caller: Caller = { ...member, userId };
+      const caller: Caller = { ...member, userId, via: "cli" };
       const set = {
         action: "set_server",
         server: { machine: MACHINE, name: "web-2" },
@@ -932,6 +933,56 @@ describe("callCloud", () => {
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* removals).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
       expect(send).toHaveBeenCalledTimes(1);
+    }));
+
+  // Catches an agent draining a Server, or turning its services off, with no person; or a CI key draining the last
+  // Server that takes services, after which every deploy places nothing.
+  it.live("makes an agent's drain or services off a proposal, and refuses a CI key's drain that leaves a service nowhere to run", () =>
+    Effect.gen(function* () {
+      const { services, drizzle, caller: agent, send } = yield* deployedWeb;
+      const [owned] = yield* ownedNamespaces(ORGANIZATION).pipe(Effect.provide(services));
+      const machine = (id: MachineId, name: string, acceptsServices: boolean) => ({
+        membership: "up", heard: "answered", machine: { id, name, accepts_services: acceptsServices, accepts_ingress: false, public_ip: null, runtime: { running_builds: 0 } },
+      });
+      const cluster = (otherTakesServices: boolean) => runtime({
+        status: "connected",
+        connected: asTestDouble<PloyzSession>()({
+          runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+            incomplete: [],
+            machines: [machine(MACHINE, "fra-1", true), machine(OTHER_MACHINE, "fra-2", otherTakesServices)],
+            services: [{
+              identity: `${owned ?? expect.fail("no namespace")}/web`,
+              containers: [{ kind: "service_container", machine_id: MACHINE, created_at_unix_nanos: 1, resolved_spec: { mode: { mode: "replicated" }, volumes: [] } }],
+            }],
+            volumes: [],
+            certificates: [],
+          })),
+        }),
+      }, []);
+      const server = { machine: MACHINE, name: "fra-1" as MachineName };
+      const drain = (attempt: string): Act => ({ attempt: attempt.repeat(32), digest: "d".repeat(64), action: { action: "drain", server } });
+      const servicesOff: Act = {
+        attempt: "3".repeat(32),
+        digest: "d".repeat(64),
+        action: { action: "set_server", server, accepts_builds: null, accepts_services: false, accepts_ingress: null, build_concurrency: { action: "keep" } },
+      };
+      const proposed = expect.objectContaining({ code: "conflict", details: expect.objectContaining({ proposal_id: expect.any(String) }) });
+
+      expect(yield* callCloud(agent, { act: drain("1") }).pipe(cluster(true), Effect.provide(services))).toEqual({ ok: false, refusal: proposed });
+      expect(yield* callCloud(agent, { act: servicesOff }).pipe(cluster(true), Effect.provide(services))).toEqual({ ok: false, refusal: proposed });
+      expect((yield* drizzle.select().from(operationProposals)).flatMap((row) => row.steps.filter(isCall).map((step) => step.title)))
+        .toEqual(expect.arrayContaining(["Drain fra-1", "Change fra-1"]));
+      expect(yield* drizzle.select().from(serverDrainAttempt)).toEqual([]);
+
+      const ci: Caller = { ...agent, via: "cli", credential: { kind: "token", id: "t", grant: { permissions: null, environment: null }, made: "cli" } };
+      expect(yield* callCloud(ci, { act: drain("2") }).pipe(cluster(false), Effect.provide(services)))
+        .toEqual({ ok: false, refusal: expect.objectContaining({ code: "forbidden", message: expect.stringContaining("no other Server takes") }) });
+      expect(yield* drizzle.select().from(serverDrainAttempt)).toEqual([]);
+
+      const person: Caller = { ...agent, via: "cli" };
+      expect(yield* callCloud(person, { act: drain("4") }).pipe(cluster(false), Effect.provide(services)))
+        .toEqual({ ok: true, value: expect.objectContaining({ run: "drain fra-1", state: "accepted" }) });
+      expect(send).toHaveBeenCalled();
     }));
 
   // Catches an unreadable Environment answering a Volume lookup with an opaque internal error.

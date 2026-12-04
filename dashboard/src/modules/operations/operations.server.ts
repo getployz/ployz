@@ -12,7 +12,7 @@ import { requestNamespaceCleanup } from "#/modules/machines/namespace-cleanup.se
 import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
-import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
+import { drainRefusal, planClean, planDrain, planRemove, planSet } from "#/modules/machines/server-operations.server";
 import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
@@ -75,6 +75,14 @@ const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place:
     ...(asked.protected !== undefined && { protected: true }),
   }));
 });
+
+/**
+ * A drain, or turning services off, takes a Server out of placement: an agent's asks a person, and anyone's that
+ * `strands` what runs there, leaving it no other Server, is a person's to make.
+ */
+const outOfPlacement = (caller: Caller, asked: OperationAsked, strands: readonly string[]): OperationAsked =>
+  caller.via === "agent" || strands.length > 0 ? { ...asked, alwaysAsks: true } : asked;
+
 const actor = (caller: Caller) => ({ userId: caller.userId, organizationId: caller.organization.id, credential: caller.credential });
 
 /**
@@ -114,7 +122,7 @@ export const drainServer = (caller: Caller, machineId: MachineId, call: Operatio
     const refusal = drainRefusal(plan);
     if (refusal !== null) return yield* refusal;
     return yield* admitOperation(caller.organization.id, request, Effect.gen(function* () {
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server drain ${plan.name}` });
+      const gated = yield* gate(caller, call, outOfPlacement(caller, { ...plan, ployz: `ployz server drain ${plan.name}` }, plan.strands));
       if (!gated.ok) return refused(gated.refusal);
       return (attemptId: string) => requestCliServerDrain(actor(caller), {
         attemptId, machineId, targets: plan.targets, planDigest: operationDigest(plan), approved: call.approved === operationDigest(plan), serverName: serverName || plan.name,
@@ -133,9 +141,12 @@ export const upgradeServer = (
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
   holding(caller, OPERATIONS["server.set"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
-    const plan = change.acceptsIngress === false ? yield* planIngressOff(caller.organization.id, machineId, change) : null;
+    const servicesOff = change.acceptsServices === false;
+    const plan = change.acceptsIngress === false || (servicesOff && caller.via === "agent") ? yield* planSet(caller.organization.id, machineId, change) : null;
     if (plan !== null) {
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server set ${plan.name} --accepts-ingress=false` });
+      const off = [change.acceptsIngress === false && "--accepts-ingress=false", servicesOff && "--accepts-services=false"].filter((flag) => flag !== false);
+      const asked = { ...plan, ployz: `ployz server set ${plan.name} ${off.join(" ")}` };
+      const gated = yield* gate(caller, call, servicesOff ? outOfPlacement(caller, asked, []) : asked);
       if (!gated.ok) return refused(gated.refusal);
     }
     return yield* planKeyedServerPolicyChange(caller, machineId, change);

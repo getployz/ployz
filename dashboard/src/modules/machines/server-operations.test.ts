@@ -5,7 +5,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { operationDigest } from "#/modules/operations/gate.server";
 import { Effect, Layer } from "effect";
 import { CloudStore, ConfigStoreOpenFailure } from "#/modules/config-store/store-sdk.server";
-import { cleanPlan, drainPlan, drainRefusal, forgetLoses, ingressOffPlan, nameLostVolumes, removePlan, volumeLabels } from "#/modules/machines/server-operations.server";
+import { cleanPlan, drainPlan, drainRefusal, forgetLoses, setPlan, nameLostVolumes, removePlan, volumeLabels } from "#/modules/machines/server-operations.server";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 
 const here = "a".repeat(32);
@@ -48,7 +48,7 @@ const frame = (services: Record<string, Slot[]>, unanswered: string[] = [], answ
   });
   return asTestDouble<RuntimeView>()({
     machines: [here, there].map((id) => ({
-      machine: { id, name: id === here ? "fra-1" : "fra-2" },
+      machine: { id, name: id === here ? "fra-1" : "fra-2", accepts_services: true },
       heard: unanswered.includes(id) ? "unanswered" : answered.includes(id) ? "answered" : undefined,
     })),
     services: listed,
@@ -76,10 +76,20 @@ describe("drainPlan", () => {
       targets: ["shop/db", "shop/web"],
       moves: ["shop/web"],
       globals: [],
+      strands: [],
       heard: "answered",
       data: { "shop/db": { kind: "stays", why: "it uses a folder or a Docker volume here" } },
     });
     expect(plan === null ? "no plan" : drainRefusal(plan)).toBeNull();
+  });
+
+  // Catches a drain of the last Server that takes services read as harmless, after which every deploy places nothing.
+  it("strands what it would move when no other Server that answers takes services", () => {
+    const observed = frame({ "shop/web": [{ machine: here }] });
+    const off = { ...observed, machines: observed.machines.map((row) => row.machine.id === there ? { ...row, machine: { ...row.machine, accepts_services: false } } : row) };
+    expect(drainPlan(off, new Set(["shop"]), here)?.strands).toEqual(["shop/web"]);
+    expect(drainPlan(frame({ "shop/web": [{ machine: here }] }, [there]), new Set(["shop"]), here)?.strands).toEqual(["shop/web"]);
+    expect(drainPlan(observed, new Set(["shop"]), here)?.strands).toEqual([]);
   });
 
   // Catches a Global no Project owns slipping past Cloud's gate, which the Engine refuses, as it refuses every one.
@@ -266,7 +276,7 @@ describe("forgetLoses", () => {
   });
 });
 
-describe("ingressOffPlan", () => {
+describe("setPlan", () => {
   const off = { acceptsIngress: false } as const;
   const web = (
     ingress: { here: readonly [boolean, string | null]; there: readonly [boolean, string | null] },
@@ -283,7 +293,7 @@ describe("ingressOffPlan", () => {
 
   it("turning web traffic off on the last Server that takes it removes every domain, once each, in a stable order", () => {
     for (const there of [[false, "203.0.113.2"], [true, null]] as const) {
-      expect(ingressOffPlan(web({ here: [true, "203.0.113.1"], there }), here, off)).toEqual({
+      expect(setPlan(web({ here: [true, "203.0.113.1"], there }), here, off)).toEqual({
         subject: `server:${here}`,
         verb: "set",
         name: "fra-1",
@@ -298,31 +308,31 @@ describe("ingressOffPlan", () => {
 
   it("removes every domain when the only other Server that takes web traffic is offline or unknown", () => {
     for (const membership of ["down", "left", "unknown"]) {
-      expect(ingressOffPlan(web({ here: [true, "203.0.113.1"], there: [true, "203.0.113.2"] }, membership), here, off)?.effects.map(({ name }) => name))
+      expect(setPlan(web({ here: [true, "203.0.113.1"], there: [true, "203.0.113.2"] }, membership), here, off)?.effects.map(({ name }) => name))
         .toEqual(["api.example.com", "shop.example.com"]);
     }
   });
 
   it("removes every domain when the only other Server that takes web traffic reads up but its daemon doesn't answer", () => {
-    expect(ingressOffPlan(web({ here: [true, "203.0.113.1"], there: [true, "203.0.113.2"] }, "up", [there]), here, off)?.effects.map(({ name }) => name))
+    expect(setPlan(web({ here: [true, "203.0.113.1"], there: [true, "203.0.113.2"] }, "up", [there]), here, off)?.effects.map(({ name }) => name))
       .toEqual(["api.example.com", "shop.example.com"]);
   });
 
   it("removes nothing while another online Server with a public IP takes web traffic, or when this one serves none", () => {
     for (const membership of ["up", "suspect"]) {
-      expect(ingressOffPlan(web({ here: [true, "203.0.113.1"], there: [true, "203.0.113.2"] }, membership), here, off)?.effects).toEqual([]);
+      expect(setPlan(web({ here: [true, "203.0.113.1"], there: [true, "203.0.113.2"] }, membership), here, off)?.effects).toEqual([]);
     }
-    expect(ingressOffPlan(web({ here: [false, "203.0.113.1"], there: [false, null] }), here, off)?.effects).toEqual([]);
-    expect(ingressOffPlan(web({ here: [true, null], there: [false, null] }), here, off)?.effects).toEqual([]);
+    expect(setPlan(web({ here: [false, "203.0.113.1"], there: [false, null] }), here, off)?.effects).toEqual([]);
+    expect(setPlan(web({ here: [true, null], there: [false, null] }), here, off)?.effects).toEqual([]);
   });
 
   it("previews the whole change, so web off approves nothing else the change carries", () => {
     const frame = web({ here: [true, "203.0.113.1"], there: [false, null] });
     const digest = (change: ServerPolicyChange) => {
-      const plan = ingressOffPlan(frame, here, change);
+      const plan = setPlan(frame, here, change);
       return plan === null ? expect.fail("no plan") : operationDigest(plan);
     };
-    expect(ingressOffPlan(frame, here, { ...off, acceptsBuilds: false, buildConcurrency: 2 })?.preview)
+    expect(setPlan(frame, here, { ...off, acceptsBuilds: false, buildConcurrency: 2 })?.preview)
       .toEqual({ server: here, accepts_ingress: false, accepts_builds: false, build_concurrency: { action: "set", value: 2 } });
     const others: ReadonlyArray<ServerPolicyChange> = [
       { ...off, acceptsBuilds: false },
@@ -334,7 +344,7 @@ describe("ingressOffPlan", () => {
   });
 
   it("is null for a Server the frame doesn't hold", () => {
-    expect(ingressOffPlan(web({ here: [true, "203.0.113.1"], there: [false, null] }), "c".repeat(32), off)).toBeNull();
+    expect(setPlan(web({ here: [true, "203.0.113.1"], there: [false, null] }), "c".repeat(32), off)).toBeNull();
   });
 });
 

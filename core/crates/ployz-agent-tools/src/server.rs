@@ -341,7 +341,7 @@ impl Tool for ServerDrain {
     const NAME: &'static str = "server_drain";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Drain a Server";
-    const DESCRIPTION: &'static str = "Move Services off a Server right away and stop it accepting new ones. A Service with a Volume there stays. A Service that runs on every Server stops running there, which asks a human to approve when no other Server runs it. Returns the run and what stayed.";
+    const DESCRIPTION: &'static str = "Move Services off a Server and stop it accepting new ones, once a human approves it. A Service with a Volume there stays. Returns the run and what stayed.";
     const GATE: Gate = Gate::Cloud;
     // A second call joins the Drain still running, and after it finds nothing
     // left to move.
@@ -366,7 +366,7 @@ tool_input! {
         /// Whether builds run there. Omit to keep it.
         #[serde(default)]
         accepts_builds: Option<bool>,
-        /// Whether Services are placed there. With false, what runs stays until a Drain or the next deploy moves it. Omit to keep it.
+        /// Whether Services are placed there. With false, what runs stays until a Drain or the next deploy moves it, and a human approves it first. Omit to keep it.
         #[serde(default)]
         accepts_services: Option<bool>,
         /// false turns web traffic off there. true fails: a human turns it on from the dashboard or a terminal.

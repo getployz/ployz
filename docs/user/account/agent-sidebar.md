@@ -183,8 +183,8 @@ runs the step. Your servers don't, so these steps rely on Ployz Cloud itself bei
   "save, accepting the volume loss", and only in the same project and environment.
 - **Deploys and interruptions ask.** Every deploy the agent starts waits for you, even one that
   only rolls out a new image, changes variables or scales a service. A stop or restart waits on a
-  **Proposal** card, and so does anything else that removes something. Starting a service never
-  asks, and neither does draining or upgrading a server.
+  **Proposal** card, and so does draining a server, turning its services off, or anything else
+  that removes something. Starting a service never asks, and neither does upgrading a server.
 - **You approve one plan.** If the environment changes before you approve a deploy, the page says
   so, and the agent asks again about the new one.
 - **Asking is always on.** No setting turns it off. See
