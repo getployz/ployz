@@ -164,6 +164,7 @@ impl OutputScrub {
             },
             other @ (Outcome::Images { .. }
             | Outcome::FreeImages { .. }
+            | Outcome::Source { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. }
             | Outcome::CapabilitiesChecked { .. }) => other,

@@ -1040,7 +1040,7 @@ async fn upload_timeout_stops_before_execution_and_releases_admission() {
         ReceiverStream::new(receiver),
         Runner::new(policy, Default::default()).unwrap(),
         crate::sealed_env::SealingKeyStore::default(),
-        ployz_build::Access::Full,
+        super::Caller::Full,
     );
     assert!(matches!(
         remote::decode::<Event>(&responses.next().await.unwrap().unwrap()).unwrap(),

@@ -99,6 +99,27 @@ pub enum Input {
     Data(Vec<u8>),
     Finish,
     Cancel,
+    /// Build a source a person signed. The Server fetches the commit from GitHub and
+    /// captures it itself; no Entry or Data follows, only a Cancel.
+    Source(Box<SourceBuild>),
+}
+
+/// What a Server needs to build one Git Service from a commit it fetches itself. Only
+/// `source` and `versions` are the person's word: the Server checks the deployment it
+/// captures against them, and builds nothing they don't sign.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceBuild {
+    pub namespace: ployz_core::Namespace,
+    pub service: ployz_core::ServiceName,
+    pub source: ployz_core::authority::SignedSource,
+    pub versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
+    /// The frozen deployment the Store's runner prepares from.
+    pub deployment: serde_json::Value,
+    /// Platforms the image must carry. Empty builds the Server's own.
+    pub platforms: Vec<String>,
+    /// A token that may read the repository. `None` reads a public repository.
+    pub reader: Option<ployz_core::GithubToken>,
 }
 
 /// Admission, observed progress, or the terminal host report.
@@ -128,6 +149,13 @@ pub enum Outcome {
     FreeImages {
         machine_id: MachineId,
         images: Vec<FreeImage>,
+    },
+    /// The image a source Build made, and the Server's answer that binds it to the
+    /// source.
+    Source {
+        machine_id: MachineId,
+        image: BuiltImage,
+        built: ployz_core::authority::SourceBuilt,
     },
     Validated {
         machine_id: MachineId,
@@ -223,6 +251,7 @@ impl Outcome {
             Self::CapabilitiesChecked { .. }
             | Self::Images { .. }
             | Self::FreeImages { .. }
+            | Self::Source { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => None,
         }
@@ -236,6 +265,7 @@ impl Outcome {
             Self::CapabilitiesChecked { .. }
             | Self::Images { .. }
             | Self::FreeImages { .. }
+            | Self::Source { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => {}
         }

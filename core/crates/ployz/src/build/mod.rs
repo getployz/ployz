@@ -89,6 +89,7 @@ impl TryFrom<Outcome> for RemoteBuildFailure {
             outcome @ (Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
             | Outcome::FreeImages { .. }
+            | Outcome::Source { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. }) => Err(outcome),
         }

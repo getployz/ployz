@@ -1782,6 +1782,7 @@ macro_rules! fleet_service {
             type ExecStream = FrameStream;
             type BuildStream = FrameStream;
             type BuildFreeStream = FrameStream;
+            type BuildSourceStream = FrameStream;
             type TailLogsStream = FrameStream;
             type RuntimeChangesStream = FrameStream;
             type EnsureContainerStream = FrameStream;

@@ -362,9 +362,11 @@ impl Upload {
                 self.state = UploadState::Finished;
                 Ok(())
             }
-            Input::Check(_) | Input::Start(_) | Input::Cancel | Input::Data(_) => {
-                Err("unexpected Build upload frame".into())
-            }
+            Input::Check(_)
+            | Input::Start(_)
+            | Input::Cancel
+            | Input::Data(_)
+            | Input::Source(_) => Err("unexpected Build upload frame".into()),
         }
     }
 

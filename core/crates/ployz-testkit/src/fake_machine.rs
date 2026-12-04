@@ -181,6 +181,7 @@ macro_rules! fake_machine {
             type ExecStream = FakeStream;
             type BuildStream = FakeStream;
             type BuildFreeStream = FakeStream;
+            type BuildSourceStream = FakeStream;
             type TailLogsStream = FakeStream;
             type RuntimeChangesStream = FakeStream;
             type EnsureContainerStream = FakeStream;

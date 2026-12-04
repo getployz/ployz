@@ -506,6 +506,7 @@ fn validate_outcome(
                 Outcome::CapabilitiesChecked { .. }
                 | Outcome::Images { .. }
                 | Outcome::FreeImages { .. }
+                | Outcome::Source { .. }
                 | Outcome::Validated { .. }
                 | Outcome::Published { .. },
                 _,
