@@ -39,7 +39,7 @@ use super::machine_calls::{
 };
 use gens::Gens;
 pub(crate) use gens::Start;
-use health::wait_healthy;
+use health::{Expected, Started, wait_healthy};
 use hooks::run_hook;
 use publish::{
     Done, GappedPublishes, GroupCopies, ListedPublishes, Permission, Published, Retiring, Switch,
@@ -307,7 +307,9 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let slots = Slots::new(run, &plan.namespace, operations);
     let progress = Progress::new(plan.pending_rows(), tx);
     progress.emit();
-    let client = RestartTolerant::new(client, cancellation);
+    let facts = plan.facts();
+    let client = RestartTolerant::new(client, cancellation)
+        .warning_of_unanswered_reads(&progress, &facts.machine_names);
     let mut completed = BTreeSet::new();
     let tasks = operations
         .iter()
@@ -338,7 +340,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut restoring = FuturesUnordered::new();
     let mut restored = BTreeSet::new();
     let auth = plan.registry_logins();
-    let holders = &ImageHolders::default();
+    let holders = &ImageHolders::hinted_by(plan.facts().image_hints.clone());
     let mut pulling_step =
         (!pulls.is_empty()).then(|| progress.step(StepName::PullingImages, None));
     let mut pull_failed = false;
@@ -381,6 +383,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     }))
                 }
                 Action::Publish(group, service) => {
+                    let dependent_servers = schedule.dependent_servers_of(&service);
                     let service = QualifiedService::new(plan.namespace.clone(), service);
                     let new = records
                         .get(&group)
@@ -398,6 +401,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             service: &service,
                             new,
                             old,
+                            dependent_servers,
                         };
                         let published = publish_group(
                             client,
@@ -462,6 +466,13 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 }
                 match result {
                     Ok(ran) => {
+                        if let (Some(copy), Some(spec)) = (ran.started, operation.spec()) {
+                            shared.started.record(
+                                &spec.name,
+                                copy.container_id,
+                                operation.machine_id(),
+                            );
+                        }
                         if let Some(old) = ran.held_old {
                             record.stopped.push(*old);
                         }
@@ -571,7 +582,8 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             Some(Done::Publish(group, service, published)) => {
                 let on: &[MachineId] = match &published {
                     Published::Unconfirmed(unconfirmed) => &unconfirmed.machines,
-                    Published::OutUnconfirmed { on, .. } => on,
+                    Published::DependentServersUnseen(machines)
+                    | Published::OutUnconfirmed { on: machines, .. } => machines,
                     Published::Listed
                     | Published::Gapped
                     | Published::Cancelled
@@ -607,6 +619,14 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                         let error = machine_error(
                             MachineAction::ReadRoutes,
                             RpcError::unavailable(shared.report.not_confirmed(&machines)),
+                        );
+                        ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
+                    }
+                    Published::DependentServersUnseen(machines) => {
+                        record.unread = true;
+                        let error = machine_error(
+                            MachineAction::ReadRoutes,
+                            RpcError::unavailable(shared.report.not_seen(&machines, &service)),
                         );
                         ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
                     }
@@ -1182,6 +1202,7 @@ struct Shared<'a> {
     retiring: Retiring,
     late_strays: LateStrays,
     stop_first: StopFirstSteps<'a>,
+    started: Started,
 }
 
 impl<'a> Shared<'a> {
@@ -1202,6 +1223,7 @@ impl<'a> Shared<'a> {
             retiring: Retiring::default(),
             late_strays: LateStrays::default(),
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
+            started: Started::default(),
         }
     }
 }
@@ -1255,33 +1277,49 @@ impl<'a> PlanFacts<'a> {
         }
     }
 
-    /// The Machines that can hold `service`'s copies a health wait counts: where this run
-    /// starts one, where the plan's snapshot saw one In, and where it listed nothing.
-    fn holding(&self, service: &QualifiedService) -> BTreeSet<MachineId> {
-        let started = self
+    fn expected(&self, service: &QualifiedService, started: &Started) -> Expected {
+        let started = if service.namespace == *self.namespace {
+            started.of(&service.name)
+        } else {
+            BTreeMap::new()
+        };
+        if !started.is_empty() {
+            return Expected::Started(started);
+        }
+        let retired = self
             .operations
             .iter()
-            .filter(|operation| {
-                matches!(
-                    operation,
-                    DeployOperation::RunContainer { .. } | DeployOperation::ReplaceContainer(_)
-                ) && service.namespace == *self.namespace
-                    && operation
-                        .spec()
-                        .is_some_and(|spec| spec.name == service.name)
+            .filter_map(|operation| match operation {
+                DeployOperation::StopContainer { container_id, .. }
+                | DeployOperation::RemoveContainer { container_id, .. } => Some(container_id),
+                DeployOperation::ReplaceContainer(replacement) => {
+                    Some(&replacement.old_container_id)
+                }
+                DeployOperation::PrepareVolumes { .. }
+                | DeployOperation::WaitHealthy { .. }
+                | DeployOperation::RunContainer { .. }
+                | DeployOperation::UpdateContainer(_)
+                | DeployOperation::StopHook { .. }
+                | DeployOperation::RunHook { .. }
+                | DeployOperation::RemoveVolume { .. } => None,
             })
-            .map(DeployOperation::machine_id);
-        started
-            .chain(
-                self.facts
-                    .serving
-                    .get(service)
-                    .into_iter()
-                    .flatten()
-                    .copied(),
-            )
-            .chain(self.facts.unobserved_containers.iter().copied())
-            .collect()
+            .collect::<BTreeSet<_>>();
+        let kept = self
+            .facts
+            .serving
+            .get(service)
+            .into_iter()
+            .flatten()
+            .filter(|(container_id, _)| !retired.contains(container_id))
+            .map(|(container_id, machine_id)| (*container_id, *machine_id))
+            .collect::<BTreeMap<_, _>>();
+        if !kept.is_empty() {
+            return Expected::Kept(kept);
+        }
+        if self.facts.unobserved_containers.is_empty() {
+            return Expected::Anywhere;
+        }
+        Expected::Unseen(self.facts.unobserved_containers.clone())
     }
 
     fn run(&self) -> &'a DeploymentLogId {
@@ -1303,6 +1341,10 @@ impl<'a> PlanFacts<'a> {
     /// life and no route lists them, so none is withdrawn, routed or waited on.
     fn routed(&self, service: &QualifiedService) -> bool {
         *service != QualifiedService::system_ingress()
+    }
+
+    fn publishes_hostname(&self, container_id: &ContainerId) -> bool {
+        !self.facts.without_hostname.contains(container_id)
     }
 
     /// The Service rollout removal `index` retires a copy of.
@@ -1360,8 +1402,7 @@ async fn execute_operation<C: MachineOperations>(
             index,
             progress,
             dependency,
-            &shared.plan.holding(dependency),
-            shared.plan.run(),
+            &shared.plan.expected(dependency, &shared.started),
             cancellation,
         )
         .await

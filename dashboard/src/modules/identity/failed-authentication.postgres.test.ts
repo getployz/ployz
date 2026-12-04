@@ -26,7 +26,7 @@ const inCloud = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.gen(function* 
 const goodToken = Effect.gen(function* () {
   const response = yield* handleAgentSignup("198.51.100.1");
   const body = yield* Effect.promise(() => response.json() as Promise<{ key: string }>);
-  return keyToken(Buffer.from(body.key, "hex"));
+  return keyToken(Buffer.from(body.key.replace(/^sandbox_/, ""), "hex"));
 });
 
 /** What a `ployz` API route answers `token` from `address`: 200 once it is a Caller, else the public error boundary's reply. */

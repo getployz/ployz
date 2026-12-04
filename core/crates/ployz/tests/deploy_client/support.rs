@@ -1219,15 +1219,24 @@ impl FakeMachine for DeployService {
             return Err(Status::deadline_exceeded("docker did not answer"));
         }
         let service = self.identity(&inspect.container_id);
-        let spec = spec(service.name.as_str())
-            .to_resolved(
-                ServiceId::random(),
-                ResolvedUpdateConfig {
-                    order: UpdateOrder::StartFirst,
-                    monitor_millis: None,
-                },
-            )
-            .expect("volume graph is scoped");
+        let listed = self
+            .listed_containers
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|listed| listed.container_id == inspect.container_id)
+            .map(|listed| listed.resolved_spec.clone());
+        let spec = listed.unwrap_or_else(|| {
+            spec(service.name.as_str())
+                .to_resolved(
+                    ServiceId::random(),
+                    ResolvedUpdateConfig {
+                        order: UpdateOrder::StartFirst,
+                        monitor_millis: None,
+                    },
+                )
+                .expect("volume graph is scoped")
+        });
         reply(ContainerDetails {
             image_id: None,
             last_check: None,
@@ -1562,7 +1571,10 @@ impl FakeMachine for DeployService {
         let images = self
             .builds
             .as_ref()
-            .map(|builds| builds.images(machine))
+            .map(|builds| {
+                builds.listed.lock().unwrap().push(machine);
+                builds.images(machine)
+            })
             .unwrap_or(MachineImages {
                 containerd_store: self.builds.is_some(),
                 images: Vec::new(),
@@ -1750,7 +1762,16 @@ impl FakeMachine for DeployService {
         else {
             return Err(Status::invalid_argument("expected pull_image"));
         };
-        if self.pull_failures.contains(&machine) {
+        let held = pull.policy != ployz_core::PullPolicy::Always
+            && self.builds.as_ref().is_some_and(|builds| {
+                let content = ployz_core::ImageRef::new(&pull.image).content_text();
+                builds
+                    .images(machine)
+                    .images
+                    .iter()
+                    .any(|summary| Some(summary.id.as_str()) == content)
+            });
+        if self.pull_failures.contains(&machine) && !held {
             return reply(self.pull_failure.clone());
         }
         self.image_pulls.lock().unwrap().push(ImagePullCall {

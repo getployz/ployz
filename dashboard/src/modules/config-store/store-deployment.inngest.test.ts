@@ -27,7 +27,7 @@ async function stepsOf(remove: boolean, status: "applied" | "failed" | "unknown"
     ["sweep", { deployments: [], closing: [] }],
     ["delete-orphan-mirrors", []],
   ]);
-  const ids = ["record-run", ...results.keys(), "mail-failure", "sync-uptime", "forget-run"];
+  const ids = ["record-run", ...results.keys(), "mail-failure", "sync-uptime", "forget-run", "github-starts-recorded"];
   await new InngestTestEngine({
     function: createRunStoreDeployment(new Inngest({ id: "store-deployment-order-test" })),
     events: [admitted],
@@ -73,7 +73,7 @@ describe("a Deployment whose Servers Cloud checks first", () => {
     await new InngestTestEngine({
       function: createRunStoreDeployment(new Inngest({ id: "store-deployment-servers-test" })),
       events: [admitted],
-      steps: [...results.keys(), "record-run", "servers-failed", "mail-failure", "sync-uptime", "forget-run", "delete-orphan-mirrors"]
+      steps: [...results.keys(), "record-run", "servers-failed", "mail-failure", "sync-uptime", "forget-run", "delete-orphan-mirrors", "github-starts-recorded"]
         .map((id) => ({ id, handler: () => { order.push(id); return results.get(id) ?? null; } })),
     }).execute();
     return order;
@@ -129,7 +129,7 @@ describe("a Deployment with several Git Services", () => {
     await new InngestTestEngine({
       function: createRunStoreDeployment(new Inngest({ id: "store-deployment-builds-test" }), fresh),
       events: [admitted],
-      steps: [...results.keys(), "record-run", "github-failed", "sync-uptime", "forget-run"]
+      steps: [...results.keys(), "record-run", "github-failed", "sync-uptime", "forget-run", "github-starts-recorded"]
         .map((id) => ({ id, handler: () => { ran.push(id); return results.get(id) ?? null; } })),
     }).execute();
     return ran;
@@ -141,7 +141,7 @@ describe("a Deployment with several Git Services", () => {
       ["github-open-web-0", false],
       ["github-open-api-0", false],
     ]);
-    expect(ran.filter((id) => id.startsWith("github-"))).toEqual(["github-start-round-0", "github-open-web-0", "github-open-api-0"]);
+    expect(ran.filter((id) => id.startsWith("github-"))).toEqual(["github-start-round-0", "github-starts-recorded", "github-open-web-0", "github-open-api-0"]);
     expect(ran.filter((id) => id === "run-deployment")).toHaveLength(1);
     expect(ran).not.toContain("github-failed");
   });

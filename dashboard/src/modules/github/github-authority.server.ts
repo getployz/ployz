@@ -88,6 +88,7 @@ export type GithubBuildRun = {
   readonly event: string;
   readonly status: string | null;
   readonly conclusion: string | null;
+  readonly attempt?: number;
 };
 
 /**
@@ -265,6 +266,7 @@ const runSchema = Schema.Struct({
   path: Schema.String,
   status: Schema.NullOr(Schema.String),
   conclusion: Schema.NullOr(Schema.String),
+  run_attempt: Schema.optional(Schema.Number),
 });
 const runsSchema = Schema.Struct({ workflow_runs: Schema.Array(runSchema) });
 const dispatchedSchema = Schema.Struct({ workflow_run_id: githubIdSchema, html_url: Schema.String });
@@ -298,7 +300,7 @@ const COMMENT_PAGES = 10;
 const INSTALLATION_PAGES = 10;
 
 const runOf = (run: typeof runSchema.Type): GithubBuildRun =>
-  ({ id: run.id, url: run.html_url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: run.conclusion });
+  ({ id: run.id, url: run.html_url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: run.conclusion, attempt: run.run_attempt });
 
 /**
  * How long one call to GitHub or the minter may take, its body included; past this, Cloud reads it as down. A start

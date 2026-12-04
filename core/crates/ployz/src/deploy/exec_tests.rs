@@ -326,8 +326,13 @@ struct Scripted {
     /// Once this move is applied, a route read sent to this Machine goes
     /// unanswered, as when it is cut off.
     cut_off_after: Option<(Move, MachineId)>,
+    down_after: Option<(Move, MachineId)>,
     /// This many entry route reads go unanswered before the next one answers.
     blipped_entry_reads: Mutex<usize>,
+    timed_out_entry_reads: Mutex<usize>,
+    unavailable_entry_reads: Mutex<usize>,
+    unavailable_owner_reads: Mutex<usize>,
+    entry: Option<MachineId>,
     /// What each proxy last routed, kept by the real rule.
     served: Mutex<BTreeMap<MachineId, ployz_core::ProxyRoutes>>,
     /// What the entry Machine's store answers.
@@ -339,6 +344,7 @@ struct Scripted {
     /// What dialing the entry again answers; none when this client can't.
     redial: Option<Result<(), RedialFailure>>,
     redials: Mutex<usize>,
+    closed_session_reads: Option<tokio::sync::Barrier>,
     /// Each Gone sent through `ensure_unsettled` by Container id, and whether it
     /// deletes the Container's anonymous Volumes.
     deleted_volumes: Mutex<Vec<(ContainerId, bool)>>,
@@ -393,7 +399,12 @@ impl Scripted {
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
+            down_after: None,
             blipped_entry_reads: Mutex::new(0),
+            timed_out_entry_reads: Mutex::new(0),
+            unavailable_entry_reads: Mutex::new(0),
+            unavailable_owner_reads: Mutex::new(0),
+            entry: None,
             served: Mutex::new(BTreeMap::new()),
             store: Store::Empty,
             store_reads: Mutex::new(0),
@@ -401,6 +412,7 @@ impl Scripted {
             listed: Mutex::new(Vec::new()),
             redial: None,
             redials: Mutex::new(0),
+            closed_session_reads: None,
             deleted_volumes: Mutex::new(Vec::new()),
         }
     }
@@ -483,20 +495,30 @@ impl Scripted {
             ));
         }
         let lags = machine_id.is_some_and(|machine_id| self.lags(machine_id, true));
+        let mut down = self.down.clone();
+        down.extend(
+            (self.down_after.as_ref())
+                .filter(|(applied, _)| self.moves().contains(applied))
+                .map(|(_, machine)| *machine),
+        );
         Ok(RoutesBatch {
             services: services
                 .iter()
-                .map(|service| ServiceRoutes {
-                    service: service.clone(),
-                    routes: if lags {
+                .map(|service| {
+                    let mut routes = if lags {
                         self.before(service)
                     } else {
                         self.routes(service, true)
-                    },
+                    };
+                    routes.retain(|machine, _| !down.contains(machine));
+                    ServiceRoutes {
+                        service: service.clone(),
+                        routes,
+                    }
                 })
                 .collect(),
             complete: !self.incomplete,
-            down: self.down.clone(),
+            down,
         })
     }
 
@@ -1292,6 +1314,10 @@ impl Session for Scripted {
         *self.redials.lock().unwrap() += 1;
         Some(answer)
     }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.entry
+    }
 }
 
 impl CopyLifecycle for Scripted {
@@ -1354,6 +1380,7 @@ impl CopyLifecycle for Scripted {
         Ok(Listed {
             copies: self.service_containers(service).await?,
             unanswered,
+            omitted: self.down.clone(),
         })
     }
 
@@ -1372,6 +1399,20 @@ impl CopyLifecycle for Scripted {
             Store::Fails => Err(unavailable("the store read failed")),
             Store::Silent => std::future::pending().await,
         }
+    }
+
+    async fn containers_in_own_store(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        Ok(self
+            .copies
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, copy)| copy.present)
+            .map(|(id, copy)| copy.proxied(id))
+            .collect())
     }
 
     async fn ensure_container(
@@ -1541,6 +1582,21 @@ impl CopyLifecycle for Scripted {
         observer: Option<&MachineId>,
         services: &BTreeSet<QualifiedService>,
     ) -> Result<RoutesBatch, RpcError> {
+        if observer.is_none() && take_one(&self.timed_out_entry_reads) {
+            return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
+        }
+        if let Some(out) = &self.closed_session_reads {
+            out.wait().await;
+            return Err(crate::connect::closed_session_error());
+        }
+        if observer.is_some() && take_one(&self.unavailable_owner_reads) {
+            return Err(RpcError::unavailable("the owner is restarting"));
+        }
+        if (observer.is_none() || observer == self.entry.as_ref())
+            && take_one(&self.unavailable_entry_reads)
+        {
+            return Err(RpcError::unavailable("the entry Machine is restarting"));
+        }
         if observer.is_none() {
             let mut blipped = self.blipped_entry_reads.lock().unwrap();
             if *blipped > 0 {
@@ -1757,7 +1813,11 @@ fn spec(
         "update": {
             "order": "start_first",
             "monitor_millis": monitor_millis,
-        }
+        },
+        "ports": [{
+            "mode": "ingress", "hostname": "api.example.com", "load_balancer_port": 443,
+            "container_port": 80, "http_protocol": "http",
+        }],
     }))
     .unwrap();
     spec.pre_deploy = hook_timeout_millis.map(|timeout_millis| ployz_core::PreDeployHook {
@@ -1844,6 +1904,13 @@ fn serving(
         })
         .unwrap();
     observation
+}
+
+fn take_one(left: &Mutex<usize>) -> bool {
+    let mut left = left.lock().unwrap();
+    let taken = *left > 0;
+    *left = left.saturating_sub(1);
+    taken
 }
 
 fn machine(hex: char) -> MachineId {

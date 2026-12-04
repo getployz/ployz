@@ -7,8 +7,9 @@
 
 /// Rows an Organization leaves behind once its Projects are gone: none of them hangs
 /// off a Project or an Environment by a cascading key.
-pub(crate) const ORGANIZATION_TABLES: [&str; 9] = [
+pub(crate) const ORGANIZATION_TABLES: [&str; 10] = [
     "config_create",
+    "config_image_observation",
     "config_branch",
     "config_check_suite",
     "config_build_order",
@@ -38,12 +39,13 @@ mod tests {
     use crate::storage::Storage;
 
     /// Tables neither list names, and why they need no sweep.
-    const NO_SWEEP: [&str; 4] = [
+    const NO_SWEEP: [&str; 5] = [
         // Removing an Organization refuses while it has Projects, so none is left to delete.
         "config_project",
         // GitHub runs Cloud owes a cancel, kept past their Deployment so the sweep still
         // cancels them, and confirmed ones kept so a run is never owed twice.
         "config_github_cancel",
+        "config_github_run",
         // The Store's own record of applied migrations, not an Organization's rows.
         "config_migration",
         // Keyed by an Environment no Organization removal can reach: none is left once

@@ -8,8 +8,8 @@ use std::{
 };
 
 use ployz_core::{
-    AddressPart, CLOUDFLARE_EDGE_PORT, CLOUDFLARE_RANGES, MANAGEMENT_PORT, MachineSubnet,
-    ManagementAddress, VOLUME_SEND_PORT, mesh_cidr,
+    AddressPart, CLOUDFLARE_EDGE_PORT, CLOUDFLARE_RANGES, ContractDescription, MANAGEMENT_PORT,
+    MachineSubnet, ManagementAddress, RETIRED_FENCE_CAPABILITY, VOLUME_SEND_PORT, mesh_cidr,
 };
 
 use crate::dns;
@@ -297,6 +297,13 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
             place: Place::Retired,
         },
         Hook {
+            program: "ip6tables",
+            table: "filter",
+            chain: "DOCKER-USER",
+            rule: format!("-i {DOCKER_NETWORK_NAME} -o {WIREGUARD_INTERFACE_NAME} -j DROP"),
+            place: Place::Retired,
+        },
+        Hook {
             program: "iptables",
             table: "nat",
             chain: "POSTROUTING",
@@ -519,7 +526,7 @@ fn container_mesh_fence() -> Hook {
         program: "ip6tables",
         table: "filter",
         chain: "DOCKER-USER",
-        rule: format!("-i {DOCKER_NETWORK_NAME} -o {WIREGUARD_INTERFACE_NAME} -j DROP"),
+        rule: format!("! -i {WIREGUARD_INTERFACE_NAME} -o {WIREGUARD_INTERFACE_NAME} -j DROP"),
         place: Place::Fence,
     }
 }
@@ -857,7 +864,7 @@ pub(super) fn docker_ipv6_firewall() -> Result<(), Ipv6Off> {
     }
 }
 
-fn docker_user_chain() -> bool {
+pub(super) fn docker_user_chain() -> bool {
     command_succeeds("ip6tables", &["-t", "filter", "-S", "DOCKER-USER"])
 }
 
@@ -1369,15 +1376,37 @@ pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), Network
         }
         attempt(remove_build_fences(program));
     }
-    if command_succeeds("iptables", &["-t", "filter", "-n", "-L", RETIRED_CHAIN]) {
-        attempt(xtables("iptables", &["-t", "filter", "-F", RETIRED_CHAIN]).map(drop));
-        attempt(xtables("iptables", &["-t", "filter", "-X", RETIRED_CHAIN]).map(drop));
-    }
+    attempt(remove_retired_chain());
     if failures.is_empty() {
         Ok(())
     } else {
         Err(NetworkError::Io(std::io::Error::other(failures.join("; "))))
     }
+}
+
+pub fn remove_unknown_retired(running: &ContractDescription) -> Result<(), NetworkError> {
+    if running.supports(RETIRED_FENCE_CAPABILITY) {
+        return Ok(());
+    }
+    let _writer = writer();
+    retired_hook().delete()?;
+    remove_retired_chain()
+}
+
+pub fn remove_unknown_fence(data_dir: &Path) -> Result<(), NetworkError> {
+    let knows_the_fence = data_dir.join(FENCE_FILE).exists();
+    if knows_the_fence {
+        return Ok(());
+    }
+    remove_fence()
+}
+
+fn remove_retired_chain() -> Result<(), NetworkError> {
+    if command_succeeds("iptables", &["-t", "filter", "-n", "-L", RETIRED_CHAIN]) {
+        xtables("iptables", &["-t", "filter", "-F", RETIRED_CHAIN])?;
+        xtables("iptables", &["-t", "filter", "-X", RETIRED_CHAIN])?;
+    }
+    Ok(())
 }
 
 /// Every slot's fence, whichever slots this Machine ever ran.
@@ -1624,7 +1653,10 @@ mod tests {
 
     #[test]
     fn containers_never_reach_the_mesh_over_ipv6() {
-        assert_eq!(container_mesh_fence().rule, "-i ployz -o ployz-wg -j DROP");
+        assert_eq!(
+            container_mesh_fence().rule,
+            "! -i ployz-wg -o ployz-wg -j DROP"
+        );
     }
 
     #[test]
@@ -1831,6 +1863,64 @@ mod tests {
         }
         in_namespace(
             "network::firewall::tests::the_reset_fence_survives_reapplies_and_restarts_but_never_a_held_address",
+            &["filter"],
+        );
+    }
+
+    #[test]
+    #[ignore = "needs root and ip netns"]
+    fn a_release_without_the_reset_fence_loses_it_until_one_with_it_starts() {
+        if in_child() {
+            let hooked = || {
+                let listing = xtables("iptables", &["-S", "DOCKER-USER"]).unwrap().stdout;
+                String::from_utf8(listing)
+                    .unwrap()
+                    .contains(&format!("-A DOCKER-USER {}", retired_hook().rule))
+            };
+            let chained = || command_succeeds("iptables", &["-S", RETIRED_CHAIN]);
+            let running = |capabilities: &[&str]| ContractDescription {
+                machine_id: ployz_core::MachineId::random(),
+                protocol_major: ployz_core::PROTOCOL_MAJOR,
+                daemon_version: "1.2.3".into(),
+                capabilities: capabilities
+                    .iter()
+                    .map(|name| ployz_core::CapabilityName::parse(*name).unwrap())
+                    .collect(),
+                sealing: None,
+                attest: None,
+            };
+            let install = |retired: &Retired| {
+                apply_firewall_rules(
+                    "10.210.1.0/24".parse().unwrap(),
+                    ManagementAddress("fdcc::1".parse().unwrap()),
+                    BridgeFence::IfAvailable,
+                    retired,
+                )
+                .unwrap()
+            };
+            xtables("iptables", &["-N", "DOCKER-USER"]).unwrap();
+            xtables("iptables", &["-A", "FORWARD", "-j", "DOCKER-USER"]).unwrap();
+            let retired = std::sync::Arc::new(Retired::kernel());
+            retired.rebuild(Some(&BTreeSet::new())).unwrap();
+            install(&retired);
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(retired.arm(BTreeSet::from(["10.210.1.9".parse().unwrap()])))
+                .unwrap();
+
+            remove_unknown_retired(&running(&[RETIRED_FENCE_CAPABILITY])).unwrap();
+            assert!(hooked() && chained());
+            remove_unknown_retired(&running(&[])).unwrap();
+            assert!(!hooked() && !chained());
+
+            let started = Retired::kernel();
+            started.rebuild(Some(&BTreeSet::new())).unwrap();
+            install(&started);
+            assert!(hooked() && chained());
+            return;
+        }
+        in_namespace(
+            "network::firewall::tests::a_release_without_the_reset_fence_loses_it_until_one_with_it_starts",
             &["filter"],
         );
     }

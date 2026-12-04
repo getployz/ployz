@@ -10,9 +10,7 @@ import { useRemoveStoreService } from "../../_canvas/services/$serviceId/-compon
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { ServiceContextMenu } from "./ServiceContextMenu";
 import { serviceIcon } from "./service-icon";
-import { Badge } from "#/components/ui/badge";
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
-import { commitsBehind, useSourceStates } from "#/modules/config-store/store-freshness";
 import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ServiceTrays } from "./VolumeTray";
@@ -59,12 +57,7 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
   );
   // A Deploy in flight takes the chip, so staged work beside it keeps its own word on the pink card.
   const staged = service.change === null || chip?.kind === "staged" ? null : stagedChip(service.change, changeCount);
-  const source = useSourceStates(params.organizationSlug, store).get(service.id);
-  const behind = source && !source.auto_deploy ? commitsBehind(source) : null;
-  const chips = chip === null && staged === null && behind === null ? null : <>
-    <DeployChip chip={chip} /><DeployChip chip={staged} />
-    {behind === null ? null : <Badge variant="secondary">{behind} behind</Badge>}
-  </>;
+  const chips = chip === null && staged === null ? null : <><DeployChip chip={chip} /><DeployChip chip={staged} /></>;
   const navigate = useNavigate();
   // Secrets it has no value for: deploys skip them, so the card counts them and opens its variables.
   const unset = notSetLabel(notSet);

@@ -10,6 +10,7 @@ use ployz_core::{
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use super::{
     LocalMachineRecord, RecordOwner, RecordOwnerStopped, StoreError, has_cluster_identity,
@@ -602,13 +603,24 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        let disabled = cluster.replicated.disabled_proxies().await?;
+        let disabled = cluster
+            .replicated
+            .disabled_proxies()
+            .instrument(tracing::info_span!(
+                target: crate::trace::TARGET,
+                "routes.disabled_proxies"
+            ))
+            .await?;
         Ok(crate::route_acks::sample_ackers(
             &viewed,
             &disabled,
             &self.record().id(),
             &cluster.admin,
         )
+        .instrument(tracing::info_span!(
+            target: crate::trace::TARGET,
+            "routes.sample_membership"
+        ))
         .await)
     }
 

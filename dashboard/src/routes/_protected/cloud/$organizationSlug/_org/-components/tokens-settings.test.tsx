@@ -13,6 +13,7 @@ const token = {
   scope: "Deploy staging",
   expires_at: "2027-01-01T00:00:00Z",
   expired: false,
+  deploys_unasked: false,
   owner: { name: "Ada", email: "ada@example.test", you: true },
 };
 

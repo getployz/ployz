@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 /// What a Cloud token starts with.
 const TOKEN_PREFIX: &str = "ployz_";
+const SANDBOX_PREFIX: &str = "sandbox_";
 /// Keeps the derived token apart from every other use of the key's seed.
 const DOMAIN: &[u8] = b"ployz ci key cloud token v1\0";
 
@@ -13,6 +14,8 @@ const DOMAIN: &[u8] = b"ployz ci key cloud token v1\0";
 pub(crate) enum EnvKey {
     /// A key's seed.
     Key([u8; 32]),
+    /// An Agent sandbox's Cloud token.
+    Sandbox(String),
     /// A Cloud token, which no longer acts on its own.
     Legacy,
     /// Neither.
@@ -27,15 +30,24 @@ pub(crate) fn from_env() -> Option<EnvKey> {
     if value.is_empty() {
         return None;
     }
+    Some(parse(value))
+}
+
+fn parse(value: &str) -> EnvKey {
     if value.starts_with(TOKEN_PREFIX) {
-        return Some(EnvKey::Legacy);
+        return EnvKey::Legacy;
     }
-    Some(
-        hex::decode(value)
+    let seed = |hex: &str| {
+        hex::decode(hex)
             .ok()
             .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-            .map_or(EnvKey::Malformed, EnvKey::Key),
-    )
+    };
+    match value.strip_prefix(SANDBOX_PREFIX) {
+        Some(sandbox) => seed(sandbox).map_or(EnvKey::Malformed, |seed| {
+            EnvKey::Sandbox(cloud_token(&seed))
+        }),
+        None => seed(value).map_or(EnvKey::Malformed, EnvKey::Key),
+    }
 }
 
 /// The Cloud token a CI key acts in Ployz Cloud with. Cloud keeps only its hash, and
@@ -58,6 +70,18 @@ pub(crate) fn token_hash(token: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::EnvKey;
+
+    #[test]
+    fn only_a_sandbox_key_reads_as_a_sandbox() {
+        let hex = "ab".repeat(32);
+        assert!(
+            matches!(super::parse(&format!("sandbox_{hex}")), EnvKey::Sandbox(token) if token == super::cloud_token(&[0xab; 32]))
+        );
+        assert!(matches!(super::parse(&hex), EnvKey::Key(seed) if seed == [0xab; 32]));
+        assert!(matches!(super::parse("sandbox_"), EnvKey::Malformed));
+    }
+
     #[test]
     fn a_key_derives_the_token_cloud_derives() {
         let seed: [u8; 32] = std::array::from_fn(|i| u8::try_from(i).unwrap());

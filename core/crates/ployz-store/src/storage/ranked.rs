@@ -1,8 +1,8 @@
 //! The one order every Store transaction takes row locks in, checked in debug and test
 //! builds.
 //!
-//! Writers lock pull request rows, then Projects, then PR plans, then Environments, and
-//! within each rank in key order. Two transactions that both keep to it never wait on
+//! Writers lock pull request rows, then Projects, then PR plans, then GitHub runs, then
+//! Environments, and within each rank in key order. Two transactions that both keep to it never wait on
 //! each other in a cycle, so they never deadlock on these rows.
 //!
 //! [`take`] names a row before the statement that locks it: an `UPDATE` or `DELETE` of
@@ -31,6 +31,7 @@ pub(crate) enum Lock {
         project: String,
         repository: u64,
     },
+    GithubRun(u64),
     Environment(String),
 }
 
@@ -142,10 +143,11 @@ mod checked {
     use super::Lock;
 
     /// The tables whose rows have a place in the order.
-    const RANKED: [&str; 4] = [
+    const RANKED: [&str; 5] = [
         "config_pull_request",
         "config_project",
         "config_pr_plan",
+        "config_github_run",
         "config_environment",
     ];
 
@@ -252,6 +254,7 @@ mod checked {
                 project,
                 repository,
             } => table == "config_pr_plan" && text(project) && int(*repository),
+            Lock::GithubRun(run_id) => table == "config_github_run" && int(*run_id),
             Lock::Environment(id) => table == "config_environment" && text(id),
         }
     }

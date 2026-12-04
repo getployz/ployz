@@ -64,9 +64,13 @@ fn rule(policy: BuildPolicy) -> AutoDeployRule {
 
 /// `rule` as a build opens it once Cloud relays it.
 fn opened(rule: &AutoDeployRule) -> Opened {
+    opened_for(rule, &web())
+}
+
+fn opened_for(rule: &AutoDeployRule, service: &ServiceName) -> Opened {
     open(
         &Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap(),
-        &web(),
+        service,
     )
     .unwrap()
 }
@@ -81,6 +85,20 @@ fn checked_in(rule: &AutoDeployRule, deployment: Value) -> CheckedIn {
         deployment,
         approval: None,
     }
+}
+
+fn scope(
+    policy: &BuildPolicy,
+    authority: &CommitAuthority,
+    attest: &AttestKey,
+) -> Result<Option<String>, Error> {
+    cache_scope(
+        &opened(&rule(golden_policy())),
+        &web(),
+        policy,
+        authority,
+        attest,
+    )
 }
 
 /// A one-Service deployment as Cloud relays it, building with `env` as its variables.
@@ -291,24 +309,24 @@ fn a_build_fed_another_attest_key_never_writes_the_clusters_cache_scope() {
     let cluster = X25519Secret::generate().attest();
     let attacker = X25519Secret::generate().attest();
     assert_eq!(
-        cache_scope(&lab_policy(&[]), &CommitAuthority::Head, &cluster).unwrap(),
+        scope(&lab_policy(&[]), &CommitAuthority::Head, &cluster).unwrap(),
         None
     );
     let cached = BuildPolicy {
         cache: PolicyCache::Actions,
         ..lab_policy(&[])
     };
-    let honest = cache_scope(&cached, &CommitAuthority::Head, &cluster)
+    let honest = scope(&cached, &CommitAuthority::Head, &cluster)
         .unwrap()
         .unwrap();
     assert_eq!(
-        cache_scope(&cached, &CommitAuthority::Head, &cluster)
+        scope(&cached, &CommitAuthority::Head, &cluster)
             .unwrap()
             .unwrap(),
         honest
     );
     assert_ne!(
-        cache_scope(&cached, &CommitAuthority::Head, &attacker)
+        scope(&cached, &CommitAuthority::Head, &attacker)
             .unwrap()
             .unwrap(),
         honest
@@ -320,7 +338,7 @@ fn a_build_fed_another_attest_key_never_writes_the_clusters_cache_scope() {
         ..cached
     };
     assert_ne!(
-        cache_scope(&other, &CommitAuthority::Head, &cluster)
+        scope(&other, &CommitAuthority::Head, &cluster)
             .unwrap()
             .unwrap(),
         honest
@@ -338,7 +356,7 @@ fn a_preview_rules_build_reads_and_writes_no_cache_whatever_its_policy_says() {
     let attest = X25519Secret::generate().attest();
     let policy = opened(&preview).policy.unwrap();
     assert_eq!(
-        cache_scope(&policy, &CommitAuthority::Head, &attest).unwrap(),
+        scope(&policy, &CommitAuthority::Head, &attest).unwrap(),
         None
     );
 }
@@ -363,7 +381,7 @@ fn an_approved_commits_build_reads_and_writes_no_cache_whatever_rule_cloud_relay
     let policy = opened(&stripped).policy.unwrap();
     assert_eq!(policy.cache, PolicyCache::Actions);
     let attest = X25519Secret::generate().attest();
-    assert_eq!(cache_scope(&policy, &approved, &attest).unwrap(), None);
+    assert_eq!(scope(&policy, &approved, &attest).unwrap(), None);
 }
 
 #[test]
@@ -380,28 +398,147 @@ fn cloud_takes_only_an_origin() {
 }
 
 #[test]
-fn a_cache_scope_is_the_digest_of_its_own_domain_policy_and_attest_key() {
-    use sha2::Digest as _;
-
+fn a_cache_scope_is_one_services_under_its_rule_generation_secrets_and_attest_key() {
     let attest = AttestKey::from_bytes([0x55; 32]);
     let cached = BuildPolicy {
         cache: PolicyCache::Actions,
         ..lab_policy(&[])
     };
-    let digest = PolicyDigest::of(&cached).unwrap().to_string();
-    let oracle = hex::encode(
-        Sha256::new()
-            .chain_update(b"ployz build cache v1\0")
-            .chain_update(digest.as_bytes())
-            .chain_update(attest.as_bytes())
-            .finalize(),
-    );
-    let scope = cache_scope(&cached, &CommitAuthority::Head, &attest)
+    let honest = scope(&cached, &CommitAuthority::Head, &attest)
         .unwrap()
         .unwrap();
-    assert_eq!(scope, oracle);
     assert_eq!(
-        scope,
-        "7481302a037669b05abeb1239b5f07578a34e39c91311fc9bf9c42ddc94b6468"
+        honest,
+        "1968d401b1c72e992fe4d7160fca591469787e677e07829d99ccfdd980a1fc06"
     );
+    let scope_of = |rule: &AutoDeployRule, service: &ServiceName| {
+        cache_scope(
+            &opened_for(rule, service),
+            service,
+            &cached,
+            &CommitAuthority::Head,
+            &attest,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let golden = rule(golden_policy());
+    assert_eq!(scope_of(&golden, &web()), honest);
+    let api = ServiceName::parse("api").unwrap();
+    let mut both = golden.clone();
+    let mut second = both.services.first().unwrap().clone();
+    second.name = api.clone();
+    both.services.insert(0, second);
+    assert_ne!(scope_of(&both, &api), honest);
+    let next = AutoDeployRule {
+        generation: golden.generation + 1,
+        ..golden.clone()
+    };
+    assert_ne!(scope_of(&next, &web()), honest);
+    let other = AutoDeployRule {
+        rule: RuleId::from_bytes([0xee; 16]),
+        ..golden.clone()
+    };
+    assert_ne!(scope_of(&other, &web()), honest);
+    let mut sealed = golden;
+    sealed.services.first_mut().unwrap().secrets =
+        Some(ployz_core::authority::SealedDigest::parse(&"cd".repeat(32)).unwrap());
+    assert_ne!(scope_of(&sealed, &web()), honest);
+}
+
+#[test]
+fn a_check_in_reads_every_build_its_run_holds() {
+    let rule = rule(golden_policy());
+    let answer = |service: &str| {
+        json!({
+            "build": format!("deployment.{service}"),
+            "rule": Signed::sign(&rule, &Signer::from_seed(&[7; 32])).unwrap(),
+            "cluster": rule.cluster,
+            "attest": AttestKey::from_bytes([0x55; 32]),
+            "service": service,
+            "deployment": deployment(json!({})),
+        })
+    };
+    let builds = |answer: Value| {
+        serde_json::from_value::<CheckIns>(answer)
+            .unwrap()
+            .builds
+            .into_iter()
+            .map(|build| build.build)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        builds(json!({
+            "builds": [answer("web"), answer("api")],
+            "failed": [],
+            "budgetMs": 90_000,
+            "cohort": "closed",
+            "foreign": [],
+        })),
+        ["deployment.web", "deployment.api"]
+    );
+    assert!(
+        serde_json::from_value::<CheckIns>(json!({"builds": [answer("web")], "failed": []}))
+            .is_err(),
+        "the check-in names how long the run may build"
+    );
+    assert!(
+        builds(json!({"builds": [], "failed": [], "budgetMs": 0, "cohort": "timed_out"}))
+            .is_empty()
+    );
+    let CheckIns {
+        failed, budget_ms, ..
+    } = serde_json::from_value::<CheckIns>(json!({
+        "builds": [answer("web")],
+        "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
+        "budgetMs": 90_000,
+        "cohort": "closed",
+    }))
+    .unwrap();
+    assert_eq!(
+        budget_ms, 90_000,
+        "the run builds until Cloud's budget for it ends"
+    );
+    assert_eq!(
+        failed
+            .iter()
+            .map(|failed| failed.service.as_str())
+            .collect::<Vec<_>>(),
+        ["api"]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_check_in_carries_the_reason_cloud_names() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let stub = tokio::spawn(async move {
+        for answer in [
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 15\r\nconnection: close\r\n\r\n{\"value\":\"jwt\"}",
+            "HTTP/1.1 404 Not Found\r\nPloyz-Refusal-Reason: no_build\r\ncontent-type: application/json\r\ncontent-length: 41\r\nconnection: close\r\n\r\n{\"message\":\"No build holds this run yet\"}",
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    });
+    let oidc = Oidc {
+        url: format!("{origin}/token"),
+        token: "request".to_owned(),
+        client: client().unwrap(),
+    };
+    let error = Cloud::new(&origin)
+        .unwrap()
+        .post::<Value>(&oidc, "/api/builds/check-in", &json!({}))
+        .await
+        .unwrap_err();
+    stub.await.unwrap();
+
+    let report = error.report();
+    assert_eq!(report.code, RpcErrorCode::NotFound);
+    assert_eq!(report.details.get("reason"), Some(&json!("no_build")));
 }

@@ -6,8 +6,7 @@ use std::path::Path;
 use clap::ArgMatches;
 use ployz_core::first_key::{FirstKeyFile, LineKey};
 use ployz_core::{
-    DeviceSet, InspectRequest, MachineLayout, MachineTarget, RpcError, RpcErrorCode, SetKeyRequest,
-    op,
+    DeviceSet, InspectRequest, MachineLayout, MachineTarget, RpcError, SetKeyRequest, op,
 };
 use serde::Serialize;
 
@@ -23,13 +22,7 @@ pub(super) fn add(
     let line = first_key_line::parse(line)?;
     let layout = MachineLayout::production();
     refuse_elsewhere(leaf, layout.data_dir(), &line)?;
-    if !first_key_line::enrolled(layout.data_dir())? {
-        if !crate::provisioning::process_is_root() {
-            return Err(Error::coded(
-                RpcErrorCode::Unauthenticated,
-                "Run it as root: sudo ployz key add …",
-            ));
-        }
+    if crate::provisioning::process_is_root() && !first_key_line::enrolled(layout.data_dir())? {
         first_key_line::rearm(layout.data_dir(), &line)?;
         return out.reply(
             &Armed {

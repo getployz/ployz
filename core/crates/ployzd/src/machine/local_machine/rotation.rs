@@ -29,7 +29,7 @@ use ployz_decide::rotation::{Checked, RotationWant, decide};
 use super::{AdmittedSpec, Error, LocalMachine, ServiceTurn, not_found_refusal, redacted, refuse};
 use crate::docker::{Handoff, published_spec};
 use crate::mesh_peer::{confirmed_row, supersedes};
-use crate::route_acks::{Ackers, Membership, routed};
+use crate::route_acks::{Membership, routed};
 
 /// A copy not created yet has no id.
 #[derive(Clone, Debug)]
@@ -664,14 +664,16 @@ impl LocalMachine {
             self.route_membership()
         )?;
         let routes = routed(rows, &copy.service);
-        let named = if membership.ackers == Ackers::NoneMustAck {
+        let named = if !membership.ackers.must_ack(&copy.spec) {
             replicated
                 .service_containers(&copy.service)
                 .await?
                 .observations
                 .into_iter()
                 .filter(|candidate| {
-                    Some(candidate.container_id) != copy.id && candidate.runtime.may_serve()
+                    Some(candidate.container_id) != copy.id
+                        && candidate.runtime.may_serve()
+                        && candidate.address.is_some()
                 })
                 .collect()
         } else {
@@ -712,7 +714,7 @@ impl LocalMachine {
         }: Routed,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
-        let none_must_ack = membership.ackers == Ackers::NoneMustAck;
+        let none_must_ack = !membership.ackers.must_ack(&copy.spec);
         let live = self
             .in_siblings(copy, named)
             .await?
@@ -734,7 +736,9 @@ impl LocalMachine {
             {
                 return Err(format!("copy {id} is no longer In on its owner"));
             }
-            if none_must_ack && !answer.container.runtime.may_serve() {
+            if none_must_ack
+                && !(answer.container.runtime.may_serve() && answer.container.address.is_some())
+            {
                 return Err(format!("copy {id} can't serve on its owner"));
             }
             if answer.leaving {
@@ -762,6 +766,9 @@ impl LocalMachine {
                     copy.service
                 ),
             )));
+        }
+        if none_must_ack {
+            return Ok(None);
         }
         let unacked = siblings
             .iter()
@@ -800,7 +807,9 @@ impl LocalMachine {
             .observation()
             .inspect_managed_details(&container, &self.record().id())
             .await
-            .is_ok_and(|details| details.container.runtime.may_serve())
+            .is_ok_and(|details| {
+                details.container.runtime.may_serve() && details.container.address.is_some()
+            })
     }
 
     /// A local copy reads this Machine's own record, since its replicated row may lag.

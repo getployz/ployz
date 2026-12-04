@@ -596,9 +596,9 @@ async fn finished_records_the_retirement_warning_even_when_a_separate_warning_wr
 
     let output = shop.cli(&["deploy", "--recreate"]).output().await.unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(
-        stderr.contains("left running") && stderr.contains("docker is busy"),
+        stderr.contains("no longer serving") && stderr.contains("docker is busy"),
         "{stderr}"
     );
     let shown = shop
@@ -618,7 +618,8 @@ async fn finished_records_the_retirement_warning_even_when_a_separate_warning_wr
 }
 
 #[tokio::test]
-async fn a_start_first_deploy_reports_live_before_failed_cleanup_and_exits_partial() {
+async fn a_start_first_deploy_reports_live_before_a_cleanup_that_left_an_unrouted_copy_and_exits_0()
+{
     let service = DeployService::new(machine('a', "one"))
         .lists_created()
         .hold_removals()
@@ -671,11 +672,11 @@ async fn a_start_first_deploy_reports_live_before_failed_cleanup_and_exits_parti
     })
     .await
     .expect("deploy returns once cleanup answers");
-    assert_eq!(output.unwrap().status.code(), Some(3), "{warnings:?}");
+    assert_eq!(output.unwrap().status.code(), Some(0), "{warnings:?}");
     assert!(
         warnings
             .iter()
-            .any(|line| line.contains("left running") && line.contains("docker is busy")),
+            .any(|line| line.contains("no longer serving") && line.contains("docker is busy")),
         "{warnings:?}"
     );
     assert!(!warnings.iter().any(|line| line == "Deployment #2 Live."));

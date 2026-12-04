@@ -136,8 +136,8 @@ pub(super) struct Facts {
     pub(super) retiring: BTreeSet<QualifiedService>,
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
-    /// The Machines the snapshot saw each Service's In copies on.
-    pub(super) serving: BTreeMap<QualifiedService, BTreeSet<MachineId>>,
+    pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
+    pub(super) without_hostname: BTreeSet<ContainerId>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
@@ -153,6 +153,7 @@ pub(super) struct Facts {
     /// Service. Each removes its copy only while it is still Pending or Out, and one
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
+    pub(super) image_hints: crate::image::ImageHints,
 }
 
 impl DeployPlan {
@@ -203,6 +204,10 @@ impl DeployPlan {
             .collect()
     }
 
+    pub(super) fn hint_images(&mut self, hints: crate::image::ImageHints) {
+        self.facts.image_hints = hints;
+    }
+
     pub(super) fn prepend_warnings(&mut self, warnings: Vec<DeployWarning>) {
         self.preview.warnings.splice(0..0, warnings);
     }
@@ -237,6 +242,16 @@ impl DeployPlan {
     #[cfg(test)]
     pub(super) fn with_snapshot(mut self, snapshot: &DeploySnapshot) -> Self {
         self.preview.operations = super::pending_rows(&self.operations, snapshot);
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_serving(
+        mut self,
+        service: QualifiedService,
+        copies: BTreeMap<ContainerId, MachineId>,
+    ) -> Self {
+        self.facts.serving.insert(service, copies);
         self
     }
 
@@ -857,10 +872,16 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .fold(BTreeMap::new(), |mut serving, copy| {
                     serving
                         .entry(copy.identity())
-                        .or_insert_with(BTreeSet::new)
-                        .insert(copy.machine_id);
+                        .or_insert_with(BTreeMap::new)
+                        .insert(copy.container_id, copy.machine_id);
                     serving
                 }),
+            without_hostname: snapshot
+                .containers
+                .iter()
+                .filter(|copy| !copy.resolved_spec.publishes_hostname())
+                .map(|copy| copy.container_id)
+                .collect(),
             dropped_large_packets: snapshot
                 .listing_gaps()
                 .filter(|gap| gap.large_packets)
@@ -887,6 +908,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             strays: planned.strays,
+            image_hints: crate::image::ImageHints::Unread,
         },
         unasked_weighed,
     }
@@ -1076,11 +1098,17 @@ pub(super) enum Widen {
     Unread(Box<super::DeployError>),
     #[error("planning the Servers it touches refused: {0}")]
     Refused(Box<super::DeployError>),
-    #[error("{service} starts a copy, and the census hasn't heard from Server {machine}: {why}")]
+    #[error("{service} {does}, and the census hasn't heard from Server {machine}: {why}")]
     Unheard {
         service: ServiceName,
+        does: &'static str,
         machine: MachineId,
         why: Box<RpcError>,
+    },
+    #[error("{service} runs a hook while another of its hooks runs on Server {machine}")]
+    HookRunning {
+        service: ServiceName,
+        machine: MachineId,
     },
     #[error("a Service waits or is blocked")]
     Waits,
@@ -1241,6 +1269,53 @@ pub(super) fn witnessed(
     Ok(())
 }
 
+pub(super) fn hooks_run_alone(
+    plan: &DeployPlan,
+    snapshot: &DeploySnapshot,
+    unlisted: &BTreeMap<MachineId, RpcError>,
+) -> Result<(), Widen> {
+    let stopped = plan
+        .operations()
+        .iter()
+        .filter_map(|operation| {
+            let DeployOperation::StopHook { container_id, .. } = operation else {
+                return None;
+            };
+            Some(*container_id)
+        })
+        .collect::<BTreeSet<_>>();
+    for operation in plan.operations() {
+        let DeployOperation::RunHook { spec, .. } = operation else {
+            continue;
+        };
+        if let Some((machine, why)) = unlisted.iter().next() {
+            return Err(Widen::Unheard {
+                service: spec.name.clone(),
+                does: "runs a hook",
+                machine: *machine,
+                why: Box::new(why.clone()),
+            });
+        }
+        if let Some(running) = snapshot
+            .census
+            .iter()
+            .flat_map(|census| &census.containers)
+            .find(|copy| {
+                copy.kind == ContainerKind::PreDeployHook
+                    && copy.resolved_spec.name == spec.name
+                    && super::is_active_runtime(&copy.runtime)
+                    && !stopped.contains(&copy.container_id)
+            })
+        {
+            return Err(Widen::HookRunning {
+                service: spec.name.clone(),
+                machine: running.machine_id,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn retires_by_name(operation: &DeployOperation) -> bool {
     matches!(
         operation,
@@ -1272,14 +1347,13 @@ fn unwitnessed(
         DeployOperation::RunContainer { .. }
         | DeployOperation::UpdateContainer(_)
         | DeployOperation::WaitHealthy { .. }
+        | DeployOperation::RunHook { .. }
+        | DeployOperation::StopHook { .. }
         | DeployOperation::StopContainer {
             purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
             ..
         } => None,
         DeployOperation::StopContainer { .. } => Some("it takes a copy out"),
-        DeployOperation::RunHook { .. } | DeployOperation::StopHook { .. } => {
-            Some("it runs a hook")
-        }
         DeployOperation::PrepareVolumes { .. } | DeployOperation::RemoveVolume { .. } => {
             Some("it prepares or removes Volumes")
         }
