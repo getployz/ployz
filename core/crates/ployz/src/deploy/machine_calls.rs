@@ -78,6 +78,12 @@ pub(crate) trait Session {
     async fn redial(&self) -> Option<Result<(), RedialFailure>> {
         None
     }
+
+    fn entry(&self) -> Option<MachineId> {
+        None
+    }
+
+    fn route_read_unanswered(&self, _observer: Option<&MachineId>) {}
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
@@ -169,6 +175,13 @@ pub(crate) trait CopyLifecycle: Session {
             .read_routes_batch(observer, &BTreeSet::from([service.clone()]))
             .await?;
         routes_of(&batch, service)
+    }
+    async fn read_routes_once(
+        &self,
+        observer: Option<&MachineId>,
+        service: &QualifiedService,
+    ) -> Result<RoutesRead, RpcError> {
+        self.read_routes(observer, service).await
     }
 }
 
@@ -267,6 +280,10 @@ impl Session for Client {
                 RedialFailure::Failed
             }
         }))
+    }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.entry_machine()
     }
 }
 
@@ -742,6 +759,10 @@ struct NewReplica {
 impl Session for Approved {
     async fn redial(&self) -> Option<Result<(), RedialFailure>> {
         self.client.redial().await
+    }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.client.entry()
     }
 }
 

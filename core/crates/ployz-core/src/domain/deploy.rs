@@ -1286,6 +1286,15 @@ pub enum DeployWarning {
         /// The Machine's name when the plan knows it, else its id.
         machine: String,
     },
+    /// `machine` left a read of the proxies' route acks unanswered, and the Deploy read
+    /// again.
+    RouteReadUnanswered {
+        /// The Machine's name when the plan knows it, else its id. `None` is the entry
+        /// when the client doesn't know which Machine it enters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        machine: Option<String>,
+    },
     /// `machine` was skipped, so `service`'s new copies started on `started_on`
     /// instead. A copy `machine` already ran keeps running and answering beside them
     /// until a Deploy that reaches `machine` removes it.
@@ -1357,6 +1366,7 @@ impl DeployWarning {
             | Self::ImagePortMismatch { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
+            | Self::RouteReadUnanswered { .. }
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
@@ -1384,6 +1394,7 @@ impl DeployWarning {
             | Self::LeftRunning { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
+            | Self::RouteReadUnanswered { .. }
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
@@ -1464,6 +1475,11 @@ impl Display for DeployWarning {
             Self::MixedAfterReturn { machine } => write!(
                 f,
                 "If {machine} restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy."
+            ),
+            Self::RouteReadUnanswered { machine } => write!(
+                f,
+                "{} didn't answer a route check in time, so the deploy checked again.",
+                machine.as_deref().unwrap_or("The Machine this Deploy connects to")
             ),
             Self::NotInStore { service } => write!(
                 f,

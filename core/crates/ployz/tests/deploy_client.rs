@@ -602,6 +602,7 @@ async fn preview_includes_dns_warnings() {
             | DeployWarning::LeftRunning { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::RouteReadUnanswered { .. }
             | DeployWarning::ObserverRelativeHostnameConflict
             | DeployWarning::SkippedDependencyHealth { .. }
             | DeployWarning::ImagePortMismatch { .. }

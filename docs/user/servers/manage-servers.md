@@ -825,6 +825,15 @@ reach the server through the relay at all, and upgrading it again may take
 [SSH](#servers-on-02-or-030-beta6-and-earlier). In a script, under
 `--json` or without a terminal, Ployz refuses the downgrade unless you pass `--allow-downgrade`.
 
+If you move a server back to 0.4.0-beta.5 or earlier some other way, some of its new containers
+refuse connections from other servers until it reboots, or until you run this on it:
+
+```bash
+sudo iptables -D DOCKER-USER -o ployz -j PLOYZ-RETIRED
+sudo iptables -F PLOYZ-RETIRED
+sudo iptables -X PLOYZ-RETIRED
+```
+
 Ployz releases are signed, starting with the first release after 0.3.0-beta.2. A server checks
 the signature before it installs a release, and refuses one that isn't signed by Ployz or that
 claims a different version. Releases up to 0.3.0-beta.2 are unsigned, so a server can't install
