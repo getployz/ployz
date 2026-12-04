@@ -1173,27 +1173,28 @@ pub(crate) fn registry_covered(
     (environment, namespace): (&crate::id::EnvironmentId, &Namespace),
     target: &[RequestedServiceSpec],
 ) -> Result<Vec<ServiceName>, RpcError> {
-    let Some(rule) = crate::auto_rule::stored(tx, environment)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened)
-        .filter(|rule| !rule.ended && rule.namespace == *namespace)
-    else {
-        return Ok(Vec::new());
-    };
-    let Some(source) = rule.source.registry() else {
-        return Ok(Vec::new());
-    };
-    let changed = crate::auto_rule::changed(&rule, namespace, target, &[], &[]);
-    Ok(target
-        .iter()
-        .filter(|spec| rule.service(&spec.name).is_some() && !changed.contains(&spec.name))
-        .filter(|spec| {
-            ployz_core::registry_image(&spec.container.image).is_ok_and(|image| {
-                image.host == source.host && image.repository == source.repository
-            })
-        })
-        .map(|spec| spec.name.clone())
-        .collect())
+    let mut covered = Vec::new();
+    for rule in crate::auto_rule::kept(tx, environment)? {
+        let Some(source) = rule.source.registry() else {
+            continue;
+        };
+        if rule.ended || rule.namespace != *namespace {
+            continue;
+        }
+        let changed = crate::auto_rule::changed(&rule, namespace, target, &[], &[]);
+        covered.extend(
+            target
+                .iter()
+                .filter(|spec| rule.service(&spec.name).is_some() && !changed.contains(&spec.name))
+                .filter(|spec| {
+                    ployz_core::registry_image(&spec.container.image).is_ok_and(|image| {
+                        image.host == source.host && image.repository == source.repository
+                    })
+                })
+                .map(|spec| spec.name.clone()),
+        );
+    }
+    Ok(covered)
 }
 
 pub(crate) fn applied_pin(
