@@ -86,6 +86,7 @@ pub(crate) type PeerInspect = std::sync::Arc<
 >;
 
 mod admission;
+mod baton;
 mod bound;
 mod call;
 mod departure;

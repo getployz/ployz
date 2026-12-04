@@ -8,16 +8,16 @@ use crate::{
     faults::{Identity, Point, Want},
     machine_pool::MachinePool,
     volume_copy::{
-        CopyRequest, CutRequest, DestroyRequest, ForgetRequest, PullRequest, SnapshotRequest,
-        WriterRequest,
+        BatonPointRequest, CopyRequest, CutRequest, DestroyRequest, ForgetRequest, PullRequest,
+        SnapshotRequest, WriterRequest,
     },
     volume_send::protocol,
 };
 use axum::{Json, extract::State};
 use ployz_core::{
     CopyPlan, CopyRefusal, CopyTransition, DockerVolumeName as WireName, RpcError, SendSource,
-    SendStream, SetVolumeCopyRefused, SlotRole, SnapshotName, TrashPlace, VolumeCopy, VolumeGen,
-    WantedCopy, error_chain::inline,
+    SendStream, SetVolumeCopyRefused, SlotRole, SnapshotGuid, SnapshotName, TrashPlace, VolumeCopy,
+    VolumeGen, WantedCopy, error_chain::inline,
 };
 
 use super::{
@@ -88,6 +88,43 @@ pub(super) async fn destroy(
     Json(request): Json<DestroyRequest>,
 ) -> Reply {
     Json(storage.copy_destroy(&request).await)
+}
+
+pub(super) async fn baton_point(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<BatonPointRequest>,
+) -> Json<Result<Option<SnapshotGuid>, RpcError>> {
+    Json(storage.baton_point(&request).await)
+}
+
+/// Whether `name` is `pass-<8 hex>-<number>`, and the `pass-<8 hex>-` every pass of the
+/// same birth shares.
+fn pass_birth(name: &str) -> Option<&str> {
+    let (birth, number) = name.rsplit_once('-')?;
+    let hex = birth.strip_prefix("pass-")?;
+    let valid = hex.len() == 8
+        && hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit());
+    valid.then(|| &name[..=birth.len()])
+}
+
+/// Flush what the Volume's filesystem holds in memory, so the snapshot after holds every
+/// write a stopped Container made.
+fn sync_filesystem(mountpoint: &str) -> Result<(), RpcError> {
+    let synced = rustix::fs::open(
+        mountpoint,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .and_then(|directory| rustix::fs::syncfs(&directory));
+    synced.map_err(|error| {
+        RpcError::from(PluginError::from(format!(
+            "couldn't sync the filesystem at {mountpoint}: {error}"
+        )))
+    })
 }
 
 /// The plugin's mutation and the daemon's installation, held before the route looks
@@ -346,6 +383,47 @@ impl VolumeStorage {
         self.destroy_snapshots(&root, snapshots.get(2..).unwrap_or_default())
             .await?;
         self.copy_now(&scope).await
+    }
+
+    /// A Baton pass's point: with `fix`, the root's filesystem synced and the snapshot
+    /// taken when absent, and older pass snapshots of the same birth than the newest two
+    /// destroyed. Answers the root's newest snapshot of any name.
+    async fn baton_point(
+        &self,
+        request: &BatonPointRequest,
+    ) -> Result<Option<SnapshotGuid>, RpcError> {
+        let scope = self.scope(&request.name).await?.ok_or_else(no_pool)?;
+        let root = self.require_root(&scope).await?;
+        if let Some(fix) = &request.fix {
+            let birth = pass_birth(fix).ok_or_else(|| {
+                RpcError::from(PluginError::from(format!(
+                    "{fix:?} isn't a pass snapshot name; expected pass-<8 hex>-<number>"
+                )))
+            })?;
+            let taken = format!("{root}@{fix}");
+            let names = self.snapshot_names(&root).await?;
+            if !names.contains(&taken) {
+                if let Some(dataset) = scope.root()?
+                    && dataset.mounted
+                {
+                    sync_filesystem(&dataset.mountpoint)?;
+                }
+                self.z(&["snapshot", &taken]).await?;
+            }
+            let older = self
+                .snapshot_names(&root)
+                .await?
+                .into_iter()
+                .filter(|name| {
+                    name.split_once('@')
+                        .is_some_and(|(_, name)| pass_birth(name) == Some(birth))
+                })
+                .skip(2);
+            for snapshot in older {
+                self.z(&["destroy", &snapshot]).await?;
+            }
+        }
+        self.newest_point(&root).await.map_err(RpcError::from)
     }
 
     /// Writer to Forget: every run snapshot dropped from the root.

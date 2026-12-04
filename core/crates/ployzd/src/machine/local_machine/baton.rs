@@ -1,0 +1,589 @@
+//! This Machine's Baton for each stateful Service it runs: the gate before a start, the
+//! pass to itself after a stop, the supervisor that restarts the Service Container as
+//! Docker's restart policy would, and the reconcile at daemon start.
+//!
+//! A Container is governed once a Baton record here names its Volumes. The first start a
+//! run makes of a Replicated Service's Container on Provisioned Volumes it doesn't share
+//! takes the Baton's genesis. Every other Container starts as before.
+
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+use futures_util::StreamExt as _;
+use ployz_core::{
+    BirthNonce, ContainerId, DeploymentLogId, SnapshotGuid, VolumeOrigin,
+    authority::Timestamp,
+    baton::{
+        Fresh, Held, KeptBaton, MachineIds, Mount, Pass, Passing, Proof, Record, ServiceBirth, To,
+    },
+    error_chain::inline,
+};
+use ployz_decide::baton::{
+    Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
+    restart_after, take,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{Error, LocalMachine};
+use crate::docker::{
+    ContainerRuntime,
+    baton_gate::{BatonEvent, Governed, naming},
+};
+
+/// Held while a record is read, decided on and written, so two decisions never interleave.
+static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A Docker run that lasted this long ends the supervisor's backoff.
+const SETTLED: Duration = Duration::from_secs(10);
+
+type Kept = (ServiceBirth, Record<MachineIds>);
+
+fn refused(message: String) -> Error {
+    Error::Docker(crate::docker::Error::BatonRefused(message))
+}
+
+/// A run for a start or a stop no run asked for: a person's.
+fn person_run() -> DeploymentLogId {
+    DeploymentLogId::parse(format!("here-{:016x}", fastrand::u64(..)))
+        .expect("a hex run id is valid")
+}
+
+fn start_refusal(governed: &Governed, refusal: &StartRefused<MachineIds>) -> String {
+    let service = &governed.service;
+    match refusal {
+        StartRefused::NotHeld => {
+            format!("this Server doesn't hold the data Volumes of {service} right now")
+        }
+        StartRefused::Volumes => format!(
+            "{service} mounts other data Volumes than the ones it ran with here; changing a stateful Service's Volumes isn't supported yet"
+        ),
+        StartRefused::Number { .. } | StartRefused::Owner { .. } => {
+            format!("another deploy of {service} took over its data Volumes; deploy again")
+        }
+        StartRefused::Point { .. } => format!(
+            "{service}'s data changed since it last stopped here; it stays stopped until you deploy it again"
+        ),
+        StartRefused::Unnamed => format!(
+            "{} isn't the copy of {service} this Server runs",
+            governed.container
+        ),
+        StartRefused::Beside { running } => {
+            format!("{running} still runs on the data Volumes of {service}; stop it first")
+        }
+    }
+}
+
+impl LocalMachine {
+    /// Before `id` starts for `run`, or a person without one: when a Baton record here
+    /// names its Volumes, hands the Baton to `run` when another run holds it, then
+    /// admits the start and writes the record that names it. The first start a run makes
+    /// of a Container the Baton may govern takes the genesis. Beside a running holder it
+    /// decides nothing: Docker's start refuses that start, naming the holder.
+    ///
+    /// # Errors
+    /// [`crate::docker::Error::BatonRefused`] naming why the start may not happen, and the
+    /// error of a read or write that failed.
+    pub(super) async fn admit_baton(
+        &self,
+        containers: &ContainerRuntime,
+        id: &ContainerId,
+        run: Option<&DeploymentLogId>,
+    ) -> Result<(), Error> {
+        let lifecycle = containers.lifecycle();
+        let Some(governed) = lifecycle.governed(id).await? else {
+            return Ok(());
+        };
+        if !lifecycle
+            .active_on(&governed.names(), Some(id))
+            .await?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let _records = RECORDS.lock().await;
+        let batons = lifecycle.batons().await?;
+        let run = run.cloned().unwrap_or_else(person_run);
+        let (birth, mut record) = match naming(&batons, &governed.origins()) {
+            Some(KeptBaton { birth, record }) => (birth.clone(), record.clone()),
+            None if governed.may_begin => self.genesis(containers, &governed, &run).await?,
+            None => return Ok(()),
+        };
+        if let Some(held) = record.held()
+            && held.owner != run
+        {
+            record = self
+                .pass_itself(containers, &governed, (&birth, held.clone()), &run)
+                .await?;
+        }
+        let Some(held) = record.held() else {
+            return Err(refused(start_refusal(&governed, &StartRefused::NotHeld)));
+        };
+        let mut volumes = Vec::new();
+        for (origin, name) in &governed.volumes {
+            let checked = held.started.is_empty()
+                && held
+                    .volumes
+                    .iter()
+                    .any(|mount| mount.volume == *origin && mount.point.is_some());
+            let newest = if checked {
+                self.newest_point(name, None).await?
+            } else {
+                None
+            };
+            volumes.push((*origin, newest));
+        }
+        let start = Start {
+            by: Starter::Run {
+                number: held.number,
+                run,
+            },
+            container: *id,
+            kind: governed.kind,
+            volumes,
+            beside: None,
+        };
+        let admitted = admit_start(Some(&record), &start).map_err(|refusal| {
+            tracing::warn!(container = %id, ?refusal, "the Baton refused a start");
+            refused(start_refusal(&governed, &refusal))
+        })?;
+        lifecycle
+            .keep_baton(&birth, &Record::Held(admitted))
+            .await?;
+        Ok(())
+    }
+
+    async fn genesis(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+        run: &DeploymentLogId,
+    ) -> Result<Kept, Error> {
+        let birth = ServiceBirth {
+            namespace: governed.service.namespace.clone(),
+            made_at: Timestamp::now(),
+            nonce: BirthNonce::from_bytes(fastrand::u128(..).to_le_bytes()),
+        };
+        let held = take(
+            None,
+            &Take {
+                proof: Proof::Genesis(
+                    governed
+                        .origins()
+                        .into_iter()
+                        .map(|origin| (origin, Fresh::Unnamed))
+                        .collect(),
+                ),
+                run: run.clone(),
+                me: self.record().id(),
+            },
+        )
+        .map_err(|refusal| refused(format!("the Baton's genesis was refused: {refusal:?}")))?;
+        let record = Record::Held(held);
+        containers.lifecycle().keep_baton(&birth, &record).await?;
+        tracing::info!(service = %governed.service, ?birth, "took the Baton's genesis");
+        Ok((birth, record))
+    }
+
+    /// The pass to itself under `held`'s number, for `run`: Passing written, then, once
+    /// nothing runs on the Volumes, each Volume's filesystem synced and snapshotted, and
+    /// the next number Held by `run` at those points. A failed step ends the pass with
+    /// its fault, and the next first start checks no point.
+    async fn pass_itself(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+        (birth, held): (&ServiceBirth, Held<MachineIds>),
+        run: &DeploymentLogId,
+    ) -> Result<Record<MachineIds>, Error> {
+        let lifecycle = containers.lifecycle();
+        let pass = Pass {
+            number: held.number,
+            to: To::Itself,
+            run: run.clone(),
+            volumes: held
+                .volumes
+                .iter()
+                .map(|mount| Mount {
+                    volume: mount.volume,
+                    point: None,
+                })
+                .collect(),
+        };
+        let record = Record::Held(held.clone());
+        let passing = match begin_pass(Some(&record), &pass) {
+            Ok(Begin::Passing(passing)) => passing,
+            Ok(Begin::Answer(answer)) => return Ok(answer),
+            Err(refusal) => {
+                return Err(refused(format!(
+                    "the Baton of {} couldn't pass: {refusal:?}",
+                    governed.service
+                )));
+            }
+        };
+        lifecycle
+            .keep_baton(birth, &Record::Passing(passing.clone()))
+            .await?;
+        let steps = self.pass_steps(containers, governed, birth, &passing).await;
+        let ended = end_pass(&passing, &steps);
+        lifecycle.keep_baton(birth, &ended).await?;
+        tracing::info!(service = %governed.service, ?steps, "passed the Baton to itself");
+        Ok(ended)
+    }
+
+    async fn pass_steps(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+        birth: &ServiceBirth,
+        passing: &Passing<MachineIds>,
+    ) -> Steps<MachineIds> {
+        match containers
+            .lifecycle()
+            .active_on(&governed.names(), None)
+            .await
+        {
+            Ok(active) if active.is_empty() => {}
+            Ok(active) => {
+                tracing::warn!(service = %governed.service, ?active, "a pass found copies still running");
+                return Steps::Failed { stopped: false };
+            }
+            Err(error) => {
+                tracing::warn!(service = %governed.service, error = %inline(&error), "a pass couldn't list what runs");
+                return Steps::Failed { stopped: false };
+            }
+        }
+        let fix = format!(
+            "pass-{}-{}",
+            &birth.nonce.to_string()[..8],
+            passing.held.number.next().0
+        );
+        let mut newest = Vec::new();
+        for mount in &passing.held.volumes {
+            let Some((_, name)) = governed
+                .volumes
+                .iter()
+                .find(|(origin, _)| *origin == mount.volume)
+            else {
+                return Steps::Failed { stopped: true };
+            };
+            match self.newest_point(name, Some(&fix)).await {
+                Ok(Some(point)) => newest.push((mount.volume, point)),
+                Ok(None) => return Steps::Failed { stopped: true },
+                Err(error) => {
+                    tracing::warn!(volume = %name, error = %inline(&error), "a pass couldn't fix its point");
+                    return Steps::Failed { stopped: true };
+                }
+            }
+        }
+        Steps::Done { newest }
+    }
+
+    /// `name`'s newest snapshot, after taking `fix` when named.
+    async fn newest_point(
+        &self,
+        name: &ployz_core::DockerVolumeName,
+        fix: Option<&str>,
+    ) -> Result<Option<SnapshotGuid>, Error> {
+        Ok(self
+            .plugin
+            .call(
+                crate::volume_copy::BATON_POINT_ROUTE,
+                &crate::volume_copy::BatonPointRequest {
+                    name: name.clone(),
+                    fix: fix.map(str::to_owned),
+                },
+            )
+            .await?)
+    }
+
+    /// After a stop of `id` for `run`, or a person without one: when the Held record here
+    /// names it, the Baton passes to itself, so nothing starts it again but a new start.
+    /// A pass that fails is logged; the stop stands.
+    pub(super) async fn pass_after_stop(
+        &self,
+        containers: &ContainerRuntime,
+        id: &ContainerId,
+        run: Option<&DeploymentLogId>,
+    ) {
+        let passed = async {
+            let lifecycle = containers.lifecycle();
+            let Some(governed) = lifecycle.governed(id).await? else {
+                return Ok(());
+            };
+            let _records = RECORDS.lock().await;
+            let batons = lifecycle.batons().await?;
+            let Some(KeptBaton { birth, record }) = naming(&batons, &governed.origins()) else {
+                return Ok(());
+            };
+            let Some(held) = record.held().filter(|held| held.names(id)) else {
+                return Ok(());
+            };
+            let run = run.cloned().unwrap_or_else(person_run);
+            self.pass_itself(containers, &governed, (birth, held.clone()), &run)
+                .await
+                .map(drop)
+        };
+        if let Err(error) = passed.await {
+            tracing::warn!(container = %id, error = %inline(&error), "the Baton couldn't pass after a stop");
+        }
+    }
+
+    /// Reconciles the Baton records with Docker, then restarts each Service Container a
+    /// Held record names when it dies on its own, as its spec's restart policy would,
+    /// and stops any other Container that starts on Volumes a record names. Reconciles
+    /// again whenever Docker's events reconnect. Ends on `shutdown`.
+    pub(crate) async fn watch_batons(self, shutdown: CancellationToken) {
+        let restarts = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        loop {
+            let Ok(containers) = self.docker() else {
+                return;
+            };
+            let mut events = Box::pin(containers.lifecycle().baton_events());
+            if let Err(error) = self.reconcile_batons(containers).await {
+                tracing::warn!(error = %inline(&error), "the Baton's reconcile failed");
+            }
+            let mut killed = HashSet::new();
+            loop {
+                let event = tokio::select! {
+                    () = shutdown.cancelled() => return,
+                    event = events.next() => event,
+                };
+                match event {
+                    Some(Ok(BatonEvent::Killed(id))) => {
+                        killed.insert(id);
+                    }
+                    Some(Ok(BatonEvent::Started(id))) => {
+                        killed.remove(&id);
+                        let local = self.clone();
+                        tokio::spawn(async move { local.stop_if_stray(&id).await });
+                    }
+                    Some(Ok(BatonEvent::Died { id, exit })) => {
+                        if killed.remove(&id) {
+                            continue;
+                        }
+                        let (local, restarts) = (self.clone(), restarts.clone());
+                        tokio::spawn(async move { local.supervise(id, exit, &restarts).await });
+                    }
+                    Some(Err(error)) => {
+                        tracing::warn!(error = %inline(&error), "the Baton's supervisor lost Docker's events");
+                        break;
+                    }
+                    None => break,
+                }
+            }
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+        }
+    }
+
+    async fn stop_if_stray(&self, id: &ContainerId) {
+        let stray = async {
+            let containers = self.docker()?;
+            let lifecycle = containers.lifecycle();
+            let Some(governed) = lifecycle.governed(id).await? else {
+                return Ok(false);
+            };
+            let named = {
+                let _records = RECORDS.lock().await;
+                let batons = lifecycle.batons().await?;
+                naming(&batons, &governed.origins())
+                    .is_none_or(|kept| kept.record.held().is_some_and(|held| held.names(id)))
+            };
+            if named || !governed.running {
+                return Ok(false);
+            }
+            lifecycle.stop_stray(id).await?;
+            Ok::<_, Error>(true)
+        };
+        match stray.await {
+            Ok(true) => {
+                tracing::warn!(container = %id, "stopped a copy the Baton doesn't name, started outside Ployz")
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(container = %id, error = %inline(&error), "couldn't check a start against the Baton")
+            }
+        }
+    }
+
+    async fn supervise(
+        &self,
+        id: ContainerId,
+        exit: i64,
+        restarts: &std::sync::Mutex<HashMap<ContainerId, (u32, tokio::time::Instant)>>,
+    ) {
+        let supervised = async {
+            let containers = self.docker()?;
+            let lifecycle = containers.lifecycle();
+            let Some(governed) = lifecycle.governed(&id).await? else {
+                return Ok(None);
+            };
+            if !self.names_service_container(containers, &governed).await? {
+                return Ok(None);
+            }
+            let count = {
+                let mut restarts = restarts
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let now = tokio::time::Instant::now();
+                let entry = restarts.entry(id).or_insert((0, now));
+                if now.duration_since(entry.1) > SETTLED + Duration::from_secs(60) {
+                    entry.0 = 0;
+                }
+                let count = entry.0;
+                *entry = (count.saturating_add(1), now);
+                count
+            };
+            let Some(policy) = governed.restart else {
+                return Ok(None);
+            };
+            let Some(wait) = restart_after(policy, exit, count) else {
+                return Ok(None);
+            };
+            tokio::time::sleep(wait).await;
+            self.restart_named(&governed).await
+        };
+        match supervised.await {
+            Ok(Some(())) => {
+                tracing::info!(container = %id, exit, "the Baton's supervisor restarted a Service Container")
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(container = %id, error = %inline(&error), "the Baton's supervisor couldn't restart a Service Container")
+            }
+        }
+    }
+
+    async fn names_service_container(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+    ) -> Result<bool, Error> {
+        let _records = RECORDS.lock().await;
+        let batons = containers.lifecycle().batons().await?;
+        Ok(naming(&batons, &governed.origins())
+            .and_then(|kept| kept.record.held())
+            .is_some_and(|held| held.service_container() == Some(&governed.container)))
+    }
+
+    /// Starts `governed` under its Service's claim, when the Held record still names it as
+    /// the Service Container, it still isn't running, and no Leave is under way.
+    async fn restart_named(&self, governed: &Governed) -> Result<Option<()>, Error> {
+        let governed = governed.clone();
+        self.finish_service(&governed.service.clone(), move |local| async move {
+            let containers = local.docker()?;
+            let lifecycle = containers.lifecycle();
+            if lifecycle.departing() {
+                return Ok(None);
+            }
+            let Some(now) = lifecycle.governed(&governed.container).await? else {
+                return Ok(None);
+            };
+            if now.running || !local.names_service_container(containers, &now).await? {
+                return Ok(None);
+            }
+            let held = {
+                let _records = RECORDS.lock().await;
+                let batons = lifecycle.batons().await?;
+                naming(&batons, &now.origins()).cloned()
+            };
+            let Some(KeptBaton { record, .. }) = held else {
+                return Ok(None);
+            };
+            let beside = lifecycle
+                .active_on(&now.names(), Some(&now.container))
+                .await?
+                .into_iter()
+                .next()
+                .map(|(id, _)| id);
+            let start = Start {
+                by: Starter::Supervisor,
+                container: now.container,
+                kind: now.kind,
+                volumes: now.origins().into_iter().map(|origin| (origin, None)).collect(),
+                beside,
+            };
+            if let Err(refusal) = admit_start(Some(&record), &start) {
+                tracing::warn!(container = %now.container, ?refusal, "the Baton's supervisor won't restart a Service Container");
+                return Ok(None);
+            }
+            lifecycle.start(&now.container).await?;
+            Ok(Some(()))
+        })
+        .await
+    }
+
+    /// At daemon start: ends each pass a crash left Passing, as failed; stops each
+    /// running Container on Volumes a record names that the record doesn't; starts each
+    /// Service Container a Held record names that isn't running, when its spec's restart
+    /// policy would.
+    async fn reconcile_batons(&self, containers: &ContainerRuntime) -> Result<(), Error> {
+        let lifecycle = containers.lifecycle();
+        let every = lifecycle.every_governed().await?;
+        let named: Vec<Governed> = {
+            let _records = RECORDS.lock().await;
+            let batons = lifecycle.batons().await?;
+            for KeptBaton { birth, record } in &batons {
+                let Record::Passing(passing) = record else {
+                    continue;
+                };
+                let origins: Vec<VolumeOrigin> = passing
+                    .held
+                    .volumes
+                    .iter()
+                    .map(|mount| mount.volume)
+                    .collect();
+                let stopped = !every.iter().any(|governed| {
+                    governed.running
+                        && governed
+                            .origins()
+                            .iter()
+                            .any(|origin| origins.contains(origin))
+                });
+                let ended = end_pass(passing, &Steps::Failed { stopped });
+                lifecycle.keep_baton(birth, &ended).await?;
+                tracing::warn!(?birth, stopped, "ended a pass a daemon stop interrupted");
+            }
+            let batons = lifecycle.batons().await?;
+            let mut named = Vec::new();
+            for governed in &every {
+                let Some(kept) = naming(&batons, &governed.origins()) else {
+                    continue;
+                };
+                let held = kept.record.held();
+                if governed.running && !held.is_some_and(|held| held.names(&governed.container)) {
+                    lifecycle.stop_stray(&governed.container).await?;
+                    tracing::warn!(container = %governed.container, "stopped a copy the Baton doesn't name");
+                } else if !governed.running
+                    && held
+                        .is_some_and(|held| held.service_container() == Some(&governed.container))
+                {
+                    named.push(governed.clone());
+                }
+            }
+            named
+        };
+        for governed in named {
+            let restarts = governed.restart.is_some_and(|policy| {
+                restart_after(policy, governed.exit.unwrap_or(0), 0).is_some()
+            });
+            if !restarts {
+                continue;
+            }
+            match self.restart_named(&governed).await {
+                Ok(Some(())) => {
+                    tracing::info!(container = %governed.container, "the Baton's reconcile started a Service Container")
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(container = %governed.container, error = %inline(&error), "the Baton's reconcile couldn't start a Service Container")
+                }
+            }
+        }
+        Ok(())
+    }
+}

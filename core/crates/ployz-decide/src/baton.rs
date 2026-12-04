@@ -17,6 +17,30 @@ pub const fn docker_restarts(governed: bool) -> bool {
     !governed
 }
 
+/// How long the supervisor waits before it restarts the Service Container a Held record
+/// names, which died with `exit` after `restarts` restarts in a row, as Docker would under
+/// the spec's `policy`: `None` when the policy keeps it down. The wait starts at 100 ms
+/// and doubles up to a minute. A Container Ployz stopped is never named, so it never comes
+/// here.
+#[must_use]
+pub fn restart_after(
+    policy: ployz_core::RestartPolicy,
+    exit: i64,
+    restarts: u32,
+) -> Option<std::time::Duration> {
+    let restarts_it = match policy {
+        ployz_core::RestartPolicy::No => false,
+        ployz_core::RestartPolicy::Always | ployz_core::RestartPolicy::UnlessStopped => true,
+        ployz_core::RestartPolicy::OnFailure {
+            maximum_retry_count,
+        } => exit != 0 && maximum_retry_count.is_none_or(|most| i64::from(restarts) < most),
+    };
+    let millis = 100_u64
+        .saturating_mul(1_u64 << restarts.min(10))
+        .min(60_000);
+    restarts_it.then(|| std::time::Duration::from_millis(millis))
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Starter<I: Ids> {
     Run { number: Number, run: I::Run },
