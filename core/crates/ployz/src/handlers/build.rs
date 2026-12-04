@@ -347,7 +347,6 @@ fn built_under_rule(
     Ok((pushed, token))
 }
 
-/// How many times a build asks Cloud whether it still wants the image before it pushes.
 const WANTED_TRIES: u32 = 3;
 
 async fn run(
@@ -391,7 +390,6 @@ struct Pushed {
 }
 
 impl Pushed {
-    /// The Cloud runner's fixed result line, on stdout in every mode.
     fn print(
         &self,
         image_token: Option<&ployz_core::GithubToken>,

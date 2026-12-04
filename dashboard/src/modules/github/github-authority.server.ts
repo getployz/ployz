@@ -88,7 +88,6 @@ export type GithubBuildRun = {
   readonly event: string;
   readonly status: string | null;
   readonly conclusion: string | null;
-  /** Which run of it this is, counting reruns from 1, when the answer names it. */
   readonly attempt?: number;
 };
 
