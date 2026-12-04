@@ -46,13 +46,17 @@ function noContainer(rollout: Rollout | null): RuntimeLine {
 }
 
 /**
- * What evidence says of a Service (`runtime`, null when none names it; `whole`, no Server is missing from it;
- * `offline`, the Servers whose containers are only as they last reported them).
+ * What evidence says of a Service (`runtime`, null when none names it; `seenWhole`, no Server is missing from it;
+ * `offline` and `unconfirmed`, the Servers whose containers are only as they last reported them).
  */
-function evidenceLine(runtime: Pick<RuntimeServiceRecord, "containers"> | null, whole: boolean, offline: ReadonlySet<string>, desiredReplicas: number | null, rolling: boolean, noContainer: RuntimeLine) {
-  if ((!runtime || runtime.containers.length === 0) && !whole) return line("Deployed", "quiet");
+function evidenceLine(runtime: Pick<RuntimeServiceRecord, "containers"> | null, seenWhole: boolean, { offline, unconfirmed }: Pick<RuntimeLens, "offline" | "unconfirmed">, desiredReplicas: number | null, rolling: boolean, noContainer: RuntimeLine) {
+  if ((!runtime || runtime.containers.length === 0) && !seenWhole) return line("Deployed", "quiet");
   if (!runtime || runtime.containers.length === 0) return noContainer;
-  const containers = runtime.containers.filter((container) => !offline.has(container.machineId));
+  // An Unknown Server is neither confirmed serving nor offline: its containers count as missing evidence.
+  const unknown = (container: { machineId: string }) => unconfirmed.has(container.machineId) && !offline.has(container.machineId);
+  const whole = seenWhole && !runtime.containers.some(unknown);
+  const containers = runtime.containers.filter((container) => !offline.has(container.machineId) && !unknown(container));
+  if (containers.length === 0 && runtime.containers.every(unknown)) return line("Deployed", "quiet");
   // A Server missing from partial evidence may still serve it.
   if (containers.length === 0) return whole ? line("Server offline", "bad", true) : line("Server offline", "quiet");
   const running = containers.filter((container) => container.runtime?.state === "running");
@@ -72,7 +76,7 @@ function evidenceLine(runtime: Pick<RuntimeServiceRecord, "containers"> | null, 
  * What the Runtime Watch says of the Servers, as `useRuntimeLens` reads it: its status, whether a Server is missing from
  * its evidence, when that was current, whether there is no Server at all, and which Servers are offline.
  */
-export type RuntimeLens = Pick<ReturnType<typeof useRuntimeLens>, "status" | "incomplete" | "observedAt" | "noServers" | "offline">;
+export type RuntimeLens = Pick<ReturnType<typeof useRuntimeLens>, "status" | "incomplete" | "observedAt" | "noServers" | "offline" | "unconfirmed">;
 
 /**
  * A Service's status line: what runs now, from runtime evidence. Staged work never replaces it, and it never guesses:
@@ -105,9 +109,9 @@ export function runtimeLine(
     case "unavailable":
       // The connection dropped: retain the last evidence, or explain why none is available.
       return lens.observedAt === null ? line("Status unavailable", "quiet")
-        : { ...evidenceLine(runtime, !lens.incomplete, lens.offline, desiredReplicas, rolling, NOT_RUNNING), tone: "quiet", down: false, since: new Date(lens.observedAt), checkFailing: false };
+        : { ...evidenceLine(runtime, !lens.incomplete, lens, desiredReplicas, rolling, NOT_RUNNING), tone: "quiet", down: false, since: new Date(lens.observedAt), checkFailing: false };
     case "observed":
-      return evidenceLine(runtime, !lens.incomplete, lens.offline, desiredReplicas, rolling, noContainer(rollout));
+      return evidenceLine(runtime, !lens.incomplete, lens, desiredReplicas, rolling, noContainer(rollout));
   }
 }
 

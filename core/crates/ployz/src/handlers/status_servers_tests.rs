@@ -1242,7 +1242,7 @@ fn a_server_that_has_not_joined_names_how_to_forget_it_by_id() {
                 "machine": "machine-2",
             },
             {
-                "reason": "machine_down",
+                "reason": "machine_joining",
                 "message": format!(
                     "Hasn't joined and may still be joining. Once that Server is deleted or won't \
                      join, take it out with `ployz server forget {}`.",

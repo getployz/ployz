@@ -1,7 +1,7 @@
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { eq, useLiveQuery } from "@tanstack/react-db";
 import { useHydrated } from "@tanstack/react-router";
-import { offlineServers } from "#/modules/machines/server-status";
+import { offlineServers, unconfirmedServers } from "#/modules/machines/server-status";
 import {
   getRuntimeRows,
   incompleteIdsOf,
@@ -79,6 +79,8 @@ export function useRuntimeLens(organizationSlug: string) {
     machines,
     /** The Servers that read Offline; their containers are as they last reported them. */
     offline: offlineServers(machines),
+    /** The Servers that read Offline or Unknown; what they last reported doesn't show what runs now. */
+    unconfirmed: unconfirmedServers(machines),
     /** Cloud knows the Organization has no Server to run anything: none connected, or none observed. */
     noServers: status === "no_connection" || (status === "observed" && machines.length === 0),
     status,

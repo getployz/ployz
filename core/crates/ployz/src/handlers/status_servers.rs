@@ -673,7 +673,7 @@ fn stale_address(
 fn away_attention(observed: &MachineObservation) -> Attention {
     let (reason, message) = if observed.unarrived() {
         (
-            "machine_down",
+            "machine_joining",
             format!(
                 "Hasn't joined and may still be joining. Once that Server is deleted or won't join, \
                  take it out with `{}`.",
