@@ -214,7 +214,7 @@ pub enum Unknown {
     NoRecord,
     /// The version on record doesn't check against the Servers' keys.
     Unchecked,
-    /// The Servers' keys weren't read over a route that answers for itself.
+    /// The Servers' keys couldn't be read.
     Unread,
     /// Ployz Cloud didn't say which version it is.
     Unsaid,
@@ -227,7 +227,7 @@ impl Unknown {
             Self::Unchecked => {
                 "the version Ployz Cloud returned doesn't check against your servers' keys"
             }
-            Self::Unread => "your servers' keys weren't read over a route that answers for itself",
+            Self::Unread => "your servers couldn't be reached",
             Self::Unsaid => "Ployz Cloud didn't say",
         }
     }
@@ -333,7 +333,7 @@ impl HeldContainer {
 #[derive(Clone, Copy, Debug)]
 pub struct Against<'a> {
     pub before: &'a BTreeMap<ServiceName, Before>,
-    /// `None` when no route that answers for itself listed the Containers.
+    /// `None` when the Containers couldn't be listed.
     pub held: Option<&'a Held>,
 }
 
@@ -777,7 +777,7 @@ impl Mounts<'_> {
 }
 
 const LEGACY: &str = "data from before this version of Ployz recorded where data began";
-const UNASKED: &str = "your servers weren't asked over a route that answers for itself";
+const UNASKED: &str = "your servers couldn't be asked";
 
 /// `3 Nov 14:02 UTC`, with the year when it isn't `now`'s.
 fn when(at: Timestamp, now: Timestamp) -> Shown {
@@ -804,8 +804,8 @@ fn witness(holder: &HeldContainer) -> Shown {
     }
 }
 
-/// What the Container list left out: the Servers that didn't answer, or that no route
-/// that answers for itself listed them.
+/// What the Container list left out: the Servers that didn't answer, or that none was
+/// asked.
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),

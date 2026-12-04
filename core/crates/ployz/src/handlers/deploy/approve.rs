@@ -251,9 +251,8 @@ pub(in crate::handlers) fn sign(
         .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
     if evidence.is_none() && mounts {
         crate::ui::warn(
-            "Couldn't read your servers' keys and containers over a route that answers for \
-             itself, so every volume shows in full and data from before births is refused. \
-             Retry with --connect ssh://<server> or a direct context.",
+            "Couldn't reach your servers to compare volumes with the version you approved, \
+             so every volume shows in full and asks for your yes. Try again when they answer.",
         );
     }
     let before = bases(
@@ -823,10 +822,16 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
 }
 
 pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
-    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
+    use ployz_core::authority::{SummaryBase, VariableChange, VariablePart, shown::Shown};
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
     for change in approved {
         let summary = &change.summary;
+        let unchanged = summary.base == SummaryBase::Update
+            && summary.changes.is_empty()
+            && summary.host.is_empty();
+        if unchanged && !exact {
+            continue;
+        }
         say(match summary.changes.is_empty() {
             true => summary.service.to_string(),
             false => format!("{}  {}", summary.service, summary.changes.join(", ")),
@@ -1275,8 +1280,9 @@ pub(in crate::handlers) fn ask_data(
     confirm("Use the data marked above?", refusal, declined)
 }
 
-/// What this Device read over a Full route whose entry answers for itself: the keys and
-/// Cluster key the entry holds, and every Server's Containers when the deploy mounts one.
+/// What this Device read over its Full route, direct or through Ployz Cloud as the
+/// approval page reads it: the keys and Cluster key the entry holds, and every Server's
+/// Containers when the deploy mounts one.
 struct Evidence {
     entry: Member,
     /// Each Server this route knew of, by the name it reports.
@@ -1302,9 +1308,6 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
             let entry = client.entry_machine()?;
-            if !client.answers_for_itself(&entry) {
-                return None;
-            }
             let to = MachineTarget::from(&entry);
             let inspect = Call::once().to(&to);
             let details = client
