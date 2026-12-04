@@ -3129,8 +3129,6 @@ fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() 
         assert!(build.accepted, "{id} is accepted");
     }
     assert_eq!(close(H1, true).unwrap_err().code, RpcErrorCode::Conflict);
-    assert_eq!(store.github_by_run(77).unwrap(), None);
-    assert!(!store.github_run_alone(77).unwrap());
 }
 
 /// A push build handed to a run while the run checks in is either taken by the
@@ -3266,28 +3264,4 @@ fn a_build_that_follows_a_run_after_its_check_in_is_skipped_to_deploy_again() {
         log.build.message.as_deref(),
         Some(ployz_store::COHORT_CLOSED)
     );
-}
-
-#[test]
-fn an_older_runner_that_builds_one_service_leaves_the_others_a_hint() {
-    let (store, who) = shop();
-    publish(&store, &who);
-    approve_rule(&store, &who, 1).unwrap();
-    let pushed = system(&store, &push(None, Some(H1), None)).admitted[0]
-        .deployment
-        .id
-        .clone();
-    let (api, web) = (build_id(&pushed, "api"), build_id(&pushed, "web"));
-    store.github_begin(&pushed, ATTEMPT).unwrap();
-    let run = push_run(77);
-    store.github_dispatched(&web, &run).unwrap();
-    store.github_dispatched(&api, &run).unwrap();
-    assert!(!store.github_run_alone(77).unwrap());
-    let grant = ployz_store::GithubGrant {
-        id: "grant".into(),
-        machine: ployz_core::MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
-        fingerprint: "f".repeat(64),
-    };
-    store.github_check_in(&api, 77, &grant).unwrap();
-    assert!(store.github_run_alone(77).unwrap());
 }

@@ -3,7 +3,7 @@ import type { ConfigStore, GithubBuild, GithubClaims, GithubOwed } from "@ployz/
 import { eq } from "drizzle-orm";
 import { Cause, Data, Effect, Exit, Schedule, Schema } from "effect";
 import { cloudStore, dialedStore, refusedWith, storeTry, withDeployDial } from "#/modules/config-store/store-sdk.server";
-import { RUNNER_REASONS, runnerRefusal } from "#/modules/config-store/store-refusal";
+import { runnerRefusal } from "#/modules/config-store/store-refusal";
 import { StoreRefused } from "#/lib/refusal";
 import { pinStoreSources, sourceIdentity } from "#/modules/config-store/store-sources.server";
 import { GithubSources } from "#/modules/github/github-sources.server";
@@ -25,7 +25,7 @@ import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server"
 import { bearerToken } from "#/server/bearer";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
-import { Conflict, Forbidden, NotFound, Unauthorized, Validation } from "#/server/public-error";
+import { Conflict, Forbidden, Unauthorized, Validation } from "#/server/public-error";
 import { serversLackingEnsure, serversLackingIn } from "#/modules/runtime/daemon-compat.server";
 
 /**
@@ -712,25 +712,7 @@ const UNSEEN_RERUN = "GitHub ran this push's build before Ployz followed it, and
 
 const RuleCheckInBody = Schema.fromJsonString(Schema.Struct({
   commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
-  every: Schema.optional(Schema.Boolean),
 }));
-
-/** The build the runner's run holds, once Cloud follows that run. */
-const ruleBuildOf = Effect.fn("StoreGithub.ruleBuild")(function* (claims: GithubClaims) {
-  const runId = Number(claims.run_id);
-  if (!Number.isSafeInteger(runId)) return yield* new Unauthorized();
-  const store = yield* cloudStore;
-  const deadline = Date.now() + RULE_CHECK_IN_WAIT_MS;
-  for (;;) {
-    const id = yield* storeTry(() => store.githubByRun(runId));
-    if (id !== null) {
-      const build = yield* heldGithubBuild(id);
-      if (build !== null) return { id, build };
-    }
-    if (Date.now() >= deadline) return yield* new NotFound({ message: RUNNER_REASONS.no_build, reason: "no_build", userFacing: true });
-    yield* Effect.sleep(RULE_CHECK_IN_LOOK);
-  }
-});
 
 const closeCohort = Effect.fn("StoreGithub.closeCohort")(function* (claims: GithubClaims, commit: string) {
   const store = yield* cloudStore;
@@ -791,19 +773,10 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
 export const checkInRuleBuild = Effect.fn("StoreGithub.ruleCheckIn")(function* (request: Request, text: string) {
   const claims = yield* runnerClaims(request);
   if (text.length > MAX_CHECK_IN_BYTES) return yield* new Validation({ message: "The check-in is not a commit." });
-  const { commit, every } = yield* Schema.decodeUnknownEffect(RuleCheckInBody)(text).pipe(
+  const { commit } = yield* Schema.decodeUnknownEffect(RuleCheckInBody)(text).pipe(
     Effect.mapError(() => new Validation({ message: "The check-in is not a commit." })),
   );
-  const store = yield* cloudStore;
-  if (every === true) {
-    return yield* checkInRuleBuilds(claims, commit).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
-  }
-  return yield* Effect.gen(function* () {
-    const build = yield* guardHeldBuild((yield* ruleBuildOf(claims)).build);
-    const { foreign, ...checkIn } = yield* withDeployDial(build.organization, ({ connections, expect }) =>
-      store.githubRuleCheckIn(claims, commit, connections, expect));
-    return checkIn;
-  }).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
+  return yield* checkInRuleBuilds(claims, commit).pipe(Effect.catchTag("StoreRefused", (error) => Effect.fail(runnerRefusal(error))));
 });
 
 const MAX_GRANT_ASK_BYTES = 16 * 1024;

@@ -58,17 +58,12 @@ impl CheckedIn {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(untagged)]
-pub(super) enum CheckIns {
-    Every {
-        builds: Vec<CheckedIn>,
-        /// How long the run may still build, as Cloud counts it from the check-in.
-        #[serde(default, rename = "budgetMs")]
-        budget_ms: Option<u64>,
-        #[serde(default)]
-        failed: Vec<Unstartable>,
-    },
-    One(Box<CheckedIn>),
+pub(super) struct CheckIns {
+    builds: Vec<CheckedIn>,
+    /// How long the run may still build, as Cloud counts it from the check-in.
+    #[serde(default, rename = "budgetMs")]
+    budget_ms: Option<u64>,
+    failed: Vec<Unstartable>,
 }
 
 /// A build the run took that Cloud failed before it could start, and why.
@@ -90,21 +85,12 @@ impl CheckIns {
     /// long it may build; an older Cloud says nothing of the last, and the run takes
     /// `fallback`.
     pub(super) fn taken(self, fallback: std::time::Duration) -> Taken {
-        match self {
-            Self::Every {
-                builds,
-                budget_ms,
-                failed,
-            } => Taken {
-                builds,
-                failed,
-                budget: budget_ms.map_or(fallback, std::time::Duration::from_millis),
-            },
-            Self::One(build) => Taken {
-                builds: vec![*build],
-                failed: Vec::new(),
-                budget: fallback,
-            },
+        Taken {
+            builds: self.builds,
+            failed: self.failed,
+            budget: self
+                .budget_ms
+                .map_or(fallback, std::time::Duration::from_millis),
         }
     }
 }

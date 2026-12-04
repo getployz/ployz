@@ -158,11 +158,7 @@ fn build_under_rule(
     let runtime = runtime()?;
     let checked_in: rule::CheckIns = runtime.block_on(until_cancelled(
         &cancellation,
-        cloud.post(
-            &oidc,
-            "/api/builds/check-in",
-            &json!({"commit": commit, "every": true}),
-        ),
+        cloud.post(&oidc, "/api/builds/check-in", &json!({"commit": commit})),
     ))?;
     let rule::Taken {
         builds,
