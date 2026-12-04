@@ -16,7 +16,7 @@ import { lossMoment } from "#/utils/relative-time";
 import { decideProposal, landProposal, proposalOptions } from "#/modules/proposals/proposals.queries";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
-import { type Prepared, prepareDeploy, signVersions } from "./deploy-tap";
+import { pickedAt, type PlannedPick, type Prepared, prepareDeploy, type SignedPick, signVersions } from "./deploy-tap";
 import { ChangeList } from "./change-summary";
 import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
@@ -25,7 +25,7 @@ import { ownerLookup, withdrawnFrom } from "./source-step";
 
 type Page =
   | { readonly kind: "reading" }
-  | { readonly kind: "ready"; readonly prepared: Extract<Prepared, { kind: "admit" | "ask" }> }
+  | { readonly kind: "ready"; readonly prepared: Extract<Prepared, { kind: "admit" | "ask" }>; readonly picks: readonly PlannedPick[] }
   /** `deniable`: the proposal still waits, and the person may deny it. */
   | { readonly kind: "stopped"; readonly message: string; readonly deniable: boolean };
 
@@ -45,6 +45,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const [page, setPage] = useState<Page>({ kind: "reading" });
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<"passkey" | "sending" | null>(null);
+  const [round, setRound] = useState(0);
   const step = proposal?.steps[0];
   // The one who asked, waiting on an owner or admin, plans nothing here: the card lets them withdraw it.
   const withdrawOnly = proposal?.mine === true && !proposal.decides;
@@ -59,7 +60,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     const stop = (message: string, deniable = true) => live && setPage({ kind: "stopped", message, deniable });
     const plan = async () => {
       const planned = await prepareDeployTapServerFn({
-        data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true },
+        data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
       });
       // Each Pending value is made and sealed here, and lands only on the revision this Deploy was asked at. Cloud binds
       // the filled Deploy to the Store's review then, so the page reads the proposal again and plans that.
@@ -80,11 +81,11 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         return stop(DEPLOY_MOVED, false);
       }
       if (prepared.kind === "refused") return stop(prepared.message);
-      setPage({ kind: "ready", prepared });
+      setPage({ kind: "ready", prepared, picks: planned.kind === "plan" ? planned.plan.picks ?? [] : [] });
     };
     plan().catch((error) => stop(error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again."));
     return () => { live = false; };
-  }, [organizationSlug, id, command, steps, queryClient]);
+  }, [organizationSlug, id, command, steps, queryClient, round]);
 
   const deny = async () => {
     setBusy("sending");
@@ -111,15 +112,15 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     );
   }
 
-  const { prepared } = page;
+  const { prepared, picks } = page;
   const destroys = review !== undefined && (review.effects.length > 0 || prunes(review));
   const places = command?.services?.length ? command.services.join(", ") : "every service";
-  const summary = prepared.kind === "ask" ? prepared.ask.draft.source?.summary : undefined;
-  const stops = prepared.kind === "ask" ? withdrawnFrom(prepared.ask.draft) : [];
+  const summary = prepared.kind === "ask" ? prepared.ask.draft?.source?.summary : undefined;
+  const stops = prepared.kind === "ask" && prepared.ask.draft !== null ? withdrawnFrom(prepared.ask.draft) : [];
   const approve = async () => {
     setProblem(null);
     setBusy("passkey");
-    const answer = await askPasskey<{ passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?: SavedRule }>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
+    const answer = await askPasskey<{ passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?: SavedRule; selected?: SignedPick[] }>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
     if (!answer.ok) {
       setBusy(null);
       return setProblem(answer.problem);
@@ -132,6 +133,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         return await landProposal(queryClient, organizationSlug, id, decided.decided);
       }
       setProblem(decided.message);
+      setPage({ kind: "reading" });
+      setRound((current) => current + 1);
     } catch {
       setProblem("Couldn't reach Ployz Cloud. Try again.");
     } finally {
@@ -152,8 +155,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {review !== undefined && <ReviewDestroys review={review} />}
-        {prepared.kind === "ask" && (
-          <ChangeList draft={prepared.ask.draft} names={prepared.ask.names}
+        {(prepared.kind === "ask" || picks.length > 0) && (
+          <ChangeList draft={prepared.kind === "ask" ? prepared.ask.draft : null} names={prepared.kind === "ask" ? prepared.ask.names : new Map()} picks={picks}
             rule={summary === undefined ? undefined : { label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
         )}
         {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}

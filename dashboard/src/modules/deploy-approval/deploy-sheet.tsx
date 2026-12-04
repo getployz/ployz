@@ -11,7 +11,7 @@ import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { fillPending } from "./fill-pending";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
-import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, prepareDeploy, signVersions, withAnswer } from "./deploy-tap";
+import { type Answer, type Answered, type Ask, deployWith, type DeploySteps, type Held, pickedAt, prepareDeploy, reviewed, signVersions, withAnswer } from "./deploy-tap";
 import { ChangeList } from "./change-summary";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup, withdrawnFrom } from "./source-step";
@@ -49,8 +49,9 @@ export function useDeployTap(organizationSlug: string) {
   const pending = useRef<Answered | null>(null);
 
   const sealing = useSealing(organizationSlug);
-  const read = ({ environment, services }: AdmitDeploy) =>
-    prepareDeployTapServerFn({ data: { organizationSlug, environment, services: [...services ?? []], rule: true } });
+  const read = (command: AdmitDeploy) => prepareDeployTapServerFn({
+    data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
+  });
   /** The plan, once this browser fills each Pending value the Store names. */
   const prepare = async (command: AdmitDeploy) => {
     const planned = await read(command);
@@ -58,7 +59,8 @@ export function useDeployTap(organizationSlug: string) {
       const written = await writer.edit({ environment: command.environment, changes });
       return written.written === "edited" ? written.environment.revision : null;
     });
-    return filled === null ? prepareDeploy(command, async () => planned, ownerOf) : prepareDeploy(filled, read, ownerOf);
+    const prepared = filled === null ? await prepareDeploy(command, async () => planned, ownerOf) : await prepareDeploy(filled, read, ownerOf);
+    return reviewed(prepared, planned);
   };
 
   async function stale(command: AdmitDeploy) {
@@ -147,7 +149,7 @@ export function useDeployTap(organizationSlug: string) {
     }
     if (prepared?.kind !== "admit") return setOpen({ ...current, problem: prepared?.message ?? refusal, stuck: true });
     // A Deploy asked to sign the rule never goes on without it unseen: the person reads why and cancels.
-    if (current.ask.draft.source !== undefined) return setOpen({ ...current, problem: refusal, stuck: true });
+    if (current.ask.draft?.source !== undefined) return setOpen({ ...current, problem: refusal, stuck: true });
     try {
       await writer.commit(prepared.command, current.handles);
       close(current, null);
@@ -177,11 +179,12 @@ export function useDeployTap(organizationSlug: string) {
 }
 
 export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onCancel }: {
-  ask: Pick<Ask, "draft" | "names" | "namespace" | "services">; problem: string | null; busy: boolean; stuck: boolean;
+  ask: Pick<Ask, "draft" | "names" | "namespace" | "services" | "picks">; problem: string | null; busy: boolean; stuck: boolean;
   action: string; onApprove: () => void; onCancel: () => void;
 }) {
   const approveButton = useRef<HTMLButtonElement>(null);
-  const summary = ask.draft.source?.summary;
+  const summary = ask.draft?.source?.summary;
+  const stops = ask.draft === null ? [] : withdrawnFrom(ask.draft);
   return (
     <AlertDialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
       <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md" initialFocus={approveButton}>
@@ -189,11 +192,11 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
           <AlertDialogTitle>Deploy to {ask.namespace}</AlertDialogTitle>
           <AlertDialogDescription>
             {summary === undefined ? null : `${ruleApproves(summary)}. `}
-            {withdrawnFrom(ask.draft).length === 0 ? null : `Takes services off ${withdrawnFrom(ask.draft).join(", ")}. `}
+            {stops.length === 0 ? null : `Takes services off ${stops.join(", ")}. `}
             You're deploying to <span className="text-foreground">{ask.namespace}</span>:
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <ChangeList draft={ask.draft} names={ask.names}
+        <ChangeList draft={ask.draft} names={ask.names} picks={ask.picks}
           rule={summary === undefined ? undefined : { label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
         {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
         <AlertDialogFooter>

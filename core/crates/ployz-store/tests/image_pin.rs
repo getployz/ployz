@@ -76,6 +76,8 @@ fn deploy(store: &ConfigStore, n: u8) -> DeploymentId {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )

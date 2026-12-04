@@ -76,6 +76,7 @@ pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuil
 pub use client_sealed::SecretValue;
 pub use command::*;
 pub use deployment::loss::{VolumeLoss, docker_volume};
+pub use deployment::pick::{IMAGE_GONE, Pick};
 pub use deployment::{
     CiVerdict, Claimed, CleanupStatus, DeployedNode, DeploymentStatus, DeploymentStep,
     DeploymentSummary, DeploymentView, DeploymentWarning, FailedAt, Failure, GitPush,

@@ -432,6 +432,8 @@ fn admit(store: &ConfigStore, who: &Actor, n: u8, services: &[&str]) -> Deployme
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -1225,6 +1227,8 @@ fn admit_numbered(store: &ConfigStore, who: &Actor, n: u64) -> DeploymentId {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )

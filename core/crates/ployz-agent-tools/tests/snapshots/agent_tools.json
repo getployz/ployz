@@ -1783,8 +1783,8 @@
             "type": "array"
           },
           "at": {
-            "description": "As latest, for the one Service named, at this digest of its image's repository.",
-            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The one Service named, at this full commit SHA or image digest.",
+            "pattern": "^([0-9a-f]{40}|sha256:[0-9a-f]{64})$",
             "type": "string"
           },
           "environment": {

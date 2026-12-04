@@ -103,7 +103,7 @@ mod preview_close;
 mod private_access;
 mod register;
 mod reserved;
-pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec};
+pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec, KeptSelected};
 #[cfg(test)]
 pub(crate) use bound::STOP_WITHIN;
 pub use bound::{Bound, Cause, Recheck, Seen, Tie, Work};

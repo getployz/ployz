@@ -166,6 +166,8 @@ fn admit(
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     choose(&mut deploy);
     store.write(who, &Admit::Deploy(deploy))
@@ -1082,6 +1084,8 @@ fn a_pruning_deploy_hands_its_runner_what_admission_saw_it_remove() {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     deploy.prune = true;
     let seen = Trusted {

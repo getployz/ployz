@@ -1,15 +1,20 @@
 import type { PlanView, SavedRule } from "@ployz/sdk";
 import { autoDeployRuleEndBody } from "@ployz/sdk/authority";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoreRefused } from "#/lib/refusal";
 import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { type Answer, type Ask, type DeploySteps, deployWith, prepareDeploy, sendAnswer } from "./deploy-tap";
-import type { DeploySource } from "./deploy-tap.server";
+import * as passkeys from "#/modules/passkeys/passkey-statement";
+import { admission, type Answer, type Ask, type DeploySteps, deployWith, type PlannedPick, prepareDeploy, sendAnswer, signVersions, withAnswer } from "./deploy-tap";
+import { type DeploySource, type DeployTap, outdated, SIGNS_PICK } from "./deploy-tap.server";
 import { kept, ready, ruleOf, view } from "./rule-view.test-fixture";
 
 const here = { project: "shop", environment: "production" };
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 const plan = (version: string) => async () => ({
   kind: "plan" as const,
   plan: asTestDouble<PlanView>()({ version, namespace: "shop-production", unsigned: [{ service: "postgres", needs: "version" }] }),
@@ -98,5 +103,61 @@ describe("deployWith", () => {
     await deployWith(steps, confirmed, ["confirmation_required"]);
 
     expect(sent[1]).toEqual({ ...confirmed, versions: [], rule: answer.rule });
+  });
+});
+
+describe("a picked commit", () => {
+  const commit = "3f2a91c8e0b4d7a6c5f1e2d3b4a5968778695a4b";
+  const pick = (signs: boolean): PlannedPick => ({
+    builder_service: "web", commit, running: "9c1d0e47a2b3c4d5e6f708192a3b4c5d6e7f8091", run_services: ["web"], signs, refresh: false, auto_deploy: true,
+  });
+  const picked = { ...admitDeploy(here, "p1", { services: ["web"] }), at: { web: commit } };
+  const read = (signs: boolean, gate: DeployTap = ready) => async () => ({
+    kind: "plan" as const,
+    plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [], target: view().target, picks: [pick(signs)] }),
+    tap: gate, source: { kind: "sign" as const, view: view(kept()), unchecked: false },
+  });
+
+  it("is refused before any prompt when a Server can't check a pick", async () => {
+    const older = { name: "fra-1", runtime: { device_enforcement: true, capabilities: SIGNS_PICK.slice(0, -1) } };
+    expect(outdated([older], SIGNS_PICK)).toBe("fra-1");
+    expect(outdated([{ ...older, runtime: { ...older.runtime, capabilities: SIGNS_PICK } }], SIGNS_PICK)).toBeNull();
+    const prompt = vi.spyOn(passkeys, "signWithPasskey");
+    const refused = { kind: "refused" as const, message: "Upgrade fra-1 first. Its ployz can't check your passkey." };
+
+    expect(await prepareDeploy(picked, read(true, refused), async () => ({ ownerId: 7 }))).toEqual(refused);
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("signs a pick that signs into the Deploy's selected, after the kept rule", async () => {
+    const prepared = await prepareDeploy(picked, read(true), async () => ({ ownerId: 7 }));
+    if (prepared.kind !== "ask") throw new Error(`expected an ask, got ${prepared.kind}`);
+    expect(prepared.ask.draft?.source).toBeUndefined();
+    expect(prepared.ask.draft?.selected).toMatchObject([{ commit, builder_service: "web", run_services: ["web"] }]);
+    vi.spyOn(passkeys, "signWithPasskey").mockResolvedValue({ body: prepared.ask.draft?.bundle ?? "", signatures: [] });
+
+    const sent = withAnswer(prepared.ask.command, await signVersions(prepared.ask));
+
+    expect(sent.at).toEqual({ web: commit });
+    expect(sent.selected).toEqual([{ body: prepared.ask.draft?.selected?.[0]?.body, signatures: [], proposal: { body: prepared.ask.draft?.bundle, signatures: [] } }]);
+    expect(JSON.parse(sent.selected?.[0]?.body ?? "{}")).toMatchObject({ commit, builder_service: "web", run_services: ["web"] });
+  });
+
+  it("admits a pick that signs nothing with its commit and no prompt", async () => {
+    const prompt = vi.spyOn(passkeys, "signWithPasskey");
+
+    expect(await prepareDeploy(picked, read(false), async () => ({ ownerId: 7 }))).toEqual({
+      kind: "admit", command: { ...picked, version: "v1" }, held: null,
+    });
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("asks a person for a pick that signs, and not for one already signed", () => {
+    const plan = { unsigned: [], picks: [pick(true)] };
+    const servers = ready;
+    expect(admission({ plan, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(), rule: { kind: "none" } })).toMatchObject({ kind: "ask" });
+    expect(admission({ plan, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(["web"]), rule: { kind: "none" } })).toMatchObject({ kind: "admit" });
+    expect(admission({ plan: { unsigned: [], picks: [pick(false)] }, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(), rule: { kind: "none" } }))
+      .toMatchObject({ kind: "admit" });
   });
 });

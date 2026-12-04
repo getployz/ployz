@@ -15,8 +15,8 @@ use ployz_core::{
     BuildGrantId, GithubToken, RpcErrorCode, ServiceName, X25519Secret,
     authority::{
         AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
-        CommitApproval, CommitAuthority, CommitSha, PolicyDigest, RecipientKey, RuleId, Signed,
-        rule::PolicyCache,
+        CommitApproval, CommitAuthority, CommitSha, PolicyDigest, RecipientKey, RuleId,
+        SelectedCommit, Signed, rule::PolicyCache,
     },
     separation,
 };
@@ -45,15 +45,21 @@ pub(super) struct CheckedIn {
     /// A person's approval of the commit for one preview, which no branch head need hold.
     #[serde(default)]
     pub(super) approval: Option<Signed<CommitApproval>>,
+    #[serde(default)]
+    pub(super) selected: Option<Signed<SelectedCommit>>,
 }
 
 impl CheckedIn {
-    /// The authority this build claims for its commit: the approval Cloud relayed, else
-    /// the branch head.
-    pub(super) fn authority(&self) -> CommitAuthority {
-        self.approval
-            .clone()
-            .map_or(CommitAuthority::Head, CommitAuthority::Approved)
+    pub(super) fn authority(&self) -> Result<CommitAuthority, Error> {
+        match (&self.approval, &self.selected) {
+            (None, None) => Ok(CommitAuthority::Head),
+            (Some(approval), None) => Ok(CommitAuthority::Approved(approval.clone())),
+            (None, Some(selected)) => Ok(CommitAuthority::Selected(selected.clone())),
+            (Some(_), Some(_)) => Err(BuildCommandError::Rule(
+                "Cloud relayed both a preview's approval and a picked commit",
+            )
+            .into()),
+        }
     }
 }
 
@@ -88,6 +94,7 @@ pub(super) struct Opened {
 pub(super) fn open(
     signed: &Signed<AutoDeployRule>,
     service: &ServiceName,
+    authority: &CommitAuthority,
 ) -> Result<Opened, Error> {
     let rule = signed
         .open()
@@ -97,7 +104,7 @@ pub(super) fn open(
         generation: rule.generation,
         namespace: rule.namespace.clone(),
         secrets: rule.service(service).and_then(|named| named.secrets),
-        policy: rule.build_policy(service),
+        policy: rule.build_policy(service, authority),
     })
 }
 
@@ -219,7 +226,10 @@ pub(super) fn cache_scope(
     attest: &AttestKey,
 ) -> Result<Option<String>, Error> {
     match (policy.cache, authority) {
-        (PolicyCache::Off, _) | (PolicyCache::Actions, CommitAuthority::Approved(_)) => Ok(None),
+        (PolicyCache::Off, _)
+        | (PolicyCache::Actions, CommitAuthority::Approved(_) | CommitAuthority::Selected(_)) => {
+            Ok(None)
+        }
         (PolicyCache::Actions, CommitAuthority::Head) => {
             let policy = PolicyDigest::of(policy).map_err(Error::command)?;
             let secrets = opened

@@ -199,6 +199,8 @@ fn shop() -> (ConfigStore, Actor) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &trusted,
         )
@@ -360,7 +362,12 @@ fn every_preview_of_a_signed_preview_rule_runs_under_it() {
                     rule: rule.rule,
                     generation: rule.generation,
                     service: spec.name.clone(),
-                    policy: PolicyDigest::of(&rule.build_policy(&spec.name).unwrap()).unwrap(),
+                    policy: PolicyDigest::of(
+                        &rule
+                            .build_policy(&spec.name, &ployz_core::authority::CommitAuthority::Head)
+                            .unwrap(),
+                    )
+                    .unwrap(),
                     commit: CommitSha::parse("1111111111111111111111111111111111111111").unwrap(),
                     authority: CommitAuthority::Head,
                     stage: BuildStage::Built {

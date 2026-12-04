@@ -178,6 +178,8 @@ fn admit(store: &ConfigStore, n: u8) -> Result<DeploymentId, RpcError> {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &ployz_store::Trusted::default(),
     )?;
@@ -338,6 +340,8 @@ fn references_that_resolve_past_any_container_refuse_only_a_deploy_that_starts_t
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )

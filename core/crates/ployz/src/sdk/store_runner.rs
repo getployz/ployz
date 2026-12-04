@@ -2337,7 +2337,7 @@ async fn built_proofs(
         let Some((signed, rule)) = naming(claimed, service) else {
             continue;
         };
-        let approved = rule.build_policy(service);
+        let approved = rule.build_policy(service, &token.authority);
         let receipt = receipts.get(service);
         let commit = claimed
             .sources

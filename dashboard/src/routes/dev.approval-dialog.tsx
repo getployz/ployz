@@ -1,10 +1,10 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { NEW_SERVICE, SEALED_ELSEWHERE, THREE_SERVICES, UPDATE } from "#/modules/deploy-approval/approval-dialog.verify-fixture";
+import { NEW_SERVICE, PICKED, SEALED_ELSEWHERE, THREE_SERVICES, UPDATE } from "#/modules/deploy-approval/approval-dialog.verify-fixture";
 import { DeployDialog } from "#/modules/deploy-approval/deploy-sheet";
 
-const DRAFTS = { new: NEW_SERVICE, update: UPDATE, sealed: SEALED_ELSEWHERE, many: THREE_SERVICES };
-const Case = Schema.Literals(["new", "update", "sealed", "many"]);
+const DRAFTS = { new: NEW_SERVICE, update: UPDATE, sealed: SEALED_ELSEWHERE, many: THREE_SERVICES, pick: null };
+const Case = Schema.Literals(["new", "update", "sealed", "many", "pick"]);
 
 export const Route = createFileRoute("/dev/approval-dialog")({
   beforeLoad: () => {
@@ -22,8 +22,9 @@ function ApprovalDialogGallery() {
       ask={{
         draft,
         namespace: "little-finch-production",
-        services: draft.summaries.map((summary) => summary.service),
+        services: draft?.summaries.map((summary) => summary.service) ?? [],
         names: new Map([["bbfa50ed-4439-4583-816a-a4131eb8e1f0", "postgres"]]),
+        picks: draft === null ? PICKED : [],
       }}
       problem={null}
       busy={false}

@@ -1,4 +1,4 @@
-/** @data-source remote: access fresh on mount because installs change in GitHub; install URL never changes; branches and file search cached briefly; build workflow readiness cached 30s, refetched on focus and polled while a workflow commit is awaited; a repository's owner cached a minute, read when the automatic deploys dialog opens */
+/** @data-source remote: access fresh on mount because installs change in GitHub; install URL never changes; branches and file search cached briefly; build workflow readiness cached 30s, refetched on focus and polled while a workflow commit is awaited; a branch's recent commits cached 30s, read when the version picker opens; a repository's owner cached a minute, read when the automatic deploys dialog opens */
 import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { awaitsWorkflowCommit, githubBuildRepositoryKey } from "#/modules/github/github-build-workflow";
 import {
@@ -8,6 +8,7 @@ import {
   getGithubWebServerFn,
   searchGithubFilesServerFn,
   githubRepositoryOwnerServerFn,
+  listGithubCommitsServerFn,
 } from "#/modules/github/github.functions";
 
 /** A repository as one Organization reads it: through its linked installation, or publicly. */
@@ -71,6 +72,14 @@ export function githubBranchesQueryOptions(input: GithubRepositorySelector) {
     queryKey: githubKeys.branches(input),
     staleTime: 60_000,
     queryFn: () => listGithubBranchesServerFn({ data: input }),
+  });
+}
+
+export function githubCommitsQueryOptions(input: GithubRepositorySelector & { branch: string }) {
+  return queryOptions({
+    queryKey: [...githubKeys.all, "commits", input] as const,
+    staleTime: 30_000,
+    queryFn: () => listGithubCommitsServerFn({ data: input }),
   });
 }
 

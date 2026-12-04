@@ -193,6 +193,7 @@ pub(crate) fn verified_proof(
         if kept.image() == Some(image)
             && kept.claim.service == *current.built_by(service)
             && (kept.claim.rule, kept.claim.generation) == (current.rule, current.generation)
+            && runs(&kept.claim.authority, service)
         {
             return Ok(Some(RuleProof {
                 rule,
@@ -203,6 +204,15 @@ pub(crate) fn verified_proof(
         }
     }
     Ok(None)
+}
+
+fn runs(authority: &CommitAuthority, service: &ServiceName) -> bool {
+    match authority {
+        CommitAuthority::Selected(selected) => selected
+            .open()
+            .is_ok_and(|selected| selected.run_services.contains(service)),
+        CommitAuthority::Head | CommitAuthority::Approved(_) => true,
+    }
 }
 
 fn hex_of(image: &BuiltImageDigest) -> String {

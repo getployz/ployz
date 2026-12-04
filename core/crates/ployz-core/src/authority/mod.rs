@@ -61,8 +61,9 @@ pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
     ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,
     KeptRule, PREVIEW_NAMESPACE, PinnedService, PolicyDigest, PreviewTerms, RecipientKey,
-    RegistryPin, RegistrySource, RuleEvidence, RuleFacts, RuleId, RuleIdentity, RuleProof,
-    RuleService, RuleSource, SealedDigest, VerifiedBuild, preview_template,
+    RegistryPin, RegistrySource, RuleBodyDigest, RuleEvidence, RuleFacts, RuleId, RuleIdentity,
+    RuleProof, RuleService, RuleSource, SealedDigest, SelectedCommit, SelectedFacts, SelectedRole,
+    VerifiedBuild, preview_template,
 };
 pub use rule_draft::{
     RuleBasis, RuleDraft, RuleDraftError, RuleImageView, RuleSummary, RuleTerms, SourceSummary,

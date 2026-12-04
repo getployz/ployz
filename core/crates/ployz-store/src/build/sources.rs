@@ -160,7 +160,7 @@ fn pin_stored(
 
 /// Add a pending build of `service` to Deployment `id`, of `commit` or of an upload,
 /// unless it has one.
-pub(super) fn pending(
+pub(crate) fn pending(
     tx: &mut dyn Tx,
     id: &DeploymentId,
     service: &ServiceName,
@@ -192,9 +192,10 @@ pub(crate) fn retried(
     tx.execute(
         "INSERT INTO config_build \
          (deployment_id, service, organization_id, commit_sha, status, message, log, \
-          receipt, image_token, verified, commit_approval, reservable) \
+          receipt, image_token, verified, commit_approval, selected_commit, reuses_only, \
+          reservable) \
          SELECT ?1, service, organization_id, commit_sha, 'pending', NULL, '', receipt, \
-          image_token, verified, commit_approval, 1 \
+          image_token, verified, commit_approval, selected_commit, reuses_only, 1 \
          FROM config_build WHERE deployment_id = ?2",
         &[id.as_str().into(), source.as_str().into()],
     )
@@ -212,9 +213,9 @@ pub(crate) fn pin_running(
     tx.execute(
         "INSERT INTO config_build \
          (deployment_id, service, organization_id, commit_sha, status, message, log, \
-          commit_approval) \
+          commit_approval, selected_commit) \
          SELECT ?1, b.service, b.organization_id, b.commit_sha, 'pending', NULL, '', \
-          b.commit_approval \
+          b.commit_approval, b.selected_commit \
          FROM config_build b JOIN config_applied a ON a.deployment_id = b.deployment_id \
          WHERE a.environment_id = ?2 AND a.node_id = ?3 AND b.service = ?4 \
          AND b.commit_sha IS NOT NULL",

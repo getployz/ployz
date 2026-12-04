@@ -82,6 +82,8 @@ fn deploy_all(store: &ployz_store::ConfigStore, id: &str) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
