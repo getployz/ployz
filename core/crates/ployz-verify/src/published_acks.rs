@@ -21,6 +21,7 @@ const REPLICAS: usize = 3;
 const OLD: CopyAt = CopyAt::Old;
 const NEW: CopyAt = CopyAt::New;
 const ENTRY: Replica = Replica::Entry;
+const DEPENDENT_TARGET: Replica = Replica::P1;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum CopyAt {
@@ -102,6 +103,8 @@ pub(crate) const WAITS_FINISH: &str =
 pub(crate) const NO_SPURIOUS_LAST_IN: &str =
     "the owner refuses the run's Out only when no other copy is In and serving";
 pub(crate) const RESTART_OUT_ROUTED: &str = "the restart Out rule sets a publishing copy Out only once every proxy dials its newest publishing sibling";
+pub(crate) const DEPENDENT_SEES_NEW: &str =
+    "a dependent starts only once its target's view lists the new copy In";
 pub(crate) const NO_STALE_ROWS: &str =
     "once replication settles, no proxy keeps an ack row for a Service its view does not ack";
 
@@ -112,6 +115,7 @@ const UNPUBLISHED_FINISHES_UNACKED: &str =
 const UNPUBLISHED_SKIPS: &str = "a wait whose copies publish nothing finishes without reading";
 const BOOT_SETS_OUT: &str = "the restart Out rule sets the old copy Out";
 const RESTART_DELETES: &str = "a restarted proxy deletes a row it wrote before it restarted";
+const DEPENDENT_STARTS: &str = "a dependent of an unpublished Service starts";
 const LAGGING_ENTRY_FINISHES: &str = "a hostname removal finishes from an entry that started with neither the old copy's row nor any ack";
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -121,6 +125,7 @@ pub(crate) enum Mutation {
     ReaderAlwaysAcks,
     OutAskedOnce,
     NoRestartCleanup,
+    DependencyReadAtEntry,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -242,6 +247,7 @@ pub(crate) struct Broke {
     g3: bool,
     spurious_last_in: bool,
     restart_out: bool,
+    dependent_early: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -258,6 +264,8 @@ pub(crate) struct State {
     skipped: bool,
     entry_lagged: bool,
     restart_deleted: bool,
+    depended: bool,
+    dependent_started: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -280,6 +288,7 @@ pub(crate) enum Action {
     Sync { replica: Replica, row: Synced },
     Restart(ProxyAt),
     BootPass,
+    StartDependent,
 }
 
 fn container_id(copy: CopyAt) -> ContainerId {
@@ -515,6 +524,18 @@ impl PublishedAcks {
         })
     }
 
+    fn dependency_routed(self, state: &State) -> bool {
+        if !state.depended || state.publishes(NEW) {
+            return true;
+        }
+        let at = if self.mutated(Mutation::DependencyReadAtEntry) {
+            ENTRY
+        } else {
+            DEPENDENT_TARGET
+        };
+        state.view(at).copy(NEW).is_in()
+    }
+
     fn guard_needs_acks(self, state: &State, replica: Replica, copy: CopyAt) -> bool {
         if self.mutated(Mutation::JudgesByView) {
             state.acked_in(replica)
@@ -647,7 +668,7 @@ impl PublishedAcks {
 
     fn waiting(self, state: &State) -> bool {
         match state.run {
-            Run::BroughtIn => !self.entry_listed(state),
+            Run::BroughtIn => !self.entry_listed(state) || !self.dependency_routed(state),
             Run::RoutedNew => !self.owner_listed(state),
             Run::OwnerListed => state.copy(OLD).is_in() && !self.last_in_allows(state),
             Run::SentOut => !self.none_listed(state),
@@ -725,7 +746,16 @@ impl Model for PublishedAcks {
                     skipped: false,
                     entry_lagged: entry_lags,
                     restart_deleted: false,
+                    depended: false,
+                    dependent_started: false,
                 }
+            })
+            .flat_map(|state| {
+                let depended = (!state.publishes(NEW)).then_some(State {
+                    depended: true,
+                    ..state
+                });
+                std::iter::once(state).chain(depended)
             })
             .collect()
     }
@@ -734,7 +764,9 @@ impl Model for PublishedAcks {
         match state.run {
             Run::Start => actions.push(Action::Create),
             Run::Created => actions.push(Action::BringIn),
-            Run::BroughtIn if self.entry_listed(state) => actions.push(Action::RouteNew),
+            Run::BroughtIn if self.entry_listed(state) && self.dependency_routed(state) => {
+                actions.push(Action::RouteNew);
+            }
             Run::RoutedNew if self.owner_listed(state) => {
                 actions.push(Action::OwnerListed);
             }
@@ -743,6 +775,12 @@ impl Model for PublishedAcks {
             Run::Unlisted => actions.push(Action::Stop),
             Run::Stopped => actions.push(Action::Remove),
             Run::BroughtIn | Run::RoutedNew | Run::SentOut | Run::Refused | Run::Removed => {}
+        }
+        if state.depended
+            && !state.dependent_started
+            && !matches!(state.run, Run::Start | Run::Created | Run::BroughtIn)
+        {
+            actions.push(Action::StartDependent);
         }
         for proxy in ProxyAt::ALL {
             if self.passes(state, proxy) {
@@ -887,6 +925,12 @@ impl Model for PublishedAcks {
                     state.boot = Boot::Due;
                 }
             }
+            Action::StartDependent => {
+                if !state.view(DEPENDENT_TARGET).copy(NEW).is_in() {
+                    state.broke.dependent_early = true;
+                }
+                state.dependent_started = true;
+            }
             Action::BootPass => {
                 if self.boot_sets_out(&state) {
                     if state.publishes(OLD)
@@ -922,6 +966,9 @@ impl Model for PublishedAcks {
             Property::always(RESTART_OUT_ROUTED, |_, state: &State| {
                 !state.broke.restart_out
             }),
+            Property::always(DEPENDENT_SEES_NEW, |_, state: &State| {
+                !state.broke.dependent_early
+            }),
             Property::always(NO_STALE_ROWS, |model: &Self, state: &State| {
                 !model.quiescent(state)
                     || ProxyAt::ALL
@@ -947,6 +994,9 @@ impl Model for PublishedAcks {
                 ) && !state.copy(OLD).is_in()
             }),
             Property::sometimes(RESTART_DELETES, |_, state: &State| state.restart_deleted),
+            Property::sometimes(DEPENDENT_STARTS, |_, state: &State| {
+                !state.publishes(NEW) && state.dependent_started
+            }),
             Property::sometimes(LAGGING_ENTRY_FINISHES, |_, state: &State| {
                 state.publishes == [true, false] && state.entry_lagged && state.run == Run::Removed
             }),
@@ -995,6 +1045,9 @@ fn story(path: &[(State, Option<Action>)]) -> String {
             }
         };
         let _ = writeln!(story, "  C0 {}, C1 {}", publishes(OLD), publishes(NEW));
+        if first.depended {
+            let _ = writeln!(story, "  a Service deployed on P1 depends on it");
+        }
     }
     for window in path.windows(2) {
         let [(before, Some(action)), (after, _)] = window else {
@@ -1049,6 +1102,7 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                 ack(before.ack(proxy))
             ),
             Action::Restart(at) => format!("{}'s daemon restarts", name(at.replica())),
+            Action::StartDependent => "a dependent starts on P1".to_owned(),
             Action::BootPass => {
                 if after.copy(OLD) == before.copy(OLD) {
                     "P1's boot pass keeps C0 In".to_owned()
@@ -1111,6 +1165,11 @@ mod tests {
     #[test]
     fn the_run_asks_a_refused_out_again() {
         breaks(mutated(Mutation::OutAskedOnce), NO_SPURIOUS_LAST_IN);
+    }
+
+    #[test]
+    fn a_dependency_gate_reads_the_targets_view() {
+        breaks(mutated(Mutation::DependencyReadAtEntry), DEPENDENT_SEES_NEW);
     }
 
     #[test]

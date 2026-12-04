@@ -388,6 +388,58 @@ async fn wait_routes<C: CopyLifecycle>(
     }
 }
 
+/// Waits until every one of `machines` lists each of `ids` In in its own store, the view
+/// its Internal DNS routes, for a dependent about to start there. A Machine that does not
+/// answer is asked again on the next poll.
+pub(crate) async fn wait_in_on<C: CopyLifecycle>(
+    client: &C,
+    machines: &BTreeSet<MachineId>,
+    ids: &BTreeSet<ContainerId>,
+    cancellation: &CancellationToken,
+) -> Result<Waited, RpcError> {
+    let deadline = Instant::now() + ACK_WAIT;
+    let mut waiting = machines.clone();
+    loop {
+        let asked = Instant::now();
+        let reads = tokio::select! {
+            reads = futures_util::future::join_all(waiting.iter().map(|machine| async move {
+                (*machine, client.replicated_containers_on(machine).await)
+            })) => reads,
+            () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+        };
+        let mut unanswered = Vec::new();
+        for (machine, read) in reads {
+            match read {
+                Ok(rows) => {
+                    let lists = ids.iter().all(|id| {
+                        rows.iter().any(|row| {
+                            row.container_id == *id && *row.rotation() == CopyRotation::In
+                        })
+                    });
+                    if lists {
+                        waiting.remove(&machine);
+                    }
+                }
+                Err(error) if unanswered_read(&error) => unanswered.push(machine),
+                Err(error) => return Err(error),
+            }
+        }
+        if waiting.is_empty() {
+            return Ok(Waited::Done);
+        }
+        if Instant::now() >= deadline {
+            return Ok(Waited::TimedOut(Unconfirmed {
+                machines: waiting.into_iter().collect(),
+                unanswered,
+            }));
+        }
+        tokio::select! {
+            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
+            () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Heard {
     last_waiting: Option<Unconfirmed>,

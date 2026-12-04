@@ -11,8 +11,9 @@ use ployz_core::{
     MachineObservation, MachineTarget, MembershipObservation, Namespace, ObservationGap,
     ObservationGapReason, ObservationKind, ObservedVolume, PartialResult, PrivateAccessSet,
     QualifiedService, ReadRoutesBatchRequest, ResolvedServiceSpec, RoutesBatch, RoutesRead,
-    RpcError, RunTarget, SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
-    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
+    RpcError, RunTarget, RuntimeChangesRequest, SealedLogin, SetIngressDoorsRequest,
+    SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
+    UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
@@ -135,6 +136,11 @@ pub(crate) trait CopyLifecycle: Session {
     /// Every Container row in the entry Machine's store, which keeps the rows of
     /// a Machine that does not answer.
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError>;
+    /// Every Container row in `machine_id`'s own store, the view its Internal DNS routes.
+    async fn replicated_containers_on(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError>;
     async fn ensure_container(
         &self,
         machine_id: &MachineId,
@@ -403,6 +409,20 @@ impl CopyLifecycle for Client {
         self.runtime_rows()
             .await
             .map(|view| view.containers().cloned().collect())
+    }
+
+    async fn replicated_containers_on(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        self.runtime_view(
+            RuntimeChangesRequest {
+                compact_machines: true,
+            },
+            Some(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map(|view| view.containers().cloned().collect())
     }
 
     async fn ensure_container(
@@ -781,6 +801,13 @@ impl CopyLifecycle for Approved {
 
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {
         self.client.replicated_containers().await
+    }
+
+    async fn replicated_containers_on(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        self.client.replicated_containers_on(machine_id).await
     }
 
     async fn ensure_container(

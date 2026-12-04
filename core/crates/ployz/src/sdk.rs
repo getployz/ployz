@@ -928,7 +928,7 @@ impl Session {
         let stream = tokio::select! {
             biased;
             () = self.inner.cancel.cancelled() => return Err(closed()),
-            stream = client.runtime_changes(request) => stream
+            stream = client.runtime_changes(request, None) => stream
                 .map_err(|error| name_refusal(error, op::RuntimeChanges::PATH, &entry))?,
         };
         Ok(RuntimeChanges {

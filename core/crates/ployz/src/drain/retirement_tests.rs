@@ -128,6 +128,13 @@ impl CopyLifecycle for Cluster {
         Ok(self.containers.lock().unwrap().clone())
     }
 
+    async fn replicated_containers_on(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        Ok(self.containers.lock().unwrap().clone())
+    }
+
     async fn ensure_container(
         &self,
         _machine_id: &MachineId,

@@ -269,6 +269,18 @@ impl Schedule {
         &self.slot(index).group
     }
 
+    /// The Servers where a group that depends on `service` starts a copy or runs a hook.
+    pub(crate) fn dependents_on(&self, service: &ServiceName) -> BTreeSet<MachineId> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.group.dependencies().contains(service))
+            .flat_map(|slot| slot.group.steps.iter().flat_map(Stage::tasks))
+            .map(|task| self.task(*task))
+            .filter(|task| matches!(task.kind, TaskKind::Start | TaskKind::Hook))
+            .map(|task| task.machine)
+            .collect()
+    }
+
     pub(crate) fn group_of(&self, task: usize) -> usize {
         self.slots
             .iter()

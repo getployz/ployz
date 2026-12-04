@@ -1357,6 +1357,20 @@ impl CopyLifecycle for Scripted {
         }
     }
 
+    async fn replicated_containers_on(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        Ok(self
+            .copies
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, copy)| copy.present)
+            .map(|(id, copy)| copy.proxied(id))
+            .collect())
+    }
+
     async fn ensure_container(
         &self,
         machine_id: &MachineId,

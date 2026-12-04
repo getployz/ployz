@@ -42,6 +42,13 @@ impl CopyLifecycle for Recording {
         self.fake.replicated_containers().await
     }
 
+    async fn replicated_containers_on(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        self.fake.replicated_containers_on(machine_id).await
+    }
+
     async fn ensure_container(
         &self,
         machine_id: &MachineId,

@@ -383,6 +383,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     }))
                 }
                 Action::Publish(group, service) => {
+                    let dependents = schedule.dependents_on(&service);
                     let service = QualifiedService::new(plan.namespace.clone(), service);
                     let new = records
                         .get(&group)
@@ -400,6 +401,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             service: &service,
                             new,
                             old,
+                            dependents,
                         };
                         let published = publish_group(
                             client,

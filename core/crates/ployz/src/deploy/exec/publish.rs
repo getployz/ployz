@@ -206,6 +206,8 @@ pub(super) struct GroupCopies<'a> {
     pub(super) service: &'a QualifiedService,
     pub(super) new: Vec<(usize, MachineId, ContainerId)>,
     pub(super) old: Vec<(MachineId, ContainerId)>,
+    /// Where the Services that depend on this one start copies or run hooks.
+    pub(super) dependents: BTreeSet<MachineId>,
 }
 
 pub(super) async fn publish_group<C: MachineOperations>(
@@ -217,7 +219,12 @@ pub(super) async fn publish_group<C: MachineOperations>(
     cancellation: &CancellationToken,
     switched: impl AsyncFnOnce(Switch) -> Permission,
 ) -> Published {
-    let GroupCopies { service, new, old } = copies;
+    let GroupCopies {
+        service,
+        new,
+        old,
+        dependents,
+    } = copies;
     let routed = shared.plan.routed(service);
     let gapped = if routed && !new.is_empty() {
         match route_new(
@@ -237,6 +244,22 @@ pub(super) async fn publish_group<C: MachineOperations>(
     } else {
         None
     };
+    if routed
+        && !new.is_empty()
+        && !dependents.is_empty()
+        && !any_publishes_hostname(operations, &new)
+    {
+        let ids = new.iter().map(|(_, _, id)| *id).collect();
+        let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
+        match cleanup::wait_in_on(client, &dependents, &ids, cancellation).await {
+            Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => waiting.done(),
+            Ok(cleanup::Waited::TimedOut(machines)) => return Published::Unconfirmed(machines),
+            Ok(cleanup::Waited::Cancelled) => return Published::Cancelled,
+            Err(error) => {
+                return Published::Failed(machine_error(MachineAction::ReadRoutes, error));
+            }
+        }
+    }
     let switch = if new.is_empty() {
         Switch::NotNeeded
     } else if gapped.is_some() {
