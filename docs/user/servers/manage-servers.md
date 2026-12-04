@@ -911,14 +911,20 @@ the command follows the upgrade that's running.
 ### Upgrading a server from 0.4.0-beta.5 or earlier
 
 Earlier releases left build containers, a build cache and unnamed images that Ployz no longer
-removes. Once the server runs the new release, run this as root on it:
+removes. Once the server runs the new release, run this as root on it. It removes only what Ployz
+made:
 
 ```sh
-for builder in $(docker buildx ls --format '{{.Name}}' 2>/dev/null | grep '^ployz-free-'); do
-  docker buildx rm "$builder" || true
+for builder in $(docker buildx ls --format '{{.Name}}' 2>/dev/null | grep -E '^ployz-free-[0-9]+(-[0-9]+)?$'); do
+  docker buildx rm --keep-daemon --keep-state "$builder" 2>/dev/null || true
 done
-docker ps -aq --filter name=buildx_buildkit_ployz-free- | xargs -r docker rm -f || true
-docker volume ls -q --filter name=buildx_buildkit_ployz-free- | xargs -r docker volume rm || true
+for name in $(docker ps -a --format '{{.Names}}' | grep -E '^(buildx_buildkit_ployz-free-[0-9]+(-[0-9]+)?0|ployz-free-[0-9]+(-[0-9]+)?-(railpack|prepare|assemble))$'); do
+  if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" | grep -q '^PLOYZ_BUILD_OWNER='; then
+    docker stop --time 20 "$name" >/dev/null 2>&1
+    docker rm --force "$name" || true
+  fi
+done
+docker volume ls -q --filter label=ployz.build.owner | grep -E '^buildx_buildkit_ployz-free-[0-9]+(-[0-9]+)?0_state$' | xargs -r docker volume rm || true
 docker image prune --force --filter label=ployz.build.free=true || true
 ```
 

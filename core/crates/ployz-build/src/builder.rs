@@ -725,7 +725,7 @@ fn label_cache(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
 
 fn discard(docker: &Docker<'_>, slot: usize) -> Result<(), BuildError> {
     match owned(docker, &container(&crate::slot_builder(slot)))? {
-        Some(id) => tear_down(docker, &id),
+        Some(id) => remove_worker_and_bridge(docker, &id),
         None => Ok(()),
     }
 }
@@ -734,11 +734,11 @@ fn discard(docker: &Docker<'_>, slot: usize) -> Result<(), BuildError> {
 /// kills it. Within the cleanup budget.
 const WORKER_STOP_SECONDS: &str = "20";
 
-/// Tear down the worker with ID `id`: stop it gracefully, so BuildKit deletes
+/// Remove the worker with ID `id` and its bridge: stop it gracefully, so BuildKit deletes
 /// its bridge, then remove it. A worker that fails to stop and still runs is
 /// left running, since a forced removal would leave its bridge behind; the
 /// error keeps the slot marked for a later recovery to retry.
-fn tear_down(docker: &Docker<'_>, id: &str) -> Result<(), BuildError> {
+fn remove_worker_and_bridge(docker: &Docker<'_>, id: &str) -> Result<(), BuildError> {
     let releasing = docker.releasing();
     if let Err(error) = releasing.run(
         "stop the build container",
@@ -809,7 +809,7 @@ fn release(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
     }
     remove(docker, name)?;
     match held {
-        Holder::Ployz(id) => tear_down(docker, &id),
+        Holder::Ployz(id) => remove_worker_and_bridge(docker, &id),
         Holder::Nobody | Holder::Other => Ok(()),
     }
 }
@@ -1375,8 +1375,7 @@ impl Lock {
             slot_names(&name)
                 .into_iter()
                 .try_for_each(|held| match holder(&docker, &held)? {
-                    // Only a worker has a bridge to delete.
-                    Holder::Ployz(id) if held.starts_with(WORKER_PREFIX) => tear_down(&docker, &id),
+                    Holder::Ployz(id) if held.starts_with(WORKER_PREFIX) => remove_worker_and_bridge(&docker, &id),
                     Holder::Ployz(id) => docker.remove_container(&id),
                     Holder::Nobody | Holder::Other => Ok(()),
                 })
@@ -2454,8 +2453,6 @@ exit 0
         lines
     }
 
-    /// What an attempt runs before creating its worker, when it starts in
-    /// none: it removes the slot's worker when `owned` names it.
     fn fresh_calls(directory: &std::path::Path, slot: usize, owned: &[String]) -> Vec<String> {
         let name = crate::slot_builder(slot);
         let worker = container(&name);
