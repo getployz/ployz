@@ -1,3 +1,4 @@
+pub mod baton;
 mod build_grant;
 mod certificate;
 mod certificate_policy;

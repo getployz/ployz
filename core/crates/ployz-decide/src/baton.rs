@@ -1,0 +1,475 @@
+//! The Baton's rules, each one a Machine checks alone: the start gate, the pass, the take,
+//! and what a daemon start stops. The record they read and write is
+//! [`ployz_core::baton`]; the caller reads each fact (Docker's running Containers, each
+//! Volume's newest snapshot) and writes the record each decision returns.
+
+use std::cmp::Ordering;
+
+use ployz_core::baton::{
+    Fault, Fresh, Held, Ids, Kind, Mount, Number, Pass, Passed, Passing, Proof, Record, Started, To,
+};
+
+/// Whether Docker keeps the spec's restart policy for a Container. A Container that mounts
+/// a governed Volume gets `no`: only this Machine starts it, through [`admit_start`], and
+/// its supervisor restarts it as the spec's policy would.
+#[must_use]
+pub const fn docker_restarts(governed: bool) -> bool {
+    !governed
+}
+
+/// Who asks for a start.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Starter<I: Ids> {
+    /// A run, naming the number it owns.
+    Run { number: Number, run: I::Run },
+    /// This Machine's supervisor, restarting the Container the record names as Docker's
+    /// restart policy would.
+    Supervisor,
+}
+
+/// A start of a Container that mounts governed Volumes, with the facts the gate reads.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Start<I: Ids> {
+    pub by: Starter<I>,
+    pub container: I::Container,
+    pub kind: Kind,
+    /// The governed Volumes the Container mounts, each with its newest snapshot here.
+    pub volumes: Vec<(I::Volume, Option<I::Point>)>,
+    /// A Container other than this one that runs on one of those Volumes.
+    pub beside: Option<I::Container>,
+}
+
+/// Why the gate refuses a start.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum StartRefused<I: Ids> {
+    /// No Held record here: never held, passed on, or a pass is under way.
+    NotHeld,
+    /// The Container mounts other governed Volumes than the record names.
+    Volumes,
+    /// The run names a number this Machine doesn't hold.
+    Number {
+        held: Number,
+    },
+    /// Another run owns the number.
+    Owner {
+        owner: I::Run,
+    },
+    /// The first start under the number finds a Volume written since its point.
+    Point {
+        volume: I::Volume,
+    },
+    /// The supervisor restarts only the Service Container the record names.
+    Unnamed,
+    Beside {
+        running: I::Container,
+    },
+}
+
+/// Whether `record` admits `start`, and the record to write before Docker starts it.
+///
+/// # Errors
+/// The first rule the start breaks.
+pub fn admit_start<I: Ids>(
+    record: Option<&Record<I>>,
+    start: &Start<I>,
+) -> Result<Held<I>, StartRefused<I>> {
+    let Some(held) = record.and_then(Record::held) else {
+        return Err(StartRefused::NotHeld);
+    };
+    let mounted = start.volumes.iter().map(|(volume, _)| volume);
+    if !same_set(mounted, held.volumes.iter().map(|mount| &mount.volume)) {
+        return Err(StartRefused::Volumes);
+    }
+    match &start.by {
+        Starter::Run { number, run } => {
+            if *number != held.number {
+                return Err(StartRefused::Number { held: held.number });
+            }
+            if *run != held.owner {
+                return Err(StartRefused::Owner {
+                    owner: held.owner.clone(),
+                });
+            }
+            if held.started.is_empty() {
+                for mount in &held.volumes {
+                    let newest = start
+                        .volumes
+                        .iter()
+                        .find(|(volume, _)| *volume == mount.volume)
+                        .and_then(|(_, newest)| newest.as_ref());
+                    if mount.point.is_some() && mount.point.as_ref() != newest {
+                        return Err(StartRefused::Point {
+                            volume: mount.volume.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Starter::Supervisor => {
+            if start.kind != Kind::Service || held.service_container() != Some(&start.container) {
+                return Err(StartRefused::Unnamed);
+            }
+        }
+    }
+    if let Some(running) = &start.beside {
+        return Err(StartRefused::Beside {
+            running: running.clone(),
+        });
+    }
+    let mut admitted = held.clone();
+    admitted
+        .started
+        .retain(|started| started.container != start.container);
+    admitted.started.push(Started {
+        container: start.container.clone(),
+        kind: start.kind,
+    });
+    Ok(admitted)
+}
+
+/// What a pass request does here.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Begin<I: Ids> {
+    /// Write this, then stop, list, set read-only and fix the point.
+    Passing(Passing<I>),
+    /// The same run already passed this number: its outcome, from disk.
+    Answer(Record<I>),
+}
+
+/// Why a pass is refused.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum PassRefused<I: Ids> {
+    NotHeld,
+    /// This Machine holds another number.
+    Number {
+        held: Number,
+    },
+    /// Another run passed this number.
+    PassedBy {
+        run: I::Run,
+    },
+    /// A pass is under way.
+    Passing,
+    /// The successor's Volumes don't match the held ones one for one.
+    Volumes,
+    /// A pass to another Machine reuses the point the last pass fixed, and something
+    /// started since, or that pass fixed none.
+    StartedSince,
+}
+
+/// Whether `record` admits `pass`. A pass of a held number is admitted from any run; once
+/// it ended, the run that made it gets its outcome again and any other is refused, naming
+/// it.
+///
+/// # Errors
+/// Why the pass can't begin.
+pub fn begin_pass<I: Ids>(
+    record: Option<&Record<I>>,
+    pass: &Pass<I>,
+) -> Result<Begin<I>, PassRefused<I>> {
+    let held = match record {
+        None => return Err(PassRefused::NotHeld),
+        Some(Record::Passing(_)) => return Err(PassRefused::Passing),
+        Some(Record::Passed(passed)) => {
+            return match passed.number.cmp(&pass.number) {
+                Ordering::Equal if passed.run == pass.run => {
+                    Ok(Begin::Answer(Record::Passed(passed.clone())))
+                }
+                Ordering::Equal => Err(PassRefused::PassedBy {
+                    run: passed.run.clone(),
+                }),
+                Ordering::Less | Ordering::Greater => Err(PassRefused::NotHeld),
+            };
+        }
+        Some(Record::Held(held)) => held,
+    };
+    if held.number == pass.number.next() {
+        return if held.owner == pass.run {
+            Ok(Begin::Answer(Record::Held(held.clone())))
+        } else {
+            Err(PassRefused::PassedBy {
+                run: held.owner.clone(),
+            })
+        };
+    }
+    if held.number != pass.number {
+        return Err(PassRefused::Number { held: held.number });
+    }
+    let successors = match pass.to {
+        To::Nobody => 0,
+        To::Itself | To::Machine(_) => held.volumes.len(),
+    };
+    if pass.volumes.len() != successors {
+        return Err(PassRefused::Volumes);
+    }
+    if matches!(pass.to, To::Machine(_))
+        && (!held.started.is_empty() || held.volumes.iter().any(|mount| mount.point.is_none()))
+    {
+        return Err(PassRefused::StartedSince);
+    }
+    Ok(Begin::Passing(Passing {
+        held: held.clone(),
+        pass: pass.clone(),
+    }))
+}
+
+/// Whether the pass needs a signed Service version naming its successor's Volumes: it goes
+/// to another Machine or changes the Volumes. Otherwise Operator scope is enough.
+#[must_use]
+pub fn needs_signed_version<I: Ids>(held: &Held<I>, pass: &Pass<I>) -> bool {
+    match pass.to {
+        To::Machine(_) => true,
+        To::Nobody => false,
+        To::Itself => !held
+            .volumes
+            .iter()
+            .map(|mount| &mount.volume)
+            .eq(pass.volumes.iter()),
+    }
+}
+
+/// The Volumes that leave this Machine's Held set, which the pass sets read-only.
+#[must_use]
+pub fn leaving<I: Ids>(passing: &Passing<I>) -> Vec<I::Volume> {
+    let stays = |volume: &I::Volume| {
+        matches!(passing.pass.to, To::Itself) && passing.pass.volumes.contains(volume)
+    };
+    passing
+        .held
+        .volumes
+        .iter()
+        .map(|mount| &mount.volume)
+        .filter(|volume| !stays(volume))
+        .cloned()
+        .collect()
+}
+
+/// Whether the pass fixes a new point. A pass to another Machine reuses the one the last
+/// pass fixed, which [`begin_pass`] checked.
+#[must_use]
+pub const fn fixes_point<I: Ids>(passing: &Passing<I>) -> bool {
+    !matches!(passing.pass.to, To::Machine(_))
+}
+
+/// How a pass's steps went.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Steps<I: Ids> {
+    /// Every Container stopped, every leaving Volume is read-only, and each Volume the
+    /// successor names here has `newest` as its newest snapshot: the point the pass fixed,
+    /// or a landed Volume's own.
+    Done { newest: Vec<(I::Volume, I::Point)> },
+    /// A step failed, or a daemon start found the pass Passing. `stopped` says whether
+    /// every stop was confirmed.
+    Failed { stopped: bool },
+}
+
+/// The record a pass ends in.
+#[must_use]
+pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
+    let Passing { held, pass } = passing;
+    let next = |volumes: Vec<Mount<I>>, fault| {
+        Record::Held(Held {
+            number: held.number.next(),
+            branch: held.branch.clone(),
+            owner: pass.run.clone(),
+            volumes,
+            started: Vec::new(),
+            skipped: held.skipped.clone(),
+            fault,
+        })
+    };
+    let newest = match steps {
+        Steps::Failed { stopped } => {
+            let volumes = held
+                .volumes
+                .iter()
+                .map(|mount| Mount {
+                    volume: mount.volume.clone(),
+                    point: None,
+                })
+                .collect();
+            let fault = if *stopped {
+                Fault::Failed
+            } else {
+                Fault::MayRun
+            };
+            return next(volumes, Some(fault));
+        }
+        Steps::Done { newest } => newest,
+    };
+    match &pass.to {
+        To::Itself => next(
+            pass.volumes
+                .iter()
+                .map(|volume| Mount {
+                    volume: volume.clone(),
+                    point: newest
+                        .iter()
+                        .find(|(fixed, _)| fixed == volume)
+                        .map(|(_, point)| point.clone()),
+                })
+                .collect(),
+            None,
+        ),
+        To::Machine(successor) => Record::Passed(Passed {
+            number: held.number,
+            branch: held.branch.clone(),
+            run: pass.run.clone(),
+            successor: Some(successor.clone()),
+            volumes: pass
+                .volumes
+                .iter()
+                .zip(&held.volumes)
+                .map(|(volume, from)| Mount {
+                    volume: volume.clone(),
+                    point: from.point.clone(),
+                })
+                .collect(),
+            skipped: held.skipped.clone(),
+        }),
+        To::Nobody => Record::Passed(Passed {
+            number: held.number,
+            branch: held.branch.clone(),
+            run: pass.run.clone(),
+            successor: None,
+            volumes: Vec::new(),
+            skipped: held.skipped.clone(),
+        }),
+    }
+}
+
+/// A take of the Baton here.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Take<I: Ids> {
+    pub proof: Proof<I>,
+    pub run: I::Run,
+    /// This Machine.
+    pub me: I::Machine,
+}
+
+/// Why a take is refused.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum TakeRefused<I: Ids> {
+    /// The receipt names another successor, or the confirmation another target.
+    NotMine,
+    /// A genesis here, where the Service was held before.
+    HeldBefore,
+    /// A genesis names a Volume that isn't fresh here.
+    Taken { volume: I::Volume },
+    /// This Machine holds a number, or passes one, that the take doesn't answer.
+    Holds { number: Number },
+    /// A Held record from another branch is here: Retire it first.
+    OtherBranch,
+    /// The receipt is for a number this Machine already passed past.
+    Stale,
+    /// The confirmation was already spent here.
+    Spent,
+}
+
+/// Whether `record` admits `take`, and the Held record to write. A resend from the run
+/// that took, before anything started under the number, gets the record it wrote.
+///
+/// # Errors
+/// The first rule the take breaks.
+pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I>, TakeRefused<I>> {
+    let fresh = |number, branch, volumes, skipped| Held {
+        number,
+        branch,
+        owner: take.run.clone(),
+        volumes,
+        started: Vec::new(),
+        skipped,
+        fault: None,
+    };
+    let wanted = match &take.proof {
+        Proof::Genesis(volumes) => {
+            if record.is_some() {
+                return Err(TakeRefused::HeldBefore);
+            }
+            if let Some((volume, _)) = volumes.iter().find(|(_, fresh)| *fresh == Fresh::Taken) {
+                return Err(TakeRefused::Taken {
+                    volume: volume.clone(),
+                });
+            }
+            let mounts = volumes
+                .iter()
+                .map(|(volume, _)| Mount {
+                    volume: volume.clone(),
+                    point: None,
+                })
+                .collect();
+            return Ok(fresh(Number::FIRST, None, mounts, Vec::new()));
+        }
+        Proof::Receipt(receipt) => {
+            if receipt.successor != take.me {
+                return Err(TakeRefused::NotMine);
+            }
+            fresh(
+                receipt.number.next(),
+                receipt.branch.clone(),
+                receipt.volumes.clone(),
+                receipt.skipped.clone(),
+            )
+        }
+        Proof::Confirmation(confirmation) => {
+            if confirmation.target != take.me {
+                return Err(TakeRefused::NotMine);
+            }
+            let wanted = fresh(
+                confirmation.skipped.number.next(),
+                Some(confirmation.branch.clone()),
+                confirmation.volumes.clone(),
+                vec![confirmation.skipped.clone()],
+            );
+            if record.is_some_and(|record| record.branch() == Some(&confirmation.branch))
+                && record.and_then(Record::held) != Some(&wanted)
+            {
+                return Err(TakeRefused::Spent);
+            }
+            wanted
+        }
+    };
+    match record {
+        None => Ok(wanted),
+        Some(Record::Held(held)) if held.branch != wanted.branch => Err(TakeRefused::OtherBranch),
+        Some(Record::Held(held)) if *held == wanted => Ok(wanted),
+        Some(Record::Held(held)) => Err(TakeRefused::Holds {
+            number: held.number,
+        }),
+        Some(Record::Passing(passing)) => Err(TakeRefused::Holds {
+            number: passing.held.number,
+        }),
+        Some(Record::Passed(passed))
+            if passed.branch == wanted.branch && passed.number >= wanted.number =>
+        {
+            Err(TakeRefused::Stale)
+        }
+        Some(Record::Passed(_)) => Ok(wanted),
+    }
+}
+
+/// The Containers a daemon start stops: each that runs on a governed Volume and that no
+/// Held record names. `running` lists each running Container with the governed Volumes it
+/// mounts.
+#[must_use]
+pub fn strays<'a, I: Ids>(
+    held: impl IntoIterator<Item = &'a Held<I>> + Clone,
+    running: &[(I::Container, Vec<I::Volume>)],
+) -> Vec<I::Container> {
+    running
+        .iter()
+        .filter(|(container, volumes)| {
+            !volumes.is_empty() && !held.clone().into_iter().any(|held| held.names(container))
+        })
+        .map(|(container, _)| container.clone())
+        .collect()
+}
+
+fn same_set<'a, T: Eq + 'a>(
+    left: impl Iterator<Item = &'a T> + Clone,
+    mut right: impl Iterator<Item = &'a T> + Clone,
+) -> bool {
+    left.clone()
+        .all(|item| right.clone().any(|other| other == item))
+        && right.all(|item| left.clone().any(|other| other == item))
+}
