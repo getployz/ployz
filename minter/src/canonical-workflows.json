@@ -1,10 +1,10 @@
 {
-  "source": "The SHA-256, after CRLF becomes LF, of each ployz-build.yml the dashboard offers (GITHUB_WORKFLOW_TEMPLATES in dashboard/src/modules/github/github-build-workflow.ts): the build template, then the rule template. A dashboard test fails when the two disagree. `previous` holds the digests the last builder pin offered, which the minter still dispatches so a repository on that pin keeps building.",
+  "source": "The SHA-256, after CRLF becomes LF, of each ployz-build.yml the dashboard offers (GITHUB_WORKFLOW_TEMPLATES in dashboard/src/modules/github/github-build-workflow.ts): the build template, then the rule template. A dashboard test fails when the two disagree.",
   "digests": [
     "d6cf24ca1b353aaf92600ac4e8c68219200d7b53bdf7d0c4e25a2df4d8caab84",
     "ef9efb9eca66968d26b446f412fea83f299e54b695b2d33f9b73cc3c9466859e"
   ],
-  "previous": [
+  "stillDispatched": [
     "220c5b21c51f9f9ed2ddb0cdcdb6c4a5d6cad034904af50fa5a3e70db1aa1ab6",
     "724d28148a7bba6601bd8e91d433a2505636642f4a6353e4f90991477c3b77e8"
   ]

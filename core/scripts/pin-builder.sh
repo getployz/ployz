@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Moves every pin of the getployz/build commit to <commit>: BUILDER_SHA, Cloud's workflow
-# templates and the minter's digests of them (keeping the old ones as `previous`), this
-# repository's own build workflow, the tests that pin it and the docs that print it. Then
-# checks the new commit installs a signed getployz/ployz release, and fails, with the edits
-# left for `git checkout`, when it does not.
+# templates and the minter's digests of them, this repository's own build workflow, the tests
+# that pin it and the docs that print it. Then checks the new commit installs a signed
+# getployz/ployz release, and fails, with the edits left for `git checkout`, when it does not.
 # The minter needs a deploy for its new digests to apply.
 
 set -euo pipefail
@@ -35,7 +34,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const { GITHUB_WORKFLOW_TEMPLATES } = await import(`${process.cwd()}/dashboard/src/modules/github/github-build-workflow.ts`);
 const path = "minter/src/canonical-workflows.json";
 const canonical = JSON.parse(readFileSync(path, "utf8"));
-canonical.previous = canonical.digests;
+canonical.stillDispatched = canonical.digests;
 canonical.digests = [GITHUB_WORKFLOW_TEMPLATES.build, GITHUB_WORKFLOW_TEMPLATES.rule]
   .map((workflow) => createHash("sha256").update(workflow.replaceAll("\r\n", "\n"), "utf8").digest("hex"));
 writeFileSync(path, `${JSON.stringify(canonical, null, 2)}\n`);

@@ -31,8 +31,8 @@ export const PREVIEW_COMMENT_MARKER = "<!-- ployz-preview -->";
 export const PREVIEW_COMMENT_LINE = /^[^\r\n\u2028\u2029]+$/;
 export const PREVIEW_COMMENT_MAX = 2000;
 
-/** The canonical `ployz-build.yml` digests the deployed minter dispatches, the last pin's too. Lanes may swap in their own set. */
-export const CANONICAL_DIGESTS: ReadonlySet<string> = new Set([...canonicalWorkflows.digests, ...canonicalWorkflows.previous]);
+/** The canonical `ployz-build.yml` digests the deployed minter dispatches. Lanes may swap in their own set. */
+export const CANONICAL_DIGESTS: ReadonlySet<string> = new Set([...canonicalWorkflows.digests, ...canonicalWorkflows.stillDispatched]);
 
 /** SHA-256 of a workflow file after CRLF becomes LF, as hex. */
 export function workflowDigest(bytes: Uint8Array): string {
