@@ -51,13 +51,13 @@ impl Tool for Review {
             ])?
             .into_iter();
         let diff = cx.view::<DiffQuery>(answers.next())?;
-        let rule = cx.view::<RuleQuery>(answers.next())?;
+        let rule = cx.view::<RuleQuery>(answers.next()).ok();
         let destroys = diff
             .effects
             .iter()
             .map(|effect| format!("{} {}", effect.kind.verb(), effect.name))
             .collect::<Vec<_>>();
-        let automatic_deploys = rule.signs();
+        let automatic_deploys = rule.as_ref().and_then(ployz_store::RuleView::signs);
         let decision = match cx.is_local() {
             true => Decided {
                 decision: Verdict::Allow,

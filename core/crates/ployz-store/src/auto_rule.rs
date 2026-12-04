@@ -136,17 +136,10 @@ impl RuleView {
     #[must_use]
     pub fn signs(&self) -> Option<RuleChange> {
         let basis = self.basis();
-        let kept = basis.kept();
-        if kept
-            .as_ref()
-            .is_some_and(|kept| kept.source.registry().is_some())
-        {
-            return None;
-        }
         match source_need(&basis) {
             SourceNeed::None => None,
             SourceNeed::Servers => Some(RuleChange::Renews),
-            SourceNeed::Rule if kept.is_some() => Some(RuleChange::Widens),
+            SourceNeed::Rule if basis.kept().is_some() => Some(RuleChange::Widens),
             SourceNeed::Rule => Some(RuleChange::Creates),
         }
     }

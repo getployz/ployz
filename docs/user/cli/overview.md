@@ -759,9 +759,8 @@ terminal never prompts either.
 A `ployz deploy` that nobody can be asked in does what your organization's
 [permissions](../account/permissions.md) decide for that login:
 
-- **allow**: it deploys. One that turns on automatic deploys, or widens them to new services or
-  settings, stops first and exits 4 with `allowed_needs_confirm`, because every later push to the
-  branch deploys too: `This turns on automatic deploys: every push to main of acme/web builds and runs
+- **allow**: it deploys. One that turns on or changes automatic deploys stops first and exits 4
+  with `allowed_needs_confirm`, because every later push to the branch deploys too: `This turns on automatic deploys: every push to main of acme/web builds and runs
   web on your servers. You're allowed to do this. Continue with --yes if that's what the user wants,
   or show this to the user first. Nothing deployed.` It names the command with `--yes`.
 - **ask**: it prints the reason and a link a person approves with their passkey, and exits 4 with

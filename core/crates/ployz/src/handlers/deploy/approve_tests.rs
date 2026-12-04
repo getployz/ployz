@@ -5,8 +5,8 @@ use ployz_core::{Hint, Namespace, RequestedServiceSpec, ServiceName};
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Probe, Ruled, admit, consent, enforced, headless, outdated, pin_tags,
-    signable, unclaimed, unpinnable,
+    Behind, Enforcing, Probe, Ruled, admit, allowed, consent, enforced, headless, outdated,
+    pin_tags, signable, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -719,25 +719,12 @@ fn decided(effect: Effect, organization_rule: Option<&str>) -> Decision {
 fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     let approved = [approved(&spec(PINNED))];
     let rule = pushes_to_web(&[]);
-    let allow = decided(Effect::Allow, None);
-    assert!(headless(&allow, (&approved, None), deploying()).is_ok());
-    assert!(
-        headless(
-            &allow,
-            (&approved, Some((&rule, RuleChange::Renews))),
-            deploying()
-        )
-        .is_ok(),
-        "renewing the Servers a rule names approves nothing new"
-    );
+    assert!(allowed(&decided(Effect::Allow, None)).is_ok());
+    assert!(headless((&approved, None), deploying()).is_ok());
 
-    let standing = headless(
-        &allow,
-        (&approved, Some((&rule, RuleChange::Creates))),
-        deploying(),
-    )
-    .unwrap_err()
-    .report();
+    let standing = headless((&approved, Some((&rule, RuleChange::Creates))), deploying())
+        .unwrap_err()
+        .report();
     assert_eq!(standing.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
     assert_eq!(
         standing.message,
@@ -746,34 +733,24 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
          user wants, or show this to the user first. Nothing deployed."
     );
     assert_eq!(crate::ui::exit_code(&standing.code), 4);
-
-    let data = pushes_to_web(&["Storage db at /data, existing data"]);
-    let marked = headless(
-        &allow,
-        (&approved, Some((&data, RuleChange::Renews))),
-        deploying(),
-    )
-    .unwrap_err()
-    .report();
-    assert_eq!(marked.code, ployz_core::RpcErrorCode::ConfirmationRequired);
-    assert_eq!(
-        marked.details.get("decision"),
-        Some(&json!("ask")),
-        "Cloud can't loosen this computer"
+    assert!(
+        headless((&approved, Some((&rule, RuleChange::Renews))), deploying()).is_err(),
+        "Cloud relays the kept rule unverified, so a renewal confirms too"
     );
 
-    let ask = headless(&decided(Effect::Ask, None), (&approved, None), deploying())
+    let data = pushes_to_web(&["Storage db at /data, existing data"]);
+    let marked = headless((&approved, Some((&data, RuleChange::Renews))), deploying())
         .unwrap_err()
         .report();
-    assert_eq!(ask.details.get("decision"), Some(&json!("ask")));
+    assert_eq!(marked.code, ployz_core::RpcErrorCode::ConfirmationRequired);
+    assert_eq!(marked.details.get("decision"), Some(&json!("ask")));
 
-    let deny = headless(
-        &decided(Effect::Deny, Some("rule-1")),
-        (&approved, None),
-        deploying(),
-    )
-    .unwrap_err()
-    .report();
+    let ask = allowed(&decided(Effect::Ask, None)).unwrap_err().report();
+    assert_eq!(ask.code, ployz_core::RpcErrorCode::ConfirmationRequired);
+
+    let deny = allowed(&decided(Effect::Deny, Some("rule-1")))
+        .unwrap_err()
+        .report();
     assert_eq!(crate::ui::exit_code(&deny.code), crate::ui::DENIED_EXIT);
     assert!(
         deny.message.contains("ployz permissions rm rule-1"),

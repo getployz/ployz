@@ -22,7 +22,7 @@ use ployz_core::{
 };
 use ployz_store::{
     EnvironmentRef, EnvironmentSummary, NodeChange, Parent, ParentQuery, PlanQuery, PostedVersion,
-    RuleChange, RulePrior, RuleQuery, SavedRule, TagPin,
+    RuleChange, RulePrior, RuleQuery, RuleView, SavedRule, TagPin,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -118,8 +118,9 @@ pub(in crate::handlers) fn sign(
             .read(&RuleQuery {
                 environment: environment.clone(),
                 staged: true,
-            })?
-            .signs()
+            })
+            .ok()
+            .and_then(|view| view.signs())
             .is_some_and(RuleChange::widens);
         if widens {
             return Err(Error::detailed(
@@ -166,6 +167,9 @@ pub(in crate::handlers) fn sign(
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
     let plan = plan?;
+    if unasked(matches) {
+        allowed(&decision(store, &plan.environment, &plan.changes)?)?;
+    }
     let now = Timestamp::now();
     let seed = birth::seed();
     let signer = SignerKey::Device(signing.device_key());
@@ -253,8 +257,7 @@ pub(in crate::handlers) fn sign(
         .map(|drafted| (&drafted.summary, drafted.change));
     let signed_at = match unasked(matches) {
         true => {
-            let decision = decision(store, &plan.environment, &plan.changes)?;
-            headless(&decision, (&approved, rule), store.again().switch("yes"))?;
+            headless((&approved, rule), store.again().switch("yes"))?;
             Timestamp::now()
         }
         false => consent(
@@ -679,12 +682,14 @@ pub(super) fn preview(
     store: &Store,
     (environment, plan): (&EnvironmentRef, &ployz_store::PlanView),
 ) -> Result<Preview, Error> {
-    let view = store.read(&RuleQuery {
-        environment: environment.clone(),
-        staged: true,
-    })?;
-    let automatic_deploys = view.signs();
-    let pushes: Vec<String> = (view.sources.iter())
+    let view = store
+        .read(&RuleQuery {
+            environment: environment.clone(),
+            staged: true,
+        })
+        .ok();
+    let automatic_deploys = view.as_ref().and_then(RuleView::signs);
+    let pushes: Vec<String> = (view.iter().flat_map(|view| &view.sources))
         .filter(|source| source.on_push)
         .filter_map(|source| {
             Some(format!(
@@ -741,20 +746,14 @@ fn decision(
     }
 }
 
-fn headless(
-    decision: &Decision,
-    (approved, rule): (&[ApprovedChange], Option<(&RuleSummary, RuleChange)>),
-    yes: Rerun,
-) -> Result<(), Error> {
-    let marked = marked(approved, rule.map(|(summary, _)| summary));
-    let a_person = |reason: String| {
-        Error::detailed(
-            RpcErrorCode::ConfirmationRequired,
-            reason,
-            json!({ "decision": "ask", "confirm": marked }),
-        )
-    };
+fn allowed(decision: &Decision) -> Result<(), Error> {
     match decision.effect {
+        Effect::Allow => Ok(()),
+        Effect::Ask => Err(Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!("{} A person approves it by link.", decision.said()),
+            json!({ "decision": "ask" }),
+        )),
         Effect::Deny => {
             let who = match &decision.organization_rule {
                 Some(id) => format!(
@@ -768,50 +767,56 @@ fn headless(
                 json!({ "decision": "deny" }),
             ))
         }
-        Effect::Ask => Err(a_person(format!(
-            "{} A person approves it by link.",
-            decision.said()
-        ))),
-        Effect::Allow if !marked.is_empty() => Err(a_person(format!(
-            "This deploy uses data only a person can approve: {}.",
-            marked.join("; ")
-        ))),
-        Effect::Allow => match rule {
-            Some((summary, change @ (RuleChange::Creates | RuleChange::Widens))) => {
-                let services: Vec<&str> = (summary.services.iter())
-                    .map(|service| service.name.as_str())
-                    .collect();
-                let services = services.join(", ");
-                let pushes = pushes(summary);
-                let what = if change == RuleChange::Creates {
-                    format!(
-                        "This turns on automatic deploys: {pushes} builds and runs {services} \
-                         on your servers."
-                    )
-                } else {
-                    format!(
-                        "This widens automatic deploys to {services}: {pushes} builds and runs \
-                         them on your servers."
-                    )
-                };
-                Err(Error::detailed(
-                    RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
-                    format!(
-                        "{what} You're allowed to do this. Continue with --yes if that's what \
-                         the user wants, or show this to the user first. Nothing deployed."
-                    ),
-                    json!({
-                        "decision": "allow",
-                        "automatic_deploys": change,
-                        "services": services,
-                        "pushes": pushes,
-                    }),
-                )
-                .hint(Hint::from(yes)))
-            }
-            _ => Ok(()),
-        },
     }
+}
+
+fn headless(
+    (approved, rule): (&[ApprovedChange], Option<(&RuleSummary, RuleChange)>),
+    yes: Rerun,
+) -> Result<(), Error> {
+    let marked = marked(approved, rule.map(|(summary, _)| summary));
+    if !marked.is_empty() {
+        return Err(Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "This deploy uses data only a person can approve: {}. A person approves it by \
+                 link.",
+                marked.join("; ")
+            ),
+            json!({ "decision": "ask", "confirm": marked }),
+        ));
+    }
+    let Some((summary, change)) = rule else {
+        return Ok(());
+    };
+    let services: Vec<&str> = (summary.services.iter())
+        .map(|service| service.name.as_str())
+        .collect();
+    let services = services.join(", ");
+    let pushes = pushes(summary);
+    let what = if change == RuleChange::Creates {
+        format!(
+            "This turns on automatic deploys: {pushes} builds and runs {services} on your servers."
+        )
+    } else {
+        format!(
+            "This changes automatic deploys: {pushes} builds and runs {services} on your servers."
+        )
+    };
+    Err(Error::detailed(
+        RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+        format!(
+            "{what} You're allowed to do this. Continue with --yes if that's what the user \
+             wants, or show this to the user first. Nothing deployed."
+        ),
+        json!({
+            "decision": "allow",
+            "automatic_deploys": change,
+            "services": services,
+            "pushes": pushes,
+        }),
+    )
+    .hint(Hint::from(yes)))
 }
 
 fn services<'a>(approved: &'a [ApprovedChange], rule: Option<&'a RuleSummary>) -> Vec<&'a str> {
