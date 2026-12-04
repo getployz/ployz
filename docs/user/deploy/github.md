@@ -208,7 +208,7 @@ Approving automatic deploys for production:
   namespace   shop-production
   repository  acme/web on main
   workflow    .github/workflows/ployz-build.yml, on push and on rebuilds you approve
-  builder     getployz/build/.github/workflows/build.yml@6f3b5a76ad939acfb605ba4070916e827a13cf2a
+  builder     getployz/build/.github/workflows/build.yml@338f9275bb08e04068951e81ee81b2a82c383d5c
   servers     2 in the cluster
   web
     builds    Dockerfile Dockerfile, context ., platforms linux/amd64, with the Actions cache, build args LOG_LEVEL=info, build secrets DATABASE_URL
@@ -237,9 +237,10 @@ Ployz's pinned builder, and each server checks that the image is the one built f
 current head, under these settings. **Organization → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
-Until a rule for the pushed branch is on and approved, that push's run fails with
-`Ployz isn't waiting for a build from this run.`, and a run Ployz refuses for another reason
-names it the same way.
+Until a rule for the pushed branch is on and approved, that push's run ends without building.
+A run Ployz refuses for another reason fails and says why. When Ployz's pinned builder changes,
+**Update workflow** shows the new file: commit it and approve the rule again, since a rule pins
+the builder it was approved with.
 Commit it exactly as Ployz gives it:
 
 ```yaml
@@ -257,7 +258,7 @@ permissions:
 jobs:
   build:
     if: github.event_name != 'push' || vars.PLOYZ_BRANCH == '' || github.ref_name == vars.PLOYZ_BRANCH
-    uses: getployz/build/.github/workflows/build.yml@6f3b5a76ad939acfb605ba4070916e827a13cf2a
+    uses: getployz/build/.github/workflows/build.yml@338f9275bb08e04068951e81ee81b2a82c383d5c
     with:
       cloud: ${{ inputs.cloud || vars.PLOYZ_CLOUD || 'https://ployz.dev' }}
       commit: ${{ inputs.commit }}
