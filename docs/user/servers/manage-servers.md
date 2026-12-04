@@ -239,10 +239,10 @@ that server and need no pin.
 
 ### Add a passkey
 
-A passkey approves an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push),
+A passkey approves a deploy from the dashboard, an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push),
 a Private Access key, a new server's [join](add-a-server.md#approve-a-join), and restoring or
 deleting the entries you pick in one server's [trash](../services/volumes.md#get-deleted-data-back)
-from your browser, and nothing else: it can't deploy, open a connection, run `exec`, or approve a device.
+from your browser, and nothing else: it can't open a connection, run `exec`, or approve a device.
 
 Ployz Cloud asks you to add a passkey when you sign up, before any organization opens. A passkey
 is yours, not an organization's: you add it once, and it works in every organization you join.
