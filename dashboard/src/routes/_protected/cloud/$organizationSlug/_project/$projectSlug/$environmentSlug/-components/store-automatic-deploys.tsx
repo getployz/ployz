@@ -1,12 +1,11 @@
 import { useState } from "react";
 import type { RuleView, Signed } from "@ployz/sdk";
-import type { PushBranch, RegistrySource } from "@ployz/sdk/authority";
+import type { RegistrySource } from "@ployz/sdk/authority";
 import { TriangleAlertIcon } from "lucide-react";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { Switch } from "#/components/ui/switch";
 import { diffQuery, ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
@@ -17,13 +16,8 @@ import { answerRule, draftEnd, keptRule, RuleRefused, ruleOn } from "./auto-depl
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
-/** A branch a pushed Service builds from, with its repository's name. */
-type Branch = PushBranch & { readonly repository: string };
-
 const listed = (names: readonly string[]) =>
   names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
-const keyOf = (branch: PushBranch) => `${branch.repository_id}:${branch.branch}`;
 
 /** A registry repository Services run images from, with those Services. */
 type Repository = { readonly registry: RegistrySource; readonly name: string; readonly services: string[] };
@@ -41,23 +35,6 @@ function imageRepositories(view: RuleView): Repository[] {
   return [...found.values()];
 }
 
-/** Each branch a Service with Auto-deploy on builds from, once. */
-function pushBranches(view: RuleView): Branch[] {
-  const found = new Map<string, Branch>();
-  for (const source of view.sources) {
-    if (!source.on_push || !source.branch) continue;
-    const branch = { repository: source.repository, repository_id: source.repository_id, branch: source.branch };
-    found.set(keyOf(branch), branch);
-  }
-  return [...found.values()];
-}
-
-/**
- * Deploy every push of one branch, or every image pushed to one registry repository, under a rule the person's passkey
- * signs. Turning it on is a Save that signs the rule in the same tap; a Save or Deploy that changes what it covers signs
- * it again. With Services on several branches, the person picks the one whose pushes deploy. An Environment keeps one
- * rule, so turning on one source turns off the other.
- */
 export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environmentSlug }: Place) {
   const environment = { project: projectSlug, environment: environmentSlug };
   const read = useStoreView(organizationSlug, ruleQuery(environment));
@@ -65,38 +42,26 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   const saveTap = useSaveTap(organizationSlug);
   const writer = useStoreWriter(organizationSlug);
   const [ending, setEnding] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
   if (!read.ok) return null;
   const view = read.value;
   const kept = keptRule(view);
   const keptBranch = kept !== null && "branch" in kept.source ? kept.source : null;
+  const on = ruleOn(view);
+  const tracked = (view.sources ?? []).flatMap((source) => source.branch ? [{ repository_id: source.repository_id, branch: source.branch }] : []);
+  const branch = keptBranch === null ? null
+    : on ? keptBranch
+    : tracked.find((source) => source.repository_id === keptBranch.repository_id && source.branch === keptBranch.branch) ?? tracked[0] ?? keptBranch;
   const keptImages = kept !== null && !("branch" in kept.source) ? kept.source : null;
-  // `on` is whether pushes deploy; images deploy under a registry rule instead.
-  const on = ruleOn(view) && keptBranch !== null;
-  const imagesOn = ruleOn(view) && keptImages !== null;
-  const branches = pushBranches(view);
+  const imagesOn = on && keptImages !== null;
   const repositories = imageRepositories(view);
-  const following = keptBranch === null ? undefined
-    : branches.find((branch) => branch.repository_id === keptBranch.repository_id && branch.branch === keptBranch.branch);
-  // While on, the picker shows the rule's branch, and picking another turns the rule on there.
-  const selected = on ? following : branches.find((branch) => keyOf(branch) === picked) ?? following ?? branches[0];
   // Signing the rule saves what is staged, so it waits for a read that shows nothing is, and names that review: the
   // Store refuses the Save if anyone stages since.
   const clean = diff.ok && diff.value.holds_staged ? diff.value.version : null;
   const staged = diff.ok && !diff.value.holds_staged;
-  const held = on || imagesOn ? view.changed : [];
-  const shownBranch = on && keptBranch !== null ? keptBranch.branch : selected?.branch ?? "your branch";
-  const githubRepositories = new Set(branches.map((branch) => branch.repository_id));
-  const named = (branch: Branch) => githubRepositories.size > 1 ? `${branch.repository} at ${branch.branch}` : branch.branch;
-  const turnOn = ({ repository_id, branch }: Branch) => {
+  const held = on ? view.changed : [];
+  const approve = (source: { repository_id: number; branch: string } | { registry: RegistrySource }) => {
     if (clean === null) return;
-    // Whatever stopped it already showed; the switch stays as the Store keeps the rule.
-    saveTap.save({ command: "publish", environment, version: clean, accept_volume_loss: [], message: null }, [], { repository_id, branch, shown: priorOf(view) })
-      .catch(() => undefined);
-  };
-  const turnOnImages = (registry: RegistrySource) => {
-    if (clean === null) return;
-    saveTap.save({ command: "publish", environment, version: clean, accept_volume_loss: [], message: null }, [], { registry, shown: priorOf(view) })
+    saveTap.save({ command: "publish", environment, version: clean, accept_volume_loss: [], message: null }, [], { source, shown: priorOf(view) })
       .catch(() => undefined);
   };
   const deploysImages = (repository: Repository) => imagesOn && keptImages !== null
@@ -114,7 +79,7 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
             : "Approve again after you add a server or a deploy is refused."}
           commit="none"
           control={(
-            <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null} onClick={() => turnOnImages(keptImages)}>
+            <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null} onClick={() => approve({ registry: keptImages })}>
               Approve again
             </Button>
           )}
@@ -134,79 +99,40 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
               disabled={!deploysImages(repository) && clean === null}
               onCheckedChange={(next) => {
                 if (!next) setEnding(true);
-                else turnOnImages(repository.registry);
+                else approve({ registry: repository.registry });
               }} />
           }
         />
       ))}
-      {on && following !== undefined ? (
+      {keptBranch !== null && branch !== null ? (
         <SettingsRow
-          label={held.length > 0
-            ? <span className="flex items-center gap-2"><TriangleAlertIcon className="size-4 shrink-0 text-warning" />Pushes to {shownBranch} are on hold</span>
-            : "Approval"}
+          label={!on ? "Revoked"
+            : held.length > 0
+              ? <span className="flex items-center gap-2"><TriangleAlertIcon className="size-4 shrink-0 text-warning" />Pushes to {keptBranch.branch} are on hold</span>
+              : `Pushes to ${keptBranch.branch}`}
           hint={held.length > 0 ? `${listed(held)} changed since you approved.`
             : staged ? "Save or discard your changes first."
-            : "Approve again after you add a server or a push is refused."}
+            : on ? `Approved for ${listed(kept?.services.map((service) => service.name) ?? [])}.`
+            : `Your next deploy asks to approve pushes to ${branch.branch}.`}
           commit="none"
           control={(
-            <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null} onClick={() => turnOn(following)}>
-              Approve again
-            </Button>
+            <div className="flex gap-2">
+              {on ? <Button variant="outline" onClick={() => setEnding(true)}>Revoke</Button> : null}
+              <Button variant={held.length > 0 ? "default" : "outline"} disabled={clean === null}
+                onClick={() => approve({ repository_id: branch.repository_id, branch: branch.branch })}>
+                Approve again
+              </Button>
+            </div>
           )}
         />
       ) : null}
-      {!on && branches.length === 0 ? (
-        repositories.length > 0 ? null
-        : view.sources.length === 0
+      {kept === null && repositories.length === 0 ? (
+        view.sources.length === 0
           ? <SettingsEmpty title="No service builds from GitHub">Connect a service to a repository first.</SettingsEmpty>
-          : <SettingsEmpty title="No service deploys on push">Turn on Auto-deploy for a service first.</SettingsEmpty>
-      ) : (
-        <>
-          {branches.length > 1 ? (
-            <SettingsRow
-              label="Branch"
-              hint="Only pushes to this branch deploy."
-              commit="change"
-              control={(
-                <Select value={selected === undefined ? null : keyOf(selected)} disabled={on && clean === null} onValueChange={(next) => {
-                  const branch = branches.find((candidate) => keyOf(candidate) === next);
-                  if (branch === undefined) return;
-                  if (on) turnOn(branch);
-                  else setPicked(keyOf(branch));
-                }}>
-                  <SelectTrigger aria-label="Branch that deploys on push">
-                    <SelectValue>{selected === undefined ? "Pick a branch" : named(selected)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {branches.map((branch) => (
-                        <SelectItem key={keyOf(branch)} value={keyOf(branch)} label={named(branch)}>{named(branch)}</SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              )}
-            />
-          ) : null}
-          <SettingsRow
-            label="Deploy every push"
-            hint={on ? `Pushes to ${shownBranch} deploy ${listed(kept?.services.map((service) => service.name) ?? [])}.`
-              : staged ? "Save or discard your changes first."
-              : `Approve once. Pushes to ${shownBranch} then deploy with no prompt.`}
-            commit="none"
-            control={
-              <Switch id="automatic-deploys" aria-label="Deploy every push" checked={on}
-                disabled={!on && (clean === null || selected === undefined)}
-                onCheckedChange={(next) => {
-                  if (!next) setEnding(true);
-                  else if (selected !== undefined) turnOn(selected);
-                }} />
-            }
-          />
-        </>
-      )}
+          : <SettingsEmpty title="Not approved yet">Your next deploy asks to approve pushes.</SettingsEmpty>
+      ) : null}
       {ending ? (
-        <EndDialog view={view} stops={keptImages !== null ? `New images from ${sourceName(keptImages)} stop deploying.` : `Pushes to ${shownBranch} stop deploying.`} onClose={() => setEnding(false)}
+        <RevokeDialog view={view} verb={keptImages !== null ? "Turn off" : "Revoke"} stops={keptImages !== null ? `New images from ${sourceName(keptImages)} stop deploying.` : `Pushes to ${keptBranch?.branch ?? "your branch"} stop deploying.`} onClose={() => setEnding(false)}
           commit={async (rule) => { await writer.commit({ command: "approve_rule", environment, rule }); }} />
       ) : null}
       {saveTap.sheet}
@@ -214,9 +140,9 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
   );
 }
 
-/** What turning the rule off asks: one passkey prompt for its ending generation, which `commit` keeps in the Store. */
-function EndDialog({ view, stops, onClose, commit }: {
+function RevokeDialog({ view, verb, stops, onClose, commit }: {
   view: RuleView;
+  verb: "Revoke" | "Turn off";
   stops: string;
   onClose: () => void;
   commit: (rule: Signed) => Promise<void>;
@@ -243,7 +169,7 @@ function EndDialog({ view, stops, onClose, commit }: {
     <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Turn off automatic deploys?</DialogTitle>
+          <DialogTitle>{verb} automatic deploys?</DialogTitle>
           <DialogDescription>{stops}</DialogDescription>
         </DialogHeader>
         {failed !== null ? <p role="alert" className="text-sm text-destructive">{failed}</p> : null}
@@ -251,7 +177,7 @@ function EndDialog({ view, stops, onClose, commit }: {
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button disabled={busy} onClick={() => void end()}>
             {busy ? <Spinner data-icon="inline-start" /> : null}
-            Turn off
+            {verb}
           </Button>
         </DialogFooter>
       </DialogContent>

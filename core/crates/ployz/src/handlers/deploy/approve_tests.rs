@@ -272,7 +272,7 @@ fn refusal(ruled: &Ruled) -> String {
 }
 
 const UNCOVERED: &str = "No automatic deploy rule covers web as it stands, so your servers \
-                         won't build it. Turn on Deploy every push, then deploy again.";
+                         won't build it. Nothing deployed.";
 
 #[test]
 fn a_built_service_the_kept_rule_approves_builds_under_it_and_only_the_rest_is_signed() {
@@ -296,7 +296,7 @@ fn a_built_service_the_kept_rule_no_longer_approves_is_refused_before_signing() 
         ..kept_over_web(false)
     };
 
-    for ruled in [changed, moved, Ruled::default()] {
+    for ruled in [changed, moved, kept_over_web(true), Ruled::default()] {
         let error = ruled.building(web_and_api()).unwrap_err();
         assert_eq!(
             error.report().code,
@@ -336,14 +336,6 @@ fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_cov
     };
 
     assert_eq!(refusal(&ruled), UNCOVERED);
-}
-
-#[test]
-fn a_built_service_whose_rule_was_ended_is_refused_until_the_switch_turns_it_on() {
-    assert_eq!(
-        refusal(&kept_over_web(true)),
-        "Automatic deploys are off for web. Turn on Deploy every push to deploy it."
-    );
 }
 
 #[test]

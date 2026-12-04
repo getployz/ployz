@@ -290,8 +290,7 @@ fn an_ended_rule_stays_ended() {
     );
 }
 
-/// Turning Deploy every push on for `branch` of `sources` beside `rule`.
-fn turning_on(
+fn approving(
     rule: Option<&AutoDeployRule>,
     sources: serde_json::Value,
     branch: &str,
@@ -311,7 +310,7 @@ fn the_switch_turns_an_ended_rule_on_again_as_its_next_generation() {
     let (_, mut kept) = first_rule();
     kept.ended = true;
 
-    let next = turning_on(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
+    let next = approving(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
 
     assert_eq!(
         (next.rule, next.generation, next.ended),
@@ -325,7 +324,7 @@ fn the_switch_turns_an_ended_rule_on_again_as_its_next_generation() {
 fn approving_again_signs_the_next_generation_even_when_nothing_changed() {
     let (_, kept) = first_rule();
 
-    let next = turning_on(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
+    let next = approving(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
 
     assert_eq!(
         (next.rule, next.generation, next.ended),
@@ -342,7 +341,7 @@ fn with_several_branches_the_switch_follows_the_one_the_person_picks() {
     sources.as_array_mut().unwrap().push(cache);
     assert_eq!(saving(None, sources.clone()).draft().unwrap(), None);
 
-    let rule = turning_on(None, sources, "dev").unwrap();
+    let rule = approving(None, sources, "dev").unwrap();
 
     assert_eq!(rule.source.github().unwrap().branch, "dev");
     let covered: Vec<&str> = rule
@@ -426,24 +425,42 @@ fn services_that_moved_off_the_kept_branch_onto_two_others_sign_nothing() {
 }
 
 #[test]
-fn a_service_whose_pushes_dont_deploy_leaves_the_rule_to_the_others() {
+fn a_deploy_reopens_an_ended_rule_on_the_branch_of_what_it_builds() {
     let mut sources = view_json()["sources"].clone();
     let mut cache = sources[0].clone();
     cache["service"] = json!("cache");
     cache["branch"] = json!("dev");
-    cache["on_push"] = json!(false);
     sources.as_array_mut().unwrap().push(cache);
-    let mut view = view_json();
-    view["sources"] = sources.clone();
-    let basis: RuleBasis = serde_json::from_value(view).unwrap();
+    let (_, live) = first_rule();
+    let mut ended = live.clone();
+    ended.ended = true;
+    let basis = |rule: Option<&AutoDeployRule>| {
+        let mut view = view_json();
+        view["sources"] = sources.clone();
+        view["rule"] = serde_json::to_value(
+            rule.map(|rule| Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap()),
+        )
+        .unwrap();
+        serde_json::from_value::<RuleBasis>(view).unwrap()
+    };
+    let names = |names: &[&str]| -> Vec<ServiceName> {
+        names
+            .iter()
+            .map(|name| ServiceName::parse(*name).unwrap())
+            .collect()
+    };
+    let branch = |rule, building: &[&str]| {
+        reopens(&basis(rule), &names(building)).map(|branch| branch.branch)
+    };
 
+    assert_eq!(branch(Some(&live), &["web", "cache"]), None);
     assert_eq!(
-        basis.branch_services(),
-        vec![ServiceName::parse("web").unwrap()]
+        branch(Some(&ended), &["cache", "web"]).as_deref(),
+        Some("main")
     );
-    let draft = saving(None, sources).draft().unwrap().unwrap();
-    let rule: AutoDeployRule = from_canonical(&draft.source.unwrap().body).unwrap();
-    assert_eq!(rule.source.github().unwrap().branch, "main");
+    assert_eq!(branch(Some(&ended), &["cache"]).as_deref(), Some("dev"));
+    assert_eq!(branch(None, &["cache"]).as_deref(), Some("dev"));
+    assert_eq!(branch(Some(&ended), &[]), None);
 }
 
 #[test]

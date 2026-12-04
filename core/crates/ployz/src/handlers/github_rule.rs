@@ -21,7 +21,9 @@ use super::{Error, leaf_matches};
 pub(super) fn group(command: Command) -> Command {
     command
         .about("Deploy every push of a branch on servers that enforce device approval")
-        .after_help("Turn it on with Deploy every push in Ployz Cloud.")
+        .after_help(
+            "A deploy that builds from GitHub approves it. Revoke it with ployz github rule end.",
+        )
 }
 
 /// The verb an older script still calls, kept hidden: it says where turning the rule on went.
@@ -43,7 +45,7 @@ pub(super) fn approve(_: &ArgMatches, _: crate::ui::Answer) -> Result<crate::ui:
 
 pub(super) fn end_command(command: Command) -> Command {
     store::scoped(command)
-        .about("Stop deploying every push automatically")
+        .about("Revoke automatic deploys")
         .long_about(
             "Sign the automatic deploy rule's last generation with this device's key. Your \
              servers refuse every build and deploy under the rule from then on.",
@@ -75,7 +77,7 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     if basis.kept().is_some_and(|kept| kept.ended) {
         return out.done(
             &serde_json::json!({ "ended": true }),
-            "Automatic deploys are already off for this environment.",
+            "Automatic deploys are already revoked for this environment.",
         );
     }
     if basis
@@ -113,8 +115,8 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         births: Births::new(),
     })?;
     crate::ui::stream(format_args!(
-        "Automatic deploys are off. Pushes to {} no longer deploy on servers that enforce \
-         device approval.",
+        "Automatic deploys are revoked. Pushes to {} no longer deploy until a deploy approves \
+         them again.",
         github.branch
     ));
     out.json_only(&Ended {

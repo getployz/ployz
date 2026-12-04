@@ -16,7 +16,10 @@ use ployz_core::{
     },
     first_key::FirstKeyHint,
 };
-use ployz_decide::service_floor::{self, Raise, Refused, Signature};
+use ployz_decide::{
+    rule_mark::Mark,
+    service_floor::{self, Raise, Refused, Signature},
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::sealing_key::Floors;
@@ -63,6 +66,10 @@ CREATE TABLE IF NOT EXISTS rules (
     branch TEXT NOT NULL,
     registry TEXT,
     namespace TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rule_ends (
+    rule TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS proofs (
     spent TEXT PRIMARY KEY,
@@ -163,7 +170,7 @@ const REGISTRY_HOOKS_KEPT: i64 = 64;
 /// A rule's identity as this Machine first saw it, which no later generation may change,
 /// and the highest generation it has seen.
 struct RuleMark {
-    generation: u64,
+    at: Mark,
     /// GitHub's repository ID, or 0 for a registry rule.
     repository_id: u64,
     /// The GitHub branch, or empty for a registry rule.
@@ -176,7 +183,10 @@ struct RuleMark {
 impl RuleMark {
     fn of(rule: &RuleIdentity<'_>) -> Self {
         Self {
-            generation: rule.generation,
+            at: Mark {
+                generation: rule.generation,
+                ended: rule.ended,
+            },
             repository_id: rule.repository_id,
             branch: rule.branch.to_owned(),
             registry: rule.registry.clone(),
@@ -190,7 +200,7 @@ fn check_mark(kept: Option<&RuleMark>, proposed: &RuleMark) -> Result<(), Author
     let Some(kept) = kept else {
         return Ok(());
     };
-    if proposed.generation < kept.generation {
+    if kept.at.supersedes(proposed.at) {
         return refused(MismatchField::Generation);
     }
     if proposed.repository_id != kept.repository_id {
@@ -209,7 +219,9 @@ fn check_mark(kept: Option<&RuleMark>, proposed: &RuleMark) -> Result<(), Author
 }
 
 fn switched_registry(kept: &RuleMark, proposed: &RuleMark) -> bool {
-    proposed.generation > kept.generation && proposed.registry.is_some() && kept.registry.is_some()
+    (proposed.at.generation > kept.at.generation || proposed.at.ended)
+        && proposed.registry.is_some()
+        && kept.registry.is_some()
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -337,7 +349,9 @@ fn set_service_floor(tx: &Transaction<'_>, key: &str, floor: Timestamp) -> rusql
 
 fn rule_mark(tx: &Transaction<'_>, rule: RuleId) -> rusqlite::Result<Option<RuleMark>> {
     tx.query_row(
-        "SELECT generation, repository_id, branch, registry, namespace FROM rules WHERE rule = ?1",
+        "SELECT r.generation, r.repository_id, r.branch, r.registry, r.namespace, e.rule IS NOT NULL
+         FROM rules r LEFT JOIN rule_ends e ON e.rule = r.rule AND e.generation = r.generation
+         WHERE r.rule = ?1",
         [rule.to_string()],
         |row| {
             Ok((
@@ -346,13 +360,17 @@ fn rule_mark(tx: &Transaction<'_>, rule: RuleId) -> rusqlite::Result<Option<Rule
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         },
     )
     .optional()?
-    .map(|(generation, repository_id, branch, registry, namespace)| {
+    .map(|(generation, repository_id, branch, registry, namespace, ended)| {
         Ok(RuleMark {
-            generation: uint(generation)?,
+            at: Mark {
+                generation: uint(generation)?,
+                ended,
+            },
             repository_id: uint(repository_id)?,
             branch,
             registry,
@@ -375,7 +393,7 @@ fn raise_mark(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     id.to_string(),
-                    int(rule.generation)?,
+                    int(rule.at.generation)?,
                     int(rule.repository_id)?,
                     rule.branch,
                     rule.registry,
@@ -383,13 +401,21 @@ fn raise_mark(
                 ],
             )?;
         }
-        Some(mark) if rule.generation > mark.generation => {
+        Some(mark) if rule.at.generation > mark.at.generation => {
             tx.execute(
                 "UPDATE rules SET generation = ?2, registry = ?3 WHERE rule = ?1",
-                params![id.to_string(), int(rule.generation)?, rule.registry],
+                params![id.to_string(), int(rule.at.generation)?, rule.registry],
             )?;
         }
         Some(_) => {}
+    }
+    if rule.at.ended {
+        tx.execute(
+            "INSERT INTO rule_ends (rule, generation) VALUES (?1, ?2)
+             ON CONFLICT (rule) DO UPDATE SET generation = excluded.generation
+             WHERE excluded.generation > generation",
+            params![id.to_string(), int(rule.at.generation)?],
+        )?;
     }
     Ok(())
 }
@@ -1254,19 +1280,13 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// The newest generation of `rule` this Machine has seen, ended or not, and `None`
-    /// when it has seen none.
-    pub(crate) async fn rule_generation<E: From<LogUnavailable> + Send + 'static>(
+    pub(crate) async fn newest_rule_mark<E: From<LogUnavailable> + Send + 'static>(
         &self,
         rule: RuleId,
         map_io: fn(io::Error) -> E,
-    ) -> Result<Option<u64>, E> {
-        self.run(move |log| {
-            log.read(map_io, |tx| {
-                Ok(rule_mark(tx, rule)?.map(|mark| mark.generation))
-            })
-        })
-        .await?
+    ) -> Result<Option<Mark>, E> {
+        self.run(move |log| log.read(map_io, |tx| Ok(rule_mark(tx, rule)?.map(|mark| mark.at))))
+            .await?
     }
 
     /// Open `preview` for a Container about to be created in it, or data about to arrive
@@ -1464,7 +1484,12 @@ impl ConsumptionLog {
             log.transact(Error::ApprovalRecord, |tx| {
                 // A newer approval landed after this one was admitted, for this Service's
                 // hooks or any of the rule's.
-                if rule_mark(tx, rule)?.is_some_and(|mark| mark.generation > generation) {
+                if rule_mark(tx, rule)?.is_some_and(|mark| {
+                    mark.at.supersedes(Mark {
+                        generation,
+                        ended: false,
+                    })
+                }) {
                     return Ok(Refuse(refused(superseded)));
                 }
                 let held: Option<i64> = tx.query_row(

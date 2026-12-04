@@ -20,6 +20,7 @@ pub mod order;
 pub mod retired_fence;
 pub mod rotation;
 pub mod route_rounds;
+pub mod rule_mark;
 pub mod service_floor;
 pub mod standing;
 pub mod volume_delete;

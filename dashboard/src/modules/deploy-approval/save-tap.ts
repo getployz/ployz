@@ -14,7 +14,7 @@ import type { SaveTap } from "./deploy-tap.server";
 import { draftSource, movedFrom, type OwnerOf, priorOf, type SourceOn } from "./source-step";
 
 /** The branch or repository Automatic deploys signs the rule for, and the rule the page showed when the person clicked. */
-export type TurnOn = SourceOn & { readonly shown: SavedRule["prior"] };
+export type ApproveFor = { readonly source: SourceOn; readonly shown: SavedRule["prior"] };
 
 /** Whether two reads name the same kept rule at the same generation. */
 const samePrior = (a: SavedRule["prior"], b: SavedRule["prior"]) =>
@@ -50,11 +50,8 @@ export type SavePrepared =
 
 /** Why a stage-only member's Save holds pushes. */
 const ASK_DEPLOYER = "Ask someone who can deploy to approve the rule.";
-/** Why the switch can't turn the rule on for this person here. */
-const NOT_HERE = "An owner or admin turns on automatic deploys here.";
-/** Why the switch signs nothing when no Server checks approvals. */
+const NOT_HERE = "An owner or admin approves automatic deploys here.";
 const NO_CHECK = "None of your servers checks approvals, so pushes deploy without a rule.";
-/** Why the switch signs nothing once someone else changed the Environment. */
 const MOVED = "This environment changed since the page loaded. Reload.";
 
 /** Cloud's read of what a Save saves; with `gate`, also what asking for a passkey needs. */
@@ -76,7 +73,7 @@ const saves = (view: RuleView, command: Publish): view is RuleView & { version: 
  * `on` is the branch or repository Automatic deploys turns the rule on for or approves again: that Save always signs a rule, even one
  * the person ended, and saves nothing when it can't.
  */
-export async function prepareSave(command: Publish, read: ReadSave, ownerOf: OwnerOf, now = Date.now(), on?: TurnOn): Promise<SavePrepared> {
+export async function prepareSave(command: Publish, read: ReadSave, ownerOf: OwnerOf, now = Date.now(), on?: ApproveFor): Promise<SavePrepared> {
   const plain = { kind: "save", command } as const;
   // Automatic deploys asked for the rule: anything short of signing it saves nothing.
   const skip = (reason: string): SavePrepared => on === undefined ? plain : { kind: "refused", message: reason };
@@ -114,11 +111,11 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
     cluster: gate.cluster, namespace: view.namespace, volumes: view.volumes, services: [],
     operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
     seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against,
-  }, view, gate.members, ownerOf, on);
+  }, view, gate.members, ownerOf, on?.source);
   if (drafted.kind === "held") return held(drafted.reason, drafted.drafted);
   const signed = drafted.draft;
-  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on ? `No service deploys on push from ${on.branch}.`
-    : `No service runs an image from ${on.registry.host}/${on.registry.repository}.`);
+  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on.source ? `No service builds from ${on.source.branch}.`
+    : `No service runs an image from ${on.source.registry.host}/${on.source.registry.repository}.`);
   return {
     kind: "ask",
     ask: {
@@ -143,7 +140,7 @@ export type Answered = { readonly review: string; readonly rule: SavedRule };
 export type SaveSteps = {
   readonly answered: { current: Answered | null };
   readonly commit: (command: Publish, handles: readonly string[]) => Promise<void>;
-  readonly prepare: (command: Publish, on?: TurnOn) => Promise<SavePrepared>;
+  readonly prepare: (command: Publish, on?: ApproveFor) => Promise<SavePrepared>;
   /** Asks the person to sign `ask`'s rule; settles once their Save was sent, or throws why it wasn't. */
   readonly ask: (ask: SaveAsk, handles: readonly string[]) => Promise<void>;
   /** Tells the person the Save went without a rule, and why; `unchecked` when pushes may not wait. */
@@ -168,7 +165,7 @@ export async function sendRule(steps: Pick<SaveSteps, "answered" | "commit">, co
  * answered for carries that rule and the rule it read as kept, so the Store refuses the whole Save if the kept rule moved
  * since, rather than saving without it.
  */
-export async function saveWith(steps: SaveSteps, command: Publish, handles: readonly string[] = [], on?: TurnOn): Promise<void> {
+export async function saveWith(steps: SaveSteps, command: Publish, handles: readonly string[] = [], on?: ApproveFor): Promise<void> {
   const answered = steps.answered.current;
   steps.answered.current = null;
   if (answered !== null && command.version !== null && command.version !== undefined && namesReview(answered.review, command.version)) {

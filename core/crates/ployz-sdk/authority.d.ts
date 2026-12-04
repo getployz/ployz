@@ -162,6 +162,13 @@ export function versionSteps(asked: {
 export function sourceNeed(view: RuleView): SourceNeed;
 
 /**
+ * The branch a Deploy that builds `building` signs the rule for when none is kept or the person ended it: the kept
+ * rule's branch when one of them builds from it, else the first one's. Null while a live rule is kept. Throws an Error
+ * for a malformed view.
+ */
+export function reopens(view: RuleView, building: readonly string[]): PushBranch | null;
+
+/**
  * What a Source step drafts the rule from, as the Store's rule view gives it: the kept rule, where each Service builds
  * from, the settings a push deploys, every Server of the Cluster by ID, and the repository owner's GitHub ID. The builder
  * is the kept rule's when absent, else Ployz's own release.

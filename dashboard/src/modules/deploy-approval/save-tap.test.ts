@@ -6,6 +6,7 @@ import { StoreRefused } from "#/lib/refusal";
 import type { SaveTap } from "./deploy-tap.server";
 import { kept, placed, ready, signedRule, view } from "./rule-view.test-fixture";
 import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule } from "./save-tap";
+import { priorOf } from "./source-step";
 
 const here = { project: "shop", environment: "production" };
 const save: Publish = { command: "publish", environment: here, version: "v1", accept_volume_loss: [], message: null };
@@ -62,7 +63,7 @@ describe("prepareSave", () => {
 
   // Catches the switch sending a Save with no rule, which reads as on to no one and stages nothing new.
   it("turning automatic deploys on saves nothing when it can't sign the rule", async () => {
-    const main = { repository_id: 11, branch: "main", shown: null };
+    const main = { source: { repository_id: 11, branch: "main" }, shown: null };
 
     expect(await prepareSave(save, reads(view(), { kind: "off" }), owner, 1_000, main)).toMatchObject({ kind: "refused" });
     expect(await prepareSave({ ...save, version: "v0" }, reads(view(), ready), owner, 1_000, main)).toMatchObject({ kind: "refused" });
@@ -70,10 +71,17 @@ describe("prepareSave", () => {
 
   // Catches a stale tab's Approve again turning back on a rule another tab ended or moved since it loaded.
   it("turning automatic deploys on signs nothing once the kept rule changed since the page showed it", async () => {
-    const stale = { repository_id: 11, branch: "main", shown: null };
+    const stale = { source: { repository_id: 11, branch: "main" }, shown: null };
 
     expect(await prepareSave(save, reads(view(kept()), ready), owner, 1_000, stale))
       .toEqual({ kind: "refused", message: "This environment changed since the page loaded. Reload." });
+  });
+
+  it("turning automatic deploys on for the rule the page showed asks for it", async () => {
+    const shown = view(kept(), { ...placed(), name: "web" });
+    const main = { source: { repository_id: 11, branch: "main" }, shown: priorOf(shown) };
+
+    expect(await prepareSave(save, reads(shown, ready), owner, 1_000, main)).toMatchObject({ kind: "ask" });
   });
 
   it("refuses only when the staged read fails", async () => {

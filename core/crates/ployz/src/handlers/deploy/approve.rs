@@ -13,7 +13,7 @@ use ployz_core::authority::{
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
-    version_draft::{SourceNeed, source_need, source_rule},
+    version_draft::{SourceNeed, SourceOn, reopens, source_need, source_rule},
 };
 use ployz_core::{
     Claim, ContainerObservation, EnvironmentValues, Hint, InspectRequest, MachineId,
@@ -156,7 +156,7 @@ pub(in crate::handlers) fn sign(
     let ruled = source(
         matches,
         store,
-        (environment, &plan.version),
+        (environment, &plan.version, &plan.sources),
         &enforcing,
         (signer, &seed, now),
     );
@@ -344,12 +344,9 @@ impl Ruled {
                     format!("{why}, so {name} can't build under it. Nothing deployed.")
                 }
                 (None, Some((rule, drafted))) if self.approves(rule, drafted, name) => continue,
-                (None, Some((rule, _))) if rule.ended => format!(
-                    "Automatic deploys are off for {name}. Turn on Deploy every push to deploy it."
-                ),
                 (None, _) => format!(
                     "No automatic deploy rule covers {name} as it stands, so your servers won't \
-                     build it. Turn on Deploy every push, then deploy again."
+                     build it. Nothing deployed."
                 ),
             };
             return Err(Error::detailed(
@@ -381,15 +378,10 @@ impl Ruled {
     }
 }
 
-/// The rule the Environment keeps, and the one a Deploy at review `version` signs with its
-/// versions when what it saves isn't what the kept rule approves, drafted as the
-/// dashboard's Deploy tap drafts it. No draft when it needs none, or after a warning when
-/// it can't be read or drafted: the Deploy goes on without it, and pushes wait. A rule the
-/// person ended stays ended.
 fn source(
     matches: &ArgMatches,
     store: &Store,
-    (environment, version): (&EnvironmentRef, &str),
+    (environment, version, sourced): (&EnvironmentRef, &str, &[ServiceName]),
     enforcing: &Enforcing,
     (signer, seed, issued_at): (SignerKey, &[u8; 16], Timestamp),
 ) -> Ruled {
@@ -437,21 +429,26 @@ fn source(
     {
         return ruled(None);
     }
-    // A registry rule is approved in the dashboard alone; this Deploy signs versions.
-    if source_need(&basis) == SourceNeed::None
-        || kept
-            .as_ref()
-            .is_some_and(|kept| kept.source.registry().is_some())
-    {
+    let on = reopens(&basis, sourced).map(SourceOn::Branch);
+    let kept_registry_rule = kept
+        .as_ref()
+        .is_some_and(|kept| kept.source.registry().is_some());
+    let kept_rule_stands = source_need(&basis) == SourceNeed::None || kept_registry_rule;
+    if on.is_none() && kept_rule_stands {
         return ruled(None);
     }
+    let kept_builder = (kept.as_ref())
+        .and_then(|kept| kept.source.github())
+        .map(|kept| kept.builder.clone());
+    let builder = match (&on, kept_builder) {
+        (None, Some(kept)) => kept,
+        (Some(_), _) | (None, None) => Builder::pinned(),
+    };
     let terms = RuleTerms {
         cluster: enforcing.cluster,
         machines: enforcing.machines.clone(),
         owner_id: 0,
-        builder: (kept.as_ref())
-            .and_then(|kept| kept.source.github())
-            .map_or_else(Builder::pinned, |kept| kept.builder.clone()),
+        builder,
         platform: renewed_platform(kept.as_ref()),
         // The births the versions mint come from the same seed, so a Volume both mount is
         // born once.
@@ -459,7 +456,7 @@ fn source(
         issued_at,
         signer,
     };
-    let mut rule = match source_rule(&mut basis, terms, None) {
+    let mut rule = match source_rule(&mut basis, terms, on.as_ref()) {
         Ok(Some(rule)) => rule,
         Ok(None) => return ruled(None),
         Err(error) => {
