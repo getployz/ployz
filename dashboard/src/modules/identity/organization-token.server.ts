@@ -229,15 +229,23 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
       expiresAt: organizationToken.expiresAt,
       permissions: organizationToken.permissions,
       environmentId: organizationToken.environmentId,
+      role: member.role,
       owner: { id: user.id, name: user.name, email: user.email },
     })
     .from(organizationToken)
     .innerJoin(user, eq(user.id, organizationToken.userId))
+    .leftJoin(member, and(eq(member.organizationId, organizationToken.organizationId), eq(member.userId, organizationToken.userId)))
     .where(tokensReachableBy(caller))
     .orderBy(asc(organizationToken.createdAt), asc(organizationToken.id));
   const places = yield* placesOf(caller.organization.id, tokens.flatMap((token) => token.environmentId === null ? [] : [token.environmentId]));
-  const answeredAhead = new Set((yield* organizationRules(caller.organization.id))
-    .flatMap((rule) => rule.token !== null && rule.effect === "allow" && rule.action === "deploy" && rule.setterProtects ? [rule.token] : []));
+  const rules = yield* organizationRules(caller.organization.id);
+  const deploysUnasked = (token: (typeof tokens)[number]) => {
+    if (token.environmentId === null) return false;
+    const grant = { permissions: token.permissions, environment: token.environmentId };
+    const who = { role: token.role, support: null, via: "cli", credential: { kind: "token", id: token.id, grant, made: token.kind } } as const;
+    const decision = decide(who, "deploy", { lands: { environment: token.environmentId }, protected: true, approver: true, rules });
+    return decision.effect === "allow" && decision.rule.source === "organization";
+  };
   const devices = yield* database.drizzle
     .select({ id: session.id, createdAt: session.createdAt, expiresAt: session.expiresAt })
     .from(session)
@@ -263,7 +271,7 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
         created_at: token.createdAt.toISOString(),
         expires_at: token.expiresAt.toISOString(),
         expired: token.expiresAt <= now,
-        deploys_unasked: answeredAhead.has(token.id),
+        deploys_unasked: deploysUnasked(token),
         current: caller.credential.id === token.id,
       };
     }),

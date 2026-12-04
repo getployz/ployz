@@ -290,7 +290,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             Cell::from(&rule.action),
             Cell::from(rule.place.as_deref().unwrap_or("every environment")),
             Cell::from(match (&rule.token, &rule.kind) {
-                (Some(token), _) => format!("token {token}"),
+                (Some(token), _) => format!("token {}", token.escape_debug()),
                 (None, kind) => kind.as_deref().unwrap_or("everyone").to_owned(),
             }),
             Cell::from(format!(

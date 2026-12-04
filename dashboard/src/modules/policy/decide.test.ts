@@ -135,6 +135,7 @@ describe("decide with the Organization's rules", () => {
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_PRODUCTION, allow)).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true }).effect).toBe("allow");
+    expect(decide(caller("owner", "agent"), "save", { ...at(SHOP_STAGING, [rule("allow", "save", SHOP_STAGING, "agent")]), protected: true }).effect).not.toBe("allow");
     const leftAdmin = [{ ...rule("allow", "deploy", SHOP_STAGING, "agent"), setterProtects: false }];
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, leftAdmin), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");
@@ -159,6 +160,8 @@ describe("decide with the Organization's rules", () => {
       expect(decide({ ...key, credential: { kind: "token", id: "other", grant: ciGrant(SHOP_PRODUCTION), made: "cli" } }, "deploy", production(allowed)).effect).toBe("ask");
       expect(decide({ ...key, via: "agent" }, "deploy", production(allowed)).effect).toBe("ask");
       expect(decide({ ...member("member", ciGrant(SHOP_PRODUCTION)), via: "cli" }, "deploy", production(allowed))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide(key, "deploy", production([rule("allow", "deploy", SHOP_PRODUCTION, "ci")]))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide(key, "deploy", production([...allowed, rule("deny", "deploy", SHOP_PRODUCTION, "ci")])).effect).toBe("deny");
     });
   });
 

@@ -166,7 +166,8 @@ const approver = ({ place }: Facts) => place.approver === true;
 
 export const roleCanProtect = (role: PermissionRole | null) => role !== null && can(role, "environments:protect");
 
-const answersProtectedAsk = (rule: OrganizationRule, who: Who) => rule.setterProtects && roleCanProtect(who.role);
+const answersProtectedAsk = (rule: OrganizationRule, who: Who) =>
+  rule.action === "deploy" && rule.setterProtects && roleCanProtect(who.role) && (rule.token !== null || rule.kind === "agent");
 
 /** Whether the permissions `who` holds, its token's grant included, leave out protecting Environments, wherever its Environment. */
 const holdsNoProtect = (who: Who) => {
