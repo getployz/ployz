@@ -109,7 +109,7 @@ pub(in crate::handlers) fn pinned(
 }
 
 /// The agent login's key when this process acts as the agent, else the key `PLOYZ_KEY`
-/// holds, or `None` when it is unset or an Agent sandbox's.
+/// holds, or `None` when it is unset.
 ///
 /// # Errors
 /// Returns why `PLOYZ_KEY` holds no key, and the agent login's error. A key is never

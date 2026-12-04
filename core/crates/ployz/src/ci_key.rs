@@ -1,6 +1,5 @@
 //! `PLOYZ_KEY`: a key's 64 hex digits. A CI key's sign on Servers and, through the Cloud
-//! token derived from them, act in Ployz Cloud. An Agent sandbox's, after `sandbox_`, act
-//! only in Cloud, and this computer's Device signs for the sandbox instead.
+//! token derived from them, act in Ployz Cloud; an Agent sandbox's act only in Cloud.
 
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
@@ -15,8 +14,8 @@ const DOMAIN: &[u8] = b"ployz ci key cloud token v1\0";
 pub(crate) enum EnvKey {
     /// A key's seed.
     Key([u8; 32]),
-    /// An Agent sandbox's key's seed.
-    Sandbox([u8; 32]),
+    /// An Agent sandbox's Cloud token.
+    Sandbox(String),
     /// A Cloud token, which no longer acts on its own.
     Legacy,
     /// Neither.
@@ -44,7 +43,9 @@ fn parse(value: &str) -> EnvKey {
             .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
     };
     match value.strip_prefix(SANDBOX_PREFIX) {
-        Some(sandbox) => seed(sandbox).map_or(EnvKey::Malformed, EnvKey::Sandbox),
+        Some(sandbox) => seed(sandbox).map_or(EnvKey::Malformed, |seed| {
+            EnvKey::Sandbox(cloud_token(&seed))
+        }),
         None => seed(value).map_or(EnvKey::Malformed, EnvKey::Key),
     }
 }
@@ -75,7 +76,7 @@ mod tests {
     fn only_a_sandbox_key_reads_as_a_sandbox() {
         let hex = "ab".repeat(32);
         assert!(
-            matches!(super::parse(&format!("sandbox_{hex}")), EnvKey::Sandbox(seed) if seed == [0xab; 32])
+            matches!(super::parse(&format!("sandbox_{hex}")), EnvKey::Sandbox(token) if token == super::cloud_token(&[0xab; 32]))
         );
         assert!(matches!(super::parse(&hex), EnvKey::Key(seed) if seed == [0xab; 32]));
         assert!(matches!(super::parse("sandbox_"), EnvKey::Malformed));
