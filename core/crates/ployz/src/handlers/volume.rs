@@ -26,6 +26,7 @@ use crate::ui::{Cell, Fields, Table, Tone};
 pub(super) mod leftovers;
 pub(crate) mod restore;
 pub(super) mod run;
+pub(super) mod snapshot;
 pub(crate) mod trash;
 
 pub(super) fn group(command: Command) -> Command {

@@ -293,6 +293,7 @@ pub(super) fn container(
                 ResolvedUpdateConfig {
                     order: UpdateOrder::StartFirst,
                     monitor_millis: requested.update.monitor_millis,
+                    snapshot_before_start: Vec::new(),
                 },
             )
             .expect("volume graph is scoped"),

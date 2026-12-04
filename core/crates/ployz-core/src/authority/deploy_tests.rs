@@ -362,6 +362,7 @@ fn derived_fields_change_nothing() {
     spec.update = ResolvedUpdateConfig {
         order: crate::UpdateOrder::StopFirst,
         monitor_millis: Some(5),
+        snapshot_before_start: Vec::new(),
     };
     assert!(verify(&signed, &machine.facts(service(&spec))).is_ok());
     assert!(verify(&signed, &machine.facts(hook(&spec))).is_ok());

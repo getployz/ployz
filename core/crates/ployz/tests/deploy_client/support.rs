@@ -871,6 +871,7 @@ fn resolved(spec: RequestedServiceSpec) -> ResolvedServiceSpec {
         ResolvedUpdateConfig {
             order: UpdateOrder::StartFirst,
             monitor_millis: None,
+            snapshot_before_start: Vec::new(),
         },
     )
     .expect("volume graph is scoped")
@@ -1187,6 +1188,7 @@ impl FakeMachine for DeployService {
                     ResolvedUpdateConfig {
                         order: UpdateOrder::StartFirst,
                         monitor_millis: None,
+                        snapshot_before_start: Vec::new(),
                     },
                 )
                 .expect("volume graph is scoped")
@@ -1913,6 +1915,7 @@ pub(super) fn running_container_in(
             ResolvedUpdateConfig {
                 order: UpdateOrder::StartFirst,
                 monitor_millis: spec.update.monitor_millis,
+                snapshot_before_start: Vec::new(),
             },
         )
         .expect("volume graph is scoped");

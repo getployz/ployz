@@ -140,6 +140,8 @@ pub(crate) enum ServiceSetting {
     UpdateOrder,
     StopSignal,
     StopGracePeriod,
+    /// Services whose Volumes a Deploy snapshots before this one's new Containers start.
+    SnapshotBeforeStart,
     /// A Git-backed Service's source and build.
     Git(GitSetting),
     /// A Git-backed Service's Deployment Policy; see [`crate::policy`].
@@ -148,7 +150,7 @@ pub(crate) enum ServiceSetting {
 
 impl ServiceSetting {
     /// Every Setting, in the order `get` lists them.
-    pub(crate) const ALL: [Self; 27] = [
+    pub(crate) const ALL: [Self; 28] = [
         Self::CpuLimit,
         Self::Healthcheck,
         Self::Image,
@@ -161,6 +163,7 @@ impl ServiceSetting {
         Self::RegistryCredential,
         Self::Replicas,
         Self::RestartPolicy,
+        Self::SnapshotBeforeStart,
         Self::StartCommand,
         Self::StopGracePeriod,
         Self::StopSignal,
@@ -494,6 +497,31 @@ impl ServiceSetting {
                 expected: || json!({ "type": "string", "enum": UPDATE_ORDERS }),
                 examples: || json!(["rolling"]),
             },
+            Self::SnapshotBeforeStart => Spec {
+                name: "snapshotBeforeStart",
+                label: "Snapshot before start",
+                description: "Services whose Volumes a Deploy snapshots before this one's new replicas start.",
+                field: "snapshotBeforeStart",
+                // None is stored as unset, so a document without it reads as one that never had it.
+                access: Some(Access {
+                    read: |config| match config.snapshot_before_start.as_slice() {
+                        [] => Value::Null,
+                        names => json!(names),
+                    },
+                    restore: |config, value| {
+                        config.snapshot_before_start =
+                            serde_json::from_value::<Option<_>>(value)?.unwrap_or_default();
+                        Ok(())
+                    },
+                }),
+                core: Some(Setting::SnapshotBeforeStart),
+                apply: Apply::Staged,
+                needs: Needs::Any,
+                default: |_| Value::Null,
+                unset: Some("None"),
+                expected: || json!({ "type": "array", "items": { "type": "string" } }),
+                examples: || json!([["db"]]),
+            },
             Self::StopSignal => Spec {
                 name: "stopSignal",
                 label: "Stop signal",
@@ -604,6 +632,7 @@ impl ServiceSetting {
             | Self::UpdateOrder
             | Self::StopSignal
             | Self::StopGracePeriod
+            | Self::SnapshotBeforeStart
             | Self::Git(_) => None,
         }
     }
@@ -694,7 +723,8 @@ impl ServiceSetting {
                 | Self::Template
                 | Self::UpdateOrder
                 | Self::StopSignal
-                | Self::StopGracePeriod,
+                | Self::StopGracePeriod
+                | Self::SnapshotBeforeStart,
                 _,
             ) => Value::Null,
         }
@@ -747,7 +777,8 @@ impl ServiceSetting {
             | Self::Template
             | Self::UpdateOrder
             | Self::StopSignal
-            | Self::StopGracePeriod => value,
+            | Self::StopGracePeriod
+            | Self::SnapshotBeforeStart => value,
         }
     }
 
@@ -895,7 +926,9 @@ impl ServiceSetting {
             Self::CpuLimit | Self::MaxRetries | Self::StopGracePeriod => {
                 Ok(self.coerce_number(value))
             }
-            Self::Replicas | Self::Placement | Self::StopSignal => Ok(self.coerce(value)),
+            Self::Replicas | Self::Placement | Self::StopSignal | Self::SnapshotBeforeStart => {
+                Ok(self.coerce(value))
+            }
             Self::ImageFrom => {
                 return value
                     .as_str()
@@ -924,7 +957,8 @@ impl ServiceSetting {
             (Self::Replicas, Value::Object(counts)) => counts.iter().all(|(region, count)| {
                 crate::region::RegionName::parse(region.as_str()).is_ok() && count.is_number()
             }),
-            (Self::Replicas, Value::Array(_)) | (Self::Placement, Value::Object(_)) => true,
+            (Self::Replicas | Self::SnapshotBeforeStart, Value::Array(_))
+            | (Self::Placement, Value::Object(_)) => true,
             (
                 Self::RestartPolicy | Self::UpdateOrder | Self::StopSignal | Self::Image,
                 Value::String(_),
@@ -988,6 +1022,9 @@ impl ServiceSetting {
         if self == Self::StopSignal {
             return Self::signal_name(value);
         }
+        if self == Self::SnapshotBeforeStart {
+            return Self::service_names(value);
+        }
         match self.expected().get("type").and_then(Value::as_str) {
             Some("integer" | "number") => self.coerce_number(value),
             Some("object") => Self::coerce_object(value),
@@ -999,6 +1036,23 @@ impl ServiceSetting {
         match value.as_str().map(serde_json::from_str::<Value>) {
             Some(Ok(rows @ Value::Array(_))) => rows,
             _ => Self::coerce_object(self.coerce_number(value)),
+        }
+    }
+
+    /// Service names as a list, from a list or from text that names them apart by commas.
+    fn service_names(value: Value) -> Value {
+        match value.as_str() {
+            Some(text) if text.trim_start().starts_with('[') => {
+                serde_json::from_str(text).unwrap_or(value)
+            }
+            Some(text) => Value::Array(
+                text.split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(|name| Value::String(name.to_owned()))
+                    .collect(),
+            ),
+            None => value,
         }
     }
 

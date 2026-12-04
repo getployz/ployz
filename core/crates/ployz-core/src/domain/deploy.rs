@@ -1330,6 +1330,13 @@ pub enum DeployWarning {
     /// name it: another Config Store, or a direct Deploy, put it there. A Deploy
     /// admitted with `--no-prune` keeps it; any other full Deploy removes it.
     NotInStore { service: QualifiedService },
+    /// The snapshot `service` asks for of `of`'s Volumes before its new Containers start
+    /// wasn't taken, and the Deploy went on without it.
+    SnapshotMissed {
+        service: ServiceName,
+        of: ServiceName,
+        reason: String,
+    },
     /// A warning introduced after this build.
     #[serde(other)]
     Unrecognized,
@@ -1392,6 +1399,7 @@ impl DeployWarning {
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
+            | Self::SnapshotMissed { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1420,6 +1428,7 @@ impl DeployWarning {
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
+            | Self::SnapshotMissed { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1553,6 +1562,14 @@ impl Display for DeployWarning {
                 };
                 write!(f, ": {copies} copies share {machine}, {why}")
             }
+            Self::SnapshotMissed {
+                service,
+                of,
+                reason,
+            } => write!(
+                f,
+                "{service}: started without a snapshot of {of} first: {reason}."
+            ),
             Self::Unrecognized => f.write_str(
                 "This deploy has a warning this version of Ployz can't show. Upgrade Ployz to see it.",
             ),

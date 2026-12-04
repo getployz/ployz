@@ -135,6 +135,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             "web.privateDns",
             "web.replicas",
             "web.restartPolicy",
+            "web.snapshotBeforeStart",
             "web.startCommand",
             "web.stopGracePeriod",
             "web.stopSignal",
@@ -157,6 +158,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.registryCredential", "value": null, "default": null, "apply": "immediate" },
             { "path": "web.replicas", "value": 1, "default": 1, "apply": "staged" },
             { "path": "web.restartPolicy", "value": "unless-stopped", "default": "unless-stopped", "apply": "staged" },
+            { "path": "web.snapshotBeforeStart", "value": null, "default": null, "apply": "staged" },
             { "path": "web.startCommand", "value": null, "default": null, "apply": "staged" },
             { "path": "web.stopGracePeriod", "value": 30, "default": 30, "apply": "staged" },
             { "path": "web.stopSignal", "value": null, "default": null, "apply": "staged" },
@@ -190,7 +192,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 17);
+    assert_eq!(all.settings.len(), 18);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 
@@ -685,6 +687,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "registryCredential",
             "replicas",
             "restartPolicy",
+            "snapshotBeforeStart",
             "startCommand",
             "stopGracePeriod",
             "stopSignal",

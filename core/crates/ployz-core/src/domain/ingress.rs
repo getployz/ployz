@@ -423,6 +423,7 @@ mod tests {
                     ResolvedUpdateConfig {
                         order,
                         monitor_millis: None,
+                        snapshot_before_start: Vec::new(),
                     },
                 )
                 .expect("built-in door mounts are resolved");
