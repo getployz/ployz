@@ -130,7 +130,7 @@ impl PolicySetting {
             Self::AutoDeploy => Spec {
                 name: "autoDeploy",
                 label: "Auto-deploy",
-                description: "Deploy the Environment's Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
+                description: "Deploy the Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
                 field: "autoDeploy",
                 access: None,
                 core: None,
