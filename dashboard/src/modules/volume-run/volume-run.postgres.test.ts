@@ -2741,7 +2741,7 @@ describe("volume runs", () => {
       expect((await rows()).at(-1)).toMatchObject({ id, state: "failed", message: "fsn-3 did not answer; data's copies are unknown" });
     });
 
-    it("a committed Move that fails waits for B in its release, since B may have started the Service", async () => {
+    it("a committed Move that fails names no unstarted Server on its release, since B may have started the Service", async () => {
       const moved = await owned("committed");
 
       await runEffect(Effect.exit(failAndRelease(moved, "run-1", "set_volume_copy on fsn-2: unavailable: target Machine RPC timed out", B)));
