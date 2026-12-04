@@ -48,6 +48,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
         },
         source: None,
         commits: Vec::new(),
+        selected: Vec::new(),
     }
 }
 
@@ -193,7 +194,10 @@ fn saving(rule: Option<&AutoDeployRule>, sources: serde_json::Value) -> Versions
     let mut asked = asked(BTreeMap::new());
     asked.services.clear();
     asked.source = Some(SourceAsked {
-        rule: rule.map(|rule| Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap()),
+        rules: rule
+            .map(|rule| Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap())
+            .into_iter()
+            .collect(),
         sources: serde_json::from_value(sources).unwrap(),
         target: serde_json::from_value(view["target"].clone()).unwrap(),
         machines: vec![MachineId::parse("1".repeat(32)).unwrap()],
@@ -292,8 +296,7 @@ fn an_ended_rule_stays_ended() {
     );
 }
 
-/// Turning Deploy every push on for `branch` of `sources` beside `rule`.
-fn turning_on(
+fn approving(
     rule: Option<&AutoDeployRule>,
     sources: serde_json::Value,
     branch: &str,
@@ -313,7 +316,7 @@ fn the_switch_turns_an_ended_rule_on_again_as_its_next_generation() {
     let (_, mut kept) = first_rule();
     kept.ended = true;
 
-    let next = turning_on(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
+    let next = approving(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
 
     assert_eq!(
         (next.rule, next.generation, next.ended),
@@ -327,7 +330,7 @@ fn the_switch_turns_an_ended_rule_on_again_as_its_next_generation() {
 fn approving_again_signs_the_next_generation_even_when_nothing_changed() {
     let (_, kept) = first_rule();
 
-    let next = turning_on(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
+    let next = approving(Some(&kept), view_json()["sources"].clone(), "main").unwrap();
 
     assert_eq!(
         (next.rule, next.generation, next.ended),
@@ -344,7 +347,7 @@ fn with_several_branches_the_switch_follows_the_one_the_person_picks() {
     sources.as_array_mut().unwrap().push(cache);
     assert_eq!(saving(None, sources.clone()).draft().unwrap(), None);
 
-    let rule = turning_on(None, sources, "dev").unwrap();
+    let rule = approving(None, sources, "dev").unwrap();
 
     assert_eq!(rule.source.github().unwrap().branch, "dev");
     let covered: Vec<&str> = rule
@@ -360,7 +363,7 @@ fn need(rule: Option<&AutoDeployRule>, sources: serde_json::Value) -> SourceNeed
     let asked = saving(rule, sources).source.unwrap();
     source_need(&RuleBasis {
         namespace: Namespace::parse("shop").unwrap(),
-        rule: asked.rule,
+        rules: asked.rules,
         sources: asked.sources,
         target: asked.target,
         volumes: PlannedVolumes::new(),
@@ -428,24 +431,49 @@ fn services_that_moved_off_the_kept_branch_onto_two_others_sign_nothing() {
 }
 
 #[test]
-fn a_service_whose_pushes_dont_deploy_leaves_the_rule_to_the_others() {
+fn a_deploy_signs_the_rule_of_a_branch_it_builds_with_none_live() {
     let mut sources = view_json()["sources"].clone();
     let mut cache = sources[0].clone();
     cache["service"] = json!("cache");
     cache["branch"] = json!("dev");
-    cache["on_push"] = json!(false);
     sources.as_array_mut().unwrap().push(cache);
-    let mut view = view_json();
-    view["sources"] = sources.clone();
-    let basis: RuleBasis = serde_json::from_value(view).unwrap();
+    let (_, live) = first_rule();
+    let mut ended = live.clone();
+    ended.ended = true;
+    let basis = |rule: Option<&AutoDeployRule>| {
+        let mut view = view_json();
+        view["namespace"] = json!("shop");
+        view["sources"] = sources.clone();
+        view["rules"] = serde_json::to_value(
+            rule.map(|rule| Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap())
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        serde_json::from_value::<RuleBasis>(view).unwrap()
+    };
+    let names = |names: &[&str]| -> Vec<ServiceName> {
+        names
+            .iter()
+            .map(|name| ServiceName::parse(*name).unwrap())
+            .collect()
+    };
+    let branch = |rule, building: &[&str]| {
+        reopens(&basis(rule), &names(building)).map(|branch| branch.branch)
+    };
 
+    assert_eq!(branch(Some(&live), &["web"]), None);
     assert_eq!(
-        basis.branch_services(),
-        vec![ServiceName::parse("web").unwrap()]
+        branch(Some(&live), &["web", "cache"]).as_deref(),
+        Some("dev")
     );
-    let draft = saving(None, sources).draft().unwrap().unwrap();
-    let rule: AutoDeployRule = from_canonical(&draft.source.unwrap().body).unwrap();
-    assert_eq!(rule.source.github().unwrap().branch, "main");
+    assert_eq!(
+        branch(Some(&ended), &["cache", "web"]).as_deref(),
+        Some("main")
+    );
+    assert_eq!(branch(Some(&ended), &["cache"]).as_deref(), Some("dev"));
+    assert_eq!(branch(None, &["cache"]).as_deref(), Some("dev"));
+    assert_eq!(branch(Some(&ended), &[]), None);
 }
 
 #[test]
@@ -516,12 +544,11 @@ fn turning_image_deploys_on_signs_a_registry_rule_over_that_repositorys_services
     assert_eq!(rule.well_formed(), Ok(()));
     // A Save of the same settings signs nothing more.
     assert_eq!(images_saved(Some(&rule), images.clone(), false), None);
-    // A changed setting signs nothing on a Save: only the card approves it again.
+    // A changed setting renews the live rule with the next Save or Deploy.
     let mut changed = rule.clone();
     changed.services[0].template =
         crate::authority::PayloadDigest::parse(&"cd".repeat(32)).unwrap();
-    assert_eq!(images_saved(Some(&changed), images.clone(), false), None);
-    let next = images_saved(Some(&changed), images.clone(), true).unwrap();
+    let next = images_saved(Some(&changed), images.clone(), false).unwrap();
     assert_eq!(
         (next.rule, next.generation, next.source),
         (rule.rule, 2, RuleSource::Registry(registry()))
@@ -544,10 +571,8 @@ fn turning_image_deploys_on_signs_a_registry_rule_over_that_repositorys_services
     assert_eq!(services, ["cache", "web"]);
 }
 
-// Catches the card's switch to another repository starting a second rule, which leaves the
-// first one approving its repository on every Server.
 #[test]
-fn switching_image_deploys_to_another_repository_signs_the_kept_rules_next_generation() {
+fn moving_a_service_to_another_repository_takes_it_off_the_old_rule() {
     let web = json!([{"service": "web", "image": format!("ghcr.io/acme/web@{DIGEST}")}]);
     let kept = images_saved(None, web, true).unwrap();
     let mut asked = saving(Some(&kept), json!([]));
@@ -563,11 +588,98 @@ fn switching_image_deploys_to_another_repository_signs_the_kept_rules_next_gener
     source.on = Some(SourceOn::Images(PushImages {
         registry: api.clone(),
     }));
+    asked.seed = [9; 16];
     let draft = asked.draft().unwrap().unwrap();
     let next: AutoDeployRule = from_canonical(&draft.source.unwrap().body).unwrap();
     assert_eq!(
-        (next.rule, next.generation, next.source),
-        (kept.rule, 2, RuleSource::Registry(api))
+        (next.generation, next.source),
+        (1, RuleSource::Registry(api))
+    );
+    let [withdrawal] = draft.withdrawals.as_slice() else {
+        panic!("one withdrawal: {:?}", draft.withdrawals);
+    };
+    let old: AutoDeployRule = from_canonical(&withdrawal.body).unwrap();
+    assert_eq!((old.rule, old.generation, old.ended), (kept.rule, 2, true));
+}
+
+#[test]
+fn a_branch_rule_and_a_registry_rule_stand_side_by_side() {
+    let (_, git) = first_rule();
+    let images = json!([{"service": "cache", "image": format!("ghcr.io/acme/web@{DIGEST}")}]);
+    let mut registry_rule = images_saved(None, images.clone(), true).unwrap();
+    registry_rule.rule = crate::authority::RuleId::from_bytes([8; 16]);
+    let mut asked = saving(Some(&git), view_json()["sources"].clone());
+    let source = asked.source.as_mut().unwrap();
+    source
+        .rules
+        .push(Signed::sign(&registry_rule, &Signer::from_seed(&[7; 32])).unwrap());
+    source.images = serde_json::from_value(images).unwrap();
+    assert_eq!(asked.clone().draft().unwrap(), None);
+    asked.source.as_mut().unwrap().on = Some(SourceOn::Images(PushImages {
+        registry: registry(),
+    }));
+    asked.source.as_mut().unwrap().rules[1] = {
+        let mut changed = registry_rule.clone();
+        changed.services[0].template =
+            crate::authority::PayloadDigest::parse(&"cd".repeat(32)).unwrap();
+        Signed::sign(&changed, &Signer::from_seed(&[7; 32])).unwrap()
+    };
+    let draft = asked.draft().unwrap().unwrap();
+    let next: AutoDeployRule = from_canonical(&draft.source.unwrap().body).unwrap();
+    assert_eq!((next.rule, next.generation), (registry_rule.rule, 2));
+    assert_eq!(draft.withdrawals, Vec::new());
+}
+
+fn picking(kept: &AutoDeployRule) -> VersionsAsked {
+    let mut asked = saving(Some(kept), view_json()["sources"].clone());
+    asked.selected = vec![SelectedAsked {
+        commit: crate::authority::CommitSha::from_bytes([0x3f; 20]),
+        builder_service: kept.services[0].name.clone(),
+        run_services: BTreeSet::from([kept.services[0].name.clone()]),
+    }];
+    asked
+}
+
+#[test]
+fn a_pick_signs_a_step_under_the_exact_kept_rule_the_servers_accept() {
+    use crate::authority::rule::{CommitAuthority, SelectedFacts, SelectedRole};
+    let (_, kept) = first_rule();
+    let draft = picking(&kept).draft().unwrap().unwrap();
+    assert!(draft.source.is_none(), "the kept rule still builds it");
+    let [step] = draft.selected.as_slice() else {
+        panic!("one pick: {:?}", draft.selected);
+    };
+    let passkey = Authenticator::es256(4);
+    let plan: ProposalApproval = serde_json::from_str(&draft.bundle).unwrap();
+    let bundle = Signed::unsigned(&plan).unwrap();
+    let bundle = bundle.clone().answered(passkey.answer(&Answer {
+        challenge: &bundle.challenge(),
+        ..HONEST
+    }));
+    let body: SelectedCommit = serde_json::from_str(&step.body).unwrap();
+    let authority = CommitAuthority::Selected(Signed::proposed(&body, bundle).unwrap());
+    let trusted = trusting(&passkey);
+    let Ok(crate::authority::ChargedAuthority::Selected(charged)) =
+        authority.charge(&mut Budget::default(), &trusted)
+    else {
+        panic!("a pick charges as one");
+    };
+    let signed = Signed::sign(&kept, &Signer::from_seed(&[7; 32])).unwrap();
+    let facts = SelectedFacts {
+        cluster: SealingPublicKey::from_bytes(CLUSTER),
+        rule_body: RuleBodyDigest::of(&signed),
+        commit: step.commit,
+        producer: &step.builder_service,
+        role: SelectedRole::Producer,
+    };
+    assert!(kept.verify_selected(&charged, &facts).is_ok());
+    assert!(
+        draft
+            .lines
+            .iter()
+            .any(|line| line.contains(&step.commit.to_string())),
+        "the person reads the whole commit Cloud picked: {:?}",
+        draft.lines
     );
 }
 
@@ -672,4 +784,36 @@ fn a_git_service_with_no_commit_known_refuses_before_any_bundle() {
         asked.draft(),
         Err(DraftError::NoCommit(service)) if service.as_str() == "web"
     ));
+}
+
+#[test]
+fn a_pick_under_an_ended_rule_needs_its_source_step() {
+    let (_, mut kept) = first_rule();
+    kept.ended = true;
+    assert!(matches!(picking(&kept).draft(), Err(DraftError::NoRule)));
+    let mut reopened = picking(&kept);
+    reopened.source.as_mut().unwrap().on = Some(SourceOn::Branch(PushBranch {
+        repository_id: 1_450_985_696,
+        branch: "main".to_owned(),
+    }));
+    let draft = reopened.draft().unwrap().unwrap();
+    let rule = draft.source.as_ref().unwrap();
+    let body: SelectedCommit = serde_json::from_str(&draft.selected[0].body).unwrap();
+    assert_eq!(body.rule_body_sha256, RuleBodyDigest::of_body(&rule.body));
+    let plan: ProposalApproval = serde_json::from_str(&draft.bundle).unwrap();
+    assert_eq!(
+        plan.steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
+        [StepKind::Source, StepKind::Source],
+        "the rule's step, then the pick's"
+    );
+}
+
+#[test]
+fn a_pick_for_a_service_its_producer_doesnt_build_signs_nothing() {
+    let (_, kept) = first_rule();
+    let mut asked = picking(&kept);
+    asked.selected[0]
+        .run_services
+        .insert(ServiceName::parse("elsewhere").unwrap());
+    assert!(matches!(asked.draft(), Err(DraftError::Unbuilt(_))));
 }

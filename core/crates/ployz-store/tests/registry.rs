@@ -134,11 +134,11 @@ fn try_admit(store: &ConfigStore, n: u8) -> Result<DeploymentId, RpcError> {
             services: Vec::new(),
             version: None,
             // `blank` has no source of its own: it builds this upload.
-            upload: Some(ployz_store::UploadedSource {
+            upload: Some(Box::new(ployz_store::UploadedSource {
                 digest: ployz_core::UploadDigest::parse("d".repeat(64)).unwrap(),
                 base: None,
                 uploader: None,
-            }),
+            })),
             accept_volume_loss: Vec::new(),
             message: None,
             prune: false,
@@ -147,6 +147,8 @@ fn try_admit(store: &ConfigStore, n: u8) -> Result<DeploymentId, RpcError> {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &ployz_store::Trusted::default(),
     )?;
@@ -396,6 +398,8 @@ fn a_credential_lost_from_the_store_says_to_set_it_again() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )

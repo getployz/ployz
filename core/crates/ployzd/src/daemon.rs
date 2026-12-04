@@ -22,7 +22,7 @@ use tokio::{
     sync::watch,
     task::JoinHandle,
 };
-use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+use tokio_stream::wrappers::UnixListenerStream;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
@@ -447,7 +447,8 @@ impl Daemon {
                         rpc_server()
                             .serve_with_incoming_shutdown(
                                 tcp_machine_api.clone(),
-                                TcpListenerStream::new(listener),
+                                tonic::transport::server::TcpIncoming::from(listener)
+                                    .with_nodelay(Some(true)),
                                 shutdown.clone().cancelled_owned(),
                             )
                             .await
@@ -567,9 +568,15 @@ impl Daemon {
                         machines: link.view,
                         admin: link.context.admin,
                     };
+                    let restores = serving_local.resume_restores();
                     tokio::select! {
                         () = shutdown.cancelled() => {}
-                        () = crate::boot_pass::run(boot, first_synced, published_routes) => {}
+                        ((), ()) = async {
+                            tokio::join!(
+                                crate::boot_pass::run(boot, first_synced, published_routes),
+                                restores,
+                            )
+                        } => {}
                     }
                     Ok(())
                 })

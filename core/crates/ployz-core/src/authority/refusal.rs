@@ -125,6 +125,8 @@ pub enum MismatchField {
     Commit,
     /// A person's approval of one commit for one preview.
     CommitApproval,
+    /// A person's pick of one commit for named Services under one exact rule body.
+    SelectedCommit,
     Policy,
     Generation,
     Rule,
@@ -231,6 +233,7 @@ impl MismatchField {
             Self::Stage => "a stage",
             Self::Commit => "a commit",
             Self::CommitApproval => "a commit approval",
+            Self::SelectedCommit => "a picked commit",
             Self::Policy => "a policy",
             Self::Generation => "a generation",
             Self::Rule => "a rule",
@@ -354,6 +357,7 @@ impl MismatchField {
             | Self::Stage
             | Self::Commit
             | Self::CommitApproval
+            | Self::SelectedCommit
             | Self::Policy
             | Self::Rule
             | Self::EndedRule
@@ -412,7 +416,7 @@ impl MismatchField {
     pub const fn rule_deploy_refusal(self) -> Option<&'static str> {
         Some(match self {
             Self::Payload => {
-                "This service's settings differ from what the automatic deploy rule approves. Approve again under Automatic deploys."
+                "This service's settings differ from what the automatic deploy rule approves. Your next deploy signs a new rule."
             }
             Self::Image => {
                 "This server runs only the image GitHub built for this commit under the rule."
@@ -424,6 +428,9 @@ impl MismatchField {
             Self::CommitApproval => {
                 "This commit was approved for another preview, or not at all. Approve it for this preview."
             }
+            Self::SelectedCommit => {
+                "This commit was picked for other services or another approval of the source. Pick it again."
+            }
             Self::VerifiedBuild => {
                 "No server of this cluster checked this build with GitHub. Push again."
             }
@@ -432,7 +439,7 @@ impl MismatchField {
             Self::EndedRule => "Automatic deploys for this environment are off.",
             Self::Service => "The automatic deploy rule doesn't cover this service.",
             Self::Machine => {
-                "The automatic deploy rule was approved before this server joined. Approve again under Automatic deploys."
+                "The automatic deploy rule was approved before this server joined. Your next deploy signs a new rule."
             }
             Self::Environment => "The automatic deploy rule is for another environment.",
             Self::Cluster => "The automatic deploy rule is for another cluster.",
@@ -445,11 +452,11 @@ impl MismatchField {
                 "This image isn't in the repository the automatic deploy rule approves."
             }
             Self::RuleSource => {
-                "This environment's automatic deploy rule doesn't deploy this kind of source. Approve again under Automatic deploys."
+                "This environment's automatic deploy rule doesn't deploy this kind of source. Your next deploy signs a new rule."
             }
             Self::RegistryDigest => "The registry serves something else under this image's digest.",
             Self::Signer | Self::Passkey => {
-                "An automatic deploy rule needs your passkey or an approved device. Approve again under Automatic deploys."
+                "An automatic deploy rule needs your passkey or an approved device. Your next deploy signs a new rule."
             }
             Self::SigningTime => {
                 "The automatic deploy rule was approved more than 10 minutes ahead of this server's clock. Check the clock of the device that approved it, and this server's."

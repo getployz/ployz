@@ -26,7 +26,7 @@ export type StoreOutcome = {
 };
 
 /** Gather what `written` left Cloud to do into `into`; an Environment the Store skipped is logged. */
-const collect = Effect.fn("StorePullRequest.collect")(function* (
+export const collect = Effect.fn("StorePullRequest.collect")(function* (
   organizationId: string, written: ConfigWritten, into: StoreOutcome, trigger: DeploymentTrigger,
 ) {
   if (written.written !== "automated") return;

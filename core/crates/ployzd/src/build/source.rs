@@ -169,7 +169,9 @@ async fn captured(
                 .owned_by(source.repository_id, source.owner_id, head, reader.as_ref())
                 .await
                 .map_err(|error| error_chain::inline(&error))?;
-            let policy = rule.build_policy(&service).ok_or(UNRULED)?;
+            let policy = rule
+                .build_policy(&service, &ployz_core::authority::CommitAuthority::Head)
+                .ok_or(UNRULED)?;
             if let Some(platform) = platforms
                 .iter()
                 .find(|platform| !policy.platforms.contains(*platform))

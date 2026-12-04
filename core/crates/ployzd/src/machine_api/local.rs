@@ -335,6 +335,7 @@ impl MachineRpc for MachineService {
     type PullImageStream = ProgressStream;
     type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
+    type RestoreHandoffStream = ProgressStream;
 
     pass_through! {
         enroll,
@@ -538,6 +539,15 @@ impl MachineRpc for MachineService {
                 Some(refusal) => respond(refusal),
                 None => service.ensure(local, request).await,
             }
+        }))
+    }
+
+    async fn restore_handoff(&self, request: Request<OpaquePayload>) -> Progressed {
+        let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
+        let request = expect::<op::RestoreHandoff>(request)?;
+        Ok(served(&local.clone(), asked, async move {
+            finish(local.restore_handoff(request).await)
         }))
     }
 
@@ -1183,7 +1193,7 @@ impl MachineService {
             Err(error) => return local_error(error),
         };
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
-        let ensured = local.ensure_container(request.want, admitted).await;
+        let ensured = Box::pin(local.ensure_container(request.want, admitted)).await;
         finish(ensured.map(|ensured| match ensured {
             ployz_core::EnsuredContainer::Ensured {
                 now,
@@ -1223,6 +1233,7 @@ fn pinned_shape(want: &ployz_core::ContainerWant) -> Option<RpcError> {
     let ployz_core::ContainerWant::Running {
         container: ployz_core::RunTarget::New(new),
         rotation: ployz_core::RunRotation::Pending,
+        ..
     } = want
     else {
         return Some(pinned_refusal(
@@ -1422,7 +1433,8 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         | LocalMachineError::DeviceIsPasskey(_)
         | LocalMachineError::KeyHeld { .. }
         | LocalMachineError::KeyIsClient(_)
-        | LocalMachineError::CredentialHeld { .. } => {
+        | LocalMachineError::CredentialHeld { .. }
+        | LocalMachineError::RunRestored(_) => {
             Ok(RpcError::caused(RpcErrorCode::Conflict, &error))
         }
         LocalMachineError::JoinerCannotFollowDoors { ref joiner } => Ok(RpcError::unsupported(

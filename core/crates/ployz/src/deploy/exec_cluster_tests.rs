@@ -621,6 +621,7 @@ async fn run_container(
                 source_built: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await

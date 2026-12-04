@@ -56,6 +56,7 @@ fn create() -> ContainerWant {
             source_built: None,
         }),
         rotation: RunRotation::Pending,
+        run: None,
     }
 }
 

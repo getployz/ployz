@@ -1,18 +1,14 @@
-import { type ReactNode, useState } from "react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { type ReactNode, useContext } from "react";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { ArrowUpCircleIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
 import { CARD_CHILD } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "#/components/ui/item";
-import { Spinner } from "#/components/ui/spinner";
-import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { plural } from "#/lib/plural";
-import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 import { commitsBehind, newImage, offLatest, shortDigest, shortSha, useImageStates, useSourceStates } from "#/modules/config-store/store-freshness";
-import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
+import { OpenReview } from "../../../../-components/canvas/BottomBar";
 
 type Source = { organizationSlug: string; environment: EnvironmentRef; serviceId: string };
 
@@ -37,28 +33,16 @@ export function StoreSourceRunning({ organizationSlug, environment, serviceId, f
 export function StoreSourceStrip({ organizationSlug, environment, serviceId }: Source) {
   const state = useSourceStates(organizationSlug, environment).get(serviceId);
   const image = useImageStates(organizationSlug, environment).get(serviceId);
-  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const navigate = useNavigate();
-  const writer = useStoreWriter(organizationSlug);
-  const [deploying, setDeploying] = useState(false);
+  const openReview = useContext(OpenReview);
 
   const behind = state
     ? state.latest && !state.auto_deploy && offLatest(state)
-      ? { service: state.service, words: gitWords(state), id: shortSha(state.latest), at: state.latest.at ? new Date(state.latest.at) : null }
+      ? { words: gitWords(state), id: shortSha(state.latest), at: state.latest.at ? new Date(state.latest.at) : null }
       : null
     : image?.latest && newImage(image)
-      ? { service: image.service, words: "Newer image", id: shortDigest(image.latest.digest), at: new Date(image.latest.changed_at * 1000) }
+      ? { words: "Newer image", id: shortDigest(image.latest.digest), at: new Date(image.latest.changed_at * 1000) }
       : null;
   if (!behind) return null;
-
-  async function deploy(service: string) {
-    const id = crypto.randomUUID();
-    setDeploying(true);
-    const admitted = await writer.commit({ command: "admit", admit: "latest", id, environment, services: [service], message: null })
-      .then(() => true, () => false);
-    setDeploying(false);
-    if (admitted) void navigate(deploymentDestination(params, id));
-  }
 
   return (
     <Item variant="muted" className={CARD_CHILD}>
@@ -70,9 +54,7 @@ export function StoreSourceStrip({ organizationSlug, environment, serviceId }: S
         </span>
       </ItemContent>
       <ItemActions>
-        <Button type="button" variant="outline" size="sm" disabled={deploying} onClick={() => void deploy(behind.service)}>
-          {deploying ? <Spinner data-icon="inline-start" /> : null}Deploy
-        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => openReview.current?.()}>Update</Button>
       </ItemActions>
     </Item>
   );

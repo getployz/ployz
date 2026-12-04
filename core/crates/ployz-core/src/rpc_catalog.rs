@@ -131,6 +131,7 @@ macro_rules! rpc_catalog {
                 PullImage: (pull_image, PullImageRequest, ImagePulled, PULL_IMAGE_CAPABILITY, "ployz.image.pull.v1", Container, Operator),
                 PullFreeImage: (pull_free_image, PullFreeImageRequest, ImagePulled, PULL_FREE_IMAGE_CAPABILITY, "ployz.image.pull-free.v1", Container, Operator),
                 PullImageFromMachine: (pull_image_from_machine, PullImageFromMachineRequest, ImagePulled, PULL_IMAGE_FROM_MACHINE_CAPABILITY, "ployz.image.pull-from-machine.v1", Container, Operator),
+                RestoreHandoff: (restore_handoff, RestoreHandoffRequest, HandoffsRestored, RESTORE_HANDOFF_CAPABILITY, "ployz.container.restore-handoff.v1", Container, Operator),
             }
             server_streaming {
                 TailLogs: (tail_logs, TailLogsRequest, TAIL_LOGS_CAPABILITY, "ployz.logs.tail.v1", Container, Operator),
@@ -207,6 +208,8 @@ macro_rules! rpc_catalog {
                 RULE_PASSKEY_CAPABILITY: ("ployz.rule.passkey.v1", Always),
                 /// A rule may be a preview rule: it creates a Container only in a preview Namespace carrying its ID, with the Parent's values, Volumes born for that preview and domains naming it, builds any branch its pushers push, runs the images it pins with no build, and runs a push's hook once per preview.
                 PREVIEW_RULE_CAPABILITY: ("ployz.container.preview-rule.v1", Always),
+                /// A rule grant and `EnsureContainer` take a person's pick of one commit under one exact body of an ordinary rule, for the producer it names and the Services it runs, with the build cache off.
+                SELECTED_COMMIT_CAPABILITY: ("ployz.container.selected-commit.v1", Always),
                 /// The daemon trusts CI and agent keys a person granted, each only for the Service versions its scope names, and admits a join approval carrying them.
                 SCOPED_KEYS_CAPABILITY: ("ployz.authority.scoped-keys.v1", Always),
                 /// A signed version may name the parentless version a person or full CLI signed that it edits, and a CI or agent key's version must.

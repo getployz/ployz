@@ -4,7 +4,7 @@ use ployz_core::{
     DeviceKey, GithubToken, Namespace, ServiceName,
     authority::{
         AttestKey, AuthorityRefusal, Budget, BuildClaim, BuildStage, BuiltImageDigest, CommitSha,
-        RuleEvidence, RuleProof, Signed, Timestamp, VerifiedBuild, rule::Builder,
+        RuleEvidence, RuleProof, Signed, Signer, Timestamp, VerifiedBuild, rule::Builder,
     },
 };
 use serde_json::{Value, json};
@@ -913,10 +913,13 @@ async fn a_moved_volume_starts_under_a_verified_rule_only_where_the_rule_places_
         fixture
             .machine
             .approvals
-            .rule_generation(rule.rule, Error::ApprovalRecord)
+            .newest_rule_mark(rule.rule, Error::ApprovalRecord)
             .await
             .unwrap(),
-        Some(3)
+        Some(ployz_decide::rule_mark::Mark {
+            generation: 3,
+            ended: false
+        })
     );
     fixture
         .start_moved(&moved_start(&proof, true))
@@ -1540,5 +1543,255 @@ async fn switching_a_registry_rule_to_another_repository_ends_the_one_before() {
                 .await
         ),
         "a generation"
+    );
+}
+
+fn worker_spec() -> Value {
+    let mut worker = spec();
+    worker["name"] = json!("worker");
+    worker
+}
+
+impl Fixture {
+    async fn picking_rule(&self) -> (ployz_core::authority::AutoDeployRule, Signer) {
+        let mut rule = self.deploy_rule(3);
+        let mut worker = rule.services[0].clone();
+        worker.name = ServiceName::parse("worker").unwrap();
+        worker.policy = None;
+        worker.secrets = None;
+        worker.image_from = Some(ServiceName::parse("web").unwrap());
+        worker.template = ployz_core::authority::rule::template(
+            &requested(&worker_spec()),
+            &Namespace::parse("app").unwrap(),
+        )
+        .unwrap();
+        rule.services.push(worker);
+        let picker = Signer::from_seed(&[0x5c; 32]);
+        let device = DeviceKey::from(picker.public());
+        self.machine
+            .owner
+            .mutate(move |store| {
+                store.approve_device(device).unwrap();
+            })
+            .await
+            .unwrap();
+        (rule, picker)
+    }
+
+    fn picked_build(
+        &self,
+        rule: &ployz_core::authority::AutoDeployRule,
+        picker: &Signer,
+        run: &[&str],
+    ) -> BuildClaim {
+        self.picked_at(rule, picker, run, now())
+    }
+
+    fn picked_at(
+        &self,
+        rule: &ployz_core::authority::AutoDeployRule,
+        picker: &Signer,
+        run: &[&str],
+        issued_at: Timestamp,
+    ) -> BuildClaim {
+        let pick = ployz_core::authority::SelectedCommit {
+            issued_at,
+            run_services: run
+                .iter()
+                .map(|name| ServiceName::parse(*name).unwrap())
+                .collect(),
+            signer: ployz_core::authority::SignerKey::Device(picker.public().into()),
+            ..self.pick(rule, fork())
+        };
+        let authority = CommitAuthority::Selected(Signed::sign(&pick, picker).unwrap());
+        BuildClaim {
+            commit: fork(),
+            policy: ployz_core::authority::PolicyDigest::of(
+                &rule
+                    .build_policy(&pick.builder_service, &authority)
+                    .unwrap(),
+            )
+            .unwrap(),
+            authority,
+            ..self.built(rule, self.attest())
+        }
+    }
+}
+
+fn slot_service(mut want: ContainerWant, service: &str) -> ContainerWant {
+    if let ContainerWant::Running {
+        container: RunTarget::New(new),
+        ..
+    } = &mut want
+    {
+        new.slot.service = ServiceName::parse(service).unwrap();
+    }
+    want
+}
+
+#[tokio::test]
+async fn a_picked_commit_runs_only_for_the_services_it_names() {
+    let fixture = fixture().await;
+    let (rule, picker) = fixture.picking_rule().await;
+    let claim = fixture.picked_build(&rule, &picker, &["web"]);
+    let proof = fixture.proof(&rule, &claim, token_for(&claim, "picked"));
+    let verified = fixture
+        .issued(want("service_container", "k1", &spec()), &proof)
+        .await;
+    fixture
+        .deploy(
+            want("service_container", "k2", &spec()),
+            &Fixture::offline(&proof, verified),
+            moved(),
+            after_expiry(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        refused(
+            fixture
+                .deploy(
+                    slot_service(want("service_container", "k3", &worker_spec()), "worker"),
+                    &Fixture::offline(&proof, verified),
+                    moved(),
+                    after_expiry(),
+                )
+                .await
+        ),
+        "a picked commit",
+        "a consumer the person left out"
+    );
+
+    let both = fixture.picked_build(&rule, &picker, &["web", "worker"]);
+    let proof = fixture.proof(&rule, &both, token_for(&both, "both"));
+    fixture
+        .deploy(
+            slot_service(want("service_container", "k4", &worker_spec()), "worker"),
+            &proof,
+            moved(),
+            now(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_pick_stops_standing_once_its_signer_is_removed() {
+    let fixture = fixture().await;
+    let (rule, picker) = fixture.picking_rule().await;
+    let claim = fixture.picked_build(&rule, &picker, &["web"]);
+    let proof = fixture.proof(&rule, &claim, token_for(&claim, "kept"));
+    let admitted = fixture
+        .machine
+        .admit_rule_deploy(
+            &want("service_container", "k1", &spec()),
+            &proof,
+            (&github(moved()), &NoRegistry),
+            now(),
+            &mut Budget::default(),
+            Admit::Record,
+        )
+        .await
+        .unwrap();
+    let standing = fixture.machine.standing();
+    assert_eq!(
+        standing
+            .admits(&admitted.by, Error::ApprovalRecord)
+            .await
+            .unwrap(),
+        Ok(())
+    );
+    let code = DeviceKey::from(picker.public()).code();
+    fixture
+        .machine
+        .owner
+        .mutate(move |store| {
+            store
+                .remove_by_code(&crate::machine::KeyChangeHeld::for_test(), code)
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    assert!(
+        standing
+            .admits(&admitted.by, Error::ApprovalRecord)
+            .await
+            .unwrap()
+            .is_err(),
+        "the kept start"
+    );
+    let verified = admitted.verified.unwrap();
+    assert!(
+        fixture
+            .deploy(
+                want("service_container", "k2", &spec()),
+                &Fixture::offline(&proof, verified),
+                moved(),
+                after_expiry(),
+            )
+            .await
+            .is_err(),
+        "the create"
+    );
+}
+
+#[tokio::test]
+async fn a_forget_retires_a_pick() {
+    let fixture = fixture().await;
+    let (mut rule, picker) = fixture.picking_rule().await;
+    rule.issued_at = now();
+    let claim = fixture.picked_at(
+        &rule,
+        &picker,
+        &["web"],
+        Timestamp::from_millis(now().as_millis() - 50_000).unwrap(),
+    );
+    let proof = fixture.proof(&rule, &claim, token_for(&claim, "floor"));
+    let admitted = fixture
+        .machine
+        .admit_rule_deploy(
+            &want("service_container", "k1", &spec()),
+            &proof,
+            (&github(moved()), &NoRegistry),
+            now(),
+            &mut Budget::default(),
+            Admit::Record,
+        )
+        .await
+        .unwrap();
+    let forget = ployz_core::authority::version::Forget {
+        service: ployz_core::QualifiedService::parse("app/web").unwrap(),
+        signed_at: Timestamp::from_millis(now().as_millis() - 40_000).unwrap(),
+    };
+    fixture
+        .machine
+        .approvals
+        .raise_floors(fixture.cluster, vec![forget], now())
+        .await
+        .unwrap();
+    let standing = fixture.machine.standing();
+    assert!(matches!(
+        standing
+            .admits(&admitted.by, Error::ApprovalRecord)
+            .await
+            .unwrap(),
+        Err(AuthorityRefusal::Forgotten { .. })
+    ));
+    let create = fixture
+        .deploy(
+            want("service_container", "k2", &spec()),
+            &proof,
+            moved(),
+            now(),
+        )
+        .await;
+    assert!(
+        matches!(
+            create,
+            Err(Error::RuleDeployRefused(RuleDeployRefusal::Rule(
+                AuthorityRefusal::Forgotten { .. }
+            )))
+        ),
+        "{create:?}"
     );
 }

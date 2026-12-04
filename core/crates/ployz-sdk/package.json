@@ -32,6 +32,12 @@
       "default": "./generated/cloud-contract.js"
     }
   },
+  "imports": {
+    "#wasm": {
+      "browser": "./wasm.browser.mjs",
+      "default": "./wasm.node.mjs"
+    }
+  },
   "files": [
     "index.js",
     "runtime-logs.js",
@@ -42,7 +48,9 @@
     "config.mjs",
     "config.d.ts",
     "authority.mjs",
-    "authority.d.ts"
+    "authority.d.ts",
+    "wasm.browser.mjs",
+    "wasm.node.mjs"
   ],
   "devDependencies": {
     "typescript": "^5.9.2"

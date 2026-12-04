@@ -379,6 +379,26 @@ impl Lifecycle {
         Ok(self.specs.set_stopped(container_id, run).await?)
     }
 
+    pub async fn refuse_run(
+        &self,
+        run: &ployz_core::DeploymentLogId,
+        service: &ployz_core::QualifiedService,
+    ) -> Result<Vec<super::Handoff>, Error> {
+        Ok(self.specs.refuse_run(run, service).await?)
+    }
+
+    pub async fn release_handoff(&self, container_id: &ContainerId) -> Result<(), Error> {
+        Ok(self.specs.release_handoff(container_id).await?)
+    }
+
+    pub async fn end_handoff(
+        &self,
+        container_id: &ContainerId,
+        run: &ployz_core::DeploymentLogId,
+    ) -> Result<(), Error> {
+        Ok(self.specs.end_handoff(container_id, run).await?)
+    }
+
     /// Report this Container as `stopping` until the returned Withdrawal drops,
     /// so the Ingress Proxies stop routing to it before it stops. Each operation
     /// holds its own; the Container returns to ingress once none is held.

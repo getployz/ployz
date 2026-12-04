@@ -937,6 +937,7 @@ fn listing_container(
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }
@@ -1026,6 +1027,7 @@ async fn observing_containers_past_tonic_s_default_4_mib_succeeds() {
             run: None,
             log_driver: None,
             admission: None,
+            handed_off: None,
             replaced_by: None,
         })
         .unwrap();

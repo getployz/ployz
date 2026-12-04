@@ -6,7 +6,8 @@ import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogT
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
-import { DEFAULT_REGION, regionNameProblem } from "#/modules/machines/server-regions";
+import { DEFAULT_REGION } from "#/modules/machines/server-regions";
+import { regionNameProblem } from "#/modules/machines/server-region-rules";
 import { StoreRefused } from "#/lib/refusal";
 import { useNameRegion } from "#/modules/machines/server-regions.hooks";
 import type { RoleGate } from "#/modules/organization/members.queries";

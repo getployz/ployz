@@ -9,8 +9,8 @@ use ployz_core::{
     ContainerLocator, ContainerWant, FreeReceipt, Namespace, NewContainer, ResolvedServiceSpec,
     RunTarget, ServiceName,
     authority::{
-        BuiltImageDigest, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion, Signed,
-        SourceBuilt, VerifiedBuild, version::MAX_PRESENTED,
+        BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
+        Signed, SourceBuilt, VerifiedBuild, version::MAX_PRESENTED,
     },
 };
 use ployz_store::{ConfigStore, OrganizationId, Trusted, VersionsQuery, VersionsView};
@@ -211,6 +211,13 @@ impl RuleProofs {
             else {
                 continue;
             };
+            let picked_elsewhere = kept.proof.claim.as_ref().is_some_and(|claim| {
+                matches!(&claim.authority, CommitAuthority::Selected(selected)
+                    if selected.open().is_ok_and(|picked| !picked.run_services.contains(&service.name)))
+            });
+            if picked_elsewhere {
+                continue;
+            }
             let kept = kept.clone();
             self.rules.entry(service.name.clone()).or_insert(kept);
         }

@@ -166,6 +166,8 @@ fn admit(
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     choose(&mut deploy);
     store.write(who, &Admit::Deploy(deploy))
@@ -194,7 +196,7 @@ fn retire_api(store: &ConfigStore, who: &Actor, services: &[&str]) -> Deployment
                 tx,
                 who,
                 (&environment, &saved),
-                (&services, &retire),
+                (&services, &retire, true),
                 (None, &BTreeMap::new(), None),
                 super::Admission::New {
                     id: &crate::id::DeploymentId::parse(uuid::Uuid::new_v4().to_string())?,
@@ -447,7 +449,7 @@ fn the_stores_own_deploy_of_every_service_prunes() {
                 tx,
                 &who,
                 (&environment, &saved),
-                (&[], &[]),
+                (&[], &[], true),
                 (None, &BTreeMap::new(), None),
                 super::Admission::New {
                     id: &deployment(3),
@@ -1082,6 +1084,8 @@ fn a_pruning_deploy_hands_its_runner_what_admission_saw_it_remove() {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     deploy.prune = true;
     let seen = Trusted {

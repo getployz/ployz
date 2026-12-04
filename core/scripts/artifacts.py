@@ -50,7 +50,7 @@ class Kind:
 SDK = "crates/ployz-sdk"
 SDK_FILES = ("ployz-sdk.node", "generated/payloads.d.ts", "generated/capabilities.d.ts", "generated/capabilities.js",
              "generated/capabilities.mjs", "generated/cloud-contract.d.ts", "generated/cloud-contract.js",
-             "generated/cloud-contract.mjs", "generated/catalog.json", "generated/config-wasm.mjs",
+             "generated/cloud-contract.mjs", "generated/catalog.json", "generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
              "generated/native.d.ts")
 KINDS = {
     "sdk": Kind("cloud-sdk", ("ployz-sdk", "ployz-config-wasm"), SDK_FILES,
@@ -63,7 +63,7 @@ KINDS = {
                  "crates/ployz-core/src/authority/session.rs", "crates/ployz-core/src/authority/validity.rs"),
                 ("config-wasm",), ("ts_rs", "TS")),
     # Part of the SDK, cached on its own so the addon can rebuild without it. CI never uploads it alone.
-    "config-wasm": Kind("config-wasm", ("ployz-config-wasm",), ("generated/config-wasm.mjs",), "wasm-v1",
+    "config-wasm": Kind("config-wasm", ("ployz-config-wasm",), ("generated/config-wasm.mjs", "generated/config_wasm_bg.wasm"), "wasm-v2",
                         ("scripts/build-config-wasm.sh",)),
     "ployzd": Kind("ployzd", ("ployzd",), ("ployzd",), "dev-debug0-strip-v1", machine=True),
     "ployz": Kind("ployz", ("ployz",), ("ployz",), "dev-debug0-strip-v1"),

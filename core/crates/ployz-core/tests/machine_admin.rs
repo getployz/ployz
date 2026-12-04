@@ -76,7 +76,7 @@ fn membership_is_responder_relative_and_keeps_duplicate_names() {
     let local = machine('1', "duplicate", 1);
     let up = machine('2', "duplicate", 2);
     let suspect = machine('3', "suspect", 3);
-    let down = machine('4', "down", 4);
+    let absent = machine('4', "absent", 4);
     let states = BTreeMap::from([
         (up.management_address(), ployz_core::MembershipEvidence::Up),
         (
@@ -86,19 +86,19 @@ fn membership_is_responder_relative_and_keeps_duplicate_names() {
     ]);
 
     let observations =
-        synthesize_membership(vec![local.clone(), up, suspect, down], &local.id, &states);
+        synthesize_membership(vec![local.clone(), up, suspect, absent], &local.id, &states);
 
-    let [local, up, suspect, down] = observations.as_slice() else {
+    let [local, up, suspect, absent] = observations.as_slice() else {
         panic!("expected four Machine observations")
     };
     assert_eq!(local.membership, MembershipObservation::Up);
     assert_eq!(up.membership, MembershipObservation::Up);
     assert_eq!(suspect.membership, MembershipObservation::Suspect);
-    assert_eq!(down.membership, MembershipObservation::Down);
+    assert_eq!(absent.membership, MembershipObservation::Unknown);
     assert!(local.membership.invites_rpc());
     assert!(up.membership.invites_rpc());
     assert!(suspect.membership.invites_rpc());
-    assert!(!down.membership.invites_rpc());
+    assert!(!absent.membership.invites_rpc());
     assert!(!MembershipObservation::Unknown.invites_rpc());
     assert!(!MembershipObservation::Unrecognized("gone".into()).invites_rpc());
     assert_eq!(
@@ -324,7 +324,7 @@ fn admin_membership_evidence_survives_machine_wire_roundtrip_and_absence_stays_u
         &BTreeMap::new(),
     );
     let absent = rows.iter().find(|row| row.machine.id == peer.id).unwrap();
-    assert_eq!(absent.membership, MembershipObservation::Down);
+    assert_eq!(absent.membership, MembershipObservation::Unknown);
     assert_eq!(absent.membership_evidence, None);
     let states = BTreeMap::from([(peer.management_address(), MembershipEvidence::Down)]);
     let rows = synthesize_membership(vec![peer.clone()], &entry.id, &states);

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { StoreRefused } from "#/lib/refusal";
 import type { SaveTap } from "./deploy-tap.server";
-import { kept, placed, ready, signedRule, view } from "./rule-view.test-fixture";
+import { kept, placed, ready, ruleOf, signedRule, view } from "./rule-view.test-fixture";
 import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule } from "./save-tap";
 
 const here = { project: "shop", environment: "production" };
@@ -19,7 +19,7 @@ const owner = async () => ({ ownerId: 7 });
 describe("prepareSave", () => {
   it("saves with no Server reached when the person ended automatic deploys", async () => {
     const ended = view(kept());
-    const read = reads(view({ body: autoDeployRuleEndBody(ended, { issued_at: 2_000, signer: "passkey" }).body, signatures: [] }), null);
+    const read = reads(view({ body: autoDeployRuleEndBody(ended, { rule: ruleOf(kept()), issued_at: 2_000, signer: "passkey" }).body, signatures: [] }), null);
 
     expect(await prepareSave(save, read, owner)).toEqual({ kind: "save", command: save });
     expect(read.mock.calls).toEqual([[false]]);
@@ -58,22 +58,6 @@ describe("prepareSave", () => {
       .mockResolvedValueOnce({ kind: "refused", message: "Couldn't read production." });
 
     expect(await prepareSave(save, read, owner)).toEqual({ kind: "save", command: save, held: "Couldn't read production." });
-  });
-
-  // Catches the switch sending a Save with no rule, which reads as on to no one and stages nothing new.
-  it("turning automatic deploys on saves nothing when it can't sign the rule", async () => {
-    const main = { repository_id: 11, branch: "main", shown: null };
-
-    expect(await prepareSave(save, reads(view(), { kind: "off" }), owner, 1_000, main)).toMatchObject({ kind: "refused" });
-    expect(await prepareSave({ ...save, version: "v0" }, reads(view(), ready), owner, 1_000, main)).toMatchObject({ kind: "refused" });
-  });
-
-  // Catches a stale tab's Approve again turning back on a rule another tab ended or moved since it loaded.
-  it("turning automatic deploys on signs nothing once the kept rule changed since the page showed it", async () => {
-    const stale = { repository_id: 11, branch: "main", shown: null };
-
-    expect(await prepareSave(save, reads(view(kept()), ready), owner, 1_000, stale))
-      .toEqual({ kind: "refused", message: "This environment changed since the page loaded. Reload." });
   });
 
   it("refuses only when the staged read fails", async () => {

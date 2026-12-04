@@ -26,10 +26,11 @@ pub use proof::{ImageToken, VerifiedClaim};
 pub(crate) use proof::{image_tokens, keep_verified, verified, verified_proof};
 pub use sources::GitSource;
 pub(crate) use sources::{
-    pin, pin_admitted, pin_running, pin_signed, pinner, retried, routed, sources, uploads_of,
+    pending, pin, pin_admitted, pin_running, pin_signed, pinner, retried, routed, sources,
+    uploads_of,
 };
 
-use ployz_core::authority::{CommitApproval, Signed};
+use ployz_core::authority::{CommitApproval, CommitAuthority, SelectedCommit, Signed};
 use ployz_core::{RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -41,7 +42,6 @@ use crate::id::{CommitSha, DeploymentId, OrganizationId};
 use crate::storage::{Param, Tx, name_of};
 
 use github::GithubHold;
-use sources::pending;
 
 /// The most log a build keeps; older output goes first.
 const LOG_LIMIT: usize = 256 * 1024;
@@ -344,6 +344,18 @@ struct BuildRow {
     /// A person's approval of its commit for one preview, which its check-in relays and
     /// every Server checks in place of the branch head.
     approval: Option<Signed<CommitApproval>>,
+    selected: Option<Signed<SelectedCommit>>,
+    reuses_only: bool,
+}
+
+impl BuildRow {
+    fn authority(&self) -> CommitAuthority {
+        match (&self.approval, &self.selected) {
+            (Some(approval), _) => CommitAuthority::Approved(approval.clone()),
+            (None, Some(selected)) => CommitAuthority::Selected(selected.clone()),
+            (None, None) => CommitAuthority::Head,
+        }
+    }
 }
 
 /// Where a build is, with who holds it while it builds: a GitHub run or the Servers,
@@ -474,7 +486,7 @@ fn rows(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Vec<BuildRow>, RpcError> {
     tx.query(
         "SELECT service, commit_sha, status, message, log, github, organization_id, \
          started, finished, server, github_skipped, interrupted, receipt, image_token, verified, \
-         attempt, reservable, commit_approval \
+         attempt, reservable, commit_approval, selected_commit, reuses_only \
          FROM config_build \
          WHERE deployment_id = ?1 ORDER BY service",
         &[id.as_str().into()],
@@ -502,6 +514,8 @@ fn rows(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Vec<BuildRow>, RpcError> {
             attempt: row.optional_text(15)?.map(str::to_owned),
             reservable: row.int(16)? != 0,
             approval: row.optional_json(17, "commit approval")?,
+            selected: row.optional_json(18, "selected commit")?,
+            reuses_only: row.int(19)? != 0,
         })
     })
     .collect()

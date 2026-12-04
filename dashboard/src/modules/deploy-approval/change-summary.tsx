@@ -1,10 +1,11 @@
 import { type ReactNode, useState } from "react";
 import type { VersionsDraft } from "@ployz/sdk";
-import { GitBranchIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
+import { GitBranchIcon, GitCommitHorizontalIcon, LockIcon, PackageIcon, TriangleAlertIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
+import type { PlannedPick } from "./deploy-tap";
 
 type Summary = VersionsDraft["summaries"][number];
 type Variable = Summary["variables"][number];
@@ -14,11 +15,15 @@ export type ServiceNames = ReadonlyMap<string, string>;
 
 const SHOWN_VARIABLES = 6;
 
-export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names: ServiceNames; rule?: { label: string; details: ReactNode } }) {
+export function ChangeList({ draft, names, rule, picks = [] }: {
+  draft: VersionsDraft | null; names: ServiceNames; rule?: { label: string; details: ReactNode };
+  picks?: readonly PlannedPick[];
+}) {
   const [open, setOpen] = useState<string | null>(null);
+  const summaries = draft?.summaries ?? [];
   const notable = new Set([
-    ...draft.confirm,
-    ...[...draft.summaries.map(({ service, host }) => ({ name: service, host })), ...draft.source?.summary.services ?? []]
+    ...draft?.confirm ?? [],
+    ...[...summaries.map(({ service, host }) => ({ name: service, host })), ...draft?.source?.summary.services ?? []]
       .flatMap(({ name, host }) => host === undefined || host.length === 0 ? [] : [`${name}: ${host.join(", ")}`]),
   ]);
   const row = (key: string, icon: ReactNode, name: string, change: string, details: ReactNode) => (
@@ -37,7 +42,8 @@ export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names
   );
   return (
     <ul className="flex min-h-0 flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
-      {draft.summaries.map((summary) => row(`service:${summary.service}`, <PackageIcon />, summary.service, summary.changes.join(" · "),
+      {picks.map((pick) => <PickRows key={`pick:${pick.builder_service}`} pick={pick} />)}
+      {summaries.map((summary) => row(`service:${summary.service}`, <PackageIcon />, summary.service, summary.changes.join(" · "),
         <ServiceSummary summary={summary} names={names} />))}
       {rule === undefined ? null : row("rule:", <GitBranchIcon />, "Automatic deploys", rule.label, rule.details)}
       {[...notable].map((line) => (
@@ -48,6 +54,25 @@ export function ChangeList({ draft, names, rule }: { draft: VersionsDraft; names
       ))}
     </ul>
   );
+}
+
+const short = (commit: string) => commit.slice(0, 7);
+
+function PickRows({ pick }: { pick: PlannedPick }) {
+  const services = [pick.builder_service, ...pick.run_services.filter((service) => service !== pick.builder_service)];
+  return services.map((service) => (
+    <li key={service} className="flex flex-col text-sm">
+      <div className="flex items-center gap-3">
+        <span className="flex text-muted-foreground [&_svg]:size-4"><GitCommitHorizontalIcon /></span>
+        <span className="shrink-0">{service}</span>
+        <span className="min-w-0 flex-1 text-right text-muted-foreground">
+          Commit {pick.running === null || pick.running === undefined ? null : <><span className="font-mono">{short(pick.running)}</span> → </>}
+          <span className="font-mono">{short(pick.commit)}</span>
+        </span>
+      </div>
+      {service === pick.builder_service && pick.auto_deploy ? <span className="text-right text-xs text-muted-foreground">Next push replaces it</span> : null}
+    </li>
+  ));
 }
 
 function ServiceSummary({ summary, names }: { summary: Summary; names: ServiceNames }) {

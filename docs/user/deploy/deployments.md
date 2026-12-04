@@ -328,10 +328,10 @@ A narrowed deploy, such as `ployz deploy web`, checks only the services it ships
 that builds from source builds under its
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push), which `ployz deploy` signs
 with the deploy when it needs to. When no rule covers it, your device signs the latest commit of
-its branch instead, and your servers build that commit themselves. `ployz deploy` stops when you
-turned automatic deploys off for a service the rule covers, and when it can't read the rule, saying
-so. A Git push that builds from source with no rule, or under one you turned off, fails at its
-build. Your servers refuse it with
+its branch instead, and your servers build that commit themselves. After you revoked the rule,
+`ployz deploy` shows it and your yes signs it again with the deploy. It also stops when it can't
+read the rule, saying so. A Git push that builds from source with no rule, or under one you
+revoked, fails at its build. Your servers refuse it with
 `This server runs only builds an approved device starts.`
 
 If `ployz deploy` can't reach your servers before it signs, it warns and deploys
@@ -540,7 +540,6 @@ These need no prompt:
 Your servers must trust your passkey. Add it under **Account**, **Passkeys**. Before it asks,
 Deploy stops and says why, and deploys nothing, when:
 
-- you turned automatic deploys off: `Automatic deploys are off for web. Turn on Deploy every push to deploy it.`
 - a service pulls a private tag: `web pulls a private tag. Write its image by digest (image@sha256:…).`
 - a server runs an older `ployz`: `Upgrade web-1 first. Its ployz can't check your passkey.`
 - Ployz Cloud can't read your servers: `Couldn't reach your servers. Try again.` A server that

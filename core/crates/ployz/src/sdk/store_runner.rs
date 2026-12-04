@@ -1020,19 +1020,20 @@ impl Run {
                 }
                 Build::Upload { .. } => None,
             };
-            let ruled = (claimed.rule.as_ref().zip(pinned))
-                .filter(|(signed, _)| {
+            let ruled = pinned.and_then(|pinned| {
+                let signed = claimed.rules.iter().find(|signed| {
                     signed.open().is_ok_and(|rule| {
                         !rule.ended
                             && rule.preview.is_none()
                             && rule.service(service).is_some()
                             && rule.built_by(service) == service
                     })
-                })
-                .map(|(signed, pinned)| SourceAuthority::Rule {
+                })?;
+                Some(SourceAuthority::Rule {
                     rule: Box::new(signed.clone()),
                     pinned,
-                });
+                })
+            });
             if let Some(authority) = signed.or(ruled) {
                 input.source = Some(ployz_build::remote::SourceBuild {
                     namespace: claimed.intent.namespace.clone(),
@@ -2314,18 +2315,26 @@ async fn rule_proofs(
     run: &Run,
 ) -> crate::deploy::RuleProofs {
     let mut proofs = built_proofs(session, claimed, receipts, run).await;
-    if let Some(rule) = claimed.rule.as_ref().and_then(|signed| signed.open().ok()) {
+    for rule in claimed.rules.iter().filter_map(|signed| signed.open().ok()) {
         proofs.share(&rule);
     }
     proofs
 }
 
-/// The proof each Service built under `claimed`'s automatic deploy rule creates with:
-/// the rule, and the verified build a Server issued for the image it runs, with the claim
-/// that build covers; else the image token and the claim its audience names, rebuilt from
-/// the rule, the pinned commit, the image the Machine received, the Cluster's keys, and
-/// the generation and authority the token was built under. A Service without either
-/// gets none, and a Server refuses it.
+fn naming<'a>(
+    claimed: &'a Claimed,
+    service: &ServiceName,
+) -> Option<(
+    &'a ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    ployz_core::authority::AutoDeployRule,
+)> {
+    let names = (claimed.rules.iter())
+        .filter_map(|signed| Some((signed, signed.open().ok()?)))
+        .filter(|(_, rule)| rule.service(service).is_some());
+    let (live, ended): (Vec<_>, Vec<_>) = names.partition(|(_, rule)| !rule.ended);
+    live.into_iter().next().or_else(|| ended.into_iter().last())
+}
+
 async fn built_proofs(
     session: &Session,
     claimed: &Claimed,
@@ -2337,15 +2346,15 @@ async fn built_proofs(
         RuleProof,
     };
     let mut proofs = crate::deploy::RuleProofs::default();
-    let Some(signed) = &claimed.rule else {
-        return proofs;
-    };
     for (service, receipt) in receipts {
-        if let Some(built) = &receipt.rule_built
-            && signed
+        let Some(built) = &receipt.rule_built else {
+            continue;
+        };
+        if let Some(signed) = (claimed.rules.iter()).find(|signed| {
+            signed
                 .open()
                 .is_ok_and(|rule| rule.rule == built.claim.rule)
-        {
+        }) {
             proofs.insert(
                 service.clone(),
                 KeptRule::built(RuleProof {
@@ -2361,6 +2370,11 @@ async fn built_proofs(
         if proofs.contains(service) {
             continue;
         }
+        let Some(signed) = (claimed.rules.iter())
+            .find(|signed| signed.open().is_ok_and(|rule| rule.rule == kept.claim.rule))
+        else {
+            continue;
+        };
         let runs = receipts
             .get(service)
             .and_then(|receipt| BuiltImageDigest::parse(&receipt.image.reference).ok());
@@ -2405,9 +2419,6 @@ async fn built_proofs(
     if claimed.image_tokens.is_empty() {
         return proofs;
     }
-    let Ok(rule) = signed.open() else {
-        return proofs;
-    };
     let contract = match session.about().await {
         Ok(contract) => contract,
         Err(error) => {
@@ -2424,7 +2435,10 @@ async fn built_proofs(
         if proofs.contains(service) {
             continue;
         }
-        let approved = rule.build_policy(service);
+        let Some((signed, rule)) = naming(claimed, service) else {
+            continue;
+        };
+        let approved = rule.build_policy(service, &token.authority);
         let receipt = receipts.get(service);
         let commit = claimed
             .sources
@@ -2467,16 +2481,18 @@ async fn built_proofs(
     proofs
 }
 
-/// The proof each image Service `claimed`'s registry rule covers creates with: the signed
-/// rule alone, for a spec that names an image of the rule's repository by digest. Each
-/// Server pulls that digest from the registry itself and checks the rule's settings, so
-/// one the rule no longer approves is refused there. Under a preview rule, each Service it
-/// pins creates with the rule alone, whose template names the image.
 fn registry_proofs(claimed: &Claimed, proofs: &mut crate::deploy::RuleProofs) {
+    for signed in &claimed.rules {
+        registry_proof(claimed, signed, proofs);
+    }
+}
+
+fn registry_proof(
+    claimed: &Claimed,
+    signed: &ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    proofs: &mut crate::deploy::RuleProofs,
+) {
     use ployz_core::authority::{KeptRule, RuleEvidence, RuleProof};
-    let Some(signed) = &claimed.rule else {
-        return;
-    };
     let Some(rule) = signed.open().ok().filter(|rule| !rule.ended) else {
         return;
     };
@@ -2662,6 +2678,9 @@ fn unread_stop(
     error: &ExecutionError,
     stopped: &BTreeMap<ContainerId, (LogText, LastRun)>,
 ) -> Option<ContainerId> {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        return unread_stop(cause, stopped);
+    }
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },
@@ -2674,6 +2693,10 @@ fn unread_stop(
 }
 
 fn fill_last_run(error: &mut ExecutionError, stopped: &BTreeMap<ContainerId, (LogText, LastRun)>) {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        fill_last_run(cause, stopped);
+        return;
+    }
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },

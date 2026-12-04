@@ -1117,6 +1117,8 @@ mod tests {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
             )
             .map(|_| ())

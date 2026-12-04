@@ -53,7 +53,9 @@ the digest written, such as `ghcr.io/acme/web@sha256:…`. See
 
 Each deploy pins every tag on a public registry, such as `latest`, to the digest the tag points to
 when the deploy starts. Every server runs that one image, even if you push a new one under the same
-tag while it deploys. Saved settings keep the tag.
+tag while it deploys. Saved settings keep the tag. Unless the service
+[follows its tag](#deploy-each-new-image-of-a-tag), pushing a new image deploys nothing until you
+deploy again:
 
 - **Deploy**, in the dashboard or with `ployz deploy`, asks the registry again and runs the image the
   tag points to now. When a service that [reaches your data](deployments.md#deploy-from-an-approved-device)
@@ -99,14 +101,27 @@ With more than one project, or to deploy to an environment other than the defaul
 `--project` and `--env` to both commands. See
 [Deploy from CI](../cli/overview.md#deploy-from-ci) to make the key.
 
-### Deploy each new image without a prompt
+### Deploy each new image of a tag
 
-When your servers need an [approved device](../servers/manage-servers.md#what-needs-an-approved-device),
-a deploy whose service reaches a volume or a secret asks for approval each time. To approve every
-image pushed to one repository once, open the environment's **Settings**, find **Automatic deploys**
-and turn on **Deploy every image pushed to ghcr.io/acme/web**. Your passkey signs that repository and
-the service's settings. Only this switch approves it: `ployz deploy` never signs it, and
-`ployz github rule end` doesn't turn it off.
+Turn on **Auto-deploy** in the service's **Settings → Source** to deploy each new image pushed
+under its tag, such as `ghcr.io/acme/web:latest`, on a public registry. Within about five minutes
+of a push, Ployz deploys the environment's saved state with that service pinned to the new
+image's digest. Turning Auto-deploy on deploys nothing by itself.
+
+A service with no volume and no secrets follows its tag right away. When your servers need an
+[approved device](../servers/manage-servers.md#what-needs-an-approved-device), a service that
+reaches a volume or a secret follows its tag only under a rule for its repository. Until it has
+one, Auto-deploy says **Starts with your next deploy.** and the bottom bar offers **Deploy** even
+with nothing to save. That deploy's passkey prompt signs the rule, and the sheet says
+`Auto-deploys every image pushed to ghcr.io/acme/web`: the rule trusts whoever can push to that
+repository, under any tag.
+
+### Deploy every image pushed to a repository
+
+When your servers need an approved device, a deploy whose service reaches a volume or a secret asks
+for your passkey each time. A rule for an image's repository covers every image pushed to it. Your
+passkey signs that repository and the service's settings with your next deploy after you turn on
+**Auto-deploy**. `ployz deploy` never signs it.
 
 After that, a deploy that names a new digest from that repository runs with no prompt, CI included:
 
@@ -118,21 +133,24 @@ ployz deploy web
 Each server pulls that digest from the registry itself, with the service's
 [saved login](#use-a-private-image), and runs only what it pulled. A copy already on the server
 never stands in. A server refuses an image from another repository, one named by tag, and one the
-registry serves different content for. A tag still asks for approval.
+registry serves different content for. A tag still asks for your passkey.
 
-A service's pre-deploy command runs once for each image under one approval. If a deploy fails after
-that command ran, deploying the same image again is refused: push a new image, deploy it from an
-approved device, or click **Approve again** so it runs once more.
+A service's pre-deploy command runs once for each image under one rule. If a deploy fails after
+that command ran, deploying the same image again is refused: push a new image, or deploy it from an
+approved device.
 
 A server needs to reach the registry whenever it creates a container under the rule, including when
-it takes over containers from a server that left. Changing a setting the rule covers holds new images
-until you click **Approve again**. Saving or deploying never approves it for you. Turning the switch
-on for another repository replaces the approval, and servers refuse images from the old one once
-they receive the new approval.
-Turning on **Deploy every push** for a branch turns this off, and the reverse: an environment keeps
-one rule. The switch only appears for an image on a public
-registry: `localhost`, an IP address or a Ployz host can't be approved. Servers older than this
-release refuse a deploy under the rule and say to upgrade them.
+it takes over containers from a server that left. Changing a setting the rule covers pauses new
+images, and Auto-deploy says **Paused. Your next deploy resumes it.** until a deploy signs the rule
+again.
+
+An environment keeps one rule for each repository and branch, so images from `ghcr.io/acme/web`
+and pushes to `main` can each deploy under their own rule. A service stands under one rule at a
+time: signing it under another rule takes it off the first, and the sheet says so. The
+environment's **Settings → Automatic deploys** lists each rule, with **Revoke** for each. Revoking
+one leaves the others deploying. Images from `localhost`, an IP address or a Ployz host can't
+auto-deploy under a rule. Servers older than this release refuse a deploy under the rule and
+say to upgrade them.
 
 ## Tags on your servers
 

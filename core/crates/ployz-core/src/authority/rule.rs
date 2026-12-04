@@ -511,11 +511,16 @@ impl AutoDeployRule {
     /// rule approves, with the Actions cache off under a preview rule. GitHub lets any
     /// branch read the default branch's cache, so a preview's unreviewed code would read
     /// what honest builds wrote, and write what they read. A builder told the rule is no
-    /// preview's digests the cache it would turn on, which the Machine refuses.
+    /// preview's digests the cache it would turn on, which the Machine refuses. A picked
+    /// commit builds with it off too, so no head build reads what it wrote.
     #[must_use]
-    pub fn build_policy(&self, name: &ServiceName) -> Option<BuildPolicy> {
+    pub fn build_policy(
+        &self,
+        name: &ServiceName,
+        authority: &CommitAuthority,
+    ) -> Option<BuildPolicy> {
         let mut policy = self.service(name)?.policy.clone()?;
-        if self.preview.is_some() {
+        if self.preview.is_some() || matches!(authority, CommitAuthority::Selected(_)) {
             policy.cache = PolicyCache::Off;
         }
         Some(policy)
@@ -701,6 +706,7 @@ impl AutoDeployRule {
         RuleIdentity {
             rule: self.rule,
             generation: self.generation,
+            ended: self.ended,
             repository_id,
             branch,
             registry,
@@ -715,6 +721,7 @@ impl AutoDeployRule {
 pub struct RuleIdentity<'a> {
     pub rule: RuleId,
     pub generation: u64,
+    pub ended: bool,
     /// GitHub's repository ID, or 0 for a registry rule.
     pub repository_id: u64,
     /// The GitHub branch, or empty for a registry rule.
@@ -752,6 +759,98 @@ pub enum CommitAuthority {
     /// A person approved the commit for one preview of a preview rule, such as a fork's,
     /// which no branch of the repository need hold.
     Approved(Signed<CommitApproval>),
+    /// A person picked the commit for named Services under one exact body of an ordinary
+    /// rule. An older Server refuses it as an unknown variant.
+    Selected(Signed<SelectedCommit>),
+}
+
+hex_newtype!(
+    /// SHA-256 of a signed rule's exact body bytes: what a [`SelectedCommit`] and a
+    /// [`VerifiedBuild`] bind, so two bodies signed at one generation stay apart.
+    RuleBodyDigest, "rule body digest", 32, ""
+);
+
+impl RuleBodyDigest {
+    #[must_use]
+    pub fn of(rule: &Signed<AutoDeployRule>) -> Self {
+        Self::of_body(&rule.body)
+    }
+
+    /// The digest of a rule body in canonical form, as a draft writes it before anyone
+    /// signs it.
+    #[must_use]
+    pub fn of_body(body: &str) -> Self {
+        Self(Sha256::digest(body.as_bytes()).into())
+    }
+}
+
+/// A person's standing yes to one commit under one exact body of an ordinary rule, for
+/// the Services it names: `builder_service` builds it, and each of `run_services` runs
+/// it. It never widens the rule: every Service must be one the rule builds that way.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedCommit {
+    pub cluster: SealingPublicKey,
+    /// The rule's own Namespace.
+    pub namespace: Namespace,
+    pub rule: RuleId,
+    pub generation: u64,
+    pub rule_body_sha256: RuleBodyDigest,
+    pub repository_id: u64,
+    pub commit: CommitSha,
+    pub builder_service: ServiceName,
+    /// Sorted, distinct and never empty; `image_from` consumers included.
+    #[serde(deserialize_with = "nonempty_sorted_distinct")]
+    pub run_services: Vec<ServiceName>,
+    pub issued_at: Timestamp,
+    pub signer: SignerKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proposal: Option<ProposalRef>,
+}
+
+impl Statement for SelectedCommit {
+    const PURPOSE: Purpose = Purpose::Commit;
+}
+
+impl StepBody for SelectedCommit {
+    fn kind(&self) -> StepKind {
+        StepKind::Source
+    }
+    fn place(&self) -> Option<ProposalRef> {
+        self.proposal
+    }
+    fn signer(&self) -> SignerKey {
+        self.signer
+    }
+    fn cluster(&self) -> SealingPublicKey {
+        self.cluster
+    }
+    fn namespace(&self) -> Option<&Namespace> {
+        Some(&self.namespace)
+    }
+    fn ask(&self) -> Ask<'_> {
+        Ask::Selected
+    }
+}
+
+/// Which side of a selected build a Machine checks: the grant that opens the producer's
+/// build secrets, or a creation of one Service that runs its image.
+#[derive(Clone, Copy, Debug)]
+pub enum SelectedRole<'a> {
+    Producer,
+    Runner(&'a ServiceName),
+}
+
+/// What a Machine checks a [`SelectedCommit`] against: the exact rule body it holds, the
+/// commit and producer the build claims, and which side of the build this is.
+#[derive(Clone, Copy, Debug)]
+pub struct SelectedFacts<'a> {
+    pub cluster: SealingPublicKey,
+    pub rule_body: RuleBodyDigest,
+    pub commit: CommitSha,
+    pub producer: &'a ServiceName,
+    pub role: SelectedRole<'a>,
 }
 
 /// One commit a person approves for one preview of a preview rule: what a pull request
@@ -803,6 +902,7 @@ impl StepBody for CommitApproval {
 pub enum ChargedAuthority<'a> {
     Head,
     Approved(Charged<'a, CommitApproval>),
+    Selected(Charged<'a, SelectedCommit>),
 }
 
 impl CommitAuthority {
@@ -820,6 +920,9 @@ impl CommitAuthority {
             Self::Head => ChargedAuthority::Head,
             Self::Approved(approval) => {
                 ChargedAuthority::Approved(budget.charge(approval, trusted)?)
+            }
+            Self::Selected(selected) => {
+                ChargedAuthority::Selected(budget.charge(selected, trusted)?)
             }
         })
     }
@@ -841,8 +944,14 @@ impl AutoDeployRule {
         commit: CommitSha,
         namespace: Option<&Namespace>,
     ) -> Result<(), AuthorityRefusal> {
-        let ChargedAuthority::Approved(approval) = authority else {
-            return Ok(());
+        let approval = match authority {
+            ChargedAuthority::Head => return Ok(()),
+            ChargedAuthority::Approved(approval) => approval,
+            ChargedAuthority::Selected(_) => {
+                return Err(AuthorityRefusal::Mismatch {
+                    field: MismatchField::SelectedCommit,
+                });
+            }
         };
         let (approval, _, cluster) =
             open_approval(approval.signed(), approval.trusted(), Some(cluster))?;
@@ -862,6 +971,61 @@ impl AutoDeployRule {
                     && namespace.is_none_or(|namespace| *namespace == approval.namespace),
             ),
         ])
+    }
+
+    /// Check a picked commit for a build of `facts.producer` under this ordinary rule,
+    /// whose exact body hashes to `facts.rule_body`. A trusted person, never a CI or agent
+    /// key, must have signed it for this Cluster, this rule's Namespace, generation, body
+    /// and repository, and `facts.commit`. The producer must be the Service it builds,
+    /// one the rule builds with its own policy, and each Service it runs must be one that
+    /// producer's build covers. A runner must be one it names. Returns the statement and
+    /// its approver, whose issue time the caller checks against the Service's floor.
+    ///
+    /// # Errors
+    /// Returns the refusal of [`open_approval`], and [`AuthorityRefusal::Mismatch`] naming
+    /// the Cluster or the picked commit for any other fact it doesn't match.
+    pub fn verify_selected(
+        &self,
+        selected: &Charged<'_, SelectedCommit>,
+        facts: &SelectedFacts<'_>,
+    ) -> Result<(SelectedCommit, Approver), AuthorityRefusal> {
+        let (selected, by, cluster) =
+            open_approval(selected.signed(), selected.trusted(), Some(facts.cluster))?;
+        let role = match facts.role {
+            SelectedRole::Producer => true,
+            SelectedRole::Runner(service) => selected.run_services.contains(service),
+        };
+        first_mismatch([
+            (MismatchField::Cluster, selected.cluster == cluster),
+            (
+                MismatchField::SelectedCommit,
+                self.preview.is_none()
+                    && selected.namespace == self.namespace
+                    && selected.rule == self.rule
+                    && selected.generation == self.generation
+                    && selected.rule_body_sha256 == facts.rule_body
+                    && self
+                        .source
+                        .github()
+                        .is_some_and(|github| github.repository_id == selected.repository_id)
+                    && selected.commit == facts.commit
+                    && selected.builder_service == *facts.producer
+                    && self.builds_for(&selected.builder_service, &selected.run_services)
+                    && role,
+            ),
+        ])?;
+        Ok((selected, by))
+    }
+
+    /// Whether `producer` is a Service this rule builds with its own policy, and each of
+    /// `run` one this rule runs that producer's build for.
+    #[must_use]
+    pub fn builds_for(&self, producer: &ServiceName, run: &[ServiceName]) -> bool {
+        self.service(producer)
+            .is_some_and(|built| built.policy.is_some() && built.image_from.is_none())
+            && run
+                .iter()
+                .all(|name| self.service(name).is_some() && self.built_by(name) == producer)
     }
 }
 
@@ -1041,11 +1205,7 @@ impl VerifiedBuild {
         claim: &BuildClaim,
     ) -> Result<Vec<u8>, CanonicalError> {
         let mut input = crate::separation::VERIFIED_BUILD.to_vec();
-        let mut body = String::with_capacity(64);
-        for byte in Sha256::digest(rule.body.as_bytes()) {
-            write!(body, "{byte:02x}").expect("writing to a String cannot fail");
-        }
-        input.extend(body.as_bytes());
+        input.extend(RuleBodyDigest::of(rule).to_string().as_bytes());
         input.push(b'\n');
         input.extend(canonical::to_canonical(claim)?.as_bytes());
         Ok(input)
@@ -1100,7 +1260,7 @@ impl AutoDeployRule {
         }
         let built = self.built_by(facts.service);
         let policy = self
-            .build_policy(built)
+            .build_policy(built, &claim.authority)
             .map(|policy| PolicyDigest::of(&policy));
         self.admits_here(facts, &creation)?;
         first_mismatch([
@@ -1473,6 +1633,18 @@ fn pinned_by_name<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<PinnedService>, D::Error> {
     canonical::sorted_by(deserializer, |service: &PinnedService| &service.name)
+}
+
+fn nonempty_sorted_distinct<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ServiceName>, D::Error> {
+    let names: Vec<ServiceName> = canonical::sorted_distinct(deserializer)?;
+    if names.is_empty() {
+        return Err(serde::de::Error::custom(
+            "a picked commit runs some Service",
+        ));
+    }
+    Ok(names)
 }
 
 fn services_by_name<'de, D: Deserializer<'de>>(

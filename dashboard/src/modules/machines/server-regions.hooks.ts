@@ -7,7 +7,8 @@ import { queryOf, storeViewOptions, storeViewPrefix } from "#/modules/config-sto
 import { toast } from "sonner";
 import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
 import { isRequested, useStoreWriter } from "#/modules/config-store/store-write";
-import { firstServerRegion, regionLabels, regionOptions, type RegionOption } from "#/modules/machines/server-regions";
+import type { RegionOption } from "#/modules/machines/server-regions";
+import { firstServerRegion, regionLabels, regionOptions } from "#/modules/machines/server-region-rules";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 
 /**

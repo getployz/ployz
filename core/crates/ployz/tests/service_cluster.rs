@@ -144,7 +144,7 @@ async fn service_observations_and_lifecycle_remain_partial_in_a_real_cluster() {
         observed
             .hook_containers
             .iter()
-            .all(|hook| hook.as_observation().container_id != success.value)
+            .all(|hook| hook.as_observation().container_id != success.value.container_id)
     }));
 
     let stopped = client

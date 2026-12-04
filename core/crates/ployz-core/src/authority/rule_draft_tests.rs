@@ -43,7 +43,7 @@ pub(crate) fn view_json() -> Value {
     json!({
         "environment": {"id": "ignored"},
         "namespace": "app",
-        "rule": null,
+        "rules": [],
         "sources": [{
             "service": "web",
             "repository": "Ployz-test/lab-service",
@@ -116,8 +116,7 @@ fn golden() -> RuleDraft {
 
 fn kept(rule: &AutoDeployRule) -> Value {
     let mut view = view_json();
-    view["rule"] =
-        serde_json::to_value(Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap()).unwrap();
+    view["rules"] = json!([Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap()]);
     view
 }
 
@@ -692,6 +691,7 @@ fn an_ended_rule_on_another_branch_turns_on_again_on_the_new_one() {
     let first: AutoDeployRule = canonical::from_canonical(&golden().body).unwrap();
     let ended = AutoDeployRule::ending(
         &basis(kept(&first)),
+        first.rule,
         Timestamp::from_millis(5_000).unwrap(),
         terms().signer,
     )
@@ -721,7 +721,7 @@ fn services_split_across_branches_keep_the_kept_rules_branch() {
     }));
     assert_eq!(basis(view.clone()).branch_services(), web());
     // With no rule to follow, drafting names the split.
-    view["rule"] = Value::Null;
+    view["rules"] = json!([]);
     let basis = basis(view);
     assert!(matches!(
         AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms()),
@@ -744,7 +744,7 @@ fn turning_off_signs_the_kept_rules_next_generation_ended() {
     let first: AutoDeployRule = canonical::from_canonical(&golden().body).unwrap();
     let on = basis(kept(&first));
     let later = Timestamp::from_millis(5_000).unwrap();
-    let ended = AutoDeployRule::ending(&on, later, terms().signer).unwrap();
+    let ended = AutoDeployRule::ending(&on, first.rule, later, terms().signer).unwrap();
     assert_eq!(
         (ended.generation, ended.ended, ended.issued_at),
         (2, true, later)
@@ -752,11 +752,11 @@ fn turning_off_signs_the_kept_rules_next_generation_ended() {
     assert_eq!(ended.services, first.services);
     let off = basis_with(&ended);
     assert!(matches!(
-        AutoDeployRule::ending(&off, later, terms().signer),
+        AutoDeployRule::ending(&off, first.rule, later, terms().signer),
         Err(RuleDraftError::NoRule)
     ));
     assert!(matches!(
-        AutoDeployRule::ending(&basis(view_json()), later, terms().signer),
+        AutoDeployRule::ending(&basis(view_json()), first.rule, later, terms().signer),
         Err(RuleDraftError::NoRule)
     ));
 }

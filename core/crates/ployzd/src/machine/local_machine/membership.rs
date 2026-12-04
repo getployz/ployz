@@ -357,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn overlay_uses_down_for_peers_missing_from_admin() {
+    fn overlay_reads_a_peer_missing_from_admin_as_unknown() {
         let entry = machine("edge", ENTRY_ID, 1);
         let peer = machine("peer", PEER_ID, 2);
         let observations =
@@ -367,7 +367,7 @@ mod tests {
             panic!("expected entry and peer observations");
         };
         assert_eq!(entry_row.membership, MembershipObservation::Up);
-        assert_eq!(peer_row.membership, MembershipObservation::Down);
+        assert_eq!(peer_row.membership, MembershipObservation::Unknown);
         assert_eq!(peer_row.rtt, None);
     }
 
