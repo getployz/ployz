@@ -63,7 +63,7 @@ computer's device, and the device signs every deploy.
 4. Run `ployz get web.domains` for the address, like `web.anon-56br6lsh.ployz.app`.
 
 Volumes and secret variables work too, since the device signs them. To add another server, run
-`ployz server add root@HOST2` the same way: `PLOYZ_CONNECT` lets this computer approve its join
+`ployz server add root@HOST2 --accept-new-host-key` the same way: `PLOYZ_CONNECT` lets this computer approve its join
 on the first server.
 
 ## Hand over the claim link
