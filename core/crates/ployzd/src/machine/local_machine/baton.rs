@@ -125,7 +125,12 @@ impl LocalMachine {
                     .iter()
                     .any(|mount| mount.volume == *origin && mount.point.is_some());
             let newest = if checked {
-                self.take_snapshot(name, None, Vec::new()).await?.newest
+                let keep = held
+                    .volumes
+                    .iter()
+                    .filter_map(|mount| mount.point)
+                    .collect();
+                self.take_snapshot(name, None, keep).await?.newest
             } else {
                 None
             };
