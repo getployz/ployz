@@ -664,7 +664,7 @@ const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's
 pub(super) struct Preview {
     #[serde(flatten)]
     decision: Decision,
-    /// A headless run of it stops for `--yes`: an allow nobody chose, or a rule it signs.
+    /// A headless run that signs anything stops for `--yes`: an allow nobody chose, or a rule it signs.
     needs_yes: bool,
     automatic_deploys: Option<RuleChange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

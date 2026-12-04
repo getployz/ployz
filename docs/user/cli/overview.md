@@ -754,7 +754,8 @@ command that answers it and says what stopped the question, a deploy waiting on 
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Any other run without a
-terminal never prompts either.
+terminal never prompts either. On Linux, nor does one at a terminal whose input has already ended,
+such as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass.
 
 A `ployz deploy` that nobody can be asked in does what your organization's
 [permissions](../account/permissions.md) decide for that login:
@@ -778,10 +779,11 @@ whatever the rules allow. A CI key or `ployz login --agent` never turns on autom
 itself: its deploy waits for a person's link, or for someone to turn on **Deploy every push** once.
 Check first with `ployz deploy --dry-run --json`: it adds `decision` (`allow`, `ask` or `deny`),
 `reason`, `rule`, `needs_yes` and `automatic_deploys` (`creates`, `widens`, `renews` or `null`) to
-the plan. The
-`review` tool gives an agent the same answer. At a terminal, turning on automatic deploys is part
-of the deploy's one question: `Deploy web to app, then every push to main of acme/web?` On Linux, nor does one at a terminal whose input has already ended,
-such as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
+the plan. `needs_yes` means a run with nobody to ask stops for `--yes` if it has anything to sign.
+The `review` tool gives an agent the same answer. At a terminal, turning on automatic deploys is
+part of the deploy's one question: `Deploy web to app, then every push to main of acme/web?`
+
+Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
 when you pipe the output. A piped list stays plain tab-separated text either way. Put `--color` before `--`, and before the command `ployz exec` runs;
 after either, it belongs to that command.
 
