@@ -782,8 +782,39 @@ impl<'a> WithApproved<'a> {
                 (view.deployment.warnings.iter())
                     .filter_map(ployz_store::DeploymentWarning::as_deploy),
             )
-            .filter_map(ployz_core::DeployWarning::observation_gap)
-            .map(|(_, gap)| gap.machine_name.to_string())
+            .filter_map(|warning| match warning {
+                ployz_core::DeployWarning::ObservationFailed {
+                    gap,
+                    machine_id,
+                    machine_name,
+                    ..
+                } => Some(
+                    (gap.as_ref().map(|gap| &gap.machine_name))
+                        .or(machine_name.as_ref())
+                        .map_or_else(|| machine_id.to_string(), ToString::to_string),
+                ),
+                ployz_core::DeployWarning::ObservationOmitted {
+                    gap, machine_id, ..
+                } => Some(gap.as_ref().map_or_else(
+                    || machine_id.to_string(),
+                    |gap| gap.machine_name.to_string(),
+                )),
+                ployz_core::DeployWarning::StorageHeadroom { .. }
+                | ployz_core::DeployWarning::RetiredDiskDisclaimer
+                | ployz_core::DeployWarning::StorageObservationUnknown { .. }
+                | ployz_core::DeployWarning::IngressHostname { .. }
+                | ployz_core::DeployWarning::ObserverRelativeHostnameConflict
+                | ployz_core::DeployWarning::SkippedDependencyHealth { .. }
+                | ployz_core::DeployWarning::ImagePortMismatch { .. }
+                | ployz_core::DeployWarning::LeftRunning { .. }
+                | ployz_core::DeployWarning::CleanupUnconfirmed { .. }
+                | ployz_core::DeployWarning::MixedAfterReturn { .. }
+                | ployz_core::DeployWarning::RouteReadUnanswered { .. }
+                | ployz_core::DeployWarning::MovedOff { .. }
+                | ployz_core::DeployWarning::CopiesShare { .. }
+                | ployz_core::DeployWarning::NotInStore { .. }
+                | ployz_core::DeployWarning::Unrecognized => None,
+            })
             .collect();
         Self {
             view,
@@ -3290,6 +3321,13 @@ mod tests {
                 "warnings": [{
                     "type": "observation_omitted", "kind": "container", "machine_id": "d".repeat(32),
                     "gap": {"machine_name": "fsn-2", "reason": "down"}
+                }, {
+                    "type": "observation_failed", "kind": "container", "machine_id": "e".repeat(32),
+                    "machine_name": "machine-3",
+                    "message": "it didn't answer before the deploy was planned"
+                }, {
+                    "type": "observation_failed", "kind": "volume", "machine_id": "e".repeat(32),
+                    "machine_name": "machine-3", "message": "it didn't answer"
                 }]
             }))
             .unwrap()
@@ -3302,7 +3340,7 @@ mod tests {
         assert_eq!(pruned.get("unanswered"), Some(&serde_json::json!(["edge"])));
         assert_eq!(
             pruned.get("unobserved"),
-            Some(&serde_json::json!(["fsn-2"]))
+            Some(&serde_json::json!(["fsn-2", "machine-3"]))
         );
         view.preview = Some(refused("unadmitted"));
         assert_eq!(
