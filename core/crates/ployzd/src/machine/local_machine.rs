@@ -754,16 +754,24 @@ impl LocalMachine {
         } else {
             None
         };
-        let upgrade =
-            match crate::installer::upgrade::latest(self.owner.data_dir(), self.owner.run_dir())
-                .await
-            {
-                Ok(upgrade) => upgrade,
-                Err(error) => {
-                    tracing::warn!(%error, "could not read the latest upgrade attempt");
-                    None
-                }
-            };
+        let upgrade = match crate::installer::upgrade::latest(
+            self.owner.data_dir(),
+            self.owner.run_dir(),
+        )
+        .await
+        {
+            Ok(Some(upgrade)) => Some(self.restart_refused(upgrade.clone()).await.unwrap_or_else(
+                |error| {
+                    tracing::warn!(%error, "could not restart Containers an upgrade refused");
+                    upgrade
+                },
+            )),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(%error, "could not read the latest upgrade attempt");
+                None
+            }
+        };
         Ok(MachineDetails {
             id: record.id(),
             phase: record.phase(),

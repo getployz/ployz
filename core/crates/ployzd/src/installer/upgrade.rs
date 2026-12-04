@@ -407,6 +407,25 @@ async fn work(
     result.map_err(Error::Upgrade)
 }
 
+/// Record that `attempt` installed its release but left Services down, so `server show` and
+/// every resend report the failure. A receipt another attempt replaced since is left alone.
+pub(crate) fn record_services_down(
+    data_dir: &Path,
+    attempt: MachineUpgradeAttempt,
+    error: String,
+) -> Result<MachineUpgradeAttempt, Error> {
+    let mut stored = read(data_dir)?;
+    if stored.attempt != attempt {
+        return Ok(stored.attempt);
+    }
+    stored.attempt.outcome = MachineUpgradeOutcome::Failed {
+        stage: MachineUpgradeStage::Readiness,
+        error,
+    };
+    write(data_dir, &stored)?;
+    Ok(stored.attempt)
+}
+
 /// Reconcile a retained receipt before serving requests after daemon restart.
 pub(crate) async fn reconcile(data_dir: &Path, run_dir: &Path) -> Result<(), Error> {
     latest(data_dir, run_dir).await.map(drop)

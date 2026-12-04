@@ -504,6 +504,70 @@ pub(super) fn restore_previous(paths: &InstallPaths) -> Result<(), Error> {
         })
 }
 
+/// Bring the `ployz` CLI that the install script put in `bin_dir` to this daemon's release,
+/// so commands run on the Server match its daemon. Leaves an absent CLI, a newer one, and one
+/// that reports no release.
+///
+/// # Errors
+/// When the CLI's release can't be fetched, verified or put in place.
+pub async fn update_cli(bin_dir: &Path) -> Result<(), Error> {
+    let installed = bin_dir.join("ployz");
+    if !installed.is_file() {
+        return Ok(());
+    }
+    let target = MachineVersion::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|_| Error::Verification("this daemon has no release version".into()))?;
+    match cli_version(&installed).await {
+        Some(current) if current < target => {}
+        _ => return Ok(()),
+    }
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => return Err(Error::UnsupportedArchitecture(other.into())),
+    };
+    let archive = ployz_core::cli_archive("linux", arch)
+        .ok_or_else(|| Error::UnsupportedArchitecture(arch.into()))?;
+    let source = ReleaseSource::Published;
+    let checksum = release_checksum(&source, &target, archive).await?;
+    let bytes = source
+        .release_file(&target, archive, "download CLI archive")
+        .await?;
+    verify_checksum(&bytes, archive, &checksum)?;
+    let stage = staging_directory(bin_dir)?;
+    let archive_path = stage.path().join(archive);
+    write_private(&archive_path, &bytes, "stage CLI archive")?;
+    extract_archive(&archive_path, stage.path())?;
+    let staged = stage.path().join("ployz");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).map_err(|source| {
+        Error::Io {
+            stage: "mark staged CLI executable",
+            source,
+        }
+    })?;
+    if cli_version(&staged).await.as_ref() != Some(&target) {
+        return Err(Error::Verification(format!(
+            "the {archive} of release {target} reports another version"
+        )));
+    }
+    root_ownership(&staged, "secure staged CLI")?;
+    fs::rename(&staged, &installed).map_err(|source| Error::Io {
+        stage: "activate verified CLI",
+        source,
+    })
+}
+
+async fn cli_version(path: &Path) -> Option<MachineVersion> {
+    let mut command = Command::new(path);
+    command.arg("--version").kill_on_drop(true);
+    let output = timeout(Duration::from_secs(10), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    output.status.success().then_some(())?;
+    MachineVersion::parse(String::from_utf8_lossy(&output.stdout).trim()).ok()
+}
+
 fn root_ownership(path: &Path, stage: &'static str) -> Result<(), Error> {
     #[cfg(not(test))]
     chown(path, Some(0), Some(0)).map_err(|source| Error::Io { stage, source })?;
