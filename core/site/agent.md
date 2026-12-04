@@ -55,9 +55,10 @@ server, also set `PLOYZ_CONNECT=ssh://root@HOST`, add the server from this compu
 computer's device, which signs your deploys. Give the user the `claimUrl`.
 They open it and sign in with GitHub to keep what you built. Ployz starts removing the sandbox and
 its projects 24 hours after the call unless someone keeps it. Custom domains, CI keys, invites,
-billing and GitHub wait for a claim. Once they keep it, ask them for the `ployz device approve …`
-command **Account** shows beside their passkey, and run it with `--yes`, so their servers trust
-them too. See
+billing and GitHub wait for a claim. Once they keep it, run `ployz login` without `PLOYZ_KEY`,
+give them the link to approve, then `ployz login --wait`: your deploys then run as theirs and ask
+nobody. Leave `PLOYZ_KEY` off from then on. Ask them for the `ployz device approve …` command
+**Account** shows beside their passkey, and run it with `--yes`, so their servers trust them too. See
 https://ployz.dev/docs/account/try-without-an-account.
 
 In a sandbox, `ployz login --agent` waits for a claim, because it makes a token. In step 3, skip it
