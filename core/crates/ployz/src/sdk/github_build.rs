@@ -491,7 +491,7 @@ pub async fn github_rule_check_ins(
         (contract.sealing, contract.attest)
     else {
         return Err(ployz_core::RpcError::conflict(
-            "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
+            "Your servers can't seal this build's secrets yet: they're missing the Cluster's Sealing Key. Give them access to it, or recover it.",
         )
         .with_details(serde_json::json!({ "reason": "servers_lack" })));
     };
