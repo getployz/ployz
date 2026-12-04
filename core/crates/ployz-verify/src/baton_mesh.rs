@@ -1,0 +1,1099 @@
+//! A stateful Service's Baton across three Servers: a move from A to B, the runs that
+//! drive it, their late and duplicated requests, a Server away and back, and a person's
+//! Data Loss Confirmation past it.
+//!
+//! Each Server decides alone with `ployz_decide::baton` (`begin_pass`, `end_pass`, `take`,
+//! `admit_start`). A pass is one step: "all stopped" is a local fact `baton_local` checks.
+//! The runs follow the hand-over a Deploy's executor must follow, reading every record
+//! afresh before each step:
+//!
+//! - toward a Server T (a move): own the number on A with a pass to itself, which stops
+//!   the old copy and fixes F; pull F into T's Mirror slot; pass to T with a receipt; take
+//!   on T with it; land T's Volume from the slot at F; start under the held number;
+//!   then the health check either passes, and the run sends In, or fails before In, and
+//!   the run goes back: T passes to itself, then back to A naming A's Volume at F, A
+//!   takes with T's receipt, and the old copy starts.
+//! - back to A (Discard and Deploy): the same go-back from wherever the Baton is,
+//!   refused once the new copy was In.
+//!
+//! A run that finds a number another run owns, or a copy it didn't start, first passes
+//! it to itself. Run R1 moves to B and may die at any step, and may leave one request to
+//! land late, as a lost reply's resend does. Run R2 is either Deploy again (toward B) or
+//! Discard and Deploy, started once R1 died, or a second runner moving to C beside R1,
+//! where either run may leave one request to land late.
+//!
+//! Beside them: the first Deploy's genesis take and start, resent and landing late;
+//! A or B away once and back, with its copy still running while away; and, while one is
+//! away, a person's Data Loss Confirmation going past it, which run R3 takes on its
+//! target, lands, starts, and later Deploys again (a pass to itself, then a start).
+//!
+//! Writes are bits of a Volume's data: a running copy writes, and a write to an In copy
+//! is a client's, acknowledged. A point is a snapshot: its own id and the writes it holds.
+//!
+//! Out of scope: the second Store (another Service birth has its own record, so it reads
+//! as a genesis refused on a Volume a Held record names), Retire, Mirrors beyond one
+//! pull into each slot, more than one Confirmation, and stops that don't end (they are
+//! `baton_local`'s).
+
+use std::fmt::Write as _;
+
+use ployz_core::baton::{
+    Confirmation, Fresh, Held, Ids, Kind, Mount, Number, Pass, Passed, Proof, Receipt, Record,
+    Skipped, Started, To,
+};
+use ployz_decide::baton::{
+    Begin, PassRefused, Start, Starter, Steps, Take, admit_start, begin_pass, end_pass, take,
+};
+use serde::{Deserialize, Serialize};
+use stateright::{Model, Property};
+
+use crate::harness::Variant;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+enum Server {
+    A,
+    B,
+    C,
+}
+
+const SERVERS: [Server; 3] = [Server::A, Server::B, Server::C];
+
+impl Server {
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Each Server's one Volume of the Service, which a Container there of the same name
+/// mounts: A's is the Volume the Service runs on, B's and C's are new Volumes a move or a
+/// failover lands from their Mirror slot.
+type Vol = Server;
+type Container = Server;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+enum Run {
+    /// The first Deploy, whose genesis started the Service on A.
+    R0,
+    R1,
+    R2,
+    /// A person's failover past a Server away.
+    R3,
+}
+
+/// A snapshot: its id, and the writes it holds.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+struct Point {
+    id: u8,
+    data: u8,
+}
+
+/// The one branch a Confirmation begins.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+struct Dlc;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Mesh {}
+
+impl Ids for Mesh {
+    type Machine = Server;
+    type Volume = Vol;
+    type Point = Point;
+    type Container = Container;
+    type Run = Run;
+    type Branch = Dlc;
+}
+
+const MAX_WRITES: u8 = 2;
+/// The snapshot each Mirror slot already holds.
+const WARM: Point = Point { id: 0, data: 1 };
+const MAX_PASSES: u8 = 8;
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct Host {
+    record: Option<Record<Mesh>>,
+    /// The writes the Volume holds.
+    data: u8,
+    newest: Option<Point>,
+    /// A's root, or B's and C's new Volume once it landed.
+    landed: bool,
+    /// B's and C's Mirror slot of A's Volume.
+    slot: Option<Point>,
+    running: bool,
+    /// The copy is In: clients write to it.
+    routed: bool,
+    /// A copy on this Volume was In since it landed, which the routes record: nothing goes
+    /// back from it.
+    served: bool,
+    away: bool,
+}
+
+/// A request a run sends to one Server.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum Request {
+    Pass(Pass<Mesh>),
+    Take(Proof<Mesh>, Run),
+    /// Pull A's newest point into the slot.
+    Pull,
+    Land,
+    Start(Number, Run),
+    In,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Goal {
+    To(Server),
+    /// Discard and Deploy: back to A.
+    Back,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Runner {
+    goal: Goal,
+    alive: bool,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct State {
+    hosts: [Host; 3],
+    r1: Runner,
+    r2: Option<Runner>,
+    /// R2 is a second runner beside R1, not one started after it died.
+    beside: bool,
+    /// One run's request, delayed to land later.
+    late: Option<(Server, Request)>,
+    late_kept: bool,
+    /// The first Deploy's genesis take, then its start, still to land late.
+    genesis: u8,
+    confirmation: Option<Confirmation<Mesh>>,
+    /// R3's steps: take, land, start, In, then a Deploy again: pass to itself, start.
+    r3: u8,
+    replayed: bool,
+    went_away: bool,
+    health_failed: bool,
+    writes: u8,
+    passes: u8,
+    next_point: u8,
+    /// Ghost: every client write acknowledged.
+    acked: u8,
+    /// Ghost: the writes the copy stopped last on the line that began at genesis held.
+    stopped_with: u8,
+    /// Ghost: a signed version or a Confirmation named the data a start takes since.
+    waived: bool,
+    /// Ghost: a first start under a number on data missing a write before the last stop.
+    started_short: bool,
+    /// Ghost: a start on data missing an acknowledged client write.
+    lost: bool,
+}
+
+impl State {
+    fn host(&self, server: Server) -> &Host {
+        self.hosts.get(server.index()).expect("a Server")
+    }
+
+    fn host_mut(&mut self, server: Server) -> &mut Host {
+        self.hosts.get_mut(server.index()).expect("a Server")
+    }
+
+    fn record(&self, server: Server) -> Option<&Record<Mesh>> {
+        self.host(server).record.as_ref()
+    }
+
+    fn held(&self, server: Server) -> Option<&Held<Mesh>> {
+        self.record(server).and_then(Record::held)
+    }
+
+    fn passed(&self, server: Server) -> Option<&Passed<Mesh>> {
+        match self.record(server) {
+            Some(Record::Passed(passed)) => Some(passed),
+            Some(Record::Held(_) | Record::Passing(_)) | None => None,
+        }
+    }
+
+    fn runner(&self, run: Run) -> Option<Runner> {
+        match run {
+            Run::R1 => Some(self.r1),
+            Run::R2 => self.r2,
+            Run::R0 | Run::R3 => None,
+        }
+    }
+
+    fn runner_mut(&mut self, run: Run) -> Option<&mut Runner> {
+        match run {
+            Run::R1 => Some(&mut self.r1),
+            Run::R2 => self.r2.as_mut(),
+            Run::R0 | Run::R3 => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Action {
+    /// A run sends its next request. `late` delays it to land later, as a lost request
+    /// the run sends again: one of R1's in Move, either run's beside the other.
+    Step {
+        run: Run,
+        late: bool,
+    },
+    /// The new copy passes its health check, or fails it.
+    Health {
+        run: Run,
+        ok: bool,
+    },
+    Die,
+    StartR2 {
+        goal: Goal,
+        beside: bool,
+    },
+    LateRequest,
+    LateGenesis,
+    Write(Server),
+    Away(Server),
+    Back(Server),
+    Confirm,
+    R3,
+    /// The Confirmation's take, replayed at C.
+    Replay,
+}
+
+/// One change to the rules or the runner, each a guard this model shows is needed.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Mutation {
+    /// A take admits a receipt naming another successor.
+    TakeAnyReceipt,
+    /// A take admits a Confirmation naming another target.
+    ConfirmationAnyTarget,
+    /// A pass of a number already passed admits another successor.
+    SecondSuccessor,
+    /// The runner goes back after the new copy was In.
+    BackAfterIn,
+    /// A pass drops the skipped holders.
+    DropSkipped,
+    /// A genesis is admitted where the Service was held before.
+    GenesisAgain,
+}
+
+/// Each scenario checks one slice of the product, which together is too large.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Scenario {
+    /// R1's move, its death, Deploy again or Discard and Deploy after it, one late
+    /// request, writes and a failed health check.
+    Move,
+    /// R1's move and a second runner moving to C beside it, one request landing late.
+    TwoRunners,
+    /// R1's move, A or B away and back, a Confirmation past it, R3's failover and its
+    /// replay at C.
+    Away,
+    /// R1's move and the first Deploy's genesis landing late.
+    LateGenesis,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BatonMesh {
+    scenario: Scenario,
+    variant: Variant<Mutation>,
+}
+
+impl BatonMesh {
+    fn has(self, mutation: Mutation) -> bool {
+        self.variant.proposal() == Some(mutation)
+    }
+
+    /// The request run `run` sends next toward `goal`, and the Server it goes to, as
+    /// the hand-over reads every record afresh. A second runner beside R1 passes a
+    /// number R1 fixed without owning it first, and takes on its own target.
+    fn next(self, state: &State, run: Run, goal: Goal) -> Option<(Server, Request)> {
+        let second = run == Run::R2 && state.beside;
+        let pass = |server: Server, number, to: To<Mesh>, point| {
+            let volume = match to {
+                To::Machine(successor) => successor,
+                To::Itself | To::Nobody => server,
+            };
+            Some((
+                server,
+                Request::Pass(Pass {
+                    number,
+                    to,
+                    run,
+                    volumes: vec![Mount { volume, point }],
+                }),
+            ))
+        };
+        let fresh = |held: &Held<Mesh>| {
+            held.started.is_empty() && held.volumes.iter().all(|mount| mount.point.is_some())
+        };
+        // The receipt a pass on the line left that its successor hasn't taken, and whether
+        // this run's pass made it.
+        let receipt =
+            SERVERS.into_iter().find_map(|giver| {
+                let passed = state.passed(giver)?;
+                let receipt = passed.receipt()?;
+                let taken = state.record(receipt.successor).is_some_and(|record| {
+                record.held().is_some_and(|held| held.number > receipt.number)
+                    || matches!(record, Record::Passed(passed) if passed.number > receipt.number)
+            });
+                (!taken && receipt.branch.is_none()).then(|| (receipt, passed.run == run))
+            });
+        let take = |receipt: Receipt<Mesh>| {
+            let at = match goal {
+                Goal::To(target) if second => target,
+                Goal::To(_) | Goal::Back => receipt.successor,
+            };
+            Some((at, Request::Take(Proof::Receipt(receipt), run)))
+        };
+        let holder = SERVERS.into_iter().find(|server| {
+            state
+                .held(*server)
+                .is_some_and(|held| held.branch.is_none())
+        });
+        let Some(holder) = holder else {
+            // Passed on: the successor takes with the giver's receipt.
+            return take(receipt?.0);
+        };
+        // A run whose own pass ended takes with its receipt, whatever else it reads.
+        if let Some((receipt, true)) = receipt {
+            return take(receipt);
+        }
+        let held = state.held(holder)?;
+        // Deploy again goes on toward wherever the Baton went; a move to a Server whose
+        // slot already became a Volume needs a new Mirror first, so the old copy starts.
+        let target = match goal {
+            Goal::To(target) if second => target,
+            Goal::To(target) if holder != Server::A && holder != target => holder,
+            Goal::To(target) if holder == Server::A && state.host(target).landed => Server::A,
+            Goal::To(target) => target,
+            Goal::Back => Server::A,
+        };
+        if holder != target && holder != Server::A {
+            // Nothing goes back once the new copy was In: it may be serving.
+            let serving = state.host(holder).served && !self.has(Mutation::BackAfterIn);
+            if second || serving {
+                return None;
+            }
+        }
+        // A run adopts a copy that runs where it is going, whoever started it.
+        if holder == target && state.host(holder).running {
+            let host = state.host(holder);
+            return (target == Server::A && !host.routed).then_some((holder, Request::In));
+        }
+        let owned = held.owner == run || (second && fresh(held));
+        if !owned || (holder != target && !held.started.is_empty()) {
+            return pass(holder, held.number, To::Itself, None);
+        }
+        if holder == target {
+            let host = state.host(holder);
+            if !host.landed {
+                return Some((holder, Request::Land));
+            }
+            if held.started.is_empty() {
+                return Some((holder, Request::Start(held.number, run)));
+            }
+            return pass(holder, held.number, To::Itself, None);
+        }
+        if holder != Server::A {
+            // The way back: A's Volume at the point A last fixed.
+            let point = state.host(Server::A).newest;
+            return pass(holder, held.number, To::Machine(Server::A), point);
+        }
+        if state.host(target).slot != held.volumes.first()?.point {
+            return Some((target, Request::Pull));
+        }
+        pass(holder, held.number, To::Machine(target), None)
+    }
+
+    /// Server `server` takes `request`, if it answers.
+    fn deliver(self, state: &mut State, server: Server, request: &Request) {
+        if state.host(server).away {
+            return;
+        }
+        match request {
+            Request::Pass(pass) => self.pass(state, server, pass),
+            Request::Take(proof, run) => self.take(state, server, proof, *run),
+            Request::Pull => {
+                let newest = state.host(Server::A).newest;
+                let host = state.host_mut(server);
+                if !host.landed {
+                    host.slot = newest;
+                }
+            }
+            Request::Land => {
+                // A slot lands only where a Held record names it from the slot's point.
+                let named = state
+                    .held(server)
+                    .and_then(|held| held.volumes.first())
+                    .and_then(|mount| mount.point);
+                let host = state.host_mut(server);
+                if let Some(point) = host
+                    .slot
+                    .filter(|slot| Some(*slot) == named && !host.landed)
+                {
+                    host.data = point.data;
+                    host.newest = Some(point);
+                    host.landed = true;
+                    host.slot = None;
+                }
+            }
+            Request::Start(number, run) => {
+                let host = state.host(server);
+                let start = Start {
+                    by: Starter::Run {
+                        number: *number,
+                        run: *run,
+                    },
+                    container: server,
+                    kind: Kind::Service,
+                    volumes: vec![(server, host.newest)],
+                    beside: None,
+                };
+                if host.running || !host.landed {
+                    return;
+                }
+                let Ok(admitted) = admit_start(state.record(server), &start) else {
+                    return;
+                };
+                let first = state
+                    .held(server)
+                    .is_some_and(|held| held.started.is_empty());
+                let data = host.data;
+                if admitted.branch.is_none()
+                    && !state.waived
+                    && first
+                    && data & state.stopped_with != state.stopped_with
+                {
+                    state.started_short = true;
+                }
+                if state.confirmation.is_none() && data & state.acked != state.acked {
+                    state.lost = true;
+                }
+                let host = state.host_mut(server);
+                host.record = Some(Record::Held(admitted));
+                host.running = true;
+            }
+            Request::In => {
+                let host = state.host_mut(server);
+                if host.running {
+                    host.routed = true;
+                    host.served = true;
+                }
+            }
+        }
+    }
+
+    fn pass(self, state: &mut State, server: Server, pass: &Pass<Mesh>) {
+        state.passes += 1;
+        let begun = match begin_pass(state.record(server), pass) {
+            Ok(Begin::Passing(passing)) => passing,
+            Err(PassRefused::PassedBy { .. }) if self.has(Mutation::SecondSuccessor) => {
+                let Some(Record::Passed(passed)) = state.record(server).cloned() else {
+                    return;
+                };
+                let To::Machine(successor) = pass.to else {
+                    return;
+                };
+                state.host_mut(server).record = Some(Record::Passed(Passed {
+                    successor: Some(successor),
+                    run: pass.run,
+                    volumes: vec![Mount {
+                        volume: successor,
+                        point: passed.volumes.first().and_then(|mount| mount.point),
+                    }],
+                    ..passed
+                }));
+                return;
+            }
+            Ok(Begin::Answer(_)) | Err(_) => return,
+        };
+        let host = state.host(server);
+        let landed = host.landed;
+        let on_line = begun.held.branch.is_none();
+        if host.running && on_line {
+            state.stopped_with = host.data;
+            state.waived = false;
+        }
+        if pass.volumes.iter().any(|mount| mount.point.is_some()) && on_line {
+            state.waived = true;
+        }
+        let point = Point {
+            id: state.next_point,
+            data: state.host(server).data,
+        };
+        let fixes = ployz_decide::baton::fixes_point(&begun) && landed;
+        if fixes {
+            state.next_point += 1;
+        }
+        let host = state.host_mut(server);
+        host.running = false;
+        host.routed = false;
+        if fixes {
+            host.newest = Some(point);
+        }
+        let mut ended = end_pass(
+            &begun,
+            &Steps::Done {
+                newest: fixes.then_some((server, point)).into_iter().collect(),
+            },
+        );
+        if self.has(Mutation::DropSkipped) {
+            match &mut ended {
+                Record::Held(held) => held.skipped.clear(),
+                Record::Passed(passed) => passed.skipped.clear(),
+                Record::Passing(_) => {}
+            }
+        }
+        host.record = Some(ended);
+    }
+
+    fn take(self, state: &mut State, server: Server, proof: &Proof<Mesh>, run: Run) {
+        let me = match proof {
+            Proof::Receipt(receipt) if self.has(Mutation::TakeAnyReceipt) => receipt.successor,
+            Proof::Confirmation(confirmation) if self.has(Mutation::ConfirmationAnyTarget) => {
+                confirmation.target
+            }
+            Proof::Genesis(_) | Proof::Receipt(_) | Proof::Confirmation(_) => server,
+        };
+        let record = if self.has(Mutation::GenesisAgain) && matches!(proof, Proof::Genesis(_)) {
+            None
+        } else {
+            state.record(server).cloned()
+        };
+        let request = Take {
+            proof: proof.clone(),
+            run,
+            me,
+        };
+        if let Ok(held) = take(record.as_ref(), &request) {
+            if matches!(proof, Proof::Confirmation(_)) {
+                state.waived = true;
+            }
+            state.host_mut(server).record = Some(Record::Held(held));
+        }
+    }
+
+    fn step(self, state: &mut State, run: Run, late: bool) -> Option<()> {
+        let runner = state.runner(run)?;
+        let (server, request) = self.next(state, run, runner.goal)?;
+        if late {
+            state.late_kept = true;
+            state.late = Some((server, request));
+        } else {
+            self.deliver(state, server, &request);
+        }
+        Some(())
+    }
+
+    /// The run whose new copy is running and not yet In, or In under a mutation.
+    fn checking(self, state: &State, run: Run) -> Option<Server> {
+        let runner = state.runner(run)?;
+        let Goal::To(target) = runner.goal else {
+            return None;
+        };
+        let host = state.host(target);
+        (runner.alive && state.held(target).is_some() && host.running && !host.routed)
+            .then_some(target)
+    }
+
+    fn r3(self, state: &mut State) {
+        let Some(confirmation) = state.confirmation.clone() else {
+            return;
+        };
+        let target = confirmation.target;
+        let step = state.r3;
+        state.r3 += 1;
+        let request = match step {
+            0 => Request::Take(Proof::Confirmation(confirmation), Run::R3),
+            1 => Request::Land,
+            2 | 5 => match state.held(target) {
+                Some(held) => Request::Start(held.number, Run::R3),
+                None => return,
+            },
+            3 => Request::In,
+            4 => match state.held(target) {
+                Some(held) => Request::Pass(Pass {
+                    number: held.number,
+                    to: To::Itself,
+                    run: Run::R3,
+                    volumes: vec![Mount {
+                        volume: target,
+                        point: None,
+                    }],
+                }),
+                None => return,
+            },
+            _ => return,
+        };
+        self.deliver(state, target, &request);
+    }
+
+    fn at_rest(self, state: &State) -> bool {
+        let mut actions = Vec::new();
+        self.actions(state, &mut actions);
+        actions.into_iter().all(|action| {
+            self.next_state(state, action)
+                .is_none_or(|next| next == *state)
+        })
+    }
+}
+
+impl Model for BatonMesh {
+    type State = State;
+    type Action = Action;
+
+    fn init_states(&self) -> Vec<State> {
+        let host = |server: Server| Host {
+            record: (server == Server::A).then(|| {
+                Record::Held(Held {
+                    number: Number::FIRST,
+                    branch: None,
+                    owner: Run::R0,
+                    volumes: vec![Mount {
+                        volume: Server::A,
+                        point: None,
+                    }],
+                    started: vec![Started {
+                        container: Server::A,
+                        kind: Kind::Service,
+                    }],
+                    skipped: Vec::new(),
+                    fault: None,
+                })
+            }),
+            data: if server == Server::A { 1 } else { 0 },
+            newest: (server == Server::A).then_some(WARM),
+            landed: server == Server::A,
+            slot: (server != Server::A).then_some(WARM),
+            running: server == Server::A,
+            routed: server == Server::A,
+            served: server == Server::A,
+            away: false,
+        };
+        vec![State {
+            hosts: SERVERS.map(host),
+            r1: Runner {
+                goal: Goal::To(Server::B),
+                alive: true,
+            },
+            r2: None,
+            beside: false,
+            late: None,
+            late_kept: false,
+            genesis: 2,
+            confirmation: None,
+            r3: 0,
+            replayed: false,
+            went_away: false,
+            health_failed: false,
+            writes: 0,
+            passes: 0,
+            next_point: 1,
+            acked: 1,
+            stopped_with: 1,
+            waived: false,
+            started_short: false,
+            lost: false,
+        }]
+    }
+
+    fn actions(&self, state: &State, actions: &mut Vec<Action>) {
+        if state.passes >= MAX_PASSES {
+            return;
+        }
+        for run in [Run::R1, Run::R2] {
+            let Some(runner) = state.runner(run) else {
+                continue;
+            };
+            if !runner.alive {
+                continue;
+            }
+            actions.push(Action::Step { run, late: false });
+            let lates = match self.scenario {
+                Scenario::Move => run == Run::R1,
+                Scenario::TwoRunners => true,
+                Scenario::Away | Scenario::LateGenesis => false,
+            };
+            if lates && !state.late_kept {
+                actions.push(Action::Step { run, late: true });
+            }
+            if self.checking(state, run).is_some() {
+                actions.push(Action::Health { run, ok: true });
+            }
+            let failing = SERVERS
+                .into_iter()
+                .find(|server| state.host(*server).running);
+            if let (Goal::To(target), Some(running)) = (runner.goal, failing)
+                && running == target
+                && self.scenario == Scenario::Move
+                && !state.health_failed
+                && (!state.host(target).served || self.has(Mutation::BackAfterIn))
+            {
+                actions.push(Action::Health { run, ok: false });
+            }
+        }
+        let scenario = self.scenario;
+        if scenario == Scenario::Move {
+            if state.r1.alive {
+                actions.push(Action::Die);
+            } else if state.r2.is_none() {
+                for goal in [Goal::To(Server::B), Goal::Back] {
+                    actions.push(Action::StartR2 {
+                        goal,
+                        beside: false,
+                    });
+                }
+            }
+        }
+        if state.late.is_some() {
+            actions.push(Action::LateRequest);
+        }
+        if scenario == Scenario::TwoRunners && state.r2.is_none() {
+            actions.push(Action::StartR2 {
+                goal: Goal::To(Server::C),
+                beside: true,
+            });
+        }
+        if scenario == Scenario::LateGenesis && state.genesis > 0 {
+            actions.push(Action::LateGenesis);
+        }
+        for server in SERVERS {
+            let host = state.host(server);
+            if scenario == Scenario::Move && host.running && !host.away && state.writes < MAX_WRITES
+            {
+                actions.push(Action::Write(server));
+            }
+            if scenario == Scenario::Away {
+                if !state.went_away && matches!(server, Server::A | Server::B) {
+                    actions.push(Action::Away(server));
+                }
+                if host.away {
+                    actions.push(Action::Back(server));
+                }
+            }
+        }
+        if state.confirmation.is_none() && SERVERS.into_iter().any(|s| state.host(s).away) {
+            actions.push(Action::Confirm);
+        }
+        if state.confirmation.is_some() && state.r3 < 6 {
+            actions.push(Action::R3);
+            if !state.replayed {
+                actions.push(Action::Replay);
+            }
+        }
+    }
+
+    fn next_state(&self, last: &State, action: Action) -> Option<State> {
+        let mut state = last.clone();
+        match action {
+            Action::Step { run, late } => self.step(&mut state, run, late)?,
+            Action::Health { run, ok } => {
+                if ok {
+                    let target = self.checking(&state, run)?;
+                    self.deliver(&mut state, target, &Request::In);
+                } else {
+                    state.health_failed = true;
+                    state.runner_mut(run)?.goal = Goal::Back;
+                }
+            }
+            Action::Die => state.r1.alive = false,
+            Action::StartR2 { goal, beside } => {
+                state.r2 = Some(Runner { goal, alive: true });
+                state.beside = beside;
+            }
+            Action::LateRequest => {
+                let (server, request) = state.late.take()?;
+                self.deliver(&mut state, server, &request);
+            }
+            Action::LateGenesis => {
+                state.genesis -= 1;
+                if state.genesis == 1 {
+                    // Local facts only: A's Volume is Ready, and named or not by A's record.
+                    let named = state
+                        .held(Server::A)
+                        .is_some_and(|held| held.volumes.iter().any(|m| m.volume == Server::A));
+                    let fresh = if named { Fresh::Taken } else { Fresh::Unnamed };
+                    let proof = Proof::Genesis(vec![(Server::A, fresh)]);
+                    self.deliver(&mut state, Server::A, &Request::Take(proof, Run::R0));
+                } else {
+                    self.deliver(
+                        &mut state,
+                        Server::A,
+                        &Request::Start(Number::FIRST, Run::R0),
+                    );
+                }
+            }
+            Action::Write(server) => {
+                let bit = 1 << (state.writes + 1);
+                state.writes += 1;
+                let host = state.host_mut(server);
+                host.data |= bit;
+                if host.routed {
+                    state.acked |= bit;
+                }
+            }
+            Action::Away(server) => {
+                state.went_away = true;
+                state.host_mut(server).away = true;
+            }
+            Action::Back(server) => state.host_mut(server).away = false,
+            Action::Confirm => {
+                let skipped = SERVERS.into_iter().find(|s| state.host(*s).away)?;
+                let (target, number, point) = match skipped {
+                    // B may hold the number after the one A passed it.
+                    Server::B => {
+                        let passed = state.passed(Server::A)?;
+                        (Server::A, passed.number, state.host(Server::A).newest?)
+                    }
+                    Server::A => {
+                        let held = state.held(Server::A)?;
+                        (Server::B, held.number, state.host(Server::B).slot?)
+                    }
+                    Server::C => return None,
+                };
+                state.confirmation = Some(Confirmation {
+                    branch: Dlc,
+                    target,
+                    skipped: Skipped {
+                        machine: skipped,
+                        number,
+                    },
+                    volumes: vec![Mount {
+                        volume: target,
+                        point: Some(point),
+                    }],
+                });
+            }
+            Action::R3 => self.r3(&mut state),
+            Action::Replay => {
+                state.replayed = true;
+                let confirmation = state.confirmation.clone()?;
+                self.deliver(
+                    &mut state,
+                    Server::C,
+                    &Request::Take(Proof::Confirmation(confirmation), Run::R3),
+                );
+            }
+        }
+        Some(state)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        let mut properties = vec![
+            Property::always(ONE_HOLDER, |_, state: &State| one_holder(state)),
+            Property::always(FORKS_SIGNED, |_, state: &State| forks_signed(state)),
+            Property::always(POINT_CARRIED, |_, state: &State| !state.started_short),
+            Property::always(NOTHING_LOST, |_, state: &State| !state.lost),
+            Property::always(PROGRESS, |model: &Self, state: &State| {
+                let quiet = state.confirmation.is_none()
+                    && !state.beside
+                    && SERVERS.into_iter().all(|s| !state.host(s).away);
+                !quiet
+                    || !model.at_rest(state)
+                    || SERVERS
+                        .into_iter()
+                        .filter(|s| state.host(*s).running)
+                        .count()
+                        == 1
+            }),
+            Property::sometimes("a move lands on B and goes In", |_, state: &State| {
+                let b = state.host(Server::B);
+                b.running && b.routed && !state.host(Server::A).running
+            }),
+        ];
+        properties.push(match self.scenario {
+            Scenario::Move => Property::sometimes(
+                "a move that failed its health check is back on A",
+                |_, state: &State| {
+                    state.health_failed
+                        && state.host(Server::A).running
+                        && state.held(Server::A).is_some_and(|held| held.number.0 > 3)
+                },
+            ),
+            Scenario::TwoRunners => {
+                Property::sometimes("the second runner moves to C", |_, state: &State| {
+                    state.host(Server::C).running
+                })
+            }
+            Scenario::Away => Property::sometimes(
+                "two copies run on two branches a Confirmation made",
+                |_, state: &State| {
+                    SERVERS
+                        .into_iter()
+                        .filter(|s| state.host(*s).running)
+                        .count()
+                        == 2
+                },
+            ),
+            Scenario::LateGenesis => {
+                Property::sometimes("the late genesis is refused", |_, state: &State| {
+                    state.genesis == 0 && state.host(Server::B).running
+                })
+            }
+        });
+        properties
+    }
+}
+
+/// M1: no two Servers hold one number on one branch.
+fn one_holder(state: &State) -> bool {
+    let holding = |server: Server| match state.record(server)? {
+        Record::Held(held) => Some((held.branch, held.number)),
+        Record::Passing(passing) => Some((passing.held.branch, passing.held.number)),
+        Record::Passed(_) => None,
+    };
+    SERVERS.into_iter().all(|left| {
+        SERVERS
+            .into_iter()
+            .filter(|right| *right > left)
+            .all(|right| holding(left).is_none() || holding(left) != holding(right))
+    })
+}
+
+/// M2: two copies run only on two branches, and the one on a Confirmation's branch names
+/// the other as skipped.
+fn forks_signed(state: &State) -> bool {
+    let running: Vec<Server> = SERVERS
+        .into_iter()
+        .filter(|s| state.host(*s).running)
+        .collect();
+    let [left, right] = running.as_slice() else {
+        return running.len() <= 1;
+    };
+    let (Some(l), Some(r)) = (state.held(*left), state.held(*right)) else {
+        return false;
+    };
+    let names = |held: &Held<Mesh>, other: Server| {
+        held.branch.is_some() && held.skipped.iter().any(|skipped| skipped.machine == other)
+    };
+    l.branch != r.branch && (names(l, *right) || names(r, *left))
+}
+
+const ONE_HOLDER: &str = "M1: each number is Held on at most one Server per branch";
+const FORKS_SIGNED: &str =
+    "M2: two copies run only on two branches a Confirmation made, the holder naming the other";
+const POINT_CARRIED: &str = "M3: a number's first start holds every write before the previous stop, unless a signed version or a Confirmation names its data";
+const NOTHING_LOST: &str =
+    "M4: no start loses a client's acknowledged write, short of a Confirmation";
+const PROGRESS: &str = "M5: with every Server answering, the runs end with one copy running";
+
+fn story(path: &[(State, Option<Action>)]) -> String {
+    let mut story = String::new();
+    let mut led_by: Option<Action> = None;
+    for (n, (state, action)) in path.iter().enumerate() {
+        let what = led_by.map_or_else(|| "start".to_owned(), |action| format!("{action:?}"));
+        led_by = *action;
+        let _ = writeln!(story, "{n:2}. {what}");
+        for server in SERVERS {
+            let host = state.host(server);
+            let record = match &host.record {
+                None => "-".to_owned(),
+                Some(Record::Held(held)) => format!(
+                    "Held {} {:?} by {:?} at {:?} started {} skipped {:?}",
+                    held.number.0,
+                    held.branch,
+                    held.owner,
+                    held.volumes.first().and_then(|m| m.point),
+                    held.started.len(),
+                    held.skipped.iter().map(|s| s.machine).collect::<Vec<_>>()
+                ),
+                Some(Record::Passing(passing)) => format!("Passing {}", passing.held.number.0),
+                Some(Record::Passed(passed)) => format!(
+                    "Passed {} {:?} to {:?}",
+                    passed.number.0, passed.branch, passed.successor
+                ),
+            };
+            let _ = writeln!(
+                story,
+                "    {server:?}: {record}; data={:#b} newest={:?} slot={:?}{}{}{}",
+                host.data,
+                host.newest,
+                host.slot,
+                if host.running { " running" } else { "" },
+                if host.routed { " In" } else { "" },
+                if host.away { " away" } else { "" },
+            );
+        }
+    }
+    story
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::{Narrated, breaks, check};
+    use stateright::Checker;
+
+    impl Narrated for BatonMesh {
+        fn story(&self, path: &[(State, Option<Action>)]) -> String {
+            story(path)
+        }
+    }
+
+    fn mutated(scenario: Scenario, mutation: Mutation) -> BatonMesh {
+        BatonMesh {
+            scenario,
+            variant: Variant::Proposed(mutation),
+        }
+    }
+
+    /// Every scenario keeps M1 to M5, and reaches every `sometimes`.
+    #[test]
+    fn three_servers_keep_one_holder_per_branch() {
+        for scenario in [
+            Scenario::Move,
+            Scenario::TwoRunners,
+            Scenario::Away,
+            Scenario::LateGenesis,
+        ] {
+            let checker = check(BatonMesh {
+                scenario,
+                variant: Variant::Shipped,
+            });
+            println!("{scenario:?}: {} states", checker.unique_state_count());
+            checker.assert_properties();
+        }
+    }
+
+    /// The second runner's take on C with A's receipt for B holds the number twice.
+    #[test]
+    fn a_take_needs_a_receipt_naming_its_server() {
+        breaks(
+            mutated(Scenario::TwoRunners, Mutation::TakeAnyReceipt),
+            ONE_HOLDER,
+        );
+    }
+
+    /// The Confirmation for A or B, replayed at C, holds its branch's number twice.
+    #[test]
+    fn a_confirmation_binds_its_target() {
+        breaks(
+            mutated(Scenario::Away, Mutation::ConfirmationAnyTarget),
+            ONE_HOLDER,
+        );
+    }
+
+    #[test]
+    fn a_number_has_one_successor() {
+        breaks(
+            mutated(Scenario::TwoRunners, Mutation::SecondSuccessor),
+            ONE_HOLDER,
+        );
+    }
+
+    /// Going back after In loses the client's write the new copy took.
+    #[test]
+    fn nothing_goes_back_once_in() {
+        breaks(mutated(Scenario::Move, Mutation::BackAfterIn), NOTHING_LOST);
+    }
+
+    /// The failover's Deploy again forgets the Server it went past, which still runs.
+    #[test]
+    fn every_pass_carries_the_skipped_holders() {
+        breaks(mutated(Scenario::Away, Mutation::DropSkipped), FORKS_SIGNED);
+    }
+
+    /// The first Deploy's genesis, landing after the move, starts a second copy on A.
+    #[test]
+    fn no_genesis_where_the_service_was_held() {
+        breaks(
+            mutated(Scenario::LateGenesis, Mutation::GenesisAgain),
+            FORKS_SIGNED,
+        );
+    }
+}

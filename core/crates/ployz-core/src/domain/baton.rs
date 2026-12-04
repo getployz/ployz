@@ -164,9 +164,11 @@ pub struct Pass<I: Ids> {
     pub number: Number,
     pub to: To<I>,
     pub run: I::Run,
-    /// The successor's Volumes, one for each the number holds, in its order. A pass to
-    /// itself that keeps its Volumes names them again; a pass to none names none.
-    pub volumes: Vec<I::Volume>,
+    /// The successor's Volumes, one for each the number holds, in its order; a pass to
+    /// none names none. A point is the one a signed version names for a Volume whose data
+    /// isn't this Server's own, as a go-back names the old Volume at its point; `None`
+    /// takes the point this pass fixes, or for a pass to another Server, the one it holds.
+    pub volumes: Vec<Mount<I>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
