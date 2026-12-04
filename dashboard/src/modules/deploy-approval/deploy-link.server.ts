@@ -8,6 +8,7 @@ import { protector, protectorOnly } from "#/modules/config-store/protected.serve
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, namesReview, pickedService, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
+import { deviceRuleCovers } from "#/modules/deploy-approval/signed-source.server";
 import { type Caller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import type { DeployReview } from "#/modules/proposals/proposal";
 import { askedDeployProposal, presentDeployProposal, reviewDeploy } from "#/modules/proposals/proposals.server";
@@ -64,9 +65,15 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   const pending = planned.kind === "refused" && isPending(planned.details);
   if (planned.kind === "refused" && !pending) return null;
   const plan = planned.kind === "plan" ? planned.plan : null;
+  const { rule } = command;
+  const ruled = rule === undefined ? [] : yield* readStore(caller.organization.id, { query: "rule", environment: command.environment, staged: true }).pipe(
+    Effect.map((view) => [...deviceRuleCovers(rule, view.sources)]),
+    Effect.catchTag("StoreRefused", () => Effect.succeed([])),
+  );
   // A Pending plan has nothing to sign yet: the approval page makes the value, then plans.
   const admits = planned.kind === "plan" ? admission({
-    plan: planned.plan, servers: planned.tap, source: planned.source, covered, rule: { kind: "none" },
+    plan: planned.plan, servers: planned.tap, source: planned.source, rule: { kind: "none" },
+    covered: new Set([...covered, ...ruled]),
     carriedPickBuilders: new Set((command.selected ?? []).map(pickedService)),
   })
     : { kind: "admit", source: false } as const;
