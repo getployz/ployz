@@ -167,11 +167,12 @@ pub(in crate::handlers) fn sign(
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
     let plan = plan?;
-    if unasked(matches) {
-        allowed(
-            &decision(store, &plan.environment, &plan.changes)?,
-            store.again().switch("yes"),
-        )?;
+    let decided = match unasked(matches) {
+        true => Some(decision(store, &plan.environment, &plan.changes)?),
+        false => None,
+    };
+    if let Some(decided) = &decided {
+        refused(decided)?;
     }
     let now = Timestamp::now();
     let seed = birth::seed();
@@ -258,9 +259,10 @@ pub(in crate::handlers) fn sign(
     let rule = source
         .as_ref()
         .map(|drafted| (&drafted.summary, drafted.change));
-    let signed_at = match unasked(matches) {
+    let signed_at = match decided.is_some() {
         true => {
-            headless((&approved, rule), store.again().switch("yes"))?;
+            let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
+            headless(chosen, (&approved, rule), store.again().switch("yes"))?;
             Timestamp::now()
         }
         false => consent(
@@ -715,14 +717,16 @@ pub(super) fn preview(
         .into_iter()
         .collect();
     let mut decision = decision(store, &plan.environment, &plan.changes)?;
-    if automatic_deploys.is_some_and(RuleChange::widens)
+    let keyed = silent::key(matches)?.is_some();
+    if keyed
+        && automatic_deploys.is_some_and(RuleChange::widens)
         && decision.effect == Effect::Allow
-        && silent::key(matches)?.is_some()
     {
         decision = keyed_rule();
     }
     Ok(Preview {
-        needs_yes: decision.effect == Effect::Allow
+        needs_yes: !keyed
+            && decision.effect == Effect::Allow
             && (!decision.chosen || automatic_deploys.is_some()),
         decision,
         automatic_deploys,
@@ -762,15 +766,9 @@ fn decision(
     }
 }
 
-fn allowed(decision: &Decision, yes: Rerun) -> Result<(), Error> {
+fn refused(decision: &Decision) -> Result<(), Error> {
     match decision.effect {
-        Effect::Allow if decision.chosen => Ok(()),
-        Effect::Allow => Err(Error::detailed(
-            RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
-            DEFAULT_ALLOW,
-            json!({ "decision": "allow", "rule": decision.rule }),
-        )
-        .hint(Hint::from(yes))),
+        Effect::Allow => Ok(()),
         Effect::Ask => Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!("{} A person approves it by link.", decision.said()),
@@ -793,6 +791,7 @@ fn allowed(decision: &Decision, yes: Rerun) -> Result<(), Error> {
 }
 
 fn headless(
+    chosen: bool,
     (approved, rule): (&[ApprovedChange], Option<(&RuleSummary, RuleChange)>),
     yes: Rerun,
 ) -> Result<(), Error> {
@@ -809,7 +808,15 @@ fn headless(
         ));
     }
     let Some((summary, change)) = rule else {
-        return Ok(());
+        return match chosen {
+            true => Ok(()),
+            false => Err(Error::detailed(
+                RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+                DEFAULT_ALLOW,
+                json!({ "decision": "allow" }),
+            )
+            .hint(Hint::from(yes))),
+        };
     };
     let services: Vec<&str> = (summary.services.iter())
         .map(|service| service.name.as_str())
