@@ -6,9 +6,8 @@ import { organization } from "#/modules/organization/tables";
 
 /**
  * The Organization's own permission rules, which `decide` weighs after the built-in ones. `environment_id` is a Config
- * Store Environment's ID, null for every Environment; `kind` is the kind of caller it binds, null for every kind;
- * `token_id` the one token it binds, set when the token is made and gone with it. One effect per action, place, kind
- * and token: setting another replaces it.
+ * Store Environment's ID, null for every Environment; `kind` is the kind of caller it binds, null for every kind. One
+ * effect per action, place and kind: setting another replaces it.
  */
 export const organizationPolicy = pgTable("organization_policy", {
   id: uuid("id").primaryKey().defaultRandom(),

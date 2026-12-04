@@ -9,8 +9,8 @@ import type { Caller } from "#/modules/identity/actor";
 import { placesOf, protectedPlaces } from "#/modules/config-store/environment-places.server";
 import { organizationToken, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { can, type MemberRole } from "#/modules/organization/permissions";
-import { ASKABLE, decide, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
+
+import { ASKABLE, decide, roleCanProtect, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
 import { organizationPolicy } from "#/modules/policy/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden, Validation } from "#/server/public-error";
@@ -26,10 +26,6 @@ const isStored = Schema.is(Schema.Struct({
   token: Schema.NullOr(Schema.String),
 }));
 
-/** Whether a rule's setter, by their role in its Organization now, can protect Environments: none once they left. */
-const protects = (role: MemberRole | null) => role !== null && can(role, "environments:protect");
-
-/** A rule's columns, with its setter's role in its Organization now. */
 const ruleColumns = {
   id: organizationPolicy.id, effect: organizationPolicy.effect, action: organizationPolicy.action, environment: organizationPolicy.environmentId,
   kind: organizationPolicy.kind, token: organizationPolicy.tokenId, setterRole: member.role,
@@ -48,7 +44,7 @@ export const organizationRules = (organizationId: string) => Effect.flatMap(Requ
       .from(organizationPolicy)
       .leftJoin(member, setter(organizationId))
       .where(eq(organizationPolicy.organizationId, organizationId));
-    return rows.flatMap(({ setterRole, ...row }): OrganizationRule[] => isStored(row) ? [{ ...row, protector: protects(setterRole) }] : []);
+    return rows.flatMap(({ setterRole, ...row }): OrganizationRule[] => isStored(row) ? [{ ...row, setterProtects: roleCanProtect(setterRole) }] : []);
   }).pipe(Effect.orDie),
 ));
 
@@ -147,7 +143,7 @@ export const listRules = Effect.fn("Policy.list")(function* (organizationId: str
   const places = yield* placesOf(organizationId, rows.flatMap((row) => row.environment === null ? [] : [row.environment]));
   return rows.flatMap(({ setterRole, ...row }): ListedRule[] => isStored(row) ? [{
     ...row,
-    protector: protects(setterRole),
+    setterProtects: roleCanProtect(setterRole),
     place: row.environment === null ? null : places.get(row.environment) ?? "removed",
     setAt: row.setAt.toISOString(),
   }] : []);
@@ -198,4 +194,12 @@ export const removeRule = Effect.fn("Policy.remove")(function* (caller: Caller, 
     .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)))
     .returning({ id: organizationPolicy.id });
   return removed.length > 0;
+});
+
+/** Lets token `token`, which `caller` made for Environment `environment`, deploy there without asking. */
+export const allowKeyDeploys = Effect.fn("Policy.allowKeyDeploys")(function* (caller: Caller, token: string, environment: string) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.insert(organizationPolicy).values({
+    organizationId: caller.organization.id, effect: "allow", action: "deploy", environmentId: environment, tokenId: token, createdByUserId: caller.userId,
+  });
 });

@@ -107,7 +107,6 @@ struct OrganizationRule {
     place: Option<String>,
     /// `full`, `agent` or `ci`, or none for every kind of login.
     kind: Option<String>,
-    /// The one token it binds, by name, set when an owner or admin made it.
     #[serde(default)]
     token: Option<String>,
     set_by: Option<String>,

@@ -655,7 +655,6 @@ it.live("a member's Deploy to a Protected Environment that only the page can fin
     expect(yield* admitted(id)).toBe(1);
   }));
 
-// Catches a CI key deploying to a Protected Environment unattended when no owner or admin allowed it there.
 it.live("a CI key's Deploy to a Protected Environment waits on someone who can protect it, unless an owner or admin made it", () =>
   Effect.gen(function* () {
     const { cluster, provided, owner, protect } = yield* deployable();

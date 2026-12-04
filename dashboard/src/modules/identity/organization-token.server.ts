@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { sha256Hex } from "#/lib/hash.server";
 import { and, asc, eq, gt, like } from "drizzle-orm";
 import { Effect } from "effect";
-import { decide } from "#/modules/policy/decide";
+import { decide, roleCanProtect } from "#/modules/policy/decide";
 import { type Caller, ciGrant, FULL_GRANT, grantLabel, type TokenGrant, type TokenKind } from "#/modules/identity/actor";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { placesOf } from "#/modules/config-store/environment-places.server";
@@ -11,8 +11,7 @@ import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
-import { organizationPolicy } from "#/modules/policy/tables";
-import { organizationRules } from "#/modules/policy/rules.server";
+import { allowKeyDeploys, organizationRules } from "#/modules/policy/rules.server";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
 import { DAY_MS } from "#/lib/time-range";
@@ -130,18 +129,12 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
   if (input.secretHash === undefined) {
     return yield* new Validation({ message: "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci --env ENV`.", userFacing: true });
   }
-  const secretHash = input.secretHash;
-  // An owner or admin making a key for one Environment answers ahead for its deploys there, Protected or not.
-  const answersAhead = input.environment !== undefined && decide({ ...caller, support: null }, "environments:protect").effect === "allow";
+  const { secretHash, environment } = input;
   const database = yield* Database;
   // A CI key's token is the one the key derives, which Cloud never sees: only its hash is kept.
   const minted = yield* database.transaction(Effect.gen(function* () {
     const inserted = yield* insertToken(row, secretHash);
-    if (inserted === null || !answersAhead) return inserted;
-    const { drizzle } = yield* Database;
-    yield* drizzle.insert(organizationPolicy).values({
-      organizationId: caller.organization.id, effect: "allow", action: "deploy", environmentId: input.environment?.id, tokenId: inserted.id, createdByUserId: caller.userId,
-    });
+    if (inserted !== null && environment !== undefined && roleCanProtect(caller.role)) yield* allowKeyDeploys(caller, inserted.id, environment.id);
     return inserted;
   })).pipe(Effect.orDie);
   if (minted === null) return yield* new Validation({ message: "Ployz Cloud already knows this key. No changes made.", userFacing: true });
@@ -244,7 +237,7 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
     .orderBy(asc(organizationToken.createdAt), asc(organizationToken.id));
   const places = yield* placesOf(caller.organization.id, tokens.flatMap((token) => token.environmentId === null ? [] : [token.environmentId]));
   const answeredAhead = new Set((yield* organizationRules(caller.organization.id))
-    .flatMap((rule) => rule.token !== null && rule.effect === "allow" && rule.action === "deploy" && rule.protector ? [rule.token] : []));
+    .flatMap((rule) => rule.token !== null && rule.effect === "allow" && rule.action === "deploy" && rule.setterProtects ? [rule.token] : []));
   const devices = yield* database.drizzle
     .select({ id: session.id, createdAt: session.createdAt, expiresAt: session.expiresAt })
     .from(session)

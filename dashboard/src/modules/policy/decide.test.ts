@@ -110,7 +110,7 @@ describe("decide on a change", () => {
 
 describe("decide with the Organization's rules", () => {
   const rule = (effect: OrganizationRule["effect"], action: OrganizationRule["action"], environment: string | null = null, kind: OrganizationRule["kind"] = null): OrganizationRule =>
-    ({ id: `${effect}-${action}`, effect, action, environment, kind, token: null, protector: true });
+    ({ id: `${effect}-${action}`, effect, action, environment, kind, token: null, setterProtects: true });
   const ci: Who = { ...member("owner", FULL_GRANT), via: "cli" };
   const at = (environment: string, rules: ReadonlyArray<OrganizationRule>) => ({ lands: { environment }, approver: true, rules });
 
@@ -135,7 +135,7 @@ describe("decide with the Organization's rules", () => {
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_PRODUCTION, allow)).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true }).effect).toBe("allow");
-    const leftAdmin = [{ ...rule("allow", "deploy", SHOP_STAGING, "agent"), protector: false }];
+    const leftAdmin = [{ ...rule("allow", "deploy", SHOP_STAGING, "agent"), setterProtects: false }];
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, leftAdmin), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("deny", "deploy", null, "agent")])).effect).toBe("deny");
@@ -155,7 +155,7 @@ describe("decide with the Organization's rules", () => {
     });
 
     it("asks again once its maker can't protect it, for another token, or through an agent", () => {
-      expect(decide(key, "deploy", production([{ ...allow, protector: false }]))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide(key, "deploy", production([{ ...allow, setterProtects: false }]))).toMatchObject({ effect: "ask", who: "protector" });
       expect(decide({ ...key, credential: { kind: "token", id: "other", grant: ciGrant(SHOP_PRODUCTION), made: "cli" } }, "deploy", production(allowed)).effect).toBe("ask");
       expect(decide({ ...key, via: "agent" }, "deploy", production(allowed)).effect).toBe("ask");
       expect(decide({ ...member("member", ciGrant(SHOP_PRODUCTION)), via: "cli" }, "deploy", production(allowed))).toMatchObject({ effect: "ask", who: "protector" });
