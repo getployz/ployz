@@ -57,8 +57,8 @@ export async function runVolume(
   // A resize reads the Deployments before it asks the Servers, so its record of a Volume no Server holds can name them.
   const deployments = run.kind === "resize" ? await step.run("01-deployments", () => runEffect(runDeploymentsSeen(run, runId))) : null;
   const observed = run.kind === "release" ? await observeRelease(steps) : await step.run("01-observe", () => runEffect(observeMembers(run, runId)));
-  const members = observed.filter((member) => !spared(run, member));
-  const unasked = observed.filter((member) => spared(run, member)).map((member) => member.machine);
+  const members = observed.filter((member) => !silentUnstarted(run, member));
+  const unasked = observed.filter((member) => silentUnstarted(run, member)).map((member) => member.machine);
   if (run.kind === "deploy") throw new NonRetriableError(`run ${run.id} is a Deploy's lane, not a volume run`);
   const unconfirmed = unconfirmedDelete(run);
   if (unconfirmed !== null) {
@@ -112,7 +112,7 @@ async function observeRelease(steps: RunSteps): Promise<Member[]> {
   for (let check = 0; ; check += 1) {
     const observed: Member[] = await step.run(check === 0 ? "01-observe" : `01-observe-${check}`, () => runEffect(observeMembers(run, runId)));
     const members = await floor(steps, observed, check);
-    const silent = members.filter((member) => !member.answered && !spared(run, member));
+    const silent = members.filter((member): member is Exclude<Member, AnsweredMember> => !member.answered && !silentUnstarted(run, member));
     const wait = FORWARD_WAITS[check];
     if (silent.length === 0 || silent.some((member) => member.lack !== undefined) || wait === undefined) return members;
     const servers = silent.map((member) => member.machine.name).join(" and ");
@@ -121,13 +121,9 @@ async function observeRelease(steps: RunSteps): Promise<Member[]> {
   }
 }
 
-/**
- * The silent destination of the uncommitted Move a release ends. That Move never told it to start, so it holds at most a
- * slot, and the release goes back without it; one last seen holding a root is waited for as any other.
- */
-const spared = (run: RunContext, member: Member): member is Exclude<Member, AnsweredMember> =>
+const silentUnstarted = (run: RunContext, member: Member) =>
   run.kind === "release" && !member.answered && member.lack === undefined && member.lastRoot !== true
-  && run.args.destination === member.machine.id;
+  && run.args.unstarted === member.machine.id;
 
 /**
  * A release raises every copy's floor to its own gen before it plans, so the run it took over can switch nothing more.
@@ -158,9 +154,9 @@ const fail = ({ step, runEffect, run, runId }: RunSteps, id: string, message: st
 class Stale extends NonRetriableError {}
 
 /** A failure past the rounds ends the run and releases what it left in flight; a Stale run has nothing left to release. */
-const release = ({ step, runEffect, run, runId }: RunSteps, id: string, error: Error, destination?: MachineId): Promise<never> => {
+const release = ({ step, runEffect, run, runId }: RunSteps, id: string, error: Error, unstarted?: MachineId): Promise<never> => {
   if (error instanceof Stale) return Promise.reject(error);
-  return step.run(id, () => runEffect(failAndRelease(run, runId, error.message, destination))).then(() => {
+  return step.run(id, () => runEffect(failAndRelease(run, runId, error.message, unstarted))).then(() => {
     throw new NonRetriableError(error.message);
   });
 };
@@ -880,8 +876,8 @@ async function moveVolume(steps: RunSteps, phase: PhaseOf<"move">, epoch: number
       ? null
       : started.at === undefined ? `${service} was stopped about ${stopped} (its start was retried)` : `${service} was stopped ${stopped}`;
   } catch (error) {
-    // B becomes the writer only through the commit, so a Move that began with B holding no root leaves it a copy to spare.
-    return release(steps, "09-failed", error instanceof Error ? error : new Error(String(error)), phase.start === "start" ? undefined : B.id);
+    const targetHoldsRoot = phase.start === "start";
+    return release(steps, "09-failed", error instanceof Error ? error : new Error(String(error)), targetHoldsRoot ? undefined : B.id);
   }
   await finish(steps, "09-finish", doneMessage(downtime, stays));
   return { runId: run.id, moved: B.name };

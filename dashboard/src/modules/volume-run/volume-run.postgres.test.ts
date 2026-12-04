@@ -1849,7 +1849,6 @@ describe("volume runs", () => {
       expect(containers.filter((container) => container.running)).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);
     });
 
-    // Catches a Move whose B dies during the final copy leaving the Service stopped on A until B answers again.
     it("releases back to A at once when B stops answering during the final copy, and keeps B's copy", async () => {
       await execute(await move(), "run-1", [{ id: "06-final-pull", handler: () => { throw new Error("set_volume_copy on fsn-2: unavailable: target Machine RPC timed out"); } }]);
       const { rows: [moved, release] } = await harness.pool.query("select id, kind, state, phase from volume_run order by gen");
