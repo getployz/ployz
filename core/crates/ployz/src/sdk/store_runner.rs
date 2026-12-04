@@ -13,6 +13,7 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
 use ployz_agent_tools::{LogText, SealedValues, Withheld};
+use ployz_core::authority::SourceBuilt;
 use ployz_core::{
     ContainerId, ContainerRuntimeObservation, DeployOperation, DeployOutcome, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, LastRun, MachineId, MachineName, Operator,
@@ -453,6 +454,21 @@ impl Run {
         }
     }
 
+    /// Keep each Server's answer for the signed source it built, so a later drain or move
+    /// of the image still admits. Failing to keep them costs only that.
+    async fn keep_source_built(&self, built: BTreeMap<ServiceName, SourceBuilt>) {
+        if built.is_empty() {
+            return;
+        }
+        let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
+        let stored = self
+            .store_call(move |store| store.keep_source_built(&deployment, &runner, &built))
+            .await;
+        if let Err(error) = stored {
+            tracing::warn!(%error, "could not keep the source builds the Servers made");
+        }
+    }
+
     /// Claim the Deployment, with the Intent's options this runner plans it with,
     /// driving it as `operator`.
     async fn claim(&self, operator: Operator) -> Result<Claimed, RpcError> {
@@ -519,6 +535,7 @@ impl Run {
             .options
             .signed
             .extend(rules.services().cloned());
+        let mut source_built = BTreeMap::new();
         let prepared = if targets.is_empty() && built.is_empty() {
             self.steps().start(StepName::Planning, None, now_ms());
             self.renewing(session.plan(claimed.intent), || {
@@ -534,6 +551,9 @@ impl Run {
                         steps.start(StepName::Planning, None, at);
                     }
                     receipts.extend(built);
+                    source_built.extend(receipts.iter().filter_map(|(service, receipt)| {
+                        Some((service.clone(), receipt.source.as_deref()?.clone()))
+                    }));
                     rules = rule_proofs(session, &claimed, &receipts, self).await;
                     registry_proofs(&claimed, &mut rules);
                     claimed
@@ -593,6 +613,7 @@ impl Run {
             )
             .await;
         self.keep_verified(&issued).await;
+        self.keep_source_built(source_built).await;
         let (outcome, progress, mut warnings) = match outcome {
             Ok(outcome) => outcome,
             Err(error) => return self.runtime_failed(error).await,
@@ -920,6 +941,19 @@ impl Run {
                 ..PreparationInput::default()
             };
             target.input(&mut input);
+            if let Some(pinned) = claimed.ran.get(service)
+                && let Some(source) = &pinned.ran.source
+            {
+                input.source = Some(ployz_build::remote::SourceBuild {
+                    namespace: claimed.intent.namespace.clone(),
+                    service: service.clone(),
+                    source: source.clone(),
+                    versions: pinned.versions.clone(),
+                    deployment: input.deployment.clone(),
+                    platforms: Vec::new(),
+                    reader: self.reader.clone(),
+                });
+            }
             starts.push(now_ms());
             let running = match session.build(input, None) {
                 Ok(running) => running,
@@ -1038,7 +1072,7 @@ impl Run {
                 } else {
                     BuildStatus::Built
                 };
-                (status, None, Ok(receipt))
+                (status, None, Ok(*receipt))
             }
             Ok(BuildOutcome::Queued) => {
                 let error = RpcError::internal("No Server started the build");

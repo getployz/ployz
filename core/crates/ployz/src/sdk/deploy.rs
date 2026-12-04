@@ -137,10 +137,13 @@ impl PreparedDeploy {
             .iter()
             .filter_map(|built| Some((built.name.clone(), built.free.clone()?)))
             .collect();
-        let client = crate::deploy::Approved::new(
-            client,
-            crate::deploy::Approvals::signed(versions, rules).with_free(free),
-        );
+        let mut approvals = crate::deploy::Approvals::signed(versions, rules).with_free(free);
+        for built in &retained {
+            if let Some(source) = &built.source {
+                approvals.note_source_built(built.name.clone(), source.clone());
+            }
+        }
+        let client = crate::deploy::Approved::new(client, approvals);
         let started = client.started_replicas();
         let preview = self.preview.clone();
         let token = cancel.clone();

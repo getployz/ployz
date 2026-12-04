@@ -335,13 +335,6 @@ impl Approvals {
 
     /// Hand each creation of `service` that runs the image `built` names that build, and
     /// the versions that sign its source.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the runner calls it once it builds a signed source"
-        )
-    )]
     pub(crate) fn note_source_built(&mut self, service: ServiceName, built: SourceBuilt) {
         self.built.insert(service, built);
     }

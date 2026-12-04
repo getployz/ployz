@@ -155,7 +155,7 @@ pub enum Outcome {
     Source {
         machine_id: MachineId,
         image: BuiltImage,
-        built: ployz_core::authority::SourceBuilt,
+        built: Box<ployz_core::authority::SourceBuilt>,
     },
     Validated {
         machine_id: MachineId,

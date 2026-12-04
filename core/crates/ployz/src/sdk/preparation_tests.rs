@@ -1747,6 +1747,7 @@ async fn one_image_build_returns_the_receipt_prepare_reuses() {
     let crate::sdk::BuildOutcome::Built { receipt, .. } = built else {
         panic!("an admitted build must finish with a receipt: {built:?}");
     };
+    let receipt = *receipt;
     assert_eq!(
         receipt.image.reference,
         format!("sha256:{}", "1".repeat(64))
@@ -2081,6 +2082,7 @@ async fn an_outside_build_reuses_a_held_unchanged_image_and_never_builds() {
     else {
         panic!("an admitted build must finish with a receipt");
     };
+    let receipt = *receipt;
     let deployment = input(&root, vec![git("one", "dockerfile")]).deployment;
     let outside = |commit: &str, receipt: Option<crate::sdk::BuildReceipt>| {
         session.outside_build(crate::sdk::OutsideBuildInput {
@@ -2719,6 +2721,7 @@ async fn an_outside_build_reuses_an_image_only_where_every_service_running_it_ca
     else {
         panic!("an admitted build must finish with a receipt");
     };
+    let receipt = *receipt;
     let app = ServiceName::parse("app").unwrap();
     let outside = |worker: &str| {
         let deployment =

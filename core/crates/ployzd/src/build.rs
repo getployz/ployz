@@ -792,7 +792,7 @@ fn source_image(
         Ok(Some(built)) => Outcome::Source {
             machine_id,
             image,
-            built,
+            built: Box::new(built),
         },
         Ok(None) => failed(Stage::Output, "the signed source has no canonical form"),
         Err(error) => failed(

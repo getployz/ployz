@@ -20,7 +20,10 @@ pub enum BuildOutcome {
     Queued,
     /// The build finished; its receipt identifies the image. `reused`: an earlier
     /// image of the same build inputs served it, and nothing was built.
-    Built { receipt: BuildReceipt, reused: bool },
+    Built {
+        receipt: Box<BuildReceipt>,
+        reused: bool,
+    },
 }
 
 /// Build the one Service; withdraw it as `Queued` if no Build Machine admits
@@ -78,7 +81,7 @@ pub(super) async fn run(
                         .iter()
                         .any(|reused| reused.image == receipt.image)
                 }),
-                receipt,
+                receipt: Box::new(receipt),
             })
             .ok_or_else(|| RpcError::invalid_argument("Build produced no receipt")),
         Err(PreparationError::Build(crate::build::Error::Withdrawn)) => Ok(BuildOutcome::Queued),

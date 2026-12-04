@@ -523,11 +523,18 @@ pub(super) async fn execute_source(
         {
             SourceCompletion::Built {
                 image,
-                built,
+                built: *built,
                 stream: Arc::new(Mutex::new(responses)),
             }
         }
-        outcome => SourceCompletion::Failed(
+        outcome @ (Outcome::CapabilitiesChecked { .. }
+        | Outcome::Images { .. }
+        | Outcome::FreeImages { .. }
+        | Outcome::Source { .. }
+        | Outcome::Validated { .. }
+        | Outcome::Published { .. }
+        | Outcome::Failed { .. }
+        | Outcome::Unknown { .. }) => SourceCompletion::Failed(
             RemoteBuildFailure::try_from(outcome)
                 .map(|failure| failure.with_work(evidence.clone()))
                 .unwrap_or_else(|_| {
