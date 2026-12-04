@@ -439,6 +439,7 @@ pub fn approve_push_rule(store: &ConfigStore, who: &Actor) {
                     rule,
                     births: Default::default(),
                     prior: None,
+                    withdrawals: Vec::new(),
                 }),
             }),
             &permitted,
