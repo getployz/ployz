@@ -745,6 +745,54 @@ struct WithApproved<'a> {
     approved: &'a [ployz_core::authority::ApprovedChange],
     #[serde(skip_serializing_if = "Option::is_none")]
     forgot: Option<&'a forget::Forgot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prune: Option<&'static str>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    unanswered: BTreeSet<String>,
+}
+
+impl<'a> WithApproved<'a> {
+    fn of(
+        view: &'a DeploymentView,
+        approved: &'a [ployz_core::authority::ApprovedChange],
+        forgot: Option<&'a forget::Forgot>,
+    ) -> Self {
+        let deploy_warnings = || {
+            view.deployment.warnings.iter().filter_map(|warning| {
+                let ployz_store::DeploymentWarning::Deploy { warning } = warning else {
+                    return None;
+                };
+                Some(warning)
+            })
+        };
+        let left: BTreeSet<String> = deploy_warnings()
+            .filter_map(ployz_core::DeployWarning::left_running)
+            .map(|(_, _, machine, _)| machine.to_owned())
+            .collect();
+        let incomplete = view.deployment.prune
+            && view.deployment.services.is_empty()
+            && (view.preview.as_ref()).is_some_and(|preview| {
+                preview.prune_refusal == Some(ployz_core::PruneRefusal::IncompleteSnapshot)
+            });
+        let skipped = incomplete || !left.is_empty();
+        let unanswered = if skipped {
+            let gaps = (view.preview.iter())
+                .flat_map(|preview| preview.warnings.iter())
+                .chain(deploy_warnings())
+                .filter_map(ployz_core::DeployWarning::observation_gap)
+                .map(|(_, gap)| gap.machine_name.to_string());
+            left.into_iter().chain(gaps).collect()
+        } else {
+            BTreeSet::new()
+        };
+        Self {
+            view,
+            approved,
+            forgot,
+            prune: skipped.then_some("skipped"),
+            unanswered,
+        }
+    }
 }
 
 impl Shipped {
@@ -752,11 +800,7 @@ impl Shipped {
         if let Some(skipped) = prune_skipped(&self.view.deployment, self.view.preview.as_ref()) {
             ui::warn(skipped);
         }
-        let result = WithApproved {
-            view: &self.view,
-            approved: &self.approved,
-            forgot: self.forgot.as_ref(),
-        };
+        let result = WithApproved::of(&self.view, &self.approved, self.forgot.as_ref());
         let next = Next::new(&result, Some(self.hint));
         let done = if self.presented {
             out.reply(&next, || say_unserved(&self.view))?
@@ -2661,7 +2705,7 @@ fn service_outcome_lines(
 #[cfg(test)]
 mod tests {
     use super::{
-        Tone, matched, open_events, provenance, prune_line, prune_skipped, row_lines,
+        Tone, WithApproved, matched, open_events, provenance, prune_line, prune_skipped, row_lines,
         service_outcome_lines, ships_all, status_tone, status_word, step_lines, undecided,
         unserved_outcome_lines, untargeted_lines,
     };
@@ -3165,6 +3209,7 @@ mod tests {
                 container_id: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
                 machine: "edge".to_owned(),
                 reason: "edge did not answer".to_owned(),
+                unrouted: false,
             },
         }];
         let lines = step_lines(&view);
@@ -3178,5 +3223,48 @@ mod tests {
         };
         assert_eq!(reads("stopping_old web").as_deref(), Some("not seen gone"));
         assert_eq!(reads("stopping_old api").as_deref(), Some("left running"));
+    }
+
+    #[test]
+    fn json_says_prune_was_skipped_and_names_the_servers_that_did_not_answer() {
+        let mut view: ployz_store::DeploymentView = serde_json::from_value(serde_json::json!({
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "environment_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "number": 7,
+            "status": "applied", "saved": 1, "services": [], "remove": false, "admitted_at": 1, "in_flight": false,
+            "environment": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "project": "shop", "name": "production", "revision": 1},
+            "namespace": "shop-production", "preview": null, "builds": [], "runtime_names": {}, "nodes": []
+        }))
+        .unwrap();
+        let result = |view: &ployz_store::DeploymentView| {
+            serde_json::to_value(WithApproved::of(view, &[], None)).unwrap()
+        };
+        assert_eq!(result(&view).get("prune"), None);
+        assert_eq!(result(&view).get("unanswered"), None);
+        view.deployment.warnings = vec![ployz_store::DeploymentWarning::Deploy {
+            warning: ployz_core::DeployWarning::LeftRunning {
+                service: "shop-production/api".parse().unwrap(),
+                container_id: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
+                machine: "edge".to_owned(),
+                reason: "edge did not answer".to_owned(),
+                unrouted: false,
+            },
+        }];
+        view.deployment.prune = true;
+        view.preview = Some(
+            serde_json::from_value(serde_json::json!({
+                "namespace": "shop-production", "operations": [], "would_remove": [],
+                "preserved_volumes": [], "prune_refusal": "incomplete_snapshot",
+                "warnings": [{
+                    "type": "observation_omitted", "kind": "container", "machine_id": "d".repeat(32),
+                    "gap": {"machine_name": "fsn-2", "reason": "down"}
+                }]
+            }))
+            .unwrap(),
+        );
+        let result = result(&view);
+        assert_eq!(result.get("prune"), Some(&serde_json::json!("skipped")));
+        assert_eq!(
+            result.get("unanswered"),
+            Some(&serde_json::json!(["edge", "fsn-2"]))
+        );
     }
 }

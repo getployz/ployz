@@ -86,7 +86,7 @@ impl Retiring {
 
     pub(super) fn abandon(&self, progress: &Progress, report: &super::report::Report<'_>) {
         for retirement in std::mem::take(&mut *self.0.lock().expect("retiring lock")) {
-            report.unfinished_removal(
+            report.unfinished_retirement(
                 progress,
                 &retirement.copy,
                 retirement.running,
@@ -139,7 +139,7 @@ impl Retiring {
                         };
                         if let Some(left) = left {
                             left_any.store(true, std::sync::atomic::Ordering::Relaxed);
-                            report.unfinished_removal(progress, copy, known_running, left);
+                            report.unfinished_retirement(progress, copy, known_running, left);
                         }
                     }),
             )

@@ -1955,7 +1955,15 @@ pub(super) async fn reported_warnings<C: MachineOperations>(
 
 pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> String {
     format!(
-        "{} copy {} left running on {machine} ({reason}). The next deploy cleans it up.",
+        "{} copy {} left running on {machine} and may still serve the old version ({reason}). The next deploy cleans it up.",
+        api(),
+        &copy.as_str()[..12]
+    )
+}
+
+pub(super) fn left_unrouted(copy: &ContainerId, machine: &str, reason: &str) -> String {
+    format!(
+        "{} copy {} left running on {machine}, no longer serving ({reason}). The next deploy removes it.",
         api(),
         &copy.as_str()[..12]
     )
@@ -3939,7 +3947,7 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
-        "an applied Deploy that left a copy running exits partial: {outcome:?}"
+        "the new copies serve; the cut-off owner keeps its old copy out of traffic: {outcome:?}"
     );
     assert_eq!(
         client.rotation(&two),
@@ -3948,10 +3956,7 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
     );
     assert_eq!(
         warnings,
-        [
-            left_running(&one, "machine-1", "machine-1 did not answer"),
-            mixed_after_return("machine-1"),
-        ]
+        [left_unrouted(&one, "machine-1", "machine-1 did not answer")]
     );
     client.assert_done();
 }

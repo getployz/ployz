@@ -135,7 +135,7 @@ impl<'a> Report<'a> {
         error: RpcError,
     ) {
         let (reason, _) = self.failed_on(machine_id, error);
-        self.name_left(progress, service, machine_id, container_id, reason);
+        self.name(progress, service, machine_id, container_id, reason, true);
     }
 
     /// A copy this run couldn't remove, for `reason`, which keeps running.
@@ -147,11 +147,24 @@ impl<'a> Report<'a> {
         container_id: ContainerId,
         reason: String,
     ) {
+        self.name(progress, service, machine_id, container_id, reason, false);
+    }
+
+    fn name(
+        &self,
+        progress: &Progress,
+        service: &QualifiedService,
+        machine_id: MachineId,
+        container_id: ContainerId,
+        reason: String,
+        unrouted: bool,
+    ) {
         progress.warn(DeployWarning::LeftRunning {
             service: service.clone(),
             container_id,
             machine: self.machine_name(&machine_id),
             reason,
+            unrouted,
         });
     }
 
@@ -174,8 +187,29 @@ impl<'a> Report<'a> {
         running: bool,
         left: Left,
     ) {
+        self.unfinished(progress, copy, running, left, false);
+    }
+
+    pub(super) fn unfinished_retirement(
+        &self,
+        progress: &Progress,
+        copy: &cleanup::Copy,
+        running: bool,
+        left: Left,
+    ) {
+        self.unfinished(progress, copy, running, left, true);
+    }
+
+    fn unfinished(
+        &self,
+        progress: &Progress,
+        copy: &cleanup::Copy,
+        running: bool,
+        left: Left,
+        unrouted: bool,
+    ) {
         if running {
-            self.leave_running(progress, copy, left);
+            self.left(progress, copy, left, unrouted);
         } else {
             let (reason, _) = self.explain(copy, left);
             progress.warn(DeployWarning::CleanupUnconfirmed {
@@ -190,13 +224,21 @@ impl<'a> Report<'a> {
     /// A Machine that was cut off or powered off can route the copy again once
     /// it is back, so the report names each one.
     pub(super) fn leave_running(&self, progress: &Progress, copy: &cleanup::Copy, left: Left) {
+        self.left(progress, copy, left, false);
+    }
+
+    fn left(&self, progress: &Progress, copy: &cleanup::Copy, left: Left, unrouted: bool) {
         let (reason, away) = self.explain(copy, left);
         progress.warn(DeployWarning::LeftRunning {
             service: copy.service.clone(),
             container_id: copy.container_id,
             machine: self.machine_name(&copy.machine_id),
             reason,
+            unrouted,
         });
+        if unrouted {
+            return;
+        }
         for machine in away {
             progress.warn(DeployWarning::MixedAfterReturn {
                 machine: self.machine_name(&machine),
