@@ -58,14 +58,10 @@ impl CheckedIn {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(untagged)]
-pub(super) enum CheckIns {
-    Every {
-        builds: Vec<CheckedIn>,
-        #[serde(default)]
-        failed: Vec<Unstartable>,
-    },
-    One(Box<CheckedIn>),
+pub(super) struct CheckIns {
+    pub(super) builds: Vec<CheckedIn>,
+    /// The builds the run took that failed before they could start.
+    pub(super) failed: Vec<Unstartable>,
 }
 
 /// A build the run took that Cloud failed before it could start, and why.
@@ -73,16 +69,6 @@ pub(super) enum CheckIns {
 pub(super) struct Unstartable {
     pub(super) service: ServiceName,
     pub(super) message: String,
-}
-
-impl CheckIns {
-    /// The builds to run, and the ones the run took that failed before they could.
-    pub(super) fn builds(self) -> (Vec<CheckedIn>, Vec<Unstartable>) {
-        match self {
-            Self::Every { builds, failed } => (builds, failed),
-            Self::One(build) => (vec![*build], Vec::new()),
-        }
-    }
 }
 
 /// What a build takes from the relayed rule, once its signature checks.

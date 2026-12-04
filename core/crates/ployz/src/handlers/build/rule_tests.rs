@@ -447,7 +447,7 @@ fn a_cache_scope_is_one_services_under_its_rule_generation_secrets_and_attest_ke
 }
 
 #[test]
-fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
+fn a_check_in_reads_every_build_its_run_holds() {
     let rule = rule(golden_policy());
     let answer = |service: &str| {
         json!({
@@ -462,8 +462,7 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
     let builds = |answer: Value| {
         serde_json::from_value::<CheckIns>(answer)
             .unwrap()
-            .builds()
-            .0
+            .builds
             .into_iter()
             .map(|build| build.build)
             .collect::<Vec<_>>()
@@ -471,20 +470,19 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
     assert_eq!(
         builds(json!({
             "builds": [answer("web"), answer("api")],
+            "failed": [],
             "cohort": "closed",
             "foreign": [],
         })),
         ["deployment.web", "deployment.api"]
     );
-    assert_eq!(builds(answer("web")), ["deployment.web"]);
-    assert!(builds(json!({"builds": [], "cohort": "timed_out"})).is_empty());
-    let (_, failed) = serde_json::from_value::<CheckIns>(json!({
+    assert!(builds(json!({"builds": [], "failed": [], "cohort": "timed_out"})).is_empty());
+    let CheckIns { failed, .. } = serde_json::from_value::<CheckIns>(json!({
         "builds": [answer("web")],
         "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
         "cohort": "closed",
     }))
-    .unwrap()
-    .builds();
+    .unwrap();
     assert_eq!(
         failed
             .iter()

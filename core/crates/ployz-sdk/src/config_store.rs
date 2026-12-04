@@ -827,21 +827,6 @@ impl ConfigStore {
         )
     }
 
-    /// The first GitHub build run `runId` holds that has not checked in, or null.
-    ///
-    /// # Errors
-    /// Returns a storage error.
-    #[napi(ts_return_type = "Promise<string | null>")]
-    pub async fn github_by_run(&self, run_id: i64) -> Result<serde_json::Value> {
-        let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
-        self.run(move |store| {
-            store
-                .github_by_run(run_id)
-                .map(|build| build.map(|build| build.to_string()))
-        })
-        .await
-    }
-
     /// Whether run `runId` still holds a build without its final report.
     ///
     /// # Errors
@@ -850,40 +835,6 @@ impl ConfigStore {
     pub async fn github_run_open(&self, run_id: i64) -> Result<serde_json::Value> {
         let run_id = u64::try_from(run_id).map_err(|_| invalid_argument("Expected a run id"))?;
         self.run(move |store| store.github_run_open(run_id)).await
-    }
-
-    /// A rule build's runner checks in on its push's run, with the OIDC `claims` Cloud
-    /// verified and the `commit` it checked out: the rule (`rule` for an automatic deploy
-    /// rule, `preview` for a preview rule), the Cluster's keys and the one-Service
-    /// deployment, Sealed values sealed. Changes nothing.
-    ///
-    /// # Errors
-    /// Returns `not_found` while no build holds the run, `unauthenticated` for another
-    /// repository, workflow or run, and `conflict` for another commit, a build that
-    /// checked in, or one under no rule.
-    #[napi(
-        ts_return_type = "Promise<{ build: string; rule?: unknown; preview?: unknown; cluster: string; attest: string; service: string; deployment: unknown; foreign: string[] }>"
-    )]
-    pub async fn github_rule_check_in(
-        &self,
-        #[napi(ts_arg_type = "GithubClaims")] claims: serde_json::Value,
-        commit: String,
-        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
-        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
-    ) -> Result<serde_json::Value> {
-        let claims = claims_of(claims)?;
-        let connections = parse_connections(connections)?;
-        let expect = parse_expect(expect)?;
-        to_json(
-            ployz::sdk::github_rule_check_in(
-                Arc::clone(&self.store),
-                claims,
-                commit,
-                connections,
-                expect,
-            )
-            .await,
-        )
     }
 
     /// The push run `claims` names, at `commit`, takes every build it holds in its one
@@ -966,12 +917,14 @@ impl ConfigStore {
             .await
     }
 
-    /// `githubRuleCheckIn` for each of `ids`, the builds of one Organization that
-    /// `githubCloseCohort` took, whose Servers `connections` reach. A build that no
-    /// longer reads fails, and `failed` names it with why.
+    /// The check-in of each of `ids`, the builds of one Organization that
+    /// `githubCloseCohort` took, whose Servers `connections` reach: the rule (`rule` for
+    /// an automatic deploy rule, `preview` for a preview rule), the Cluster's keys and
+    /// the one-Service deployment, Sealed values sealed. A build that no longer reads
+    /// fails, and `failed` names it with why. Changes nothing: the grant does.
     ///
     /// # Errors
-    /// As `githubRuleCheckIn` for the Cluster's keys.
+    /// Returns `conflict` when the Servers hold no Sealing Key or attest key.
     #[napi(
         ts_return_type = "Promise<{ builds: { build: string; rule?: unknown; preview?: unknown; cluster: string; attest: string; service: string; deployment: unknown }[]; failed: { service: string; message: string }[]; foreign: string[] }>"
     )]
@@ -1008,8 +961,9 @@ impl ConfigStore {
     /// hex.
     ///
     /// # Errors
-    /// As `githubRuleCheckIn`, `invalid_argument` for an ask that is not one, and the
-    /// Machine's refusal.
+    /// Returns `unauthenticated` for a build of another repository, workflow or run,
+    /// `conflict` for another commit or a build that checked in, `invalid_argument` for
+    /// an ask that is not one, and the Machine's refusal.
     #[napi(ts_return_type = "Promise<{ machine: string; foreign: string[] }>")]
     pub async fn github_rule_grant(
         &self,
