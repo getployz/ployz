@@ -514,7 +514,7 @@ fn changes(
     }
     for mount in storage {
         changes.push(match (mount.fresh, mount.confirm) {
-            (true, _) => format!("Volume {} new and empty", mount.volume),
+            (true, _) => format!("Volume {} new", mount.volume),
             (false, true) => format!("Volume {} uses existing data", mount.volume),
             (false, false) => format!("Volume {} mount changed", mount.volume),
         });

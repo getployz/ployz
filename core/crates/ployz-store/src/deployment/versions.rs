@@ -97,6 +97,10 @@ struct Record {
     /// unchanged.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     recreate: BTreeSet<ServiceName>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    picked: BTreeMap<ServiceName, TagPin>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    latest: BTreeSet<ServiceName>,
 }
 
 /// Where a Service a Deployment names no pin for takes one from when it is claimed.
@@ -293,7 +297,7 @@ pub(crate) fn post(
 
 /// What a retry or rollback of `source` that ships the runtime Services `ships` records
 /// before it is claimed, as JSON for its `ran` column: its source, and which of `ships`
-/// the source recreates. Its claim reads what `source` ran, after what the retry itself
+/// the source recreates or picked an image for. Its claim reads what `source` ran, after what the retry itself
 /// posted. A retry of a retry copies its source's copy.
 ///
 /// # Errors
@@ -304,10 +308,16 @@ pub(super) fn replaying(
     source: &DeploymentId,
     ships: &BTreeSet<&ServiceName>,
 ) -> Result<String, RpcError> {
-    let recreate = record_of(tx, source)?
+    let replayed = record_of(tx, source)?;
+    let recreate = replayed
         .recreate
         .into_iter()
         .filter(|service| ships.contains(service))
+        .collect();
+    let picked = replayed
+        .picked
+        .into_iter()
+        .filter(|(service, _)| ships.contains(service))
         .collect();
     json_text(&Record {
         origin: Origin::Replay {
@@ -315,6 +325,8 @@ pub(super) fn replaying(
         },
         services: Ran::new(),
         recreate,
+        picked,
+        latest: BTreeSet::new(),
     })
 }
 
@@ -970,18 +982,21 @@ fn free_receipt(
 /// What each Service of `target` runs in Deployment `id`, written back so a retry of `id`
 /// runs the same, with the versions kept for each digest. A Service runs, in order: what
 /// `id` already records, which is the version posted with it or what an earlier claim
-/// resolved; for a Deploy, what the Deployment that last applied it ran, when the spec
-/// differs from that one only in run fields; for a retry or rollback, what its source
-/// ran; else its Saved image as written, which is all a Deployment from before records
-/// ever gets.
+/// resolved; the image a person picked for it; for a Deploy, what the Deployment that last
+/// applied it ran, when the spec differs from that one only in run fields and a signed
+/// version covers it; for a retry or rollback, what its source ran; else its Saved image as
+/// written, which is all a Deployment from before records ever gets. A tag it runs as
+/// written on a public registry is its runner's to pin, once: see [`tags_to_pin`].
 ///
 /// # Errors
-/// Returns a storage error, or `corrupt` for a record that doesn't read.
+/// Returns `conflict` for a picked image whose Service's Saved image changed since, a
+/// storage error, or `corrupt` for a record that doesn't read.
 pub(super) fn pinned(
     tx: &mut dyn Tx,
     (id, environment, namespace): (&DeploymentId, &str, &Namespace),
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<BTreeMap<ServiceName, Pinned>, RpcError> {
+    let organization = organization(tx, id)?;
     let recorded = record_of(tx, id)?;
     let mut record = recorded.clone();
     let replays = match &record.origin {
@@ -998,10 +1013,17 @@ pub(super) fn pinned(
         if record.services.contains_key(&spec.name) {
             continue;
         }
-        let ran = match &record.origin {
-            Origin::Own => would_run(tx, environment, (nodes, spec), namespace)?,
-            Origin::Legacy => written(spec, namespace),
-            Origin::Replay { .. } => replays
+        let ran = match (record.picked.get(&spec.name), &record.origin) {
+            (Some(picked), _) => Some(runs_picked(spec, picked, namespace)?),
+            (None, Origin::Own) if record.latest.contains(&spec.name) => written(spec, namespace),
+            (None, Origin::Own) => deployed(
+                tx,
+                (environment, organization.as_str()),
+                (nodes, spec),
+                namespace,
+            )?,
+            (None, Origin::Legacy) => written(spec, namespace),
+            (None, Origin::Replay { .. }) => replays
                 .get(&spec.name)
                 .cloned()
                 .or_else(|| written(spec, namespace)),
@@ -1013,7 +1035,6 @@ pub(super) fn pinned(
     if record != recorded {
         write_record(tx, id, &record)?;
     }
-    let organization = organization(tx, id)?;
     record
         .services
         .into_iter()
@@ -1024,6 +1045,259 @@ pub(super) fn pinned(
             Ok((service, Pinned { ran, versions }))
         })
         .collect()
+}
+
+fn runs_picked(
+    spec: &RequestedServiceSpec,
+    picked: &TagPin,
+    namespace: &Namespace,
+) -> Result<RanService, RpcError> {
+    if picked.tag != spec.container.image {
+        return Err(error::conflict(
+            format!(
+                "{}'s image is {} now, not {}. Pick its version again.",
+                spec.name, spec.container.image, picked.tag
+            ),
+            json!({ "service": spec.name }),
+        ));
+    }
+    let mut runs = spec.clone();
+    runs.container.image.clone_from(&picked.image);
+    let digest = PayloadDigest::of(&runs, namespace).map_err(|_| error::corrupt("Picked image"))?;
+    Ok(RanService {
+        digest,
+        pin: Some(picked.clone()),
+        source: None,
+        built: None,
+    })
+}
+
+fn deployed(
+    tx: &mut dyn Tx,
+    (environment, organization): (&str, &str),
+    (nodes, spec): (&[TargetNode], &RequestedServiceSpec),
+    namespace: &Namespace,
+) -> Result<Option<RanService>, RpcError> {
+    let Some(ran) = would_run(tx, environment, (nodes, spec), namespace)? else {
+        return Ok(None);
+    };
+    if ran.pin.is_none()
+        || last_pin_is_signed(tx, (environment, organization), (nodes, spec), namespace)?
+    {
+        return Ok(Some(ran));
+    }
+    Ok(written(spec, namespace))
+}
+
+fn last_pin_is_signed(
+    tx: &mut dyn Tx,
+    (environment, organization): (&str, &str),
+    (nodes, spec): (&[TargetNode], &RequestedServiceSpec),
+    namespace: &Namespace,
+) -> Result<bool, RpcError> {
+    let node = nodes.iter().find_map(|node| match node {
+        TargetNode::Service { id, runtime, .. } if *runtime == spec.name => Some(id),
+        TargetNode::Service { .. }
+        | TargetNode::Retire { .. }
+        | TargetNode::Volume { .. }
+        | TargetNode::Config { .. } => None,
+    });
+    let Some(node) = node else {
+        return Ok(true);
+    };
+    let Some((_, last)) = last_applied(tx, environment, node.as_str(), &spec.name)? else {
+        return Ok(true);
+    };
+    Ok(!versions_for(tx, organization, (namespace, &spec.name), last.digest)?.is_empty())
+}
+
+pub(super) fn tags_to_pin(
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    ran: &BTreeMap<ServiceName, Pinned>,
+) -> BTreeMap<ServiceName, String> {
+    use ployz_core::config::ServiceSource;
+    target
+        .iter()
+        .filter(|spec| {
+            ran.get(&spec.name)
+                .is_some_and(|pinned| pinned.ran.pin.is_none() && pinned.versions.is_empty())
+        })
+        .filter(|spec| !content_addressed(&spec.container.image))
+        .filter(|spec| ployz_core::registry_image(&spec.container.image).is_ok())
+        .filter(|spec| {
+            saved_service(saved, nodes, spec).is_some_and(|service| {
+                matches!(service.config.source, ServiceSource::Image { .. })
+                    && !crate::registry::uses_login(service)
+            })
+        })
+        .map(|spec| (spec.name.clone(), spec.container.image.clone()))
+        .collect()
+}
+
+pub(crate) fn pin_tags(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    runner: &crate::RunnerId,
+    pins: &BTreeMap<ServiceName, String>,
+) -> Result<BTreeMap<ServiceName, RanService>, RpcError> {
+    let stored = super::locked(tx, id)?;
+    let holds = matches!(
+        stored.summary.status,
+        super::DeploymentStatus::Running | super::DeploymentStatus::Cancelling
+    ) && stored.summary.runner.as_ref() == Some(runner)
+        && stored.run.preview.is_none();
+    if !holds {
+        return Err(error::conflict(
+            "This runner no longer holds this Deployment before it runs",
+            json!({ "deployment": id }),
+        ));
+    }
+    let saved = super::held_revision(tx, &stored)?;
+    let target = super::lowered(tx, &stored, &saved)?.intent.target;
+    let organization = organization(tx, id)?;
+    let mut record = record_of(tx, id)?;
+    let mut runs = BTreeMap::new();
+    for (service, image) in pins {
+        let spec = target
+            .iter()
+            .find(|spec| spec.name == *service)
+            .ok_or_else(|| {
+                error::invalid(
+                    format!("This Deployment doesn't run {service}"),
+                    json!({ "service": service }),
+                )
+            })?;
+        let digest = image
+            .strip_prefix(spec.container.image.as_str())
+            .and_then(|rest| rest.strip_prefix('@'))
+            .filter(|_| content_addressed(image))
+            .ok_or_else(|| {
+                error::invalid(
+                    format!("{image} doesn't pin {}", spec.container.image),
+                    json!({ "service": service, "image": image }),
+                )
+            })?;
+        crate::image_freshness::observe(tx, organization.as_str(), &spec.container.image, digest)?;
+        let ran = match record.services.get(service) {
+            Some(ran) if ran.pin.is_some() => ran.clone(),
+            _ => runs_picked(
+                spec,
+                &TagPin {
+                    tag: spec.container.image.clone(),
+                    image: image.clone(),
+                },
+                stored.namespace(),
+            )?,
+        };
+        record.services.insert(service.clone(), ran.clone());
+        runs.insert(service.clone(), ran);
+    }
+    write_record(tx, id, &record)?;
+    Ok(runs)
+}
+
+pub(crate) fn resolve_picks(
+    saved: &ployz_core::config::SavedEnvironmentIntent,
+    services: &[ServiceName],
+    at: &BTreeMap<ServiceName, ployz_core::ImageDigest>,
+) -> Result<BTreeMap<ServiceName, TagPin>, RpcError> {
+    use ployz_core::config::ServiceSource;
+    at.iter()
+        .map(|(name, digest)| {
+            let service = services
+                .contains(name)
+                .then(|| {
+                    saved
+                        .services
+                        .iter()
+                        .find(|service| service.slug.as_str() == name.as_str())
+                })
+                .flatten()
+                .ok_or_else(|| {
+                    error::invalid(
+                        format!("Name {name} to deploy it at {digest}"),
+                        json!({ "service": name }),
+                    )
+                })?;
+            let ServiceSource::Image { image, .. } = &service.config.source else {
+                return Err(error::invalid(
+                    format!("{name} doesn't run an image, so it has no digest to deploy at"),
+                    json!({ "service": name }),
+                ));
+            };
+            let repository = ployz_core::image_repository(image);
+            Ok((
+                service.config.private_dns.clone(),
+                TagPin {
+                    tag: image.clone(),
+                    image: format!("{repository}@{digest}"),
+                },
+            ))
+        })
+        .collect()
+}
+
+pub(crate) fn record_picks(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    picked: BTreeMap<ServiceName, TagPin>,
+) -> Result<(), RpcError> {
+    if picked.is_empty() {
+        return Ok(());
+    }
+    let mut record = record_of(tx, id)?;
+    record.picked.extend(picked);
+    write_record(tx, id, &record)
+}
+
+pub(crate) fn pin_latest(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    latest: BTreeSet<ServiceName>,
+) -> Result<(), RpcError> {
+    if latest.is_empty() {
+        return Ok(());
+    }
+    let mut record = record_of(tx, id)?;
+    record.latest.extend(latest);
+    write_record(tx, id, &record)
+}
+
+pub(crate) fn registry_covered(
+    tx: &mut dyn Tx,
+    (environment, namespace): (&crate::id::EnvironmentId, &Namespace),
+    target: &[RequestedServiceSpec],
+) -> Result<Vec<ServiceName>, RpcError> {
+    let Some(rule) = crate::auto_rule::stored(tx, environment)?
+        .as_ref()
+        .and_then(crate::auto_rule::opened)
+        .filter(|rule| !rule.ended && rule.namespace == *namespace)
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(source) = rule.source.registry() else {
+        return Ok(Vec::new());
+    };
+    let changed = crate::auto_rule::changed(&rule, namespace, target, &[], &[]);
+    Ok(target
+        .iter()
+        .filter(|spec| rule.service(&spec.name).is_some() && !changed.contains(&spec.name))
+        .filter(|spec| {
+            ployz_core::registry_image(&spec.container.image).is_ok_and(|image| {
+                image.host == source.host && image.repository == source.repository
+            })
+        })
+        .map(|spec| spec.name.clone())
+        .collect())
+}
+
+pub(crate) fn applied_pin(
+    tx: &mut dyn Tx,
+    environment: &str,
+    (node, service): (&str, &ServiceName),
+) -> Result<Option<TagPin>, RpcError> {
+    Ok(last_applied(tx, environment, node, service)?.and_then(|(_, ran)| ran.pin))
 }
 
 /// A Device's deploy approval as `config_deployment.deploy_approval` kept it before signed
@@ -1356,7 +1630,7 @@ pub(crate) fn unsourced(
 
 /// Whether a person signed a version of `service`, or a Server verified a build of it a
 /// rule deployed in this Environment.
-fn signed_before(
+pub(crate) fn signed_before(
     tx: &mut dyn Tx,
     (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
     service: &ServiceName,

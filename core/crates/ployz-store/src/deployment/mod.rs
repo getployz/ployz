@@ -46,8 +46,8 @@ pub(crate) use status::*;
 pub(crate) use targeting::Targeting;
 use targeting::scope_sql;
 pub use versions::{
-    Parent, ParentQuery, ParentView, Pinned, PostedVersion, Running, RunningQuery, RunningView,
-    TagPin, VersionsFields, VersionsQuery, VersionsView,
+    Parent, ParentQuery, ParentView, Pinned, PostedVersion, RanService, Running, RunningQuery,
+    RunningView, TagPin, VersionsFields, VersionsQuery, VersionsView,
 };
 
 pub use ployz_core::deploy_progress::{
@@ -806,6 +806,10 @@ pub struct Claimed {
     /// What each target Service runs, by runtime name, with the signed versions kept for
     /// it. A Service without one sends its Saved image and no statement.
     pub ran: BTreeMap<ServiceName, Pinned>,
+    /// Each Service of `ran` that runs a tag on a public registry with no pin yet, and
+    /// that tag: its runner asks the registry for the tag's digest once and records it
+    /// with `ConfigStore::pin_tags` before any Server sees it.
+    pub tags: BTreeMap<ServiceName, String>,
     /// The preview this Deployment closes: a removal that takes a preview's PR Environment
     /// off for good, which its home Server closes rather than its Volumes being deleted
     /// one by one. None for any other Deployment, a preview's shut down included.

@@ -164,11 +164,14 @@ A merge into a Protected environment's deploy branch still deploys. To control w
 [GitHub branch protection](../deploy/github.md#protected-environments).
 
 Only an owner or admin can make a CI key for a Protected environment. A member who tries
-sees "production is Protected; only an owner or admin can make a CI key for it." Its deploys
-there wait for an owner or admin to approve them, even when an owner made the key. In CI, by default, the
-deploy stops at once with exit 4 and the approval link:
-`shop/production is Protected, so a CI key's deploys there wait for an owner or admin to approve them.` It syncs
-there without waiting, and cancels a deploy someone else started. A CI key can't destroy, so a deploy that would remove something is refused, even
+sees "production is Protected; only an owner or admin can make a CI key for it." Making the key
+is their approval: its deploys there run without waiting for anyone. **Organization → Tokens**
+shows **Deploys without approval** on the key, and `ployz permissions` lists the rule. If the
+person who made it stops being an owner or admin, or someone removes the rule, its deploys there
+wait for an owner or admin to approve each one. In CI, by default, such a deploy stops at once
+with exit 4 and the approval link:
+`shop/production is Protected, so this CI key's deploys there wait for an owner or admin to approve them.`
+A key syncs there without waiting, and cancels a deploy someone else started. A CI key can't destroy, so a deploy that would remove something is refused, even
 when an admin already saved the removal. The refusal names what it would remove and who can run it:
 `Needs changes:destroy: this deploy would remove Service extra. Have an owner or admin deploy it.`
 A redeploy that destroys nothing, such as `ployz deployment redeploy` of a deploy that only changed
@@ -181,8 +184,7 @@ deploy to hand over, such as
 `Needs changes:destroy: rolling back to #1 would remove Service extra. Have an owner or admin redeploy #1.`
 So is a redeploy that would prune a service running in the environment but not part of it, or
 that can't check every server for one. The token still can't turn protection off, connect a
-repository or change the deploy branch. If you stop being an owner or admin, the token's deploys
-ask like a member's.
+repository or change the deploy branch.
 
 Protected guards what runs through Ployz. An admin can open a shell on a server, and from there
 reach any environment on it.

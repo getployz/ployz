@@ -34,7 +34,7 @@ import { useStoreChangeActions } from "./useStoreChangeActions";
 import { useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, reviewGroups } from "#/modules/config-store/store-deployments";
-import { useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
+import { useImageStates, useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { mergeRestoreGroups } from "#/modules/volume-placement/volume-placement.review";
 import { useStagedPlacements, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
@@ -236,10 +236,12 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     home: store.region, volumes: store.volumes, copies: volumeCopies, servers: machines,
   });
   const sources = useSourceStates(params.organizationSlug, ref);
-  const groups = withCommitRows(mergeRestoreGroups(storeGroups, placements.groups), sources);
-  const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
+  const images = useImageStates(params.organizationSlug, ref);
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
+  const staged = mergeRestoreGroups(storeGroups, placements.groups);
+  const groups = hasSomethingToSave || staged.some((group) => group.changeCount > 0) ? withCommitRows(staged, sources, images) : staged;
+  const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
   const asks = useProtectedAsk(params.organizationSlug, ref);
@@ -247,8 +249,9 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     <>
       <BottomBar
         groups={groups}
-        totalChanges={groups.reduce((count, group) => count + group.changeCount, 0)}
+        totalChanges={changes(groups)}
         stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount)}
+        moves={changes(groups) - changes(staged)}
         waits={waits}
         undeployedSave={draftCount === 0 && diff.total_count > 0 ? diff.saved : null}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}
@@ -275,3 +278,5 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
     </>
   );
 }
+
+const changes = (groups: readonly ChangeGroup[]) => groups.reduce((count, group) => count + group.changeCount, 0);

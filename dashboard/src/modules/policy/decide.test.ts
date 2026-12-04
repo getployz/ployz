@@ -110,7 +110,7 @@ describe("decide on a change", () => {
 
 describe("decide with the Organization's rules", () => {
   const rule = (effect: OrganizationRule["effect"], action: OrganizationRule["action"], environment: string | null = null, kind: OrganizationRule["kind"] = null): OrganizationRule =>
-    ({ id: `${effect}-${action}`, effect, action, environment, kind });
+    ({ id: `${effect}-${action}`, effect, action, environment, kind, token: null, setterProtects: true });
   const ci: Who = { ...member("owner", FULL_GRANT), via: "cli" };
   const at = (environment: string, rules: ReadonlyArray<OrganizationRule>) => ({ lands: { environment }, approver: true, rules });
 
@@ -129,14 +129,41 @@ describe("decide with the Organization's rules", () => {
     expect(decide(caller("owner", "dashboard"), "deploy", at(SHOP_STAGING, rules)).effect).toBe("allow");
   });
 
-  it("lets an allow lift an agent's built-in ask, never a Protected Environment's, a deny's, or a role's", () => {
+  it("lets an allow lift an agent's built-in ask, never a member's in a Protected Environment, a deny's, or a role's", () => {
     const allow = [rule("allow", "deploy", SHOP_STAGING, "agent")];
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, allow)).effect).toBe("allow");
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_PRODUCTION, allow)).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
-    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
+    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true }).effect).toBe("allow");
+    expect(decide(caller("owner", "agent"), "save", { ...at(SHOP_STAGING, [rule("allow", "save", SHOP_STAGING, "agent")]), protected: true }).effect).not.toBe("allow");
+    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, [rule("allow", "deploy", SHOP_STAGING)]), protected: true }).effect).toBe("allow");
+    const leftAdmin = [{ ...rule("allow", "deploy", SHOP_STAGING, "agent"), setterProtects: false }];
+    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, leftAdmin), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("deny", "deploy", null, "agent")])).effect).toBe("deny");
+  });
+
+  describe("a CI key an owner or admin made for a Protected Environment", () => {
+    const key: Who = { ...member("owner", ciGrant(SHOP_PRODUCTION)), via: "cli" };
+    const allow = { ...rule("allow", "deploy", SHOP_PRODUCTION), token: "token" };
+    const allowed = [allow];
+    const production = (rules: ReadonlyArray<OrganizationRule>, destroys = false) => ({ ...at(SHOP_PRODUCTION, rules), protected: true, destroys });
+
+    it("deploys there without asking, and still can't destroy", () => {
+      expect(decide(key, "deploy", production([]))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide(key, "deploy", production(allowed))).toMatchObject({ effect: "allow", rule: { source: "organization" } });
+      expect(decide(key, "deploy", production(allowed, true)).effect).toBe("deny");
+      expect(decide(key, "retry", production(allowed, true)).effect).toBe("deny");
+    });
+
+    it("asks again once its maker can't protect it, for another token, or through an agent", () => {
+      expect(decide(key, "deploy", production([{ ...allow, setterProtects: false }]))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide({ ...key, credential: { kind: "token", id: "other", grant: ciGrant(SHOP_PRODUCTION), made: "cli" } }, "deploy", production(allowed)).effect).toBe("ask");
+      expect(decide({ ...key, via: "agent" }, "deploy", production(allowed)).effect).toBe("ask");
+      expect(decide({ ...member("member", ciGrant(SHOP_PRODUCTION)), via: "cli" }, "deploy", production(allowed))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide(key, "deploy", production([rule("allow", "deploy", SHOP_PRODUCTION, "ci")]))).toMatchObject({ effect: "ask", who: "protector" });
+      expect(decide(key, "deploy", production([...allowed, rule("deny", "deploy", SHOP_PRODUCTION, "ci")])).effect).toBe("deny");
+    });
   });
 
   it("shows an Organization deny or ask over a built-in one, so a surface enforcing only the Organization's still sees it", () => {

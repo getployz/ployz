@@ -242,7 +242,11 @@ tool_input! {
         /// When every Service deploys, keep running Services that are not in the Environment.
         #[serde(default)]
         no_prune: bool,
-        /// Deploy the named Git Services as last saved, at their branch's newest commit. Staged changes stay staged. Needs services.
+        /// As latest, for the one Service named, at this digest of its image's repository.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern("^sha256:[0-9a-f]{64}$"))]
+        at: Option<ployz_core::ImageDigest>,
+        /// Deploy the named Services as last saved, at their branch's newest commit or their tag's newest image. Staged changes stay staged. Needs services.
         #[serde(default)]
         latest: bool,
         @place(named),
@@ -282,6 +286,9 @@ impl Tool for DeployInput {
                 )
                 .into());
             }
+            if self.at.is_some() {
+                return Err(Refusal::invalid("skip_deploy saves only; omit at", "at").into());
+            }
             let saved = cx.write(&Publish {
                 environment: scope,
                 version: self.version,
@@ -298,10 +305,23 @@ impl Tool for DeployInput {
                 },
             }));
         }
+        let at = match (self.at, self.services.as_slice()) {
+            (None, _) => std::collections::BTreeMap::new(),
+            (Some(digest), [service]) => {
+                std::collections::BTreeMap::from([(service.clone(), digest)])
+            }
+            (Some(_), _) => {
+                return Err(Refusal::invalid(
+                    "at deploys one Service: name only that one",
+                    "services",
+                )
+                .into());
+            }
+        };
         let here = cx.one(&ServicesQuery {
             environment: scope.clone(),
         })?;
-        let admit = if self.latest {
+        let admit = if self.latest || !at.is_empty() {
             if self.services.is_empty() {
                 return Err(
                     Refusal::invalid("latest deploys the services named", "services").into(),
@@ -319,6 +339,7 @@ impl Tool for DeployInput {
                 environment: scope,
                 services: self.services,
                 message: self.message,
+                at,
             })
         } else {
             Admit::Deploy(Deploy {

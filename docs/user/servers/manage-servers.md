@@ -92,6 +92,20 @@ and `metrics` still work for them in the CLI: Ployz Cloud reads the servers for 
 each server's newest 200 lines at most, so `logs --follow` needs an owner or admin. An admin
 moved to member loses this access within 5 minutes.
 
+### Use Ployz on a server without root
+
+On a server, `ployz` and `--connect ssh://USER@HOST` reach Ployz through its local socket, which
+root and members of the server's `ployz` group can use, with the same full access. The install
+adds the user that ran it with `sudo`, and `ployz server add USER@HOST` adds `USER`. To let
+another user in, run this on the server; it takes effect at their next login or SSH connection:
+
+```sh
+sudo usermod -aG ployz USER
+```
+
+Anyone in the group can do anything root can do with Ployz on that server, so add only users you
+would give root. Installing Ployz and setting a fresh server's first key still need root.
+
 ### Approve a device
 
 `exec` and `service port-forward` need an approved device. Until yours is approved, they refuse
@@ -255,7 +269,7 @@ A server you add trusts the passkeys of the server that admits it; see
 
 While your servers trust no passkey of yours and no device of yours can approve one, the
 dashboard shows no install line when you add a server. It shows the command that makes a server
-trust your passkey instead. Run it as root on the server:
+trust your passkey instead. Run it on the server; members of its `ployz` group can leave out `sudo`:
 
 ```sh
 sudo ployz key add pk1_…
@@ -263,8 +277,8 @@ sudo ployz key add pk1_…
 
 It changes only the server you run it on, and names the servers that still don't trust the key.
 Run it on each of them. It also takes a device's key, as `ployz server add --command` prints it.
-It reaches the server through its local socket, which admits root and members of the `ployz`
-group, so anyone in that group can add a key. Until a server trusts your passkey, deploy from an
+Anyone in the server's `ployz` group can add a key; see
+[Use Ployz on a server without root](#use-ployz-on-a-server-without-root). Until a server trusts your passkey, deploy from an
 approved device with `ployz deploy`, which also signs the automatic deploy rule unless you turned
 it off, and turn Private Access on with `ployz private-access on`.
 

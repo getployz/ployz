@@ -88,7 +88,7 @@ function ServiceSummary({ summary, names }: { summary: Summary; names: ServiceNa
               <span className="font-mono break-all">{mount.target}</span>
               {mount.subpath === undefined ? null : <span className="text-muted-foreground">subpath <span className="font-mono">{mount.subpath}</span></span>}
               {mount.read_only ? <span className="text-muted-foreground">read-only</span> : null}
-              {mount.fresh ? <Badge variant="outline">New, empty</Badge>
+              {mount.fresh ? <Badge variant="outline">New</Badge>
                 : <Badge variant={mount.confirm ? "warning" : "outline"}>{mount.data}</Badge>}
             </div>
           ))}

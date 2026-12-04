@@ -66,8 +66,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
                     "upload",
                 ])
                 .help(
-                    "Deploy these Services as last saved, at their Git branch's newest commit. \
-                     Staged changes stay staged",
+                    "Deploy these Services as last saved, at their Git branch's newest commit \
+                     or what their image tag points to now. Staged changes stay staged",
                 ),
         )
         .arg(
@@ -122,6 +122,26 @@ pub(super) fn deploy_command(command: Command) -> Command {
                      Automatic deploy rules for these services stop, and Ployz Cloud can't \
                      move or drain the containers a rule built, until you approve the rule \
                      again",
+                ),
+        )
+        .arg(
+            value("at", None)
+                .value_name("DIGEST")
+                .requires("service")
+                .conflicts_with_all([
+                    "plan",
+                    "skip-deploy",
+                    "no-prune",
+                    "recreate",
+                    "prune",
+                    "image",
+                    "forget-older",
+                    "upload",
+                ])
+                .help(
+                    "Deploy the Service as last saved, at this digest of its image's \
+                     repository, like sha256:…. Its saved image keeps the tag, and staged \
+                     changes stay staged",
                 ),
         )
         .arg(
@@ -285,8 +305,9 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
     if matches.get_flag("plan") {
         return plan(matches, &store, services, no_prune, out.answer());
     }
-    if matches.get_flag("latest") {
-        return latest::deploy(matches, &store, services, out);
+    let at = picked(matches, &services)?;
+    if matches.get_flag("latest") || !at.is_empty() {
+        return latest::deploy(matches, &store, (services, at), out);
     }
     let events = open_events(matches)?;
     let request = Request {
@@ -298,6 +319,28 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         no_prune,
     };
     upload_and_ship(matches, &store, request, events, &out)?.finish(out.answer())
+}
+
+fn picked(
+    matches: &ArgMatches,
+    services: &[ServiceName],
+) -> Result<BTreeMap<ServiceName, ployz_core::ImageDigest>, Error> {
+    let Some(digest) = matches.get_one::<String>("at") else {
+        return Ok(BTreeMap::new());
+    };
+    let [service] = services else {
+        return Err(Error::coded(
+            RpcErrorCode::InvalidArgument,
+            "--at deploys one Service: name only that one.",
+        ));
+    };
+    let digest = ployz_core::ImageDigest::parse(digest.as_str()).map_err(|_| {
+        Error::coded(
+            RpcErrorCode::InvalidArgument,
+            format!("{digest} isn't a digest. Write it as sha256: and 64 hex characters."),
+        )
+    })?;
+    Ok(BTreeMap::from([(service.clone(), digest)]))
 }
 
 /// The Services whose running Containers `deploy --recreate` replaces: those it names,
