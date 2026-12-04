@@ -5,7 +5,6 @@
  */
 import type { QueryClient } from "@tanstack/react-query";
 import type { KeyApproval, PrivateAccessOn } from "@ployz/sdk";
-import { privateAccessApprovalBody, sealPlatform } from "@ployz/sdk/authority";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import { PasskeyDeclined, passkeyAnswer, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { SealError } from "#/modules/sealing/seal-error";
@@ -34,6 +33,7 @@ export async function approvedKey(
   authKey: string,
   now = Date.now(),
 ): Promise<BrowserOn> {
+  const { privateAccessApprovalBody, sealPlatform } = await import("@ployz/sdk/authority");
   const { publicKey } = cluster;
   let sealed: string;
   try {

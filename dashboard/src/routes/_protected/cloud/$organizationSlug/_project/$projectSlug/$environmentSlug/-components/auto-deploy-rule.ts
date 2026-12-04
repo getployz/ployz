@@ -5,7 +5,6 @@
  * change none of it.
  */
 import type { AutoDeployRule, RuleDraft, RuleView, Signed } from "@ployz/sdk";
-import { autoDeployRuleEndBody } from "@ployz/sdk/authority";
 import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 
 /** Why a rule couldn't be turned off, in words the dialog shows as they are. */
@@ -32,7 +31,8 @@ export const ruleOn = (view: Pick<RuleView, "rule">) => {
 const drafting = (message: string | null) => new RuleRefused(message || "This browser couldn't draft the rule. Try again.");
 
 /** The generation that turns the kept rule off. */
-export function draftEnd(view: RuleView, now = Date.now()): RuleDraft {
+export async function draftEnd(view: RuleView, now = Date.now()): Promise<RuleDraft> {
+  const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
   try {
     return autoDeployRuleEndBody(view, { issued_at: now, signer: "passkey" });
   } catch (error) {

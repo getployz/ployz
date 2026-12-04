@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import type { Change, EnvironmentRef, EnvironmentView, RowId, SecretValue, ServiceListing, SettingRow } from "@ployz/sdk";
 import { getManagedServiceExports } from "#/modules/variables/managed-service-exports";
 import { buildReferenceTargets } from "#/modules/variables/variable-autocomplete";
-import { renameReferences } from "#/modules/variables/variable-template";
 import type { VariableWriter } from "#/modules/variables/variables";
 import type { VariableRecord } from "#/modules/variables/variables";
 import type { SealItem, Sealing } from "#/modules/sealing/use-sealing";
@@ -12,7 +11,6 @@ import type { useStoreWriter } from "./store-write";
 import { envPath, envSetting } from "./setting-paths";
 
 const VARIABLE = /^env\.([^.]+)$/u;
-const SERVICE_VARIABLE = /^([^.]+)\.env\.([^.]+)$/u;
 const isText = Schema.is(Schema.String);
 const isValueless = Schema.is(Schema.Struct({ secret: Schema.Literal(false) }));
 
@@ -132,15 +130,6 @@ export function storeVariableWriter(
       ...removed.map((key): Change => ({ op: "unset", path: path(key) })),
     ]),
   };
-}
-
-/** The variables of `view` that reference variable `key` of Service `service`, as `SERVICE.KEY`: what a rename switches. */
-export function variableReferrers(view: EnvironmentView, service: string, key: string): string[] {
-  return view.settings.flatMap(({ path, value }) => {
-    const [, owner, own] = SERVICE_VARIABLE.exec(path) ?? [];
-    if (owner === undefined || own === undefined || !isText(value)) return [];
-    return renameReferences(value, owner, service, key, key) === null ? [] : [`${owner}.${own}`];
-  });
 }
 
 /** Default built-in reference values; authored variables take precedence. */

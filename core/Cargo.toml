@@ -51,3 +51,10 @@ opt-level = 3
 [profile.release]
 # ponytail: DWARF only; keeps the symbol table so release backtraces stay readable.
 strip = "debuginfo"
+
+[profile.config-wasm]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true

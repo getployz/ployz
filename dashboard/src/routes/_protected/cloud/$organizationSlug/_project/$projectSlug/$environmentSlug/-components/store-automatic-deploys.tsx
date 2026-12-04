@@ -229,7 +229,7 @@ function EndDialog({ view, stops, onClose, commit }: {
     setBusy(true);
     setFailed(null);
     try {
-      await commit(await answerRule(draftEnd(view)));
+      await commit(await answerRule(await draftEnd(view)));
       onClose();
     } catch (error) {
       // The Store's refusal toasts by itself; a passkey's or the draft's shows here.

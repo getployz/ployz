@@ -1,4 +1,4 @@
-import { use, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, use, useEffect, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -45,13 +45,14 @@ import { CanvasFinder } from "./CanvasFinder";
 import { SyncButton } from "../sync/SyncButton";
 import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { useStoreBusy, useStoreDiscarding } from "#/modules/config-store/store-pending";
-import { ServiceCreatorDialog } from "./ServiceCreatorDialog";
 import { VolumeCreatorDialog } from "./VolumeCreatorDialog";
 import { useKeyboardFocusModality } from "../keyboard-focus-modality";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import type { CanvasResourceNode, StoreCanvas } from "./types";
 import type { CanvasPlacement } from "#/modules/canvas/canvas-positions";
+
+const ServiceCreatorDialog = lazy(() => import("./ServiceCreatorDialog").then(({ ServiceCreatorDialog }) => ({ default: ServiceCreatorDialog })));
 
 // A Service's link, solid by `buildServiceEdges`, is routed around the cards and the floating bars, ending in an arrow.
 const DEFAULT_EDGE_OPTIONS = {
@@ -102,6 +103,8 @@ export function CanvasFlow({
   useKeyboardFocusModality();
   useRefitOnWidthChange(flowReady && !focusNode);
   const creator = useCanvasCreator(getViewportCenter);
+  const [serviceCreatorOpened, setServiceCreatorOpened] = useState(false);
+  if (creator.open === "service" && !serviceCreatorOpened) setServiceCreatorOpened(true);
   const openCreated = useOpenCreatedService(params);
   const createBlankService = useBlankServiceCreator(params, environmentId);
   const createVolume = useVolumeCreator(params.organizationSlug, environmentId);
@@ -164,19 +167,21 @@ export function CanvasFlow({
 
       <StoreBottomBar store={store} />
 
-      <ServiceCreatorDialog
-        open={creator.open === "service"}
-        onOpenChange={(open) => creator.setOpen("service", open)}
-        panel={creator.panel}
-        position={creator.position}
-        params={params}
-        onCreateVolume={() => creator.switchTo("volume")}
-        onCreateConfig={() => creator.switchTo("config")}
-        onCreated={async (created, stillHere) => {
-          creator.setOpen("service", false);
-          if (stillHere) await openCreated(created);
-        }}
-      />
+      {serviceCreatorOpened && <Suspense>
+        <ServiceCreatorDialog
+          open={creator.open === "service"}
+          onOpenChange={(open) => creator.setOpen("service", open)}
+          panel={creator.panel}
+          position={creator.position}
+          params={params}
+          onCreateVolume={() => creator.switchTo("volume")}
+          onCreateConfig={() => creator.switchTo("config")}
+          onCreated={async (created, stillHere) => {
+            creator.setOpen("service", false);
+            if (stillHere) await openCreated(created);
+          }}
+        />
+      </Suspense>}
       <VolumeCreatorDialog
         organizationSlug={params.organizationSlug}
         open={creator.open === "volume"}

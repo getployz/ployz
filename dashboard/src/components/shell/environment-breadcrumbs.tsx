@@ -1,5 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
-import { CreateEnvironmentDialog } from "#/components/shell/create-environment-dialog";
+import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { ChevronsUpDownIcon, GitPullRequestIcon, LayersIcon, LayoutGridIcon, ListIcon, LockIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import type { PreviewRow } from "@ployz/sdk";
@@ -254,12 +253,17 @@ function SwitcherCommand({ scope, projects, onPick, onCreate }: {
   );
 }
 
+const CreateEnvironmentDialog = lazy(() => import("#/components/shell/create-environment-dialog")
+  .then(({ CreateEnvironmentDialog }) => ({ default: CreateEnvironmentDialog })));
+
 function CreateEnvironment({ scope, onOpenChange }: { scope: EnvironmentScope; onOpenChange: (open: boolean) => void }) {
   const { data: environments } = useStoreEnvironments(scope);
   const current = environments.find((row) => row.name === scope.environmentSlug);
-  return <CreateEnvironmentDialog onOpenChange={onOpenChange} organizationSlug={scope.organizationSlug} projectSlug={scope.projectSlug}
-    environments={environments.filter((row) => row.removal === null).map((row) => row.name)}
-    from={current && current.removal === null ? current.name : null} />;
+  return <Suspense>
+    <CreateEnvironmentDialog onOpenChange={onOpenChange} organizationSlug={scope.organizationSlug} projectSlug={scope.projectSlug}
+      environments={environments.filter((row) => row.removal === null).map((row) => row.name)}
+      from={current && current.removal === null ? current.name : null} />
+  </Suspense>;
 }
 
 function EnvironmentCrumb({ scope }: { scope: EnvironmentScope }) {
