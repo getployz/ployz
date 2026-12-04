@@ -531,6 +531,59 @@ impl LocalMachine {
         })
     }
 
+    pub(crate) async fn check_rule_build(
+        &self,
+        signed: &Signed<AutoDeployRule>,
+        namespace: &ployz_core::Namespace,
+        service: &ServiceName,
+        now: Timestamp,
+    ) -> Result<AutoDeployRule, Error> {
+        let record = self.record();
+        let cluster = self
+            .held_sealing(record.phase())
+            .and_then(Sealing::held_key)
+            .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let trusted = record.trusted_keys();
+        let mut budget = Budget::default();
+        let charged = budget
+            .charge(signed, &trusted)
+            .map_err(Error::RuleGrantRefused)?;
+        let (rule, _) =
+            verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
+        let refused = |field| Error::RuleGrantRefused(AuthorityRefusal::Mismatch { field });
+        record.machine().ok_or(Error::NotParticipating)?;
+        if !rule.machines.contains(&record.id()) {
+            return Err(refused(MismatchField::Machine));
+        }
+        self.approvals
+            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
+            .await?;
+        if rule.ended {
+            return Err(refused(MismatchField::EndedRule));
+        }
+        if rule.preview.is_some() || rule.namespace != *namespace {
+            return Err(refused(MismatchField::Namespace));
+        }
+        if rule.service(service).is_none() || rule.built_by(service) != service {
+            return Err(refused(MismatchField::Service));
+        }
+        let github = rule.github().map_err(Error::RuleGrantRefused)?;
+        if github.builder.retired() {
+            return Err(Error::RuleGrantRefused(AuthorityRefusal::RetiredBuilder {
+                sha: github.builder.sha.to_string(),
+            }));
+        }
+        self.rule_floor(
+            cluster,
+            &QualifiedService::new(namespace.clone(), service.clone()),
+            &rule,
+            now,
+        )
+        .await?
+        .map_err(Error::RuleGrantRefused)?;
+        Ok(rule)
+    }
+
     /// Refuse `rule` for `service` when it was issued before the Service's floor here, or
     /// past this Machine's clock by more than the guard. A rule a forget retired stays
     /// refused until it is approved again.

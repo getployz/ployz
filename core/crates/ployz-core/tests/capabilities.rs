@@ -49,6 +49,10 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
+        "ployz.build.source.v1",
+        "refused legibly: Cloud sends a source Build only to a Server it picked, and an older daemon refuses the unknown call, so the build fails naming that Server and nothing builds",
+    ),
+    (
         "ployz.machine.join-trust.v1",
         "gated: a Server seals the keys and removals it holds only for a recipient whose row claims it, and a joiner that claims it refuses to serve without them, naming the admitting Server to upgrade",
     ),

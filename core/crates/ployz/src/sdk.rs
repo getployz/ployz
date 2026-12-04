@@ -120,10 +120,11 @@ fn unprepared(
 pub(crate) use logs::{AgentTail, inspect_container, process_tail, service_tail, tail_frames};
 pub use logs::{ContainerLogInput, ContainerLogStream};
 pub use metrics::{LiveMetrics, MetricSubject, metrics_live};
-pub use preparation::{
-    BuildReceipt, BuildVariables, OutsideBuildInput, PreparationInput, UploadDigest, VERSION,
-    expected_fingerprints,
+pub use ployz_build::preparation::{
+    BuildReceipt, BuildVariables, PreparationInput, VERSION, expected_fingerprints,
 };
+pub use ployz_core::UploadDigest;
+pub use preparation::OutsideBuildInput;
 pub use sealed::{LiveLogRecord, PendingNames, ScrubbedLogStream, SealedNames};
 
 /// A Store call's outcome, and the Machines its dial left because they hold another
@@ -236,7 +237,7 @@ pub struct RuntimeChanges {
 /// A planned Deploy that has not executed. [`Self::confirm`] runs these operations.
 pub struct PreparedDeploy {
     preview: DeployPlan,
-    build_receipts: std::collections::BTreeMap<ployz_core::ServiceName, preparation::BuildReceipt>,
+    build_receipts: std::collections::BTreeMap<ployz_core::ServiceName, BuildReceipt>,
     session: std::sync::Weak<SessionInner>,
     prep: std::sync::Mutex<Prep>,
     prune_targets: Vec<ployz_core::PruneTarget>,
@@ -278,10 +279,7 @@ impl PreparedDeploy {
         preview: DeployPlan,
         census: crate::deploy::pipeline::CensusTail,
         session: std::sync::Weak<SessionInner>,
-        build_receipts: std::collections::BTreeMap<
-            ployz_core::ServiceName,
-            preparation::BuildReceipt,
-        >,
+        build_receipts: std::collections::BTreeMap<ployz_core::ServiceName, BuildReceipt>,
         retained: Vec<crate::build::BuiltService>,
         prune_targets: Vec<ployz_core::PruneTarget>,
     ) -> Self {

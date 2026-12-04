@@ -338,6 +338,7 @@ pub(crate) async fn move_container<C: MachineOperations>(
                 .then(|| image.clone()),
             // A move's copy lands on another Machine, so it takes no copy's place there.
             replaces: None,
+            source_built: None,
         }),
         rotation: RunRotation::Pending,
         run: None,
@@ -637,6 +638,7 @@ pub(super) async fn run_new<C: MachineOperations>(
             answer,
             image_id: None,
             replaces,
+            source_built: None,
         }),
         rotation: RunRotation::Pending,
         run: None,

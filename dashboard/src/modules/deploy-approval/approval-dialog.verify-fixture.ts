@@ -549,6 +549,17 @@ export const THREE_SERVICES: VersionsDraft = {
   ]
 };
 
+export const NEW_SOURCE: VersionsDraft = {
+  ...NEW_SERVICE,
+  summaries: NEW_SERVICE.summaries.map((summary) => ({
+    ...summary,
+    source: {
+      repository: "acme/postgres",
+      source: { repository_id: 4243, repository: "acme/postgres", git_ref: "main", commit: "fb91d1365a9a917736dbcba6200ed9e082bd9958", policy: "0".repeat(64) },
+    },
+  })),
+};
+
 export const PICKED: readonly PlannedPick[] = [{
   builder_service: "web",
   commit: "3f2a91c8e0b4d7a6c5f1e2d3b4a5968778695a4b",

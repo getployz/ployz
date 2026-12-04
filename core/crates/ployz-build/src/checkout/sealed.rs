@@ -63,7 +63,7 @@ pub(super) fn capture_railpack(
     let values = record.values();
     let planned = values
         .iter()
-        .filter(|(name, _)| command.is_none() || name.as_str() != ployz_build::railpack::BUILD_CMD);
+        .filter(|(name, _)| command.is_none() || name.as_str() != crate::railpack::BUILD_CMD);
     if opened.is_none() {
         refuse_railpack_settings(planned.clone().map(|(name, _)| name))?;
     }
@@ -110,7 +110,7 @@ pub(super) fn capture_dockerfile(
     sealed.secrets = values
         .keys()
         .map(|name| {
-            let file = ployz_build::sealed_file(name);
+            let file = crate::sealed_file(name);
             (name.clone(), CapturedSecret { file })
         })
         .collect();
@@ -187,7 +187,7 @@ fn standard_frontend(syntax: &str) -> bool {
 fn refuse_railpack_settings<'name>(
     mut sealed: impl Iterator<Item = &'name String>,
 ) -> Result<(), Error> {
-    match sealed.find(|name| name.starts_with(ployz_build::railpack::SETTING_PREFIX)) {
+    match sealed.find(|name| name.starts_with(crate::railpack::SETTING_PREFIX)) {
         Some(name) => Err(Error::Sealed(format!(
             "{name} is sealed. Railpack settings can't be sealed."
         ))),
@@ -232,11 +232,12 @@ pub(super) struct CapturedSecret {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::{
+    use crate::checkout::{
         BuildSpec, Recipe,
-        tests::{capture_one, intent, recipe},
+        test_support::intent,
+        tests::{capture_one, recipe},
     };
-    use ployz_build::{Output, remote::Definition};
+    use crate::{Output, remote::Definition};
     use ployz_core::DeployIntent;
     use std::fs;
 
@@ -293,7 +294,7 @@ mod tests {
         );
         assert_eq!(
             recipe["secrets"]["NPM_TOKEN"]["file"],
-            ployz_build::sealed_file("NPM_TOKEN").to_str().unwrap()
+            crate::sealed_file("NPM_TOKEN").to_str().unwrap()
         );
         let ciphertext = serde_json::to_string(&sealed).unwrap();
         let compose = fs::read_to_string(captured.inputs.root().join("compose.yaml")).unwrap();
@@ -317,7 +318,7 @@ mod tests {
             no_cache: false,
             pull: false,
         };
-        use ployz_build::remote::{SealedFiles, validate_capture};
+        use crate::remote::{SealedFiles, validate_capture};
         assert!(
             validate_capture(captured.inputs.root(), &definition, SealedFiles::Opened).is_err()
         );
@@ -764,7 +765,8 @@ RUN --mount=type=secret,id=RAILPACK_BUILD_CMD true
             recipe: Recipe::Railpack { command: None },
         };
         let mut build =
-            crate::build::capture(&intent, BTreeMap::from([(name, spec)]), Some(opened)).unwrap();
+            crate::checkout::capture(&intent, BTreeMap::from([(name, spec)]), Some(opened))
+                .unwrap();
         let captured = build.targets.pop().unwrap();
         let root = captured.inputs.root();
         let compose: serde_norway::Value =
@@ -825,7 +827,7 @@ RUN --mount=type=secret,id=RAILPACK_BUILD_CMD true
         );
         let name = intent.target.first().unwrap().name.clone();
         for opened in [Some(opened), None] {
-            let mut build = crate::build::capture(
+            let mut build = crate::checkout::capture(
                 &intent,
                 BTreeMap::from([(name.clone(), railpack())]),
                 opened,

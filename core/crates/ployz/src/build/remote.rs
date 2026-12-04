@@ -2,12 +2,13 @@
 //! one submission. It never opens Docker or inspects a local image.
 
 use super::RemoteBuildFailure;
-use super::inputs::BuildInputs;
 use crate::connect::Client;
 use ployz_build::{
     Progress, Stage, TIMING,
-    remote::{self, BuildBlocker, Definition, Event, Input, Outcome},
+    checkout::Submission,
+    remote::{self, BuildBlocker, Event, Input, Outcome, SourceAuthority, SourceBuild},
 };
+use ployz_core::authority::BuildStage;
 use ployz_core::error_chain;
 use ployz_core::{MachineId, MachineTarget, op};
 use std::{
@@ -31,6 +32,7 @@ impl Client {
         let mut admitted = match open_and_admit(
             self,
             Input::Check(targets.to_vec()),
+            Route::Build,
             machine_id,
             cancellation,
             &mut |_| {},
@@ -85,8 +87,7 @@ pub(super) enum Completion {
 }
 
 pub(super) async fn execute(
-    inputs: BuildInputs,
-    definition: Definition,
+    submission: Submission,
     client: &Client,
     machine_id: MachineId,
     admit_by: Option<tokio::time::Instant>,
@@ -96,8 +97,7 @@ pub(super) async fn execute(
     let mut queued = None;
     let mut executing = None;
     let outcome = execute_attempt(
-        inputs,
-        definition,
+        submission,
         client,
         machine_id,
         admit_by,
@@ -190,9 +190,16 @@ impl CapabilityCheckError {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Route {
+    Build,
+    Source,
+}
+
 async fn open_and_admit(
     client: &Client,
     request: Input,
+    route: Route,
     machine_id: MachineId,
     cancellation: &CancellationToken,
     progress: &mut impl FnMut(Progress),
@@ -206,8 +213,24 @@ async fn open_and_admit(
     sender.send(start).await.expect("request receiver is owned");
     let target = MachineTarget::from(&machine_id);
     let requests = ReceiverStream::new(receiver);
-    let capability = ployz_core::BUILD_CAPABILITY;
-    let opened = client.open_stream::<op::Build>(Some(&target), requests);
+    let capability = match route {
+        Route::Build => ployz_core::BUILD_CAPABILITY,
+        Route::Source => ployz_core::BUILD_SOURCE_CAPABILITY,
+    };
+    let opened = async {
+        match route {
+            Route::Build => {
+                client
+                    .open_stream::<op::Build>(Some(&target), requests)
+                    .await
+            }
+            Route::Source => {
+                client
+                    .open_stream::<op::BuildSource>(Some(&target), requests)
+                    .await
+            }
+        }
+    };
     let mut responses = match tokio::time::timeout(TIMING.admission_wait, opened).await {
         Ok(Ok(responses)) => responses,
         Ok(Err(error)) => {
@@ -286,27 +309,24 @@ async fn open_and_admit(
 }
 
 async fn execute_attempt(
-    inputs: BuildInputs,
-    definition: Definition,
+    submission: Submission,
     client: &Client,
     machine_id: MachineId,
     admit_by: Option<tokio::time::Instant>,
     cancellation: CancellationToken,
     mut progress: impl FnMut(Progress),
 ) -> Completion {
-    let mut evidence = ployz_build::WorkEvidence::new(&definition.targets);
-    // The Builder opens the Sealed values; here their files are named, not present.
-    if let Err(error) =
-        remote::validate_capture(inputs.root(), &definition, remote::SealedFiles::Pending)
-    {
+    let mut evidence = ployz_build::WorkEvidence::new(&submission.definition().targets);
+    if let Err(error) = submission.check() {
         return Completion::Failed(
             failed(Stage::Preparation, error.to_string()).with_work(evidence),
         );
     }
-    let expected = definition.targets.len();
+    let expected = submission.definition().targets.len();
     let admission = open_and_admit(
         client,
-        Input::Start(definition),
+        Input::Start(submission.definition().clone()),
+        Route::Build,
         machine_id,
         &cancellation,
         &mut progress,
@@ -337,7 +357,7 @@ async fn execute_attempt(
         let producer = sender.clone();
         let runtime = tokio::runtime::Handle::current();
         let mut upload = tokio::task::spawn_blocking(move || {
-            produce(inputs.root(), &producer, &stop, &runtime)
+            produce(&submission, &producer, &stop, &runtime)
         });
         let mut uploaded = false;
         let mut cancelling = false;
@@ -398,13 +418,158 @@ async fn execute_attempt(
     }
 }
 
+pub(super) enum SourceCompletion {
+    Built {
+        image: ployz_build::BuiltImage,
+        built: SourceProof,
+        retention: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
+    },
+    Failed(RemoteBuildFailure),
+    Withdrawn,
+}
+
+pub(super) enum SourceProof {
+    Signed(Box<ployz_core::authority::SourceBuilt>),
+    Rule(Box<ployz_build::remote::RuleBuilt>),
+}
+
+pub(super) async fn execute_source(
+    request: SourceBuild,
+    target: ployz_build::Target,
+    client: &Client,
+    machine_id: MachineId,
+    admit_by: Option<tokio::time::Instant>,
+    cancellation: CancellationToken,
+    mut progress: impl FnMut(Progress),
+) -> SourceCompletion {
+    let mut evidence = ployz_build::WorkEvidence::new(std::slice::from_ref(&target));
+    let (authority, service) = (request.authority.clone(), request.service.clone());
+    let admission = open_and_admit(
+        client,
+        Input::Source(Box::new(request)),
+        Route::Source,
+        machine_id,
+        &cancellation,
+        &mut progress,
+        &evidence,
+    );
+    let admitted = match admit_by {
+        None => admission.await,
+        Some(deadline) => tokio::select! {
+            biased;
+            admitted = admission => admitted,
+            () = tokio::time::sleep_until(deadline) => return SourceCompletion::Withdrawn,
+        },
+    };
+    let Admitted {
+        sender,
+        mut responses,
+        active_timeout,
+    } = match admitted {
+        Ok(admitted) => admitted,
+        Err(Refused { failure, .. }) => return SourceCompletion::Failed(failure),
+    };
+    let mut stage = Stage::Upload;
+    let mut cancelling = false;
+    let mut deadline = tokio::time::Instant::now() + TIMING.result_wait(active_timeout);
+    let outcome = loop {
+        tokio::select! {
+            result = responses.message() => match result {
+                Ok(Some(payload)) => match remote::decode::<Event>(&payload) {
+                    Ok(Event::Progress(event)) => {
+                        if let Progress::Stage(observed) = &event { stage = *observed; }
+                        evidence.observe(&event);
+                        progress(event);
+                    }
+                    Ok(Event::Finished(outcome)) => break outcome,
+                    _ => return SourceCompletion::Failed(unknown(stage, "invalid Build response; termination was not confirmed").with_work(evidence)),
+                },
+                Ok(None) => return SourceCompletion::Failed(unknown(stage, "Build stream ended without a result; termination was not confirmed").with_work(evidence)),
+                Err(status) => return SourceCompletion::Failed(unknown(stage, format!("{}; termination was not confirmed", disconnected(status))).with_work(evidence)),
+            },
+            () = cancellation.cancelled(), if !cancelling => {
+                cancelling = true;
+                deadline = tokio::time::Instant::now() + TIMING.termination_grace;
+                if send_cancellation(&sender).await.is_err() {
+                    return SourceCompletion::Failed(unknown(stage, "Build cancellation could not be delivered; termination was not confirmed").with_work(evidence));
+                }
+            },
+            () = tokio::time::sleep_until(deadline) => return SourceCompletion::Failed(unknown(stage, "Build response deadline expired; termination was not confirmed").with_work(evidence)),
+        }
+    };
+    let made = |image: &ployz_build::BuiltImage| {
+        let digest = ployz_core::authority::BuiltImageDigest::named_by(&image.reference);
+        let linux = !image.platforms.is_empty()
+            && image
+                .platforms
+                .iter()
+                .all(|platform| remote::linux_platform(platform));
+        digest.filter(|_| linux)
+    };
+    let built = match (outcome, &authority) {
+        (
+            Outcome::Source {
+                machine_id: built_on,
+                image,
+                built,
+            },
+            SourceAuthority::Signed { source, .. },
+        ) if built_on == machine_id
+            && built.source == *source
+            && made(&image) == Some(built.image) =>
+        {
+            (image, SourceProof::Signed(built))
+        }
+        (
+            Outcome::RuleBuilt {
+                machine_id: built_on,
+                image,
+                built,
+            },
+            SourceAuthority::Rule { rule, pinned },
+        ) if built_on == machine_id
+            && built.claim.service == service
+            && built.claim.commit == *pinned
+            && rule.open().is_ok_and(|rule| rule.rule == built.claim.rule)
+            && matches!(built.claim.stage, BuildStage::Built { image: built, .. } if made(&image) == Some(built)) =>
+        {
+            (image, SourceProof::Rule(built))
+        }
+        (
+            outcome @ (Outcome::CapabilitiesChecked { .. }
+            | Outcome::Images { .. }
+            | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
+            | Outcome::Validated { .. }
+            | Outcome::Published { .. }
+            | Outcome::Failed { .. }
+            | Outcome::Unknown { .. }),
+            _,
+        ) => {
+            return SourceCompletion::Failed(
+                RemoteBuildFailure::try_from(outcome)
+                    .map(|failure| failure.with_work(evidence.clone()))
+                    .unwrap_or_else(|_| {
+                        unknown(Stage::Output, "Build result does not match its source")
+                            .with_work(evidence)
+                    }),
+            );
+        }
+    };
+    SourceCompletion::Built {
+        image: built.0,
+        built: built.1,
+        retention: Arc::new(Mutex::new(responses)),
+    }
+}
+
 fn produce(
-    root: &std::path::Path,
+    submission: &Submission,
     sender: &mpsc::Sender<ployz_core::OpaquePayload>,
     stop: &CancellationToken,
     runtime: &tokio::runtime::Handle,
 ) -> Result<(), remote::InputError> {
-    remote::upload(root, |frame| {
+    submission.upload(|frame| {
         let payload = remote::encode(&frame)?;
         runtime.block_on(send_upload_frame(sender, stop, payload))
     })
@@ -470,6 +635,8 @@ fn validate_outcome(
         }
         Outcome::CapabilitiesChecked { .. }
         | Outcome::Images { .. }
+        | Outcome::Source { .. }
+        | Outcome::RuleBuilt { .. }
         | Outcome::Validated { .. }
         | Outcome::Published { .. } => {
             return Err(unknown(
@@ -681,6 +848,7 @@ mod tests {
         }) = open_and_admit(
             &client,
             Input::Check(Vec::new()),
+            Route::Build,
             MachineId::random(),
             &CancellationToken::new(),
             &mut |_| {},
@@ -728,29 +896,41 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_large_file_and_many_small_files_arrive_intact_and_in_order() {
-        let capture = tempfile::tempdir().unwrap();
-        let root = capture.path().to_owned();
-        std::fs::create_dir_all(root.join("source/small")).unwrap();
-        std::fs::create_dir(root.join("private")).unwrap();
-        std::fs::write(root.join("compose.yaml"), "services: {}\n").unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let root = source.path();
+        std::fs::create_dir_all(root.join("small")).unwrap();
+        std::fs::write(root.join("Dockerfile"), "FROM scratch\n").unwrap();
         let large = (0..5 * 1024 * 1024 + 17)
             .map(|byte: u32| (byte % 251) as u8)
             .collect::<Vec<_>>();
-        std::fs::write(root.join("source/large"), &large).unwrap();
+        std::fs::write(root.join("large"), &large).unwrap();
         for file in 0..2000 {
-            std::fs::write(root.join(format!("source/small/{file}")), file.to_string()).unwrap();
+            std::fs::write(root.join(format!("small/{file}")), file.to_string()).unwrap();
         }
+        let intent = ployz_build::checkout::test_support::intent(&["api"]);
+        let spec = ployz_build::checkout::BuildSpec {
+            context: root.to_owned(),
+            recipe: ployz_build::checkout::Recipe::Dockerfile(root.join("Dockerfile")),
+        };
+        let name = intent.target.first().unwrap().name.clone();
+        let submission = ployz_build::checkout::capture(&intent, [(name, spec)].into(), None)
+            .unwrap()
+            .into_targets()
+            .pop()
+            .unwrap()
+            .submission();
         let mut sent = Vec::new();
-        remote::upload(&root, |frame| {
-            sent.push(remote::encode(&frame)?.json);
-            Ok(())
-        })
-        .unwrap();
+        submission
+            .upload(|frame| {
+                sent.push(remote::encode(&frame)?.json);
+                Ok(())
+            })
+            .unwrap();
 
         let (sender, mut receiver) = mpsc::channel(2);
         let runtime = tokio::runtime::Handle::current();
         let producer = tokio::task::spawn_blocking(move || {
-            produce(&root, &sender, &CancellationToken::new(), &runtime)
+            produce(&submission, &sender, &CancellationToken::new(), &runtime)
         });
         let mut received = Vec::new();
         while let Some(frame) = receiver.recv().await {

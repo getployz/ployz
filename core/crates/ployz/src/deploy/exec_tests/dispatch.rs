@@ -1276,6 +1276,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
             run: None,

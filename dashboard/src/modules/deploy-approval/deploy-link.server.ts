@@ -8,6 +8,7 @@ import { protector, protectorOnly } from "#/modules/config-store/protected.serve
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, namesReview, pickedService, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
+import { deviceRuleCovers } from "#/modules/deploy-approval/signed-source.server";
 import { type Caller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import type { DeployReview } from "#/modules/proposals/proposal";
 import { askedDeployProposal, presentDeployProposal, reviewDeploy } from "#/modules/proposals/proposals.server";
@@ -31,7 +32,8 @@ export type DeployLink = null | { readonly refused: StoreRefusal } | { readonly 
  * a protector's say. Its command is bound to the review it was asked against.
  */
 export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller, command: AdmitDeploy) {
-  if (caller.role === null || !(yield* hasApprover(caller.organization.id))) return null;
+  if (caller.role === null) return null;
+  const inSandbox = !(yield* hasApprover(caller.organization.id));
   // Only someone who can't protect the Environment may need a protector's say; anyone else's dashboard Deploy just runs.
   // Its Environment's ID is read below; a token held to one may be outside it, so it may need a protector too.
   const mayGuard = protectorOnly(caller, "") !== null;
@@ -64,12 +66,19 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   const pending = planned.kind === "refused" && isPending(planned.details);
   if (planned.kind === "refused" && !pending) return null;
   const plan = planned.kind === "plan" ? planned.plan : null;
+  const { rule } = command;
+  const ruled = rule === undefined ? [] : yield* readStore(caller.organization.id, { query: "rule", environment: command.environment, staged: true }).pipe(
+    Effect.map((view) => [...deviceRuleCovers(rule, view.sources)]),
+    Effect.catchTag("StoreRefused", () => Effect.succeed([])),
+  );
   // A Pending plan has nothing to sign yet: the approval page makes the value, then plans.
   const admits = planned.kind === "plan" ? admission({
-    plan: planned.plan, servers: planned.tap, source: planned.source, covered, rule: { kind: "none" },
+    plan: planned.plan, servers: planned.tap, source: planned.source, rule: { kind: "none" },
+    covered: new Set([...covered, ...ruled]),
     carriedPickBuilders: new Set((command.selected ?? []).map(pickedService)),
   })
     : { kind: "admit", source: false } as const;
+  if (inSandbox) return admits.kind === "ask" ? { refused: UNSIGNED_IN_SANDBOX } : null;
   // Only a Deploy that may ask waits on a person when Cloud couldn't reach the Servers. Anyone else's queues as it always did,
   // and each Server checks it.
   if (admits.kind === "refused" && admits.unreached) return asks ? { refused: refusal("conflict", `${admits.reason} Nothing deployed.`) } : null;
@@ -107,6 +116,8 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   const prefix = guarded && read === true ? protectedPrefix(caller, `${place.environment.project}/${place.environment.name}`) : undefined;
   return presented.refused === undefined ? yield* linked(caller, presented, prefix) : { refused: presented.refused };
 });
+
+const UNSIGNED_IN_SANDBOX = refusal("conflict", "This deploy needs a signature, and in an Agent sandbox only the computer that added your servers signs. Deploy from there.");
 
 const protectedPrefix = (caller: Caller, environment: string) => {
   const fromCiKey = caller.credential.kind === "token" && caller.credential.made === "cli";

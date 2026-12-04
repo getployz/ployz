@@ -136,8 +136,8 @@ export function passkeyDeviceStep(asked: {
  * unless the kept rule already approves it or was ended; null when that leaves nothing to sign. `pins` maps each tag image to the `tag@sha256:…` it runs as, which `pinImages` looks up. `seed` is 16
  * random bytes from this browser. `against` is what each mount is compared with, with `parents` as the Store's parent
  * query returns them. `confirm` lists the mounts the person's answer says yes to. Throws an
- * Error, before any bundle, for a tag with no pin, a pin that isn't the tag itself by digest, a Volume from another
- * environment, or data from before births that nothing vouches for.
+ * Error, before any bundle, for a tag with no pin, a pin that isn't the tag itself by digest, a Git Service with no
+ * commit, a Volume from another environment, or data from before births that nothing vouches for.
  */
 export function versionSteps(asked: {
   cluster: string;
@@ -152,11 +152,19 @@ export function versionSteps(asked: {
   against: Against;
   source?: SourceAsked;
   /**
+   * Where each Git Service of `services` builds from, with the latest commit of its branch, which the review shows. One
+   * the Source step's rule covers builds under it; any other is signed as that commit.
+   */
+  commits?: readonly CommitAsked[];
+  /**
    * The commits a person picks, one per Service that builds them, each signed after the rule's step under the rule
    * `source` drafts, else the live rule `source.rule` keeps. Throws an Error when no live rule builds one.
    */
   selected?: readonly { commit: string; builder_service: string; run_services: readonly string[] }[];
 }): VersionsDraft | null;
+
+/** A Git Service's source as the Store relays it, and the latest commit of its branch as Cloud last saw it. */
+export type CommitAsked = { source: RuleSourceView; commit: string };
 
 /**
  * What a Save of the Store's staged rule `view` needs for its Source step, read from the view alone before any Server or

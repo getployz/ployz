@@ -124,7 +124,7 @@ fn snapshot(env: Value, build: Value) -> Value {
 
 /// `deployment` frozen as the rule build freezes it, before any token.
 fn prepared(deployment: Value) -> Result<Prepared, ployz_core::RpcError> {
-    crate::sdk::preparation::prepare(crate::sdk::preparation::PreparationInput {
+    ployz_build::preparation::prepare(ployz_build::preparation::PreparationInput {
         deployment,
         source_commits: BTreeMap::from([(web(), "a".repeat(40))]),
         ..Default::default()

@@ -51,7 +51,7 @@ impl PreparedDeploy {
     #[must_use]
     pub fn build_receipts(
         &self,
-    ) -> &std::collections::BTreeMap<ployz_core::ServiceName, super::preparation::BuildReceipt>
+    ) -> &std::collections::BTreeMap<ployz_core::ServiceName, ployz_build::preparation::BuildReceipt>
     {
         &self.build_receipts
     }
@@ -133,8 +133,13 @@ impl PreparedDeploy {
         let (retained, census) = self.prep.lock().expect("prepared deploy lock").confirm()?;
         let cancel = session.inner.cancel.child_token();
         let (tx, rx) = mpsc::unbounded_channel();
-        let client =
-            crate::deploy::Approved::new(client, crate::deploy::Approvals::signed(versions, rules));
+        let mut approvals = crate::deploy::Approvals::signed(versions, rules);
+        for built in &retained {
+            if let Some(source) = &built.source {
+                approvals.note_source_built(built.name.clone(), source.clone());
+            }
+        }
+        let client = crate::deploy::Approved::new(client, approvals);
         let started = client.started_replicas();
         let preview = self.preview.clone();
         let token = cancel.clone();

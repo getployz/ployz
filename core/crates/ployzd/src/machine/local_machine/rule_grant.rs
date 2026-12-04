@@ -53,6 +53,10 @@ pub(crate) struct GithubOnline {
 }
 
 impl GithubOnline {
+    pub(crate) const fn api(&self) -> &GithubApi {
+        &self.api
+    }
+
     pub(crate) fn shared() -> Option<&'static Self> {
         static SHARED: std::sync::OnceLock<Option<GithubOnline>> = std::sync::OnceLock::new();
         SHARED

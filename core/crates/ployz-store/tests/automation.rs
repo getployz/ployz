@@ -1737,8 +1737,8 @@ fn a_persons_deploy_reuses_an_image_under_the_rule_only_with_proof_of_its_genera
     assert!(store.github_proven(&deployed, &image).unwrap());
     assert_eq!(
         store.sources(&deployed.deployment).unwrap()[0].builders,
-        [ployz_store::Builder::Github],
-        "a build under the rule goes to GitHub alone, with no Server to fall back to"
+        [ployz_store::Builder::Servers, ployz_store::Builder::Github],
+        "a build under the rule follows the Build Order"
     );
     // A new generation refuses the proof kept under the last one: the Deploy builds again.
     approve_rule(&store, &who, 2).unwrap();
@@ -1746,7 +1746,7 @@ fn a_persons_deploy_reuses_an_image_under_the_rule_only_with_proof_of_its_genera
 }
 
 #[test]
-fn a_build_under_the_rule_fails_saying_why_when_the_build_order_leaves_github_out() {
+fn a_build_under_the_rule_runs_on_the_servers_when_the_build_order_leaves_github_out() {
     let (store, who) = shop();
     store
         .write(
@@ -1762,11 +1762,8 @@ fn a_build_under_the_rule_fails_saying_why_when_the_build_order_leaves_github_ou
     let deployed = deploy_with_rule(&store, &person(), &version, (rule, None)).unwrap();
 
     let web = &store.sources(&deployed.id).unwrap()[0];
-    assert!(web.builders.is_empty(), "no Server builds it: {web:?}");
-    assert_eq!(
-        web.message.as_deref(),
-        Some("Its automatic deploy rule builds it on GitHub, which your Build Order leaves out")
-    );
+    assert_eq!(web.builders, [ployz_store::Builder::Servers], "{web:?}");
+    assert_eq!(web.message, None);
 }
 
 /// A push under the rule builds web's image `image` with a token, and its Deployment

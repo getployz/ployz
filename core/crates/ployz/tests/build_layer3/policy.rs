@@ -1,6 +1,6 @@
 //! Actual host enforcement, cache retention, and administration on a selected Build Machine.
 
-use ployz::build::Recipe;
+use ployz_build::checkout::Recipe;
 use ployz_testkit::{Cluster, ClusterPlan};
 use std::{fs, path::Path};
 use tokio_util::sync::CancellationToken;
@@ -89,15 +89,16 @@ exit "$status"
         } else {
             Recipe::Railpack { command: None }
         };
-        let result = super::capture(namespace, &self.image, serde_json::json!({}), recipe)
-            .execute_remote_images(
-                &self.client,
-                self.selected,
-                None,
-                CancellationToken::new(),
-                |_| {},
-            )
-            .await;
+        let result = ployz::build::execute_remote_images(
+            super::capture(namespace, &self.image, serde_json::json!({}), recipe),
+            &self.client,
+            self.selected,
+            None,
+            CancellationToken::new(),
+            None,
+            |_| {},
+        )
+        .await;
         assert_eq!(result.is_ok(), succeeds, "{result:?}");
         result
             .err()

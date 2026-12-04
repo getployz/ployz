@@ -80,14 +80,14 @@ fn machine_platforms(
             name, id, runtime, ..
         } = &machine.machine;
         let architecture = &runtime.architecture;
-        let Some(platform) = ployz_build::railpack::PLATFORMS
+        let Some(platform) = crate::railpack::PLATFORMS
             .iter()
-            .find(|platform| crate::image::platform_compatible(platform, architecture))
+            .find(|platform| platform_compatible(platform, architecture))
         else {
             return Err(invalid(format!(
                 "service '{}' may run on {name} ({id}), which reports architecture {architecture:?}; Railpack builds only {}",
                 spec.name,
-                ployz_build::railpack::PLATFORMS.join(" and ")
+                crate::railpack::PLATFORMS.join(" and ")
             )));
         };
         required.insert((*platform).to_owned());
@@ -96,7 +96,7 @@ fn machine_platforms(
 }
 
 /// Responding Machines the Service may be placed on, excluding known ineligibility.
-pub(super) fn placeable<'observed>(
+pub fn placeable<'observed>(
     spec: &'observed RequestedServiceSpec,
     namespace: &'observed ployz_core::Namespace,
     machines: &'observed [MachineObservation],
@@ -112,6 +112,45 @@ pub(super) fn placeable<'observed>(
                 ServicePlacementEligibility::Ineligible(_)
             )
     })
+}
+
+/// Compare completed image platforms against the destination's reported architecture.
+#[must_use]
+pub fn platform_compatible(platform: &str, architecture: &str) -> bool {
+    let (architecture, arm_generation) = match architecture {
+        "x86_64" => ("amd64", None),
+        "x86" | "i386" | "i486" | "i586" | "i686" => ("386", None),
+        "aarch64" => ("arm64", None),
+        "armv5l" => ("arm", Some(5)),
+        "armv6l" => ("arm", Some(6)),
+        "armv7l" => ("arm", Some(7)),
+        "armv8l" => ("arm", Some(8)),
+        "powerpc" => ("ppc", None),
+        "powerpc64" => ("ppc64", None),
+        "mipsel" => ("mipsle", None),
+        "mips64el" => ("mips64le", None),
+        "loongarch64" => ("loong64", None),
+        other => (other, None),
+    };
+    let Some(platform) = platform.strip_prefix("linux/") else {
+        return false;
+    };
+    let (image_architecture, variant) = platform
+        .split_once('/')
+        .map_or((platform, None), |(architecture, variant)| {
+            (architecture, Some(variant))
+        });
+    if image_architecture != architecture {
+        return false;
+    }
+    match (architecture, variant) {
+        (_, None) | ("amd64", Some("v1")) | ("arm64", Some("v8")) => true,
+        ("arm", Some(variant)) => variant
+            .strip_prefix('v')
+            .and_then(|value| value.parse::<u8>().ok())
+            .is_some_and(|generation| (5..=arm_generation.unwrap_or(8)).contains(&generation)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -157,7 +196,7 @@ mod tests {
             observed(2, "aarch64", MembershipObservation::Up),
             observed(3, "aarch64", MembershipObservation::Down),
         ];
-        let mut pinned = super::super::tests::intent(&["pinned"]);
+        let mut pinned = super::super::test_support::intent(&["pinned"]);
         pinned.target.get_mut(0).unwrap().placement.constraints =
             [ployz_core::PlacementConstraint::parse(format!(
                 "node.id=={}",
@@ -169,7 +208,7 @@ mod tests {
             placement_platforms(&pinned, &machines).unwrap(),
             BTreeSet::from(["linux/amd64".to_owned()])
         );
-        let anywhere = super::super::tests::intent(&["anywhere"]);
+        let anywhere = super::super::test_support::intent(&["anywhere"]);
         assert_eq!(
             placement_platforms(&anywhere, &machines).unwrap(),
             BTreeSet::from(["linux/amd64".to_owned(), "linux/arm64".to_owned()])
@@ -191,7 +230,7 @@ mod tests {
             observed(2, "aarch64", MembershipObservation::Down),
             observed(3, "riscv64", MembershipObservation::Down),
         ];
-        let anywhere = super::super::tests::intent(&["anywhere"]);
+        let anywhere = super::super::test_support::intent(&["anywhere"]);
         assert_eq!(
             placement_platforms(&anywhere, &machines).unwrap(),
             BTreeSet::from(["linux/amd64".to_owned()])
@@ -207,7 +246,7 @@ mod tests {
             observed(2, "aarch64", MembershipObservation::Suspect),
             observed(3, "aarch64", MembershipObservation::Down),
         ];
-        let mut intent = super::super::tests::intent(&["pinned", "anywhere", "file"]);
+        let mut intent = super::super::test_support::intent(&["pinned", "anywhere", "file"]);
         let pinned = intent.target.get_mut(0).unwrap();
         pinned.placement.constraints = [ployz_core::PlacementConstraint::parse(format!(
             "node.id=={}",
@@ -240,7 +279,7 @@ mod tests {
                 .platforms
                 .clone()
         };
-        assert!(captured.targets().all(ployz_build::Target::is_native));
+        assert!(captured.targets().all(crate::Target::is_native));
         captured.cover_machines(&intent, &machines).unwrap();
         assert_eq!(platforms(&captured, "pinned"), ["linux/amd64"]);
         assert_eq!(
@@ -255,17 +294,17 @@ mod tests {
                 .is_native()
         );
         for captured in &captured.targets {
-            ployz_build::remote::validate_capture(
+            crate::remote::validate_capture(
                 captured.inputs.root(),
-                &ployz_build::remote::Definition {
+                &crate::remote::Definition {
                     targets: vec![captured.target.clone()],
                     retained_tags: vec![captured.retained_tag.clone()],
                     image_contexts: Default::default(),
-                    output: ployz_build::Output::Load,
+                    output: crate::Output::Load,
                     no_cache: false,
                     pull: false,
                 },
-                ployz_build::remote::SealedFiles::Opened,
+                crate::remote::SealedFiles::Opened,
             )
             .unwrap();
         }
@@ -318,5 +357,29 @@ mod tests {
         );
         unbuildable[1].machine.accepts_services = false;
         captured.cover_machines(&intent, &unbuildable).unwrap();
+    }
+
+    #[test]
+    fn platform_compatibility_preserves_known_arm_generations() {
+        for (platform, architecture, compatible) in [
+            ("linux/arm/v7", "armv6l", false),
+            ("linux/arm/v7", "armv7l", true),
+            ("linux/arm/v6", "armv7l", true),
+            ("linux/arm/v7", "arm", true),
+            ("linux/arm/v7/extra", "armv7l", false),
+            ("linux/arm64/v8", "aarch64", true),
+            ("linux/amd64/v3", "x86_64", false),
+            ("linux/386", "i686", true),
+            ("linux/ppc64le", "powerpc64", false),
+            ("linux/ppc64le", "ppc64le", true),
+            ("linux/mips64le", "mips64el", true),
+            ("linux/loong64", "loongarch64", true),
+        ] {
+            assert_eq!(
+                super::platform_compatible(platform, architecture),
+                compatible,
+                "{platform} on {architecture}"
+            );
+        }
     }
 }

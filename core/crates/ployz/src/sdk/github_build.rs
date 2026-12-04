@@ -30,13 +30,14 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::build::OutsideBuild;
-use super::preparation::{BuildReceipt, OutsideBuildInput};
+use super::preparation::OutsideBuildInput;
 use super::run_support::{for_build, log_line, only};
 use super::store_call;
 use super::{Dialed, Session};
 use crate::cluster::Call;
 use crate::connect::{ClusterExpectation, ConnectError, Connector, SystemConnector};
 use crate::context::Connection;
+use ployz_build::preparation::BuildReceipt;
 
 /// What starting a GitHub build found.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -369,7 +370,7 @@ pub async fn github_check_in(
     .remove(&id.service)
     .ok_or_else(|| RpcError::internal("The build has no fingerprint"))?;
     let sealed = sealed_record(
-        &super::preparation::frozen_intent(deployment.clone())?,
+        &ployz_build::preparation::frozen_intent(deployment.clone())?,
         &id.service,
     )?;
     let session = session(connections, expect).await?;
@@ -437,7 +438,7 @@ pub async fn github_check_in(
             key,
             commit: commit.to_string(),
             fingerprint,
-            ployz_version: super::preparation::VERSION.to_owned(),
+            ployz_version: ployz_build::preparation::VERSION.to_owned(),
             deployment,
         },
         foreign,
@@ -612,7 +613,7 @@ pub async fn github_rule_grant(
     )?
     .remove(&id.service)
     .ok_or_else(|| ployz_core::RpcError::internal("The build has no fingerprint"))?;
-    let intent = super::preparation::frozen_intent(deployment)?;
+    let intent = ployz_build::preparation::frozen_intent(deployment)?;
     let sealed = sealed_record(&intent, &id.service)?;
     let service = QualifiedService::new(intent.namespace, id.service.clone());
     let repository = repository(&id)?;
@@ -1144,6 +1145,8 @@ pub async fn github_finish(
                             platforms: platforms.to_vec(),
                             location: "build-grant".to_owned(),
                         },
+                        source: None,
+                        rule_built: None,
                     };
                     GithubEnd::Built {
                         receipt: serde_json::to_value(receipt).expect("a build receipt is JSON"),

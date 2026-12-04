@@ -3,6 +3,7 @@
 
 pub mod head;
 pub mod oidc;
+pub mod source;
 
 #[cfg(test)]
 pub(crate) mod test_support;

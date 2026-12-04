@@ -20,6 +20,7 @@
 mod builder;
 pub use builder::forget_local_state;
 pub mod capture;
+pub mod checkout;
 mod execution;
 mod fence;
 pub use fence::{CgroupPath, Fence, FenceInstaller};
@@ -35,6 +36,7 @@ mod retention;
 pub use retention::{ImageRetention, RetainedImages};
 mod prepared;
 pub use prepared::{PrepareError, Prepared};
+pub mod preparation;
 pub mod remote;
 mod upload;
 

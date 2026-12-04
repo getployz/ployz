@@ -76,21 +76,31 @@ function PickRows({ pick }: { pick: PlannedPick }) {
 }
 
 function ServiceSummary({ summary, names }: { summary: Summary; names: ServiceNames }) {
-  const { image } = summary;
+  const { image, source } = summary;
   return (
     <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
-      <Row label="Image">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono" title={image.repository}>{image.repository}{image.tag === undefined ? "" : `:${image.tag}`}</span>
-          {image.was === undefined ? null : <Badge variant="outline">was {image.was}</Badge>}
-        </div>
-        {image.digest === undefined ? null : (
+      {source !== undefined ? (
+        <Row label="Source">
+          <span className="truncate font-mono" title={source.repository}>{source.repository}</span>
           <div className="flex items-center gap-1 text-muted-foreground">
-            <span className="font-mono text-xs">{image.digest.slice(0, 12)}</span>
-            <CopyButton value={`sha256:${image.digest}`} label="Copy digest" />
+            <span className="font-mono text-xs">{source.source.git_ref} · {source.source.commit.slice(0, 7)}</span>
+            <CopyButton value={source.source.commit} label="Copy commit" />
           </div>
-        )}
-      </Row>
+        </Row>
+      ) : (
+        <Row label="Image">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-mono" title={image.repository}>{image.repository}{image.tag === undefined ? "" : `:${image.tag}`}</span>
+            {image.was === undefined ? null : <Badge variant="outline">was {image.was}</Badge>}
+          </div>
+          {image.digest === undefined ? null : (
+            <div className="flex items-center gap-1 text-muted-foreground">
+              <span className="font-mono text-xs">{image.digest.slice(0, 12)}</span>
+              <CopyButton value={`sha256:${image.digest}`} label="Copy digest" />
+            </div>
+          )}
+        </Row>
+      )}
       {summary.variables.length === 0 ? null : (
         <Row label="Variables"><Variables variables={summary.variables} service={summary.service} names={names} /></Row>
       )}
