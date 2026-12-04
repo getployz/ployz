@@ -166,6 +166,7 @@ impl VolumeStorage {
             };
             let newest = self.listed(&dataset.name).await?.into_iter().next();
             let written = match &newest {
+                Some(newest) if newest.name == hourly => false,
                 Some(newest) => self.written_since_name(&dataset.name, &newest.name).await?,
                 None => true,
             };
