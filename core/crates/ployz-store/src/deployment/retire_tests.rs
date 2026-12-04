@@ -194,7 +194,7 @@ fn retire_api(store: &ConfigStore, who: &Actor, services: &[&str]) -> Deployment
                 tx,
                 who,
                 (&environment, &saved),
-                (&services, &retire),
+                (&services, &retire, true),
                 (None, &BTreeMap::new(), None),
                 super::Admission::New {
                     id: &crate::id::DeploymentId::parse(uuid::Uuid::new_v4().to_string())?,
@@ -447,7 +447,7 @@ fn the_stores_own_deploy_of_every_service_prunes() {
                 tx,
                 &who,
                 (&environment, &saved),
-                (&[], &[]),
+                (&[], &[], true),
                 (None, &BTreeMap::new(), None),
                 super::Admission::New {
                     id: &deployment(3),

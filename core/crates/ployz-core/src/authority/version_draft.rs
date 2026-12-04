@@ -50,12 +50,13 @@ pub struct VersionsAsked {
 }
 
 /// What a Source step drafts its rule from, as the Store relays it for the revision the
-/// tap goes with: the rule the Environment keeps, ended or not, where each Service builds
+/// tap goes with: the rules the Environment keeps, ended or not, where each Service builds
 /// from, the settings a push deploys, and every Server of the Cluster.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceAsked {
-    pub rule: Option<Signed<AutoDeployRule>>,
+    #[serde(default)]
+    pub rules: Vec<Signed<AutoDeployRule>>,
     pub sources: Vec<RuleSourceView>,
     /// The Saved Services that run a registry's image.
     #[serde(default)]
@@ -70,9 +71,9 @@ pub struct SourceAsked {
     #[serde(default)]
     pub builder: Option<Builder>,
     /// The branch or registry repository the person approves automatic deploys for:
-    /// Automatic deploys' Approve again, or a Deploy that builds what only a new rule
-    /// covers, as [`reopens`] names it. It always signs the next generation, a rule they
-    /// ended starts again, and with several branches or repositories it follows this one.
+    /// Automatic deploys' Approve again, a Deploy that builds what only a new rule
+    /// covers, as [`reopens`] names it, or Auto-deploy turned on for an image. It always
+    /// signs that rule's next generation, and a rule they ended starts again.
     #[serde(default)]
     pub on: Option<SourceOn>,
 }
@@ -100,89 +101,120 @@ pub struct PushImages {
     pub registry: RegistrySource,
 }
 
+type SourceSteps = (RuleDraft, Vec<RuleDraft>);
+
 impl SourceAsked {
     fn draft(
         self,
         (cluster, namespace, volumes): (SealingPublicKey, &Namespace, &PlannedVolumes),
         (issued_at, seed): (Timestamp, &[u8; 16]),
         place: ProposalRef,
-    ) -> Result<Option<RuleDraft>, RuleDraftError> {
+    ) -> Result<Option<SourceSteps>, RuleDraftError> {
         let mut basis = RuleBasis {
             namespace: namespace.clone(),
-            rule: self.rule,
+            rules: self.rules,
             sources: self.sources,
             images: self.images,
             target: self.target,
             volumes: volumes.clone(),
             minted: Births::new(),
         };
-        let kept = basis.kept();
-        // Turning the rule on pins Ployz's own release, so a builder Ployz stopped trusting
-        // is replaced there; a Save or Deploy keeps the builder someone approved.
-        let builder = (self.builder)
-            .or_else(|| match self.on {
-                Some(_) => None,
-                None => (kept.as_ref())
-                    .and_then(|kept| kept.source.github())
-                    .map(|kept| kept.builder.clone()),
-            })
-            .unwrap_or_else(Builder::pinned);
-        let terms = RuleTerms {
+        let (asked, on, machines, owner_id) = (self.builder, self.on, self.machines, self.owner_id);
+        let terms = |kept: Option<&AutoDeployRule>| RuleTerms {
             cluster,
-            machines: self.machines,
-            owner_id: self.owner_id,
-            builder,
-            platform: super::rule_draft::renewed_platform(kept.as_ref()),
+            machines: machines.clone(),
+            owner_id,
+            builder: (asked.clone())
+                .or_else(|| match on {
+                    Some(_) => None,
+                    None => kept
+                        .and_then(|kept| kept.source.github())
+                        .map(|kept| kept.builder.clone()),
+                })
+                .unwrap_or_else(Builder::pinned),
+            platform: super::rule_draft::renewed_platform(kept),
             // The births the Version steps mint come from the same seed, so a Volume both
             // mount is born once.
             new_rule: RuleId::from_bytes(*seed),
             issued_at,
             signer: SignerKey::Passkey(super::OwnPrompt::Passkey),
         };
-        let Some(mut rule) = source_rule(&mut basis, terms, self.on.as_ref())? else {
+        let Some(mut rule) = source_rule(&mut basis, &terms, on.as_ref())? else {
             return Ok(None);
         };
         rule.proposal = Some(place);
-        Ok(Some(rule.drafted(&basis)?))
+        let withdrawals = (rule.withdrawals(&basis).into_iter())
+            .zip(1..)
+            .map(|(mut withdrawal, after)| {
+                withdrawal.proposal = Some(ProposalRef {
+                    operation: place.operation,
+                    index: place.index.saturating_add(after),
+                });
+                Ok(RuleDraft {
+                    births: Births::new(),
+                    ..withdrawal.drafted(&basis)?
+                })
+            })
+            .collect::<Result<Vec<_>, CanonicalError>>()?;
+        Ok(Some((rule.drafted(&basis)?, withdrawals)))
     }
 }
 
-/// The rule a tap signs as its Source step for what `basis` reads, under `terms`, or none
-/// when the kept rule still approves every Service of its branch on every Server it may
-/// place one on. A rule the person ended stays ended unless `on` names a branch. With
-/// `on` the person asked for the rule, so it is signed even when the kept one approves.
-/// `terms.new_rule` names the rule when none is kept, and seeds the births it mints.
+/// What a rule drafted for its source is drafted with: the Cluster, Servers, builder and
+/// platform for the rule `basis` keeps for that source, if any.
+pub type TermsFor<'a> = &'a dyn Fn(Option<&AutoDeployRule>) -> RuleTerms;
+
+/// The rule a tap signs as its Source step for what `basis` reads, with `terms` for the
+/// rule it renews, or none when each live rule still approves every Service of its branch
+/// on every Server it may place one on. With `on` the person asked for that branch's or
+/// repository's rule, so it is signed even when the kept one approves, and one they ended
+/// starts again; without it, a Save or Deploy renews only a live rule of a branch, or
+/// signs the first rule of an Environment whose Services build from one branch, and renews
+/// a live rule of a registry. `terms` names a new rule when none is kept for its source,
+/// and seeds the births it mints.
 ///
 /// # Errors
 /// Whatever [`AutoDeployRule::draft`] refuses.
 pub fn source_rule(
     basis: &mut RuleBasis,
-    terms: RuleTerms,
+    terms: TermsFor<'_>,
     on: Option<&SourceOn>,
 ) -> Result<Option<AutoDeployRule>, RuleDraftError> {
-    let Some(covered) = eligible(basis, on) else {
-        return Ok(None);
-    };
-    let kept = basis.kept();
-    let rule = covered.draft(basis, terms)?;
-    let approved = on.is_none() && kept.is_some_and(|kept| approves(&kept, &rule, &basis.target));
-    Ok((!approved).then_some(rule))
+    for covered in candidates(basis, on) {
+        let kept = covered.kept(basis);
+        let mut drafting = basis.clone();
+        let rule = covered.draft(&mut drafting, terms(kept.as_ref()))?;
+        let approved =
+            on.is_none() && kept.is_some_and(|kept| approves(&kept, &rule, &drafting.target));
+        if !approved {
+            *basis = drafting;
+            return Ok(Some(rule));
+        }
+    }
+    Ok(None)
 }
 
 /// The Services a Source step covers, and the source they deploy from.
 enum Covered {
-    Branch(Vec<ServiceName>),
+    Branch(u64, String, Vec<ServiceName>),
     Images(RegistrySource, Vec<ServiceName>),
 }
 
 impl Covered {
+    fn kept(&self, basis: &RuleBasis) -> Option<AutoDeployRule> {
+        match self {
+            Self::Branch(repository_id, branch, _) => basis.kept_branch(*repository_id, branch),
+            Self::Images(source, _) => basis.kept_registry(source),
+        }
+    }
+
     fn draft(
         &self,
         basis: &mut RuleBasis,
         terms: RuleTerms,
     ) -> Result<AutoDeployRule, RuleDraftError> {
         match self {
-            Self::Branch(names) => AutoDeployRule::draft(basis, names, terms),
+            Self::Branch(_, _, names) => AutoDeployRule::draft(basis, names, terms),
             Self::Images(source, names) => {
                 AutoDeployRule::draft_images(basis, source, names, terms)
             }
@@ -192,108 +224,114 @@ impl Covered {
 
 /// What a Save needs to keep pushes deploying, read from the Store's rule view alone,
 /// before any Server or passkey is reached.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceNeed {
-    /// No Source step: the rule was ended, no Services build from one branch, or
-    /// the kept rule approves what a push deploys wherever it may place it.
+    /// No Source step: each rule was ended, or each live one approves what a push of its
+    /// branch deploys wherever it may place it.
     None,
-    /// The kept rule approves the settings, and only the Servers it names may be out of
+    /// The kept rules approve the settings, and only the Servers one names may be out of
     /// date: a placed Service may land on a Server it doesn't name.
     Servers,
-    /// A new rule, or a generation for settings the kept rule doesn't approve.
+    /// A new rule, or a generation for settings a kept rule doesn't approve.
     Rule,
 }
 
 /// What a Save of what `basis` reads needs for its Source step, as
-/// [`VersionsAsked::draft`] decides it, from the view alone. Every Server the kept rule
+/// [`VersionsAsked::draft`] decides it, from the view alone. Every Server a kept rule
 /// names stands in for the Cluster's, which only a Server reports.
 #[must_use]
 pub fn source_need(basis: &RuleBasis) -> SourceNeed {
-    let Some(covered) = eligible(basis, None) else {
-        return SourceNeed::None;
-    };
-    let Some(kept) = basis.kept() else {
-        return SourceNeed::Rule;
-    };
-    let github = kept.source.github();
-    let terms = RuleTerms {
-        cluster: kept.cluster,
-        machines: kept.machines.clone(),
-        owner_id: github.map_or(0, |github| github.owner_id),
-        builder: github.map_or_else(Builder::pinned, |github| github.builder.clone()),
-        platform: super::rule_draft::renewed_platform(Some(&kept)),
-        new_rule: kept.rule,
-        issued_at: kept.issued_at,
-        signer: SignerKey::Passkey(super::OwnPrompt::Passkey),
-    };
-    let mut basis = basis.clone();
-    match covered.draft(&mut basis, terms) {
-        Ok(next) if approves(&kept, &next, &basis.target) => match placed(&next, &basis.target) {
-            true => SourceNeed::Servers,
-            false => SourceNeed::None,
-        },
-        _ => SourceNeed::Rule,
+    let mut need = SourceNeed::None;
+    for covered in candidates(basis, None) {
+        let Some(kept) = covered.kept(basis) else {
+            return SourceNeed::Rule;
+        };
+        let github = kept.source.github();
+        let terms = RuleTerms {
+            cluster: kept.cluster,
+            machines: kept.machines.clone(),
+            owner_id: github.map_or(0, |github| github.owner_id),
+            builder: github.map_or_else(Builder::pinned, |github| github.builder.clone()),
+            platform: super::rule_draft::renewed_platform(Some(&kept)),
+            new_rule: kept.rule,
+            issued_at: kept.issued_at,
+            signer: SignerKey::Passkey(super::OwnPrompt::Passkey),
+        };
+        let mut basis = basis.clone();
+        need = need.max(match covered.draft(&mut basis, terms) {
+            Ok(next) if approves(&kept, &next, &basis.target) => {
+                match placed(&next, &basis.target) {
+                    true => SourceNeed::Servers,
+                    false => SourceNeed::None,
+                }
+            }
+            _ => SourceNeed::Rule,
+        });
     }
+    need
 }
 
-fn eligible(basis: &RuleBasis, on: Option<&SourceOn>) -> Option<Covered> {
-    match on {
+fn candidates(basis: &RuleBasis, on: Option<&SourceOn>) -> Vec<Covered> {
+    let covered = match on {
         Some(SourceOn::Images(on)) => {
-            let names = basis.image_services(&on.registry);
-            return (!names.is_empty()).then(|| Covered::Images(on.registry.clone(), names));
+            vec![Covered::Images(
+                on.registry.clone(),
+                basis.image_services(&on.registry),
+            )]
         }
-        Some(SourceOn::Branch(on)) => return branch_eligible(basis, Some(on)).map(Covered::Branch),
-        None => {}
-    }
-    if basis
-        .kept()
-        .is_some_and(|kept| kept.source.registry().is_some())
-    {
-        return None;
-    }
-    branch_eligible(basis, None).map(Covered::Branch)
-}
-
-/// [`eligible`] for a GitHub rule.
-fn branch_eligible(basis: &RuleBasis, on: Option<&PushBranch>) -> Option<Vec<ServiceName>> {
-    if let Some(on) = on {
-        let names: Vec<ServiceName> = (basis.sources.iter())
-            .filter(|source| {
-                source.repository_id == on.repository_id
-                    && source.branch.as_deref() == Some(on.branch.as_str())
-            })
-            .map(|source| source.service.clone())
-            .collect();
-        return (!names.is_empty()).then_some(names);
-    }
-    if basis.kept().is_some_and(|kept| kept.ended) {
-        return None;
-    }
-    let names: Vec<ServiceName> = (basis.branch_services().into_iter())
-        .filter(|name| {
-            (basis.sources.iter()).any(|source| source.service == *name && source.branch.is_some())
+        Some(SourceOn::Branch(on)) => vec![Covered::Branch(
+            on.repository_id,
+            on.branch.clone(),
+            basis.on_branch(on.repository_id, &on.branch),
+        )],
+        None => {
+            let branches = basis.branches();
+            let live: Vec<Covered> = (branches.iter())
+                .filter(|(repository_id, branch)| {
+                    (basis.kept_branch(*repository_id, branch)).is_some_and(|kept| !kept.ended)
+                })
+                .map(|(repository_id, branch)| {
+                    let names = basis.on_branch(*repository_id, branch);
+                    Covered::Branch(*repository_id, branch.clone(), names)
+                })
+                .collect();
+            let unruled = (basis.kept().iter()).all(|kept| kept.source.github().is_none());
+            let one =
+                branches.len() == 1 && (basis.sources.iter()).all(|source| source.branch.is_some());
+            let registries = (basis.kept().into_iter())
+                .filter(|kept| !kept.ended)
+                .filter_map(|kept| kept.source.registry().cloned())
+                .map(|source| {
+                    let names = basis.image_services(&source);
+                    Covered::Images(source, names)
+                });
+            let github: Vec<Covered> = match (live.is_empty(), unruled && one) {
+                (true, true) => (branches.into_iter())
+                    .map(|(repository_id, branch)| {
+                        let names = basis.on_branch(repository_id, &branch);
+                        Covered::Branch(repository_id, branch, names)
+                    })
+                    .collect(),
+                _ => live,
+            };
+            github.into_iter().chain(registries).collect()
+        }
+    };
+    (covered.into_iter())
+        .filter(|covered| match covered {
+            Covered::Branch(_, _, names) | Covered::Images(_, names) => !names.is_empty(),
         })
-        .collect();
-    let branches: BTreeSet<_> = (basis.sources.iter())
-        .filter(|source| names.contains(&source.service))
-        .map(|source| (source.repository_id, source.branch.as_deref()))
-        .collect();
-    (!names.is_empty() && branches.len() == 1).then_some(names)
+        .collect()
 }
 
 /// The branch a Deploy that builds `building` signs a rule for, when only a new rule
-/// builds them: none is kept, or the person ended it. The kept rule's branch when one of
-/// them builds from it, else the first one's. None while a live rule is kept: a Save or
-/// Deploy signs its next generation without naming a branch.
+/// builds them: none is kept for it, or the person ended it. The first such branch one of
+/// them builds from. None while each of their branches has a live rule: a Save or Deploy
+/// signs its next generation without naming a branch.
 #[must_use]
 pub fn reopens(basis: &RuleBasis, building: &[ServiceName]) -> Option<PushBranch> {
-    let kept = basis.kept();
-    if kept.as_ref().is_some_and(|kept| !kept.ended) {
-        return None;
-    }
-    let kept = kept.as_ref().and_then(|kept| kept.source.github());
-    let branches: Vec<PushBranch> = (basis.sources.iter())
+    (basis.sources.iter())
         .filter(|source| building.contains(&source.service))
         .filter_map(|source| {
             Some(PushBranch {
@@ -301,13 +339,9 @@ pub fn reopens(basis: &RuleBasis, building: &[ServiceName]) -> Option<PushBranch
                 branch: source.branch.clone()?,
             })
         })
-        .collect();
-    let on_kept = branches.iter().find(|branch| {
-        kept.is_some_and(|kept| {
-            kept.repository_id == branch.repository_id && kept.branch == branch.branch
+        .find(|branch| {
+            (basis.kept_branch(branch.repository_id, &branch.branch)).is_none_or(|kept| kept.ended)
         })
-    });
-    on_kept.or(branches.first()).cloned()
 }
 
 /// Whether `kept` approves what `next` would: on, with the same rule, branch, builder and
@@ -432,6 +466,11 @@ pub struct VersionsDraft {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source: Option<RuleDraft>,
+    /// The next generation of each other rule that gives up a Service to `source`, each a
+    /// Source step after it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<RuleDraft>>")]
+    pub withdrawals: Vec<RuleDraft>,
 }
 
 /// One Service's step, with what the Store records beside it.
@@ -568,18 +607,22 @@ impl VersionsAsked {
                 tag: change.tag.clone(),
             });
         }
-        let source = match source {
-            Some(asked) => asked.draft(
-                (self.cluster, namespace, &self.volumes),
-                (self.issued_at, &self.seed),
-                ProposalRef {
-                    operation: self.operation,
-                    index: u32::try_from(listed.len()).unwrap_or(u32::MAX),
-                },
-            )?,
-            None => None,
+        let (source, withdrawals) = match source {
+            Some(asked) => asked
+                .draft(
+                    (self.cluster, namespace, &self.volumes),
+                    (self.issued_at, &self.seed),
+                    ProposalRef {
+                        operation: self.operation,
+                        index: u32::try_from(listed.len()).unwrap_or(u32::MAX),
+                    },
+                )?
+                .map_or((None, Vec::new()), |(rule, withdrawals)| {
+                    (Some(rule), withdrawals)
+                }),
+            None => (None, Vec::new()),
         };
-        if let Some(rule) = &source {
+        for rule in source.iter().chain(&withdrawals) {
             listed.push(ProposalStep {
                 index: u32::try_from(listed.len()).unwrap_or(u32::MAX),
                 kind: StepKind::Source,
@@ -642,6 +685,7 @@ impl VersionsAsked {
             summaries,
             confirm,
             source,
+            withdrawals,
         }))
     }
 }

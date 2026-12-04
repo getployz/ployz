@@ -530,6 +530,7 @@ fn ruled(first: &DeploymentId, then: &DeploymentId) -> (Arc<ConfigStore>, Github
                     rule: Box::new(Signed::sign(&rule, &signer).unwrap()),
                     births: Default::default(),
                     prior: None,
+                    withdrawals: Vec::new(),
                 }),
             },
             &Trusted::default(),

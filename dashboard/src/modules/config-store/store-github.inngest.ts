@@ -8,6 +8,7 @@ import {
   sweepStores,
   type StoreOutcome,
 } from "#/modules/config-store/store-pull-request.server";
+import { followStoreTags } from "#/modules/config-store/store-tag-follow.server";
 import type { PloyzInngest, PloyzStepTools } from "#/modules/inngest/client";
 import { githubCheckSuiteReceived, githubPullRequestReceived, githubPushReceived } from "#/modules/github/github.events";
 import { configDeploymentAdmitted, configPrCheckRequested, configSweepRequested } from "#/modules/config-store/config-store.events";
@@ -100,6 +101,12 @@ export const createStoreSweep = (inngest: PloyzInngest) =>
   inngest.createFunction(
     { id: "store-sweep", retries: 3, triggers: [{ cron: "30 * * * *" }], concurrency: [{ limit: 1 }] },
     async ({ step }) => followUp(step, await step.run("sweep", () => runInngestEffect(sweepStores(new Date()))), runInngestEffect),
+  );
+
+export const createStoreTagFollow = (inngest: PloyzInngest) =>
+  inngest.createFunction(
+    { id: "store-tag-follow", retries: 1, triggers: [{ cron: "*/5 * * * *" }], concurrency: [{ limit: 1 }] },
+    async ({ step }) => followUp(step, await step.run("follow", () => runInngestEffect(followStoreTags(new Date()))), runInngestEffect),
   );
 
 /** A write removed an Environment at once: its Organization's Store sweeps now, and Cloud does what the sweep left it. */

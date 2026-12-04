@@ -426,6 +426,19 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0066_github_cohort",
         Step::Sql(include_str!("migrations/0066_github_cohort.sql")),
     ),
+    (
+        "0067_auto_deploy_rules",
+        Step::Rust(|tx, _| {
+            tx.batch(include_str!("migrations/0067_auto_deploy_rules.sql"))?;
+            crate::auto_rule::move_kept_rules_to_rule_ids(tx)?;
+            tx.batch("DROP TABLE config_auto_deploy_rule;")?;
+            Ok(None)
+        }),
+    ),
+    (
+        "0068_tag_delivery",
+        Step::Sql(include_str!("migrations/0068_tag_delivery.sql")),
+    ),
 ];
 
 enum Step {

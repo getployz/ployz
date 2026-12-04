@@ -383,3 +383,8 @@ function useCachedQuery<Q extends ConfigQuery>(organizationSlug: string, query: 
   const queries: ReturnType<typeof storeViewOptions<Q>>[] = query ? [storeViewOptions(organizationSlug, scope, query)] : [];
   return useQueries({ queries })[0];
 }
+
+export function useUnstagedVersion(organizationSlug: string, environment: EnvironmentRef) {
+  const diff = useStoreView(organizationSlug, diffQuery(environment));
+  return { version: diff.ok && diff.value.holds_staged ? diff.value.version : null, staged: diff.ok && !diff.value.holds_staged };
+}

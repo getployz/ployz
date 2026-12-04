@@ -104,12 +104,12 @@ const principalFor = Effect.fn("ConfigStore.principalFor")(function* (userId: st
  * the repository itself.
  */
 const deploys = {
-  branch_head: true, check_suite: true, pull_request: true, sweep: false, cluster_forgotten: false, volume_resized: false,
+  branch_head: true, check_suite: true, pull_request: true, sweep: false, cluster_forgotten: false, volume_resized: false, tag_observed: false,
 } satisfies Record<SystemEvent["event"], boolean>;
 
 /** Which events can open or close a preview: a pull request's, and the sweep that moves one off a Server that left. */
 const places = {
-  branch_head: false, check_suite: false, pull_request: true, sweep: true, cluster_forgotten: false, volume_resized: false,
+  branch_head: false, check_suite: false, pull_request: true, sweep: true, cluster_forgotten: false, volume_resized: false, tag_observed: false,
 } satisfies Record<SystemEvent["event"], boolean>;
 
 /**

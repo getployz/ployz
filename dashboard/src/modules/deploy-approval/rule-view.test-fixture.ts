@@ -1,4 +1,4 @@
-import type { RuleView } from "@ployz/sdk";
+import type { RuleView, Signed } from "@ployz/sdk";
 import { versionSteps } from "@ployz/sdk/authority";
 import { asTestDouble } from "#/lib/test-double";
 import type { DeployTap } from "./deploy-tap.server";
@@ -25,12 +25,12 @@ export const placed = () => ({
 });
 
 /** The Store's staged rule view of a Save of web, which builds from main, at review `v1`. */
-export const view = (rule: RuleView["rule"] = null, web: ReturnType<typeof spec> = spec("web")): RuleView =>
+export const view = (rule: Signed | null = null, web: ReturnType<typeof spec> = spec("web")): RuleView =>
   // SAFETY: the fixture is the JSON the Store answers; ployz-core parses what it reads of it.
   JSON.parse(JSON.stringify({
     environment: { id: "env", project: "shop", name: "production", revision: 1 },
     namespace: "app",
-    rule,
+    rules: rule === null ? [] : [rule],
     sources: [{
       service: "web", repository: "acme/web", repository_id: 11, branch: "main", root_dir: ".",
       build: { buildMethod: "dockerfile", dockerfilePath: "Dockerfile" },
@@ -47,13 +47,15 @@ export const signedRule = (web: ReturnType<typeof spec> = spec("web")) => {
   const draft = versionSteps({
     cluster: CLUSTER, namespace: "app", services: [], operation: "4".repeat(32), issued_at: 1_000, expires_at: 601_000,
     seed: Array.from({ length: 16 }, () => 3), against: { trusted: { devices: [], passkeys: [], grants: [] }, containers: [] },
-    source: { rule: null, sources, target, machines: ["1".repeat(32)], owner_id: 7 },
+    source: { rules: [], sources, target, machines: ["1".repeat(32)], owner_id: 7 },
   });
   if (draft?.source === undefined) throw new Error("a first Save signs a rule");
   return { body: draft.source.body, signatures: [] };
 };
 
 export const kept = () => signedRule();
+
+export const ruleOf = (signed: Signed): string => (JSON.parse(signed.body) as { rule: string }).rule;
 
 /** A gate every enforcing Server answered, trusting no passkey of the person's in particular. */
 export const ready = asTestDouble<Extract<DeployTap, { kind: "ready" }>>()({

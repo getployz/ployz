@@ -1,8 +1,3 @@
-//! Deployment Policy: whether a push to a Git Service's branch deploys it
-//! (`autoDeploy`), whether that waits for the commit's CI to pass (`waitForCi`), and
-//! which changed paths count (`watchPaths`). Each Service identity owns its policy,
-//! kept outside Working State, so a change takes effect at once and no Deploy ships it.
-
 use ployz_core::config::{AuthoredServiceConfig, ServiceGitAccess, ServiceSource};
 use ployz_core::{MachineId, RpcError};
 use regex::Regex;
@@ -71,6 +66,8 @@ pub(crate) struct Policy {
     /// Organization's Build Order; see [`crate::builders`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) preferred_builder: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) follow_tag: bool,
 }
 
 impl Default for Policy {
@@ -80,11 +77,20 @@ impl Default for Policy {
             wait_for_ci: false,
             watch_paths: Vec::new(),
             preferred_builder: None,
+            follow_tag: false,
         }
     }
 }
 
 impl Policy {
+    pub(crate) fn follows(&self, source: &ServiceSource) -> bool {
+        match source {
+            ServiceSource::Git { .. } => self.auto_deploy,
+            ServiceSource::Image { .. } => self.follow_tag,
+            ServiceSource::Empty { .. } | ServiceSource::ImageFrom { .. } => false,
+        }
+    }
+
     /// Whether a push that changed `changed` deploys this Service: any changed path
     /// the watch paths select, the last matching pattern winning. Without watch
     /// paths any change counts.
@@ -124,12 +130,12 @@ impl PolicySetting {
             Self::AutoDeploy => Spec {
                 name: "autoDeploy",
                 label: "Auto-deploy",
-                description: "Deploy the Environment's Saved State on each GitHub App push to its branch. Takes effect at once.",
+                description: "Deploy the Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once.",
                 field: "autoDeploy",
                 access: None,
                 core: None,
                 apply: Apply::Immediate,
-                needs: Needs::Git,
+                needs: Needs::Sourced,
                 default: |_| json!(true),
                 unset: None,
                 expected: || json!({ "type": "boolean" }),
@@ -203,9 +209,9 @@ impl PolicySetting {
         })
     }
 
-    pub(crate) fn value(self, policy: &Policy) -> Value {
+    pub(crate) fn value(self, policy: &Policy, source: &ServiceSource) -> Value {
         match self {
-            Self::AutoDeploy => json!(policy.auto_deploy),
+            Self::AutoDeploy => json!(policy.follows(source)),
             Self::WaitForCi => json!(policy.wait_for_ci),
             Self::WatchPaths => json!(policy.watch_paths),
             Self::PreferredBuilder => json!(policy.preferred_builder),
@@ -214,15 +220,24 @@ impl PolicySetting {
 
     /// Write `value` into `policy`, or the default when none. Text is accepted, as
     /// `set PATH=VALUE` sends it: `true`/`false`, a JSON list of watch paths, or one.
-    fn write(self, policy: &mut Policy, value: Option<Value>) -> Result<(), RpcError> {
+    fn write(
+        self,
+        policy: &mut Policy,
+        value: Option<Value>,
+        source: &ServiceSource,
+    ) -> Result<(), RpcError> {
         let setting = ServiceSetting::Policy(self);
+        let image = matches!(source, ServiceSource::Image { .. });
         if self == Self::PreferredBuilder {
             policy.preferred_builder = value
                 .map(|value| Preferred::parse(&value).map(String::from))
                 .transpose()?;
             return Ok(());
         }
-        let value = value.unwrap_or_else(|| setting.default(None));
+        let value = value.unwrap_or_else(|| match (self, image) {
+            (Self::AutoDeploy, true) => json!(false),
+            _ => setting.default(None),
+        });
         match self {
             Self::AutoDeploy | Self::WaitForCi => {
                 let flag = match &value {
@@ -237,7 +252,9 @@ impl PolicySetting {
                         return Err(setting.invalid("expected true or false"));
                     }
                 };
-                if self == Self::AutoDeploy {
+                if self == Self::AutoDeploy && image {
+                    policy.follow_tag = flag;
+                } else if self == Self::AutoDeploy {
                     policy.auto_deploy = flag;
                 } else {
                     policy.wait_for_ci = flag;
@@ -331,7 +348,7 @@ pub(crate) fn set(
 ) -> Result<bool, RpcError> {
     let before = load(tx, environment, &service.id)?;
     let mut policy = before.clone();
-    setting.write(&mut policy, value)?;
+    setting.write(&mut policy, value, &service.config.source)?;
     if policy == before {
         return Ok(false);
     }
@@ -611,7 +628,11 @@ mod tests {
             watch_paths: vec!["old/**".to_owned()],
             ..Policy::default()
         };
-        super::PolicySetting::WatchPaths.write(&mut policy, Some(json!(text)))?;
+        let source = ployz_core::config::ServiceSource::Empty {
+            version: 1,
+            root_dir: ".".to_owned(),
+        };
+        super::PolicySetting::WatchPaths.write(&mut policy, Some(json!(text)), &source)?;
         Ok(policy.watch_paths)
     }
 

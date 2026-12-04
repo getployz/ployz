@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
-import { type Against, type PushBranch, reopens, sourceNeed } from "@ployz/sdk/authority";
+import { type Against, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { Actor } from "#/modules/identity/actor";
@@ -15,6 +15,7 @@ import { listOrganizationServers } from "#/modules/runtime/connections.server";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
 import { underRule } from "#/modules/deploy-approval/deploy-tap";
+import type { SourceOn } from "#/modules/deploy-approval/source-step";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
@@ -45,7 +46,7 @@ export type DeployTap =
   };
 
 export type DeploySource =
-  | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean; readonly on?: PushBranch }
+  | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean; readonly on?: SourceOn }
   | { readonly kind: "held"; readonly reason: string; readonly unchecked: boolean };
 
 /** The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. */
@@ -119,7 +120,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
 });
 
 const sourceOf = Effect.fn("DeployTap.source")(function* (
-  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources">, userId: string, classify: boolean,
+  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources" | "target">, userId: string, classify: boolean,
 ) {
   const read = yield* callStore(access.organization.id, userId, {
     operation: "read", query: { query: "rule", environment, staged: true },
@@ -128,11 +129,12 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (
   if (!read.ok) return unread;
   const view = read.value;
   // Read with the view: a protection Cloud couldn't read never reads as none.
-  if (view.sources.length === 0 || view.version !== plan.version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
+  const images = view.images ?? [];
+  if ((view.sources.length === 0 && images.length === 0) || view.version !== plan.version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
   let need: ReturnType<typeof sourceNeed>;
-  let on: PushBranch | null;
+  let on: SourceOn | null;
   try {
-    on = reopens(view, plan.sources ?? []);
+    on = reopens(view, plan.sources ?? []) ?? pausedSource(view, (plan.target ?? []).map((spec) => spec.name));
     need = sourceNeed(view);
   } catch {
     return unread;
@@ -141,6 +143,15 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (
   if (need === "none") return null;
   return { kind: "sign", view, unchecked: need === "servers" } satisfies DeploySource;
 });
+
+function pausedSource(view: RuleView, shipped: readonly string[]): SourceOn | null {
+  const ships = (name: string) => shipped.includes(name);
+  const built = view.sources.find((source) => source.paused === true && source.branch
+    && (ships(source.service) || (source.shared_by ?? []).some(ships)));
+  if (built?.branch) return { repository_id: built.repository_id, branch: built.branch };
+  const image = (view.images ?? []).find((candidate) => candidate.paused === true && candidate.registry !== undefined && ships(candidate.service));
+  return image?.registry === undefined ? null : { registry: image.registry };
+}
 
 type Access = {
   readonly organization: { readonly id: string };
@@ -177,7 +188,7 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   if (!read.ok) return deploys ? { kind: "refused", message: read.refusal.message } satisfies SaveTap : { kind: "off" } satisfies SaveTap;
   const view = read.value;
   // Read with the view: a protection Cloud couldn't read never reads as none.
-  if (view.sources.length === 0 || (view.protected !== false && !mayProtect(access, view.environment.id))) {
+  if ((view.sources.length === 0 && (view.images ?? []).length === 0) || (view.protected !== false && !mayProtect(access, view.environment.id))) {
     return { kind: "off" } satisfies SaveTap;
   }
   if (!deploys) return { kind: "unsigned", view } satisfies SaveTap;

@@ -74,7 +74,7 @@ import type {
 } from "./generated/payloads";
 
 /** The generation that turns `view`'s kept rule off, signed as `terms.signer` at `terms.issued_at`. Throws when no rule is on. */
-export function autoDeployRuleEndBody(view: RuleView, terms: Pick<RuleTerms, "issued_at" | "signer">): RuleDraft;
+export function autoDeployRuleEndBody(view: RuleView, terms: Pick<RuleTerms, "issued_at" | "signer"> & { rule: string }): RuleDraft;
 
 /**
  * The preview rule a passkey answers for the Store's `preview_rule` view: every Git Service of the repository builds under
@@ -169,12 +169,12 @@ export function sourceNeed(view: RuleView): SourceNeed;
 export function reopens(view: RuleView, building: readonly string[]): PushBranch | null;
 
 /**
- * What a Source step drafts the rule from, as the Store's rule view gives it: the kept rule, where each Service builds
+ * What a Source step drafts the rule from, as the Store's rule view gives it: the kept rules, where each Service builds
  * from, the settings a push deploys, every Server of the Cluster by ID, and the repository owner's GitHub ID. The builder
  * is the kept rule's when absent, else Ployz's own release.
  */
 export type SourceAsked = {
-  rule: Signed | null;
+  rules: readonly Signed[];
   sources: readonly RuleSourceView[];
   /** The Saved Services that run a registry's image, which a registry rule deploys. */
   images?: readonly RuleImageView[];
@@ -183,8 +183,8 @@ export type SourceAsked = {
   owner_id: number;
   builder?: { ref: string; sha: string };
   /**
-   * The branch, or registry repository, the person turns automatic deploys on for: a rule they ended starts again, and
-   * it follows this one.
+   * The branch, or registry repository, the person turns automatic deploys on for: its rule's next generation, and one
+   * they ended starts again.
    */
   on?: PushBranch | PushImages;
 };

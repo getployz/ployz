@@ -8,7 +8,7 @@ export const ruleSource = (summary: Summary) => summary.source.kind === "github"
   : summary.source.repository;
 
 export const ruleApproves = (summary: Summary) =>
-  `Approves ${summary.source.kind === "github" ? "pushes from" : "images pushed to"} ${ruleSource(summary)}`;
+  `Auto-deploys ${summary.source.kind === "github" ? "pushes to" : "every image pushed to"} ${ruleSource(summary)}`;
 
 /** What the passkey approves, line by line, as the CLI prints it before it signs. */
 export function RuleSummaryList({ summary }: { summary: Summary }) {

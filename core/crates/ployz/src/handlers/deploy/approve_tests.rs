@@ -254,7 +254,7 @@ fn web_on(branch: &str) -> ployz_core::authority::rule_draft::RuleSourceView {
 /// The kept rule over web, ended or not, with web built from main.
 fn kept_over_web(ended: bool) -> Ruled {
     Ruled {
-        kept: Some(rule_over_web(ended)),
+        kept: vec![rule_over_web(ended)],
         sources: vec![web_on("main")],
         ..Ruled::default()
     }
@@ -324,6 +324,7 @@ fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_cov
         ended: false,
         services: Vec::new(),
         preview: None,
+        withdrawn: Vec::new(),
     };
     let ruled = Ruled {
         drafted: Some(super::Drafted {
@@ -331,6 +332,7 @@ fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_cov
             births: Default::default(),
             prior: None,
             summary,
+            withdrawals: Vec::new(),
         }),
         ..kept_over_web(false)
     };
@@ -638,7 +640,7 @@ fn kept_over_web_and_its_runner() -> Ruled {
     worker.image_from = Some(ServiceName::parse("web").unwrap());
     rule.services.push(worker);
     Ruled {
-        kept: Some(rule),
+        kept: vec![rule],
         ..kept_over_web(false)
     }
 }
