@@ -147,3 +147,38 @@ fn default_deployment_skips_a_newer_hold() {
     );
     assert_eq!(held(&store, &who), [hold]);
 }
+
+/// After a push, the agent finds the Deployment it started by its commit, which
+/// `deployment_list` names on each row; a commit no push started yet answers so,
+/// with the call that waits for it.
+#[test]
+fn a_pushed_commit_finds_the_deployment_its_push_started() {
+    let (store, who, _) = waiting();
+    let listed = ok(tool(&store, &who, "deployment_list", json!({})));
+    assert_eq!(listed["deployments"][0]["commit"], H2, "{listed}");
+
+    let shown = ok(tool(
+        &store,
+        &who,
+        "deployment_show",
+        json!({ "commit": H2 }),
+    ));
+    assert_eq!(shown["commit"], H2, "{shown}");
+    assert_eq!(shown["status"], "waiting_for_ci");
+    assert_eq!(shown["next"][0]["tool"], "deployment_show");
+    assert_eq!(shown["next"][0]["input"]["commit"], H2);
+
+    let unseen = ok(tool(
+        &store,
+        &who,
+        "deployment_show",
+        json!({ "commit": H3, "wait_seconds": 30 }),
+    ));
+    assert_eq!(unseen["started"], false, "{unseen}");
+    assert_eq!(unseen["deployment"], Value::Null);
+    assert_eq!(unseen["next"][0]["tool"], "deployment_show");
+    assert_eq!(
+        unseen["next"][0]["input"],
+        json!({ "commit": H3, "wait_seconds": 120 })
+    );
+}

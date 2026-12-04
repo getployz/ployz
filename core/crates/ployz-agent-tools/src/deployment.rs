@@ -12,9 +12,10 @@ use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
 use super::step::{Gate, version_for_loss};
 use ployz_store::{
-    Admit, Cancel, DeployedNode, DeploymentId, DeploymentQuery, DeploymentSummary, DeploymentView,
-    DeploymentsQuery, EnvironmentRef, EnvironmentSummary, NodeOutcome, NumberedDeploymentQuery,
-    Outcome, Retry, RowState, Start, VolumeName,
+    Admit, Cancel, CiVerdict, CommitSha, DeployedNode, DeploymentId, DeploymentQuery,
+    DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentsQuery, DeploymentsView,
+    EnvironmentRef, EnvironmentSummary, NodeOutcome, NumberedDeploymentQuery, Outcome, Retry,
+    RowState, Start, VolumeName,
 };
 
 /// The Deployment `number` names, or the latest numbered one when it names none,
@@ -141,6 +142,7 @@ fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
 fn summary(deployment: &DeploymentSummary) -> Value {
     let mut summary = json!({
         "deployment": deployment.number,
+        "commit": deployment.push.as_ref().map(|push| push.head.as_str()),
         "status": deployment.status,
         "in_flight": deployment.in_flight,
         "reason": reason(deployment.outcome.as_ref()),
@@ -233,7 +235,7 @@ tool_input! {
 impl Tool for DeploymentList {
     const NAME: &'static str = "deployment_list";
     const TITLE: &'static str = "List Deployments";
-    const DESCRIPTION: &'static str = "List an Environment's Deployments, newest to oldest. Each shows its number, status, whether it is still in flight, why it ended, what waits, its message, Saved revision, and start and end times.";
+    const DESCRIPTION: &'static str = "List an Environment's Deployments, newest to oldest. Each shows its number, the commit whose push started it, status, whether it is still in flight, why it ended, what waits, its message, Saved revision, and start and end times.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -273,7 +275,11 @@ tool_input! {
         #[serde(default)]
         #[schemars(range(min = 1))]
         deployment: Option<u64>,
-        @wait["Seconds to wait for a Deployment still in flight to end, e.g. `120`. By default it answers at once."],
+        /// A pushed commit's full SHA, instead of a number: the newest Deployment its push started.
+        #[serde(default)]
+        #[schemars(pattern("^[0-9a-f]{40}$"))]
+        commit: Option<String>,
+        @wait["Seconds to wait for a Deployment still in flight to end, or for a commit's push to start one, e.g. `120`. By default it answers at once."],
         @place(named),
     }
 }
@@ -281,7 +287,7 @@ tool_input! {
 impl Tool for DeploymentShow {
     const NAME: &'static str = "deployment_show";
     const TITLE: &'static str = "Show a Deployment";
-    const DESCRIPTION: &'static str = "Show one Deployment, the latest unless you give a number: its status, each node's outcome, and warnings such as variables left out. `waiting` names each Service left waiting and why; `all_waiting` means nothing deployed. A failure comes with its Server, step, reason and a short scrubbed log excerpt. One still in flight also shows its progress, and the call can wait for it to end.";
+    const DESCRIPTION: &'static str = "Show one Deployment, the latest unless you give a number: its status, each node's outcome, and warnings such as variables left out. `waiting` names each Service left waiting and why; `all_waiting` means nothing deployed. A failure comes with its Server, step, reason and a short scrubbed log excerpt. One still in flight also shows its progress, and the call can wait for it to end. Give `commit` after a git push to wait for the Deployment that push starts; `started: false` means none has yet.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -290,6 +296,16 @@ impl Tool for DeploymentShow {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
+        if let Some(commit) = self.commit {
+            if self.deployment.is_some() {
+                return Err(
+                    Refusal::invalid("Give deployment or commit, not both", "commit").into(),
+                );
+            }
+            let commit = CommitSha::parse(commit)
+                .map_err(|_| Refusal::invalid("Expected the commit's full SHA", "commit"))?;
+            return pushed(cx, scope, &commit, self.wait_seconds);
+        }
         let (query, view) = find(cx, scope, self.deployment)?;
         let view = cx.follow(
             self.wait_seconds,
@@ -318,6 +334,100 @@ impl Tool for DeploymentShow {
         }
         Ok(shown)
     }
+}
+
+/// Whether `deployment` may still run or deploy: in flight, or held for CI that hasn't failed.
+fn unsettled(deployment: &DeploymentSummary) -> bool {
+    deployment.in_flight
+        || (deployment.status == DeploymentStatus::WaitingForCi
+            && deployment.ci != Some(CiVerdict::Failed))
+}
+
+/// The newest Deployment on `page` that a push of `commit` started.
+fn started_by(
+    cx: &mut Cx<'_>,
+    page: &DeploymentsView,
+    commit: &CommitSha,
+) -> Result<Option<DeploymentView>, Stop> {
+    page.deployments
+        .iter()
+        .find(|deployment| {
+            deployment
+                .push
+                .as_ref()
+                .is_some_and(|push| push.head == *commit)
+        })
+        .map(|deployment| {
+            cx.one(&DeploymentQuery {
+                id: deployment.id.clone(),
+            })
+        })
+        .transpose()
+}
+
+/// `deployment_show` by `commit`: wait within `wait_seconds` for a push of it to start a
+/// Deployment among the Environment's newest, then follow that one to its end.
+fn pushed(
+    cx: &mut Cx<'_>,
+    environment: EnvironmentRef,
+    commit: &CommitSha,
+    wait_seconds: u32,
+) -> Result<Value, Stop> {
+    let listed = DeploymentsQuery {
+        environment,
+        limit: None,
+        cursor: None,
+    };
+    let page = cx.one(&listed)?;
+    let found = started_by(cx, &page, commit)?;
+    let found = cx.follow(
+        wait_seconds,
+        found,
+        |found| match found {
+            None => store(&listed).map(Some),
+            Some(view) if unsettled(&view.deployment) => store(&DeploymentQuery {
+                id: view.deployment.id.clone(),
+            })
+            .map(Some),
+            Some(_) => Ok(None),
+        },
+        |cx, found, answer| match found {
+            None => {
+                let page = cx.view::<DeploymentsQuery>(answer)?;
+                started_by(cx, &page, commit)
+            }
+            Some(_) => cx.view::<DeploymentQuery>(answer).map(Some),
+        },
+    )?;
+    let mut again = cx.place_args();
+    again.insert("commit".into(), commit.as_str().into());
+    again.insert("wait_seconds".into(), FOLLOW_WAIT_SECONDS.into());
+    let again = Call::to(ToolId::DeploymentShow, Value::Object(again));
+    let Some(view) = found else {
+        return Ok(json!({
+            "at": page.environment.to_string(),
+            "commit": commit,
+            "deployment": null,
+            "started": false,
+            "note": "No Deployment started for this commit yet. A push deploys nothing when no rule deploys its branch or Auto-deploy is off, when it changed no watched path, or when the deploy needs a person's approval.",
+            "next": [again],
+        }));
+    };
+    let mut shown = show(&view);
+    if let Value::Object(object) = &mut shown {
+        if let Some(ci) = view.deployment.ci {
+            object.insert("ci".into(), json!(ci));
+        }
+        if view.deployment.in_flight {
+            object.insert("progress".into(), progress(&view));
+        }
+        if unsettled(&view.deployment) {
+            object.insert("next".into(), json!([again]));
+        } else if let Some(calls) = diagnose(&view, cx) {
+            object.insert("next".into(), json!(calls));
+        }
+    }
+    Ok(shown)
 }
 
 tool_input! {
