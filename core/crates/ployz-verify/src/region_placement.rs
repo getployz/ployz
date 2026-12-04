@@ -1913,7 +1913,7 @@ mod tests {
     use stateright::Checker;
 
     use super::*;
-    use crate::harness::{check, follow, last};
+    use crate::harness::{check, discoveries, follow, last};
 
     /// Check every state of `model`: each property in `findings` fails and every other
     /// holds, and every outcome in `REACHED` but `unreached` is reached.
@@ -2085,7 +2085,7 @@ mod tests {
             },
             ..RegionPlacement::new(Scenario::Plain, 4)
         };
-        let checker = check(model);
+        let checker = discoveries(model, &[NOTHING_APPLIED]);
         assert!(checker.discovery(NOTHING_APPLIED).is_some());
     }
 }
