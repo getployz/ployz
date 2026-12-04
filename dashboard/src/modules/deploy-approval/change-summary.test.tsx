@@ -17,7 +17,7 @@ it("shows data that needs a yes before any service is opened", () => {
 
   fireEvent.click(screen.getByRole("button", { name: "Show postgres" }));
   expect(screen.getByText("ghcr.io/railwayapp-templates/postgres-ssl:18")).toBeTruthy();
-  expect(screen.getByText("New, empty")).toBeTruthy();
+  expect(screen.getByText("New")).toBeTruthy();
   expect(screen.queryByText(new RegExp(POSTGRES))).toBeNull();
   expect(screen.queryByText(/cloud\.ployz/)).toBeNull();
 });

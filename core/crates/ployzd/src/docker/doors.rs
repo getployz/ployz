@@ -223,9 +223,15 @@ impl Doors {
 
     /// Pulls one of the daemon's pinned images when it is missing.
     pub(crate) async fn prepare_pinned_image(&self, image: &str) -> Result<(), Error> {
-        prepare_image(&self.docker.client, image, PullPolicy::Missing, None)
-            .await
-            .map_err(Error::ImagePull)
+        prepare_image(
+            &self.docker.client,
+            &self.docker.flights,
+            image,
+            PullPolicy::Missing,
+            None,
+        )
+        .await
+        .map_err(Error::ImagePull)
     }
 
     /// The newest running Container of `door`, which a joined door is created in.

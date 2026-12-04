@@ -133,6 +133,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Deploy or drain places a Service with replica rows only on a Server advertising it, and a row whose matching Servers all lack it waits, naming them to upgrade, since an older daemon drops the rows and signs over a different spec",
     ),
     (
+        "ployz.container.retired-fence.v1",
+        "gated: a downgrade to a release lacking it takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
+    ),
+    (
         "ployz.volume.remove-exact.v1",
         "falls back: a Volume delete names the copy only when the Server listed that copy, which a Server lists only beside this route. A Volume read from an older Server is deleted by name, as before; a Server that listed the copy and then refuses the route keeps the Volume and is named to upgrade",
     ),
@@ -227,6 +231,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.serving.routes.batch.v1",
         "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
+    ),
+    (
+        "ployz.ingress.disable.v1",
+        "gated: `server set --accepts-ingress=false` removes the web server only when every Server advertises it, and a Server without ingress drops its route acks only then, so an older daemon never waits on acks that were dropped",
     ),
     (
         "ployz.serving.routed-addresses.v1",

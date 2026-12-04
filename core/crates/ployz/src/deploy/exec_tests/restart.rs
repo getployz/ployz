@@ -900,3 +900,26 @@ async fn a_run_waits_out_a_log_store_upgrade() {
     );
     client.assert_done();
 }
+
+#[tokio::test(start_paused = true)]
+async fn route_reads_out_when_the_entry_session_closes_share_one_failed_redial() {
+    let observers = [machine('1'), machine('2'), machine('3')];
+    let mut client = Scripted {
+        closed_session_reads: Some(tokio::sync::Barrier::new(observers.len())),
+        ..Scripted::new(Vec::new())
+    };
+    client.redial = Some(Err(RedialFailure::Failed));
+    let cancellation = CancellationToken::new();
+    let tolerant = crate::deploy::machine_calls::RestartTolerant::new(&client, &cancellation);
+    let service = api();
+
+    let reads = futures_util::future::join_all(
+        observers
+            .iter()
+            .map(|observer| tolerant.read_routes_once(Some(observer), &service)),
+    )
+    .await;
+
+    assert!(reads.iter().all(Result::is_err), "{reads:?}");
+    assert_eq!(*client.redials.lock().unwrap(), 1);
+}

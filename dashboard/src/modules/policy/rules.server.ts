@@ -7,8 +7,10 @@ import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { commandEnvironment } from "#/modules/config-store/store.contract";
 import type { Caller } from "#/modules/identity/actor";
 import { placesOf, protectedPlaces } from "#/modules/config-store/environment-places.server";
-import { user } from "#/modules/identity/tables";
-import { ASKABLE, decide, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
+import { organizationToken, user } from "#/modules/identity/tables";
+import { member } from "#/modules/organization/tables";
+
+import { ASKABLE, decide, roleCanProtect, KINDS, RULE_ACTIONS, type Decision, type Kind, kindOf, type OrganizationRule, type Place, type RuleAction, storeChange, type Who } from "#/modules/policy/decide";
 import { organizationPolicy } from "#/modules/policy/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden, Validation } from "#/server/public-error";
@@ -21,7 +23,16 @@ const isStored = Schema.is(Schema.Struct({
   action: Schema.Literals(RULE_ACTIONS),
   environment: Schema.NullOr(Schema.String),
   kind: Schema.NullOr(Schema.Literals(KINDS)),
+  token: Schema.NullOr(Schema.String),
 }));
+
+const ruleColumns = {
+  id: organizationPolicy.id, effect: organizationPolicy.effect, action: organizationPolicy.action, environment: organizationPolicy.environmentId,
+  kind: organizationPolicy.kind, token: organizationPolicy.tokenId, setterRole: member.role,
+};
+
+const setter = (organizationId: string) =>
+  and(eq(member.userId, organizationPolicy.createdByUserId), eq(member.organizationId, organizationId));
 
 /** The Organization's rules, read once per request. */
 export const organizationRules = (organizationId: string) => Effect.flatMap(RequestScope, (scope) => scope.once(
@@ -29,10 +40,11 @@ export const organizationRules = (organizationId: string) => Effect.flatMap(Requ
   Effect.gen(function* () {
     const { drizzle } = yield* Database;
     const rows = yield* drizzle
-      .select({ id: organizationPolicy.id, effect: organizationPolicy.effect, action: organizationPolicy.action, environment: organizationPolicy.environmentId, kind: organizationPolicy.kind })
+      .select(ruleColumns)
       .from(organizationPolicy)
+      .leftJoin(member, setter(organizationId))
       .where(eq(organizationPolicy.organizationId, organizationId));
-    return rows.filter(isStored);
+    return rows.flatMap(({ setterRole, ...row }): OrganizationRule[] => isStored(row) ? [{ ...row, setterProtects: roleCanProtect(setterRole) }] : []);
   }).pipe(Effect.orDie),
 ));
 
@@ -103,7 +115,12 @@ export const ruleRefusal = (decision: Decision | null): StoreRefusal | null =>
  * A rule as `ployz permissions` and Settings show it: where it holds as PROJECT/ENV (null for every Environment, and
  * `removed` once its Environment is gone), who set it, and when.
  */
-export type ListedRule = OrganizationRule & { readonly place: string | null; readonly setBy: string | null; readonly setAt: string };
+export type ListedRule = OrganizationRule & {
+  readonly place: string | null;
+  readonly tokenName: string | null;
+  readonly setBy: string | null;
+  readonly setAt: string;
+};
 
 /**
  * The Organization's rules as Settings and `ployz permissions` show them: those an owner or admin set, and the built-in
@@ -116,17 +133,17 @@ export const listAllRules = Effect.fn("Policy.listAll")(function* (organizationI
 export const listRules = Effect.fn("Policy.list")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle
-    .select({
-      id: organizationPolicy.id, effect: organizationPolicy.effect, action: organizationPolicy.action, environment: organizationPolicy.environmentId,
-      kind: organizationPolicy.kind, setBy: user.email, setAt: organizationPolicy.createdAt,
-    })
+    .select({ ...ruleColumns, tokenName: organizationToken.name, setBy: user.email, setAt: organizationPolicy.createdAt })
     .from(organizationPolicy)
     .leftJoin(user, eq(user.id, organizationPolicy.createdByUserId))
+    .leftJoin(member, setter(organizationId))
+    .leftJoin(organizationToken, eq(organizationToken.id, organizationPolicy.tokenId))
     .where(eq(organizationPolicy.organizationId, organizationId))
     .orderBy(asc(organizationPolicy.action), asc(organizationPolicy.createdAt));
   const places = yield* placesOf(organizationId, rows.flatMap((row) => row.environment === null ? [] : [row.environment]));
-  return rows.flatMap((row): ListedRule[] => isStored(row) ? [{
+  return rows.flatMap(({ setterRole, ...row }): ListedRule[] => isStored(row) ? [{
     ...row,
+    setterProtects: roleCanProtect(setterRole),
     place: row.environment === null ? null : places.get(row.environment) ?? "removed",
     setAt: row.setAt.toISOString(),
   }] : []);
@@ -156,6 +173,7 @@ export const setRule = Effect.fn("Policy.set")(function* (caller: Caller, rule: 
     eq(organizationPolicy.action, rule.action),
     rule.environment === null ? isNull(organizationPolicy.environmentId) : eq(organizationPolicy.environmentId, rule.environment),
     rule.kind === null ? isNull(organizationPolicy.kind) : eq(organizationPolicy.kind, rule.kind),
+    isNull(organizationPolicy.tokenId),
   );
   const row = yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
@@ -176,4 +194,12 @@ export const removeRule = Effect.fn("Policy.remove")(function* (caller: Caller, 
     .where(and(eq(organizationPolicy.organizationId, caller.organization.id), eq(organizationPolicy.id, id)))
     .returning({ id: organizationPolicy.id });
   return removed.length > 0;
+});
+
+/** Lets token `token`, which `caller` made for Environment `environment`, deploy there without asking. */
+export const allowKeyDeploys = Effect.fn("Policy.allowKeyDeploys")(function* (caller: Caller, token: string, environment: string) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.insert(organizationPolicy).values({
+    organizationId: caller.organization.id, effect: "allow", action: "deploy", environmentId: environment, tokenId: token, createdByUserId: caller.userId,
+  });
 });

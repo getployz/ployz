@@ -408,10 +408,10 @@ async fn install_locked(
             restart_units()?;
         }
         progress(MachineUpgradeStage::Readiness)?;
-        verify_running_daemon(paths, &target).await?;
+        let running = verify_running_daemon(paths, &target).await?;
         finished("Started ployzd", started);
         if downgrade {
-            host::remove_unknown_fence(paths.layout.data_dir())?;
+            host::remove_unknown_fences(paths.layout.data_dir(), &running)?;
         }
         Readiness::Running
     };

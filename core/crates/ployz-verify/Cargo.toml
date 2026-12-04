@@ -10,7 +10,7 @@ description = "Model checks of Ployz protocols that tests cannot reach"
 [dev-dependencies]
 ployz = { path = "../ployz" }
 ployz-core.workspace = true
-ployz-decide.workspace = true
+ployz-decide = { workspace = true, features = ["verify-mutations"] }
 serde_json = "1.0.151"
 stateright = "0.31.0"
 uuid = "1.24.0"

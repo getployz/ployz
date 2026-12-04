@@ -606,6 +606,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.build.sealed.v1", "Always"),
     ("ployz.build.grant.holder.v1", "Always"),
     ("ployz.build.grant.rule.v1", "Always"),
+    ("ployz.ingress.disable.v1", "Cluster"),
     ("ployz.ingress.tunnel.v1", "Cluster"),
     ("ployz.private-access.approval.v1", "Cluster"),
     ("ployz.volume.trash.approval.v1", "Container"),
@@ -621,6 +622,7 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.authority.key-prior.v1", "Always"),
     ("ployz.container.replaces.v1", "Container"),
     ("ployz.placement.rows.v1", "Container"),
+    ("ployz.container.retired-fence.v1", "Always"),
 ];
 
 #[test]

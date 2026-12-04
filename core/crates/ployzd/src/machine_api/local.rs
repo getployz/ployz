@@ -19,6 +19,7 @@ use ployz_core::{
     metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
+use tracing::Instrument as _;
 
 use super::provenance::Provenance;
 use crate::{
@@ -1014,6 +1015,7 @@ impl MachineRpc for MachineService {
         };
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
+            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
         let mut routed = routed(rows, &request.service);
@@ -1022,7 +1024,7 @@ impl MachineRpc for MachineService {
             .collect();
         respond(RoutesRead {
             routes,
-            complete: matches!(membership.ackers, Ackers::Known(_)),
+            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
         })
     }
@@ -1033,13 +1035,25 @@ impl MachineRpc for MachineService {
             Ok(replicated) => replicated,
             Err(error) => return respond(error),
         };
-        let rows = match replicated.services_ingress_routes(&request.services).await {
+        let span = tracing::info_span!(
+            target: crate::trace::TARGET,
+            "routes.rows",
+            routes.services = request.services.len(),
+            routes.rows = tracing::field::Empty,
+        );
+        let rows = match replicated
+            .services_ingress_routes(&request.services)
+            .instrument(span.clone())
+            .await
+        {
             Ok(rows) => rows,
             Err(error) => return respond(cluster_store_error(error)),
         };
+        span.record("routes.rows", rows.len());
         // As in `read_routes`, the rows come before the membership sample they are judged by.
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
+            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
         let mut routed = routed_by_service(rows);
@@ -1056,7 +1070,7 @@ impl MachineRpc for MachineService {
             .collect();
         respond(RoutesBatch {
             services,
-            complete: matches!(membership.ackers, Ackers::Known(_)),
+            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
         })
     }
@@ -1123,7 +1137,7 @@ fn listed(ackers: &Ackers) -> impl Iterator<Item = ployz_core::MachineId> + '_ {
     let (named, unnamed) = match ackers {
         Ackers::Known(named) => (Some(named), None),
         Ackers::Incomplete { named, unnamed } => (Some(named), Some(unnamed)),
-        Ackers::Unread => (None, None),
+        Ackers::NoneMustAck | Ackers::Unread => (None, None),
     };
     named
         .into_iter()
@@ -1641,7 +1655,12 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
-    RpcError::caused(RpcErrorCode::Internal, &error)
+    let code = if error.transient() {
+        RpcErrorCode::Unavailable
+    } else {
+        RpcErrorCode::Internal
+    };
+    RpcError::caused(code, &error)
 }
 
 fn respond(response: impl Into<RpcResponse>) -> Answer {

@@ -2,7 +2,7 @@
 //! the plan for each query against it.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io,
     net::{IpAddr, Ipv4Addr},
     sync::{
@@ -18,7 +18,7 @@ use hickory_server::proto::{
 };
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ClusterName, ContainerObservation, KeptNames, MachineId, Namespace, ProxyRoutes,
+    ClusterName, ContainerId, ContainerObservation, KeptNames, MachineId, Namespace, ProxyRoutes,
     QualifiedService, ServiceId, service_containers,
 };
 use tokio::sync::watch;
@@ -52,6 +52,7 @@ pub(super) struct Projection {
 
 pub(super) struct ProjectionInputs {
     pub(super) observations: Vec<ContainerObservation>,
+    pub(super) incomplete: BTreeSet<ContainerId>,
     pub(super) cluster: Option<ClusterName>,
     pub(super) reach: Reach,
     /// Every name this process has seen run signed, from the replica's rows and the
@@ -62,6 +63,7 @@ pub(super) struct ProjectionInputs {
 
 pub(super) struct Snapshot {
     pub(super) observations: Vec<ContainerObservation>,
+    pub(super) incomplete: BTreeSet<ContainerId>,
     pub(super) cluster: Option<ClusterName>,
     pub(super) kept: KeptNames,
 }
@@ -71,12 +73,14 @@ impl ProjectionInputs {
         self.kept.keep(snapshot.kept);
         self.kept.keep_signed(&snapshot.observations);
         self.observations = snapshot.observations;
+        self.incomplete = snapshot.incomplete;
         self.cluster = snapshot.cluster;
     }
 
     pub(super) fn new(local_id: MachineId) -> Self {
         Self {
             observations: Vec::new(),
+            incomplete: BTreeSet::new(),
             cluster: None,
             reach: Reach::new(local_id),
             kept: KeptNames::default(),
@@ -85,7 +89,7 @@ impl ProjectionInputs {
 
     pub(super) fn build(&mut self) -> Projection {
         let containers = service_containers(self.observations.iter().cloned());
-        let pass = self.reach.pass(&containers, &self.kept);
+        let pass = self.reach.pass(&containers, &self.incomplete, &self.kept);
         let mut projection = Projection::from_routes(&self.observations, &pass.reachable);
         projection.cluster.clone_from(&self.cluster);
         self.reach.keep(pass.routes);

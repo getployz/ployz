@@ -109,6 +109,8 @@ pub(crate) trait ServiceRuntime: Send + Sync {
 
     fn client(&self) -> &Docker;
 
+    fn flights(&self) -> crate::docker_image::Flights;
+
     fn create(
         &self,
         name: &str,
@@ -121,6 +123,10 @@ impl ServiceRuntime for Docker {
 
     fn client(&self) -> &Docker {
         self
+    }
+
+    fn flights(&self) -> crate::docker_image::Flights {
+        crate::docker_image::Flights::default()
     }
 
     #[expect(
@@ -142,6 +148,10 @@ impl ServiceRuntime for LocalDocker {
 
     fn client(&self) -> &Docker {
         &self.client
+    }
+
+    fn flights(&self) -> crate::docker_image::Flights {
+        self.flights.clone()
     }
 
     #[expect(
@@ -203,7 +213,14 @@ impl<R: ServiceRuntime> ManagedService<R> {
             Ensure::Create => self.create(desired).await?,
             Ensure::Replace => {
                 // A registry outage must leave the old container serving, not none at all.
-                prepare_image(docker, desired.image.as_str(), PullPolicy::Missing, None).await?;
+                prepare_image(
+                    docker,
+                    &self.runtime.flights(),
+                    desired.image.as_str(),
+                    PullPolicy::Missing,
+                    None,
+                )
+                .await?;
                 self.remove().await?;
                 self.create(desired).await?;
             }
@@ -214,6 +231,7 @@ impl<R: ServiceRuntime> ManagedService<R> {
     async fn create(&self, desired: DesiredContainer) -> Result<(), R::Error> {
         prepare_image(
             self.runtime.client(),
+            &self.runtime.flights(),
             desired.image.as_str(),
             PullPolicy::Missing,
             None,
