@@ -582,7 +582,8 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             Some(Done::Publish(group, service, published)) => {
                 let on: &[MachineId] = match &published {
                     Published::Unconfirmed(unconfirmed) => &unconfirmed.machines,
-                    Published::OutUnconfirmed { on, .. } => on,
+                    Published::Unseen(machines)
+                    | Published::OutUnconfirmed { on: machines, .. } => machines,
                     Published::Listed
                     | Published::Gapped
                     | Published::Cancelled
@@ -618,6 +619,14 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                         let error = machine_error(
                             MachineAction::ReadRoutes,
                             RpcError::unavailable(shared.report.not_confirmed(&machines)),
+                        );
+                        ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
+                    }
+                    Published::Unseen(machines) => {
+                        record.unread = true;
+                        let error = machine_error(
+                            MachineAction::ReadRoutes,
+                            RpcError::unavailable(shared.report.not_seen(&machines, &service)),
                         );
                         ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
                     }

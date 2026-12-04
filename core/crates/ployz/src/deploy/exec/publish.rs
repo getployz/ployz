@@ -185,6 +185,8 @@ pub(super) enum Published {
     /// old copies, so those stay where they are.
     Gapped,
     Unconfirmed(cleanup::Unconfirmed),
+    /// The Servers where a dependent starts never listed the new copies.
+    Unseen(Vec<MachineId>),
     /// The new copies are listed, but an old copy's Out was not seen through.
     OutUnconfirmed {
         error: ExecutionError,
@@ -253,7 +255,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
         let waiting = progress.step(StepName::WaitingForNewRoutes, Some(&service.name));
         match cleanup::wait_in_on(client, &dependents, &ids, cancellation).await {
             Ok(cleanup::Waited::Done | cleanup::Waited::Gapped(_)) => waiting.done(),
-            Ok(cleanup::Waited::TimedOut(machines)) => return Published::Unconfirmed(machines),
+            Ok(cleanup::Waited::TimedOut(behind)) => return Published::Unseen(behind.machines),
             Ok(cleanup::Waited::Cancelled) => return Published::Cancelled,
             Err(error) => {
                 return Published::Failed(machine_error(MachineAction::ReadRoutes, error));
