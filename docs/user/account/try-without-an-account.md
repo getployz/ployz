@@ -77,7 +77,9 @@ agent's key keeps working for 90 more days, and the servers keep trusting the ag
 
 To keep the agent working for you, have it sign in as you. It runs `ployz login` without
 `PLOYZ_KEY` and gives you the link, then `ployz login --wait`. Approve it, and check that `ployz
-status` names you and the kept organization; if not, `ployz org use <organization>`. From then on
+status` names you and the kept organization. If it names someone else, the agent runs `ployz
+logout` and signs in again for you to approve; if only the organization differs, `ployz org use
+<organization>`. From then on
 its deploys are yours: signed by the device your servers already trust, with nothing to approve.
 
 Your servers trust only the agent's device until you approve your passkey on them. Copy the

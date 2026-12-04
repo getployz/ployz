@@ -57,7 +57,8 @@ They open it and sign in with GitHub to keep what you built. Ployz starts removi
 its projects 24 hours after the call unless someone keeps it. Custom domains, CI keys, invites,
 billing and GitHub wait for a claim. Once they keep it, run `ployz login` without `PLOYZ_KEY`,
 give them the link to approve, then `ployz login --wait`. Check that `ployz status` names them and
-the kept organization, or switch with `ployz org use <organization>`. Your deploys then run as
+the kept organization. If it names someone else, run `ployz logout` and sign in again for them to
+approve; if only the organization differs, run `ployz org use <organization>`. Your deploys then run as
 theirs and ask nobody. Leave `PLOYZ_KEY` off from then on. Ask them for the `ployz device approve …` command
 **Account** shows beside their passkey, and run it with `--yes`, so their servers trust them too. See
 https://ployz.dev/docs/account/try-without-an-account.
