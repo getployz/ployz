@@ -237,9 +237,10 @@ Ployz's pinned builder, and each server checks that the image is the one built f
 current head, under these settings. **Organization → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
-Until a rule for the pushed branch is on and approved, that push's run fails with
-`Ployz isn't waiting for a build from this run.`, and a run Ployz refuses for another reason
-names it the same way.
+Until a rule for the pushed branch is on and approved, that push's run ends without building.
+A run Ployz refuses for another reason fails and says why. When Ployz's pinned builder changes,
+**Update workflow** shows the new file: commit it and approve the rule again, since a rule pins
+the builder it was approved with.
 Commit it exactly as Ployz gives it:
 
 ```yaml

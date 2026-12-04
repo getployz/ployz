@@ -34,9 +34,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 const { GITHUB_WORKFLOW_TEMPLATES } = await import(`${process.cwd()}/dashboard/src/modules/github/github-build-workflow.ts`);
 const path = "minter/src/canonical-workflows.json";
 const canonical = JSON.parse(readFileSync(path, "utf8"));
-canonical.stillDispatched = canonical.digests;
-canonical.digests = [GITHUB_WORKFLOW_TEMPLATES.build, GITHUB_WORKFLOW_TEMPLATES.rule]
+const digests = [GITHUB_WORKFLOW_TEMPLATES.build, GITHUB_WORKFLOW_TEMPLATES.rule]
   .map((workflow) => createHash("sha256").update(workflow.replaceAll("\r\n", "\n"), "utf8").digest("hex"));
+if (digests[0] !== canonical.digests[0]) canonical.stillDispatched = [canonical.digests[0]];
+canonical.digests = digests;
 writeFileSync(path, `${JSON.stringify(canonical, null, 2)}\n`);
 JS
 git grep -n "$new" -- .
