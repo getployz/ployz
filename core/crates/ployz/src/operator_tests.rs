@@ -53,7 +53,6 @@ async fn exec_cluster(
                     RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                         enrollment: None,
                         machines,
-                        complete: false,
                     }),
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
                         containers: if on_first { containers } else { Vec::new() },

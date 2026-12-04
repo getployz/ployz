@@ -1318,11 +1318,7 @@ impl<'a> PlanFacts<'a> {
             return cleanup::ProxyWait::UntilUnlisted;
         };
         match client.read_routes(observer, service).await {
-            Ok(read)
-                if cleanup::retries_cover(&read, &self.facts.fencing_servers, unwaited, new) =>
-            {
-                cleanup::ProxyWait::Skip
-            }
+            Ok(read) if cleanup::retries_cover(&read, unwaited, new) => cleanup::ProxyWait::Skip,
             Ok(_) | Err(_) => cleanup::ProxyWait::UntilUnlisted,
         }
     }

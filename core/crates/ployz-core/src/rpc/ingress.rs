@@ -74,10 +74,6 @@ pub struct RoutesRead {
     /// Machines the membership sample reported Down; their routes no longer count.
     #[serde(default)]
     pub down: BTreeSet<MachineId>,
-    /// Machines whose proxy row says Caddy's confirmed load retries past
-    /// [`crate::FENCED_RETIREMENTS`] fenced upstreams. Empty from older daemons.
-    #[serde(default)]
-    pub fenced_retries: BTreeSet<MachineId>,
 }
 
 /// Read which copies of each named Service each live proxy routes, from the target
@@ -102,9 +98,6 @@ pub struct RoutesBatch {
     /// As [`RoutesRead::down`], for every Service here.
     #[serde(default)]
     pub down: BTreeSet<MachineId>,
-    /// As [`RoutesRead::fenced_retries`], for every Service here.
-    #[serde(default)]
-    pub fenced_retries: BTreeSet<MachineId>,
 }
 
 /// One Service's routes in a [`RoutesBatch`].
@@ -127,7 +120,6 @@ impl RoutesBatch {
             routes: routes.routes.clone(),
             complete: self.complete,
             down: self.down.clone(),
-            fenced_retries: self.fenced_retries.clone(),
         })
     }
 }

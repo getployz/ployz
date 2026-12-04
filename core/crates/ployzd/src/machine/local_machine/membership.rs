@@ -63,19 +63,11 @@ impl LocalMachine {
                     doors: None,
                 }),
                 machines: Vec::new(),
-                complete: false,
             });
         }
-        let (observed, complete): (Cow<'_, [Machine]>, bool) = match &viewed {
-            Some(viewed) => (
-                Cow::Borrowed(&viewed.observations),
-                viewed.incomplete_ids.is_empty(),
-            ),
-            None => {
-                let read = replicated.machines().await?;
-                let complete = read.incomplete_ids.is_empty();
-                (Cow::Owned(read.observations), complete)
-            }
+        let observed: Cow<'_, [Machine]> = match &viewed {
+            Some(viewed) => Cow::Borrowed(&viewed.observations),
+            None => Cow::Owned(replicated.machines().await?.observations),
         };
         if request.projection == Some(ListedProjection::Allocation) {
             return Ok(MachineList {
@@ -89,7 +81,6 @@ impl LocalMachine {
                     doors: None,
                 }),
                 machines: Vec::new(),
-                complete,
             });
         }
         let states = self.membership_states().await?;
@@ -115,14 +106,12 @@ impl LocalMachine {
                     doors: doors_if_readable(replicated).await,
                 }),
                 machines: telemetry.overlay(slim(), &entry_id),
-                complete,
             });
         }
         match request.enrollment {
             ListedJoinRecords::Omitted => Ok(MachineList {
                 enrollment: None,
                 machines: telemetry.overlay(slim(), &entry_id),
-                complete,
             }),
             ListedJoinRecords::Included => {
                 let machines = observed.into_owned();
@@ -134,7 +123,6 @@ impl LocalMachine {
                         doors: doors_if_readable(replicated).await,
                     }),
                     machines: telemetry.overlay(machines, &entry_id),
-                    complete,
                 })
             }
         }

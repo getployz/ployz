@@ -89,7 +89,6 @@ fn listed() -> MachineList {
     MachineList {
         enrollment: None,
         machines: Vec::new(),
-        complete: false,
     }
 }
 

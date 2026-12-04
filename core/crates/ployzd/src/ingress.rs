@@ -479,7 +479,7 @@ where
                             .iter()
                             .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                             .collect();
-                        publish_route_acks(&replicated, &machine.id, &mut acked, acks, false)
+                        publish_route_acks(&replicated, &machine.id, &mut acked, acks)
                             .await
                             .then_some(published)
                     };
@@ -521,10 +521,6 @@ where
                 let connected = match off {
                     Some(connected) => connected,
                     None => connect().await,
-                };
-                let from_json = match &connected {
-                    Ok(Some(admin)) => admin.restarts_from_json().await,
-                    Ok(None) | Err(_) => false,
                 };
                 let (pass, result) = match connected {
                     Ok(Some(admin)) => match admin.marker().await {
@@ -634,20 +630,6 @@ where
                     .claim(through_admin, no_caddy)
                     .map(|served| (Some(served.addresses), Some(served.dials)))
                     .unwrap_or_default();
-                let certified = dials.is_some() && from_json;
-                let persisted = replicated.proxy_fenced_retries(&machine.id).await.ok();
-                if !certified && persisted != Some(false) {
-                    match replicated
-                        .publish_proxy(&machine.id, ProxyState::Serving)
-                        .await
-                    {
-                        Ok(()) => proxy = ProxyRow::Serving,
-                        Err(error) => eprintln!(
-                            "failed to withdraw this proxy's fenced retry evidence: {error}",
-                            error = ployz_core::error_chain::inline(&error),
-                        ),
-                    }
-                }
                 route_publishes.send_if_modified(|publishes| {
                     let changed = publishes.addresses != addresses || publishes.dials != dials;
                     publishes.addresses = addresses;
@@ -671,8 +653,7 @@ where
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                     .collect();
-                let evidence = certified && persisted != Some(true);
-                if publish_route_acks(&replicated, &machine.id, &mut acked, acks, evidence).await {
+                if publish_route_acks(&replicated, &machine.id, &mut acked, acks).await {
                     route_publishes.send_modify(|publishes| {
                         publishes.count += 1;
                         publishes.routes = published;
@@ -817,7 +798,6 @@ async fn publish_route_acks(
     machine_id: &MachineId,
     acked: &mut BTreeMap<QualifiedService, Option<IngressRouteAck>>,
     acks: BTreeMap<QualifiedService, IngressRouteAck>,
-    fenced_retries: bool,
 ) -> bool {
     let mut changes: BTreeMap<_, _> = acked
         .keys()
@@ -830,7 +810,7 @@ async fn publish_route_acks(
         }
     }
     match replicated
-        .publish_ingress_routes(machine_id, &changes, fenced_retries)
+        .publish_ingress_routes(machine_id, &changes)
         .await
     {
         Ok(()) => {

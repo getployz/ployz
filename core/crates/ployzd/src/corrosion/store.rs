@@ -1540,19 +1540,15 @@ impl ReplicatedStore {
         Ok(routes)
     }
 
-    /// With `fenced_retries`, also writes, in the same transaction, this Machine's proxy row
-    /// saying the confirmed Caddy load these acks come from retries past
-    /// [`ployz_core::FENCED_RETIREMENTS`] fenced upstreams.
     pub(crate) async fn publish_ingress_routes(
         &self,
         machine_id: &MachineId,
         changes: &BTreeMap<QualifiedService, IngressRouteChange>,
-        fenced_retries: bool,
     ) -> Result<(), Error> {
-        if changes.is_empty() && !fenced_retries {
+        if changes.is_empty() {
             return Ok(());
         }
-        let mut statements = Vec::with_capacity(changes.len() + 1);
+        let mut statements = Vec::with_capacity(changes.len());
         for (service, ack) in changes {
             statements.push(match ack {
                 IngressRouteChange::Upsert(ack) => Statement::new(
@@ -1569,37 +1565,8 @@ impl ReplicatedStore {
                 ),
             });
         }
-        if fenced_retries {
-            statements.push(proxy_row_upsert(
-                machine_id,
-                &ProxyRow {
-                    v: 1,
-                    disabled: false,
-                    fenced_retries: true,
-                },
-            )?);
-        }
         self.api.execute(statements).await?;
         Ok(())
-    }
-
-    pub(crate) async fn fenced_retry_proxies(&self) -> Result<BTreeSet<MachineId>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                "SELECT key AS name, value FROM cluster WHERE key LIKE ?",
-                [json!(format!("{PROXY_KEY_PREFIX}%"))],
-            ))
-            .await?;
-        Ok(query
-            .rows(["name", "value"])?
-            .iter()
-            .filter_map(|[key, value]| {
-                let machine =
-                    MachineId::parse(key.as_str()?.strip_prefix(PROXY_KEY_PREFIX)?).ok()?;
-                ProxyRow::decode(value)?.fenced_retries.then_some(machine)
-            })
-            .collect())
     }
 
     pub(crate) async fn disabled_proxies(&self) -> Result<BTreeSet<MachineId>, Error> {
@@ -1622,21 +1589,6 @@ impl ReplicatedStore {
     }
 
     pub(crate) async fn proxy_disabled(&self, machine_id: &MachineId) -> Result<bool, Error> {
-        Ok(self
-            .proxy_row(machine_id)
-            .await?
-            .is_some_and(|row| row.disabled))
-    }
-
-    /// Whether this Machine's proxy row carries the fenced-retries evidence.
-    pub(crate) async fn proxy_fenced_retries(&self, machine_id: &MachineId) -> Result<bool, Error> {
-        Ok(self
-            .proxy_row(machine_id)
-            .await?
-            .is_some_and(|row| row.fenced_retries))
-    }
-
-    async fn proxy_row(&self, machine_id: &MachineId) -> Result<Option<ProxyRow>, Error> {
         let query = self
             .api
             .query(Statement::new(
@@ -1647,7 +1599,8 @@ impl ReplicatedStore {
         Ok(query
             .rows(["value"])?
             .first()
-            .and_then(|[value]| ProxyRow::decode(value)))
+            .and_then(|[value]| ProxyRow::decode(value))
+            .is_some_and(|row| row.disabled))
     }
 
     pub(crate) async fn publish_proxy(
@@ -1656,14 +1609,13 @@ impl ReplicatedStore {
         state: ProxyState,
     ) -> Result<(), Error> {
         let disabled = matches!(state, ProxyState::Disabled { .. });
-        let mut statements = vec![proxy_row_upsert(
-            machine_id,
-            &ProxyRow {
-                v: 1,
-                disabled,
-                fenced_retries: false,
-            },
-        )?];
+        let mut statements = vec![Statement::new(
+            "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [
+                json!(proxy_key(machine_id)),
+                json!(serde_json::to_string(&ProxyRow { v: 1, disabled })?),
+            ],
+        )];
         if state == (ProxyState::Disabled { drop_acks: true }) {
             statements.push(Statement::new(
                 "DELETE FROM ingress_routes WHERE machine_id = ?",
@@ -1962,20 +1914,6 @@ fn proxy_key(machine_id: &MachineId) -> String {
 struct ProxyRow {
     v: u8,
     disabled: bool,
-    /// The confirmed Caddy load behind this Machine's acks retries past
-    /// [`ployz_core::FENCED_RETIREMENTS`] fenced upstreams. Absent from older daemons.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    fenced_retries: bool,
-}
-
-fn proxy_row_upsert(machine_id: &MachineId, row: &ProxyRow) -> Result<Statement, Error> {
-    Ok(Statement::new(
-        "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        [
-            json!(proxy_key(machine_id)),
-            json!(serde_json::to_string(row)?),
-        ],
-    ))
 }
 
 impl ProxyRow {

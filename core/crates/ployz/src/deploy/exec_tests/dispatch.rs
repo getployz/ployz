@@ -1126,7 +1126,6 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                             fake_target.clone(),
                             MembershipObservation::Up,
                         )],
-                        complete: false,
                     }),
                     RpcRequestBody::ReadRoutesBatch(read) => RpcResponse::from(RoutesBatch {
                         services: read
@@ -1139,7 +1138,6 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                             .collect(),
                         complete: true,
                         down: Default::default(),
-                        fenced_retries: Default::default(),
                     }),
                     RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_) => {
                         RpcResponse::from(ployz_core::ImagePulled::default())

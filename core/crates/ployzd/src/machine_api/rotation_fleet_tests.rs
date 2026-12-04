@@ -366,7 +366,6 @@ impl Fleet {
                         containers: containers.iter().copied().collect(),
                     }),
                 )]),
-                false,
             )
             .await
             .unwrap();

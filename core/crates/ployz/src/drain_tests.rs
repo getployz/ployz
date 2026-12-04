@@ -1361,7 +1361,6 @@ async fn drain_reading_only(
                                     seen
                                 })
                                 .collect(),
-                            complete: false,
                         })
                     }
                     RpcRequestBody::ListContainers(_)

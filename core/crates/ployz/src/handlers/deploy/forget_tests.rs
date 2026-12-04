@@ -78,7 +78,6 @@ async fn members(
                         )
                     })
                     .into(),
-                complete: false,
             }),
             RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
                 attest: None,
@@ -316,7 +315,6 @@ async fn a_member_that_joins_while_the_forget_runs_forgets_too() {
                                     )
                                 })
                                 .collect(),
-                            complete: false,
                         })
                     }
                     RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {

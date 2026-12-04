@@ -376,12 +376,9 @@ pub async fn prepare(
     )
     .await?;
     crate::build::bind(&mut intent, &builds)?;
-    let (machines, complete) = read(cancellation, async { Ok(client.roster().await?) }).await?;
+    let machines = read(cancellation, async { Ok(client.machines().await?) }).await?;
     let (plan, census) = read(cancellation, async {
-        Ok(
-            crate::deploy::pipeline::plan_namespace(client, &intent, machines.clone(), complete)
-                .await?,
-        )
+        Ok(crate::deploy::pipeline::plan_namespace(client, &intent, machines.clone()).await?)
     })
     .await?;
     if !builds.is_empty() {

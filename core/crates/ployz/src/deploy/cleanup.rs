@@ -474,34 +474,30 @@ pub(crate) struct Unwaited {
     pub(crate) known: BTreeSet<ContainerId>,
 }
 
-/// Whether every proxy `read` names runs on a Server in `fencing`, has loaded the fenced
-/// retry budget, lists only copies the plan knows or `new`, and at most
+/// Whether every proxy `read` names lists only copies the plan knows or `new`, and at most
 /// [`ployz_core::FENCED_RETIREMENTS`] stale copies, so it retries past all of them: those it
 /// lists that were neither planned In nor among `new`, and every copy this Deploy retires.
 pub(crate) fn retries_cover(
     read: &RoutesRead,
-    fencing: &BTreeSet<MachineId>,
     unwaited: &Unwaited,
     new: &BTreeSet<ContainerId>,
 ) -> bool {
     read.complete
-        && read.routes.iter().all(|(machine, listed)| {
-            fencing.contains(machine)
-                && read.fenced_retries.contains(machine)
-                && listed.as_ref().is_some_and(|listed| {
-                    if !listed
-                        .iter()
-                        .all(|copy| unwaited.known.contains(copy) || new.contains(copy))
-                    {
-                        return false;
-                    }
-                    let stale: BTreeSet<&ContainerId> = listed
-                        .iter()
-                        .filter(|copy| !unwaited.planned_in.contains(copy) && !new.contains(copy))
-                        .chain(&unwaited.retiring)
-                        .collect();
-                    stale.len() <= ployz_core::FENCED_RETIREMENTS
-                })
+        && read.routes.values().all(|listed| {
+            listed.as_ref().is_some_and(|listed| {
+                if !listed
+                    .iter()
+                    .all(|copy| unwaited.known.contains(copy) || new.contains(copy))
+                {
+                    return false;
+                }
+                let stale: BTreeSet<&ContainerId> = listed
+                    .iter()
+                    .filter(|copy| !unwaited.planned_in.contains(copy) && !new.contains(copy))
+                    .chain(&unwaited.retiring)
+                    .collect();
+                stale.len() <= ployz_core::FENCED_RETIREMENTS
+            })
         })
 }
 

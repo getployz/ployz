@@ -1782,10 +1782,6 @@ impl CaddyAdmin for FakeAdmin {
     async fn loaded_certificates(&self) -> Result<std::collections::BTreeSet<String>, Error> {
         Ok(std::collections::BTreeSet::new())
     }
-    async fn restarts_from_json(&self) -> bool {
-        false
-    }
-
     async fn marker(&self) -> Result<Option<super::Marker>, Error> {
         Ok(self
             .loaded

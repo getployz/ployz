@@ -318,8 +318,6 @@ struct Scripted {
     rowless: Mutex<BTreeMap<MachineId, usize>>,
     /// Route reads answer that the Machine list is not replicated in full.
     incomplete: bool,
-    /// The proxy on each of these Machines has not loaded the fenced retry budget.
-    retries_unloaded: BTreeSet<MachineId>,
     /// Once this move is applied, every route read fails.
     reads_fail_after: Option<Move>,
     /// Once this move is applied, a route read sent to this Machine goes
@@ -386,7 +384,6 @@ impl Scripted {
             lagging: Mutex::new(BTreeMap::new()),
             rowless: Mutex::new(BTreeMap::new()),
             incomplete: false,
-            retries_unloaded: BTreeSet::new(),
             reads_fail_after: None,
             cut_off_after: None,
             blipped_entry_reads: Mutex::new(0),
@@ -493,7 +490,6 @@ impl Scripted {
                 .collect(),
             complete: !self.incomplete,
             down: self.down.clone(),
-            fenced_retries: &self.proxies() - &self.retries_unloaded,
         })
     }
 

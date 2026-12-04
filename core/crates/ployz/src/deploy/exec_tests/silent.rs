@@ -98,7 +98,6 @@ async fn destination_and_holder(
                     machines: ['1', '2']
                         .map(|hex| MachineObservation::new(holder(hex), MembershipObservation::Up))
                         .into(),
-                    complete: false,
                 }),
                 RpcRequestBody::ListImages(_) => {
                     RpcResponse::from(images(image, target == Some(machine('2'))))
@@ -391,7 +390,6 @@ async fn live_and_second(
                             MachineObservation::new(holder('1'), MembershipObservation::Up),
                             second,
                         ],
-                        complete: false,
                     })
                 }
                 RpcRequestBody::ListImages(_) => RpcResponse::from(images("alpine:3.23.3", true)),
@@ -442,7 +440,6 @@ async fn live_and_second(
                             .collect(),
                         complete: true,
                         down,
-                        fenced_retries: Default::default(),
                     })
                 }
                 RpcRequestBody::EnsureContainer(request) => {

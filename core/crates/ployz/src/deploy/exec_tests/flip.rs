@@ -1116,7 +1116,7 @@ async fn a_scale_down_keeps_the_removed_copys_anonymous_volumes() {
     let (kept, removed) = (container('a'), container('b'));
     let client = Scripted::new(vec![
         observed(Call::Inspect(first, removed), running()),
-        ok(Call::Remove(first, removed)),
+        ok(Call::RemoveFenced(first, removed)),
     ])
     .with_copy(&first, &removed, CopyRotation::In)
     .with_copy(&second, &kept, CopyRotation::In);
@@ -1143,8 +1143,8 @@ async fn a_deploy_that_excludes_a_server_keeps_its_copys_anonymous_volumes() {
         created(Call::Run(first, ContainerKind::ServiceContainer), &new),
         observed(Call::Inspect(first, replaced), running()),
         observed(Call::Inspect(second, removed), running()),
-        ok(Call::Remove(second, removed)),
-        ok(Call::Remove(first, replaced)),
+        ok(Call::RemoveFenced(second, removed)),
+        ok(Call::RemoveFenced(first, replaced)),
     ])
     .with_copy(&first, &replaced, CopyRotation::In)
     .with_copy(&second, &removed, CopyRotation::In);
@@ -4967,19 +4967,8 @@ fn recorded(
     steps
 }
 
-#[derive(Clone, Copy, Debug)]
-enum FenceClaim {
-    Fence,
-    Lacks,
-    Nothing,
-}
-
 /// `targets` are the container ports `api.example.test` routes to on every copy.
-fn scaled_to_one(
-    client: &Scripted,
-    first: FenceClaim,
-    targets: &[u16],
-) -> crate::deploy::DeployPlan {
+fn scaled_to_one(client: &Scripted, targets: &[u16]) -> crate::deploy::DeployPlan {
     let mut snapshot = client.snapshot();
     let copies = u32::try_from(snapshot.containers.len()).unwrap();
     let ports: Vec<ployz_core::PortPublication> = targets
@@ -5004,16 +4993,6 @@ fn scaled_to_one(
         })
         .unwrap();
     }
-    for (index, observed) in snapshot.machines.iter_mut().enumerate() {
-        let claim = if index == 0 { first } else { FenceClaim::Fence };
-        observed.machine.runtime.capabilities = match claim {
-            FenceClaim::Fence => BTreeSet::from([ployz_core::GONE_FENCED_CAPABILITY.to_owned()]),
-            FenceClaim::Lacks => {
-                BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()])
-            }
-            FenceClaim::Nothing => BTreeSet::new(),
-        };
-    }
     let mut api = unchanged_api();
     api.ports = ports;
     let intent = crate::deploy::DeployIntent::apply_one(
@@ -5021,29 +5000,24 @@ fn scaled_to_one(
         api,
         crate::deploy::PlanOptions::default(),
     );
-    let roster = crate::deploy::planning::fencing_roster(&snapshot.machines, true);
-    crate::deploy::plan_deploy(&intent, &snapshot)
-        .unwrap()
-        .with_fencing_roster(roster)
+    crate::deploy::plan_deploy(&intent, &snapshot).unwrap()
 }
 
 #[test]
-fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait() {
-    let cases: [(u32, FenceClaim, &[u16], bool); 6] = [
-        (5, FenceClaim::Fence, &[], true),
-        (6, FenceClaim::Fence, &[], false),
-        (5, FenceClaim::Lacks, &[], false),
-        (5, FenceClaim::Nothing, &[], false),
-        (5, FenceClaim::Fence, &[8080], true),
-        (5, FenceClaim::Fence, &[8080, 9090], false),
+fn only_a_service_retiring_at_most_four_copies_on_one_port_skips_the_wait() {
+    let cases: [(u32, &[u16], bool); 4] = [
+        (5, &[], true),
+        (6, &[], false),
+        (5, &[8080], true),
+        (5, &[8080, 9090], false),
     ];
-    for (copies, first, targets, skips_wait) in cases {
+    for (copies, targets, skips_wait) in cases {
         let mut client = Scripted::new(Vec::new());
         for index in 1..=copies {
             let hex = char::from_digit(index, 16).unwrap();
             client = client.with_copy(&machine(hex), &container(hex), CopyRotation::In);
         }
-        let plan = scaled_to_one(&client, first, targets);
+        let plan = scaled_to_one(&client, targets);
         let removals = plan
             .operations()
             .iter()
@@ -5053,7 +5027,7 @@ fn only_a_service_retiring_four_copies_where_every_server_fences_skips_the_wait(
         assert_eq!(
             plan.facts().skips_proxy_wait.contains_key(&api()),
             skips_wait,
-            "{copies} copies, first Server claims {first:?}, targets {targets:?}"
+            "{copies} copies, targets {targets:?}"
         );
     }
 }
@@ -5108,41 +5082,36 @@ async fn a_fenced_replace_removes_an_old_copy_a_proxy_still_lists() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_scale_down_skips_the_wait_only_where_every_server_fences() {
-    for (first, removes) in [(FenceClaim::Fence, true), (FenceClaim::Lacks, false)] {
-        let (first_server, second) = (machine('1'), machine('2'));
-        let (kept, removed) = (container('a'), container('b'));
-        let mut steps = vec![observed(Call::Inspect(first_server, removed), running())];
-        if removes {
-            steps.push(ok(Call::RemoveFenced(first_server, removed)));
-        }
-        let client = Scripted {
-            withheld: BTreeMap::from([(api(), usize::MAX)]),
-            ..Scripted::new(steps)
-        }
-        .with_copy(&first_server, &removed, CopyRotation::In)
-        .with_copy(&second, &kept, CopyRotation::In);
-        let plan = scaled_to_one(&client, first, &[]);
-
-        let outcome = super::super::execute_operation_sequence(
-            &plan,
-            &run_id(),
-            &client,
-            &CancellationToken::new(),
-            None,
-        )
-        .await;
-
-        assert_eq!(
-            matches!(outcome, DeployOutcome::Success { .. }),
-            removes,
-            "{first:?}: {outcome:?}"
-        );
-        let left = (!removes).then_some(CopyRotation::Out);
-        assert_eq!(client.rotation(&removed), left, "{first:?}");
-        assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
-        client.assert_done();
+async fn a_scale_down_retiring_one_copy_skips_the_wait() {
+    let (first_server, second) = (machine('1'), machine('2'));
+    let (kept, removed) = (container('a'), container('b'));
+    let client = Scripted {
+        withheld: BTreeMap::from([(api(), usize::MAX)]),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(first_server, removed), running()),
+            ok(Call::RemoveFenced(first_server, removed)),
+        ])
     }
+    .with_copy(&first_server, &removed, CopyRotation::In)
+    .with_copy(&second, &kept, CopyRotation::In);
+    let plan = scaled_to_one(&client, &[]);
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&removed), None);
+    assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
+    client.assert_done();
 }
 
 #[tokio::test(start_paused = true)]
@@ -5179,78 +5148,47 @@ async fn a_fenced_replace_waits_when_another_writer_took_the_old_copy_out_first(
     client.assert_done();
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Unsure {
-    FourGoneCopiesListed,
-    ProxyThePlanNeverSaw,
-    BudgetNotLoaded,
-    CopyThePlanNeverSaw,
-}
-
 #[tokio::test(start_paused = true)]
-async fn a_scale_down_waits_while_a_proxy_may_list_more_than_four_fenced_copies() {
-    for unsure in [
-        Unsure::FourGoneCopiesListed,
-        Unsure::ProxyThePlanNeverSaw,
-        Unsure::BudgetNotLoaded,
-        Unsure::CopyThePlanNeverSaw,
-    ] {
-        let (first_server, second) = (machine('1'), machine('2'));
-        let (kept, removed) = (container('a'), container('b'));
-        let mut client = Scripted {
-            withheld: BTreeMap::from([(api(), usize::MAX)]),
-            ..Scripted::new(vec![observed(
-                Call::Inspect(first_server, removed),
-                running(),
-            )])
-        }
-        .with_copy(&first_server, &removed, CopyRotation::In)
-        .with_copy(&second, &kept, CopyRotation::In);
-        let gone = match unsure {
-            Unsure::FourGoneCopiesListed => &['c', 'd', 'e', 'f'][..],
-            Unsure::CopyThePlanNeverSaw => &['c'][..],
-            Unsure::ProxyThePlanNeverSaw | Unsure::BudgetNotLoaded => &[][..],
-        };
-        for gone in gone.iter().copied().map(container) {
-            client = client.with_copy(&first_server, &gone, CopyRotation::Out);
-            client
-                .copies
-                .get_mut()
-                .unwrap()
-                .get_mut(&gone)
-                .unwrap()
-                .present = false;
-            client.lingering.get_mut().unwrap().insert(gone, usize::MAX);
-        }
-        let plan = scaled_to_one(&client, FenceClaim::Fence, &[]);
-        assert!(plan.facts().skips_proxy_wait.contains_key(&api()));
-        match unsure {
-            Unsure::FourGoneCopiesListed | Unsure::CopyThePlanNeverSaw => {}
-            Unsure::ProxyThePlanNeverSaw => {
-                client.acks.insert(machine('9'), Ack::Prompt);
-            }
-            Unsure::BudgetNotLoaded => {
-                client.retries_unloaded.insert(second);
-            }
-        }
-
-        let outcome = super::super::execute_operation_sequence(
-            &plan,
-            &run_id(),
-            &client,
-            &CancellationToken::new(),
-            None,
-        )
-        .await;
-
-        assert!(
-            !matches!(outcome, DeployOutcome::Success { .. }),
-            "{unsure:?}: {outcome:?}"
-        );
-        assert_eq!(client.rotation(&removed), Some(CopyRotation::Out));
-        assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
-        client.assert_done();
+async fn a_scale_down_waits_while_a_proxy_lists_a_copy_the_plan_never_saw() {
+    let (first_server, second) = (machine('1'), machine('2'));
+    let (kept, removed, gone) = (container('a'), container('b'), container('c'));
+    let mut client = Scripted {
+        withheld: BTreeMap::from([(api(), usize::MAX)]),
+        ..Scripted::new(vec![observed(
+            Call::Inspect(first_server, removed),
+            running(),
+        )])
     }
+    .with_copy(&first_server, &removed, CopyRotation::In)
+    .with_copy(&second, &kept, CopyRotation::In)
+    .with_copy(&first_server, &gone, CopyRotation::Out);
+    client
+        .copies
+        .get_mut()
+        .unwrap()
+        .get_mut(&gone)
+        .unwrap()
+        .present = false;
+    client.lingering.get_mut().unwrap().insert(gone, usize::MAX);
+    let plan = scaled_to_one(&client, &[]);
+    assert!(plan.facts().skips_proxy_wait.contains_key(&api()));
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    assert!(
+        !matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&removed), Some(CopyRotation::Out));
+    assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
+    client.assert_done();
 }
 
 #[tokio::test(start_paused = true)]

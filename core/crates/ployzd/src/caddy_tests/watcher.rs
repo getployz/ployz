@@ -1023,7 +1023,6 @@ struct RestartsMidApply {
     loads: mpsc::UnboundedSender<String>,
     running: Arc<Mutex<Option<Marker>>>,
     restart_next: Arc<AtomicBool>,
-    from_json: Arc<AtomicBool>,
 }
 
 impl CaddyAdmin for RestartsMidApply {
@@ -1037,10 +1036,6 @@ impl CaddyAdmin for RestartsMidApply {
 
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         Ok(BTreeSet::new())
-    }
-
-    async fn restarts_from_json(&self) -> bool {
-        self.from_json.load(Ordering::SeqCst)
     }
 
     async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
@@ -1063,7 +1058,6 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
         loads: load_tx,
         running: Arc::default(),
         restart_next: Arc::default(),
-        from_json: Arc::default(),
     };
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -1099,205 +1093,6 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
     assert!(again.contains("10.210.1.3:80"), "{again}");
     state.wait_for_ack_transactions(2).await;
     assert_eq!(state.last_acks(), vec![ack(&machine, &[&first, &second])]);
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-/// Gives this fixture's Ingress Proxy row the daemon's own Caddy spec.
-fn joined_proxy_row(state: &WatchState) {
-    let mut containers = state.containers.lock().unwrap();
-    let proxy = containers
-        .iter_mut()
-        .find(|container| container.is_system_ingress())
-        .expect("watch fixture has an Ingress Proxy copy");
-    let spec = crate::images::DoorSpecs::public(proxy.resolved_spec.service_id).proxy;
-    proxy
-        .try_update(|parts| parts.resolved_spec = spec)
-        .unwrap();
-}
-
-/// The fenced-retries evidence each proxy row write carried, in order.
-fn evidence_writes(state: &WatchState) -> Vec<bool> {
-    state
-        .transactions
-        .lock()
-        .unwrap()
-        .iter()
-        .flatten()
-        .filter(|statement| statement.query.starts_with("INSERT INTO cluster"))
-        .map(|statement| {
-            let row: Value = serde_json::from_str(statement.params[1].as_str().unwrap()).unwrap();
-            row["fenced_retries"].as_bool().unwrap_or(false)
-        })
-        .collect()
-}
-
-/// The fenced-retries evidence in this Machine's proxy row as last written.
-fn persisted_evidence(state: &WatchState) -> bool {
-    state.proxy.lock().unwrap().as_ref().is_some_and(|row| {
-        serde_json::from_str::<Value>(row).unwrap()["fenced_retries"].as_bool() == Some(true)
-    })
-}
-
-/// A watcher on `state` whose Caddy is `admin`.
-fn watching(
-    machine: &Machine,
-    address: SocketAddr,
-    directory: &Path,
-    admin: TestAdmin,
-    shutdown: &CancellationToken,
-) -> tokio::task::JoinHandle<std::io::Result<()>> {
-    tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ))
-}
-
-#[tokio::test]
-async fn only_a_running_caddy_that_restarts_from_the_json_config_publishes_fenced_retry_evidence() {
-    for from_json in [true, false] {
-        let WatcherFixture {
-            machine,
-            state,
-            address,
-            server,
-            directory,
-        } = watcher_fixture().await;
-        joined_proxy_row(&state);
-        let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-        let admin = TestAdmin::new(load_tx);
-        admin.from_json.store(from_json, Ordering::SeqCst);
-        let shutdown = CancellationToken::new();
-        let watcher = watching(&machine, address, &directory, admin, &shutdown);
-
-        next_load(&mut load_rx).await;
-        state.wait_for_ack_transactions(1).await;
-        let expected: &[bool] = if from_json { &[true] } else { &[] };
-        assert_eq!(evidence_writes(&state), expected, "from_json: {from_json}");
-
-        shutdown.cancel();
-        watcher.await.unwrap().unwrap();
-        server.abort();
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-}
-
-#[tokio::test]
-async fn evidence_whose_write_reply_was_lost_is_withdrawn_once_the_caddy_is_uncertain() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    admin.from_json.store(true, Ordering::SeqCst);
-    state
-        .lose_next_transaction_response
-        .store(true, Ordering::SeqCst);
-    let shutdown = CancellationToken::new();
-    let watcher = watching(&machine, address, &directory, admin.clone(), &shutdown);
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-    assert!(persisted_evidence(&state));
-
-    admin.from_json.store(false, Ordering::SeqCst);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    state.wait_for_ack_transactions(3).await;
-    assert!(!persisted_evidence(&state));
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn a_watcher_that_starts_beside_left_evidence_withdraws_it_on_an_uncertain_pass() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    *state.proxy.lock().unwrap() =
-        Some(r#"{"v":1,"disabled":false,"fenced_retries":true}"#.to_owned());
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let shutdown = CancellationToken::new();
-    let watcher = watching(
-        &machine,
-        address,
-        &directory,
-        TestAdmin::new(load_tx),
-        &shutdown,
-    );
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(2).await;
-    assert!(!persisted_evidence(&state));
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn a_caddy_restarted_in_place_withdraws_its_fenced_retry_evidence_until_loaded_again() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = RestartsMidApply {
-        loads: load_tx,
-        running: Arc::default(),
-        restart_next: Arc::default(),
-        from_json: Arc::new(AtomicBool::new(true)),
-    };
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
-        shutdown.clone(),
-        {
-            let admin = admin.clone();
-            move || std::future::ready(Ok(Some(admin.clone())))
-        },
-    ));
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-    assert_eq!(evidence_writes(&state), [true]);
-
-    admin.restart_next.store(true, Ordering::SeqCst);
-    state.containers.lock().unwrap().push(observation(
-        2,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 3]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    ));
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    next_load(&mut load_rx).await;
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(3).await;
-    assert_eq!(evidence_writes(&state), [true, false, true]);
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -3046,10 +2841,6 @@ impl CaddyAdmin for FailingReadsAfterProbe {
         self.inner.loaded_certificates().await
     }
 
-    async fn restarts_from_json(&self) -> bool {
-        false
-    }
-
     async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
         self.inner.marker().await
     }
@@ -3319,10 +3110,6 @@ impl CaddyAdmin for RefusingAdmin {
         })
     }
 
-    async fn restarts_from_json(&self) -> bool {
-        false
-    }
-
     async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
         Ok(Marker::of(&self.running.lock().unwrap()))
     }
@@ -3354,10 +3141,6 @@ impl CaddyAdmin for FailingAfter {
         self.inner.loaded_certificates().await
     }
 
-    async fn restarts_from_json(&self) -> bool {
-        false
-    }
-
     async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
         self.inner.marker().await
     }
@@ -3367,7 +3150,6 @@ impl CaddyAdmin for FailingAfter {
 struct TestAdmin {
     loads: mpsc::UnboundedSender<String>,
     running: Arc<Mutex<Option<Marker>>>,
-    from_json: Arc<AtomicBool>,
 }
 
 impl TestAdmin {
@@ -3375,7 +3157,6 @@ impl TestAdmin {
         Self {
             loads,
             running: Arc::default(),
-            from_json: Arc::default(),
         }
     }
 }
@@ -3389,10 +3170,6 @@ impl CaddyAdmin for TestAdmin {
 
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         Ok(BTreeSet::new())
-    }
-
-    async fn restarts_from_json(&self) -> bool {
-        self.from_json.load(Ordering::SeqCst)
     }
 
     async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
@@ -3430,10 +3207,6 @@ impl CaddyAdmin for RetryAdmin {
     async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
         Ok(BTreeSet::new())
     }
-    async fn restarts_from_json(&self) -> bool {
-        false
-    }
-
     async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
         Ok(self.running.lock().unwrap().clone())
     }
@@ -3564,7 +3337,6 @@ impl WatchState {
             .last()
             .expect("an ack transaction was written")
             .iter()
-            .filter(|statement| !statement.query.starts_with("INSERT INTO cluster"))
             .map(|statement| {
                 assert!(
                     statement.query.contains("ingress_routes"),

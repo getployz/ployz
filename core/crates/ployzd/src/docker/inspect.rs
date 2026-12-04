@@ -95,7 +95,6 @@ pub(crate) struct Inspected {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct RawContainerConfig {
-    pub(super) cmd: Option<Vec<String>>,
     pub(super) env: Option<Vec<String>>,
     pub(super) labels: Option<HashMap<String, String>>,
     pub(super) healthcheck: Option<HealthConfig>,

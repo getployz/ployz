@@ -65,7 +65,6 @@ async fn cluster(
                         )
                     })
                     .into(),
-                complete: false,
             }),
             RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
                 attest: None,
@@ -613,7 +612,6 @@ async fn fleet(
                                 )
                             })
                             .collect(),
-                        complete: false,
                     }),
                     RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
                         attest: None,
@@ -913,7 +911,6 @@ async fn raced(
                         machine('1', "machine-1"),
                         MembershipObservation::Up,
                     )],
-                    complete: false,
                 }),
                 RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
                     attest: None,

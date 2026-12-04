@@ -948,7 +948,6 @@ impl Fleet {
                     MachineList {
                         enrollment,
                         machines,
-                        complete: false,
                     }
                     .into(),
                 )
@@ -1312,7 +1311,6 @@ impl Fleet {
                 .collect(),
             complete: true,
             down: offline.iter().map(|machine| machine.id).collect(),
-            fenced_retries: Default::default(),
         }
     }
 
@@ -1332,7 +1330,6 @@ impl Fleet {
                 .filter(|machine| !machine.online)
                 .map(|machine| machine.id)
                 .collect(),
-            fenced_retries: Default::default(),
         }
     }
 

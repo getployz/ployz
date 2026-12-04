@@ -60,8 +60,8 @@ impl Client {
         &mut self,
         intent: DeployIntent,
     ) -> Result<(DeployPlan, CensusTail), DeployError> {
-        let (machines, complete) = Box::pin(self.roster()).await?;
-        Box::pin(plan_gathered(self, machines, complete, &intent)).await
+        let machines = Box::pin(self.machines()).await?;
+        Box::pin(plan_gathered(self, machines, &intent)).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
@@ -619,19 +619,15 @@ pub(crate) async fn plan_namespace(
     client: &mut Client,
     intent: &DeployIntent,
     machines: Vec<MachineObservation>,
-    complete: bool,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
-    Box::pin(plan_gathered(client, machines, complete, intent)).await
+    Box::pin(plan_gathered(client, machines, intent)).await
 }
 
-/// `complete` says the entry listed every Machine row in full.
 async fn plan_gathered(
     client: &mut Client,
     machines: Vec<MachineObservation>,
-    complete: bool,
     intent: &DeployIntent,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
-    let fencing = planning::fencing_roster(&machines, complete);
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
     };
@@ -649,9 +645,9 @@ async fn plan_gathered(
             let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
             let scoped = plan_scoped(client, &machines, intent, census, pruning_through, &rows);
             match Box::pin(scoped).await {
-                Ok((plan, tail)) => {
+                Ok(plan) => {
                     tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
-                    return Ok((plan.with_fencing_roster(fencing), tail));
+                    return Ok(plan);
                 }
                 Err(widen) => {
                     widened(&widen);
@@ -669,7 +665,7 @@ async fn plan_gathered(
     ))
     .await?;
     let plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
-    Ok((plan.with_fencing_roster(fencing), CensusTail::default()))
+    Ok((plan, CensusTail::default()))
 }
 
 async fn plan_scoped(

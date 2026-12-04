@@ -1303,7 +1303,6 @@ async fn ingress_route_acks_upsert_and_delete_against_the_schema() {
                 (api.clone(), IngressRouteChange::Upsert(ack(&["b", "a"]))),
                 (web.clone(), IngressRouteChange::Upsert(ack(&[]))),
             ]),
-            false,
         )
         .await
         .unwrap();
@@ -1314,7 +1313,6 @@ async fn ingress_route_acks_upsert_and_delete_against_the_schema() {
                 (api, IngressRouteChange::Upsert(ack(&["c"]))),
                 (web, IngressRouteChange::Delete),
             ]),
-            false,
         )
         .await
         .unwrap();
@@ -1353,7 +1351,6 @@ async fn remove_machine_deletes_route_ack() {
             .publish_ingress_routes(
                 machine,
                 &BTreeMap::from([(api.clone(), IngressRouteChange::Upsert(ack.clone()))]),
-                false,
             )
             .await
             .unwrap();
@@ -3315,7 +3312,6 @@ async fn a_batched_route_read_answers_only_the_asked_services() {
                     .into_iter()
                     .map(|service| (service.clone(), IngressRouteChange::Upsert(ack.clone())))
                     .collect(),
-                false,
             )
             .await
             .unwrap();

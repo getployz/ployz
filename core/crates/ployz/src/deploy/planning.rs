@@ -154,24 +154,6 @@ pub(super) struct Facts {
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::Unwaited>,
-    pub(super) fencing_servers: BTreeSet<MachineId>,
-}
-
-/// The Servers a skip of the proxy wait checks every proxy against: every Machine, when the
-/// entry listed each in full and each advertises [`ployz_core::GONE_FENCED_CAPABILITY`].
-pub(super) fn fencing_roster(
-    machines: &[MachineObservation],
-    complete: bool,
-) -> Option<BTreeSet<MachineId>> {
-    let every_server_fences = machines.iter().all(|machine| {
-        machine
-            .machine
-            .runtime
-            .claim(ployz_core::GONE_FENCED_CAPABILITY)
-            == ployz_core::Claim::Advertises
-    });
-    (complete && every_server_fences)
-        .then(|| machines.iter().map(|machine| machine.machine.id).collect())
 }
 
 /// A hostname routed to two target ports lists each copy twice in one upstream pool, so its
@@ -408,16 +390,6 @@ impl DeployPlan {
         self
     }
 
-    /// Skips the proxy wait only against `roster`, from [`fencing_roster`].
-    #[must_use]
-    pub(super) fn with_fencing_roster(mut self, roster: Option<BTreeSet<MachineId>>) -> Self {
-        match roster {
-            Some(roster) => self.facts.fencing_servers = roster,
-            None => self.facts.skips_proxy_wait.clear(),
-        }
-        self
-    }
-
     #[cfg(test)]
     pub(super) fn with_skips_proxy_wait(mut self, services: &[QualifiedService]) -> Self {
         let known: BTreeSet<ContainerId> = self
@@ -448,7 +420,6 @@ impl DeployPlan {
                 (service.clone(), unwaited)
             })
             .collect();
-        self.facts.fencing_servers = self.facts.machine_names.keys().copied().collect();
         self
     }
 
@@ -1058,7 +1029,6 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .max_by_key(|copy| copy.copy_gen())
                 .cloned(),
             skips_proxy_wait,
-            fencing_servers: BTreeSet::new(),
             strays: planned.strays,
         },
         unasked_weighed,

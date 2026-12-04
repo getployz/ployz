@@ -233,10 +233,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: `server set --accepts-ingress=false` removes the web server only when every Server advertises it, and a Server without ingress drops its route acks only then, so an older daemon never waits on acks that were dropped",
     ),
     (
-        "ployz.container.gone-fenced.v1",
-        "gated: a Deploy stops waiting for proxies to drop a Service's old copies only when every Server advertises it, and otherwise waits as before. An older daemon drains and removes the copy as before",
-    ),
-    (
         "ployz.serving.routed-addresses.v1",
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
     ),

@@ -180,8 +180,8 @@ mod scoped {
 
     async fn planned(fleet: &FakeFleet, intent: &DeployIntent) -> (DeployPlan, super::CensusTail) {
         let mut client = entry(fleet).await;
-        let (machines, complete) = client.roster().await.unwrap();
-        super::plan_gathered(&mut client, machines, complete, intent)
+        let machines = client.machines().await.unwrap();
+        super::plan_gathered(&mut client, machines, intent)
             .await
             .unwrap()
     }

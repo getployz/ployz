@@ -7873,12 +7873,11 @@ mod read_routes {
             .publish_ingress_routes(
                 &first.id,
                 &BTreeMap::from([(api(), ack(&[routed])), (web.clone(), ack(&[other]))]),
-                false,
             )
             .await
             .unwrap();
         replicated
-            .publish_ingress_routes(&second.id, &BTreeMap::from([(api(), ack(&[]))]), false)
+            .publish_ingress_routes(&second.id, &BTreeMap::from([(api(), ack(&[]))]))
             .await
             .unwrap();
 

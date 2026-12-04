@@ -427,7 +427,6 @@ async fn slow_lister(
         let listed = ployz_core::MachineList {
             enrollment: None,
             machines: Vec::new(),
-            complete: false,
         };
         Ok(Response::new(
             ployz_core::RpcResponse::from(listed).encode().unwrap(),

@@ -272,30 +272,15 @@ impl LocalDocker {
 
     /// Whether an Ingress Proxy container runs here, paused or restarting included.
     pub(crate) async fn runs_ingress_proxy(&self) -> Result<bool, Error> {
-        Ok(!self.running_ingress_proxies().await?.is_empty())
-    }
-
-    /// Whether exactly one Ingress Proxy runs here and it starts from the JSON config the
-    /// daemon writes, so a restart in place keeps the config the daemon loaded.
-    pub(crate) async fn ingress_proxy_restarts_from_json(&self) -> Result<bool, Error> {
-        let running = self.running_ingress_proxies().await?;
-        let [(id, _)] = running.as_slice() else {
-            return Ok(false);
-        };
-        let command = self.inspect(id).await?.config.and_then(|config| config.cmd);
-        Ok(command == Some(ployz_core::caddy_service_spec("").container.command))
-    }
-
-    async fn running_ingress_proxies(
-        &self,
-    ) -> Result<Vec<(ContainerId, HashMap<String, String>)>, Error> {
         let ingress = QualifiedService::system_ingress();
-        self.running_labelled(vec![
-            labels::MANAGED.to_owned(),
-            format!("{}={}", labels::NAMESPACE, ingress.namespace),
-            format!("{}={}", labels::SERVICE_NAME, ingress.name),
-        ])
-        .await
+        Ok(!self
+            .running_labelled(vec![
+                labels::MANAGED.to_owned(),
+                format!("{}={}", labels::NAMESPACE, ingress.namespace),
+                format!("{}={}", labels::SERVICE_NAME, ingress.name),
+            ])
+            .await?
+            .is_empty())
     }
 
     async fn service_containers(
