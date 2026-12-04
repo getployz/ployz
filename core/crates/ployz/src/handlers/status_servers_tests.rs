@@ -2769,3 +2769,62 @@ fn every_attention_renders_under_the_label_its_subject_gives() {
          web              machine-1 routes a copy to 10.210.0.1, which its owner does not report. Check its network.\n"
     );
 }
+
+fn on_a_managed_volume(mut copy: ContainerObservation) -> ContainerObservation {
+    let mut source = ployz_core::RawVolumeSource::Provisioned {
+        name: ployz_core::DockerVolumeName::parse("data").unwrap(),
+        maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
+            std::num::NonZeroU64::new(ployz_core::STORAGE_GIB).unwrap(),
+        ),
+        labels: Default::default(),
+        birth: None,
+    }
+    .admit()
+    .unwrap();
+    source.scope_to_namespace(&qualified("app", "web").namespace);
+    let reference = ployz_core::ServiceVolumeReference::parse("data").unwrap();
+    let graph = ployz_core::ServiceVolumeGraph::parse(
+        vec![ployz_core::ServiceVolume {
+            reference: reference.clone(),
+            source,
+        }],
+        vec![ployz_core::ServiceMount {
+            volume: reference,
+            target: ployz_core::ContainerPath::parse("/data").unwrap(),
+            read_only: false,
+            no_copy: false,
+            subpath: None,
+        }],
+    )
+    .unwrap();
+    copy.try_update(|parts| {
+        parts
+            .resolved_spec
+            .set_volume_graph(graph.try_into().unwrap())
+            .unwrap();
+    })
+    .unwrap();
+    copy
+}
+
+#[test]
+fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
+    let [one, two, three] = machines();
+    let mut observed = listed(&[&one, &two, &three], &[]);
+    observed[1].machine.runtime.storage = Some(ployz_core::StorageReading {
+        storage: None,
+        observed_at_unix_seconds: 0,
+    });
+    let exited = ContainerRuntimeObservation::Exited { code: 255 };
+    let copy = on_a_managed_volume(web_copy(&two, '1', CopyRotation::In, exited, 1, 1));
+
+    let check = judged(observed, listed_copies(vec![copy]));
+
+    assert_eq!(
+        messages(&check),
+        [
+            "Serving 0 of 1 copy. The storage pool on machine-2 is missing; it starts again once the disk is back."
+        ]
+    );
+    assert_eq!(check.attention[0].command(), None);
+}

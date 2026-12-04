@@ -16,7 +16,7 @@ use ployz_core::{
 
 use crate::deploy::{
     DeployIntent, DeployOperation, DeploySnapshot, EliminatingConstraint, PlanError, PlanOptions,
-    SharedHome, Unfit,
+    SharedHome, Unfit, Unread,
 };
 
 use super::placement::PlacementReservations;
@@ -259,21 +259,25 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 // A deployed Volume no member holds left the Cluster with its Server.
                 if !copies.is_empty() || self.deployed_volumes.contains(name) {
                     let authored = self.authored(name);
-                    if let Some(silent) = self.snapshot.machines.iter().find(|machine| {
-                        !matches!(
-                            self.snapshot.storage_capacity.get(&machine.machine.id),
-                            Some(Ok(_))
-                        )
-                    }) {
+                    if let Some((machine, unread)) = self.unread_storage() {
                         return Err(PlanError::CopiesUnknown {
                             name: authored.to_owned(),
-                            machine: silent.machine.name.clone(),
+                            machine,
+                            unread,
                         });
                     }
                     return Err(PlanError::NoWriter {
                         name: authored.to_owned(),
                         copies,
                         operator: self.operator,
+                    });
+                }
+                // A new Volume under an old name would start empty beside the old data.
+                if let Some((machine, unread @ Unread::PoolMissing)) = self.unread_storage() {
+                    return Err(PlanError::CopiesUnknown {
+                        name: self.authored(name).to_owned(),
+                        machine,
+                        unread,
                     });
                 }
             }
@@ -297,6 +301,28 @@ impl<'snapshot> VolumePlan<'snapshot> {
         Ok(VolumeLocality::Absent)
     }
 
+    /// A Machine whose storage this Deploy could not read, so it may hold any Volume: one
+    /// that is up with its storage pool missing, else one that did not answer.
+    fn unread_storage(&self) -> Option<(ployz_core::MachineName, Unread)> {
+        let unread = |wanted: Unread| {
+            self.snapshot.machines.iter().find_map(|machine| {
+                (self.storage_unread(machine) == Some(wanted))
+                    .then(|| (machine.machine.name.clone(), wanted))
+            })
+        };
+        unread(Unread::PoolMissing).or_else(|| unread(Unread::Silent))
+    }
+
+    /// A Machine without its pool answers its storage read with no copies, but can't
+    /// say what storage it has.
+    fn storage_unread(&self, machine: &MachineObservation) -> Option<Unread> {
+        match self.snapshot.storage_capacity.get(&machine.machine.id) {
+            Some(Ok(_)) if machine.storage.is_none() => Some(Unread::PoolMissing),
+            Some(Ok(_)) => None,
+            _ => Some(Unread::Silent),
+        }
+    }
+
     /// Whether this Deploy cannot tell if `machine` holds Docker Volume `name`: it was
     /// asked nothing (Down, Unknown, or Unrecognized), or its listing of `name` failed.
     /// An Unarrived Machine never held a Service, so it holds no copy.
@@ -311,11 +337,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
 
     /// The refusal for a Service whose `volume` may sit on `machine`, which this Deploy
     /// did not read. It blocks only the Services that mount the Volume.
-    fn holder_unknown(
-        &self,
-        volume: &ServiceVolume,
-        machine: ployz_core::MachineName,
-    ) -> PlanError {
+    fn holder_unknown(&self, volume: &ServiceVolume, machine: &MachineObservation) -> PlanError {
         let name = self
             .authored(managed_volume_name(volume).expect("mounted managed Volumes are named"))
             .to_owned();
@@ -323,9 +345,16 @@ impl<'snapshot> VolumePlan<'snapshot> {
             volume.source.kind(),
             ployz_core::RawVolumeSource::Provisioned { .. }
         ) {
-            PlanError::CopiesUnknown { name, machine }
+            PlanError::CopiesUnknown {
+                name,
+                machine: machine.machine.name.clone(),
+                unread: self.storage_unread(machine).unwrap_or(Unread::Silent),
+            }
         } else {
-            PlanError::VolumeHolderUnknown { name, machine }
+            PlanError::VolumeHolderUnknown {
+                name,
+                machine: machine.machine.name.clone(),
+            }
         }
     }
 
@@ -1306,7 +1335,7 @@ fn volume_constraints<'spec>(
         })
         && let Some(volume) = mounted_volumes.first()
     {
-        return Err(plan.holder_unknown(volume, machine.machine.name.clone()));
+        return Err(plan.holder_unknown(volume, machine));
     }
     let mut first_located = None;
     let mut missing_volumes = Vec::new();
@@ -1348,7 +1377,7 @@ fn volume_constraints<'spec>(
                             });
                         };
                         if skipped.iter().any(|(skipped, ..)| *skipped == id) {
-                            return Err(plan.holder_unknown(volume, pinned.machine.name.clone()));
+                            return Err(plan.holder_unknown(volume, pinned));
                         }
                         let excluded = !machines.iter().any(|machine| machine.machine.id == id);
                         if excluded
@@ -1382,7 +1411,7 @@ fn volume_constraints<'spec>(
         && let Some(machine) = unread.first()
         && let Some(volume) = first_located.or_else(|| mounted_volumes.first().copied())
     {
-        return Err(plan.holder_unknown(volume, machine.machine.name.clone()));
+        return Err(plan.holder_unknown(volume, machine));
     }
     if machines.is_empty() {
         // ponytail: name the filter that emptied the set; no per-Machine matrix.

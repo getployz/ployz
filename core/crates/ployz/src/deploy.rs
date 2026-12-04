@@ -1223,15 +1223,15 @@ pub enum PlanError {
         /// Where they all have to run.
         home: Box<SharedHome>,
     },
-    /// No observed copy is a writer, and a silent Machine may hold it.
-    #[error(
-        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
-    )]
+    /// No observed copy is a writer, or the Volume is new, and a Machine whose storage
+    /// was not read may hold it.
+    #[error("{}", .unread.copies_unknown(.name, .machine))]
     CopiesUnknown {
         /// The Volume, as its owner named it.
         name: String,
         /// The Machine whose storage was not read.
         machine: MachineName,
+        unread: Unread,
     },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
@@ -1399,6 +1399,29 @@ struct MachineNames<'names>(&'names [MachineName]);
 impl fmt::Display for MachineNames<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_machine_names(f, self.0)
+    }
+}
+
+/// Why a Deploy could not read a Machine's storage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unread {
+    /// The Machine did not answer.
+    Silent,
+    /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
+    /// holds.
+    PoolMissing,
+}
+
+impl Unread {
+    fn copies_unknown(self, name: &str, machine: &MachineName) -> String {
+        match self {
+            Self::Silent => format!(
+                "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
+            ),
+            Self::PoolMissing => format!(
+                "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. Reconnect its disk, or run zpool import on {machine}, then deploy again. Services on {machine} start again on their own once the pool is back"
+            ),
+        }
     }
 }
 

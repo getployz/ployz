@@ -1436,7 +1436,7 @@ impl Display for DeployWarning {
             Self::StorageObservationUnknown { machine_id, machine_name } => match machine_name {
                 Some(name) => write!(
                     f,
-                    "Server {name} did not report its storage, so this deploy placed no Managed volume on it. Bring {name} back to place Managed volumes there again."
+                    "The storage pool on {name} is missing, so this deploy placed no Managed volume on it. Reconnect its disk, or run zpool import on {name}, to place Managed volumes there again."
                 ),
                 None => write!(
                     f,
