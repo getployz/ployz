@@ -79,7 +79,6 @@ export function useRuntimeLens(organizationSlug: string) {
     machines,
     /** The Servers that read Offline; their containers are as they last reported them. */
     offline: offlineServers(machines),
-    /** The Servers that read Offline or Unknown; what they last reported doesn't show what runs now. */
     unconfirmed: unconfirmedServers(machines),
     /** Cloud knows the Organization has no Server to run anything: none connected, or none observed. */
     noServers: status === "no_connection" || (status === "observed" && machines.length === 0),

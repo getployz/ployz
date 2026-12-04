@@ -23,7 +23,6 @@ export function ProjectCard({
   environment: { name: string; namespace: string; services: { id: string; name: string; slug: string; config: { source: { type: ServiceListing["source"] } } }[] } | null;
   runtimeServices: readonly RuntimeServiceRecord[];
   runtimeStatus: RuntimeLensStatus;
-  /** The Servers that read Offline or Unknown; what they last reported doesn't count as online. */
   unconfirmed: ReadonlySet<string>;
 }) {
   const backgroundId = useId();

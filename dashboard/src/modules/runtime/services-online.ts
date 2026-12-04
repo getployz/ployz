@@ -15,7 +15,6 @@ export function useRuntimeServices(organizationSlug: string) {
 export const containerServing = (container: RuntimeServiceRecord["containers"][number]) => container.runtime?.state === "running" &&
   (container.runtime.health === "healthy" || container.runtime.health === "not_configured" || container.runtime.health === "failing");
 
-/** A Service is online when one of its containers serves on a Server that is not `unconfirmed`. */
 const serviceOnline = (runtime: Pick<RuntimeServiceRecord, "containers">, unconfirmed: ReadonlySet<string>) =>
   runtime.containers.some((container) => !unconfirmed.has(container.machineId) && containerServing(container));
 

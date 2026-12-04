@@ -45,14 +45,9 @@ function noContainer(rollout: Rollout | null): RuntimeLine {
   }
 }
 
-/**
- * What evidence says of a Service (`runtime`, null when none names it; `seenWhole`, no Server is missing from it;
- * `offline` and `unconfirmed`, the Servers whose containers are only as they last reported them).
- */
 function evidenceLine(runtime: Pick<RuntimeServiceRecord, "containers"> | null, seenWhole: boolean, { offline, unconfirmed }: Pick<RuntimeLens, "offline" | "unconfirmed">, desiredReplicas: number | null, rolling: boolean, noContainer: RuntimeLine) {
   if ((!runtime || runtime.containers.length === 0) && !seenWhole) return line("Deployed", "quiet");
   if (!runtime || runtime.containers.length === 0) return noContainer;
-  // An Unknown Server is neither confirmed serving nor offline: its containers count as missing evidence.
   const unknown = (container: { machineId: string }) => unconfirmed.has(container.machineId) && !offline.has(container.machineId);
   const whole = seenWhole && !runtime.containers.some(unknown);
   const containers = runtime.containers.filter((container) => !offline.has(container.machineId) && !unknown(container));

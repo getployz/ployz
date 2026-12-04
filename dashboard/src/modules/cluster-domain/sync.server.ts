@@ -111,7 +111,6 @@ export const probeIngressServers = Effect.fn("ClusterDomain.probeIngressServers"
     !containersUnobserved && !awake.has(machineId) && !unobserved.has(machineId);
   const closed = answering("closed");
   const silent = closed.filter((server) => !isDown(server)).map(({ machineId, address }) => ({ machineId, address }));
-  // A Server the entry hasn't learned may be the one the records shouldn't name, so its silence keeps them, as Down's does.
   const unknown = new Set(ingress.filter(({ membership }) => !["up", "suspect", "down"].includes(membership)).map(({ machine }) => machine.id));
   const uncheckable = silent.filter(({ address }) => isIPv6(address));
   return {

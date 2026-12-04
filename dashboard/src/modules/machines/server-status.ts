@@ -41,10 +41,6 @@ const RANK = { offline: 0, unknown: 1, building: 2, online: 2 } satisfies Record
 /** Offline and Unknown need someone; a Server that is building is online. */
 export const needsAttention = (status: ServerStatus) => RANK[status] < RANK.online;
 
-/**
- * The Servers whose rows are only as they last reported them: Offline, or Unknown to the Server Cloud watches through,
- * as while a join still gossips.
- */
 export const unconfirmedServers = (machines: readonly (StatusEvidence & Pick<RuntimeMachineRecord, "id">)[]): ReadonlySet<string> =>
   new Set(machines.filter((machine) => needsAttention(serverStatus(machine))).map((machine) => machine.id));
 
