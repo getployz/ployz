@@ -175,6 +175,7 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
                 "service": "default/api",
                 "asked": "every",
                 "satisfied": [MACHINE_ID],
+                "budget_ms": 4800,
             }],
             "within_ms": 200,
         });
@@ -184,6 +185,7 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
                 "service": "default/api",
                 "asked": { "copies": [CONTAINER_ID] },
                 "satisfied": [],
+                "budget_ms": 0,
             }],
             "within_ms": 0,
         });

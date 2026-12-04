@@ -119,7 +119,6 @@ pub struct RouteQuestion {
     pub satisfied: BTreeSet<MachineId>,
     /// How long the wait has left. The observer reads proxies for it only while a
     /// question of it is in flight, and never past this.
-    #[serde(default)]
     pub budget_ms: u32,
 }
 
