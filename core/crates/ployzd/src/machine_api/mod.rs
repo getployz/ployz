@@ -400,8 +400,8 @@ struct NeedsDirectDevice;
 
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "This Server runs Ployz {}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
-    env!("CARGO_PKG_VERSION")
+    "This Server runs Ployz {version}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- {version}",
+    version = env!("CARGO_PKG_VERSION")
 )]
 struct OlderCli;
 

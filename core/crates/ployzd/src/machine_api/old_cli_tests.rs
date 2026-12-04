@@ -41,8 +41,8 @@ async fn an_older_cli_is_refused_its_changes_but_not_its_reads_or_upgrade() {
     assert_eq!(
         refused.message(),
         format!(
-            "This Server runs Ployz {}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
-            env!("CARGO_PKG_VERSION")
+            "This Server runs Ployz {version}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- {version}",
+            version = env!("CARGO_PKG_VERSION")
         )
     );
     assert!(!refused.details().is_empty());

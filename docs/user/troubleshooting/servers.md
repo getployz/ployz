@@ -642,7 +642,7 @@ again.
 ## The CLI says it's older than the server
 
 ```text
-error: This Server runs Ployz 0.4.0; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh
+error: This Server runs Ployz 0.4.0; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- 0.4.0
 ```
 
 The server can't finish deploys or service and volume changes from your CLI, so it refuses them.
