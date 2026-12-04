@@ -567,9 +567,15 @@ impl Daemon {
                         machines: link.view,
                         admin: link.context.admin,
                     };
+                    let restores = serving_local.resume_restores();
                     tokio::select! {
                         () = shutdown.cancelled() => {}
-                        () = crate::boot_pass::run(boot, first_synced, published_routes) => {}
+                        ((), ()) = async {
+                            tokio::join!(
+                                crate::boot_pass::run(boot, first_synced, published_routes),
+                                restores,
+                            )
+                        } => {}
                     }
                     Ok(())
                 })

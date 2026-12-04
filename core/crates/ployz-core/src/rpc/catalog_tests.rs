@@ -543,6 +543,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Progress",
     ),
     (
+        "RestoreHandoff",
+        "restore_handoff",
+        "ployz.container.restore-handoff.v1",
+        "Container",
+        "Operator",
+        "Progress",
+    ),
+    (
         "TailLogs",
         "tail_logs",
         "ployz.logs.tail.v1",

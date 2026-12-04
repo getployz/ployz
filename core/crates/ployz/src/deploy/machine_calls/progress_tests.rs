@@ -55,6 +55,7 @@ fn create() -> ContainerWant {
             free_receipt: None,
         }),
         rotation: RunRotation::Pending,
+        run: None,
     }
 }
 

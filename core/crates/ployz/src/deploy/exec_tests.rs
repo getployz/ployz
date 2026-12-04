@@ -255,6 +255,9 @@ struct Scripted {
     deploys: Mutex<Vec<Option<ployz_core::DeploymentLogId>>>,
     /// The run each In ask carried, by copy.
     in_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
+    started_by: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
+    hand_offs: Mutex<Vec<(ContainerId, Option<SlotKey>)>>,
+    stop_runs: Mutex<Vec<(ContainerId, Option<ployz_core::DeploymentLogId>)>>,
     cancel_on_prepare: Option<CancellationToken>,
     /// This call cancels the Deploy once it is made.
     cancel_on: Option<(Call, CancellationToken)>,
@@ -296,6 +299,7 @@ struct Scripted {
     /// A Held ask on this copy is refused before the Machine acts, as under Device
     /// enforcement.
     refused_held: BTreeSet<ContainerId>,
+    runs_refused_by_restore: BTreeSet<DeploymentLogId>,
     /// The reason an unanswered In or Held ask fails with.
     unanswered_reason: &'static str,
     /// This many route reads fail before the next one answers.
@@ -359,6 +363,9 @@ impl Scripted {
             answers: Mutex::new(Vec::new()),
             deploys: Mutex::new(Vec::new()),
             in_runs: Mutex::new(Vec::new()),
+            started_by: Mutex::new(Vec::new()),
+            hand_offs: Mutex::new(Vec::new()),
+            stop_runs: Mutex::new(Vec::new()),
             cancel_on_prepare: None,
             cancel_on: None,
             cancel_on_move: None,
@@ -380,6 +387,7 @@ impl Scripted {
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
             refused_held: BTreeSet::new(),
+            runs_refused_by_restore: BTreeSet::new(),
             unanswered_reason: "no answer before the deadline",
             failed_route_reads: Mutex::new(0),
             read_latency: false,
@@ -929,6 +937,17 @@ impl Scripted {
         expect: Option<CopyRotation>,
         allow_empty: bool,
     ) -> Result<EnsuredContainer, RpcError> {
+        if let RotationTarget::Held(run) = &target
+            && self.runs_refused_by_restore.contains(run)
+        {
+            return Ok(EnsuredContainer::Refused {
+                now: self.now(machine_id, &container_id),
+                refusal: refusal(
+                    ContainerRefusalReason::RunRestored,
+                    "a Restore refused this run",
+                ),
+            });
+        }
         let to = match self.decide(
             machine_id,
             container_id,
@@ -1052,6 +1071,17 @@ impl Scripted {
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
         let machine = *machine_id;
+        if let ContainerWant::Running {
+            container: RunTarget::Existing(locator),
+            run,
+            ..
+        } = &want
+        {
+            self.started_by
+                .lock()
+                .unwrap()
+                .push((id_of(locator), run.clone()));
+        }
         let lifecycle = match &want {
             ContainerWant::Stopped {
                 container: ContainerLocator::Id(id),
@@ -1120,8 +1150,10 @@ impl Scripted {
                 container,
                 drain,
                 stop,
+                run,
             } => {
                 let id = id_of(&container);
+                self.stop_runs.lock().unwrap().push((id, run));
                 let call = match (drain, stop.grace_period_seconds) {
                     (Drain::DEFAULT, None) => Call::Stop(machine, id),
                     (Drain::NONE, None) => Call::StopNow(machine, id),
@@ -1424,11 +1456,13 @@ impl CopyLifecycle for Scripted {
             ContainerWant::Running {
                 container: RunTarget::Existing(locator),
                 rotation: RunRotation::In { run, expect },
+                run: by,
             } => {
                 self.in_runs
                     .lock()
                     .unwrap()
                     .push((id_of(&locator), run.clone()));
+                self.started_by.lock().unwrap().push((id_of(&locator), by));
                 self.rotate(
                     machine_id,
                     id_of(&locator),
@@ -1442,7 +1476,12 @@ impl CopyLifecycle for Scripted {
                 container,
                 run,
                 expect,
+                handoff,
             } => {
+                self.hand_offs
+                    .lock()
+                    .unwrap()
+                    .push((id_of(&container), handoff));
                 self.rotate(
                     machine_id,
                     id_of(&container),

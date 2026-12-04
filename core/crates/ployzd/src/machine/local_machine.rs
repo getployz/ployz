@@ -4,9 +4,9 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use ployz_core::{
-    ContainerDetails, ContainerId, DeviceCode, InspectRequest, LocalMachinePhase, MachineDetails,
-    MachineId, MachineName, MachineToken, MachineUpdated, ManagementClientLabel, PublicIpDiscovery,
-    RpcError, UpdateMachineRequest,
+    ContainerDetails, ContainerId, DeploymentLogId, DeviceCode, InspectRequest, LocalMachinePhase,
+    MachineDetails, MachineId, MachineName, MachineToken, MachineUpdated, ManagementClientLabel,
+    PublicIpDiscovery, RpcError, UpdateMachineRequest,
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -191,6 +191,8 @@ pub enum Error {
     MemberRemoved(MachineId),
     #[error("Machine is not participating")]
     NotParticipating,
+    #[error("a Restore refused Deploy run {0} for this Service on this Server")]
+    RunRestored(DeploymentLogId),
     #[error("Cluster store is not available")]
     ClusterStoreUnavailable,
     #[error("Cluster network is not published yet")]

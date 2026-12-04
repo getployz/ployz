@@ -65,6 +65,8 @@ mod service_floor;
 #[cfg(test)]
 mod sign_in_store;
 #[cfg(test)]
+mod stop_first_restore;
+#[cfg(test)]
 mod trash_restore;
 #[cfg(test)]
 mod upgrade_attempt;

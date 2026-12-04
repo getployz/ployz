@@ -74,6 +74,7 @@ fn want_of(
             free_receipt: None,
         }),
         rotation: RunRotation::Pending,
+        run: None,
     }
 }
 

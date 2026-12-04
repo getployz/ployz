@@ -6,8 +6,8 @@ use ployz_core::{
     AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
     CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, StopOptions,
-    Unacked,
+    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
+    StopOptions, Unacked,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -100,6 +100,7 @@ pub(crate) async fn bring_in<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     run: Option<DeploymentLogId>,
+    by: Option<&DeploymentLogId>,
 ) -> Result<BroughtIn, RpcError> {
     let want = ContainerWant::Running {
         container: RunTarget::Existing(copy.locator()),
@@ -107,6 +108,7 @@ pub(crate) async fn bring_in<C: CopyLifecycle>(
             run,
             expect: Some(copy.rotation.clone()),
         },
+        run: by.cloned(),
     };
     let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
@@ -542,12 +544,14 @@ pub(crate) async fn hold<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     run: DeploymentLogId,
+    handoff: Option<SlotKey>,
     cancellation: &CancellationToken,
 ) -> Result<Rotated, RpcError> {
     let want = ContainerWant::Held {
         container: copy.locator(),
         run: run.clone(),
         expect: Some(copy.rotation.clone()),
+        handoff,
     };
     let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
@@ -941,7 +945,7 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
             CopyRotation::Pending => observed.deploy_label().unwrap_or_else(fresh_run),
             CopyRotation::In | CopyRotation::Out => fresh_run(),
         };
-        let step = hold(client, &copy, run.clone(), cancellation).await;
+        let step = hold(client, &copy, run.clone(), None, cancellation).await;
         if copy.rotation == CopyRotation::In {
             let failed = match step {
                 Ok(Rotated::Cancelled) => Some(RpcError::unavailable(
@@ -961,6 +965,9 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
         // and unrouted everywhere, for good (#3995).
         let step = match step? {
             Rotated::NotConfirmed(_) => Rotated::Done,
+            Rotated::Refused(refusal) if refusal.reason == ContainerRefusalReason::RunRestored => {
+                Rotated::Done
+            }
             step @ (Rotated::Done | Rotated::Refused(_) | Rotated::Cancelled) => step,
         };
         left_running(&copy, "Held", step)?;
@@ -987,7 +994,7 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
         CopyRotation::Held(run) => Some(run.clone()),
         CopyRotation::Pending | CopyRotation::In => None,
     };
-    started(&copy, bring_in(client, &copy, run).await?)
+    started(&copy, bring_in(client, &copy, run, None).await?)
 }
 
 pub(crate) async fn user_restart<C: CopyLifecycle>(
@@ -1006,7 +1013,10 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
     let run = match (routable(&observed), &copy.rotation) {
         (true, CopyRotation::Out) => return Err(deploy_again(&copy)),
         (true, CopyRotation::Held(run)) => {
-            return started(&copy, bring_in(client, &copy, Some(run.clone())).await?);
+            return started(
+                &copy,
+                bring_in(client, &copy, Some(run.clone()), None).await?,
+            );
         }
         (true, CopyRotation::In) => fresh_run(),
         (false, _) | (true, CopyRotation::Pending) => {
@@ -1017,7 +1027,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let stopped = match hold(client, &copy, run.clone(), cancellation).await {
+    let stopped = match hold(client, &copy, run.clone(), None, cancellation).await {
         Ok(rotated) => match rotated.failure() {
             Ok(()) => stopped(client, &held, stop).await,
             // Answered before the Machine acted, so there is nothing to put back.
@@ -1043,7 +1053,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
             Err(error.with_message(message))
         }
     };
-    let brought = bring_in(client, &held, Some(run)).await;
+    let brought = bring_in(client, &held, Some(run), None).await;
     if let Err(error) = stopped {
         return Err(say_restored(
             error,
@@ -1145,6 +1155,7 @@ async fn stopped<C: CopyLifecycle>(
         container: copy.locator(),
         drain: Drain::DEFAULT,
         stop,
+        run: None,
     };
     client
         .ensure_unsettled(&copy.machine_id, want)
@@ -1168,6 +1179,7 @@ async fn run_pending<C: CopyLifecycle>(client: &C, copy: &Copy) -> Result<UserSt
     let want = ContainerWant::Running {
         container: RunTarget::Existing(copy.locator()),
         rotation: RunRotation::Pending,
+        run: None,
     };
     client
         .ensure_unsettled(&copy.machine_id, want)
@@ -1232,7 +1244,7 @@ async fn not_stopped<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let brought = bring_in(client, &held, Some(run)).await;
+    let brought = bring_in(client, &held, Some(run), None).await;
     say_restored(error, &brought, "It is left running and Held.")
 }
 

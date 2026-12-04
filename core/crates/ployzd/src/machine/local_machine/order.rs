@@ -53,6 +53,19 @@ impl Claims {
     }
 
     #[cfg(test)]
+    pub(crate) async fn service_for_test(
+        &self,
+        service: &QualifiedService,
+    ) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.service(service).write_owned().await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn service_holders_for_test(&self, service: &QualifiedService) -> usize {
+        Arc::strong_count(&self.service(service)) - 1
+    }
+
+    #[cfg(test)]
     pub(crate) fn create_lock_handles_for_test(&self) -> usize {
         Arc::strong_count(&self.creates) - 1
     }

@@ -1793,6 +1793,7 @@ macro_rules! fleet_service {
             type PullImageStream = FrameStream;
             type PullFreeImageStream = FrameStream;
             type PullImageFromMachineStream = FrameStream;
+            type RestoreHandoffStream = FrameStream;
 
             $(
                 async fn $unary_method(

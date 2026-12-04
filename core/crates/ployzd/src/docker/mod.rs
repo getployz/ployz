@@ -90,7 +90,7 @@ pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService, ProcessIdentity};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
-pub use spec_store::{Error as SpecStoreError, FloorTurn, MachineSpecStore};
+pub use spec_store::{Error as SpecStoreError, FloorTurn, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
@@ -374,11 +374,15 @@ impl RotationTurn<'_> {
     ///
     /// Returns [`Error::RotationMoved`] when the rotation changed since the read, and an
     /// error when the Machine database cannot be written.
-    pub async fn write(self, rotation: &ployz_core::CopyRotation) -> Result<(), Error> {
+    pub async fn write(
+        self,
+        rotation: &ployz_core::CopyRotation,
+        handoff: Option<&Handoff>,
+    ) -> Result<(), Error> {
         if self
             .runtime
             .specs
-            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation)
+            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation, handoff)
             .await?
         {
             Ok(())
@@ -695,6 +699,65 @@ impl Observation {
         container_ids: Vec<ContainerId>,
     ) -> Result<BTreeMap<ContainerId, ployz_core::CopyRotation>, Error> {
         Ok(self.specs.rotations(container_ids).await?)
+    }
+
+    pub async fn handoff(&self, container_id: &ContainerId) -> Result<Option<Handoff>, Error> {
+        Ok(self.specs.handoff(container_id).await?)
+    }
+
+    pub async fn open_restore(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
+        let Some(handoff) = self.specs.handoff(container_id).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .specs
+            .run_refused(&handoff.run, &handoff.service)
+            .await?
+            .then_some(handoff.run))
+    }
+
+    pub async fn run_refused(
+        &self,
+        run: &ployz_core::DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<bool, Error> {
+        Ok(self.specs.run_refused(run, service).await?)
+    }
+
+    pub async fn restored_start(
+        &self,
+        container_id: &ContainerId,
+        service: &QualifiedService,
+        acting: Option<&ployz_core::DeploymentLogId>,
+    ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
+        let run = match acting {
+            Some(run) => run.clone(),
+            None => {
+                if !self.specs.refuses_any(service).await? {
+                    return Ok(None);
+                }
+                let inspected = self.docker.inspect(container_id).await?;
+                let label = inspected
+                    .labels()
+                    .and_then(|labels| labels.get(labels::DEPLOYMENT_ID))
+                    .and_then(|label| ployz_core::DeploymentLogId::parse(label).ok());
+                let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
+                let effect =
+                    ployz_decide::handoff::RunEffect::bring_up(None, label.as_ref(), &rotation);
+                let Some(run) = effect.fenced_run() else {
+                    return Ok(None);
+                };
+                run.clone()
+            }
+        };
+        Ok(self.specs.run_refused(&run, service).await?.then_some(run))
+    }
+
+    pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {
+        Ok(self.specs.restoring().await?)
     }
 
     /// Every managed Container's ID. A Container a container-level restore recreated

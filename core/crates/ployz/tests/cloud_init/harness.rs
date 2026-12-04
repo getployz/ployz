@@ -1022,6 +1022,7 @@ impl FakeMachine for JoinDaemon {
             ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(container_id)),
                 rotation,
+                ..
             } => {
                 let container = self.set_running(container_id, &rotation)?;
                 ensured(ContainerNow::Present(container))

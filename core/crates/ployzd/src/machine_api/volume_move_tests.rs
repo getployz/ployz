@@ -1308,7 +1308,7 @@ async fn a_container_a_close_left_behind_starts_no_more() {
     assert_eq!(calls_to(&plugin, PREVIEW_CLOSE_ROUTE), 0);
     let start = service
         .local
-        .start_container(only_container(node), None)
+        .start_container(only_container(node), None, None)
         .await
         .map_err(|error| ployz_core::error_chain::inline(&error));
     assert!(

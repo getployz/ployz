@@ -515,6 +515,7 @@ define_responses! {
     Left(Left) => "left";
     Forgotten(Forgotten) => "forgotten";
     MetricsLiveReply(MetricsLiveReply) => "metrics_live";
+    HandoffsRestored(HandoffsRestored) => "handoffs_restored";
     Error(RpcError) => "error";
 }
 

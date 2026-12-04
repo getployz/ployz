@@ -826,6 +826,7 @@ impl LocalMachine {
                 free_receipt: None,
             }),
             rotation: rotation.clone(),
+            run: None,
         };
         let admit = if check { Admit::Check } else { Admit::Record };
         let admitted = self

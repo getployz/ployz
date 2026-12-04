@@ -345,6 +345,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "falls back: the runner asks it beside each peer pull it lends a holder slot for; an older daemon ignores the pull's `id` and refuses the question, and the runner keeps the slot until the pull ends, as before",
     ),
     (
+        "ployz.container.restore-handoff.v1",
+        "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),

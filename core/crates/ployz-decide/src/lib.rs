@@ -14,6 +14,7 @@ pub mod bridge;
 pub mod caddy_load;
 pub mod copy_gen;
 pub mod github_build;
+pub mod handoff;
 pub mod issuance;
 pub mod order;
 pub mod retired_fence;
