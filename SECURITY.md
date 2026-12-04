@@ -26,7 +26,7 @@ Ployz runs your apps on **your own Servers**. **Ployz Cloud** holds your setting
 
 Think of it as three zones:
 
-1. **On your Servers: trusted.** Anyone logged into one of your Servers (root, or a user in its `ployz` group), and any computer you've approved with `ployz device approve`, can do anything across the whole cluster: deploy, read every secret and Volume, add devices. We don't try to protect your cluster from people you've let onto it.
+1. **On your Servers: trusted.** Anyone logged into one of your Servers (root, or a user in its `ployz` group), and any computer you've approved with `ployz device approve`, can do anything across the whole cluster: deploy, read every secret and Volume. We don't try to protect your cluster from people you've let onto it.
 2. **Your apps: boxed in.** Your containers run what you deployed. They can talk to your other apps in the same Organization, but they must not get out onto the Server, reach Ployz's own API, or touch another Organization.
 3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI or agent key is trusted only to roll out a new image of something a person already signed. **None of these can get your Servers to open a secret or Volume, or reach the host, unless you, or a computer you approved, signed off on that change or a rule that covers it.** That's the main promise.
 
