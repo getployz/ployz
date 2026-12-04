@@ -48,10 +48,11 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
   const isProtected = read ?? true;
-  const guarded = protectorOnly(caller, place.environment.id) !== null && isProtected;
   // An agent's Deploy, and one an Organization rule asks about here, waits on a person.
   const rules = yield* organizationRules(caller.organization.id);
-  const asks = decide(caller, "deploy", { lands: { environment: place.environment.id }, protected: isProtected, approver: true, rules }).effect === "ask";
+  const decision = decide(caller, "deploy", { lands: { environment: place.environment.id }, protected: isProtected, approver: true, rules });
+  const asks = decision.effect === "ask";
+  const guarded = protectorOnly(caller, place.environment.id) !== null && isProtected && decision.effect !== "allow";
   const covered = new Set((command.versions ?? []).map(versionService));
   // A Device that signed the rule with this Deploy already signed its Source step, so the rule isn't read for it.
   const keyed = command.rule !== undefined;
@@ -107,7 +108,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
 const protectedPrefix = (caller: Caller, environment: string) => {
   const fromCiKey = caller.credential.kind === "token" && caller.credential.made === "cli";
   return fromCiKey
-    ? `${environment} is Protected, so a CI key's deploys there wait for an owner or admin to approve them. Approve this one`
+    ? `${environment} is Protected, so this CI key's deploys there wait for an owner or admin to approve them. Approve this one`
     : `${environment} is Protected, so this deploy waits for an owner or admin to approve it`;
 };
 

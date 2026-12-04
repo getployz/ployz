@@ -11,6 +11,8 @@ import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { endSession, transactionWithAgentGrants } from "#/modules/identity/session-agents.server";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
+import { organizationPolicy } from "#/modules/policy/tables";
+import { organizationRules } from "#/modules/policy/rules.server";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
 import { DAY_MS } from "#/lib/time-range";
@@ -128,8 +130,20 @@ export const createOrganizationToken = Effect.fn("OrganizationToken.create")(fun
   if (input.secretHash === undefined) {
     return yield* new Validation({ message: "Cloud makes tokens only for CI keys and agent logins. Make a CI key with `ployz key add --ci --env ENV`.", userFacing: true });
   }
+  const secretHash = input.secretHash;
+  // An owner or admin making a key for one Environment answers ahead for its deploys there, Protected or not.
+  const answersAhead = input.environment !== undefined && decide({ ...caller, support: null }, "environments:protect").effect === "allow";
+  const database = yield* Database;
   // A CI key's token is the one the key derives, which Cloud never sees: only its hash is kept.
-  const minted = yield* insertToken(row, input.secretHash);
+  const minted = yield* database.transaction(Effect.gen(function* () {
+    const inserted = yield* insertToken(row, secretHash);
+    if (inserted === null || !answersAhead) return inserted;
+    const { drizzle } = yield* Database;
+    yield* drizzle.insert(organizationPolicy).values({
+      organizationId: caller.organization.id, effect: "allow", action: "deploy", environmentId: input.environment?.id, tokenId: inserted.id, createdByUserId: caller.userId,
+    });
+    return inserted;
+  })).pipe(Effect.orDie);
   if (minted === null) return yield* new Validation({ message: "Ployz Cloud already knows this key. No changes made.", userFacing: true });
   return made(minted);
 });
@@ -229,6 +243,8 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
     .where(tokensReachableBy(caller))
     .orderBy(asc(organizationToken.createdAt), asc(organizationToken.id));
   const places = yield* placesOf(caller.organization.id, tokens.flatMap((token) => token.environmentId === null ? [] : [token.environmentId]));
+  const answeredAhead = new Set((yield* organizationRules(caller.organization.id))
+    .flatMap((rule) => rule.token !== null && rule.effect === "allow" && rule.action === "deploy" && rule.protector ? [rule.token] : []));
   const devices = yield* database.drizzle
     .select({ id: session.id, createdAt: session.createdAt, expiresAt: session.expiresAt })
     .from(session)
@@ -254,6 +270,7 @@ export const listCredentials = Effect.fn("OrganizationToken.list")(function* (ca
         created_at: token.createdAt.toISOString(),
         expires_at: token.expiresAt.toISOString(),
         expired: token.expiresAt <= now,
+        deploys_unasked: answeredAhead.has(token.id),
         current: caller.credential.id === token.id,
       };
     }),

@@ -64,6 +64,10 @@ export type OrganizationRule = {
   readonly action: RuleAction;
   readonly environment: string | null;
   readonly kind: Kind | null;
+  /** The one token it binds, by ID, or null for every caller its kind names. */
+  readonly token: string | null;
+  /** Whoever set it can protect Environments now, so its allow answers a Protected Environment's ask ahead of time. */
+  readonly protector: boolean;
 };
 
 /** What decide reads about where an action lands. Every fact absent reads as no. */
@@ -162,6 +166,9 @@ const landsOf = (action: Permission, place: Place): Lands => place.lands ?? (rea
 const agent = ({ who }: Facts) => who.via === "agent";
 const approver = ({ place }: Facts) => place.approver === true;
 
+/** Whether `who`'s role can protect Environments, whatever its token's grant leaves out. */
+const rolesProtect = (who: Who) => who.role !== null && can(who.role, "environments:protect");
+
 /** Whether the permissions `who` holds, its token's grant included, leave out protecting Environments, wherever its Environment. */
 const holdsNoProtect = (who: Who) => {
   const role = roleOf(who);
@@ -181,7 +188,7 @@ const cloudGuards = (facts: Facts) =>
 const storeGuards = (facts: Facts) => {
   const { who, action, place } = facts;
   if (place.protected !== true || !holdsNoProtect(who) || (action === "cancel" && place.guarded !== true)) return false;
-  const protector = who.role !== null && can(who.role, "environments:protect");
+  const protector = rolesProtect(who);
   if (!protector || (agent(facts) && (action === "deploy" || action === "retry"))) return true;
   return action === "retry" && place.destroys !== false;
 };
@@ -299,7 +306,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     effect: "ask",
     answers: "protector",
     action: "deploy",
-    who: "a member who can't protect it",
+    who: "anyone who can't protect it, unless an owner or admin allowed their token or agent",
     place: "a Protected Environment",
     source: "built-in",
     covers: (action) => action === "deploy",
@@ -388,8 +395,8 @@ export const BUILT_IN: ReadonlyArray<Built> = [
 
 const shown = ({ id, effect, action, who, place, source }: Built): Rule => ({ id, effect, action, who, place, source });
 
-const organizationShown = ({ id, effect, action, environment, kind }: OrganizationRule): Rule =>
-  ({ id, effect, action, who: kind ?? "anyone", place: environment, source: "organization" });
+const organizationShown = ({ id, effect, action, environment, kind, token }: OrganizationRule): Rule =>
+  ({ id, effect, action, who: token === null ? kind ?? "anyone" : `token ${token}`, place: environment, source: "organization" });
 
 /** The Organization rules that name `action` where it lands, for any kind `who` answers to: an allow only for its own kind. */
 const organizationRules = (who: Who, action: Action, place: Place) => {
@@ -398,6 +405,7 @@ const organizationRules = (who: Who, action: Action, place: Place) => {
   const environment = inEnvironment(place.lands) ? place.lands.environment : null;
   return (place.rules ?? []).filter((rule) => rule.action === action
     && (rule.kind === null || (rule.effect === "allow" ? rule.kind === kind && kinds.every((each) => each === kind) : kinds.includes(rule.kind)))
+    && (rule.token === null || (who.credential?.kind === "token" && who.credential.id === rule.token && kind !== "agent"))
     && (rule.environment === null || rule.environment === environment));
 };
 
@@ -419,9 +427,10 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   if (denied !== undefined) return { effect: "deny", reason: denied.reason?.(facts) ?? OWNER_OR_ADMIN, rule: shown(denied) };
   // In the dashboard the person's own click answers an Organization ask; an agent and a token wait for a person.
   const ruledAsk = who.via === "dashboard" ? undefined : ruled.find((rule) => rule.effect === "ask");
-  // A Protected Environment keeps every built-in ask: an Organization allow lifts one a person answers anywhere else.
-  const ruledAllow = place.protected === true ? undefined : ruled.find((rule) => rule.effect === "allow");
-  const asked = holding.find((rule) => rule.effect === "ask" && (ruledAllow === undefined || ruledAsk !== undefined || rule.answers === "protector"));
+  // In a Protected Environment only an owner's or admin's allow answers ahead, and only for a caller whose role could
+  // protect it, held back by its token or by being an agent: a member's own ask stays theirs.
+  const ruledAllow = ruled.find((rule) => rule.effect === "allow" && (place.protected !== true || (rule.protector && rolesProtect(who))));
+  const asked = holding.find((rule) => rule.effect === "ask" && (ruledAllow === undefined || ruledAsk !== undefined));
   if (asked === undefined && ruledAsk !== undefined) return { effect: "ask", who: "person", rule: organizationShown(ruledAsk) };
   if (asked !== undefined) {
     const answerer = asked.answers === "person" && place.protected === true ? "protector" : asked.answers ?? "person";

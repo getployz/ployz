@@ -107,6 +107,9 @@ struct OrganizationRule {
     place: Option<String>,
     /// `full`, `agent` or `ci`, or none for every kind of login.
     kind: Option<String>,
+    /// The one token it binds, by name, set when an owner or admin made it.
+    #[serde(default)]
+    token: Option<String>,
     set_by: Option<String>,
     set_at: String,
 }
@@ -287,7 +290,10 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             Cell::from(rule.effect.as_str()),
             Cell::from(&rule.action),
             Cell::from(rule.place.as_deref().unwrap_or("every environment")),
-            Cell::from(rule.kind.as_deref().unwrap_or("everyone")),
+            Cell::from(match (&rule.token, &rule.kind) {
+                (Some(token), _) => format!("token {token}"),
+                (None, kind) => kind.as_deref().unwrap_or("everyone").to_owned(),
+            }),
             Cell::from(format!(
                 "{} on {}",
                 rule.set_by.as_deref().unwrap_or("someone who left"),

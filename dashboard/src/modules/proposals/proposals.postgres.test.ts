@@ -655,16 +655,20 @@ it.live("a member's Deploy to a Protected Environment that only the page can fin
     expect(yield* admitted(id)).toBe(1);
   }));
 
-// Catches a CI key deploying to a Protected Environment unattended, even an owner's, where a full token of theirs would.
-it.live("a CI key's Deploy to a Protected Environment waits on someone who can protect it, even an owner's", () =>
+// Catches a CI key deploying to a Protected Environment unattended when no owner or admin allowed it there.
+it.live("a CI key's Deploy to a Protected Environment waits on someone who can protect it, unless an owner or admin made it", () =>
   Effect.gen(function* () {
-    const { cluster, owner, protect } = yield* deployable();
+    const { cluster, provided, owner, protect } = yield* deployable();
     yield* protect;
-    const asOwner = (grant: TokenGrant) => ({ ...owner, via: "cli", credential: { kind: "token", id: "ci-production", grant, made: "cli" } } satisfies Caller);
+    const asOwner = (grant: TokenGrant, id = "ci-production") => ({ ...owner, via: "cli", credential: { kind: "token", id, grant, made: "cli" } } satisfies Caller);
     expect(yield* cluster(linkDeploy(asOwner(FULL_GRANT), admitDeploy(production, ASKED)))).toBeNull();
     // As `deploy --image` sends it, with the versions the key signed.
     const signed = { ...admitDeploy(production, ASKED), versions: [{ statement: { body: JSON.stringify({ service: "web" }), signatures: [] } }] };
     linkedId(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT)), signed)));
+    const made = yield* provided(createOrganizationToken(owner, {
+      name: "ci", expiresInDays: 1, kind: "cli", secretHash: "a".repeat(64), environment: { id: ENVIRONMENT, place: "shop/production" },
+    }));
+    expect(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT), made.id), { ...signed, ...admitDeploy(production, ASKED_AGAIN) }))).toBeNull();
   }));
 
 // Catches a protected member's signed rule riding their proposal, so a protector's yes to the Deploy turns on every push.

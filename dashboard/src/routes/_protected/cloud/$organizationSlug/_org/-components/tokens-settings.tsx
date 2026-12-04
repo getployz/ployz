@@ -32,7 +32,7 @@ type TokenOwner = { readonly name: string; readonly email: string; readonly you:
 
 /** `timeZone` is the viewer's (`useTimeZone`), so the server render and the browser agree on the expiry's day. */
 export function TokenItem({ token, timeZone, onRevoke }: {
-  token: { name: string; scope: string; expires_at: string; expired: boolean; owner: TokenOwner };
+  token: { name: string; scope: string; expires_at: string; expired: boolean; deploys_unasked: boolean; owner: TokenOwner };
   timeZone: string;
   onRevoke: () => void;
 }) {
@@ -43,7 +43,7 @@ export function TokenItem({ token, timeZone, onRevoke }: {
     <SettingsListItem
       media={<KeyRoundIcon />}
       label={token.name}
-      hint={`${token.scope}${by} · ${token.expired ? "Expired" : "Expires"} ${calendarDay(timeZone).format(new Date(token.expires_at))}`}
+      hint={`${token.scope}${by}${token.deploys_unasked ? " · Deploys without approval" : ""} · ${token.expired ? "Expired" : "Expires"} ${calendarDay(timeZone).format(new Date(token.expires_at))}`}
       commit="confirm"
       actions={(
         <>
