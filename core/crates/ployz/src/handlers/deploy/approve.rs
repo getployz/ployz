@@ -1280,9 +1280,6 @@ pub(in crate::handlers) fn ask_data(
     confirm("Use the data marked above?", refusal, declined)
 }
 
-/// What this Device read over its Full route, direct or through Ployz Cloud as the
-/// approval page reads it: the keys and Cluster key the entry holds, and every Server's
-/// Containers when the deploy mounts one.
 struct Evidence {
     entry: Member,
     /// Each Server this route knew of, by the name it reports.

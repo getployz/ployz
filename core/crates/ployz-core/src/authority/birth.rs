@@ -804,8 +804,6 @@ fn witness(holder: &HeldContainer) -> Shown {
     }
 }
 
-/// What the Container list left out: the Servers that didn't answer, or that none was
-/// asked.
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
