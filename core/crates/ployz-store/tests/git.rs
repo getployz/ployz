@@ -967,6 +967,7 @@ fn github_run(run_id: u64) -> GithubRun {
 fn claims() -> GithubClaims {
     GithubClaims {
         repository_id: "11".into(),
+        workflow_ref: WORKFLOW.into(),
         job_workflow_ref: WORKFLOW.into(),
         run_id: RUN.to_string(),
         event_name: "workflow_dispatch".into(),
@@ -1648,6 +1649,145 @@ fn a_github_check_in_must_come_from_the_dispatched_repository_workflow_and_run()
     assert_eq!(built.commit.as_str(), "a".repeat(40));
     assert!(built.input.get("snapshots").is_some());
     assert_eq!(built.receipt, None);
+}
+
+fn both_on_one_run(store: &ConfigStore, who: &Actor) -> (GithubBuildId, GithubBuildId) {
+    store
+        .write_trusted(who, &create("acme/web", None), &evidence())
+        .unwrap();
+    store
+        .write_trusted(
+            who,
+            &CreateGitService {
+                id: ServiceLineageId::parse("00000000-0000-4000-8000-0000000000a1").unwrap(),
+                name: ServiceName::parse("api").unwrap(),
+                ..create("acme/web", None)
+            },
+            &evidence(),
+        )
+        .unwrap();
+    let deployment = admit(store, who, 1, &[]);
+    let a = backend::sha(&"a".repeat(40));
+    let both = BTreeMap::from([
+        (ServiceName::parse("web").unwrap(), a.clone()),
+        (ServiceName::parse("api").unwrap(), a),
+    ]);
+    store
+        .pin_as(&deployment, &both, &backend::members(), ATTEMPT)
+        .unwrap();
+    store.github_begin(&deployment, ATTEMPT).unwrap();
+    let web = GithubBuildId::parse(&format!("{deployment}.web")).unwrap();
+    let api = GithubBuildId::parse(&format!("{deployment}.api")).unwrap();
+    for id in [&web, &api] {
+        store.github_dispatched(id, &github_run(RUN)).unwrap();
+    }
+    (web, api)
+}
+
+#[test]
+fn a_run_that_holds_two_builds_checks_each_in_by_its_id_and_stays_open_until_both_report() {
+    let (store, who) = shop();
+    let (web, api) = both_on_one_run(&store, &who);
+    store.github_check_in(&api, RUN, &grant()).unwrap();
+    for id in [&web, &api] {
+        assert!(store.github_authorize(id, &claims()).is_ok());
+    }
+
+    store
+        .github_report(&api, RUN, &lines(0, &[], Some(&["linux/amd64"])))
+        .unwrap();
+    assert!(store.github_run_open(RUN).unwrap());
+    assert_eq!(held(&store, &web).status, BuildStatus::Building);
+    store.github_check_in(&web, RUN, &grant()).unwrap();
+    store
+        .github_report(&web, RUN, &lines(0, &[], Some(&["linux/amd64"])))
+        .unwrap();
+    assert!(!store.github_run_open(RUN).unwrap());
+}
+
+#[test]
+fn a_runner_that_stops_a_build_before_its_grant_fails_that_build_alone() {
+    let (store, who) = shop();
+    let (web, api) = both_on_one_run(&store, &who);
+    assert_eq!(
+        store
+            .github_report(&web, RUN, &lines(0, &["early\n"], None))
+            .unwrap_err()
+            .code,
+        RpcErrorCode::Conflict
+    );
+    store
+        .github_report(
+            &web,
+            RUN,
+            &lines(0, &["the rule does not build this Service\n"], Some(&[])),
+        )
+        .unwrap();
+    let View::BuildLog(log) = store
+        .read(
+            &who,
+            &Query::BuildLog(BuildLogQuery {
+                deployment: web.deployment.clone(),
+                service: web.service.clone(),
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("a build log")
+    };
+    assert_eq!(log.build.status, BuildStatus::Failed);
+    assert!(
+        log.log.contains("the rule does not build this Service"),
+        "{}",
+        log.log
+    );
+    assert_eq!(
+        store
+            .github_report(&web, RUN, &lines(0, &[], Some(&[])))
+            .unwrap_err()
+            .code,
+        RpcErrorCode::Conflict
+    );
+    assert_eq!(
+        store.github_check_in(&web, RUN, &grant()).unwrap_err().code,
+        RpcErrorCode::Conflict
+    );
+    assert_eq!(held(&store, &api).status, BuildStatus::Building);
+    store.github_check_in(&api, RUN, &grant()).unwrap();
+}
+
+#[test]
+fn a_build_the_run_s_budget_stopped_before_its_grant_says_it_ran_out_of_time() {
+    let (store, who) = shop();
+    let (web, _) = both_on_one_run(&store, &who);
+    store
+        .github_report(
+            &web,
+            RUN,
+            &GithubReport {
+                from: 0,
+                lines: Vec::new(),
+                ended: Some(ployz_store::RunEnd::OutOfTime),
+            },
+        )
+        .unwrap();
+    let View::BuildLog(log) = store
+        .read(
+            &who,
+            &Query::BuildLog(BuildLogQuery {
+                deployment: web.deployment.clone(),
+                service: web.service,
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("a build log")
+    };
+    assert_eq!(log.build.status, BuildStatus::Failed);
+    assert_eq!(
+        log.build.message.as_deref(),
+        Some("the run ran out of time")
+    );
 }
 
 #[test]

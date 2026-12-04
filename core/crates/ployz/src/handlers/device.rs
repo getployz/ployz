@@ -434,7 +434,6 @@ where
     O: Into<Outcome> + Send + 'static,
 {
     let mut reach = Reach::full(client).await?;
-    let unasked = reach.unasked();
     let client: &Client = client;
     let (answers, gaps) = reach
         .fan_out_through_joins(client, |machine_id| set(client.clone(), machine_id))
@@ -449,7 +448,6 @@ where
             })
             .collect(),
         gaps: reach.named(gaps),
-        unasked,
     })
 }
 
@@ -683,20 +681,17 @@ pub(super) struct Reach {
     silent: Vec<MachineId>,
     entry: Option<MachineId>,
     names: BTreeMap<MachineId, MachineName>,
-    /// Whether the fan-out also asks the Members that joined while it ran. A change the
-    /// person aimed at one Server never reaches past it.
-    follows_joins: bool,
 }
 
 impl Reach {
+    fn entry_relays_to_every_member(client: &Client) -> bool {
+        client.full_routes().single() || client.full_machines().is_empty()
+    }
+
     async fn full(client: &mut Client) -> Result<Self, Error> {
         let mut reach = Self::of(client).await?;
-        let direct = client.full_machines();
-        if client.full_routes().single() {
-            reach.asked.retain(|machine| Some(*machine) == reach.entry);
-            reach.silent.retain(|machine| Some(*machine) == reach.entry);
-            reach.follows_joins = false;
-        } else if !direct.is_empty() {
+        if !Self::entry_relays_to_every_member(client) {
+            let direct = client.full_machines();
             reach.silent.extend(
                 reach
                     .asked
@@ -707,14 +702,6 @@ impl Reach {
             reach.asked.retain(|machine| direct.contains(machine));
         }
         Ok(reach)
-    }
-
-    fn unasked(&self) -> Vec<String> {
-        self.names
-            .iter()
-            .filter(|(machine, _)| !self.asked.contains(machine) && !self.silent.contains(machine))
-            .map(|(_, name)| name.to_string())
-            .collect()
     }
 
     /// Like [`Self::full`], but a Member this CLI has no Full route to stays in the
@@ -751,7 +738,6 @@ impl Reach {
                 .iter()
                 .map(|observed| (observed.machine.id, observed.machine.name.clone()))
                 .collect(),
-            follows_joins: true,
         })
     }
 
@@ -769,9 +755,6 @@ impl Reach {
         Fut: Future<Output = Result<Option<T>, RpcError>>,
     {
         let (mut answers, mut gaps) = self.fan_out(&call).await;
-        if !self.follows_joins {
-            return (answers, gaps);
-        }
         let unlisted = loop {
             let (joined, unlisted) = self
                 .joined_since(client, answers.iter().map(|(machine_id, _)| *machine_id))
@@ -817,12 +800,12 @@ impl Reach {
         })
         .await;
         let direct = client.full_machines();
+        let routed = Self::entry_relays_to_every_member(client);
         let mut joined = Self {
             asked: Vec::new(),
             silent: Vec::new(),
             entry: None,
             names: BTreeMap::new(),
-            follows_joins: true,
         };
         for observed in listed
             .successes
@@ -834,7 +817,7 @@ impl Reach {
                 continue;
             }
             joined.names.insert(id, observed.machine.name.clone());
-            if direct.is_empty() || direct.contains(&id) {
+            if routed || direct.contains(&id) {
                 joined.asked.push(id);
             } else {
                 joined.silent.push(id);
@@ -881,7 +864,6 @@ impl Reach {
 struct Settled {
     answers: Vec<Answer>,
     gaps: Gaps,
-    unasked: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1031,12 +1013,6 @@ impl Settled {
     /// Finish as a fan-out does, and as a partial result when a Server couldn't mark the
     /// key removed.
     fn finish(&self, out: ui::Answer) -> Result<ui::Done, Error> {
-        if !self.unasked.is_empty() {
-            ui::warn(format!(
-                "{} weren't asked, since --connect names one server, so they didn't change. Run this again with --connect to each of them.",
-                self.unasked.join(", ")
-            ));
-        }
         let table = self.table();
         let finished = out.fanout("machines", &self.answers, &self.gaps, || {
             if let Some(table) = &table {

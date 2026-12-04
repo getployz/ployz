@@ -104,6 +104,8 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       case "mixed_after_return":
         serverRow(warning.machine, planned);
         return warn(`server:${warning.machine}`, text());
+      case "route_read_unanswered":
+        return warning.machine ? onServer(warning.machine, text()) : warn("deployment", text());
       case "storage_headroom":
         return onServer(warning.machine_id, text(serverNames.get(warning.machine_id)));
       case "storage_observation_unknown":

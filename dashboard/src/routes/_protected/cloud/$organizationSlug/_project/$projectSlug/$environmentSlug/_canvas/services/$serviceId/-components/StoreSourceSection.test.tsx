@@ -7,11 +7,12 @@ import * as selectors from "#/routes/_protected/cloud/$organizationSlug/_project
 import * as github from "#/modules/github/github.queries";
 import * as sealing from "#/modules/sealing/use-sealing";
 import * as gitFields from "./StoreGitFields";
-import * as commits from "./StoreSourceCommits";
+import * as commits from "./StoreSourceStrip";
 import { StoreSourceSection, type StoreService } from "./StoreServiceDrawer";
 
 beforeEach(() => {
-  vi.spyOn(commits, "StoreSourceCommits").mockReturnValue(null);
+  vi.spyOn(commits, "StoreSourceRunning").mockReturnValue(null);
+  vi.spyOn(commits, "StoreSourceStrip").mockReturnValue(null);
 });
 
 afterEach(() => {

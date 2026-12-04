@@ -16,6 +16,10 @@ pub const CLOUD_ROUTED_HEADER: &str = "ployz-cloud-routed";
 /// from the caller's slot and forwarding keeps it, so the target refuses what the
 /// entry would. Like [`CLOUD_ROUTED_HEADER`] it only ever narrows.
 pub const OPERATOR_SCOPE_HEADER: &str = "ployz-operator-scope";
+/// Marks a `SetDevice` call the entry Machine took on its own local socket at Full scope,
+/// as it forwards it over the mesh. A target takes it at Full scope only from a mesh peer
+/// and never with [`CLOUD_ROUTED_HEADER`]; every other ingress drops it.
+pub const LOCAL_RELAY_HEADER: &str = "ployz-local-relay";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingRequest {

@@ -713,6 +713,149 @@ async fn dependency_prefers_this_runs_copies() {
     }
 }
 
+fn no_containers(outcome: &DeployOutcome<ExecutionError>) -> bool {
+    matches!(
+        outcome,
+        DeployOutcome::Failed {
+            failed: FailedOperation::Operation {
+                error: ExecutionError::DependencyHealth {
+                    failure: DependencyHealthFailure::NoContainers,
+                    ..
+                },
+                ..
+            },
+            ..
+        }
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_started_copy_gone_from_its_server_is_not_stood_in_for_by_an_old_copy() {
+    let dependency = QualifiedService::parse("app/api").unwrap();
+    let mut old = routed(&machine('1'), &container('b'), healthy());
+    old.try_update(|parts| parts.resolved_spec.container.healthcheck = Some(healthcheck()))
+        .unwrap();
+    let mut web = spec(Some(0), None, None);
+    web.name = ServiceName::parse("web").unwrap();
+    let plan = vec![
+        run(&machine('1'), spec(Some(0), None, None), true),
+        DeployOperation::WaitHealthy {
+            machine_id: machine('1'),
+            dependent: QualifiedService::parse("app/web").unwrap(),
+            dependency,
+        },
+        run(&machine('1'), web, true),
+    ];
+    let client = Scripted {
+        observations: Some(vec![old]),
+        ..Scripted::new(vec![created(
+            Call::Run(machine('1'), ContainerKind::ServiceContainer),
+            &container('a'),
+        )])
+    }
+    .with_copy(&machine('1'), &container('b'), CopyRotation::In);
+
+    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+    assert!(no_containers(&outcome), "{outcome:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_copy_gone_from_its_server_is_not_stood_in_for_by_another_in_copy() {
+    let dependency = QualifiedService::parse("app/api").unwrap();
+    let mut other = routed(&machine('1'), &container('c'), healthy());
+    other
+        .try_update(|parts| parts.resolved_spec.container.healthcheck = Some(healthcheck()))
+        .unwrap();
+    let plan = crate::deploy::DeployPlan::for_execution_test(
+        vec![DeployOperation::WaitHealthy {
+            machine_id: machine('1'),
+            dependent: QualifiedService::parse("app/web").unwrap(),
+            dependency: dependency.clone(),
+        }],
+        test_namespace(),
+    )
+    .with_serving(dependency, BTreeMap::from([(container('b'), machine('1'))]));
+    let client = Scripted {
+        observations: Some(vec![other]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine('1'), &container('c'), CopyRotation::In);
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    assert!(no_containers(&outcome), "{outcome:?}");
+}
+
+async fn wait_on_kept(kept: &[(char, char)], client: &Scripted) -> DeployOutcome<ExecutionError> {
+    let dependency = QualifiedService::parse("app/api").unwrap();
+    let plan = crate::deploy::DeployPlan::for_execution_test(
+        vec![DeployOperation::WaitHealthy {
+            machine_id: machine('1'),
+            dependent: QualifiedService::parse("app/web").unwrap(),
+            dependency: dependency.clone(),
+        }],
+        test_namespace(),
+    )
+    .with_serving(
+        dependency,
+        kept.iter()
+            .map(|(copy, on)| (container(*copy), machine(*on)))
+            .collect(),
+    );
+    super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_copy_out_of_rotation_does_not_count_however_healthy() {
+    let mut kept = observation(&machine('1'), &container('b'), healthy());
+    kept.try_update(|parts| parts.resolved_spec.container.healthcheck = Some(healthcheck()))
+        .unwrap();
+    let client = Scripted {
+        observations: Some(vec![kept]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine('1'), &container('b'), CopyRotation::Out);
+
+    let outcome = wait_on_kept(&[('b', '1')], &client).await;
+
+    assert!(no_containers(&outcome), "{outcome:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_copy_on_a_server_gone_down_since_the_plan_is_left_out() {
+    let mut kept = routed(&machine('1'), &container('b'), healthy());
+    kept.try_update(|parts| parts.resolved_spec.container.healthcheck = Some(healthcheck()))
+        .unwrap();
+    let client = Scripted {
+        observations: Some(vec![kept]),
+        down: BTreeSet::from([machine('2')]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine('1'), &container('b'), CopyRotation::In);
+
+    let outcome = wait_on_kept(&[('b', '1'), ('c', '2')], &client).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+}
+
 /// A stop-first replacement fails to start, and the old copy it restores is OOM-killed.
 /// The failure names the old copy's own memory limit, not the replacement's.
 async fn restored_oom_limit(replacement_mib: i64) {
@@ -1013,6 +1156,7 @@ fn plan_web(client: &Scripted, ended: &[&str]) -> crate::deploy::DeployPlan {
         serde_json::from_value(serde_json::to_value(spec(None, None, None)).unwrap()).unwrap();
     let mut web = unchanged.clone();
     web.name = ServiceName::parse("web").unwrap();
+    web.ports.clear();
     let intent = crate::deploy::DeployIntent::apply_all(
         test_namespace(),
         [&unchanged, &web],

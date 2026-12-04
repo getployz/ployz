@@ -379,19 +379,15 @@ impl Client {
         }
     }
 
-    /// Open `ployz.runtime.changes.v1` on the entry.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the entry refuses the route or the stream cannot be opened.
     pub(crate) async fn runtime_changes(
         &self,
         request: RuntimeChangesRequest,
+        target: Option<&MachineTarget>,
     ) -> Result<Streaming<OpaquePayload>, RpcError> {
         let payload = op::RuntimeChanges::into_request(request)
             .encode()
             .map_err(|error| RpcError::from(ConnectError::from(error)))?;
-        self.open_stream::<op::RuntimeChanges>(None, tokio_stream::once(payload))
+        self.open_stream::<op::RuntimeChanges>(target, tokio_stream::once(payload))
             .await
             .map_err(|error| error.to_rpc_error())
     }
@@ -404,36 +400,43 @@ impl Client {
     /// breaks its own order. An entry without `ployz.runtime.changes.v1` is `unsupported`,
     /// naming the capability and that the Server needs an upgrade.
     pub(crate) async fn runtime_rows(&self) -> Result<ployz_core::RuntimeView, RpcError> {
-        self.runtime_view(RuntimeChangesRequest {
-            compact_machines: true,
-        })
+        self.runtime_view(
+            RuntimeChangesRequest {
+                compact_machines: true,
+            },
+            None,
+        )
         .await
     }
 
     pub(crate) async fn runtime_view(
         &self,
         request: RuntimeChangesRequest,
+        target: Option<&MachineTarget>,
     ) -> Result<ployz_core::RuntimeView, RpcError> {
-        let mut stream = self.runtime_changes(request).await.map_err(|error| {
-            if error.code != RpcErrorCode::Unsupported {
-                return error;
-            }
-            let server = self.server().map_or_else(
-                || "Your Server".to_owned(),
-                |server| format!("Server {server}"),
-            );
-            RpcError::new(
-                RpcErrorCode::Unsupported,
-                format!(
-                    "{server} needs an upgrade: it doesn't serve {RUNTIME_CHANGES_CAPABILITY}."
-                ),
-            )
-            .with_details(serde_json::json!({
-                "capability": RUNTIME_CHANGES_CAPABILITY,
-                "target": self.entry_machine(),
-            }))
-            .with_causes(std::iter::once(error.message).chain(error.cause).collect())
-        })?;
+        let mut stream = self
+            .runtime_changes(request, target)
+            .await
+            .map_err(|error| {
+                if error.code != RpcErrorCode::Unsupported {
+                    return error;
+                }
+                let server = self.server().map_or_else(
+                    || "Your Server".to_owned(),
+                    |server| format!("Server {server}"),
+                );
+                RpcError::new(
+                    RpcErrorCode::Unsupported,
+                    format!(
+                        "{server} needs an upgrade: it doesn't serve {RUNTIME_CHANGES_CAPABILITY}."
+                    ),
+                )
+                .with_details(serde_json::json!({
+                    "capability": RUNTIME_CHANGES_CAPABILITY,
+                    "target": self.entry_machine(),
+                }))
+                .with_causes(std::iter::once(error.message).chain(error.cause).collect())
+            })?;
         let mut rows = ployz_core::RuntimeRows::new();
         while !rows.ready() {
             let Some(payload) = stream

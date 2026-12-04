@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     ContainerId, ContainerRefusal, DeployWarning, ExecutionError, MachineAction, MachineId,
-    MachineName, QualifiedService, RpcError, RpcErrorCode,
+    MachineName, QualifiedService, RpcError, RpcErrorCode, ServiceName,
 };
 
 use super::machine_error;
@@ -119,16 +119,21 @@ impl<'a> Report<'a> {
         )
     }
 
+    pub(super) fn not_seen(&self, machines: &[MachineId], service: &ServiceName) -> String {
+        let names: Vec<String> = machines.iter().map(|id| self.machine_name(id)).collect();
+        format!(
+            "{} did not see the new {service} copies in time",
+            names.join(", ")
+        )
+    }
+
     pub(super) fn machine_name(&self, id: &MachineId) -> String {
         self.names
             .get(id)
             .map_or_else(|| id.to_string(), |name| name.to_string())
     }
 
-    /// A copy this run couldn't remove that never went In: its own new one, or one an
-    /// ended run left. No proxy routes it once its Machine is back, and the next
-    /// Deploy removes it.
-    pub(super) fn leave_unrouted(
+    pub(super) fn leave_failed(
         &self,
         progress: &Progress,
         service: &QualifiedService,
@@ -136,8 +141,16 @@ impl<'a> Report<'a> {
         container_id: ContainerId,
         error: RpcError,
     ) {
+        let unanswered = error.target_unanswered();
         let (reason, _) = self.failed_on(machine_id, error);
-        self.name_left(progress, service, machine_id, container_id, reason);
+        progress.warn(DeployWarning::LeftRunning {
+            service: service.clone(),
+            container_id,
+            machine: self.machine_name(&machine_id),
+            reason,
+            unrouted: false,
+            unanswered,
+        });
     }
 
     /// A copy this run couldn't remove, for `reason`, which keeps running.
@@ -154,6 +167,8 @@ impl<'a> Report<'a> {
             container_id,
             machine: self.machine_name(&machine_id),
             reason,
+            unrouted: false,
+            unanswered: false,
         });
     }
 
@@ -176,8 +191,30 @@ impl<'a> Report<'a> {
         running: bool,
         left: Left,
     ) {
+        self.unfinished(progress, copy, running, left, false);
+    }
+
+    pub(super) fn unfinished_retirement(
+        &self,
+        progress: &Progress,
+        copy: &cleanup::Copy,
+        running: bool,
+        left: Left,
+        unrouted: bool,
+    ) {
+        self.unfinished(progress, copy, running, left, unrouted);
+    }
+
+    fn unfinished(
+        &self,
+        progress: &Progress,
+        copy: &cleanup::Copy,
+        running: bool,
+        left: Left,
+        unrouted: bool,
+    ) {
         if running {
-            self.leave_running(progress, copy, left);
+            self.left(progress, copy, left, unrouted);
         } else {
             let (reason, _) = self.explain(copy, left);
             progress.warn(DeployWarning::CleanupUnconfirmed {
@@ -192,13 +229,23 @@ impl<'a> Report<'a> {
     /// A Machine that was cut off or powered off can route the copy again once
     /// it is back, so the report names each one.
     pub(super) fn leave_running(&self, progress: &Progress, copy: &cleanup::Copy, left: Left) {
+        self.left(progress, copy, left, false);
+    }
+
+    fn left(&self, progress: &Progress, copy: &cleanup::Copy, left: Left, unrouted: bool) {
+        let unanswered = removal_unanswered(&left);
         let (reason, away) = self.explain(copy, left);
         progress.warn(DeployWarning::LeftRunning {
             service: copy.service.clone(),
             container_id: copy.container_id,
             machine: self.machine_name(&copy.machine_id),
             reason,
+            unrouted,
+            unanswered,
         });
+        if unrouted {
+            return;
+        }
         for machine in away {
             progress.warn(DeployWarning::MixedAfterReturn {
                 machine: self.machine_name(&machine),
@@ -268,5 +315,20 @@ impl<'a> Report<'a> {
             Some(reason) => (reason, vec![machine_id]),
             None => (error.message, Vec::new()),
         }
+    }
+}
+
+pub(super) fn removal_unanswered(left: &Left) -> bool {
+    match left {
+        Left::Failed(error) => error.target_unanswered(),
+        Left::NotRestored(left, _) | Left::OlderNotRemoved(left) => removal_unanswered(left),
+        Left::NotConfirmed(_)
+        | Left::Interrupted
+        | Left::RemovalReplyInterrupted
+        | Left::Unread(_)
+        | Left::NotListed
+        | Left::Refused(_)
+        | Left::DeployFailed
+        | Left::Unreached => false,
     }
 }

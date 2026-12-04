@@ -711,6 +711,12 @@ fn spec(name: &str) -> ResolvedServiceSpec {
     let mut spec = spec_with_sources(Vec::new());
     spec.name = ployz_core::ServiceName::parse(name).unwrap();
     spec.update.monitor_millis = Some(0);
+    spec.ports = vec![ployz_core::PortPublication::Ingress {
+        hostname: ployz_core::IngressHost::parse(format!("{name}.example.com")).unwrap(),
+        load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
+        container_port: std::num::NonZeroU16::new(80).unwrap(),
+        http_protocol: ployz_core::HttpProtocol::Http,
+    }];
     spec
 }
 

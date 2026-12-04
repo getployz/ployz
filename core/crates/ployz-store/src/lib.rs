@@ -21,6 +21,7 @@ pub mod followup;
 mod git;
 mod github;
 mod id;
+mod image_freshness;
 mod names;
 mod old_cli;
 mod permission;
@@ -65,10 +66,10 @@ pub use branch::{NamedRow, RowRef, SyncChange};
 pub use branch::{SyncChanges, SyncClash, SyncPick, SyncQuery, SyncRow, SyncView, Synced};
 pub use build::{Behind, SourceCommit, SourceState, SourcesQuery, SourcesView};
 pub use build::{
-    BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, GitSource, GithubAsked,
-    GithubBuild, GithubBuildId, GithubClaims, GithubEnd, GithubGrant, GithubHandOff, GithubInput,
-    GithubOwed, GithubRecorded, GithubReport, GithubRule, GithubRun, GithubSettled, ImageToken,
-    RunEnd, UNRESERVED, VerifiedClaim,
+    BuildLogQuery, BuildLogView, BuildReport, BuildStatus, BuildView, COHORT_CLOSED, GitSource,
+    GithubAsked, GithubBuild, GithubBuildId, GithubClaims, GithubCohort, GithubEnd, GithubGrant,
+    GithubHandOff, GithubInput, GithubOwed, GithubRecorded, GithubReport, GithubRerun, GithubRule,
+    GithubRun, GithubSettled, ImageToken, RunEnd, UNRESERVED, VerifiedClaim,
 };
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
@@ -78,9 +79,9 @@ pub use deployment::{
     CiVerdict, Claimed, CleanupStatus, DeployedNode, DeploymentStatus, DeploymentStep,
     DeploymentSummary, DeploymentView, DeploymentWarning, FailedAt, Failure, GitPush,
     IngressAction, IngressFailure, IngressRepair, NodeLabel, NodeOutcome, NodeStatus, Outcome,
-    Parent, ParentQuery, ParentView, Pinned, PostedVersion, RowPhase, RowState, RowTracker,
-    RowTransition, RunEvidence, Running, RunningQuery, RunningView, ServerProgress, ServerRow,
-    StepName, StoppedBy, TagPin, Unclaimed, UploadBase, UploadedSource, VersionsFields,
+    Parent, ParentQuery, ParentView, Pinned, PostedVersion, RanService, RowPhase, RowState,
+    RowTracker, RowTransition, RunEvidence, Running, RunningQuery, RunningView, ServerProgress,
+    ServerRow, StepName, StoppedBy, TagPin, Unclaimed, UploadBase, UploadedSource, VersionsFields,
     VersionsQuery, VersionsView, WaitingService,
 };
 pub use domain::{
@@ -95,6 +96,7 @@ pub use github::{
     GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
 };
 pub use id::*;
+pub use image_freshness::{ImageFreshness, ImageObservation};
 pub use permission::Permission;
 /// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;
@@ -486,6 +488,40 @@ impl ConfigStore {
         self.storage.read(|tx| deployment::unclaimed(tx, before))
     }
 
+    /// Record each of `pins`, a tag Deployment `deployment`'s claim left for `runner` to
+    /// pin (`Claimed::tags`) and the `tag@sha256:…` its registry resolved it to, as what
+    /// that Service runs, and keep it as what the tag points to now. A Service already
+    /// pinned keeps its pin, so every attempt runs the first one. Returns what each runs.
+    /// In-process only.
+    ///
+    /// # Errors
+    /// Returns `conflict` once `runner` no longer holds it or prepared it,
+    /// `invalid_argument` for a pin of another tag, or a storage error.
+    pub fn pin_tags(
+        &self,
+        deployment: &DeploymentId,
+        runner: &RunnerId,
+        pins: &std::collections::BTreeMap<ployz_core::ServiceName, String>,
+    ) -> Result<std::collections::BTreeMap<ployz_core::ServiceName, deployment::RanService>, RpcError>
+    {
+        self.storage
+            .write(|tx| deployment::versions::pin_tags(tx, deployment, runner, pins))
+    }
+
+    /// Keep each of `observed`, a public tag and the `sha256:…` digest Cloud read from its
+    /// registry, as what that tag points to for `organization` now. In-process only.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed digest, or a storage error.
+    pub fn observe_images(
+        &self,
+        organization: &OrganizationId,
+        observed: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| image_freshness::observe_all(tx, organization.as_str(), observed))
+    }
+
     /// The Git Services Deployment `deployment` builds, each with its pinned commit,
     /// if any: what Cloud reads from GitHub for its runner. In-process only.
     ///
@@ -708,12 +744,58 @@ impl ConfigStore {
         self.storage.read(|tx| build::github_proven(tx, id, image))
     }
 
-    /// The GitHub build run `run_id` holds while it builds, if any.
+    /// Run `claims` names takes every build it holds that pins `commit` in its one
+    /// check-in, or waits.
+    ///
+    /// # Errors
+    /// `not_found` when `late` and it holds no such build, `conflict` once it checked in.
+    pub fn github_close_cohort(
+        &self,
+        claims: &GithubClaims,
+        commit: &str,
+        late: bool,
+    ) -> Result<GithubCohort, RpcError> {
+        self.storage
+            .write(|tx| build::github_close_cohort(tx, claims, commit, late))
+    }
+
+    /// Which Deployment asks GitHub to run push run `run_id` again from `attempt`.
     ///
     /// # Errors
     /// Returns a storage error.
-    pub fn github_by_run(&self, run_id: u64) -> Result<Option<GithubBuildId>, RpcError> {
-        self.storage.read(|tx| build::github_by_run(tx, run_id))
+    pub fn github_claim_rerun(&self, run_id: u64, attempt: u64) -> Result<GithubRerun, RpcError> {
+        self.storage
+            .write(|tx| build::github_claim_rerun(tx, run_id, attempt))
+    }
+
+    /// Whether run `run_id` took its builds in one check-in.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_cohort_closed(&self, run_id: u64) -> Result<bool, RpcError> {
+        self.storage
+            .read(|tx| build::github_cohort_closed(tx, run_id))
+    }
+
+    /// Worker attempt `attempt` recorded how Deployment `deployment`'s builds started.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_starts_recorded(
+        &self,
+        deployment: &DeploymentId,
+        attempt: &str,
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| build::github_starts_recorded(tx, deployment, attempt))
+    }
+
+    /// Whether run `run_id` still holds a build without its final report.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn github_run_open(&self, run_id: u64) -> Result<bool, RpcError> {
+        self.storage.read(|tx| build::github_run_open(tx, run_id))
     }
 
     /// What GitHub build `id` builds. In-process only: only the authorized runner

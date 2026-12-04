@@ -135,6 +135,16 @@ impl WorkEvidence {
 pub struct Cancellation {
     token: tokio_util::sync::CancellationToken,
     spawning: std::sync::Arc<std::sync::Mutex<()>>,
+    cleanup: Cleanup,
+}
+
+/// What a [`Cancellation`]'s cleanup stops at.
+#[derive(Clone, Debug, Default)]
+enum Cleanup {
+    #[default]
+    Unbounded,
+    ThisToken,
+    UntilAnother(std::sync::Arc<Cancellation>),
 }
 
 impl Cancellation {
@@ -157,6 +167,30 @@ impl Cancellation {
         self.token.cancelled()
     }
 
+    #[must_use]
+    pub fn binding(token: tokio_util::sync::CancellationToken) -> Self {
+        Self {
+            cleanup: Cleanup::ThisToken,
+            ..Self::from(token)
+        }
+    }
+
+    #[must_use]
+    pub fn cleaning_until(self, ended: tokio_util::sync::CancellationToken) -> Self {
+        Self {
+            cleanup: Cleanup::UntilAnother(std::sync::Arc::new(Self::binding(ended))),
+            ..self
+        }
+    }
+
+    pub(crate) fn cleanup_stop(&self) -> Option<&Self> {
+        match &self.cleanup {
+            Cleanup::Unbounded => None,
+            Cleanup::ThisToken => Some(self),
+            Cleanup::UntilAnother(ended) => Some(ended),
+        }
+    }
+
     /// Run `spawn` unless cancelled, under the lock [`Self::cancel`] takes: `None` once
     /// cancelled.
     pub(crate) fn spawn<T>(&self, spawn: impl FnOnce() -> T) -> Option<T> {
@@ -172,6 +206,7 @@ impl From<tokio_util::sync::CancellationToken> for Cancellation {
         Self {
             token,
             spawning: std::sync::Arc::default(),
+            cleanup: Cleanup::Unbounded,
         }
     }
 }
@@ -425,7 +460,7 @@ impl Admission {
                 drop((gate, candidate));
                 wait();
                 for mut lock in recover {
-                    match lock.recover_leaving_mark(&policy.docker, false) {
+                    match lock.recover_leaving_mark(&policy.docker, false, None) {
                         // The slot goes clean under the gate: an admission
                         // looking at it sees it recovering or free.
                         Ok(()) => {

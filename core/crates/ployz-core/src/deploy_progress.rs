@@ -538,6 +538,15 @@ impl Failure {
                 ),
                 Vec::new(),
             ),
+            ExecutionError::Machine { error, .. }
+                if error.gate().and_then(|gate| gate.reason)
+                    == Some(crate::GateReason::ProofExpired) =>
+            {
+                (
+                    "Its image was built more than 5 minutes before this deploy could start it, so its proof expired. Deploy again, or split the rule so its Services build in separate runs".to_owned(),
+                    vec![error.message.clone()],
+                )
+            }
             ExecutionError::Machine { error, .. } if let Some(refusal) = error.refusal() => {
                 let name = operations
                     .iter()

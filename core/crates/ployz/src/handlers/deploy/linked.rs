@@ -174,7 +174,7 @@ pub(super) fn keyless(
     linked.event(out, "waiting", json!({ "url": linked.url }));
     let error = unapproved(format!(
         "This computer has no approved device, and you have no passkey to approve this deploy \
-         with. Approve this computer on each of your servers, then deploy again. Someone with \
+         with. Approve this computer on your servers, then deploy again. Someone with \
          a passkey can still approve it at {}.",
         linked.url
     ))

@@ -384,7 +384,13 @@ impl Remote {
             command.args([OsString::from("-p"), port.to_string().into()]);
         }
         command.args(["-tt", self.destination.target()]);
-        command.stdin(Stdio::inherit());
+        // ssh puts an inherited terminal in raw mode, which stops it for good when this run
+        // is in the terminal's background, as under `timeout` or `&`.
+        command.stdin(if self.host_keys.prompts {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        });
         // Remote installer chatter is progress, not the result: stdout stays for `--json`.
         #[expect(
             clippy::disallowed_methods,

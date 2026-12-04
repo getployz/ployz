@@ -187,15 +187,20 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             environment: scope.at(),
         })
     {
-        behind = view
+        let commits = view
             .sources
             .iter()
-            .filter_map(|state| {
-                Some(Behind {
-                    message: super::deploy::latest::behind(state)?,
-                    next: next(matches, &["deploy", state.service.as_str(), "--latest"]),
-                    service: state.service.clone(),
-                })
+            .filter_map(|state| Some((&state.service, super::deploy::latest::behind(state)?)));
+        let images = view
+            .images
+            .iter()
+            .filter_map(|image| Some((&image.service, super::deploy::latest::new_image(image)?)));
+        behind = commits
+            .chain(images)
+            .map(|(service, message)| Behind {
+                message,
+                next: next(matches, &["deploy", service.as_str(), "--latest"]),
+                service: service.clone(),
             })
             .collect();
     }

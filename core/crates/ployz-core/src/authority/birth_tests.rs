@@ -128,7 +128,7 @@ fn the_approval_that_first_mounts_a_volume_mints_it_and_says_it_is_new() {
     let lines = lines(spec, &volumes, &minted);
     assert!(
         lines.contains(
-            &"  mounts managed volume previews at /srv/previews, read-write: a new, empty volume"
+            &"  mounts managed volume previews at /srv/previews, read-write: a new volume"
                 .to_owned()
         ),
         "{lines:#?}"
@@ -276,7 +276,7 @@ fn a_mount_with_more_settings_keeps_its_line_and_shows_them() {
     assert!(
         lines.contains(
             &"  mounts managed volume previews at /srv/previews, subpath logs, no initial copy, \
-              labels {\"team\":\"a\"}, read-write: a new, empty volume"
+              labels {\"team\":\"a\"}, read-write: a new volume"
                 .to_owned()
         ),
         "{lines:#?}"
@@ -341,8 +341,7 @@ fn a_rule_that_adds_a_mount_mints_it_and_prints_the_line() {
     let web = &draft.summary.services[0];
     assert!(
         web.settings.contains(
-            &"mounts managed volume previews at /srv/previews, read-write: a new, empty volume"
-                .to_owned()
+            &"mounts managed volume previews at /srv/previews, read-write: a new volume".to_owned()
         ),
         "{:#?}",
         web.settings
@@ -363,9 +362,6 @@ fn a_rule_that_adds_a_mount_mints_it_and_prints_the_line() {
     );
 }
 
-/// A rule has no verified version to compare with, so every mount of existing data asks
-/// for a yes, even data from before births, which a person's Deploy would refuse here.
-/// A new, empty Volume asks nothing.
 #[test]
 fn a_rule_asks_about_each_mount_of_existing_data() {
     let mut view: Value = view_json();
@@ -627,7 +623,7 @@ fn a_new_volume_at_a_target_that_held_data_asks() {
     .unwrap();
     assert_eq!(confirm.len(), 1, "{confirm:#?}");
     assert!(
-        confirm[0].contains("a new, empty volume in place of the data at /srv/previews"),
+        confirm[0].contains("a new volume in place of the data at /srv/previews"),
         "{confirm:#?}"
     );
 }
@@ -704,10 +700,9 @@ fn a_new_volume_in_place_of_a_bind_mount_asks() {
         let (_, confirm) =
             reviewed(&files(Some(&fresh)), before, &containers, &[], &minted).unwrap();
         assert!(
-            confirm
-                .first()
-                .is_some_and(|line| line
-                    .contains("a new, empty volume in place of the data at /srv/previews")),
+            confirm.first().is_some_and(
+                |line| line.contains("a new volume in place of the data at /srv/previews")
+            ),
             "{confirm:#?}"
         );
     }

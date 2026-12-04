@@ -1273,6 +1273,12 @@ pub enum DeployWarning {
         /// The Machine's name when the plan knows it, else its id.
         machine: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        unrouted: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        unanswered: bool,
     },
     /// Cleanup could not confirm the removal of this copy.
     CleanupUnconfirmed {
@@ -1288,6 +1294,15 @@ pub enum DeployWarning {
     MixedAfterReturn {
         /// The Machine's name when the plan knows it, else its id.
         machine: String,
+    },
+    /// `machine` left a read of the proxies' route acks unanswered, and the Deploy read
+    /// again.
+    RouteReadUnanswered {
+        /// The Machine's name when the plan knows it, else its id. `None` is the entry
+        /// when the client doesn't know which Machine it enters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        machine: Option<String>,
     },
     /// `machine` was skipped, so `service`'s new copies started on `started_on`
     /// instead. A copy `machine` already ran keeps running and answering beside them
@@ -1339,6 +1354,17 @@ impl DeployWarning {
         )
     }
 
+    #[must_use]
+    pub const fn may_serve_the_old_version(&self) -> bool {
+        matches!(
+            self,
+            Self::LeftRunning {
+                unrouted: false,
+                ..
+            } | Self::MixedAfterReturn { .. }
+        )
+    }
+
     /// The copy cleanup left running: its Service, Container, Machine and why.
     #[must_use]
     pub fn left_running(&self) -> Option<(&QualifiedService, &ContainerId, &str, &str)> {
@@ -1348,6 +1374,7 @@ impl DeployWarning {
                 container_id,
                 machine,
                 reason,
+                ..
             } => Some((service, container_id, machine, reason)),
             Self::StorageHeadroom { .. }
             | Self::RetiredDiskDisclaimer
@@ -1360,6 +1387,7 @@ impl DeployWarning {
             | Self::ImagePortMismatch { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
+            | Self::RouteReadUnanswered { .. }
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
@@ -1387,6 +1415,7 @@ impl DeployWarning {
             | Self::LeftRunning { .. }
             | Self::CleanupUnconfirmed { .. }
             | Self::MixedAfterReturn { .. }
+            | Self::RouteReadUnanswered { .. }
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
@@ -1449,11 +1478,22 @@ impl Display for DeployWarning {
                 container_id,
                 machine,
                 reason,
-            } => write!(
-                f,
-                "{service} copy {} left running on {machine} ({reason}). The next deploy cleans it up.",
-                container_id.as_str().get(..12).unwrap_or(container_id.as_str())
-            ),
+                unrouted,
+                ..
+            } => {
+                let copy = container_id.as_str().get(..12).unwrap_or(container_id.as_str());
+                if *unrouted {
+                    write!(
+                        f,
+                        "{service} copy {copy} left running on {machine}, no longer serving ({reason}). The next deploy removes it."
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{service} copy {copy} left running on {machine} and may still get requests ({reason}). The next deploy cleans it up."
+                    )
+                }
+            }
             Self::CleanupUnconfirmed {
                 service,
                 container_id,
@@ -1467,6 +1507,11 @@ impl Display for DeployWarning {
             Self::MixedAfterReturn { machine } => write!(
                 f,
                 "If {machine} restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy."
+            ),
+            Self::RouteReadUnanswered { machine } => write!(
+                f,
+                "{} didn't answer a route check in time, so the deploy checked again.",
+                machine.as_deref().unwrap_or("The Machine this Deploy connects to")
             ),
             Self::NotInStore { service } => write!(
                 f,

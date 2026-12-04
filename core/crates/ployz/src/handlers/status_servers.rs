@@ -17,7 +17,7 @@ use ployz_core::{
     MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
     RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
-    ServingContainer, Unacked, op, serving_containers,
+    ServingContainer, Unacked, is_route_acked, op, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -246,6 +246,13 @@ async fn observe(
     let services = live.services().into_iter().filter(|service| {
         service.identity.namespace == *namespace
             && !serving_containers(&service.containers).is_empty()
+            && is_route_acked(
+                service
+                    .containers
+                    .iter()
+                    .map(ServiceContainer::as_observation),
+                &service.identity,
+            )
     });
     let reads = match reader {
         Some(reader) => {
@@ -514,13 +521,32 @@ fn judge(
                 continue;
             }
         };
-        let up_copies: Vec<(MachineId, ContainerId)> = serving_containers(&service.containers)
+        let serving_copies = serving_containers(&service.containers);
+        let public: Vec<&ContainerObservation> = serving_copies
             .iter()
             .map(|serving| serving.as_observation())
+            .filter(|copy| copy.resolved_spec.publishes_hostname())
+            .collect();
+        let no_public_in = public.is_empty();
+        let up_copies: Vec<(MachineId, ContainerId)> = public
+            .into_iter()
             .filter(|copy| !down.contains(&copy.machine_id))
             .map(|copy| (copy.machine_id, copy.container_id))
             .collect();
-        if up_copies.is_empty() {
+        let retired: BTreeSet<ContainerId> = service
+            .containers
+            .iter()
+            .map(ServiceContainer::as_observation)
+            .filter(|copy| {
+                matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
+                    && copy.resolved_spec.publishes_hostname()
+                    && !down.contains(&copy.machine_id)
+                    && !read.down.contains(&copy.machine_id)
+            })
+            .map(|copy| copy.container_id)
+            .collect();
+        let hostname_removed = no_public_in && !retired.is_empty();
+        if up_copies.is_empty() && !hostname_removed {
             continue;
         }
         let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
@@ -539,20 +565,9 @@ fn judge(
             .filter(|(machine, _)| !read.down.contains(machine))
             .map(|(_, container)| container)
             .collect();
-        if serving.is_empty() {
+        if serving.is_empty() && !hostname_removed {
             continue;
         }
-        let retired: BTreeSet<ContainerId> = service
-            .containers
-            .iter()
-            .map(ServiceContainer::as_observation)
-            .filter(|copy| {
-                matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
-                    && !down.contains(&copy.machine_id)
-                    && !read.down.contains(&copy.machine_id)
-            })
-            .map(|copy| copy.container_id)
-            .collect();
         let mut waiting = Vec::new();
         for unacked in read
             .unacked(|routed| serving.is_subset(routed) && routed.is_disjoint(&retired))
@@ -566,9 +581,12 @@ fn judge(
             }
         }
         if !waiting.is_empty() {
-            check
-                .attention
-                .push(not_picked_up(service.identity, waiting));
+            let attention = if serving.is_empty() {
+                still_routes_old(service.identity, waiting)
+            } else {
+                not_picked_up(service.identity, waiting)
+            };
+            check.attention.push(attention);
         }
     }
     if !unreported.is_empty() {
@@ -718,6 +736,22 @@ fn not_picked_up(service: QualifiedService, machines: Vec<String>) -> Attention 
     };
     let message = format!(
         "{} {have} not picked up the new copies. Check {its} network.",
+        machines.join(", ")
+    );
+    Attention::new(
+        Some(Subject::NotPickedUp { service, machines }),
+        "routes_not_acked",
+        message,
+    )
+}
+
+fn still_routes_old(service: QualifiedService, machines: Vec<String>) -> Attention {
+    let (route, its) = match machines.as_slice() {
+        [_] => ("routes", "its"),
+        _ => ("route", "their"),
+    };
+    let message = format!(
+        "{} still {route} the old copies. Check {its} network.",
         machines.join(", ")
     );
     Attention::new(

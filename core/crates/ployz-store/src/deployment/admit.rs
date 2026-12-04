@@ -5,7 +5,9 @@
 
 use ployz_core::authority::{CopyStep, Signed};
 use ployz_core::config::canonicalize_environment_intent;
-use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent};
+use ployz_core::config::{SavedEnvironmentIntent, SavedServiceIntent, ServiceSource};
+use std::collections::BTreeMap;
+
 use ployz_core::{Namespace, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -222,6 +224,11 @@ pub struct Latest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub message: Option<String>,
+    /// A digest of its Saved image's repository for image Services it names, each run at
+    /// that digest whatever its tag points to. Saved State keeps the tag.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, String>>")]
+    pub at: BTreeMap<ServiceName, ployz_core::ImageDigest>,
 }
 
 /// Cancel a Deployment: a queued one never runs, and a running one stops.
@@ -596,11 +603,12 @@ fn latest(
                     json!({ "service": name }),
                 )
             })?;
-        let follows = crate::git::built_from(&service.config.source)
-            .is_some_and(|(_, branch)| crate::git::branch_name(branch).is_some());
+        let follows = matches!(service.config.source, ServiceSource::Image { .. })
+            || crate::git::built_from(&service.config.source)
+                .is_some_and(|(_, branch)| crate::git::branch_name(branch).is_some());
         if !follows {
             return Err(error::invalid(
-                format!("{name} doesn't deploy from a Git branch."),
+                format!("{name} doesn't deploy from a Git branch or an image."),
                 json!({ "service": name }),
             ));
         }
@@ -611,6 +619,7 @@ fn latest(
     if services.is_empty() {
         return Err(error::invalid("Name a service to deploy.", json!({})));
     }
+    let picks = deployment::versions::resolve_picks(&saved.intent, &services, &admit.at)?;
     deployment::ship_shared_images(&saved.intent, &mut services)?;
     let namespace = deployment::reserve_namespace(tx, who, &environment.summary)?;
     let cluster_domain = trusted
@@ -638,6 +647,52 @@ fn latest(
         cluster_domain,
         opening.as_ref(),
     )?;
+    let mut lowered = deployment::query::saved_target(
+        tx,
+        who,
+        trusted,
+        (&environment, &saved.intent),
+        &services,
+    )?;
+    for spec in &mut lowered {
+        if let Some(picked) = picks.get(&spec.name) {
+            spec.container.image.clone_from(&picked.image);
+        }
+    }
+    let covered = deployment::versions::registry_covered(tx, (id, &frozen.namespace), &lowered)?;
+    for service in &saved.intent.services {
+        let Some(spec) = lowered
+            .iter()
+            .find(|spec| spec.name == service.config.private_dns)
+        else {
+            continue;
+        };
+        if !matches!(service.config.source, ServiceSource::Image { .. })
+            || covered.contains(&spec.name)
+        {
+            continue;
+        }
+        let name = &service.slug;
+        let why =
+            if ployz_core::authority::reach(spec, crate::registry::uses_login(service)).is_some() {
+                "reads data"
+            } else if deployment::versions::signed_before(
+                tx,
+                (id, who.organization.as_str(), &frozen.namespace),
+                &spec.name,
+            )? {
+                "ran from a signed deploy before"
+            } else {
+                continue;
+            };
+        return Err(error::invalid(
+            format!(
+                "{name} {why}, so it runs only an image you sign, and this deploy signs \
+                 nothing. Deploy it with ployz deploy {name} instead."
+            ),
+            json!({ "service": name }),
+        ));
+    }
     let mut shipped = Vec::new();
     for service in &saved.intent.services {
         if frozen.targets(&service.id) {
@@ -662,6 +717,21 @@ fn latest(
         &frozen,
     )?;
     deployment::admitted_by_user(tx, &summary.id, trusted)?;
+    let latest = saved
+        .intent
+        .services
+        .iter()
+        .filter(|service| {
+            matches!(service.config.source, ServiceSource::Image { .. })
+                && services
+                    .iter()
+                    .any(|name| name.as_str() == service.slug.as_str())
+                && !picks.contains_key(&service.config.private_dns)
+        })
+        .map(|service| service.config.private_dns.clone())
+        .collect();
+    deployment::versions::record_picks(tx, &summary.id, picks)?;
+    deployment::versions::pin_latest(tx, &summary.id, latest)?;
     Ok(summary)
 }
 
@@ -805,9 +875,23 @@ fn reapply(
         revision,
         &frozen,
     )?;
+    let mut kept = BTreeMap::new();
     for service in &running {
         crate::build::pin_running(tx, (id, &summary.id), service)?;
     }
+    for service in &shipping.services {
+        let ServiceSource::Image { image, .. } = &service.config.source else {
+            continue;
+        };
+        let name = &service.config.private_dns;
+        if let Some(pin) =
+            deployment::versions::applied_pin(tx, id.as_str(), (service.id.as_str(), name))?
+                .filter(|pin| pin.tag == *image)
+        {
+            kept.insert(name.clone(), pin);
+        }
+    }
+    deployment::versions::record_picks(tx, &summary.id, kept)?;
     Ok(summary)
 }
 

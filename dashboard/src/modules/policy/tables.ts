@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createdAt } from "#/db/tables";
-import { user } from "#/modules/identity/tables";
+import { organizationToken, user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
 
 /**
@@ -16,11 +16,12 @@ export const organizationPolicy = pgTable("organization_policy", {
   action: text("action").notNull(),
   environmentId: text("environment_id"),
   kind: text("kind"),
+  tokenId: uuid("token_id").references(() => organizationToken.id, { onDelete: "cascade" }),
   createdByUserId: uuid("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
   createdAt,
 }, (table) => [
   index("organization_policy_organization_id_idx").on(table.organizationId),
-  uniqueIndex("organization_policy_slot_idx").on(table.organizationId, table.action, sql`coalesce(${table.environmentId}, '')`, sql`coalesce(${table.kind}, '')`),
+  uniqueIndex("organization_policy_slot_idx").on(table.organizationId, table.action, sql`coalesce(${table.environmentId}, '')`, sql`coalesce(${table.kind}, '')`, sql`coalesce(${table.tokenId}::text, '')`),
   check("organization_policy_effect_check", sql`${table.effect} in ('allow', 'ask', 'deny')`),
   check("organization_policy_kind_check", sql`${table.kind} is null or ${table.kind} in ('full', 'agent', 'ci')`),
 ]);

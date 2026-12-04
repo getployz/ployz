@@ -73,7 +73,8 @@ An accepted deployment and its redeploys keep their original snapshot while you 
 - An applied removal or shutdown can't be redeployed: there is nothing left to ship. One that
   failed, was cancelled or reads `unknown` can.
 - **A rollback lasts until your next push or deploy**, which ships your saved settings again. A
-  deploy ships your latest commit too; a push, only to the services it builds. To keep the
+  deploy ships your latest commit and the image each tag points to now; a push, only to the
+  services it builds. To keep the
   rollback, revert the commit in Git and change the settings back.
 - **Cancel**, on a running deployment, stops it at its next step. What it already changed stays
   until your next deploy.
@@ -90,9 +91,10 @@ A redeploy or rollback starts new containers. For a service that
 [approved device](../servers/manage-servers.md#what-needs-an-approved-device) signed that
 version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) covers it.
 
-- **A service that runs from an image:** run `ployz deploy` on an approved device with the
-  image you want back, as in
-  [Deploy from an approved device](deployments.md#deploy-from-an-approved-device).
+- **A service that runs from an image:** **Redeploy** and **Roll back** run the digest that
+  deployment pinned for its tag, so every server runs the same image even after the tag moved. To
+  run another digest, use `ployz deploy web --at sha256:…`, as in
+  [Ship a new version of your image](docker-image.md#ship-a-new-version-of-your-image).
 - **A service a rule built from GitHub:** use **Redeploy** or **Roll back** on the deployment
   that ran the build you want back. A server runs it under the rule while the rule's approval
   stands, even after the branch moved on. After you approve the rule again, it runs only builds

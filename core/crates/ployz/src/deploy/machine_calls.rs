@@ -11,9 +11,9 @@ use ployz_core::{
     MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     ObservationGap, ObservationGapReason, ObservationKind, ObservedVolume, PartialResult,
     PrivateAccessSet, QualifiedService, ReadRoutesBatchRequest, ResolvedServiceSpec,
-    RestoreHandoffRequest, RoutesBatch, RoutesRead, RpcError, RunTarget, SealedLogin,
-    SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
-    UpdateContainerPlacementRequest, op,
+    RestoreHandoffRequest, RoutesBatch, RoutesRead, RpcError, RunTarget, RuntimeChangesRequest,
+    SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
+    UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
@@ -35,6 +35,7 @@ pub(in crate::deploy) use transport::{RESTART_POLL, RESTART_WAIT, wait_out_resta
 pub(crate) struct Listed {
     pub(crate) copies: Vec<ContainerObservation>,
     pub(crate) unanswered: Vec<Unanswered>,
+    pub(crate) omitted: BTreeSet<MachineId>,
 }
 
 /// A Machine whose listing went unanswered, a [`crate::deploy::listing_gap`].
@@ -78,6 +79,12 @@ pub(crate) trait Session {
     async fn redial(&self) -> Option<Result<(), RedialFailure>> {
         None
     }
+
+    fn entry(&self) -> Option<MachineId> {
+        None
+    }
+
+    fn route_read_unanswered(&self, _observer: Option<&MachineId>) {}
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
@@ -95,6 +102,7 @@ pub(crate) trait CopyLifecycle: Session {
         Ok(Listed {
             copies: self.service_containers(service).await?,
             unanswered: Vec::new(),
+            omitted: BTreeSet::new(),
         })
     }
     /// [`Self::listed_copies`] on `machines` alone, so no other Machine is asked and no
@@ -111,6 +119,7 @@ pub(crate) trait CopyLifecycle: Session {
         listed
             .unanswered
             .retain(|silent| machines.contains(&silent.failure.machine_id));
+        listed.omitted.retain(|machine| machines.contains(machine));
         Ok(listed)
     }
     /// `service`'s copies on `machine_id`, listed by that Machine alone, so no other
@@ -127,6 +136,10 @@ pub(crate) trait CopyLifecycle: Session {
     /// Every Container row in the entry Machine's store, which keeps the rows of
     /// a Machine that does not answer.
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError>;
+    async fn containers_in_own_store(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError>;
     async fn ensure_container(
         &self,
         machine_id: &MachineId,
@@ -173,6 +186,13 @@ pub(crate) trait CopyLifecycle: Session {
             .read_routes_batch(observer, &BTreeSet::from([service.clone()]))
             .await?;
         routes_of(&batch, service)
+    }
+    async fn read_routes_once(
+        &self,
+        observer: Option<&MachineId>,
+        service: &QualifiedService,
+    ) -> Result<RoutesRead, RpcError> {
+        self.read_routes(observer, service).await
     }
 }
 
@@ -266,6 +286,10 @@ impl Session for Client {
                 RedialFailure::Failed
             }
         }))
+    }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.entry_machine()
     }
 }
 
@@ -390,6 +414,20 @@ impl CopyLifecycle for Client {
         self.runtime_rows()
             .await
             .map(|view| view.containers().cloned().collect())
+    }
+
+    async fn containers_in_own_store(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        self.runtime_view(
+            RuntimeChangesRequest {
+                compact_machines: true,
+            },
+            Some(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map(|view| view.containers().cloned().collect())
     }
 
     async fn ensure_container(
@@ -601,11 +639,11 @@ fn listed_of(
             Some(_) | None => return Err(failure.error),
         }
     }
-    if let Some(machine_id) = listed.omissions.into_iter().find(|machine_id| {
+    if let Some(machine_id) = listed.omissions.iter().find(|machine_id| {
         omission_requires_observation(
             machines
                 .iter()
-                .find(|machine| machine.machine.id == *machine_id)
+                .find(|machine| machine.machine.id == **machine_id)
                 .map(|machine| &machine.membership),
         )
     }) {
@@ -623,7 +661,11 @@ fn listed_of(
                 && container.resolved_spec.name == service.name
         })
         .collect();
-    Ok(Listed { copies, unanswered })
+    Ok(Listed {
+        copies,
+        unanswered,
+        omitted: listed.omissions.into_iter().collect(),
+    })
 }
 
 pub(in crate::deploy) fn omission_requires_observation(
@@ -745,6 +787,10 @@ impl Session for Approved {
     async fn redial(&self) -> Option<Result<(), RedialFailure>> {
         self.client.redial().await
     }
+
+    fn entry(&self) -> Option<MachineId> {
+        self.client.entry()
+    }
 }
 
 impl CopyLifecycle for Approved {
@@ -777,6 +823,13 @@ impl CopyLifecycle for Approved {
 
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {
         self.client.replicated_containers().await
+    }
+
+    async fn containers_in_own_store(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        self.client.containers_in_own_store(machine_id).await
     }
 
     async fn ensure_container(
