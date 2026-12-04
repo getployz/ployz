@@ -45,12 +45,12 @@ pub struct RuleSourceView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub shared_by: Vec<ServiceName>,
-    /// Whether its pushes need a live branch rule that names it: it reaches data or ran
-    /// signed, and no such rule approves it as Saved. For display; none when the view
-    /// wasn't lowered.
+    /// Whether Auto-deploy is on and its pushes wait for a live branch rule that names it:
+    /// it reaches data or ran signed, and no such rule approves it as Saved. For display;
+    /// none when the view wasn't lowered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub needs_rule: Option<bool>,
+    pub paused: Option<bool>,
 }
 
 /// A Saved Service that runs an image from a registry rather than building one.
@@ -64,12 +64,12 @@ pub struct RuleImageView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub registry: Option<RegistrySource>,
-    /// Whether following its tag needs a live registry rule that names it: it reaches data
-    /// or ran signed, and no such rule approves it as Saved. For display; none when the
-    /// view wasn't lowered.
+    /// Whether Auto-deploy is on and its new images wait for a live registry rule that
+    /// names it: it reaches data or ran signed, and no such rule approves it as Saved. For
+    /// display; none when the view wasn't lowered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub needs_rule: Option<bool>,
+    pub paused: Option<bool>,
 }
 
 impl RuleImageView {
@@ -86,7 +86,7 @@ impl RuleImageView {
             service,
             image,
             registry,
-            needs_rule: None,
+            paused: None,
         }
     }
 }

@@ -151,8 +151,7 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         births: Births::new(),
     })?;
     crate::ui::stream(format_args!(
-        "Automatic deploys are revoked. Pushes to {} no longer deploy until a deploy approves \
-         them again.",
+        "Automatic deploys are revoked. Pushes to {} deploy again after your next deploy.",
         github.branch
     ));
     out.json_only(&Ended {

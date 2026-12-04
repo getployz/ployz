@@ -10,7 +10,7 @@ import { ChangeList } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup } from "./source-step";
-import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule, signRule, type ApproveFor } from "./save-tap";
+import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps, saveWith, sendRule, signRule } from "./save-tap";
 
 /** A Save that was not sent: refused before any prompt, or cancelled. Whoever said why already showed it. */
 class SaveNotSent extends Error {}
@@ -18,8 +18,8 @@ class SaveNotSent extends Error {}
 type Open = { ask: SaveAsk; handles: readonly string[]; settle: (failed: Error | null) => void; problem: string | null; rule?: SavedRule };
 
 /**
- * Saves from this tab. When what the Save saves isn't what the kept automatic deploy rule approves, or the Deploy every
- * push switch turns it on, the sheet shows the rule and one passkey tap signs it with the Save. A caller's accepted retry of the same review, after the Store asked
+ * Saves from this tab. When what the Save saves isn't what the kept automatic deploy rule approves, the sheet shows the
+ * rule and one passkey tap signs it with the Save. A caller's accepted retry of the same review, after the Store asked
  * to confirm a Volume loss, sends that answer again. `drop` forgets it when the caller cancels.
  */
 export function useSaveTap(organizationSlug: string) {
@@ -34,7 +34,7 @@ export function useSaveTap(organizationSlug: string) {
   const steps: SaveSteps = {
     answered,
     commit: (command, handles) => writer.commit(command, handles).then(() => undefined),
-    prepare: (command, on) => prepareSave(command, (gate) => prepareSaveTapServerFn({ data: { organizationSlug, environment: command.environment, gate } }), ownerOf, Date.now(), on)
+    prepare: (command) => prepareSave(command, (gate) => prepareSaveTapServerFn({ data: { organizationSlug, environment: command.environment, gate } }), ownerOf)
       .catch(() => ({ kind: "refused", message: "Couldn't check automatic deploys. Try again." }) as const),
     ask: async (ask, handles) => {
       const failed = await new Promise<Error | null>((settle) => setOpen({ ask, handles, settle, problem: null }));
@@ -47,7 +47,7 @@ export function useSaveTap(organizationSlug: string) {
     },
   };
 
-  const save = (command: Publish, handles: readonly string[] = [], on?: ApproveFor) => saveWith(steps, command, handles, on);
+  const save = (command: Publish, handles: readonly string[] = []) => saveWith(steps, command, handles);
 
   function close(sheet: Open, failed: Error | null) {
     sheet.settle(failed);
@@ -86,7 +86,7 @@ export function useSaveTap(organizationSlug: string) {
     <AlertDialog open onOpenChange={(next) => { if (!next && busy === null) close(open, new SaveNotSent()); }}>
       <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle>Approve automatic deploys</AlertDialogTitle>
+          <AlertDialogTitle>Automatic deploys</AlertDialogTitle>
           <AlertDialogDescription>
             {ruleApproves(summary)}.
             {open.ask.stops.length === 0 ? null : ` Takes services off ${open.ask.stops.join(", ")}.`}

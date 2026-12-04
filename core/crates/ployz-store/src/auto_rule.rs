@@ -450,18 +450,28 @@ fn view_of(
             let Some(spec) = target.iter().find(|spec| spec.name == view.service) else {
                 continue;
             };
-            let login = (saved.services.iter())
-                .find(|service| service.config.private_dns == view.service)
-                .is_some_and(crate::registry::uses_login);
+            let Some(service) =
+                (saved.services.iter()).find(|service| service.config.private_dns == view.service)
+            else {
+                continue;
+            };
+            let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
+            let login = crate::registry::uses_login(service);
             let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, login))?;
-            view.needs_rule = Some(!free && !approved.contains(&view.service));
+            view.paused = Some(follows && !free && !approved.contains(&view.service));
         }
         for view in &mut sources {
             let Some(spec) = target.iter().find(|spec| spec.name == view.service) else {
                 continue;
             };
+            let Some(service) =
+                (saved.services.iter()).find(|service| service.config.private_dns == view.service)
+            else {
+                continue;
+            };
+            let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
             let free = crate::deployment::versions::runs_free(tx, keys, &kept, (spec, false))?;
-            view.needs_rule = Some(!free && !approved.contains(&view.service));
+            view.paused = Some(follows && !free && !approved.contains(&view.service));
         }
     }
     Ok(RuleView {
@@ -553,7 +563,7 @@ pub(crate) fn sources(saved: &SavedEnvironmentIntent) -> Vec<RuleSourceView> {
                 root_dir: root_dir.clone(),
                 build: service.config.build.clone(),
                 shared_by: shared_by(service),
-                needs_rule: None,
+                paused: None,
             }),
             ServiceSource::Image { .. }
             | ServiceSource::Empty { .. }
@@ -767,7 +777,7 @@ pub(crate) fn approved_by(
 pub(crate) fn reapprove(changed: &[ServiceName]) -> String {
     let names: Vec<&str> = changed.iter().map(ServiceName::as_str).collect();
     format!(
-        "{} changed since the automatic deploy rule was approved. Approve again under Automatic deploys.",
+        "{} changed since the automatic deploy rule was signed. Your next deploy signs a new rule.",
         names.join(", ")
     )
 }

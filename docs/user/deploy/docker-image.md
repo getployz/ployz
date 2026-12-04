@@ -108,19 +108,20 @@ under its tag, such as `ghcr.io/acme/web:latest`, on a public registry. Within a
 of a push, Ployz deploys the environment's saved state with that service pinned to the new
 image's digest. Turning Auto-deploy on deploys nothing by itself.
 
-A service with no volume and no secrets follows its tag with no approval. When your servers need an
+A service with no volume and no secrets follows its tag right away. When your servers need an
 [approved device](../servers/manage-servers.md#what-needs-an-approved-device), a service that
-reaches a volume or a secret follows its tag only under a rule for its repository, so turning
-Auto-deploy on asks you to approve one. The sheet says
-`Approves every image pushed to ghcr.io/acme/web`: the rule trusts whoever can push to that
-repository, under any tag. Until you approve it, the service shows **New images need approval**.
+reaches a volume or a secret follows its tag only under a rule for its repository. Until it has
+one, Auto-deploy says **Starts with your next deploy.** and the bottom bar offers **Deploy** even
+with nothing to save. That deploy's passkey prompt signs the rule, and the sheet says
+`Auto-deploys every image pushed to ghcr.io/acme/web`: the rule trusts whoever can push to that
+repository, under any tag.
 
-### Approve every image pushed to a repository
+### Deploy every image pushed to a repository
 
 When your servers need an approved device, a deploy whose service reaches a volume or a secret asks
-for approval each time. A rule for an image's repository approves every image pushed to it once.
-Your passkey signs that repository and the service's settings, when you turn on **Auto-deploy** or
-click **Approve** under **New images need approval**. `ployz deploy` never signs it.
+for your passkey each time. A rule for an image's repository covers every image pushed to it. Your
+passkey signs that repository and the service's settings with your next deploy after you turn on
+**Auto-deploy**. `ployz deploy` never signs it.
 
 After that, a deploy that names a new digest from that repository runs with no prompt, CI included:
 
@@ -132,22 +133,23 @@ ployz deploy web
 Each server pulls that digest from the registry itself, with the service's
 [saved login](#use-a-private-image), and runs only what it pulled. A copy already on the server
 never stands in. A server refuses an image from another repository, one named by tag, and one the
-registry serves different content for. A tag still asks for approval.
+registry serves different content for. A tag still asks for your passkey.
 
-A service's pre-deploy command runs once for each image under one approval. If a deploy fails after
-that command ran, deploying the same image again is refused: push a new image, deploy it from an
-approved device, or click **Approve again** so it runs once more.
+A service's pre-deploy command runs once for each image under one rule. If a deploy fails after
+that command ran, deploying the same image again is refused: push a new image, or deploy it from an
+approved device.
 
 A server needs to reach the registry whenever it creates a container under the rule, including when
-it takes over containers from a server that left. Changing a setting the rule covers holds new images
-until you click **Approve again**. Saving or deploying never approves it for you.
+it takes over containers from a server that left. Changing a setting the rule covers pauses new
+images, and Auto-deploy says **Paused. Your next deploy resumes it.** until a deploy signs the rule
+again.
 
 An environment keeps one rule for each repository and branch, so images from `ghcr.io/acme/web`
 and pushes to `main` can each deploy under their own rule. A service stands under one rule at a
-time: approving it under another rule takes it off the first, and the sheet says so. The
-environment's **Settings → Automatic deploys** lists each rule, with **Revoke** and **Approve
-again** for each. Revoking one leaves the others deploying. Only `localhost`, an IP address or a
-Ployz host can't be approved. Servers older than this release refuse a deploy under the rule and
+time: signing it under another rule takes it off the first, and the sheet says so. The
+environment's **Settings → Automatic deploys** lists each rule, with **Revoke** for each. Revoking
+one leaves the others deploying. Images from `localhost`, an IP address or a Ployz host can't
+auto-deploy under a rule. Servers older than this release refuse a deploy under the rule and
 say to upgrade them.
 
 ## Tags on your servers

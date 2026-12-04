@@ -2180,8 +2180,8 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert_eq!(
         reasons(&automated),
         vec![
-            "web changed since the automatic deploy rule was approved. Approve again under \
-             Automatic deploys."
+            "web changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
     // Approved again over the new settings, the next push deploys.
@@ -2196,8 +2196,8 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert_eq!(
         reasons(&automated),
         vec![
-            "web changed since the automatic deploy rule was approved. Approve again under \
-             Automatic deploys."
+            "web changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
 }
@@ -2214,8 +2214,8 @@ fn a_new_service_on_the_rules_branch_holds_the_push_and_shows_in_the_rule_view()
     assert_eq!(
         reasons(&automated),
         vec![
-            "worker changed since the automatic deploy rule was approved. Approve again \
-             under Automatic deploys."
+            "worker changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
     // The view the dashboard reads names what holds the push, so it can be approved.
@@ -3101,8 +3101,8 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
     assert_eq!(
         reasons(&automated),
         vec![
-            "worker changed since the automatic deploy rule was approved. Approve again \
-             under Automatic deploys."
+            "worker changed since the automatic deploy rule was signed. Your next deploy \
+             signs a new rule."
         ]
     );
     let view: ployz_store::RuleView = store

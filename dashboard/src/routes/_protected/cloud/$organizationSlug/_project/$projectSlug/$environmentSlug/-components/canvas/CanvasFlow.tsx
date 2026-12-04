@@ -31,7 +31,7 @@ import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useStoreChangeActions } from "./useStoreChangeActions";
-import { useStoreDeployments } from "#/modules/config-store/store-view.queries";
+import { ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, reviewGroups } from "#/modules/config-store/store-deployments";
 import { useImageStates, useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
@@ -245,7 +245,12 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
   const staged = mergeRestoreGroups(storeGroups, placements.groups);
-  const groups = hasSomethingToSave || staged.some((group) => group.changeCount > 0) ? withCommitRows(staged, sources, images) : staged;
+  // Alone, a commit an Auto-deploy push is about to ship isn't a change to deploy.
+  const moving = hasSomethingToSave || staged.some((group) => group.changeCount > 0) ? sources
+    : new Map([...sources].filter(([, state]) => !state.auto_deploy));
+  const groups = withCommitRows(staged, moving, images);
+  const rules = useCachedStoreView(params.organizationSlug, ruleQuery(ref));
+  const paused = rules?.ok ? [...rules.value.sources, ...rules.value.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
@@ -257,6 +262,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         totalChanges={changes(groups)}
         stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount)}
         moves={changes(groups) - changes(staged)}
+        paused={paused}
         waits={waits}
         undeployedSave={draftCount === 0 && diff.total_count > 0 ? diff.saved : null}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}

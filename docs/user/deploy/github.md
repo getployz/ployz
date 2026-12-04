@@ -146,8 +146,8 @@ repository and branch, the builder, the servers and each service's settings, and
 passkey** signs the rule with what you save, in one prompt. A later Save asks again only when it
 changes something the rule covers. Each branch deploys under its own rule, which covers every service that builds from that
 branch, whatever its **Auto-deploy**. One Save renews one branch's rule. If it changes services on
-another branch too, that branch's pushes show **On hold** under **Automatic deploys** until you
-click **Approve again** there. A service on a branch with no rule gets one when you deploy it, and a
+another branch too, that branch's pushes show **On hold** under **Automatic deploys** until your
+next deploy signs its rule again. A service on a branch with no rule gets one when you deploy it, and a
 service moving to another branch comes off its old branch's rule in the same prompt.
 
 **Deploy** does the same: when no rule approves what it saves, even before you have one, its
