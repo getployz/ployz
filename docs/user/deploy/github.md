@@ -152,10 +152,10 @@ passkey prompt signs the rule with the deploy. From the CLI, `ployz deploy` show
 the services it signs, and your yes signs both with this device. A renewed rule keeps the platform
 it was approved for.
 
-A deploy builds each service the rule covers on GitHub Actions only, as a push does, whatever your
-Build Order says. If GitHub skips the build, your servers don't take it, and the deployment says why.
-If your Build Order is **Servers only**, the build fails with
-`Its automatic deploy rule builds it on GitHub, which your Build Order leaves out`.
+A deploy builds each service the rule covers where your Build Order says, as a push does. On
+GitHub, that needs Ployz's rule workflow in the repository; without it, your servers build the
+branch's latest commit themselves, after checking it against the rule. If GitHub skips the build,
+your servers don't take it, and the deployment says why.
 A new service from a repository deploys in one prompt, and one the rule already approves asks
 nothing. A deploy reuses an image only when your servers verified it under the rule as it stands
 now. After you approve the rule again, the next deploy builds afresh. When the servers a service may
@@ -234,10 +234,11 @@ yes to them. `ployz deploy` lists them and asks before it signs; answer no and n
 
 The rule lists every setting it pins that isn't Ployz's default, including the start command and how GitHub builds each service, so read them before you rely on it. A value with anything but letters, digits and `-_./:@+` shows in double quotes, with line breaks and other control characters escaped, so `X="a, Y=b"` is one build arg and `X=a, Y=b` is two.
 
-From then on every push to that branch deploys with no prompt, force pushes included. GitHub
-Actions builds it with Ployz's pinned builder, and each server checks that the image is the one
-built for the branch's current head, under these settings. The repository needs Ployz's rule
-workflow as `.github/workflows/ployz-build.yml` on the rule's branch. **Organization → Builds**
+From then on every push to that branch deploys with no prompt, force pushes included. Your
+servers build the branch's current head from GitHub under these settings. With Ployz's rule
+workflow as `.github/workflows/ployz-build.yml` on the rule's branch, GitHub Actions builds it
+instead, with Ployz's pinned builder, and each server checks that the image is the one built for
+the branch's current head, under these settings. **Organization → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
 Until a rule for the pushed branch is on and approved, that push's run fails with

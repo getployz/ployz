@@ -2483,6 +2483,7 @@ fn only_a_free_builds_receipt_serves_a_free_service() {
             })
         }),
         source: None,
+        rule_built: None,
     };
     for (free, receipt_free, reused) in [
         (true, false, false),

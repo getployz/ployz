@@ -163,6 +163,40 @@ impl SealingKey {
             .expect("HMAC takes a key of any length")
     }
 
+    /// The verified build of the image this Server built from the head of a rule's branch
+    /// it checked itself: the claim names the commit and the image, with this Cluster's
+    /// attest key, as one a pinned builder's push names.
+    pub(crate) fn rule_built(
+        &self,
+        build: &crate::build::RuleBuild,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Option<ployz_build::remote::RuleBuilt> {
+        use hkdf::hmac::Mac as _;
+        let rule = build.rule.open().ok()?;
+        let claim = ployz_core::authority::BuildClaim {
+            cluster: self.public_key(),
+            rule: rule.rule,
+            generation: rule.generation,
+            service: build.service.clone(),
+            policy: build.policy,
+            commit: build.commit,
+            authority: ployz_core::authority::CommitAuthority::Head,
+            stage: ployz_core::authority::BuildStage::Built {
+                image,
+                attest: self.attest().attest(),
+            },
+        };
+        let input = ployz_core::authority::VerifiedBuild::input(&build.rule, &claim).ok()?;
+        let mut mac = self.verified_build();
+        mac.update(&input);
+        Some(ployz_build::remote::RuleBuilt {
+            claim,
+            verified: ployz_core::authority::VerifiedBuild::from_bytes(
+                mac.finalize().into_bytes().into(),
+            ),
+        })
+    }
+
     pub(crate) fn source_built(
         &self,
         (source, namespace): (ployz_core::authority::SignedSource, ployz_core::Namespace),

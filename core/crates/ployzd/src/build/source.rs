@@ -6,11 +6,14 @@ use ployz_build::{
     Progress, Stage,
     checkout::Submission,
     preparation::{PreparationInput, prepare},
-    remote::{self, Event, Input, Outcome, SourceBuild},
+    remote::{self, Event, Input, Outcome, SourceAuthority, SourceBuild},
 };
 use ployz_core::{
     OpaquePayload, ResolvedUpdateConfig, ServiceId, UpdateOrder,
-    authority::{BuildPolicy, PolicyDigest, rule::PolicyCache},
+    authority::{
+        BuildPolicy, PolicyDigest, Timestamp,
+        rule::{PolicyCache, template},
+    },
     error_chain,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -26,6 +29,7 @@ use crate::sealed_env::SealingKeyStore;
 
 const UNSIGNED: &str =
     "The deployment Ployz Cloud sent doesn't build what you signed, so this server won't build it.";
+const UNRULED: &str = "The deployment Ployz Cloud sent doesn't build what your automatic deploy rule approves, so this server won't build it.";
 
 pub(crate) fn start(
     local: LocalMachine,
@@ -47,8 +51,7 @@ pub(crate) fn start(
         {
             return;
         }
-        let (source, namespace) = (request.source.clone(), request.namespace.clone());
-        let (submission, checkout) = match captured(&local, request).await {
+        let (submission, checkout, caller) = match captured(&local, request).await {
             Ok(captured) => captured,
             Err(message) => return finish(&events, &message).await,
         };
@@ -76,7 +79,7 @@ pub(crate) fn start(
             ReceiverStream::new(uploaded).chain(requests),
             runner,
             sealing,
-            Caller::Source(source, namespace),
+            caller,
         );
         loop {
             let event = tokio::select! {
@@ -115,38 +118,53 @@ async fn finish(events: &mpsc::Sender<Result<OpaquePayload, Status>>, message: &
 async fn captured(
     local: &LocalMachine,
     request: SourceBuild,
-) -> Result<(Submission, tempfile::TempDir), String> {
+) -> Result<(Submission, tempfile::TempDir, Caller), String> {
     let SourceBuild {
         namespace,
         service,
-        source,
-        versions,
+        authority,
         deployment,
         platforms,
         reader,
     } = request;
     let github = GithubOnline::shared()
-        .ok_or("This server can't reach GitHub to read the signed commit.")?
+        .ok_or("This server can't reach GitHub to read the commit.")?
         .api();
     let reader = reader.map(|token| GithubToken::new(token.as_str().into()));
-    github
-        .reachable(
-            (source.repository_id, &source.repository),
-            &source.git_ref,
-            source.commit,
-            reader.as_ref(),
-        )
-        .await
-        .map_err(|error| error_chain::inline(&error))?;
+    let (repository_id, commit, platforms, ruled) = match &authority {
+        SourceAuthority::Signed { source, .. } => {
+            github
+                .reachable(
+                    (source.repository_id, &source.repository),
+                    &source.git_ref,
+                    source.commit,
+                    reader.as_ref(),
+                )
+                .await
+                .map_err(|error| error_chain::inline(&error))?;
+            (source.repository_id, source.commit, platforms, None)
+        }
+        SourceAuthority::Rule(signed) => {
+            let rule = local
+                .rule_source(signed, &namespace, &service, Timestamp::now())
+                .await
+                .map_err(|error| format!("{UNRULED} {}", error_chain::inline(&error)))?;
+            let source = rule
+                .github()
+                .map_err(|refusal| format!("{UNRULED} {refusal}"))?;
+            let head = github
+                .branch_head(source.repository_id, &source.branch, reader.as_ref())
+                .await
+                .map_err(|error| error_chain::inline(&error))?;
+            let policy = rule.build_policy(&service).ok_or(UNRULED)?;
+            let platforms = policy.platforms.iter().cloned().collect();
+            (source.repository_id, head, platforms, Some((rule, policy)))
+        }
+    };
     let directory = tempfile::tempdir().map_err(|error| error_chain::inline(&error))?;
     let mut tarball = tempfile::tempfile().map_err(|error| error_chain::inline(&error))?;
     github
-        .tarball(
-            source.repository_id,
-            source.commit,
-            reader.as_ref(),
-            &mut tarball,
-        )
+        .tarball(repository_id, commit, reader.as_ref(), &mut tarball)
         .await
         .map_err(|error| error_chain::inline(&error))?;
     let into = directory.path().to_owned();
@@ -156,44 +174,69 @@ async fn captured(
     let prepared = prepare(PreparationInput {
         deployment,
         sources: BTreeMap::from([(service.clone(), checkout)]),
-        source_commits: BTreeMap::from([(service.clone(), source.commit.to_string())]),
+        source_commits: BTreeMap::from([(service.clone(), commit.to_string())]),
         ..PreparationInput::default()
     })
     .map_err(|error| error.message)?;
     let input = prepared
         .input_of(&service)
         .ok_or("The deployment doesn't build this service from Git.")?;
-    let policy = BuildPolicy::derive(
-        input.root_dir,
-        input.settings,
-        input.service,
-        BTreeSet::new(),
-        PolicyCache::Off,
-    );
-    if PolicyDigest::of(&policy).ok() != Some(source.policy) {
-        return Err(UNSIGNED.into());
-    }
-    let mut signed = input.service.clone();
-    signed.container.image = source.image().map_err(|_| UNSIGNED.to_owned())?;
-    signed.mount_graph = signed
-        .mount_graph
-        .scope_to_namespace(&namespace)
-        .map_err(|_| UNSIGNED.to_owned())?;
-    let update = ResolvedUpdateConfig {
-        order: signed.update.order.unwrap_or(UpdateOrder::StartFirst),
-        monitor_millis: signed.update.monitor_millis,
+    let caller = match (authority, ruled) {
+        (SourceAuthority::Signed { source, versions }, _) => {
+            let policy = BuildPolicy::derive(
+                input.root_dir,
+                input.settings,
+                input.service,
+                BTreeSet::new(),
+                PolicyCache::Off,
+            );
+            if PolicyDigest::of(&policy).ok() != Some(source.policy) {
+                return Err(UNSIGNED.into());
+            }
+            let mut signed = input.service.clone();
+            signed.container.image = source.image().map_err(|_| UNSIGNED.to_owned())?;
+            signed.mount_graph = signed
+                .mount_graph
+                .scope_to_namespace(&namespace)
+                .map_err(|_| UNSIGNED.to_owned())?;
+            let update = ResolvedUpdateConfig {
+                order: signed.update.order.unwrap_or(UpdateOrder::StartFirst),
+                monitor_millis: signed.update.monitor_millis,
+            };
+            let resolved = signed
+                .to_resolved(
+                    ServiceId::parse("0".repeat(32)).expect("a valid ID"),
+                    update,
+                )
+                .map_err(|_| UNSIGNED.to_owned())?;
+            local
+                .source_versions_admit(&namespace, &resolved, &versions)
+                .await
+                .map_err(|error| error_chain::inline(&error))?
+                .map_err(|refusal| format!("{UNSIGNED} {refusal}"))?;
+            Caller::Source(source, namespace)
+        }
+        (SourceAuthority::Rule(signed), Some((rule, policy))) => {
+            let derived = BuildPolicy::derive(
+                input.root_dir,
+                input.settings,
+                input.service,
+                policy.platforms.clone(),
+                policy.cache,
+            );
+            let approved = rule.service(&service).map(|approved| approved.template);
+            if derived != policy || template(input.service, &namespace).ok() != approved {
+                return Err(UNRULED.into());
+            }
+            Caller::Rule(Box::new(super::RuleBuild {
+                policy: PolicyDigest::of(&policy).map_err(|_| UNRULED.to_owned())?,
+                rule: *signed,
+                service: service.clone(),
+                commit,
+            }))
+        }
+        (SourceAuthority::Rule(_), None) => return Err(UNRULED.into()),
     };
-    let resolved = signed
-        .to_resolved(
-            ServiceId::parse("0".repeat(32)).expect("a valid ID"),
-            update,
-        )
-        .map_err(|_| UNSIGNED.to_owned())?;
-    local
-        .source_versions_admit(&namespace, &resolved, &versions)
-        .await
-        .map_err(|error| error_chain::inline(&error))?
-        .map_err(|refusal| format!("{UNSIGNED} {refusal}"))?;
     let mut build = prepared
         .capture(None)
         .map_err(|_| "This server couldn't capture the commit's build.".to_owned())?
@@ -209,7 +252,7 @@ async fn captured(
     submission
         .check()
         .map_err(|error| error_chain::inline(&error))?;
-    Ok((submission, directory))
+    Ok((submission, directory, caller))
 }
 
 fn unpack(tarball: std::fs::File, into: &std::path::Path) -> Result<std::path::PathBuf, String> {

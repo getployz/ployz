@@ -73,6 +73,10 @@ pub struct BuildReceipt {
     /// a creation of it carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Box<ployz_core::authority::SourceBuilt>>,
+    /// The verified build a Server issued when it built the image under the automatic
+    /// deploy rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_built: Option<Box<crate::remote::RuleBuilt>>,
 }
 
 impl BuildReceipt {

@@ -88,6 +88,7 @@ impl TryFrom<Outcome> for RemoteBuildFailure {
             | Outcome::Images { .. }
             | Outcome::FreeImages { .. }
             | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. }) => Err(outcome),
         }
@@ -153,6 +154,9 @@ pub struct BuiltService {
     /// The Server's answer binding the image to the signed source it built it from, which
     /// a creation of it carries. None for any other Build.
     pub source: Option<ployz_core::authority::SourceBuilt>,
+    /// The verified build a Server issued for the image it built under the automatic
+    /// deploy rule. None for any other Build.
+    pub rule_built: Option<ployz_build::remote::RuleBuilt>,
     /// Keeps the Build Machine's temporary image retention alive.
     pub(crate) _retention: Option<Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>>,
 }
@@ -166,6 +170,7 @@ impl PartialEq for BuiltService {
             && self.built == other.built
             && self.free == other.free
             && self.source == other.source
+            && self.rule_built == other.rule_built
     }
 }
 
@@ -237,10 +242,14 @@ pub async fn execute_remote_images(
             {
                 remote::SourceCompletion::Built {
                     image: built,
-                    built: source_built,
+                    built: proof,
                     retention,
                 } => {
                     work.0.insert(target, TargetEvidence::Image(built.clone()));
+                    let (source, rule_built) = match proof {
+                        remote::SourceProof::Signed(built) => (Some(*built), None),
+                        remote::SourceProof::Rule(built) => (None, Some(*built)),
+                    };
                     completed.push(BuiltService {
                         name,
                         machine_id,
@@ -248,7 +257,8 @@ pub async fn execute_remote_images(
                         placement,
                         built,
                         free: None,
-                        source: Some(*source_built),
+                        source,
+                        rule_built,
                         _retention: Some(retention),
                     });
                 }
@@ -286,6 +296,7 @@ pub async fn execute_remote_images(
                     built,
                     free,
                     source: None,
+                    rule_built: None,
                     _retention: Some(stream),
                 });
             }
@@ -370,6 +381,7 @@ mod tests {
             },
             free: None,
             source: None,
+            rule_built: None,
             _retention: None,
         });
         bind(&mut intent, &builds).unwrap();

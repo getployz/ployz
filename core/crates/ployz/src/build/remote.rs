@@ -6,8 +6,9 @@ use crate::connect::Client;
 use ployz_build::{
     Access, Progress, Stage, TIMING,
     checkout::Submission,
-    remote::{self, BuildBlocker, Event, Input, Outcome, SourceBuild},
+    remote::{self, BuildBlocker, Event, Input, Outcome, SourceAuthority, SourceBuild},
 };
+use ployz_core::authority::BuildStage;
 use ployz_core::error_chain;
 use ployz_core::{MachineId, MachineTarget, op};
 use std::{
@@ -429,11 +430,17 @@ async fn execute_attempt(
 pub(super) enum SourceCompletion {
     Built {
         image: ployz_build::BuiltImage,
-        built: Box<ployz_core::authority::SourceBuilt>,
+        built: SourceProof,
         retention: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
     },
     Failed(RemoteBuildFailure),
     Withdrawn,
+}
+
+/// What a Server answered for an image it built from a source, by what approved it.
+pub(super) enum SourceProof {
+    Signed(Box<ployz_core::authority::SourceBuilt>),
+    Rule(Box<ployz_build::remote::RuleBuilt>),
 }
 
 pub(super) async fn execute_source(
@@ -446,7 +453,7 @@ pub(super) async fn execute_source(
     mut progress: impl FnMut(Progress),
 ) -> SourceCompletion {
     let mut evidence = ployz_build::WorkEvidence::new(std::slice::from_ref(&target));
-    let source = request.source.clone();
+    let (authority, service) = (request.authority.clone(), request.service.clone());
     let admission = open_and_admit(
         client,
         Input::Source(Box::new(request)),
@@ -500,45 +507,69 @@ pub(super) async fn execute_source(
             () = tokio::time::sleep_until(deadline) => return SourceCompletion::Failed(unknown(stage, "Build response deadline expired; termination was not confirmed").with_work(evidence)),
         }
     };
-    match outcome {
-        Outcome::Source {
-            machine_id: built_on,
-            image,
-            built,
-        } if built_on == machine_id
-            && built.source == source
-            && ployz_core::authority::BuiltImageDigest::named_by(&image.reference)
-                == Some(built.image)
-            && !image.platforms.is_empty()
+    let made = |image: &ployz_build::BuiltImage| {
+        let digest = ployz_core::authority::BuiltImageDigest::named_by(&image.reference);
+        let linux = !image.platforms.is_empty()
             && image
                 .platforms
                 .iter()
-                .all(|platform| remote::linux_platform(platform)) =>
-        {
-            SourceCompletion::Built {
+                .all(|platform| remote::linux_platform(platform));
+        digest.filter(|_| linux)
+    };
+    let built = match (outcome, &authority) {
+        (
+            Outcome::Source {
+                machine_id: built_on,
                 image,
                 built,
-                retention: Arc::new(Mutex::new(responses)),
-            }
+            },
+            SourceAuthority::Signed { source, .. },
+        ) if built_on == machine_id
+            && built.source == *source
+            && made(&image) == Some(built.image) =>
+        {
+            (image, SourceProof::Signed(built))
         }
-        outcome @ (Outcome::CapabilitiesChecked { .. }
-        | Outcome::Images { .. }
-        | Outcome::FreeImages { .. }
-        | Outcome::Source { .. }
-        | Outcome::Validated { .. }
-        | Outcome::Published { .. }
-        | Outcome::Failed { .. }
-        | Outcome::Unknown { .. }) => SourceCompletion::Failed(
-            RemoteBuildFailure::try_from(outcome)
-                .map(|failure| failure.with_work(evidence.clone()))
-                .unwrap_or_else(|_| {
-                    unknown(
-                        Stage::Output,
-                        "Build result does not match the signed source",
-                    )
-                    .with_work(evidence)
-                }),
-        ),
+        (
+            Outcome::RuleBuilt {
+                machine_id: built_on,
+                image,
+                built,
+            },
+            SourceAuthority::Rule(rule),
+        ) if built_on == machine_id
+            && built.claim.service == service
+            && rule.open().is_ok_and(|rule| rule.rule == built.claim.rule)
+            && matches!(built.claim.stage, BuildStage::Built { image: built, .. } if made(&image) == Some(built)) =>
+        {
+            (image, SourceProof::Rule(built))
+        }
+        (
+            outcome @ (Outcome::CapabilitiesChecked { .. }
+            | Outcome::Images { .. }
+            | Outcome::FreeImages { .. }
+            | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
+            | Outcome::Validated { .. }
+            | Outcome::Published { .. }
+            | Outcome::Failed { .. }
+            | Outcome::Unknown { .. }),
+            _,
+        ) => {
+            return SourceCompletion::Failed(
+                RemoteBuildFailure::try_from(outcome)
+                    .map(|failure| failure.with_work(evidence.clone()))
+                    .unwrap_or_else(|_| {
+                        unknown(Stage::Output, "Build result does not match its source")
+                            .with_work(evidence)
+                    }),
+            );
+        }
+    };
+    SourceCompletion::Built {
+        image: built.0,
+        built: built.1,
+        retention: Arc::new(Mutex::new(responses)),
     }
 }
 
@@ -635,6 +666,7 @@ fn validate_outcome(
                 | Outcome::Images { .. }
                 | Outcome::FreeImages { .. }
                 | Outcome::Source { .. }
+                | Outcome::RuleBuilt { .. }
                 | Outcome::Validated { .. }
                 | Outcome::Published { .. },
                 _,

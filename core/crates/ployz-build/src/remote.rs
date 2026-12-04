@@ -99,27 +99,46 @@ pub enum Input {
     Data(Vec<u8>),
     Finish,
     Cancel,
-    /// Build a source a person signed. The Server fetches the commit from GitHub and
-    /// captures it itself; no Entry or Data follows, only a Cancel.
+    /// Build a Git Service from a commit the Server fetches from GitHub and captures
+    /// itself; no Entry or Data follows, only a Cancel.
     Source(Box<SourceBuild>),
 }
 
 /// What a Server needs to build one Git Service from a commit it fetches itself. Only
-/// `source` and `versions` are the person's word: the Server checks the deployment it
-/// captures against them, and builds nothing they don't sign.
+/// `authority` is a person's word: the Server checks the deployment it captures against
+/// it, and builds nothing it doesn't approve.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceBuild {
     pub namespace: ployz_core::Namespace,
     pub service: ployz_core::ServiceName,
-    pub source: ployz_core::authority::SignedSource,
-    pub versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
+    pub authority: SourceAuthority,
     /// The frozen deployment the Store's runner prepares from.
     pub deployment: serde_json::Value,
     /// Platforms the image must carry. Empty builds the Server's own.
     pub platforms: Vec<String>,
     /// A token that may read the repository. `None` reads a public repository.
     pub reader: Option<ployz_core::GithubToken>,
+}
+
+/// What approves a source Build.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum SourceAuthority {
+    /// A commit a person signed, with the versions that sign the Service's spec with it.
+    Signed {
+        source: ployz_core::authority::SignedSource,
+        versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
+    },
+    /// The automatic deploy rule, which approves the head of its branch.
+    Rule(Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>),
+}
+
+/// The verified build a Server issued for an image it built under a rule, with the claim
+/// it covers, which a creation under the rule carries.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RuleBuilt {
+    pub claim: ployz_core::authority::BuildClaim,
+    pub verified: ployz_core::authority::VerifiedBuild,
 }
 
 /// Admission, observed progress, or the terminal host report.
@@ -156,6 +175,12 @@ pub enum Outcome {
         machine_id: MachineId,
         image: BuiltImage,
         built: Box<ployz_core::authority::SourceBuilt>,
+    },
+    /// The image a source Build made under a rule, and the verified build that binds it.
+    RuleBuilt {
+        machine_id: MachineId,
+        image: BuiltImage,
+        built: Box<RuleBuilt>,
     },
     Validated {
         machine_id: MachineId,
@@ -252,6 +277,7 @@ impl Outcome {
             | Self::Images { .. }
             | Self::FreeImages { .. }
             | Self::Source { .. }
+            | Self::RuleBuilt { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => None,
         }
@@ -266,6 +292,7 @@ impl Outcome {
             | Self::Images { .. }
             | Self::FreeImages { .. }
             | Self::Source { .. }
+            | Self::RuleBuilt { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => {}
         }

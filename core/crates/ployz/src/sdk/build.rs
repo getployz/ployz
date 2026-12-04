@@ -11,6 +11,7 @@ use super::prepare::{PreparationError, build_images};
 use super::running::Reporter;
 use crate::connect::Client;
 use ployz_build::preparation::{BuildReceipt, PreparationInput};
+use ployz_build::remote::SourceAuthority;
 
 /// How one Image Build call ended, short of failure.
 #[derive(Debug, Serialize)]
@@ -36,13 +37,24 @@ pub(super) async fn run(
     reporter: Reporter,
 ) -> Result<BuildOutcome, RpcError> {
     let source = input.source.clone();
+    let commit = source
+        .as_ref()
+        .and_then(|source| input.source_commits.get(&source.service))
+        .and_then(|commit| ployz_core::authority::CommitSha::parse(commit).ok());
     let mut captured = super::capture(input).await?;
     if let Some(source) = &source {
-        captured.reusable.retain(|built| {
-            built
+        captured.reusable.retain(|built| match &source.authority {
+            SourceAuthority::Signed { source, .. } => built
                 .source
                 .as_ref()
-                .is_some_and(|built| built.source == source.source)
+                .is_some_and(|built| built.source == *source),
+            SourceAuthority::Rule(rule) => built.rule_built.as_ref().is_some_and(|built| {
+                rule.open().is_ok_and(|rule| {
+                    built.claim.rule == rule.rule
+                        && built.claim.generation == rule.generation
+                        && Some(built.claim.commit) == commit
+                })
+            }),
         });
     }
     // An uploaded Service without its source has no target: its receipt alone serves it.
@@ -107,7 +119,7 @@ pub enum OutsideBuild {
     /// Nothing: the receipt is for this commit, runs on every Machine the Service may
     /// be placed on, and `machine_name` still holds its image. The receipt names it.
     Reuse {
-        receipt: BuildReceipt,
+        receipt: Box<BuildReceipt>,
         machine_name: String,
     },
     /// Build these platforms: the Build Platform Requirement, what the Service's
@@ -195,10 +207,10 @@ async fn reuse(
             |observed| observed.machine.name.to_string(),
         );
     Ok(Some(OutsideBuild::Reuse {
-        receipt: BuildReceipt {
+        receipt: Box::new(BuildReceipt {
             machine_id,
             ..receipt
-        },
+        }),
         machine_name,
     }))
 }

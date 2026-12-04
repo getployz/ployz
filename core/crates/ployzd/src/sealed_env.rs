@@ -215,6 +215,14 @@ impl SealingKeyStore {
         Ok(self.load()?.free_receipt(image))
     }
 
+    pub(crate) fn rule_built(
+        &self,
+        build: &crate::build::RuleBuild,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Result<Option<ployz_build::remote::RuleBuilt>, OpenError> {
+        Ok(self.load()?.rule_built(build, image))
+    }
+
     pub(crate) fn source_built(
         &self,
         source: (ployz_core::authority::SignedSource, ployz_core::Namespace),

@@ -291,8 +291,7 @@ pub(crate) fn sources_of(tx: &mut dyn Tx, stored: &Stored) -> Result<Vec<GitSour
 }
 
 /// The Git Services `stored` builds from `saved`, each with the Builders it tries: only
-/// GitHub for one that builds under the automatic deploy rule, and only the Servers for a
-/// free Build of `target`.
+/// the Servers for a source a person signed and for a free Build of `target`.
 pub(crate) fn routed(
     tx: &mut dyn Tx,
     stored: &Stored,
@@ -324,17 +323,6 @@ pub(crate) fn routed(
         // every Server that enforces refuses that.
         if signed.contains(&source.service) {
             source.builders = vec![Builder::Servers];
-        } else if super::github::rule_of(tx, stored, &source.service)?.is_some() {
-            if !source.builders.contains(&Builder::Github) && source.message.is_none() {
-                source.message = Some(
-                    "Its automatic deploy rule builds it on GitHub, which your Build Order \
-                     leaves out"
-                        .to_owned(),
-                );
-            }
-            source
-                .builders
-                .retain(|builder| *builder == Builder::Github);
         }
         // A free Build runs only where its image's receipt is made: on a Server, whatever
         // the Build Order says, as an upload's does.

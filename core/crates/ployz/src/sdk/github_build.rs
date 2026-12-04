@@ -1073,6 +1073,7 @@ pub async fn github_finish(
                         },
                         free: None,
                         source: None,
+                        rule_built: None,
                     };
                     GithubEnd::Built {
                         receipt: serde_json::to_value(receipt).expect("a build receipt is JSON"),
