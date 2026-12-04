@@ -1,9 +1,3 @@
-//! The Server check of `ployz status`: no Server answering its one connection, each Down
-//! Machine, each Service serving fewer copies than it should or none at all, each copy no
-//! deploy brought into routing, and each live Machine whose proxy lacks a Service's In copies
-//! or still routes its Out or Held ones. What the check could not see is a warning, never an
-//! all-clear.
-
 use crate::cluster::{Call, Deadline};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
@@ -288,8 +282,7 @@ async fn observe(
 
 struct Check {
     attention: Vec<Attention>,
-    /// A Down Server that may hold copies; one that never arrived holds none.
-    unchecked_down: bool,
+    away_may_hold_copies: bool,
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
@@ -382,20 +375,25 @@ fn judge(
     next: impl Fn(&[&str]) -> String,
 ) -> Check {
     let Observed { machines, copies } = observed;
-    let down: BTreeSet<MachineId> = machines
+    let away: BTreeSet<MachineId> = machines
         .iter()
-        .filter(|observed| observed.membership == MembershipObservation::Down)
+        .filter(|observed| {
+            matches!(
+                observed.membership,
+                MembershipObservation::Down | MembershipObservation::Unknown
+            )
+        })
         .map(|observed| observed.machine.id)
         .collect();
     let mut check = Check {
         attention: machines
             .iter()
-            .filter(|observed| down.contains(&observed.machine.id))
-            .map(down_attention)
+            .filter(|observed| away.contains(&observed.machine.id))
+            .map(away_attention)
             .collect(),
-        unchecked_down: machines
+        away_may_hold_copies: machines
             .iter()
-            .any(|observed| down.contains(&observed.machine.id) && !observed.unarrived()),
+            .any(|observed| away.contains(&observed.machine.id) && !observed.unarrived()),
         unseen: Vec::new(),
         names: machines
             .iter()
@@ -424,7 +422,7 @@ fn judge(
         .iter()
         .map(|failure| failure.machine_id)
         .chain(live.containers.omissions.iter().copied())
-        .filter(|machine| !down.contains(machine))
+        .filter(|machine| !away.contains(machine))
         .collect();
     let complete = live.containers.failures.is_empty()
         && live.containers.omissions.iter().all(|omitted| {
@@ -437,8 +435,7 @@ fn judge(
         .into_iter()
         .filter(|service| service.identity.namespace == *namespace)
         .collect();
-    // Only a listing from every Machine shows that no copy runs anywhere.
-    if complete && down.is_empty() {
+    if complete && away.is_empty() {
         for (name, runtime) in &check.services.deployed {
             if !services
                 .iter()
@@ -455,8 +452,8 @@ fn judge(
         }
     }
     for service in services {
-        let left = check.left_pending(&service, &down, &next);
-        if let Some(short) = check.not_serving(service, &down, complete, now, &next) {
+        let left = check.left_pending(&service, &away, &next);
+        if let Some(short) = check.not_serving(service, &away, complete, now, &next) {
             check.attention.push(short);
         }
         check.attention.extend(left);
@@ -467,7 +464,7 @@ fn judge(
     let mut unconfirmed = BTreeSet::new();
     let mut confirmed = BTreeMap::new();
     for (machine, read) in routed {
-        if down.contains(&machine) || unanswered.contains(&machine) {
+        if away.contains(&machine) || unanswered.contains(&machine) {
             continue;
         }
         match read {
@@ -493,8 +490,8 @@ fn judge(
     let mut down_to_reader = ServicesByFact(Vec::new());
     for (service, read) in reads {
         let unchecked: BTreeSet<MachineId> = match &read {
-            Ok(read) => down.union(&read.down).copied().collect(),
-            Err(_) => down.clone(),
+            Ok(read) => away.union(&read.down).copied().collect(),
+            Err(_) => away.clone(),
         };
         let subnets: Vec<(Ipv4Net, bool)> = machines
             .iter()
@@ -527,7 +524,7 @@ fn judge(
         let no_public_in = public.is_empty();
         let up_copies: Vec<(MachineId, ContainerId)> = public
             .into_iter()
-            .filter(|copy| !down.contains(&copy.machine_id))
+            .filter(|copy| !away.contains(&copy.machine_id))
             .map(|copy| (copy.machine_id, copy.container_id))
             .collect();
         let retired: BTreeSet<ContainerId> = service
@@ -537,7 +534,7 @@ fn judge(
             .filter(|copy| {
                 matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
                     && copy.resolved_spec.publishes_hostname()
-                    && !down.contains(&copy.machine_id)
+                    && !away.contains(&copy.machine_id)
                     && !read.down.contains(&copy.machine_id)
             })
             .map(|copy| copy.container_id)
@@ -549,7 +546,7 @@ fn judge(
         let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
             .iter()
             .map(|observed| observed.machine.id)
-            .filter(|machine| !down.contains(machine) && !read.routes.contains_key(machine))
+            .filter(|machine| !away.contains(machine) && !read.routes.contains_key(machine))
             .partition(|machine| read.down.contains(machine));
         if !reader_down.is_empty() {
             down_to_reader.add(reader_down, service.identity.clone());
@@ -568,7 +565,7 @@ fn judge(
         let mut waiting = Vec::new();
         for unacked in read
             .unacked(|routed| serving.is_subset(routed) && routed.is_disjoint(&retired))
-            .filter(|unacked| !down.contains(&unacked.machine()))
+            .filter(|unacked| !away.contains(&unacked.machine()))
         {
             match unacked {
                 Unacked::Stale(machine) => waiting.push(check.name(&machine)),
@@ -620,12 +617,12 @@ fn stale_addresses(
         MachineId,
         BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>,
     >,
-    down: &BTreeSet<MachineId>,
+    away: &BTreeSet<MachineId>,
     subnets: &[(Ipv4Net, bool)],
 ) -> BTreeMap<MachineId, BTreeSet<ContainerAddress>> {
     let reported: BTreeMap<ContainerId, ContainerAddress> = serving_containers(&service.containers)
         .iter()
-        .filter(|serving| !down.contains(&serving.as_observation().machine_id))
+        .filter(|serving| !away.contains(&serving.as_observation().machine_id))
         .map(|serving| (serving.as_observation().container_id, serving.address()))
         .collect();
     let listed: BTreeSet<ContainerId> = service
@@ -647,7 +644,7 @@ fn stale_addresses(
     };
     routed
         .iter()
-        .filter(|(machine, _)| !down.contains(machine))
+        .filter(|(machine, _)| !away.contains(machine))
         .filter_map(|(machine, routed)| {
             let stale: BTreeSet<ContainerAddress> = routed
                 .get(&service.identity)?
@@ -691,26 +688,34 @@ fn stale_address(
     )
 }
 
-/// A Down Server. One that never arrived holds no copies, and one whose join is still under
-/// way looks the same, so the command that forgets it comes only with that condition.
-fn down_attention(observed: &MachineObservation) -> Attention {
-    let message = if observed.unarrived() {
-        format!(
-            "Hasn't joined and may still be joining. Once that Server is deleted or won't join, \
-             take it out with `{}`.",
-            crate::ui::pasteable(&crate::enrollment::output::forget_unarrived(
-                observed.machine.id
-            ))
+fn away_attention(observed: &MachineObservation) -> Attention {
+    let (reason, message) = if observed.unarrived() {
+        (
+            "machine_joining",
+            format!(
+                "Hasn't joined and may still be joining. Once that Server is deleted or won't join, \
+                 take it out with `{}`.",
+                crate::ui::pasteable(&crate::enrollment::output::forget_unarrived(
+                    observed.machine.id
+                ))
+            ),
+        )
+    } else if observed.membership == MembershipObservation::Down {
+        (
+            "machine_down",
+            "Down. Its copies serve again once it's back.".to_owned(),
         )
     } else {
-        "Down. Its copies serve again once it's back.".to_owned()
+        (
+            "machine_unknown",
+            "Unknown to the Server status asked. It may still be joining.".to_owned(),
+        )
     };
-    // No `next`, not the one obvious command: a join still under way looks the same.
     Attention::new(
-        Some(Subject::Down {
+        Some(Subject::Away {
             machine: observed.machine.name.clone(),
         }),
-        "machine_down",
+        reason,
         message,
     )
 }
@@ -787,14 +792,14 @@ fn just_restarted(copy: &ContainerObservation, now: SystemTime) -> Option<(i64, 
 /// copy Docker just restarted does not count as serving.
 fn shortfall<'service>(
     service: &'service ServiceObservation,
-    down: &BTreeSet<MachineId>,
+    away: &BTreeSet<MachineId>,
     complete: bool,
     now: SystemTime,
 ) -> Option<(usize, usize, Vec<&'service ContainerObservation>)> {
     let up: Vec<&ServiceContainer> = service
         .containers
         .iter()
-        .filter(|copy| !down.contains(&copy.as_observation().machine_id))
+        .filter(|copy| !away.contains(&copy.as_observation().machine_id))
         .collect();
     let serving: BTreeSet<ContainerId> = serving_containers(up.iter().copied())
         .iter()
@@ -848,12 +853,12 @@ impl Check {
     fn not_serving(
         &self,
         service: ServiceObservation,
-        down: &BTreeSet<MachineId>,
+        away: &BTreeSet<MachineId>,
         complete: bool,
         now: SystemTime,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
-        let (serving, wanted, kept) = shortfall(&service, down, complete, now)?;
+        let (serving, wanted, kept) = shortfall(&service, away, complete, now)?;
         let states: Vec<String> = kept
             .iter()
             .map(|copy| {
@@ -898,10 +903,8 @@ impl Check {
         )
     }
 
-    /// A Down Server's copies or anything else the check could not see leaves it partial.
-    /// Skipping it while a deploy runs is on purpose, not a gap.
     fn partial(&self) -> bool {
-        self.unchecked_down
+        self.away_may_hold_copies
             || self
                 .unseen
                 .iter()
@@ -914,7 +917,7 @@ impl Check {
     fn left_pending(
         &self,
         service: &ServiceObservation,
-        down: &BTreeSet<MachineId>,
+        away: &BTreeSet<MachineId>,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let mut left: Vec<&ContainerObservation> = service
@@ -922,8 +925,7 @@ impl Check {
             .iter()
             .map(ServiceContainer::as_observation)
             .filter(|copy| {
-                // A copy with no recorded rotation predates rotations, and deploys keep it.
-                copy.rotation == Some(CopyRotation::Pending) && !down.contains(&copy.machine_id)
+                copy.rotation == Some(CopyRotation::Pending) && !away.contains(&copy.machine_id)
             })
             .collect();
         if left.is_empty() {

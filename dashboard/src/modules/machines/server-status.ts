@@ -41,6 +41,9 @@ const RANK = { offline: 0, unknown: 1, building: 2, online: 2 } satisfies Record
 /** Offline and Unknown need someone; a Server that is building is online. */
 export const needsAttention = (status: ServerStatus) => RANK[status] < RANK.online;
 
+export const unconfirmedServers = (machines: readonly (StatusEvidence & Pick<RuntimeMachineRecord, "id">)[]): ReadonlySet<string> =>
+  new Set(machines.filter((machine) => needsAttention(serverStatus(machine))).map((machine) => machine.id));
+
 /** Servers that need someone come first, then by name. */
 export function sortServers<T extends { name: string; status: ServerStatus }>(servers: readonly T[]): T[] {
   return [...servers].sort((left, right) =>

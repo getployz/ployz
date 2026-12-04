@@ -84,7 +84,7 @@ pub(in crate::handlers) enum Subject {
         service: QualifiedService,
         copies: Vec<NotServingCopy>,
     },
-    Down {
+    Away {
         machine: MachineName,
     },
     DiskFull {

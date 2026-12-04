@@ -1431,7 +1431,7 @@ fn refused_location(
     let first = locations.peek()?.machine.name.clone();
     locations
         .all(|machine| {
-            machine.membership != ployz_core::MembershipObservation::Down
+            machine.invites_rpc()
                 && matches!(
                     spec.placement_eligibility_in_namespace(
                         &plan.namespace,
