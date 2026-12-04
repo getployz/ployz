@@ -40,6 +40,13 @@ pub struct MachineApi {
     proxy: MachineProxy,
     machine_id: MachineId,
     service: local::MachineService,
+    listener: Listener,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Listener {
+    Mesh,
+    Open,
 }
 
 /// Configure this Machine's Machine API before it becomes servable.
@@ -161,6 +168,7 @@ fn wrap(service: local::MachineService) -> MachineApi {
         proxy,
         machine_id,
         service,
+        listener: Listener::Mesh,
     }
 }
 
@@ -199,6 +207,12 @@ impl Service<http::Request<Body>> for MachineApi {
 }
 
 impl MachineApi {
+    #[must_use]
+    pub fn on_listener(mut self, listener: Listener) -> Self {
+        self.listener = listener;
+        self
+    }
+
     fn serve(
         &mut self,
         mut request: http::Request<Body>,
@@ -207,7 +221,7 @@ impl MachineApi {
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
         else {
-            return match refuse_local(&mut request) {
+            return match refuse_local(&mut request, self.listener) {
                 None => self.proxy.call(request),
                 Some(refused) => Box::pin(async { Ok(refused) }),
             };
@@ -235,21 +249,30 @@ impl MachineApi {
 
 /// The refusal of a call that arrived over this Server's local socket or a mesh connection,
 /// or else the call marked with the scope it is served at.
-///
-/// A daemon that advertises `ployz.machine.enforced.v1` never gives a mesh caller Full scope:
-/// only this Server's local socket and a Device's own connection make Full calls, which is
-/// what the trusted snapshot rests on.
-fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body>> {
+fn refuse_local(
+    request: &mut http::Request<Body>,
+    listener: Listener,
+) -> Option<http::Response<Body>> {
     let local = request
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
-    let provenance =
-        if local && Provenance::of_headers(request.headers()).scope() == ManagementScope::Full {
-            Provenance::new(ManagementScope::Full, false)
-        } else {
-            Provenance::new(ManagementScope::Operator, false)
-        };
+    let set_device = request.uri().path() == op::SetDevice::PATH;
+    let relayed = strip_relay_mark(request, local, listener);
+    let headers = request.headers_mut();
+    let full =
+        relayed || (local && Provenance::of_headers(headers).scope() == ManagementScope::Full);
+    if local && full && set_device {
+        headers.insert(
+            ployz_core::LOCAL_RELAY_HEADER,
+            http::HeaderValue::from_static("1"),
+        );
+    }
+    let provenance = if full {
+        Provenance::new(ManagementScope::Full, false)
+    } else {
+        Provenance::new(ManagementScope::Operator, false)
+    };
     if !local && request.uri().path() == op::SetManagementClient::PATH {
         return Some(
             ployz_core::rpc::hinted_status(
@@ -261,7 +284,10 @@ fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body
         );
     }
     provenance.stamp(request.headers_mut());
-    if !local && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full) {
+    if !local
+        && !relayed
+        && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full)
+    {
         let capability =
             ployz_core::capability_of(request.uri().path()).expect("catalogued Full route");
         return Some(ployz_core::rpc::hinted_status(
@@ -274,6 +300,17 @@ fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body
     refuse_scope(request.uri().path(), provenance.scope())
 }
 
+fn strip_relay_mark(request: &mut http::Request<Body>, local: bool, listener: Listener) -> bool {
+    let set_device = request.uri().path() == op::SetDevice::PATH;
+    let headers = request.headers_mut();
+    let marked = headers.remove(ployz_core::LOCAL_RELAY_HEADER).is_some();
+    marked
+        && !local
+        && listener == Listener::Mesh
+        && set_device
+        && !headers.contains_key(ployz_core::CLOUD_ROUTED_HEADER)
+}
+
 /// The refusal of a call over a Management connection that `remote` authenticated, or else
 /// the call marked as Cloud routed at the scope its Device slot gives it.
 async fn refuse_remote(
@@ -281,6 +318,7 @@ async fn refuse_remote(
     remote: ployz_core::ClientKey,
     request: &mut http::Request<Body>,
 ) -> Option<http::Response<Body>> {
+    request.headers_mut().remove(ployz_core::LOCAL_RELAY_HEADER);
     let local = service.local();
     let verification = request.uri().path() == op::DescribeContract::PATH;
     // Negotiation is read-only: Cloud must save a verified candidate before
@@ -362,3 +400,7 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
         .into_http(),
     )
 }
+
+#[cfg(test)]
+#[path = "relay_tests.rs"]
+mod relay_tests;
