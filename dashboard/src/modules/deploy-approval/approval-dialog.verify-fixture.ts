@@ -547,3 +547,14 @@ export const THREE_SERVICES: VersionsDraft = {
     }
   ]
 };
+
+export const NEW_SOURCE: VersionsDraft = {
+  ...NEW_SERVICE,
+  summaries: NEW_SERVICE.summaries.map((summary) => ({
+    ...summary,
+    source: {
+      repository: "acme/postgres",
+      source: { repository_id: 4243, repository: "acme/postgres", git_ref: "main", commit: "fb91d1365a9a917736dbcba6200ed9e082bd9958", policy: "0".repeat(64) },
+    },
+  })),
+};
