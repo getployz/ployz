@@ -91,10 +91,9 @@ pub enum ContainerWant {
         container: RunTarget,
         rotation: RunRotation,
         /// The Deploy run this start is part of, or a `New` copy's `deployment_id` when
-        /// unset. A Machine advertising [`crate::RESTORE_HANDOFF_CAPABILITY`] refuses it
-        /// once a Restore refused that run. A start with no run is a person's: `In`'s `run`
-        /// then only names the run holding the copy, and the start is refused while a
-        /// Restore of the copy is open. An older Machine ignores it.
+        /// unset. The Machine refuses it once a Restore refused that run. A start with no
+        /// run is a person's: `In`'s `run` then only names the run holding the copy, and the
+        /// start is refused while a Restore of the copy is open.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         run: Option<crate::DeploymentLogId>,
@@ -104,11 +103,9 @@ pub enum ContainerWant {
         drain: crate::Drain,
         #[serde(default)]
         stop: crate::StopOptions,
-        /// The Deploy run this stop is part of. A Machine advertising
-        /// [`crate::RESTORE_HANDOFF_CAPABILITY`] refuses it once a Restore refused that run,
-        /// and keeps the run's hand-off of the copy. A stop with no run is a person's: it
-        /// ends any hand-off of the copy, so no Restore starts it again. An older Machine
-        /// ignores it.
+        /// The Deploy run this stop is part of. The Machine refuses it once a Restore refused
+        /// that run, and keeps the run's hand-off of the copy. A stop with no run is a
+        /// person's: it ends any hand-off of the copy, so no Restore starts it again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         run: Option<crate::DeploymentLogId>,
@@ -136,10 +133,9 @@ pub enum ContainerWant {
         run: crate::DeploymentLogId,
         /// The rotation the caller read; `None` checks nothing.
         expect: Option<crate::CopyRotation>,
-        /// The slot of the copy that takes this one's place in a stop-first Deploy. A
-        /// Machine advertising [`crate::RESTORE_HANDOFF_CAPABILITY`] marks the hand-off
-        /// in the write of Held, so a Restore of `run` can put the copy back. A want the
-        /// copy already meets marks nothing. An older Machine ignores it.
+        /// The slot of the copy that takes this one's place in a stop-first Deploy. The
+        /// Machine marks the hand-off in the write of Held, so a Restore of `run` can put
+        /// the copy back. A want the copy already meets marks nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         handoff: Option<SlotKey>,

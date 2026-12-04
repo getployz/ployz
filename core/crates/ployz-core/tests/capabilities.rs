@@ -342,7 +342,7 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     ),
     (
         "ployz.container.restore-handoff.v1",
-        "gated: nothing calls a Restore yet; a caller sends one only to a Server that advertises it, and an older daemon refuses the unknown call. An older daemon ignores a Held want's `handoff`, so it marks nothing a Restore would need",
+        "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.machine.join.device-approval.v1",
