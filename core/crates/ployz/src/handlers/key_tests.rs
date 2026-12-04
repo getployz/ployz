@@ -167,6 +167,7 @@ fn a_rotation_carries_only_versions_that_check_under_the_old_key() {
     let running = |statement| Running {
         spec: Box::new(spec()),
         pin: None,
+        built: None,
         versions: vec![statement],
     };
     let carried = verified(
@@ -219,6 +220,7 @@ fn a_rotation_run_again_redeploys_until_its_own_redeploy_applied() {
     let running = Running {
         spec: Box::new(spec()),
         pin: None,
+        built: None,
         versions: vec![resigned, version_by(&ci(), &spec())],
     };
     let carries = |applied: &Applied| {
@@ -249,6 +251,7 @@ fn ci_deploy(n: u64, namespace: &Namespace) -> Running {
         versions: vec![version_in(&ci(), &spec, namespace.clone())],
         spec: Box::new(spec),
         pin: None,
+        built: None,
     }
 }
 

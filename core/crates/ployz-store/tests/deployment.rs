@@ -10155,6 +10155,7 @@ fn posted(
             image: image.to_owned(),
         }),
         births: Default::default(),
+        source: None,
     }
 }
 
@@ -10579,6 +10580,7 @@ fn a_key_that_signs_only_the_service_it_deploys_ships_a_service_it_references_un
                 image: P2.to_owned(),
             }),
             births: Default::default(),
+            source: None,
         };
         store
             .write_trusted(
@@ -10644,6 +10646,7 @@ fn a_retry_of_a_rotation_recreates_what_the_rotation_did() {
                         image: P2.to_owned(),
                     }),
                     births: Default::default(),
+                    source: None,
                 }],
                 recreate: vec![web.clone()],
                 rule: None,
@@ -10803,6 +10806,7 @@ fn a_deploy_keeps_only_versions_of_its_own_services_and_never_replaces_a_kept_on
         statement: statement((namespace, service), digest, at),
         pin: None,
         births: Default::default(),
+        source: None,
     };
     for refused in [
         vec![version("shop-staging", "web")],
@@ -11033,6 +11037,7 @@ fn signed_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
             image: P1.to_owned(),
         }),
         births: birth::carried(&web, &minted),
+        source: None,
     }
 }
 
@@ -11292,6 +11297,7 @@ fn a_runner_sends_a_ci_edit_with_the_version_a_person_approved_that_it_names() {
                 image: P2.to_owned(),
             }),
             births: Default::default(),
+            source: None,
         }],
     );
 
@@ -11358,6 +11364,7 @@ fn edits_of_the_same_digest_never_crowd_out_the_version_a_person_approved() {
                 statement,
                 pin: root.pin.clone(),
                 births: Default::default(),
+                source: None,
             }],
         );
     }

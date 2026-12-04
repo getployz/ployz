@@ -99,6 +99,48 @@ async fn an_edit_carries_the_parentless_version_it_edits() {
     );
 }
 
+/// A Server admits a creation of the image it built from a signed source only with the
+/// versions that sign the source's image token, and the build that binds the two.
+#[tokio::test]
+async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_the_build() {
+    use ployz_core::authority::{
+        BuiltImageDigest, CommitSha, PolicyDigest, SignedSource, SourceBuildMac, SourceBuilt,
+    };
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let source = SignedSource {
+        repository_id: 42,
+        git_ref: "main".to_owned(),
+        commit: CommitSha::parse(&"a".repeat(40)).unwrap(),
+        policy: PolicyDigest::from_bytes([7; 32]),
+    };
+    let image = BuiltImageDigest::parse(&format!("sha256:{}", "b1".repeat(32))).unwrap();
+    let built = SourceBuilt {
+        source: source.clone(),
+        image,
+        mac: SourceBuildMac::from_bytes([1; 32]),
+    };
+    let mut signed = requested(ServiceMode::Global);
+    signed.container.image = source.image().unwrap();
+    let version = version(PayloadDigest::of(&signed, &namespace).unwrap());
+    let mut approvals = Approvals::signed(vec![version.clone()], RuleProofs::default());
+    approvals.note_source_built(
+        ployz_core::ServiceName::parse("api").unwrap(),
+        built.clone(),
+    );
+
+    let mut runs = signed.clone();
+    runs.container.image = format!("ployz-build/api@{image}");
+    let carried = approvals.carried(&want_of(runs, &namespace)).await;
+    assert_eq!(carried.versions, vec![version]);
+    assert_eq!(carried.source_built, Some(built));
+
+    let mut other = signed;
+    other.container.image = format!("ployz-build/api@sha256:{}", "b2".repeat(32));
+    let carried = approvals.carried(&want_of(other, &namespace)).await;
+    assert!(carried.versions.is_empty());
+    assert_eq!(carried.source_built, None);
+}
+
 /// A drain recreates a free Container on another Server with the Free receipt its Build
 /// gave for the image the copy runs. Without it the Server would have to pull that image,
 /// which no registry holds.

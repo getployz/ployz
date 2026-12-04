@@ -64,8 +64,9 @@ pub(crate) use session::Refusal;
 use session::Session;
 
 /// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
-/// and the rule's proof that approve it, and for an unsigned creation of a Free Build's
-/// image, that image's Free receipt.
+/// and the rule's proof that approve it, for an unsigned creation of a Free Build's
+/// image, that image's Free receipt, and for a creation of an image a Server built from a
+/// signed source, that build.
 #[derive(Default)]
 pub struct Carried {
     /// A rule's proof, with the login of what's applied for a registry rule: one value, so
@@ -73,6 +74,7 @@ pub struct Carried {
     pub rule: Option<ployz_core::authority::KeptRule>,
     pub versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
     pub free: Option<ployz_core::FreeReceipt>,
+    pub source_built: Option<ployz_core::authority::SourceBuilt>,
 }
 
 /// Reply timeout for mutations on a live Machine, which may be mid-Deploy and
@@ -1130,6 +1132,7 @@ impl Client {
                 crate::build::admit_free(self, target, &new.slot.service).await?;
             }
             new.free_receipt = carried.free;
+            new.source_built = carried.source_built;
         }
         Ok(EnsureContainerRequest {
             want,
