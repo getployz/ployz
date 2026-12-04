@@ -75,7 +75,7 @@ jobs:
   build:
     runs-on: ${{ inputs.runner }}
     steps:
-      - uses: getployz/build@6f3b5a76ad939acfb605ba4070916e827a13cf2a
+      - uses: getployz/build@338f9275bb08e04068951e81ee81b2a82c383d5c
         with:
           build: ${{ inputs.build }}
           cloud: ${{ inputs.cloud }}
