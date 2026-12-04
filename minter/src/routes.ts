@@ -394,6 +394,7 @@ function runFields(run: unknown, operation: string) {
     event: field(run, "event", "string", operation),
     status: nullable(run, "status", "string", operation),
     conclusion: nullable(run, "conclusion", "string", operation),
+    attempt: field(run, "run_attempt", "number", operation),
   };
 }
 

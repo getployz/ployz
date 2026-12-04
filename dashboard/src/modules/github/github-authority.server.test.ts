@@ -342,6 +342,13 @@ describe("the App's authority held by the minter", () => {
     expect(githubLacksPermission(refused)).toBe(true);
   });
 
+  it("reads a run's attempt from the minter, so a completed push run is run again and followed", async () => {
+    const run = { id: 9001, url: "https://github.com/acme/web/actions/runs/9001", head_sha: HEAD, event: "push", status: "completed", attempt: 2 };
+    serve(({ url }) => Response.json(url.pathname === "/v1/runs" ? { runs: [run] } : { ...run, conclusion: "success" }));
+    expect((await viaMinter((authority) => authority.buildRuns({ installationId: 7, repositoryId: 42, headSha: HEAD, event: "push" })))[0]?.attempt).toBe(2);
+    expect((await viaMinter((authority) => authority.buildRun({ installationId: 7, repositoryId: 42, runId: 9001 }))).attempt).toBe(2);
+  });
+
   it("asks the minter to run a build again, and reads its refusal as a refusal", async () => {
     const sent = serve(() => Response.json({}));
     await viaMinter((authority) => authority.rerunBuild({ installationId: 7, repositoryId: 42, runId: 9001 }));

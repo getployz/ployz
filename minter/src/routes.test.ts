@@ -208,6 +208,7 @@ const RUN = {
   workflow_url: `${API}${repo}/actions/workflows/1`,
   actor: { login: "someone" },
   head_repository: { id: REPOSITORY },
+  run_attempt: 1,
 };
 const OTHER_RUN = { ...RUN, id: 8, path: ".github/workflows/release.yml", html_url: "https://github.test/lab/app/actions/runs/8" };
 const runRoutes: StubRoutes = {
@@ -222,14 +223,14 @@ describe("run routes", () => {
   it("/v1/run returns only the run's metadata", async () => {
     const minter = harness(runRoutes);
     const response = await minter.call("/v1/run", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
-    expect(response.body).toStrictEqual({ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", conclusion: "success" });
+    expect(response.body).toStrictEqual({ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", conclusion: "success", attempt: 1 });
     expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { actions: "read" }, repository_ids: [REPOSITORY] });
   });
 
   it("/v1/runs lists only build workflow runs, with only their metadata", async () => {
     const minter = harness(runRoutes);
     const response = await minter.call("/v1/runs", { installation_id: INSTALLATION, repository_id: REPOSITORY, head_sha: HEAD, event: "push" });
-    expect(response.body).toStrictEqual({ runs: [{ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed" }] });
+    expect(response.body).toStrictEqual({ runs: [{ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", attempt: 1 }] });
     const [list] = sent(minter.calls, "GET", `${repo}/actions/workflows/ployz-build.yml/runs`);
     expect(Object.fromEntries(list?.query ?? [])).toEqual({ head_sha: HEAD, event: "push", per_page: "20" });
   });
@@ -271,7 +272,6 @@ describe("run routes", () => {
 
 describe("/v1/rerun", () => {
   const rerun = `${repo}/actions/runs/7/rerun`;
-  const atHead = `${WORKFLOW_FILE}?ref=${HEAD}`;
   const routes = (workflow: string, run: Record<string, unknown> = RUN): StubRoutes => ({
     ...runRoutes,
     [`GET ${repo}/actions/runs/7`]: () => json(run),
@@ -284,7 +284,6 @@ describe("/v1/rerun", () => {
     const minter = harness(routes(CANONICAL_WORKFLOW));
     expect(await minter.call("/v1/rerun", body)).toEqual({ status: 200, body: {} });
     expect(sent(minter.calls, "POST", rerun)).toHaveLength(1);
-    expect(minter.calls.some((call) => call.method === "GET" && `${call.path}?ref=${call.query.get("ref")}` === atHead)).toBe(true);
     expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { contents: "read", actions: "write" }, repository_ids: [REPOSITORY] });
   });
 

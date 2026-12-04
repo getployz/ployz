@@ -616,7 +616,9 @@ const minterInstallationSchema = Schema.Struct({ url: Schema.String, permissions
 const minterWorkflowSchema = Schema.Struct({
   full_name: Schema.String, default_branch: Schema.String, state: Schema.NullOr(Schema.String), digest: Schema.NullOr(Schema.String), canonical: Schema.Boolean,
 });
-const minterListedRunSchema = Schema.Struct({ id: githubIdSchema, url: Schema.String, head_sha: Schema.String, event: Schema.String, status: Schema.NullOr(Schema.String) });
+const minterListedRunSchema = Schema.Struct({
+  id: githubIdSchema, url: Schema.String, head_sha: Schema.String, event: Schema.String, status: Schema.NullOr(Schema.String), attempt: Schema.Number,
+});
 const minterRunsSchema = Schema.Struct({ runs: Schema.Array(minterListedRunSchema) });
 const minterRunSchema = Schema.Struct({ ...minterListedRunSchema.fields, conclusion: Schema.NullOr(Schema.String) });
 const minterDispatchSchema = Schema.Struct({ run_id: githubIdSchema, run_url: Schema.String, head_sha: Schema.String, workflow_ref: Schema.String });
@@ -724,10 +726,10 @@ export function makeGithubAuthorityMinter(minter: { readonly url: URL; readonly 
     buildRuns: (input) => post("/v1/runs", "list_push_runs", {
       installation_id: input.installationId, repository_id: input.repositoryId, head_sha: input.headSha, event: input.event,
     }, minterRunsSchema).pipe(Effect.map(({ runs }) => runs.map((run) => ({
-      id: run.id, url: run.url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: null,
+      id: run.id, url: run.url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: null, attempt: run.attempt,
     })))),
     buildRun: (input) => post("/v1/run", "fetch_run", { installation_id: input.installationId, repository_id: input.repositoryId, run_id: input.runId }, minterRunSchema).pipe(
-      Effect.map((run) => ({ id: run.id, url: run.url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: run.conclusion })),
+      Effect.map((run) => ({ id: run.id, url: run.url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: run.conclusion, attempt: run.attempt })),
     ),
     dispatchBuild: (input) => post("/v1/dispatch", "dispatch_workflow", {
       installation_id: input.installationId, repository_id: input.repositoryId, branch: input.branch, inputs: input.inputs,
