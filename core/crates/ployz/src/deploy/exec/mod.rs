@@ -383,6 +383,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                     }))
                 }
                 Action::Publish(group, service) => {
+                    let dependent_servers = schedule.dependent_servers_of(&service);
                     let service = QualifiedService::new(plan.namespace.clone(), service);
                     let new = records
                         .get(&group)
@@ -400,6 +401,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                             service: &service,
                             new,
                             old,
+                            dependent_servers,
                         };
                         let published = publish_group(
                             client,
@@ -580,7 +582,8 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
             Some(Done::Publish(group, service, published)) => {
                 let on: &[MachineId] = match &published {
                     Published::Unconfirmed(unconfirmed) => &unconfirmed.machines,
-                    Published::OutUnconfirmed { on, .. } => on,
+                    Published::DependentServersUnseen(machines)
+                    | Published::OutUnconfirmed { on: machines, .. } => machines,
                     Published::Listed
                     | Published::Gapped
                     | Published::Cancelled
@@ -616,6 +619,14 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                         let error = machine_error(
                             MachineAction::ReadRoutes,
                             RpcError::unavailable(shared.report.not_confirmed(&machines)),
+                        );
+                        ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
+                    }
+                    Published::DependentServersUnseen(machines) => {
+                        record.unread = true;
+                        let error = machine_error(
+                            MachineAction::ReadRoutes,
+                            RpcError::unavailable(shared.report.not_seen(&machines, &service)),
                         );
                         ledger.fail(group, row, error, None, Event::PublishUnconfirmed(group));
                     }
@@ -1330,6 +1341,10 @@ impl<'a> PlanFacts<'a> {
     /// life and no route lists them, so none is withdrawn, routed or waited on.
     fn routed(&self, service: &QualifiedService) -> bool {
         *service != QualifiedService::system_ingress()
+    }
+
+    fn publishes_hostname(&self, container_id: &ContainerId) -> bool {
+        !self.facts.without_hostname.contains(container_id)
     }
 
     /// The Service rollout removal `index` retires a copy of.

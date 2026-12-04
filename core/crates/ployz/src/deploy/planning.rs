@@ -137,6 +137,7 @@ pub(super) struct Facts {
     /// Machines whose Containers the plan's snapshot did not list.
     pub(super) unobserved_containers: BTreeSet<MachineId>,
     pub(super) serving: BTreeMap<QualifiedService, BTreeMap<ContainerId, MachineId>>,
+    pub(super) without_hostname: BTreeSet<ContainerId>,
     /// Machines whose Container listing went unanswered while the entry's path probes
     /// found large packets to them dropped, so a notice can give that cause.
     pub(super) dropped_large_packets: BTreeSet<MachineId>,
@@ -875,6 +876,12 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                         .insert(copy.container_id, copy.machine_id);
                     serving
                 }),
+            without_hostname: snapshot
+                .containers
+                .iter()
+                .filter(|copy| !copy.resolved_spec.publishes_hostname())
+                .map(|copy| copy.container_id)
+                .collect(),
             dropped_large_packets: snapshot
                 .listing_gaps()
                 .filter(|gap| gap.large_packets)

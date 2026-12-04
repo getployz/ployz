@@ -47,6 +47,8 @@ mod member_removal;
 #[cfg(test)]
 mod pool_ownership;
 #[cfg(test)]
+mod published_acks;
+#[cfg(test)]
 mod region_placement;
 #[cfg(test)]
 mod removal_marks;

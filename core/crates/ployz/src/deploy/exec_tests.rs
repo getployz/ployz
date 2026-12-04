@@ -1369,6 +1369,20 @@ impl CopyLifecycle for Scripted {
         }
     }
 
+    async fn containers_in_own_store(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, RpcError> {
+        Ok(self
+            .copies
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, copy)| copy.present)
+            .map(|(id, copy)| copy.proxied(id))
+            .collect())
+    }
+
     async fn ensure_container(
         &self,
         machine_id: &MachineId,
@@ -1760,7 +1774,11 @@ fn spec(
         "update": {
             "order": "start_first",
             "monitor_millis": monitor_millis,
-        }
+        },
+        "ports": [{
+            "mode": "ingress", "hostname": "api.example.com", "load_balancer_port": 443,
+            "container_port": 80, "http_protocol": "http",
+        }],
     }))
     .unwrap();
     spec.pre_deploy = hook_timeout_millis.map(|timeout_millis| ployz_core::PreDeployHook {

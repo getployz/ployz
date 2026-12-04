@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
     ContainerId, ContainerRefusal, DeployWarning, ExecutionError, MachineAction, MachineId,
-    MachineName, QualifiedService, RpcError, RpcErrorCode,
+    MachineName, QualifiedService, RpcError, RpcErrorCode, ServiceName,
 };
 
 use super::machine_error;
@@ -114,6 +114,14 @@ impl<'a> Report<'a> {
         format!(
             "{}{causes}",
             unconfirmed.left_reason(|id| self.machine_name(id))
+        )
+    }
+
+    pub(super) fn not_seen(&self, machines: &[MachineId], service: &ServiceName) -> String {
+        let names: Vec<String> = machines.iter().map(|id| self.machine_name(id)).collect();
+        format!(
+            "{} did not see the new {service} copies in time",
+            names.join(", ")
         )
     }
 
