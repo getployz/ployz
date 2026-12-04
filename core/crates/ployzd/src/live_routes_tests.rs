@@ -21,8 +21,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Answer, AskError, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, Reading, Transport,
-    Waits, Watch,
+    Answer, AskError, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, READER_TTL, Reading,
+    Transport, Waits, Watch,
 };
 use crate::ingress::PublishedRoutes;
 
@@ -474,6 +474,112 @@ async fn each_out_judges_only_reads_sent_after_it_was_asked() {
         "the earlier Out's answer is not this one's: {heard:?}"
     );
     assert_eq!(Instant::now(), start + READ_BOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_idle_past_its_lifetime_starts_over() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let waits = Waits::new(live);
+    let asking = |token| RouteQuestion {
+        token,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1)])),
+        satisfied: BTreeSet::new(),
+        budget_ms: 60_000,
+    };
+
+    let [(token, _)] = waits
+        .read(vec![asking(None)], &[proxy], Duration::from_secs(1))
+        .await
+        .try_into()
+        .unwrap();
+    tokio::time::sleep(READER_TTL + Duration::from_millis(1)).await;
+    let [(again, _)] = waits
+        .read(vec![asking(Some(token))], &[proxy], Duration::from_secs(1))
+        .await
+        .try_into()
+        .unwrap();
+
+    assert_ne!(
+        again, token,
+        "an idle wait ends {READER_TTL:?} after its last poll"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_poll_dropped_before_it_returns_ends_its_wait_and_its_read() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Hangs);
+    let waits = Waits::new(live.clone());
+    let question = RouteQuestion {
+        token: None,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1)])),
+        satisfied: BTreeSet::new(),
+        budget_ms: 60_000,
+    };
+
+    let proxies = [proxy];
+    tokio::select! {
+        _ = waits.read(vec![question], &proxies, READ_BOUND) => panic!("the proxy hangs"),
+        () = fake.asked(1) => {}
+    }
+    tokio::task::yield_now().await;
+
+    assert_eq!(fake.state.lock().unwrap().dropped, [Instant::now()]);
+    assert!(live.shared.lanes.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn proxies_answering_different_copies_are_read_again_while_the_wait_lasts() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let first = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let second = fake.add(MachineId::random(), 2, Some(routes(&[2])), Mode::Answers);
+    let waits = Waits::new(live);
+    let mut question = RouteQuestion {
+        token: None,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1), copy(2)])),
+        satisfied: BTreeSet::new(),
+        budget_ms: 60_000,
+    };
+    let [(token, _)] = waits
+        .read(
+            vec![question.clone()],
+            &[first, second],
+            Duration::from_secs(1),
+        )
+        .await
+        .try_into()
+        .unwrap();
+    question.token = Some(token);
+    question.satisfied = BTreeSet::from([first.id, second.id]);
+    fake.set(&second, |proxy| proxy.routes = Some(routes(&[1, 2])));
+
+    let start = Instant::now();
+    loop {
+        let [(_, heard)] = waits
+            .read(
+                vec![question.clone()],
+                &[first, second],
+                Duration::from_secs(1),
+            )
+            .await
+            .try_into()
+            .unwrap();
+        if answered_in(&heard[&second.id], &[1]) {
+            break;
+        }
+        assert!(
+            Instant::now() - start < Duration::from_secs(2),
+            "a satisfied proxy is still refreshed: {heard:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

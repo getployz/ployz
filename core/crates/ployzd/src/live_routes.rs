@@ -297,13 +297,16 @@ impl Watch {
             .collect()
     }
 
-    /// Whether every proxy has an answer and each one this reader isn't satisfied with
-    /// delivered a read since `since`.
-    fn settled(&self, since: &BTreeMap<MachineId, u64>) -> bool {
+    fn settled(&self, (asked, since): &(Instant, BTreeMap<MachineId, u64>)) -> bool {
         let fresh = self.lanes.iter().all(|(proxy, lane)| {
             let state = lock(&lane.state);
+            let refreshed = state
+                .newest
+                .as_ref()
+                .is_some_and(|read| read.sent + REFRESH > *asked);
             state.readers.get(&self.id).is_none_or(|reader| {
-                reader.satisfied || since.get(proxy).is_none_or(|was| reader.delivered > *was)
+                reader.satisfied && refreshed
+                    || since.get(proxy).is_none_or(|was| reader.delivered > *was)
             })
         });
         fresh && self.heard().values().all(|heard| *heard != Heard::Waiting)
@@ -330,6 +333,22 @@ impl Drop for Watch {
 }
 
 impl Lane {
+    fn alive(&self) -> bool {
+        let now = Instant::now();
+        lock(&self.state)
+            .readers
+            .values()
+            .any(|reader| now < reader.deadline)
+    }
+
+    fn polled(&self) -> bool {
+        let now = Instant::now();
+        lock(&self.state)
+            .readers
+            .values()
+            .any(|reader| reader.polls > 0 && now < reader.deadline)
+    }
+
     fn heard(&self, reader: u64) -> Heard {
         let state = lock(&self.state);
         let (Some(reader), Some(read)) = (state.readers.get(&reader), &state.newest) else {
@@ -385,20 +404,14 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
         }
         lock(&lane.state).sent = Some(now);
         let finished = {
-            let read = read(
-                &shared,
-                lane.proxy,
-                next.address,
-                &next.question,
-                now + bound,
-            );
+            let read = read(&shared, &lane, next.address, &next.question, now + bound);
             let mut read = std::pin::pin!(read);
             loop {
                 let wake = lane.wake.notified();
                 tokio::select! {
                     finished = &mut read => break Some(finished),
                     () = wake => {
-                        if lock(&lane.state).readers.is_empty() {
+                        if !lane.alive() {
                             break None;
                         }
                     }
@@ -473,15 +486,17 @@ fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Turn {
 
 async fn read(
     shared: &Shared,
-    proxy: MachineId,
+    lane: &Lane,
     address: SocketAddr,
     question: &Question,
     deadline: Instant,
 ) -> (Heard, bool) {
+    let proxy = lane.proxy;
     let direct = shared.transport.ask(address, None, question.clone());
     let relayed = match tokio::time::timeout_at(deadline, direct).await {
         Ok(Ok(answer)) => return (identified(proxy, answer), true),
         Ok(Err(AskError::Unanswered)) | Err(_) => return (Heard::Failed, false),
+        Ok(Err(AskError::Unreached)) if !lane.polled() => return (Heard::Failed, false),
         Ok(Err(AskError::Unreached)) => match relay(shared, proxy) {
             None => return (Heard::Failed, false),
             Some(relay) => {
@@ -535,6 +550,7 @@ struct Kept {
     waits: HashMap<u64, KeptWait>,
     next: u64,
     sweeping: bool,
+    swept: Arc<Notify>,
 }
 
 struct KeptWait {
@@ -552,9 +568,12 @@ impl KeptWait {
     }
 }
 
+/// A poll in flight. A poll that returns leaves its readers idle for the next one;
+/// one dropped before it returns, or that ran into its deadline, ends them.
 struct Polling {
     kept: Arc<Mutex<Kept>>,
     readers: Vec<u64>,
+    returned: bool,
 }
 
 impl Drop for Polling {
@@ -562,13 +581,25 @@ impl Drop for Polling {
         let mut kept = lock(&self.kept);
         let now = Instant::now();
         for reader in &self.readers {
-            if let Some(wait) = kept.waits.get_mut(reader) {
-                wait.watch.polled(false);
-                if wait.watch.polls == 0 {
-                    wait.idle_since = Some(now);
+            let ended = match kept.waits.get_mut(reader) {
+                Some(wait) if self.returned && now < wait.until => {
+                    wait.watch.polled(false);
+                    if wait.watch.polls == 0 {
+                        wait.idle_since = Some(now);
+                    }
+                    false
                 }
+                Some(wait) => {
+                    wait.watch.polled(false);
+                    wait.watch.polls == 0
+                }
+                None => false,
+            };
+            if ended {
+                kept.waits.remove(reader);
             }
         }
+        kept.swept.notify_one();
     }
 }
 
@@ -588,15 +619,18 @@ impl Waits {
         within: Duration,
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
         let readers = self.start(questions, proxies);
+        let asked = Instant::now();
         let since: Vec<_> = {
             let kept = lock(&self.kept);
             readers
                 .iter()
                 .map(|reader| {
-                    kept.waits
+                    let delivered = kept
+                        .waits
                         .get(reader)
                         .map(|wait| wait.watch.delivered())
-                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    (asked, delivered)
                 })
                 .collect()
         };
@@ -677,6 +711,7 @@ impl Waits {
         Polling {
             kept: Arc::clone(&self.kept),
             readers: readers.to_vec(),
+            returned: false,
         }
     }
 
@@ -686,7 +721,7 @@ impl Waits {
         within: Duration,
         done: impl Fn(&[u64]) -> bool,
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
-        let _polling = self.polling(&readers);
+        let mut polling = self.polling(&readers);
         let until = {
             let kept = lock(&self.kept);
             readers
@@ -710,6 +745,7 @@ impl Waits {
                     .unzip()
             };
             if done(&readers) || Instant::now() >= end {
+                polling.returned = true;
                 return readers
                     .iter()
                     .zip(heard)
@@ -753,9 +789,9 @@ impl Waits {
             .filter(|token| token.observer == self.observer)
             .map(|token| token.reader)
             .filter(|reader| {
-                kept.waits
-                    .get(reader)
-                    .is_some_and(|wait| wait.service == service && wait.asked == asked)
+                kept.waits.get(reader).is_some_and(|wait| {
+                    now < wait.ends() && wait.service == service && wait.asked == asked
+                })
             });
         let reader = reused.unwrap_or_else(|| {
             let reader = kept.next;
@@ -786,11 +822,14 @@ impl Waits {
                     .satisfied(&proxy.id, satisfied.contains(&proxy.id));
             }
         }
+        kept.swept.notify_one();
         reader
     }
 
     async fn sweep(self) {
         loop {
+            let swept = Arc::clone(&lock(&self.kept).swept);
+            let woken = swept.notified();
             let next = {
                 let mut kept = lock(&self.kept);
                 let now = Instant::now();
@@ -805,7 +844,10 @@ impl Waits {
                     .min()
                     .unwrap_or(now + READER_TTL)
             };
-            tokio::time::sleep_until(next).await;
+            tokio::select! {
+                () = tokio::time::sleep_until(next) => {}
+                () = woken => {}
+            }
         }
     }
 }
