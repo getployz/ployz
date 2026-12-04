@@ -14,8 +14,9 @@ use super::{
     deploy::{content_addressed, placement_signed},
     keys::Signed,
     proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind},
-    rule::{Builder, RegistrySource, RuleId, RuleSource},
+    rule::{Builder, CommitSha, RegistrySource, RuleId, RuleSource},
     rule_draft::{RuleImageView, RuleSourceView, SourceSummary},
+    source::{ReviewedSource, SignedSource, SourceError},
 };
 use crate::{
     DeviceKey, MachineId, Namespace, OperationId, RequestedServiceSpec, SealingPublicKey,
@@ -47,6 +48,19 @@ pub struct VersionsAsked {
     /// signer's tap may sign one.
     #[serde(default)]
     pub source: Option<SourceAsked>,
+    /// Where each Git Service of `services` builds from, with the commit the review shows.
+    /// One the Source step's rule covers builds under it; any other is signed as a source.
+    #[serde(default)]
+    pub commits: Vec<CommitAsked>,
+}
+
+/// A Git Service's source as the Store relays it, and its branch's latest commit as Cloud
+/// last saw it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommitAsked {
+    pub source: RuleSourceView,
+    pub commit: CommitSha,
 }
 
 /// What a Source step drafts its rule from, as the Store relays it for the revision the
@@ -101,15 +115,15 @@ pub struct PushImages {
 }
 
 impl SourceAsked {
-    /// The rule the tap signs as its step at `place`, or none when the kept rule still
-    /// approves every Service a push deploys on every Server it may place one on. A rule
-    /// the person ended stays ended: only turning it on again signs one.
-    fn draft(
+    /// The rule the tap signs as its Source step, with the basis it was drafted from, or
+    /// none when the kept rule still approves every Service a push deploys on every Server
+    /// it may place one on. A rule the person ended stays ended: only turning it on again
+    /// signs one.
+    fn rule(
         self,
         (cluster, namespace, volumes): (SealingPublicKey, &Namespace, &PlannedVolumes),
         (issued_at, seed): (Timestamp, &[u8; 16]),
-        place: ProposalRef,
-    ) -> Result<Option<RuleDraft>, RuleDraftError> {
+    ) -> Result<Option<(AutoDeployRule, RuleBasis)>, RuleDraftError> {
         let mut basis = RuleBasis {
             namespace: namespace.clone(),
             rule: self.rule,
@@ -142,11 +156,7 @@ impl SourceAsked {
             issued_at,
             signer: SignerKey::Passkey(super::OwnPrompt::Passkey),
         };
-        let Some(mut rule) = source_rule(&mut basis, terms, self.on.as_ref())? else {
-            return Ok(None);
-        };
-        rule.proposal = Some(place);
-        Ok(Some(rule.drafted(&basis)?))
+        Ok(source_rule(&mut basis, terms, self.on.as_ref())?.map(|rule| (rule, basis)))
     }
 }
 
@@ -431,6 +441,10 @@ pub struct VersionStep {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tag: Option<String>,
+    /// The source a Server builds, when `image` is its token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<SignedSource>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -443,6 +457,10 @@ pub enum DraftError {
     Unpinned(ServiceName),
     #[error("The digest pinned for {0} names another image. Nothing signed.")]
     OtherImage(ServiceName),
+    #[error("No commit of {0}'s branch is known yet. Try again in a moment.")]
+    NoCommit(ServiceName),
+    #[error(transparent)]
+    Source(#[from] SourceError),
     #[error(transparent)]
     Birth(#[from] BirthError),
     #[error("A version has no canonical form. Nothing signed.")]
@@ -454,24 +472,57 @@ pub enum DraftError {
 impl VersionsAsked {
     /// One first version of each Service, which forgets nothing, signed at `issued_at` as
     /// one step of a bundle a passkey answers, in the order the lines show them, then the
-    /// automatic deploy rule's Source step when `source` asks for one. None when only a
-    /// Source was asked for and the kept rule still approves it.
+    /// automatic deploy rule's Source step when `source` asks for one. A Git Service that
+    /// rule covers builds under it and gets no version; any other is signed as the source
+    /// `commits` names for it. None when only a Source was asked for and the kept rule
+    /// still approves it.
     ///
     /// # Errors
     /// Refuses before any bundle: no Service and no Source, one listed twice, a tag with no
-    /// pin, a pin that isn't the tag itself `@sha256:` and 64 hex digits, a Volume from
-    /// another Environment, a rule that can't be drafted, or a body with no canonical form.
+    /// pin, a pin that isn't the tag itself `@sha256:` and 64 hex digits, a Git Service with
+    /// no commit or a disconnected branch, a Volume from another Environment, a rule that
+    /// can't be drafted, or a body with no canonical form.
     pub fn draft(self) -> Result<Option<VersionsDraft>, DraftError> {
         if self.services.is_empty() && self.source.is_none() {
             return Err(DraftError::Empty);
         }
+        let Self {
+            mut services,
+            against,
+            source,
+            commits,
+            ..
+        } = self;
+        let namespace = &self.namespace;
+        let rule = match source {
+            Some(asked) => asked.rule(
+                (self.cluster, namespace, &self.volumes),
+                (self.issued_at, &self.seed),
+            )?,
+            None => None,
+        };
+        if let Some((rule, _)) = &rule {
+            services.retain(|spec| {
+                !crate::is_built_image(&spec.container.image) || rule.service(&spec.name).is_none()
+            });
+        }
         let mut pins = BTreeMap::new();
+        let mut sources = BTreeMap::new();
         let mut seen = BTreeSet::new();
-        for spec in &self.services {
+        for spec in &services {
             if !seen.insert(&spec.name) {
                 return Err(DraftError::Twice(spec.name.clone()));
             }
             let image = &spec.container.image;
+            if crate::is_built_image(image) {
+                let asked = (commits.iter())
+                    .find(|asked| asked.source.service == spec.name)
+                    .ok_or_else(|| DraftError::NoCommit(spec.name.clone()))?;
+                let source = SignedSource::of(&asked.source, spec, asked.commit)?;
+                let repository = asked.source.repository.clone();
+                sources.insert(spec.name.clone(), ReviewedSource { repository, source });
+                continue;
+            }
             if content_addressed(image) {
                 continue;
             }
@@ -487,13 +538,6 @@ impl VersionsAsked {
             }
             pins.insert(spec.name.clone(), pin.clone());
         }
-        let Self {
-            mut services,
-            against,
-            source,
-            ..
-        } = self;
-        let namespace = &self.namespace;
         let minted = birth::mint(
             &mut services,
             (namespace, &self.volumes),
@@ -511,12 +555,11 @@ impl VersionsAsked {
                 held: Some(&held),
             }),
         };
-        let approved = ApprovedChange::of(&services, namespace, &pins, &mounts).map_err(
-            |error| match error {
+        let approved = ApprovedChange::of(&services, namespace, (&pins, &sources), &mounts)
+            .map_err(|error| match error {
                 super::deploy::ChangeError::Digest(error) => DraftError::Canonical(error),
                 super::deploy::ChangeError::Mounts(error) => DraftError::Birth(error),
-            },
-        )?;
+            })?;
         let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
         let mut steps = Vec::new();
         let mut listed = Vec::new();
@@ -551,17 +594,20 @@ impl VersionsAsked {
                 births,
                 image: change.image.clone(),
                 tag: change.tag.clone(),
+                source: change
+                    .source
+                    .as_ref()
+                    .map(|reviewed| reviewed.source.clone()),
             });
         }
-        let source = match source {
-            Some(asked) => asked.draft(
-                (self.cluster, namespace, &self.volumes),
-                (self.issued_at, &self.seed),
-                ProposalRef {
+        let source = match rule {
+            Some((mut rule, basis)) => {
+                rule.proposal = Some(ProposalRef {
                     operation: self.operation,
                     index: u32::try_from(listed.len()).unwrap_or(u32::MAX),
-                },
-            )?,
+                });
+                Some(rule.drafted(&basis)?)
+            }
             None => None,
         };
         if let Some(rule) = &source {

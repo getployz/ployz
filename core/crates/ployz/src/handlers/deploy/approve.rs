@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use clap::ArgMatches;
 use ployz_core::authority::{
-    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts, RuleId,
-    RuleSummary, RuleTerms, ServiceVersion, SignerKey, Timestamp, Unknown, birth,
+    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
+    ReviewedSource, RuleId, RuleSummary, RuleTerms, ServiceVersion, SignedSource, SignerKey,
+    Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
-    rule::Builder,
+    rule::{Builder, CommitSha},
     rule_draft::{RuleSourceView, renewed_platform},
     version_draft::{SourceNeed, source_need, source_rule},
 };
@@ -22,7 +23,7 @@ use ployz_core::{
 };
 use ployz_store::{
     EnvironmentRef, Parent, ParentQuery, PlanQuery, PostedVersion, RulePrior, RuleQuery, SavedRule,
-    TagPin,
+    SourcesQuery, TagPin,
 };
 use serde_json::json;
 
@@ -89,8 +90,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 ///
 /// # Errors
 /// Refuses before admission when the person declines the lines it shows, or no terminal
-/// can ask, when a Service it ships builds from source and no automatic deploy rule
-/// builds it, when a tag image can't be pinned
+/// can ask, when a Git Service it signs as a source has no commit Ployz Cloud saw, when a
+/// tag image can't be pinned
 /// (its registry wants credentials, can't be reached, or has no such tag), when no Server
 /// answers or reports the Cluster's key, when a Server's row says it can't check what this
 /// CLI signs, and
@@ -162,7 +163,8 @@ pub(in crate::handlers) fn sign(
         &enforcing,
         (signer, &seed, now),
     );
-    let mut target = signable(ruled.building(plan.target)?)?;
+    let mut target = ruled.building(plan.target)?.ok_or_else(unplanned)?;
+    let sources = sourced(store, environment, &ruled.sources, &target)?;
     let pins = pin_tags(matches, &target)?;
     let namespace = plan.namespace;
     let minted = birth::mint(&mut target, (&namespace, &plan.volumes), now, |name| {
@@ -205,13 +207,15 @@ pub(in crate::handlers) fn sign(
         }),
     };
     let approved =
-        ApprovedChange::of(&target, &namespace, &pins, &mounts).map_err(|error| match error {
-            ChangeError::Digest(error) => Error::command(error),
-            ChangeError::Mounts(error) => Error::caused(
-                RpcErrorCode::InvalidArgument,
-                "Can't sign this deploy",
-                error,
-            ),
+        ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts).map_err(|error| {
+            match error {
+                ChangeError::Digest(error) => Error::command(error),
+                ChangeError::Mounts(error) => Error::caused(
+                    RpcErrorCode::InvalidArgument,
+                    "Can't sign this deploy",
+                    error,
+                ),
+            }
         })?;
     show(&approved, flag(matches, "show-signed"));
     let forget_older = flag(matches, "forget-older");
@@ -276,6 +280,7 @@ pub(in crate::handlers) fn sign(
                     image: change.image.clone(),
                 }),
                 births,
+                source: (change.source.as_ref()).map(|reviewed| reviewed.source.clone()),
             })
         })
         .collect::<Result<_, Error>>()?;
@@ -322,7 +327,8 @@ struct Ruled {
 impl Ruled {
     /// The specs of `target` this Device signs a version of: all but the Git Services that
     /// build under the rule that stands once the Deploy is admitted. Any other Git Service
-    /// is refused before anything is signed: no Server would build it.
+    /// is signed as its source, which a Server builds, unless a rule the person ended still
+    /// covers it.
     fn building(
         &self,
         target: Option<Vec<RequestedServiceSpec>>,
@@ -330,25 +336,29 @@ impl Ruled {
         let Some(target) = target else {
             return Ok(None);
         };
-        let (built, signed): (Vec<_>, Vec<_>) = target.into_iter().partition(built);
         let standing = match &self.drafted {
             Some(drafted) => Some((&drafted.rule, true)),
             None => self.kept.as_ref().map(|kept| (kept, false)),
         };
-        for spec in &built {
+        let mut signed = Vec::new();
+        for spec in target {
             let name = &spec.name;
             let message = match (self.unread, standing) {
+                _ if !built(&spec) => {
+                    signed.push(spec);
+                    continue;
+                }
                 (Some(why), _) => {
                     format!("{why}, so {name} can't build under it. Nothing deployed.")
                 }
                 (None, Some((rule, drafted))) if self.approves(rule, drafted, name) => continue,
-                (None, Some((rule, _))) if rule.ended => format!(
+                (None, Some((rule, _))) if rule.ended && rule.service(name).is_some() => format!(
                     "Automatic deploys are off for {name}. Turn on Deploy every push to deploy it."
                 ),
-                (None, _) => format!(
-                    "No automatic deploy rule covers {name} as it stands, so your servers won't \
-                     build it. Turn on Deploy every push, then deploy again."
-                ),
+                (None, _) => {
+                    signed.push(spec);
+                    continue;
+                }
             };
             return Err(Error::detailed(
                 RpcErrorCode::InvalidArgument,
@@ -511,24 +521,38 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
             false => format!("{}  {}", summary.service, summary.changes.join(", ")),
         });
         let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
+        if let Some(reviewed) = &summary.source {
+            let source = &reviewed.source;
+            row(
+                "Source",
+                format!(
+                    "{} on {} at {}",
+                    reviewed.repository,
+                    source.git_ref,
+                    source.commit.short()
+                ),
+            );
+        }
         if !exact {
             if !summary.host.is_empty() {
                 row("Host", summary.host.join(", "));
             }
             continue;
         }
-        let image = &summary.image;
-        let mut shown = image.repository.clone();
-        if let Some(tag) = &image.tag {
-            shown = format!("{shown}:{tag}");
+        if summary.source.is_none() {
+            let image = &summary.image;
+            let mut shown = image.repository.clone();
+            if let Some(tag) = &image.tag {
+                shown = format!("{shown}:{tag}");
+            }
+            if let Some(digest) = &image.digest {
+                shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
+            }
+            if let Some(was) = &image.was {
+                shown = format!("{shown}, was {was}");
+            }
+            row("Image", shown);
         }
-        if let Some(digest) = &image.digest {
-            shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
-        }
-        if let Some(was) = &image.was {
-            shown = format!("{shown}, was {was}");
-        }
-        row("Image", shown);
         let variables: Vec<String> = (summary.variables.iter())
             .map(|variable| {
                 let value: String = (variable.value.iter())
@@ -864,17 +888,78 @@ fn named_mounts(spec: &RequestedServiceSpec) -> bool {
         .any(|volume| volume.source.docker_volume_name().is_some())
 }
 
+/// The refusal for a Store that lowers no target.
+fn unplanned() -> Error {
+    Error::coded(
+        RpcErrorCode::Unsupported,
+        "This Config Store can't plan a deploy for a device to approve. Upgrade it, then \
+         deploy again.",
+    )
+}
+
+/// The source each Git Service of `target` is signed as: the branch `views` says it builds
+/// from, at the latest commit Ployz Cloud saw there, which the review shows.
+///
+/// # Errors
+/// Refuses a Service that runs another's build, one whose branch has no commit Ployz Cloud
+/// saw, and one whose branch is disconnected; returns the Store's error.
+fn sourced(
+    store: &Store,
+    environment: &EnvironmentRef,
+    views: &[RuleSourceView],
+    target: &[RequestedServiceSpec],
+) -> Result<BTreeMap<ServiceName, ReviewedSource>, Error> {
+    let built: Vec<&RequestedServiceSpec> = target.iter().filter(|spec| built(spec)).collect();
+    if built.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let states = store
+        .read(&SourcesQuery {
+            environment: environment.clone(),
+        })?
+        .sources;
+    built
+        .into_iter()
+        .map(|spec| {
+            let name = &spec.name;
+            let refused = |message: String| {
+                Error::detailed(
+                    RpcErrorCode::Unavailable,
+                    message,
+                    json!({ "service": name }),
+                )
+            };
+            let Some(view) = views.iter().find(|view| view.service == *name) else {
+                return Err(refused(format!(
+                    "{name} runs another service's build, which no automatic deploy rule \
+                     covers. Turn on Deploy every push, then deploy again."
+                )));
+            };
+            let latest = (states.iter())
+                .filter(|state| {
+                    state.service == view.service
+                        && state.repository_id.get() == view.repository_id
+                        && view.branch.as_deref() == Some(state.branch.as_str())
+                })
+                .find_map(|state| state.latest.as_ref())
+                .and_then(|latest| CommitSha::parse(latest.sha.as_str()).ok());
+            let Some(commit) = latest else {
+                return Err(refused(format!(
+                    "No commit of {name}'s branch is known yet. Try again in a moment."
+                )));
+            };
+            let source = SignedSource::of(view, spec, commit).map_err(Error::command)?;
+            let repository = view.repository.clone();
+            Ok((name.clone(), ReviewedSource { repository, source }))
+        })
+        .collect()
+}
+
 /// The plan's target when a Device can sign every spec it ships, once its tags are pinned.
 pub(super) fn signable(
     target: Option<Vec<RequestedServiceSpec>>,
 ) -> Result<Vec<RequestedServiceSpec>, Error> {
-    let Some(target) = target else {
-        return Err(Error::coded(
-            RpcErrorCode::Unsupported,
-            "This Config Store can't plan a deploy for a device to approve. Upgrade it, then \
-             deploy again.",
-        ));
-    };
+    let target = target.ok_or_else(unplanned)?;
     if let Some(built) = target.iter().find(|spec| built(spec)) {
         return Err(Error::detailed(
             RpcErrorCode::InvalidArgument,
@@ -897,7 +982,7 @@ fn pin_tags(
 ) -> Result<BTreeMap<ServiceName, String>, Error> {
     let tagged: Vec<_> = target
         .iter()
-        .filter(|spec| !content_addressed(&spec.container.image))
+        .filter(|spec| !content_addressed(&spec.container.image) && !built(spec))
         .collect();
     if tagged.is_empty() {
         return Ok(BTreeMap::new());

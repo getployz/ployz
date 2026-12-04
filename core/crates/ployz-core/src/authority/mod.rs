@@ -72,7 +72,9 @@ pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
 };
-pub use source::{SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt};
+pub use source::{
+    ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,
+};
 pub use summary::{
     ChangeSummary, ImageView, SummaryBase, VariableChange, VariablePart, VariableView,
 };

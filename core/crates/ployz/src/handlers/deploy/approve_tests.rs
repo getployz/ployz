@@ -42,7 +42,7 @@ fn change(spec: &RequestedServiceSpec, pins: &BTreeMap<ServiceName, String>) -> 
     let [change] = ApprovedChange::of(
         std::slice::from_ref(spec),
         &Namespace::parse("app").unwrap(),
-        pins,
+        (pins, &BTreeMap::new()),
         &ployz_core::authority::Mounts {
             namespace: &Namespace::parse("app").unwrap(),
             volumes: &BTreeMap::new(),
@@ -271,8 +271,10 @@ fn refusal(ruled: &Ruled) -> String {
     ruled.building(web_and_api()).unwrap_err().report().message
 }
 
-const UNCOVERED: &str = "No automatic deploy rule covers web as it stands, so your servers \
-                         won't build it. Turn on Deploy every push, then deploy again.";
+fn signed(ruled: &Ruled, target: Option<Vec<RequestedServiceSpec>>) -> Vec<String> {
+    let signed = ruled.building(target).unwrap().unwrap();
+    signed.iter().map(|spec| spec.name.to_string()).collect()
+}
 
 #[test]
 fn a_built_service_the_kept_rule_approves_builds_under_it_and_only_the_rest_is_signed() {
@@ -286,7 +288,7 @@ fn a_built_service_the_kept_rule_approves_builds_under_it_and_only_the_rest_is_s
 }
 
 #[test]
-fn a_built_service_the_kept_rule_no_longer_approves_is_refused_before_signing() {
+fn a_built_service_no_rule_approves_as_it_stands_is_signed_as_its_source() {
     let changed = Ruled {
         changed: vec![ServiceName::parse("web").unwrap()],
         ..kept_over_web(false)
@@ -297,17 +299,12 @@ fn a_built_service_the_kept_rule_no_longer_approves_is_refused_before_signing() 
     };
 
     for ruled in [changed, moved, Ruled::default()] {
-        let error = ruled.building(web_and_api()).unwrap_err();
-        assert_eq!(
-            error.report().code,
-            ployz_core::RpcErrorCode::InvalidArgument
-        );
-        assert_eq!(error.report().message, UNCOVERED);
+        assert_eq!(signed(&ruled, web_and_api()), ["web", "api"]);
     }
 }
 
 #[test]
-fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_covers_it() {
+fn a_drafted_rule_that_drops_a_built_service_signs_its_source_though_the_kept_rule_covers_it() {
     let mut rule = rule_over_web(false);
     rule.services.clear();
     let summary = ployz_core::authority::RuleSummary {
@@ -335,7 +332,7 @@ fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_cov
         ..kept_over_web(false)
     };
 
-    assert_eq!(refusal(&ruled), UNCOVERED);
+    assert_eq!(signed(&ruled, web_and_api()), ["web", "api"]);
 }
 
 #[test]
@@ -344,6 +341,16 @@ fn a_built_service_whose_rule_was_ended_is_refused_until_the_switch_turns_it_on(
         refusal(&kept_over_web(true)),
         "Automatic deploys are off for web. Turn on Deploy every push to deploy it."
     );
+}
+
+#[test]
+fn a_built_service_an_ended_rule_never_covered_is_signed_as_its_source() {
+    let mut ruled = kept_over_web(true);
+    if let Some(rule) = &mut ruled.kept {
+        rule.services.clear();
+    }
+
+    assert_eq!(signed(&ruled, web_and_api()), ["web", "api"]);
 }
 
 #[test]
@@ -668,12 +675,11 @@ fn a_service_running_anothers_build_builds_under_the_rule_that_tracks_its_builde
 }
 
 #[test]
-fn a_service_running_anothers_build_is_refused_once_its_own_settings_changed() {
+fn a_service_running_anothers_build_leaves_the_rule_once_its_own_settings_changed() {
     let changed = Ruled {
         changed: vec![ServiceName::parse("worker").unwrap()],
         ..kept_over_web_and_its_runner()
     };
 
-    let error = changed.building(web_and_worker()).unwrap_err();
-    assert!(error.report().message.contains("covers worker"));
+    assert_eq!(signed(&changed, web_and_worker()), ["worker"]);
 }

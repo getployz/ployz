@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{
     AutoDeployRule, Births, BuiltImageDigest, CopyStep, KeptRule, PayloadDigest, ProposalRef,
-    Purpose, RuleProof, ServiceVersion, Signed, SignerKey, Statement, Timestamp,
+    Purpose, RuleProof, ServiceVersion, Signed, SignedSource, SignerKey, Statement, Timestamp,
     deploy::content_addressed, version::MAX_PRESENTED,
 };
 use ployz_core::{
@@ -43,6 +43,11 @@ pub struct PostedVersion {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<Births>")]
     pub births: Births,
+    /// The source the statement signs a Git Service's spec with, its token in place of an
+    /// image a Server builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<SignedSource>,
 }
 
 /// A Saved image reference that names a tag, and the content-addressed image a client
@@ -169,6 +174,7 @@ pub(crate) fn post(
         statement,
         pin,
         births: minted,
+        source: _,
     } in posted
     {
         let body = statement.open().map_err(|refusal| {

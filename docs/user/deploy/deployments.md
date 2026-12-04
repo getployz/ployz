@@ -327,11 +327,11 @@ If the registry doesn't answer within 10 seconds, `ployz deploy` stops and names
 A narrowed deploy, such as `ployz deploy web`, checks only the services it ships. A service
 that builds from source builds under its
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push), which `ployz deploy` signs
-with the deploy when it needs to. When no rule can cover it, `ployz deploy` stops before it signs:
-`No automatic deploy rule covers web as it stands, so your servers won't build it. Turn on Deploy every push, then deploy again.`
-It also stops when you turned automatic deploys off, and when it can't read the rule, saying so.
-A Git push that builds from source with no rule, or under one you turned off, fails at its build,
-and so does a dashboard **Deploy** with no rule. Your servers refuse it with
+with the deploy when it needs to. When no rule covers it, your device signs the latest commit of
+its branch instead, and your servers build that commit themselves. `ployz deploy` stops when you
+turned automatic deploys off for a service the rule covers, and when it can't read the rule, saying
+so. A Git push that builds from source with no rule, or under one you turned off, fails at its
+build. Your servers refuse it with
 `This server runs only builds an approved device starts.`
 
 If `ployz deploy` can't reach your servers before it signs, it warns and deploys

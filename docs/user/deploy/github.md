@@ -164,13 +164,11 @@ now. After you approve the rule again, the next deploy builds afresh. When the s
 run on need platforms other than the ones the rule was approved for, GitHub skips the build and the
 deployment says why.
 
-When your servers need an approved device, a service builds from GitHub only when the rule you
-keep, or the one the deploy signs, covers it. When neither does, `ployz deploy` stops before it
-signs:
-`No automatic deploy rule covers web as it stands, so your servers won't build it. Turn on Deploy every push, then deploy again.`
-**Deploy** in the dashboard starts, and the deployment fails at that service's build. Your servers
-refuse it with `This server runs only builds an approved device starts.` When you turned automatic
-deploys off, **Deploy** stops before it starts instead.
+When your servers need an approved device, a deploy builds each service no rule covers on your own
+servers instead. The review shows the repository, branch and latest commit, and your device or
+passkey signs that commit. Your servers fetch it from GitHub and build it themselves. GitHub Actions
+builds are optional: only services an automatic deploy rule covers build there. When you turned
+automatic deploys off for a service the rule covers, the deploy stops before it starts.
 
 A deploy that waits at a link, from a computer with no device key or for an owner or admin in a
 Protected Environment, signs the rule on its [approval page](deployments.md#deploy-with-no-key):

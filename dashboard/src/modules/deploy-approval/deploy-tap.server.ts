@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
-import { type Against, sourceNeed } from "@ployz/sdk/authority";
+import { type Against, type CommitAsked, sourceNeed } from "@ployz/sdk/authority";
 import { Effect } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { Actor } from "#/modules/identity/actor";
@@ -8,6 +8,7 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { beyondEnvironment } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
+import { sourcesQuery } from "#/modules/config-store/store-freshness";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyCode } from "@ployz/sdk/authority";
@@ -53,9 +54,12 @@ export type DeploySource =
   | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean }
   | { readonly kind: "held"; readonly reason: string; readonly unchecked: boolean };
 
-/** The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. */
+/**
+ * The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. `commits` names
+ * where each Git Service it builds from source builds from, at the latest commit Cloud saw on its branch.
+ */
 export type DeployPlan =
-  | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource }
+  | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource; readonly commits?: readonly CommitAsked[] }
   | { readonly kind: "refused"; readonly message: string; readonly details?: JsonValue };
 
 /**
@@ -82,6 +86,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   if (!read.ok) return { kind: "refused", message: read.refusal.message, details: read.refusal.details } satisfies DeployPlan;
   const plan = read.value;
   const unsigned = (plan.unsigned ?? []).filter((entry) => !underRule(entry));
+  const built = plan.sources ?? [];
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
   // A Service only a digest or Deploy every push can cover refuses before any lookup, unless nothing enforces.
   const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
@@ -94,14 +99,14 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     .pipe(Effect.map((read): Readonly<Record<string, Parent>> => read.ok ? read.value.services : {}));
   // A member who can't protect this Protected Environment signs nothing here: their Deploy becomes a proposal, and the
   // owner or admin who approves it signs it there.
-  const asks = input.classify !== true && access.kind === "member" && unsigned.length > 0 && !mayProtect(access, plan.environment.id)
+  const asks = input.classify !== true && access.kind === "member" && unsigned.length + built.length > 0 && !mayProtect(access, plan.environment.id)
     && (yield* environmentProtected(access.organization.id, plan.environment.project, plan.environment.id).pipe(
       Effect.catchTag("StoreRefused", () => Effect.succeed(false)),
     ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
   let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan.version, actor.userId, signer === null);
-  const versions = unsigned.length === 0 || asks ? Effect.succeed<DeployTap>({ kind: "off" })
+  const versions = unsigned.length + built.length === 0 || asks ? Effect.succeed<DeployTap>({ kind: "off" })
     : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: SIGNS });
   let tap: DeployTap;
   if (source?.kind === "sign") {
@@ -120,8 +125,25 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     if (!shown.ok) return { kind: "refused", message: shown.refusal.message } satisfies DeployPlan;
     return { kind: "plan", plan: shown.value, tap } satisfies DeployPlan;
   }
-  const planned: DeployPlan = { kind: "plan", plan, tap };
+  const commits = signer === null || tap.kind !== "ready" || built.length === 0 ? []
+    : yield* commitsOf(access, actor.userId, input.environment, built);
+  const planned: DeployPlan = { kind: "plan", plan, tap, commits };
   return source === null ? planned : { ...planned, source };
+});
+
+/** Where each of `services` builds from, at the latest commit Cloud saw on its branch; one with none is left out. */
+const commitsOf = Effect.fn("DeployTap.commits")(function* (access: Access, userId: string, environment: EnvironmentRef, services: readonly string[]) {
+  const gate = { approval: "not_required", permissions: access.permissions, environment: access.environment } as const;
+  const [rule, heads] = yield* Effect.all([
+    callStore(access.organization.id, userId, { operation: "read", query: { query: "rule", environment, staged: true } }, gate),
+    callStore(access.organization.id, userId, { operation: "read", query: sourcesQuery(environment) }, gate),
+  ], { concurrency: 2 });
+  if (!rule.ok || !heads.ok) return [];
+  return rule.value.sources.flatMap((source): CommitAsked[] => {
+    const latest = heads.value.sources.find((state) => state.service === source.service
+      && state.repository_id === source.repository_id && state.branch === source.branch)?.latest;
+    return services.includes(source.service) && latest !== undefined && latest !== null ? [{ source, commit: latest.sha }] : [];
+  });
 });
 
 /**
