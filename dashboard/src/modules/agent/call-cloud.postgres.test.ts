@@ -935,8 +935,6 @@ describe("callCloud", () => {
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
-  // Catches an agent draining a Server, or turning its services off, with no person; or a CI key draining the last
-  // Server that takes services, after which every deploy places nothing.
   it.live("makes an agent's drain or services off a proposal, and refuses a CI key's drain that leaves a service nowhere to run", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller: agent, send } = yield* deployedWeb;

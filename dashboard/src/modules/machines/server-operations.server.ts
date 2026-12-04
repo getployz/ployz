@@ -91,8 +91,7 @@ export type DrainPlan = OperationAsked & {
   readonly targets: QualifiedService[];
   readonly moves: QualifiedService[];
   readonly globals: QualifiedService[];
-  /** The targets no other Server could run: none that answers takes services, so the next deploy places them nowhere. */
-  readonly strands: QualifiedService[];
+  readonly stranded: QualifiedService[];
   readonly heard: Heard;
   readonly data: Readonly<Record<string, DataPlan>>;
 };
@@ -140,7 +139,7 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
     targets: [...moves, ...stays].sort(byName),
     moves,
     globals,
-    strands: takesServicesElsewhere(frame, machineId) ? [] : [...moves, ...stays].sort(byName),
+    stranded: takesServicesElsewhere(frame, machineId) ? [] : [...moves, ...stays].sort(byName),
     heard: heardFrom(frame, machineId),
     data,
   };
@@ -165,8 +164,7 @@ export const drainRefusal = (plan: DrainPlan) => {
   return new Conflict({ userFacing: true, message: globalsStopDrain(plan.globals.map((service) => splitQualifiedService(service).name)) });
 };
 
-/** Whether a Server other than `machineId` answers and takes services, so what runs there has somewhere to go. */
-export const takesServicesElsewhere = (frame: RuntimeView, machineId: string) =>
+const takesServicesElsewhere = (frame: RuntimeView, machineId: string) =>
   frame.machines.some(({ machine, membership, heard }) => machine.id !== machineId && machine.accepts_services && heard !== "unanswered" && membership !== "down");
 
 const servesWeb = ({ machine }: RuntimeView["machines"][number]) => machine.accepts_ingress && machine.public_ip !== null;
@@ -174,11 +172,11 @@ const online = ({ machine, membership, heard }: RuntimeView["machines"][number])
   !needsAttention(serverStatus({ membership, building: isBuilding(machine.runtime), unanswered: heard === "unanswered" }));
 
 /**
- * What `change` takes away on `machineId`: with web traffic off, every domain the Cluster serves when no other online
- * Server with a public IP takes web traffic. The preview is the whole `change`, so approving it approves nothing else
- * it carries. Null when the frame has no such Server.
+ * What turning web traffic off on `machineId` loses: every domain the Cluster serves, when no other online Server with
+ * a public IP takes web traffic. The preview is the whole `change`, so approving web off approves nothing else it carries.
+ * Null when the frame has no such Server.
  */
-export function setPlan(frame: RuntimeView, machineId: string, change: ServerPolicyChange): OperationAsked | null {
+export function ingressOffPlan(frame: RuntimeView, machineId: string, change: ServerPolicyChange): OperationAsked | null {
   const name = serverName(frame, machineId);
   if (name === undefined) return null;
   const last = change.acceptsIngress === false
@@ -301,10 +299,10 @@ export const planDrain = Effect.fn("ServerOperations.planDrain")(function* (orga
   return drainPlan(frame, new Set(yield* ownedNamespaces(organizationId)), machineId);
 });
 
-export const planSet = Effect.fn("ServerOperations.planSet")(function* (
+export const planIngressOff = Effect.fn("ServerOperations.planIngressOff")(function* (
   organizationId: string, machineId: string, change: ServerPolicyChange,
 ) {
-  return setPlan(yield* observe(organizationId), machineId, change);
+  return ingressOffPlan(yield* observe(organizationId), machineId, change);
 });
 
 export const ownedOrSystem = (organizationId: string, namespace: string) => namespace === SYSTEM_NAMESPACE
