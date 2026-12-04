@@ -1328,7 +1328,7 @@ mod tests {
             },
             true,
             |_| true,
-            None,
+            false,
         );
         assert!(created.is_some(), "a Volume create ran");
     }
@@ -1348,7 +1348,7 @@ mod tests {
             },
             true,
             |_| true,
-            None,
+            false,
         )
         .expect("a path reaches it");
         let returned = last(&path);
@@ -1361,7 +1361,7 @@ mod tests {
                 |_, state| state.host.root && state.disk.imported,
                 true,
                 |_| true,
-                None,
+                false,
             )
             .is_none()
         );
@@ -1502,7 +1502,7 @@ mod tests {
             |_, state| state.took == Some(Branch::CreateRefusesOwned),
             true,
             recorded,
-            None,
+            false,
         )
         .expect("a path reaches it");
         assert!(!last(&path).host.root);
