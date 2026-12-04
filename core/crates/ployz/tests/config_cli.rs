@@ -4802,16 +4802,25 @@ fn in_dir(
     (output.status.code(), result_of(&output.stdout))
 }
 
+/// Ployz Cloud doesn't deploy uploads, so `ployz up` signed in to it refuses before it
+/// creates a Project or adds a Service.
+#[test]
+fn up_through_cloud_refuses_before_creating_anything() {
+    let cloud = cloud_target();
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Dockerfile"), "FROM scratch\n").unwrap();
+    let (code, refused) = in_dir(&cloud, home.path(), dir.path(), &["up", "--yes"], &[]);
+    assert_eq!(code, Some(1), "{refused}");
+    assert_eq!(refused["error"]["code"], json!("unsupported"), "{refused}");
+    assert_eq!(ok(&cloud, &["project", "ls"])["projects"], json!([]));
+}
+
 /// `ployz up` in a directory without Git creates a Project named after it, links it,
 /// adds a Service, uploads it and deploys. Again, it reuses all of that; an unlinked
 /// directory of the same name is refused.
 #[test]
 fn up_ships_a_directory_without_git() {
-    // Adding a Server needs a signed-in device, and is checked before anything else.
-    let (code, unsigned) = ployz(None, &["up", "--server", "root@192.0.2.1"]);
-    assert_eq!(code, Some(1), "{unsigned}");
-    assert_eq!(unsigned["error"]["details"]["next"], json!("ployz login"));
-
     let args = [&["up"][..], &UNREACHABLE_SERVER].concat();
     let local = Target::Local(tempfile::tempdir().unwrap());
     let store = &local;
@@ -4903,7 +4912,7 @@ fn up_ships_a_directory_without_git() {
 #[test]
 fn up_into_an_existing_project_adds_the_directory_s_service() {
     let args = [&["up", "--project", "shop"][..], &UNREACHABLE_SERVER].concat();
-    for store in &targets() {
+    for store in &[Target::Local(tempfile::tempdir().unwrap())] {
         let home = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().canonicalize().unwrap().join("web");

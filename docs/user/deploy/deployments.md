@@ -425,10 +425,6 @@ approves it as it stands, the page shows the rule too, and the same tap signs it
 builds that service, and later pushes to its branch deploy with no prompt. A deploy with only such
 services to sign still gets a link.
 
-Ployz Cloud refuses a deploy from an upload, as `ployz up` sends one, before anything uploads:
-nothing can approve an image before it's built. Push the code to Git and deploy it under an
-[automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) instead.
-
 Otherwise it's refused with what to do, and no link opens. A private tag needs its image written
 by digest. When Ployz
 Cloud can't reach every server, the deploy queues as before and each server checks it. A coding

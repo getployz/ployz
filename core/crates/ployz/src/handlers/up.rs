@@ -1,8 +1,9 @@
-//! `ployz up`: from the directory it runs in to a running app. It adds a Server
-//! first when asked (the Organization's first founds its Cluster), creates a
-//! Project named after the directory unless one is linked or named, links the
-//! directory, gives an Environment with no Service to build the upload one (with a
-//! generated domain on Cloud), then uploads the directory, deploys it and prints its URLs.
+//! `ployz up`: from the directory it runs in to a running app, in the hidden test
+//! mode only (`PLOYZ_STORE`), since Ployz Cloud doesn't deploy uploads. It adds a
+//! Server first when asked (the first founds its Cluster), creates a Project named
+//! after the directory unless one is linked or named, links the directory, gives an
+//! Environment with no Service to build the upload one, then uploads the directory,
+//! deploys it and prints its URLs.
 
 use std::path::Path;
 
@@ -24,6 +25,7 @@ use crate::cli::{base, value};
 pub(super) fn command(command: Command) -> Command {
     super::deploy::following(scoped(base(command, "Deploy this directory: create and link its Project if needed, upload, build and deploy it",
     )))
+    .hide(true)
     .arg(
         value("server", None)
             .value_name("USER@HOST")
@@ -66,6 +68,14 @@ struct Up<'a> {
 }
 
 pub(super) fn up(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
+    if !super::store::local_mode() {
+        return Err(Error::coded(
+            RpcErrorCode::Unsupported,
+            "ployz up isn't supported: Ployz Cloud doesn't deploy uploaded code. Push it to \
+             GitHub and deploy it from there, or add a Service with --image and run ployz \
+             deploy. Nothing created.",
+        ));
+    }
     let matches = leaf_matches(root);
     let config = config_path(matches)?;
     let directory = std::env::current_dir()?.canonicalize()?;
