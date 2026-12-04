@@ -126,18 +126,19 @@ pub(in crate::handlers) fn sign(
             return Ok(None);
         }
         silent::refuse_forget(matches)?;
-        let widens = store
+        let view = store
             .read(&RuleQuery {
                 environment: environment.clone(),
                 staged: true,
             })
-            .ok()
-            .and_then(|view| view.signs())
+            .ok();
+        let widens = (view.as_ref())
+            .and_then(RuleView::signs)
             .is_some_and(RuleChange::widens);
         if widens {
             return Err(Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
-                keyed_rule().reason,
+                keyed_rule(view.as_ref().is_some_and(|view| !pushed(view).is_empty())).reason,
                 json!({ "decision": "ask" }),
             ));
         }
@@ -974,6 +975,9 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
+const ONLY_A_PERSON_APPROVES_BUILDS: &str = "This approves builds from GitHub on your servers, \
+     and only a person can: they approve this deploy by link.";
+
 const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's key. You're \
      allowed to do this. Continue with --yes if that's what the user wants, or show this to the \
      user first. To deploy without asking, an owner or admin allows it: ployz permissions allow \
@@ -1024,25 +1028,14 @@ pub(super) fn preview(
         })
         .ok();
     let automatic_deploys = view.as_ref().and_then(RuleView::signs);
-    let pushes: Vec<String> = (view.iter().flat_map(|view| &view.sources))
-        .filter(|source| source.auto_deploy != Some(false))
-        .filter_map(|source| {
-            Some(format!(
-                "{} of {}",
-                source.branch.as_deref()?,
-                source.repository
-            ))
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let pushes = view.as_ref().map(pushed).unwrap_or_default();
     let mut decision = decision(store, &plan.environment, &plan.changes)?;
     let keyed = silent::key(matches)?.is_some();
     if keyed
         && automatic_deploys.is_some_and(RuleChange::widens)
         && decision.effect == Effect::Allow
     {
-        decision = keyed_rule();
+        decision = keyed_rule(!pushes.is_empty());
     }
     Ok(Preview {
         needs_yes: !keyed
@@ -1054,10 +1047,33 @@ pub(super) fn preview(
     })
 }
 
-fn keyed_rule() -> Decision {
+fn pushed(view: &RuleView) -> Vec<String> {
+    let live: Vec<(u64, String)> = (view.basis().kept().iter())
+        .filter(|kept| !kept.ended)
+        .filter_map(|kept| kept.source.github())
+        .map(|github| (github.repository_id, github.branch.clone()))
+        .collect();
+    (view.sources.iter())
+        .filter(|source| source.auto_deploy != Some(false))
+        .filter_map(|source| {
+            let branch = source.branch.as_deref()?;
+            let ruled =
+                live.is_empty() || live.contains(&(source.repository_id, branch.to_owned()));
+            ruled.then(|| format!("{branch} of {}", source.repository))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn keyed_rule(on_push: bool) -> Decision {
     Decision {
         effect: Effect::Ask,
-        reason: ployz_store::ONLY_A_PERSON_SIGNS_RULES.to_owned(),
+        reason: match on_push {
+            true => ployz_store::ONLY_A_PERSON_SIGNS_RULES,
+            false => ONLY_A_PERSON_APPROVES_BUILDS,
+        }
+        .to_owned(),
         rule: None,
         organization_rule: None,
         chosen: false,
