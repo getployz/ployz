@@ -232,6 +232,11 @@ impl Lifecycle {
         Ok(self.specs.clear_floors().await?)
     }
 
+    /// Every Baton record this Machine keeps.
+    pub async fn batons(&self) -> Result<Vec<ployz_core::baton::KeptBaton>, Error> {
+        Ok(self.specs.batons().await?)
+    }
+
     /// Record that this Machine is forgetting its copy of `name`, which carries `origin`.
     pub async fn forgot(
         &self,
@@ -1255,7 +1260,14 @@ impl Lifecycle {
         }
         let spec = self.specs.get(container_id).await?;
         let _changing = self.standing.change(*container_id);
-        match super::holder::start_inspected(&self.docker.client, inspected, spec.as_ref()).await {
+        match super::holder::start_inspected(
+            &self.docker.client,
+            inspected,
+            spec.as_ref(),
+            Some(&self.specs),
+        )
+        .await
+        {
             Err(Error::Docker(error)) => idempotent_lifecycle_result(container_id, Err(error)),
             started => started,
         }

@@ -355,6 +355,7 @@ impl MachineRpc for MachineService {
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,
+        baton_status,
         set_ingress_doors,
         set_private_access,
     }

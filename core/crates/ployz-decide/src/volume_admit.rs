@@ -2,6 +2,8 @@
 //! no data reaches a birth once it ended here. Each check reads the ledger entry under the
 //! birth's lock, and the caller writes the entry it returns before the ZFS effect.
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tag {
     /// A Volume's first data, made by its first Create.
@@ -10,7 +12,8 @@ pub enum Tag {
     Restored,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Entry<S> {
     /// A root holds it: Ready.
     Ready,
@@ -21,7 +24,8 @@ pub enum Entry<S> {
     Ended(End),
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum End {
     Cancelled,
     Trashed,

@@ -1,16 +1,19 @@
 //! The one Docker start of a Container, which refuses a second running Service
 //! Container on a Provisioned Volume root, unless the Container starting may share that
 //! Volume. Every start Ployz makes goes through [`start_inspected`], bridge recovery's
-//! included. Only Docker's own restarts bypass it.
+//! included, which also logs what the Baton's gate would decide. Only Docker's own
+//! restarts bypass it.
 
 use bollard::Docker;
 use bollard::models::{ContainerUpdateBody, RestartPolicy, RestartPolicyNameEnum};
 use bollard::query_parameters::ListContainersOptionsBuilder;
 use ployz_core::labels::{self, LabelMap, ServiceLabels};
-use ployz_core::{ContainerKind, PROVISIONED_VOLUME_DRIVER, QualifiedService, ResolvedServiceSpec};
+use ployz_core::{
+    ContainerId, ContainerKind, PROVISIONED_VOLUME_DRIVER, QualifiedService, ResolvedServiceSpec,
+};
 
-use super::Error;
 use super::inspect::{self, Inspected, inspect};
+use super::{Error, MachineSpecStore};
 
 /// [`start_inspected`] from bollard's typed inspect, which bridge recovery in
 /// `network::linux::stopped` still reads.
@@ -21,14 +24,16 @@ pub(crate) async fn start(
     client: &Docker,
     me: &bollard::models::ContainerInspectResponse,
     spec: Option<&ResolvedServiceSpec>,
+    batons: Option<&MachineSpecStore>,
 ) -> Result<(), Error> {
-    start_inspected(client, &Inspected::from_typed(me)?, spec).await
+    start_inspected(client, &Inspected::from_typed(me)?, spec, batons).await
 }
 
 /// Start `me` through Docker, unless it is a Service Container and another runs on a
 /// Provisioned Volume root it mounts and doesn't share. Its Volumes come from `spec`, the
 /// one this Machine kept; without one, as bridge recovery starts, from Docker's own mounts
-/// less those its [`labels::SHARED_WRITES`] names.
+/// less those its [`labels::SHARED_WRITES`] names. With `batons`, the Machine store, it
+/// first logs what the Baton's gate would decide.
 ///
 /// # Errors
 /// [`Error::VolumeHeld`] beside a running holder, the error of a read that failed,
@@ -37,8 +42,14 @@ pub(crate) async fn start_inspected(
     client: &Docker,
     me: &Inspected,
     spec: Option<&ResolvedServiceSpec>,
+    batons: Option<&MachineSpecStore>,
 ) -> Result<(), Error> {
     let id = me.id.as_deref().unwrap_or_default();
+    if let Some(batons) = batons
+        && let Ok(container) = ContainerId::parse(id)
+    {
+        super::baton_gate::observe(batons, container, me).await;
+    }
     if serving(me) {
         let volumes: Vec<String> = match spec {
             Some(spec) => exclusive(spec),
