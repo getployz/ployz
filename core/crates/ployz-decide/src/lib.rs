@@ -13,6 +13,7 @@ pub mod bound_work;
 pub mod bridge;
 pub mod caddy_load;
 pub mod copy_gen;
+pub mod fenced_skip;
 pub mod github_build;
 pub mod issuance;
 pub mod order;

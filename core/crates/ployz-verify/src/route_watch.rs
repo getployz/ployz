@@ -1,4 +1,4 @@
-//! How one Deploy run's waiters share route-ack reads: the rounds of `RouteWatch` in
+//! How one Deploy run's waiters share live route reads: the rounds of `RouteWatch` in
 //! `ployz`'s deploy/machine_calls/route_watch.rs, which calls
 //! `ployz_decide::route_rounds` for every decision. The model calls the same functions.
 //!

@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::CopyLifecycle;
 use ployz_core::error_chain::{then_sentence, with_reason};
+pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, retries_cover};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 /// The longest a one-off route read waits for a proxy it hasn't heard.
@@ -633,40 +634,6 @@ impl ProxyWait {
             Self::Skip => Drain::FENCED,
         }
     }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct PlannedCopies {
-    pub(crate) planned_in: BTreeSet<ContainerId>,
-    pub(crate) retiring: BTreeSet<ContainerId>,
-    pub(crate) in_snapshot: BTreeSet<ContainerId>,
-}
-
-/// Whether every live proxy's routes for the whole Service, read with [`Asked::Every`],
-/// leave a fenced retry nothing stale to drain. A proxy unanswered, unknown or maybe
-/// routing a copy leaves it something.
-pub(crate) fn retries_cover(
-    read: &RoutesRead,
-    planned: &PlannedCopies,
-    brought_in: &BTreeSet<ContainerId>,
-) -> bool {
-    read.complete
-        && read.routes.values().all(|routed| {
-            routed.as_ref().is_some_and(|routed| {
-                if !routed.iter().all(|(copy, routed)| {
-                    *routed == Routed::In
-                        && (planned.in_snapshot.contains(copy) || brought_in.contains(copy))
-                }) {
-                    return false;
-                }
-                let stale: BTreeSet<&ContainerId> = routed
-                    .keys()
-                    .filter(|copy| !planned.planned_in.contains(copy) && !brought_in.contains(copy))
-                    .chain(&planned.retiring)
-                    .collect();
-                stale.len() <= ployz_core::FENCED_RETIREMENTS
-            })
-        })
 }
 
 impl From<ployz_core::RemoveContainerPurpose> for EmptyPolicy {

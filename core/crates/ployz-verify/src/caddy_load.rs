@@ -1,9 +1,11 @@
 //! The properties: at rest after a pass that read its inputs, the claim is `None` or
-//! names the addresses of what Caddy serves; and after a pass that published its acks,
-//! the acks name the copies Caddy dials, or no Caddy runs and the Caddyfile dials them.
+//! names the addresses of what Caddy serves; and at every step, the proxy's answer about
+//! the copies it routes bounds every config Caddy may run: a copy it answers In is routed by
+//! the running config, a load that may still land and the Caddyfile a start reads, and a
+//! copy it leaves out by none of them.
 //! The harm when they break: status shows every route confirmed while Caddy serves an
-//! older config, so a Deploy reads reachable when it is not (DESIGN.md bet 8), and an ack
-//! lets an owner stop a copy Caddy still dials.
+//! older config, so a Deploy reads reachable when it is not (DESIGN.md bet 8), and an
+//! answer lets an owner stop a copy Caddy still dials.
 //!
 //! Caddy restarts in place under the same id (`docker restart`), which the watcher never
 //! sees, since the replicated observation carries no start time (#2787). A started Caddy
@@ -26,7 +28,10 @@ use std::{
     fmt::Write as _,
 };
 
-use ployz_decide::caddy_load::{self as decided, Applied, CaddyFile, Input, Probe, Through};
+use ployz_core::{Asked, Routed};
+use ployz_decide::caddy_load::{
+    self as decided, Applied, CaddyFile, Input, Probe, RouteEvidence, Through,
+};
 use stateright::{Model, Property};
 
 use crate::harness::{self, everywhere};
@@ -79,10 +84,64 @@ impl Config {
     }
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum Copies {
     Old,
     New,
+}
+
+/// `PublishedRoutes.evidence` for the one Service: `None` while unknown, else what each
+/// copy may be.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+struct Evidence(Option<[Option<Routed>; 2]>);
+
+impl Evidence {
+    const COPIES: [Copies; 2] = [Copies::Old, Copies::New];
+
+    fn decided(self) -> RouteEvidence<(), Copies> {
+        let Some(routed) = self.0 else {
+            return RouteEvidence::Unknown;
+        };
+        let copies: BTreeMap<Copies, Routed> = Self::COPIES
+            .into_iter()
+            .zip(routed)
+            .filter_map(|(copy, routed)| Some((copy, routed?)))
+            .collect();
+        RouteEvidence::Bounded(BTreeMap::from([((), copies)]))
+    }
+
+    fn of(evidence: &RouteEvidence<(), Copies>) -> Self {
+        let RouteEvidence::Bounded(routes) = evidence else {
+            return Self(None);
+        };
+        let copies = routes.get(&());
+        Self(Some(Self::COPIES.map(|copy| {
+            copies.and_then(|copies| copies.get(&copy)).copied()
+        })))
+    }
+
+    /// The watcher's `widen`, before a change that may leave Caddy routing `next`.
+    fn widened(self, next: Copies) -> Self {
+        Self::of(&self.decided().widened(&Self::routes(next)))
+    }
+
+    /// The watcher's `settle`, after an outcome that leaves Caddy and its Caddyfile routing
+    /// `routes`.
+    fn settled(routes: Copies) -> Self {
+        Self::of(&RouteEvidence::settled(&Self::routes(routes)))
+    }
+
+    fn routes(copies: Copies) -> BTreeMap<(), BTreeSet<Copies>> {
+        BTreeMap::from([((), BTreeSet::from([copies]))])
+    }
+
+    /// The answer to a read of every copy, or `None` while unknown.
+    fn answer(self) -> Option<BTreeMap<Copies, Routed>> {
+        let mut answer = self
+            .decided()
+            .answer(&BTreeMap::from([((), Asked::Every)]))?;
+        Some(answer.remove(&()).unwrap_or_default())
+    }
 }
 
 /// What Caddy's process serves, and what a claim says it serves.
@@ -355,8 +414,9 @@ struct State {
     /// `PublishedRoutes.addresses`.
     addresses: Option<Served>,
     marker: Option<Marker>,
-    acks: Option<Copies>,
-    acks_current: bool,
+    evidence: Evidence,
+    /// The last record write settled the evidence.
+    settled: bool,
     unconfirmed: bool,
     /// The action that led here, so a `sometimes` can name the call or event it
     /// covers.
@@ -428,17 +488,41 @@ impl State {
         self.pc == Pc::Wait && self.caddy.unseen.is_none()
     }
 
-    /// The acks the last pass published name the copies Caddy dials, or no Caddy runs
-    /// and the Caddyfile dials them. An event the watcher has not read yet excuses
-    /// nothing: an owner reads the acks as soon as they are written.
-    fn acks_served(&self) -> bool {
-        let Some(acks) = self.acks else {
+    /// The answer bounds every config Caddy may run: the one it serves, a lost load that
+    /// may still land and the Caddyfile a start reads. A copy answered In is routed by each
+    /// of them and a copy left out by none. An event the watcher has not read yet excuses
+    /// nothing: a reader may ask at any step.
+    fn answer_served(&self) -> bool {
+        let Some(answer) = self.evidence.answer() else {
             return true;
         };
-        match self.caddy.serves {
-            Served::Config(config) => config.copies() == acks,
-            Served::Nothing => self.caddy.caddyfile.copies() == acks,
-        }
+        let may_run: Vec<Config> = [
+            match self.caddy.serves {
+                Served::Config(config) => Some(config),
+                Served::Nothing => None,
+            },
+            self.caddy.pending.map(|pending| pending.config),
+            Some(self.caddy.caddyfile),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        Evidence::COPIES
+            .into_iter()
+            .all(|copy| match answer.get(&copy) {
+                Some(Routed::In) => may_run.iter().all(|config| config.copies() == copy),
+                Some(Routed::PossiblyIn) => true,
+                None => may_run.iter().all(|config| config.copies() != copy),
+            })
+    }
+
+    /// `widen` before a change that may leave Caddy routing `next`.
+    fn widen(&mut self, next: Copies, broken: Broken) {
+        self.evidence = if broken.settles_before_loading {
+            Evidence::settled(next)
+        } else {
+            self.evidence.widened(next)
+        };
     }
 
     /// Caddy starts, or restarts, from the Caddyfile.
@@ -605,6 +689,10 @@ struct Broken {
     loads_without_if_match: bool,
     unknown_reads_as_unchanged: bool,
     skips_the_reconnect: bool,
+    /// `widen` sets the evidence to what the pass is about to load, as if it had landed.
+    settles_before_loading: bool,
+    /// The record write settles the evidence on a pass that failed.
+    settles_failed_passes: bool,
 }
 
 /// What a coverage check takes out of the model, to show that the `sometimes` naming
@@ -772,16 +860,16 @@ const COVERAGE: &[Coverage] = &[
         reached: |_, state| state.last == Some(Action::ReadAfter(Call::Err)),
     },
     Coverage {
-        name: "Caddy runs another marker than the load's after it, so the pass fails without acks",
+        name: "Caddy runs another marker than the load's after it, so the pass settles nothing",
         on: |model| model.restarts_or_starts_mid_apply,
         omit: Some(Omit::Unconfirmed(Action::ReadAfter(Call::Ok))),
         reached: |_, state| state.last == Some(Action::ReadAfter(Call::Ok)) && state.unconfirmed,
     },
     Coverage {
-        name: "a pass publishes its acks",
+        name: "a pass settles what Caddy routes",
         on: everywhere,
         omit: None,
-        reached: |_, state| state.last == Some(Action::Record) && state.acks_current,
+        reached: |_, state| state.last == Some(Action::Record) && state.settled,
     },
     Coverage {
         name: "a pass without the admin writes the Caddyfile for a stopped Caddy",
@@ -986,6 +1074,8 @@ impl CaddyLoad {
             loads_without_if_match: false,
             unknown_reads_as_unchanged: false,
             skips_the_reconnect: false,
+            settles_before_loading: false,
+            settles_failed_passes: false,
         },
         omit: None,
     };
@@ -1056,11 +1146,14 @@ impl CaddyLoad {
                         ok: true,
                     }
                 } else {
+                    state.widen(state.derived().copies(), self.broken);
                     Pc::WriteCertificates { admin: true }
                 };
             }
             Action::Same => {
-                state.pc = if state.load.skip(&state.input(), Through::File) {
+                state.pc = if state.load.skip(&state.input(), Through::File)
+                    && state.evidence.0.is_some()
+                {
                     Pc::Record {
                         pass: Pass::Written {
                             input: state.input(),
@@ -1068,6 +1161,7 @@ impl CaddyLoad {
                         ok: true,
                     }
                 } else {
+                    state.widen(state.applying(false).copies(), self.broken);
                     Pc::WriteCertificates { admin: false }
                 };
             }
@@ -1093,7 +1187,10 @@ impl CaddyLoad {
                         }
                         Pc::WriteCaddyfile { admin }
                     }
-                    Load::Refused => Pc::ProbeLoaded,
+                    Load::Refused => {
+                        state.evidence = Evidence::default();
+                        Pc::ProbeLoaded
+                    }
                     Load::NeverReached => settle(admin, Outcome::MayHaveLanded),
                     Load::Lost => {
                         self.lose(state, state.applying(admin), marker);
@@ -1292,9 +1389,9 @@ impl CaddyLoad {
                     )
                 };
                 let again = pass.derives_again();
-                state.acks_current = ok && !again;
-                if state.acks_current {
-                    state.acks = Some(state.derived().copies());
+                state.settled = (ok || self.broken.settles_failed_passes) && !again;
+                if state.settled {
+                    state.evidence = Evidence::settled(state.derived().copies());
                 }
                 state.marker = None;
                 state.pc = if again { Pc::Read } else { Pc::Wait };
@@ -1422,8 +1519,8 @@ impl Model for CaddyLoad {
                 certificates: Certificates::default(),
                 addresses: None,
                 marker: None,
-                acks: None,
-                acks_current: false,
+                evidence: Evidence::default(),
+                settled: false,
                 unconfirmed: false,
                 last: None,
             })
@@ -1538,9 +1635,7 @@ impl Model for CaddyLoad {
                     || !matches!(state.addresses, Some(Served::Config(_)))
                     || state.recorded_by().is_some()
             }),
-            Property::always(ACKS_SERVED, |_, state: &State| {
-                state.pc != Pc::Wait || !state.acks_current || state.acks_served()
-            }),
+            Property::always(ANSWER_SERVED, |_, state: &State| state.answer_served()),
         ];
         properties.extend(harness::sometimes(COVERAGE, self));
         properties
@@ -1549,8 +1644,8 @@ impl Model for CaddyLoad {
 
 const CLAIM_SERVED: &str = "at rest, the published addresses are what Caddy serves";
 const CLAIM_CONFIRMED: &str = "at rest, a claim of addresses names the Caddy that confirmed it";
-const ACKS_SERVED: &str =
-    "after a pass that published its acks, Caddy dials them, or none runs and its file does";
+const ANSWER_SERVED: &str =
+    "a copy answered In is routed by every config Caddy may run, and a copy left out by none";
 
 /// `path` in the code's words: each statement, and the claim, Caddy and the watcher's
 /// locals once it ran.
@@ -1573,11 +1668,10 @@ fn story(model: &CaddyLoad, path: &[(State, Option<Action>)]) -> String {
             || "None".to_owned(),
             |claim| format!("Some({})", served(claim)),
         );
-        let acks = match state.acks {
-            None => "none".to_owned(),
-            Some(acks) if state.acks_current => format!("{acks:?}"),
-            Some(acks) => format!("{acks:?} (stale)"),
-        };
+        let answer = state
+            .evidence
+            .answer()
+            .map_or_else(|| "unknown".to_owned(), |answer| format!("{answer:?}"));
         let unseen = state
             .caddy
             .unseen
@@ -1592,7 +1686,7 @@ fn story(model: &CaddyLoad, path: &[(State, Option<Action>)]) -> String {
         });
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    claim={claim} acks={acks} load={} | caddy {:?} serves {}@{} file {:?}@{}{pending}{unseen} | projection {:?} accepted={} refused={}",
+            "{n:2}. {what}\n    claim={claim} answer={answer} load={} | caddy {:?} serves {}@{} file {:?}@{}{pending}{unseen} | projection {:?} accepted={} refused={}",
             load_as(&state.load),
             state.caddy.container,
             served(state.caddy.serves),
@@ -1829,8 +1923,8 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
             model.step(&mut after, action);
             let ends = if pass.derives_again() {
                 "derives again at once"
-            } else if after.acks_current {
-                "Ok: publish_route_acks"
+            } else if after.settled {
+                "Ok: settle"
             } else {
                 "Err: wait_before_retry"
             };
@@ -1938,10 +2032,16 @@ mod tests {
         assert_ne!(state.addresses, Some(state.caddy.serves));
     }
 
-    fn over_acks(state: &State) {
-        assert_eq!(state.pc, Pc::Wait);
-        assert!(state.acks_current);
-        assert!(!state.acks_served());
+    fn over_answers(state: &State) {
+        assert!(state.evidence.answer().is_some());
+        assert!(!state.answer_served());
+    }
+
+    /// The answer is settled while a lost load that may still land would route otherwise.
+    fn answers_past_a_lost_load(state: &State) {
+        over_answers(state);
+        assert!(state.caddy.pending.is_some());
+        assert!(state.settled);
     }
 
     fn broken(broken: Broken, model: CaddyLoad) -> CaddyLoad {
@@ -2029,9 +2129,7 @@ mod tests {
         assert!(took(&path, Action::Load(Load::Lost)));
         assert!(took(&path, Action::Land));
         assert_eq!(state.recorded_by(), Some(state.caddy.container));
-        let path = breaks(model, ACKS_SERVED);
-        over_acks(&last(&path));
-        assert!(took(&path, Action::Land));
+        answers_past_a_lost_load(&last(&breaks(model, ANSWER_SERVED)));
     }
 
     #[test]
@@ -2049,9 +2147,7 @@ mod tests {
         let path = breaks(model, CLAIM_SERVED);
         over_claims(&last(&path));
         assert!(took(&path, Action::Land));
-        let path = breaks(model, ACKS_SERVED);
-        over_acks(&last(&path));
-        assert!(took(&path, Action::Land));
+        answers_past_a_lost_load(&last(&breaks(model, ANSWER_SERVED)));
     }
 
     #[test]
@@ -2070,24 +2166,21 @@ mod tests {
 
     #[test]
     fn a_load_to_an_unmarked_config_must_carry_if_match() {
-        let path = breaks(
-            broken(
-                Broken {
-                    loads_without_if_match: true,
-                    ..Broken::default()
-                },
-                CaddyLoad {
-                    loads_lost: true,
-                    starts_unmarked: true,
-                    ..CaddyLoad::QUIET
-                },
-            ),
-            ACKS_SERVED,
+        let model = broken(
+            Broken {
+                loads_without_if_match: true,
+                ..Broken::default()
+            },
+            CaddyLoad {
+                loads_lost: true,
+                starts_unmarked: true,
+                ..CaddyLoad::QUIET
+            },
         );
-        let last = last(&path);
-        over_acks(&last);
-        over_claims(&last);
+        let path = breaks(model, CLAIM_SERVED);
+        over_claims(&last(&path));
         assert!(took(&path, Action::Land));
+        answers_past_a_lost_load(&last(&breaks(model, ANSWER_SERVED)));
     }
 
     #[test]
@@ -2138,8 +2231,8 @@ mod tests {
         assert!(took(&path, Action::WriteCaddyfile(Write::Ok)));
         assert_eq!(state.caddy.serves, Served::Config(Config::P0));
         assert_eq!(state.caddy.caddyfile, Config::P1);
-        let path = breaks(model, ACKS_SERVED);
-        over_acks(&last(&path));
+        let path = breaks(model, ANSWER_SERVED);
+        over_answers(&last(&path));
         assert!(took_at(&path, Action::Restart, |state| {
             matches!(state.pc, Pc::WriteCaddyfile { admin: true })
         }));
@@ -2158,9 +2251,9 @@ mod tests {
                     ..CaddyLoad::QUIET
                 },
             ),
-            ACKS_SERVED,
+            ANSWER_SERVED,
         );
-        over_acks(&last(&path));
+        over_answers(&last(&path));
         assert!(took_at(&path, Action::Start, |state| {
             matches!(state.pc, Pc::WriteCaddyfile { admin: false })
         }));
@@ -2238,7 +2331,7 @@ mod tests {
             "keep rule without the Caddyfile or read_back, no restart: {} states",
             checker.unique_state_count()
         );
-        for property in [CLAIM_SERVED, CLAIM_CONFIRMED, ACKS_SERVED] {
+        for property in [CLAIM_SERVED, CLAIM_CONFIRMED, ANSWER_SERVED] {
             assert!(checker.discovery(property).is_none(), "{property} breaks");
         }
         let path = breaks(
@@ -2256,6 +2349,36 @@ mod tests {
         assert!(took(&path, Action::Replace));
         assert_eq!(last.recorded_by(), Some(Container::X));
         assert_eq!(last.caddy.container, Container::Y);
+    }
+
+    #[test]
+    fn a_pass_widens_what_it_may_load() {
+        let path = breaks(
+            broken(
+                Broken {
+                    settles_before_loading: true,
+                    ..Broken::default()
+                },
+                CaddyLoad::QUIET,
+            ),
+            ANSWER_SERVED,
+        );
+        over_answers(&last(&path));
+    }
+
+    #[test]
+    fn only_a_confirmed_pass_settles() {
+        let path = breaks(
+            broken(
+                Broken {
+                    settles_failed_passes: true,
+                    ..Broken::default()
+                },
+                CaddyLoad::QUIET,
+            ),
+            ANSWER_SERVED,
+        );
+        over_answers(&last(&path));
     }
 
     #[test]
