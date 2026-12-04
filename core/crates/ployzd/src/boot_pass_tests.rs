@@ -296,6 +296,7 @@ impl BootHost for FakeHost {
             now,
             health: None,
             verified: None,
+            rotation_written: false,
         })
     }
 }

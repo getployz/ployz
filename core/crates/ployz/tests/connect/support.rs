@@ -1099,6 +1099,7 @@ impl FakeMachine for DiscoveryService {
             now,
             health,
             verified: None,
+            rotation_written: false,
         })
     }
 

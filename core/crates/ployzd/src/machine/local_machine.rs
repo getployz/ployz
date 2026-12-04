@@ -55,6 +55,7 @@ pub struct LocalMachine {
     /// The work management keys started that outlives its call, which each key change ends
     /// for a key it leaves short of Full scope.
     bound: bound::BoundWork,
+    published_routes: Option<tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
     /// How many calls have asked for the switch lock, which a test awaits to know a call
     /// queued behind it.
     #[cfg(test)]
@@ -63,6 +64,8 @@ pub struct LocalMachine {
     /// awaits to know a call queued behind it.
     #[cfg(test)]
     floor_asked: Arc<tokio::sync::watch::Sender<usize>>,
+    #[cfg(test)]
+    fence_parked: Arc<tokio::sync::watch::Sender<usize>>,
     #[cfg(test)]
     peers: Option<PeerInspect>,
     #[cfg(test)]
@@ -116,6 +119,7 @@ pub(crate) use container::{EnsurePause, EnsurePausePoint};
 #[cfg(test)]
 pub(crate) use private_access::Pacing;
 pub(crate) use switch::{KeyChangeHeld, SwitchGuard};
+pub(crate) use turns::ServiceTurn;
 mod join_approval;
 mod management_client;
 mod push_target;
@@ -353,10 +357,13 @@ impl LocalMachine {
             pacing: private_access::Pacing::default(),
             switch: Arc::default(),
             in_switch: switch::InSwitch::default(),
+            published_routes: None,
             #[cfg(test)]
             switch_asked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
             floor_asked: Arc::new(tokio::sync::watch::channel(0).0),
+            #[cfg(test)]
+            fence_parked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
             peers: None,
             #[cfg(test)]
@@ -409,6 +416,15 @@ impl LocalMachine {
 
     pub(crate) fn plugin(&self) -> &crate::storage::Plugin {
         &self.plugin
+    }
+
+    #[must_use]
+    pub(crate) fn with_published_routes(
+        mut self,
+        published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
+    ) -> Self {
+        self.published_routes = Some(published);
+        self
     }
 
     #[must_use]

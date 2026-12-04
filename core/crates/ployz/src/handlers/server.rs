@@ -1320,6 +1320,7 @@ mod tests {
                                 now: ContainerNow::Absent { of: container },
                                 health: None,
                                 verified: None,
+                                rotation_written: false,
                             })
                         }
                         other => panic!("unexpected RPC: {other:?}"),

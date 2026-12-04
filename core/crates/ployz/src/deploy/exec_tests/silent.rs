@@ -498,6 +498,7 @@ async fn live_and_second(
                         now: ployz_core::ContainerNow::Present(now),
                         health: None,
                         verified: None,
+                        rotation_written: false,
                     })
                 }
                 other => panic!("unexpected request: {other:?}"),

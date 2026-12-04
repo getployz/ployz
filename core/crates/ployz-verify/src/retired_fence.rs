@@ -14,10 +14,9 @@ use crate::harness::{self, everywhere};
 const ADDRESSES: u8 = 2;
 const CONTAINERS: usize = 3;
 
-pub(crate) const NO_LIVE_FENCED: &str =
-    "no live Container's address is fenced while the daemon is up, outside its own retire";
+pub(crate) const NO_LIVE_FENCED: &str = "no Pending, In or Held Container's address is fenced while the daemon is up, outside its own retire";
 pub(crate) const NO_FENCED_BODY: &str = "no create body carries a fenced address";
-pub(crate) const STALE_DIAL_RESET: &str = "a stale dial to an address between its retire and its next hand-out gets a reset, unless a reboot or a lost chain intervened";
+pub(crate) const STALE_DIAL_RESET: &str = "a stale dial to an address between its arm and its next hand-out gets a reset, unless a reboot, a lost chain or a daemon restart while a Container still held the address intervened";
 pub(crate) const DELETED_NEVER_ROUTED: &str = "no pass routes a copy whose row was deleted";
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -30,6 +29,8 @@ pub(crate) struct Broken {
     pub(crate) reapply_declares_only_when_missing: bool,
     pub(crate) rebuild_keeps_held: bool,
     pub(crate) carry_keeps_deleted: bool,
+    pub(crate) arms_held_stop: bool,
+    pub(crate) arm_at_remove_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -49,6 +50,8 @@ pub(crate) const AS_SHIPPED: RetiredFence = RetiredFence {
         reapply_declares_only_when_missing: false,
         rebuild_keeps_held: false,
         carry_keeps_deleted: false,
+        arms_held_stop: false,
+        arm_at_remove_only: false,
     },
     remove_times_out: false,
     flush_keeps_chain: false,
@@ -58,11 +61,26 @@ pub(crate) const AS_SHIPPED: RetiredFence = RetiredFence {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Docker {
     Live,
+    Stopped,
     Gone,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum Rotation {
+pub(crate) enum OwnerRotation {
+    Pending,
+    In,
+    Held,
+    Out,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Ends {
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum RowRotation {
     Pending,
     In,
 }
@@ -70,7 +88,10 @@ pub(crate) enum Rotation {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Row {
     Unseen,
-    Seen { rotation: Rotation, complete: bool },
+    Seen {
+        rotation: RowRotation,
+        complete: bool,
+    },
     Deleted,
 }
 
@@ -78,6 +99,7 @@ pub(crate) enum Row {
 pub(crate) struct Container {
     pub(crate) at: u8,
     pub(crate) docker: Docker,
+    pub(crate) rotation: OwnerRotation,
     pub(crate) row: Row,
 }
 
@@ -102,10 +124,23 @@ impl Outcome {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) struct Retiring {
-    pub(crate) container: usize,
-    pub(crate) armed: bool,
-    pub(crate) outcome: Option<Outcome>,
+pub(crate) enum Retiring {
+    Draining {
+        container: usize,
+    },
+    Removing {
+        container: usize,
+        armed: bool,
+        outcome: Option<Outcome>,
+    },
+}
+
+impl Retiring {
+    const fn container(self) -> usize {
+        match self {
+            Self::Draining { container } | Self::Removing { container, .. } => container,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -143,6 +178,9 @@ pub(crate) enum Took {
     ReappliedChain,
     CarriedIncomplete,
     DroppedDeleted,
+    ArmFailedKeptRunning,
+    StopFailedFenced,
+    RestoredUnfenced,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -170,6 +208,11 @@ pub(crate) struct State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Action {
+    Out(usize),
+    ArmAtFloor(usize, Ends),
+    Stop(usize, Ends),
+    Hold(usize),
+    Restore(usize),
     Arm(usize),
     Remove(usize, Outcome),
     Disarm,
@@ -223,17 +266,23 @@ impl State {
             .any(|container| container.at == at && container.docker == Docker::Live)
     }
 
+    fn holds_at(&self, at: u8) -> bool {
+        self.containers
+            .iter()
+            .any(|container| container.at == at && container.docker != Docker::Gone)
+    }
+
     fn held(&self) -> BTreeSet<Ipv4Addr> {
         self.containers
             .iter()
-            .filter(|container| container.docker == Docker::Live)
+            .filter(|container| container.docker != Docker::Gone)
             .map(|container| ip(container.at))
             .collect()
     }
 
     fn take(&self) -> Option<u8> {
         let taken =
-            |at: u8| self.live_at(at) || self.creating.iter().any(|creating| creating.at == at);
+            |at: u8| self.holds_at(at) || self.creating.iter().any(|creating| creating.at == at);
         let after = self
             .last_handed
             .or_else(|| (0..ADDRESSES).rev().find(|at| taken(*at)));
@@ -246,6 +295,12 @@ impl State {
     fn write(&mut self, fenced: BTreeSet<Ipv4Addr>) {
         self.chain = Some(fenced.clone());
         self.set = fenced;
+    }
+
+    fn arm(&mut self, at: u8) {
+        if let Some(armed) = retired_fence::arm(&self.set, &one(at)) {
+            self.write(armed);
+        }
     }
 
     fn hand_out(&mut self, at: u8) {
@@ -273,14 +328,16 @@ impl State {
     }
 
     fn settle_retire(&mut self, model: &RetiredFence) {
-        let Some(retiring) = self.retiring else {
-            return;
-        };
-        let Some(outcome) = retiring.outcome else {
+        let Some(Retiring::Removing {
+            armed,
+            outcome: Some(outcome),
+            ..
+        }) = self.retiring
+        else {
             return;
         };
         let disarms = retired_fence::disarms(outcome.answer()) && !model.broken.keeps_failed_fence;
-        if retiring.armed && !disarms {
+        if armed && !disarms {
             self.retiring = None;
         }
     }
@@ -343,10 +400,10 @@ impl State {
             .map(|routed| {
                 let copies: Vec<ServiceContainer> = routed
                     .iter()
-                    .map(|id| service_container(*id, self.container(*id).at, Rotation::In))
+                    .map(|id| service_container(*id, self.container(*id).at, RowRotation::In))
                     .collect();
                 (
-                    service_container(0, 0, Rotation::In)
+                    service_container(0, 0, RowRotation::In)
                         .as_observation()
                         .identity(),
                     serving_containers(&copies),
@@ -391,12 +448,12 @@ fn copy_of(container: &ContainerId) -> usize {
         .expect("a modelled Container")
 }
 
-fn service_container(id: usize, at: u8, rotation: Rotation) -> ServiceContainer {
+fn service_container(id: usize, at: u8, rotation: RowRotation) -> ServiceContainer {
     ServiceContainer::try_from(
         ContainerObservation::try_from(ContainerObservationParts {
             rotation: Some(match rotation {
-                Rotation::Pending => CopyRotation::Pending,
-                Rotation::In => CopyRotation::In,
+                RowRotation::Pending => CopyRotation::Pending,
+                RowRotation::In => CopyRotation::In,
             }),
             r#gen: None,
             container_id: container_id(id),
@@ -433,8 +490,9 @@ impl Model for RetiredFence {
             containers: vec![Container {
                 at: 0,
                 docker: Docker::Live,
+                rotation: OwnerRotation::In,
                 row: Row::Seen {
-                    rotation: Rotation::In,
+                    rotation: RowRotation::In,
                     complete: true,
                 },
             }],
@@ -463,37 +521,61 @@ impl Model for RetiredFence {
         let outcomes = [Outcome::Removed, Outcome::Refused, Outcome::TimedOut]
             .into_iter()
             .filter(|outcome| self.remove_times_out || *outcome != Outcome::TimedOut);
+        let stops = |id: usize| [Ends::Done, Ends::Failed].map(|ends| Action::Stop(id, ends));
         if state.up {
             match state.retiring {
                 None => {
                     for (id, container) in state.containers.iter().enumerate() {
-                        if container.docker != Docker::Live {
-                            continue;
-                        }
-                        if self.broken.arm_after_remove {
-                            actions.extend(
-                                outcomes.clone().map(|outcome| Action::Remove(id, outcome)),
-                            );
-                        } else {
-                            actions.push(Action::Arm(id));
+                        match (container.docker, container.rotation) {
+                            (Docker::Live, OwnerRotation::Out) => {
+                                actions.push(Action::ArmAtFloor(id, Ends::Done));
+                                if !self.broken.arm_at_remove_only
+                                    && !state.set.contains(&ip(container.at))
+                                {
+                                    actions.push(Action::ArmAtFloor(id, Ends::Failed));
+                                }
+                            }
+                            (Docker::Live, OwnerRotation::Pending) => actions.extend(stops(id)),
+                            (Docker::Stopped, OwnerRotation::Pending | OwnerRotation::Out) => {
+                                if self.broken.arm_after_remove {
+                                    actions.extend(
+                                        outcomes.clone().map(|outcome| Action::Remove(id, outcome)),
+                                    );
+                                } else {
+                                    actions.push(Action::Arm(id));
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
-                Some(Retiring {
+                Some(Retiring::Draining { container }) => actions.extend(stops(container)),
+                Some(Retiring::Removing {
                     container,
                     armed: true,
                     outcome: None,
                 }) => actions.extend(outcomes.map(|outcome| Action::Remove(container, outcome))),
-                Some(Retiring {
+                Some(Retiring::Removing {
                     container,
                     armed: false,
                     ..
                 }) => actions.push(Action::Arm(container)),
-                Some(Retiring {
+                Some(Retiring::Removing {
                     armed: true,
                     outcome: Some(_),
                     ..
                 }) => actions.push(Action::Disarm),
+            }
+            for (id, container) in state.containers.iter().enumerate() {
+                match (container.docker, container.rotation) {
+                    (Docker::Live, OwnerRotation::In) => {
+                        actions.extend([Action::Out(id), Action::Hold(id)]);
+                    }
+                    (Docker::Stopped, OwnerRotation::Held) => {
+                        actions.extend([Action::Out(id), Action::Restore(id)]);
+                    }
+                    _ => {}
+                }
             }
             if state.creating.len() < self.creates_at_once
                 && state.containers.len() + state.creating.len() < CONTAINERS
@@ -536,7 +618,7 @@ impl Model for RetiredFence {
             match container.row {
                 Row::Unseen => actions.push(Action::See(id)),
                 Row::Seen { rotation, complete } => {
-                    if rotation == Rotation::Pending {
+                    if rotation == RowRotation::Pending {
                         actions.push(Action::Admit(id));
                     }
                     if !complete {
@@ -560,14 +642,56 @@ impl Model for RetiredFence {
         state.dialed = None;
         state.took = None;
         match action {
+            Action::Out(id) => state.container_mut(id).rotation = OwnerRotation::Out,
+            Action::ArmAtFloor(_, Ends::Failed) => state.took = Some(Took::ArmFailedKeptRunning),
+            Action::ArmAtFloor(id, Ends::Done) => {
+                let at = state.container(id).at;
+                if !self.broken.arm_at_remove_only {
+                    state.arm(at);
+                }
+                state.retiring = Some(Retiring::Draining { container: id });
+                state.owed_reset.insert(at);
+            }
+            Action::Stop(id, ends) => {
+                if state
+                    .retiring
+                    .is_some_and(|retiring| retiring.container() == id)
+                {
+                    state.retiring = None;
+                }
+                let at = state.container(id).at;
+                match ends {
+                    Ends::Done => state.container_mut(id).docker = Docker::Stopped,
+                    Ends::Failed if state.fences(at) => state.took = Some(Took::StopFailedFenced),
+                    Ends::Failed => {}
+                }
+            }
+            Action::Hold(id) => {
+                let container = state.container_mut(id);
+                container.rotation = OwnerRotation::Held;
+                container.docker = Docker::Stopped;
+                let at = container.at;
+                if self.broken.arms_held_stop {
+                    state.arm(at);
+                }
+            }
+            Action::Restore(id) => {
+                let container = state.container_mut(id);
+                container.rotation = OwnerRotation::In;
+                container.docker = Docker::Live;
+                let at = container.at;
+                if !state.fences(at) {
+                    state.took = Some(Took::RestoredUnfenced);
+                }
+            }
             Action::Arm(id) => {
                 let at = state.container(id).at;
-                let armed = retired_fence::arm(&state.set, &one(at));
-                state.write(armed);
+                state.arm(at);
                 match &mut state.retiring {
-                    Some(retiring) => retiring.armed = true,
+                    Some(Retiring::Removing { armed, .. }) => *armed = true,
+                    Some(Retiring::Draining { .. }) => unreachable!("a draining copy only stops"),
                     None => {
-                        state.retiring = Some(Retiring {
+                        state.retiring = Some(Retiring::Removing {
                             container: id,
                             armed: true,
                             outcome: None,
@@ -585,9 +709,12 @@ impl Model for RetiredFence {
                     state.owed_reset.remove(&at);
                 }
                 match &mut state.retiring {
-                    Some(retiring) => retiring.outcome = Some(outcome),
+                    Some(Retiring::Removing {
+                        outcome: removed, ..
+                    }) => *removed = Some(outcome),
+                    Some(Retiring::Draining { .. }) => unreachable!("a draining copy only stops"),
                     None => {
-                        state.retiring = Some(Retiring {
+                        state.retiring = Some(Retiring::Removing {
                             container: id,
                             armed: false,
                             outcome: Some(outcome),
@@ -601,10 +728,10 @@ impl Model for RetiredFence {
             }
             Action::Disarm => {
                 let retiring = state.retiring.take().expect("a retire");
-                let container = *state.container(retiring.container);
+                let container = *state.container(retiring.container());
                 if let Some(cleared) = retired_fence::clear(&state.set, &one(container.at)) {
                     state.write(cleared);
-                    if container.docker == Docker::Live {
+                    if container.docker != Docker::Gone {
                         state.took = Some(Took::DisarmedLive);
                     }
                 }
@@ -623,6 +750,7 @@ impl Model for RetiredFence {
                 state.containers.push(Container {
                     at: creating.at,
                     docker: Docker::Live,
+                    rotation: OwnerRotation::Pending,
                     row: Row::Unseen,
                 });
             }
@@ -634,6 +762,7 @@ impl Model for RetiredFence {
                         state.containers.push(Container {
                             at: creating.at,
                             docker: Docker::Live,
+                            rotation: OwnerRotation::Pending,
                             row: Row::Unseen,
                         });
                     }
@@ -671,13 +800,13 @@ impl Model for RetiredFence {
                 state.hooked = true;
                 state.flushed = false;
                 state.up = true;
-                let live: BTreeSet<u8> = state
+                let held: BTreeSet<u8> = state
                     .containers
                     .iter()
-                    .filter(|container| container.docker == Docker::Live)
+                    .filter(|container| container.docker != Docker::Gone)
                     .map(|container| container.at)
                     .collect();
-                state.owed_reset.retain(|at| !live.contains(at));
+                state.owed_reset.retain(|at| !held.contains(at));
             }
             Action::Flush(flush) => {
                 state.flushes -= 1;
@@ -699,13 +828,13 @@ impl Model for RetiredFence {
             }
             Action::See(id) => {
                 state.container_mut(id).row = Row::Seen {
-                    rotation: Rotation::Pending,
+                    rotation: RowRotation::Pending,
                     complete: true,
                 };
             }
             Action::Admit(id) => {
                 if let Row::Seen { rotation, .. } = &mut state.container_mut(id).row {
-                    *rotation = Rotation::In;
+                    *rotation = RowRotation::In;
                 }
             }
             Action::Split(id) => {
@@ -738,7 +867,7 @@ impl Model for RetiredFence {
                     matches!(
                         container.row,
                         Row::Seen {
-                            rotation: Rotation::Pending,
+                            rotation: RowRotation::Pending,
                             complete: true
                         }
                     )
@@ -776,10 +905,11 @@ impl Model for RetiredFence {
             Property::always(NO_LIVE_FENCED, |_, state: &State| {
                 !state.up
                     || state.containers.iter().enumerate().all(|(id, container)| {
-                        container.docker != Docker::Live
+                        container.docker == Docker::Gone
+                            || container.rotation == OwnerRotation::Out
                             || state
                                 .retiring
-                                .is_some_and(|retiring| retiring.container == id)
+                                .is_some_and(|retiring| retiring.container() == id)
                             || !state.fences(container.at)
                     })
             }),
@@ -812,7 +942,7 @@ const COVERAGE: &[Coverage] = &[
         omit: None,
         reached: |_, state| {
             state.dialed.is_some_and(|dial| {
-                dial.owed_reset && dial.answer == Answer::Reset && !state.live_at(dial.at)
+                dial.owed_reset && dial.answer == Answer::Reset && !state.holds_at(dial.at)
             })
         },
     },
@@ -858,6 +988,24 @@ const COVERAGE: &[Coverage] = &[
         omit: None,
         reached: |_, state| state.took == Some(Took::DroppedDeleted),
     },
+    Coverage {
+        name: "a failed arm at the drain's floor stops nothing",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| state.took == Some(Took::ArmFailedKeptRunning),
+    },
+    Coverage {
+        name: "a failed stop leaves a fenced running Out copy",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| state.took == Some(Took::StopFailedFenced),
+    },
+    Coverage {
+        name: "a Held copy restored In is never fenced",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| state.took == Some(Took::RestoredUnfenced),
+    },
 ];
 
 fn addresses(set: &BTreeSet<Ipv4Addr>) -> String {
@@ -892,7 +1040,21 @@ fn creating(creates: &[Creating]) -> String {
 fn reads_as(state: &State, action: Action) -> String {
     let at = |id: usize| format!("c{id}@.{}", ip(state.container(id).at).octets()[3]);
     match action {
-        Action::Arm(id) => format!("retire: Retired::arm({}) writes the chain", at(id)),
+        Action::Out(id) => format!("rotation: the owner writes {} Out", at(id)),
+        Action::ArmAtFloor(id, ends) => format!(
+            "Gone: {}'s drain reaches its floor and the arm ends {ends:?}",
+            at(id)
+        ),
+        Action::Stop(id, ends) => format!("Gone: Docker's stop of {} ends {ends:?}", at(id)),
+        Action::Hold(id) => format!("Hold: the owner writes {} Held and stops it", at(id)),
+        Action::Restore(id) => format!(
+            "restore: the owner writes {} In and Docker starts it",
+            at(id)
+        ),
+        Action::Arm(id) => format!(
+            "retire: Retired::arm({}), which writes the chain unless it fences it already",
+            at(id)
+        ),
         Action::Remove(id, outcome) => {
             format!("retire: Docker's remove of {} ends {outcome:?}", at(id))
         }
@@ -932,9 +1094,10 @@ pub(crate) fn story(path: &[(State, Option<Action>)]) -> String {
             .enumerate()
             .map(|(id, container)| {
                 format!(
-                    "c{id}@.{} {:?} row {:?}",
+                    "c{id}@.{} {:?} {:?} row {:?}",
                     ip(container.at).octets()[3],
                     container.docker,
+                    container.rotation,
                     container.row
                 )
             })
@@ -967,7 +1130,7 @@ mod tests {
     use stateright::Checker;
 
     use super::*;
-    use crate::harness::{Narrated, breaks, check, last, took_action};
+    use crate::harness::{Narrated, breaks, breaks_where, check, last, took_action};
 
     type Path = harness::Path<RetiredFence>;
 
@@ -1004,10 +1167,11 @@ mod tests {
     fn fences_a_live_container(state: &State) {
         assert!(state.up);
         assert!(state.containers.iter().enumerate().any(|(id, container)| {
-            container.docker == Docker::Live
+            container.docker != Docker::Gone
+                && container.rotation != OwnerRotation::Out
                 && state
                     .retiring
-                    .is_none_or(|retiring| retiring.container != id)
+                    .is_none_or(|retiring| retiring.container() != id)
                 && state.fences(container.at)
         }));
     }
@@ -1125,7 +1289,12 @@ mod tests {
             .expect("a snapshot");
         let armed = path
             .iter()
-            .position(|(_, taken)| matches!(taken, Some(Action::Arm(_))))
+            .position(|(_, taken)| {
+                matches!(
+                    taken,
+                    Some(Action::Arm(_) | Action::ArmAtFloor(_, Ends::Done))
+                )
+            })
             .expect("an arm");
         assert!(snapshot < armed);
         assert!(took_action(&path, Action::Install));
@@ -1157,13 +1326,65 @@ mod tests {
         assert!(after.containers.iter().any(|container| matches!(
             container.row,
             Row::Seen {
-                rotation: Rotation::Pending,
+                rotation: RowRotation::Pending,
                 ..
             }
         )));
         assert!(took_any(&path, |action| matches!(
             action,
             Action::Delete(_)
+        )));
+    }
+
+    #[test]
+    fn arms_held_stop_fences_a_copy_its_restore_puts_back_in() {
+        let model = broken(Broken {
+            arms_held_stop: true,
+            ..Broken::default()
+        });
+        let path = breaks_where(model, NO_LIVE_FENCED, |path| {
+            matches!(
+                path.iter().rev().nth(1).and_then(|(_, taken)| *taken),
+                Some(Action::Restore(_))
+            )
+        });
+        let after = last(&path);
+        fences_a_live_container(&after);
+        assert!(after.containers.iter().any(|container| {
+            container.rotation == OwnerRotation::In
+                && container.docker == Docker::Live
+                && after.fences(container.at)
+        }));
+        assert!(took_any(&path, |action| matches!(action, Action::Hold(_))));
+    }
+
+    #[test]
+    fn arm_at_remove_only_leaves_a_stopped_copy_unfenced() {
+        let model = broken(Broken {
+            arm_at_remove_only: true,
+            ..Broken::default()
+        });
+        let path = breaks_where(model, STALE_DIAL_RESET, |path| {
+            let after = last(path);
+            after.dialed.is_some_and(|dial| {
+                after
+                    .containers
+                    .iter()
+                    .any(|container| container.at == dial.at && container.docker == Docker::Stopped)
+            })
+        });
+        let after = last(&path);
+        dial_unreset_while_owed(&after);
+        let dial = after.dialed.expect("a dial");
+        assert_eq!(dial.answer, Answer::TimedOut);
+        assert!(after.containers.iter().any(|container| {
+            container.at == dial.at
+                && container.docker == Docker::Stopped
+                && container.rotation == OwnerRotation::Out
+        }));
+        assert!(took_any(&path, |action| matches!(
+            action,
+            Action::Stop(_, Ends::Done)
         )));
     }
 

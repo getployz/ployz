@@ -845,6 +845,7 @@ impl DeployService {
                     now: observed(),
                     health: None,
                     verified: None,
+                    rotation_written: false,
                 })
             }
             Ok(RotationEdge::Write(CopyRotation::In)) => {
@@ -857,6 +858,7 @@ impl DeployService {
                         now: observed(),
                         health: Some(health),
                         verified: None,
+                        rotation_written: false,
                     })
                 }
             }
@@ -1484,6 +1486,7 @@ impl FakeMachine for DeployService {
             now,
             health,
             verified,
+            rotation_written: false,
         })
     }
     async fn exec(

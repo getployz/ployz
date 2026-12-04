@@ -93,7 +93,8 @@ enum LastInDecision {
 }
 
 enum Written {
-    Done,
+    Wrote,
+    Met,
     /// The copy no longer runs, so In was not written.
     NotRunning(ContainerRuntimeObservation),
     Refused(ContainerRefusal),
@@ -118,6 +119,7 @@ impl LocalMachine {
                 now: redacted(now),
                 health: None,
                 verified: None,
+                rotation_written: false,
             }),
             Checked::Refused(refusal) => Ok(refused(now, refusal)),
             Checked::Allowed(_) => {
@@ -249,6 +251,7 @@ impl LocalMachine {
                 now: redacted(self.container_now(&id).await?),
                 health: Some(health),
                 verified: None,
+                rotation_written: false,
             });
         }
         // `started` went through wire redaction, so keep the full spec read before it.
@@ -284,6 +287,7 @@ impl LocalMachine {
                 now: redacted(self.container_now(&locator).await?),
                 health: Some(health),
                 verified: None,
+                rotation_written: false,
             });
         }
         let want = RotationWant::In {
@@ -415,7 +419,7 @@ impl LocalMachine {
                             {
                                 return Ok(Written::Refused(handoff::refusal(run)));
                             }
-                            return Ok(Written::Done);
+                            return Ok(Written::Met);
                         }
                         Checked::Refused(refusal) => return Ok(Written::Refused(refusal)),
                         Checked::Allowed(to) => to,
@@ -469,16 +473,17 @@ impl LocalMachine {
                         }
                     }
                     turn.write(&to, mark.as_ref()).await?;
-                    Ok(Written::Done)
+                    Ok(Written::Wrote)
                 }
             })
             .await?;
         let now = self.container_now(&locator).await?;
         Ok(match written {
-            Written::Done => EnsuredContainer::Ensured {
+            written @ (Written::Wrote | Written::Met) => EnsuredContainer::Ensured {
                 now: redacted(now),
                 health,
                 verified: None,
+                rotation_written: matches!(written, Written::Wrote),
             },
             Written::NotRunning(observation) => EnsuredContainer::Ensured {
                 now: redacted(now),
@@ -490,6 +495,7 @@ impl LocalMachine {
                     departing: None,
                 }),
                 verified: None,
+                rotation_written: false,
             },
             Written::Refused(refusal) => refused(now, refusal),
         })

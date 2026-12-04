@@ -314,6 +314,24 @@ fn every_reverse_proxy_balances_by_load_dials_briefly_and_bounds_the_wait_for_he
 }
 
 #[test]
+fn a_route_retries_past_its_fenced_upstreams_onto_a_live_one() {
+    let (max_fails, most_fenced) = (super::MAX_FAILS, ployz_core::FENCED_RETIREMENTS);
+    for upstreams in 1..=16 {
+        let attempts = super::retries(upstreams) + 1;
+        assert!(
+            attempts <= max_fails * most_fenced + 1,
+            "{upstreams} upstreams: {attempts} attempts"
+        );
+        for fenced in 0..=most_fenced.min(upstreams - 1) {
+            assert!(
+                attempts > max_fails * fenced,
+                "{upstreams} upstreams, {fenced} fenced: {attempts} attempts"
+            );
+        }
+    }
+}
+
+#[test]
 fn every_site_answers_failures_with_the_error_page() {
     let config = config(&renderer_projection());
     let origin = tunnel_origin_listener();

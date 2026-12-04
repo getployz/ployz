@@ -816,7 +816,7 @@ The command ends with the deployment's steps and how long each took, such as
 `building api  +2.1s  41.3s`. Waits are steps too, so a slow deployment shows what it waited
 on: `queued` until a runner picked it up, `health_check`, `waiting_for_new_routes` until every
 proxy lists the new copies, `waiting_for_switch`, `waiting_for_old_routes` until every proxy
-drops the old ones, and `recording` while the runner saves what happened. Work steps include
+drops the old ones (a Service that replaces at most 4 replicas can skip it, unless a proxy still lists older replicas that are gone), and `recording` while the runner saves what happened. Work steps include
 `pulling_images`, `starting`, `switching_traffic`, `stopping_old` and `checking_ingress`. A
 step the deployment stopped in reads `stopped here`. Old
 replicas retire once traffic switched to the new ones. Usually that is after the deployment

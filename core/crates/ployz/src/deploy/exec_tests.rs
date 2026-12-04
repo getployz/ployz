@@ -92,6 +92,7 @@ enum Call {
     Kill(MachineId, ContainerId),
     /// Gone behind the default drain.
     Remove(MachineId, ContainerId),
+    RemoveFenced(MachineId, ContainerId),
     /// Gone with no drain.
     Discard(MachineId, ContainerId),
     /// Gone with no drain, by the slot of a new Container of this kind.
@@ -1006,6 +1007,7 @@ impl Scripted {
                     now: self.now(machine_id, &container_id),
                     health: None,
                     verified: None,
+                    rotation_written: false,
                 });
             }
             Decision::Refused(refusal) => {
@@ -1070,6 +1072,7 @@ impl Scripted {
                     now: self.now(machine_id, &container_id),
                     health: Some(verdict),
                     verified: None,
+                    rotation_written: false,
                 });
             }
         }
@@ -1099,6 +1102,7 @@ impl Scripted {
             now: self.now(machine_id, &container_id),
             health: routing.then_some(HealthVerdict::Healthy),
             verified: None,
+            rotation_written: true,
         })
     }
 
@@ -1204,6 +1208,7 @@ impl Scripted {
             } => {
                 let call = match (&container, drain) {
                     (ContainerLocator::Id(id), Drain::DEFAULT) => Call::Remove(machine, *id),
+                    (ContainerLocator::Id(id), Drain::FENCED) => Call::RemoveFenced(machine, *id),
                     (ContainerLocator::Id(id), Drain::NONE) => Call::Discard(machine, *id),
                     (ContainerLocator::Key(slot), Drain::NONE) => {
                         Call::DiscardSlot(machine, slot.kind)
@@ -1295,6 +1300,7 @@ impl Scripted {
                 now,
                 health,
                 verified: None,
+                rotation_written: false,
             })
         };
         let present = |container_id: &ContainerId| self.now(machine_id, container_id);
@@ -1329,7 +1335,7 @@ impl Scripted {
                     self.record(id, |copy| copy.stopped = true);
                 }
                 Call::Restart(_, id) => self.record(id, |copy| copy.stopped = false),
-                Call::Remove(_, id) | Call::Discard(_, id) => {
+                Call::Remove(_, id) | Call::RemoveFenced(_, id) | Call::Discard(_, id) => {
                     self.record(id, |copy| copy.present = false);
                     self.applied(Move::Gone(id));
                 }

@@ -75,6 +75,7 @@ fn created() -> OpaquePayload {
         },
         health: None,
         verified: None,
+        rotation_written: false,
     })
     .encode()
     .unwrap()

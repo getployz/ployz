@@ -1371,6 +1371,24 @@ impl<'a> PlanFacts<'a> {
         *service != QualifiedService::system_ingress()
     }
 
+    async fn proxy_wait<C: super::machine_calls::CopyLifecycle>(
+        &self,
+        client: &C,
+        observer: Option<&MachineId>,
+        service: &QualifiedService,
+        brought_in: &BTreeSet<ContainerId>,
+    ) -> cleanup::ProxyWait {
+        let Some(planned) = self.facts.skips_proxy_wait.get(service) else {
+            return cleanup::ProxyWait::UntilUnlisted;
+        };
+        match client.read_routes(observer, service).await {
+            Ok(read) if cleanup::retries_cover(&read, planned, brought_in) => {
+                cleanup::ProxyWait::Skip
+            }
+            Ok(_) | Err(_) => cleanup::ProxyWait::UntilUnlisted,
+        }
+    }
+
     fn publishes_hostname(&self, container_id: &ContainerId) -> bool {
         !self.facts.without_hostname.contains(container_id)
     }
