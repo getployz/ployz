@@ -4802,8 +4802,6 @@ fn in_dir(
     (output.status.code(), result_of(&output.stdout))
 }
 
-/// Ployz Cloud doesn't deploy uploads, so `ployz up` signed in to it refuses before it
-/// creates a Project or adds a Service.
 #[test]
 fn up_through_cloud_refuses_before_creating_anything() {
     let cloud = cloud_target();

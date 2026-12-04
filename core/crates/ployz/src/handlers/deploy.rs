@@ -158,7 +158,6 @@ pub(super) fn deploy_command(command: Command) -> Command {
         ),
     )
     .arg(
-        // Hidden: only the test mode uploads, through `ployz up` or this flag.
         value("upload", None)
             .value_name("DIR")
             .value_hint(ValueHint::DirPath)

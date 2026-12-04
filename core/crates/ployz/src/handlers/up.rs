@@ -1,10 +1,3 @@
-//! `ployz up`: from the directory it runs in to a running app, in the hidden test
-//! mode only (`PLOYZ_STORE`), since Ployz Cloud doesn't deploy uploads. It adds a
-//! Server first when asked (the first founds its Cluster), creates a Project named
-//! after the directory unless one is linked or named, links the directory, gives an
-//! Environment with no Service to build the upload one, then uploads the directory,
-//! deploys it and prints its URLs.
-
 use std::path::Path;
 
 use clap::{ArgMatches, Command, ValueHint};
