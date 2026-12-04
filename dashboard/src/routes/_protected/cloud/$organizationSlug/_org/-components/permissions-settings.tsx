@@ -56,7 +56,7 @@ export function PermissionsSettings({ organizationSlug }: { organizationSlug: st
               label={`${EFFECTS.find((effect) => effect.value === rule.effect)?.label ?? rule.effect}: ${rule.action}`}
               hint={[
                 rule.place === null ? "Every environment" : rule.place === "removed" ? "A removed environment" : rule.place,
-                rule.kind === null ? "Everyone" : KIND_LABELS[rule.kind],
+                rule.token !== null ? `Token ${rule.tokenName ?? rule.token}` : rule.kind === null ? "Everyone" : KIND_LABELS[rule.kind],
                 `Set by ${rule.setBy ?? "someone who left"} on ${calendarDay(timeZone).format(new Date(rule.setAt))}`,
               ].join(" · ")}
               actions={mayEdit ? (

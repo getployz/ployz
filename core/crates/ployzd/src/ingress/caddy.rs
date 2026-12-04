@@ -8,7 +8,7 @@ use ployz_core::{
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     future::Future,
     io,
@@ -301,6 +301,41 @@ pub(crate) fn write_config(path: &Path, config: &str) -> Result<(), Error> {
     atomic_write(path, config.as_bytes(), 0o640)?;
     set_ployz_group(path)?;
     Ok(())
+}
+
+pub(crate) fn closed_config(machine: &Machine) -> String {
+    let mut config = config(&IngressProjection {
+        machine: machine.clone(),
+        sites: Vec::new(),
+        traces: BTreeMap::new(),
+    });
+    if let Some(config) = config.as_object_mut() {
+        config.remove("apps");
+    }
+    config.to_string()
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Closed {
+    Yes,
+    No,
+    Unreadable,
+}
+
+pub(crate) fn read_closed(path: &Path) -> Closed {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            if serde_json::from_slice::<Value>(&bytes)
+                .is_ok_and(|config| config.pointer("/apps/http").is_none())
+            {
+                Closed::Yes
+            } else {
+                Closed::No
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Closed::No,
+        Err(_) => Closed::Unreadable,
+    }
 }
 
 /// Caddy's JSON config for one projection: the public HTTP and HTTPS listeners and the

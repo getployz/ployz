@@ -16,6 +16,7 @@ pub mod copy_gen;
 pub mod github_build;
 pub mod issuance;
 pub mod order;
+pub mod retired_fence;
 pub mod rotation;
 pub mod route_rounds;
 pub mod service_floor;

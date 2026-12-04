@@ -36,6 +36,22 @@ pub(crate) async fn participating(
         .ok_or_else(|| RpcError::conflict("the Server does not observe itself participating"))
 }
 
+pub(crate) async fn retire_once_listed_off(
+    client: &mut Client,
+    machine_id: &MachineId,
+    cancellation: &CancellationToken,
+) -> Result<(), RpcError> {
+    crate::cluster::wait_for_role(
+        client,
+        machine_id,
+        crate::cluster::RoleSetting::IngressOff,
+        cancellation,
+    )
+    .await
+    .map_err(RpcError::from)?;
+    retire_ingress_proxy(&*client, machine_id, cancellation).await
+}
+
 /// Remove `machine_id`'s Ingress Proxy: every Tunnel Connector and Caddy, then every
 /// holder. Docker refuses to remove a holder while a Container joined to its network
 /// exists, so one that stays stops the removal before any holder.

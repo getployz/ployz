@@ -1470,15 +1470,7 @@ impl Session {
         let cancel = &self.inner.cancel;
         self.until_closed(async {
             let id = visible_machine_id(&mut client, &target).await?;
-            crate::cluster::wait_for_role(
-                &mut client,
-                &id,
-                crate::cluster::RoleSetting::IngressOff,
-                cancel,
-            )
-            .await
-            .map_err(RpcError::from)?;
-            crate::global_slot::retire_ingress_proxy(&client, &id, cancel).await
+            crate::global_slot::retire_once_listed_off(&mut client, &id, cancel).await
         })
         .await
     }

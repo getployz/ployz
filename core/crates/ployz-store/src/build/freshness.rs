@@ -8,7 +8,8 @@ use crate::id::{BranchName, CommitSha, EnvironmentId, RepositoryId, RepositoryNa
 use crate::scope::{EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
 
-/// Where each Git Service of an Environment's Saved State runs against its branch.
+/// Where each Git Service of an Environment's Saved State runs against its branch, and
+/// each image Service against its tag.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SourcesQuery {
@@ -20,6 +21,8 @@ pub struct SourcesQuery {
 pub struct SourcesView {
     pub environment: EnvironmentSummary,
     pub sources: Vec<SourceState>,
+    /// Each image Service that runs a tag on a public registry.
+    pub images: Vec<crate::ImageFreshness>,
 }
 
 /// One Git Service's Running and Latest.
@@ -125,9 +128,16 @@ pub(crate) fn states(
             behind,
         });
     }
+    let images = match &saved {
+        Some(saved) => {
+            crate::image_freshness::images(tx, (who.organization.as_str(), id), &saved.intent)?
+        }
+        None => Vec::new(),
+    };
     Ok(SourcesView {
         environment: environment.summary,
         sources,
+        images,
     })
 }
 

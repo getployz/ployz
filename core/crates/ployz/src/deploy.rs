@@ -200,6 +200,14 @@ impl VolumeSnapshot {
         Ok(())
     }
 
+    fn take_in(&mut self, read: Self) {
+        self.observations.extend(read.observations);
+        self.incarnations.extend(read.incarnations);
+        self.named_failures.extend(read.named_failures);
+        self.machine_failures.extend(read.machine_failures);
+        self.omissions.extend(read.omissions);
+    }
+
     /// Volumes a Machine could not inspect although it answered.
     #[must_use]
     pub fn named_failures(&self) -> &[VolumeObservationFailure] {
@@ -558,6 +566,19 @@ impl DeploySnapshot {
             .flat_map(|census| &census.unanswered)
             .chain(&self.prune_unread)
             .map(|(machine, error)| (*machine, error))
+    }
+
+    pub(crate) fn take_in(&mut self, read: Self) {
+        for machine in &read.machines {
+            self.unasked.remove(&machine.machine.id);
+        }
+        self.containers.extend(read.containers);
+        self.container_failures.extend(read.container_failures);
+        self.container_omissions.extend(read.container_omissions);
+        self.volume_snapshot.take_in(read.volume_snapshot);
+        if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
+            capacity.extend(read);
+        }
     }
 
     pub(crate) fn machine(&self, id: MachineId) -> Option<&MachineObservation> {

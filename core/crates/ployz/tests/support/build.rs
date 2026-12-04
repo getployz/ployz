@@ -26,6 +26,7 @@ pub struct BuildFixture {
     /// Every Build and BuildFree call the Machine received, capability checks included.
     pub calls: std::sync::atomic::AtomicUsize,
     pub stores: Mutex<BTreeMap<MachineId, MachineImages>>,
+    pub listed: Mutex<Vec<MachineId>>,
     pub opened: Mutex<Vec<MachineId>>,
     pub pulls: Mutex<Vec<(MachineId, PullImageFromMachineRequest)>>,
     pub pull_failures: Mutex<BTreeMap<MachineId, ployz_core::RpcError>>,

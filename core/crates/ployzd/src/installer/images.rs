@@ -5,7 +5,7 @@ pub(super) fn spawn_first_pulls() {
         return;
     }
     let docker = match crate::docker::LocalDocker::connect() {
-        Ok(docker) => docker.client().clone(),
+        Ok(docker) => docker,
         Err(error) => {
             println!(
                 "Left Ployz's images to the daemon: {}",
@@ -17,7 +17,8 @@ pub(super) fn spawn_first_pulls() {
     tokio::spawn(async move {
         for image in crate::images::FIRST {
             let _ = crate::docker_image::prepare_image(
-                &docker,
+                docker.client(),
+                docker.flights(),
                 image,
                 ployz_core::PullPolicy::Missing,
                 None,
