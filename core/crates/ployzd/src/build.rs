@@ -60,6 +60,8 @@ pub(crate) struct SourceCaller {
     pub(crate) source: ployz_core::authority::SignedSource,
     pub(crate) namespace: ployz_core::Namespace,
     pub(crate) sealed: Option<ployz_core::authority::SealedDigest>,
+    pub(crate) resolved: ployz_core::ResolvedServiceSpec,
+    pub(crate) versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
 }
 
 #[derive(Clone, Debug)]
@@ -394,8 +396,8 @@ async fn attempt(
             return outcome;
         }
     };
-    if let Caller::Rule(build) = &caller
-        && let Err(error) = local
+    let standing = match &caller {
+        Caller::Rule(build) => local
             .check_rule_build(
                 &build.rule,
                 &build.namespace,
@@ -403,9 +405,21 @@ async fn attempt(
                 ployz_core::authority::Timestamp::now(),
             )
             .await
-    {
+            .map(drop)
+            .map_err(|error| ployz_core::error_chain::inline(&error)),
+        Caller::Source(source) => match local
+            .source_versions_admit(&source.namespace, &source.resolved, &source.versions)
+            .await
+        {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(refusal)) => Err(format!("{} {refusal}", source::UNSIGNED)),
+            Err(error) => Err(ployz_core::error_chain::inline(&error)),
+        },
+        Caller::Full | Caller::Free => Ok(()),
+    };
+    if let Err(message) = standing {
         bound.stopped(crate::machine::Seen::NeverSent);
-        return failed(Stage::Admission, ployz_core::error_chain::inline(&error));
+        return failed(Stage::Admission, message);
     }
     let turns = full.is_some().then(|| runner.cache_turns());
     let slot = admission.slot();

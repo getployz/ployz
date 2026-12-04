@@ -27,7 +27,7 @@ use crate::machine::LocalMachine;
 use crate::machine::local_machine::rule_grant::GithubOnline;
 use crate::sealed_env::SealingKeyStore;
 
-const UNSIGNED: &str =
+pub(super) const UNSIGNED: &str =
     "The deployment Ployz Cloud sent doesn't build what you signed, so this server won't build it.";
 const UNRULED: &str = "The deployment Ployz Cloud sent doesn't build what your automatic deploy rule approves, so this server won't build it.";
 
@@ -230,11 +230,6 @@ async fn captured(
                     update,
                 )
                 .map_err(|_| UNSIGNED.to_owned())?;
-            local
-                .source_versions_admit(&namespace, &resolved, &versions)
-                .await
-                .map_err(|error| error_chain::inline(&error))?
-                .map_err(|refusal| format!("{UNSIGNED} {refusal}"))?;
             let sealed = ployz_core::SealedRecord::of(input.service)
                 .map_err(|error| error_chain::inline(&error))?
                 .as_ref()
@@ -245,6 +240,8 @@ async fn captured(
                 source,
                 namespace: namespace.clone(),
                 sealed,
+                resolved,
+                versions,
             }))
         }
         (SourceAuthority::Rule { rule: signed, .. }, Some((rule, policy))) => {

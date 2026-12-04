@@ -40,10 +40,11 @@ pub(super) async fn run(
     let mut captured = super::capture(input).await?;
     if let Some(source) = &source {
         captured.reusable.retain(|built| match &source.authority {
-            SourceAuthority::Signed { source, .. } => built
-                .source
-                .as_ref()
-                .is_some_and(|built| built.source == *source),
+            SourceAuthority::Signed { source: signed, .. } => {
+                built.source.as_ref().is_some_and(|built| {
+                    built.source == *signed && built.namespace == source.namespace
+                })
+            }
             SourceAuthority::Rule { rule, commit } => {
                 built.rule_built.as_ref().is_some_and(|built| {
                     rule.open().is_ok_and(|rule| {
