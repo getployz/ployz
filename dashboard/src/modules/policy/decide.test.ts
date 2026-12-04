@@ -137,6 +137,9 @@ describe("decide with the Organization's rules", () => {
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true }).effect).toBe("allow");
     expect(decide(caller("owner", "agent"), "save", { ...at(SHOP_STAGING, [rule("allow", "save", SHOP_STAGING, "agent")]), protected: true }).effect).not.toBe("allow");
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, [rule("allow", "deploy", SHOP_STAGING)]), protected: true }).effect).toBe("allow");
+    const yours = [rule("allow", "deploy", SHOP_STAGING, "full")];
+    expect(decide(caller("owner", "cli"), "deploy", { ...at(SHOP_STAGING, yours), protected: true })).toMatchObject({ effect: "allow", rule: { source: "organization" } });
+    expect(decide(caller("member", "cli"), "deploy", { ...at(SHOP_STAGING, yours), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     const leftAdmin = [{ ...rule("allow", "deploy", SHOP_STAGING, "agent"), setterProtects: false }];
     expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, leftAdmin), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
     expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");

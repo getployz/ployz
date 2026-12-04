@@ -102,6 +102,7 @@ fn tty() -> io::Result<File> {
 
 pub(crate) const CHOICE_REQUIRED: &str = "choice_required";
 pub(crate) const SECRET_REQUIRED: &str = "secret_required";
+pub(crate) const ALLOWED_NEEDS_CONFIRM: &str = "allowed_needs_confirm";
 
 /// The terminal to ask on, or the refusal naming why this run can't ask.
 fn asking(refusal: impl FnOnce(Unasked) -> Failure) -> Result<File, Failure> {

@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 use super::deployment::follow_call;
 use super::input::tool_input;
-use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, written};
+use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, store, written};
 use super::refusal::Refusal;
-use super::step::{Gate, version_for_loss};
+use super::step::{Ask, CloudQuery, Gate, version_for_loss};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Admit, BatchCommand, CommitSha, Deploy, DiffQuery, Discard, DomainChange, Latest, NodeChange,
-    Publish, ServicesQuery, SettingPath, VolumeName, Written,
+    ONLY_A_PERSON_SIGNS_RULES, Publish, RuleQuery, ServicesQuery, SettingPath, VolumeName, Written,
 };
 
 /// The longest value a review line shows before it cuts.
@@ -30,7 +30,7 @@ tool_input! {
 impl Tool for Review {
     const NAME: &'static str = "review";
     const TITLE: &'static str = "Review staged changes";
-    const DESCRIPTION: &'static str = "Show what the next deploy would apply: each staged change as a plain line, what it destroys, broken references and the latest Saved revision. Also reports whether a deploy here can stop to ask a human, and the version that pins a deploy to this review.";
+    const DESCRIPTION: &'static str = "Show what the next deploy would apply: each staged change as a line, what it destroys, broken references and the latest Saved revision. Also gives the decision (allow, ask or deny), whether it turns on automatic deploys, and the version to pin a deploy to.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -39,12 +39,49 @@ impl Tool for Review {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
-        let diff = cx.one(&DiffQuery { environment: scope })?;
+        let mut answers = cx
+            .read(vec![
+                store(&DiffQuery {
+                    environment: scope.clone(),
+                })?,
+                store(&RuleQuery {
+                    environment: scope.clone(),
+                    staged: true,
+                })?,
+            ])?
+            .into_iter();
+        let diff = cx.view::<DiffQuery>(answers.next())?;
+        let rule = cx.view::<RuleQuery>(answers.next()).ok();
         let destroys = diff
             .effects
             .iter()
             .map(|effect| format!("{} {}", effect.kind.verb(), effect.name))
             .collect::<Vec<_>>();
+        let automatic_deploys = rule.as_ref().and_then(ployz_store::RuleView::signs);
+        let decision = match cx.is_local() {
+            true => Decided {
+                decision: Verdict::Allow,
+                reason: "This computer runs the Config Store.".to_owned(),
+                rule: None,
+            },
+            false => {
+                let asked = cx.read(vec![Ask::Cloud(CloudQuery::DeployDecision {
+                    environment: scope,
+                    destroys: !destroys.is_empty(),
+                })])?;
+                let decided: Decided = cx.cloud(asked.into_iter().next())?;
+                match automatic_deploys {
+                    Some(change) if change.widens() && decided.decision == Verdict::Allow => {
+                        Decided {
+                            decision: Verdict::Ask,
+                            reason: ONLY_A_PERSON_SIGNS_RULES.to_owned(),
+                            rule: None,
+                        }
+                    }
+                    _ => decided,
+                }
+            }
+        };
         let labels = NodeChange::labels(&diff.changes);
         let region = diff.region.as_ref().map(|region| {
             let [before, after] = region.sides();
@@ -60,11 +97,29 @@ impl Tool for Review {
             })),
             "staged": diff.total_count,
             "lines": region.into_iter().chain(diff.changes.iter().flat_map(|change| lines(change, &labels))).collect::<Vec<_>>(),
-            "asks_approval": !cx.is_local(),
+            "decision": decision.decision,
+            "reason": decision.reason,
+            "rule": decision.rule,
+            "automatic_deploys": automatic_deploys,
             "destroys": destroys,
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
         }))
     }
+}
+
+#[derive(serde::Deserialize)]
+struct Decided {
+    decision: Verdict,
+    reason: String,
+    rule: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Verdict {
+    Allow,
+    Ask,
+    Deny,
 }
 
 /// One node's change as plain lines: the node, then each Setting.
