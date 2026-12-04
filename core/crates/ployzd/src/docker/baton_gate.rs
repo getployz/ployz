@@ -234,7 +234,7 @@ impl Lifecycle {
     /// Docker's.
     pub async fn stop_stray(&self, id: &ContainerId) -> Result<(), Error> {
         super::holder::keep_down(&self.docker.client, &id.to_string()).await?;
-        self.stop(id, None, None).await
+        self.stop_if_running(id).await
     }
 
     /// Whether Docker would restart `id` on its own.

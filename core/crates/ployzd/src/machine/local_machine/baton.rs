@@ -556,8 +556,14 @@ impl LocalMachine {
                 };
                 let held = kept.record.held();
                 if governed.running && !held.is_some_and(|held| held.names(&governed.container)) {
-                    lifecycle.stop_stray(&governed.container).await?;
-                    tracing::warn!(container = %governed.container, "stopped a copy the Baton doesn't name");
+                    match lifecycle.stop_stray(&governed.container).await {
+                        Ok(()) => {
+                            tracing::warn!(container = %governed.container, "stopped a copy the Baton doesn't name")
+                        }
+                        Err(error) => {
+                            tracing::warn!(container = %governed.container, error = %inline(&error), "couldn't stop a copy the Baton doesn't name")
+                        }
+                    }
                 } else if !governed.running
                     && held
                         .is_some_and(|held| held.service_container() == Some(&governed.container))
