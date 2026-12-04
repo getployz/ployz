@@ -280,12 +280,21 @@ mod flight {
 
     pub(super) struct Flight {
         id: u64,
+        key: Key,
         task: tokio::task::AbortHandle,
     }
 
     impl Drop for Flight {
         fn drop(&mut self) {
             self.task.abort();
+            let mut flights = FLIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
+            if flights
+                .running
+                .get(&self.key)
+                .is_some_and(|(id, ..)| *id == self.id)
+            {
+                flights.running.remove(&self.key);
+            }
         }
     }
 
@@ -293,7 +302,7 @@ mod flight {
 
     struct Flights {
         next: u64,
-        running: HashMap<Key, (Weak<Flight>, watch::Receiver<Pulled>)>,
+        running: HashMap<Key, (u64, Weak<Flight>, watch::Receiver<Pulled>)>,
     }
 
     static FLIGHTS: LazyLock<Mutex<Flights>> = LazyLock::new(|| {
@@ -313,10 +322,8 @@ mod flight {
             auth.map(|auth| (auth.username.clone(), auth.password.clone())),
         );
         let mut flights = FLIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
-        flights
-            .running
-            .retain(|_, (flight, _)| flight.strong_count() > 0);
-        if let Some((flight, pulled)) = flights.running.get(&key)
+        if let Some((_, flight, pulled)) = flights.running.get(&key)
+            && pulled.has_changed().is_ok()
             && let Some(flight) = flight.upgrade()
         {
             return (flight, pulled.clone());
@@ -338,8 +345,7 @@ mod flight {
                 if flights
                     .running
                     .get(&ended)
-                    .and_then(|(flight, _)| flight.upgrade())
-                    .is_some_and(|flight| flight.id == id)
+                    .is_some_and(|(running, ..)| *running == id)
                 {
                     flights.running.remove(&ended);
                 }
@@ -350,11 +356,12 @@ mod flight {
         );
         let flight = Arc::new(Flight {
             id,
+            key: key.clone(),
             task: task.abort_handle(),
         });
         flights
             .running
-            .insert(key, (Arc::downgrade(&flight), pulled.clone()));
+            .insert(key, (id, Arc::downgrade(&flight), pulled.clone()));
         (flight, pulled)
     }
 
@@ -1351,7 +1358,11 @@ mod tests {
             )
         };
         let open = async {
-            arrived.acquire_many(3).await.unwrap().forget();
+            tokio::time::timeout(std::time::Duration::from_secs(30), arrived.acquire_many(3))
+                .await
+                .expect("each login reaches Docker with its own pull")
+                .unwrap()
+                .forget();
             gate.add_permits(3);
         };
         let ((first, second, third), ()) = tokio::join!(both, open);
