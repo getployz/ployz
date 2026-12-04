@@ -109,7 +109,7 @@ pub(in crate::handlers) fn pinned(
 }
 
 /// The agent login's key when this process acts as the agent, else the key `PLOYZ_KEY`
-/// holds, or `None` when it is unset.
+/// holds, or `None` when it is unset or an Agent sandbox's.
 ///
 /// # Errors
 /// Returns why `PLOYZ_KEY` holds no key, and the agent login's error. A key is never
@@ -125,7 +125,7 @@ pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSign
         return Ok(None);
     }
     match crate::ci_key::from_env() {
-        None => Ok(None),
+        None | Some(crate::ci_key::EnvKey::Sandbox(_)) => Ok(None),
         Some(crate::ci_key::EnvKey::Key(seed)) => Ok(Some(DeviceSigning::from_seed(&seed))),
         Some(crate::ci_key::EnvKey::Legacy) => {
             Err(crate::cloud::login::LoginError::LegacyToken.into())

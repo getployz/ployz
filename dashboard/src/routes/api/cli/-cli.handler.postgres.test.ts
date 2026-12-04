@@ -245,7 +245,6 @@ const Reply = Schema.Struct({
   run: Schema.optionalKey(Schema.Struct({ id: Schema.String, state: Schema.String })),
   organizations: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, slug: Schema.String, current: Schema.Boolean }))),
   via: Schema.optionalKey(Schema.String),
-  unclaimed: Schema.optionalKey(Schema.Boolean),
   token: Schema.optionalKey(Schema.Struct({ id: Schema.String, secret: Schema.optionalKey(Schema.String), organization: Schema.String, kind: Schema.String })),
   tokens: Schema.optionalKey(Schema.Array(Schema.Struct({
     id: Schema.String, kind: Schema.String, current: Schema.Boolean, expired: Schema.Boolean,
@@ -2308,13 +2307,9 @@ it.live(
 
         // How Cloud hears the caller.
         const via = Effect.fn(function* (as: As) {
-          const { json } = yield* cli("GET", "organizations", as);
-          return [json.via, json.unclaimed];
+          return (yield* cli("GET", "organizations", as)).json.via;
         });
-        assert.deepStrictEqual(
-          [yield* via(alice), yield* via({ bearer: ci }), yield* via({ bearer: agent })],
-          [["cli", false], ["cli", false], ["agent", false]],
-        );
+        assert.deepStrictEqual([yield* via(alice), yield* via({ bearer: ci }), yield* via({ bearer: agent })], ["cli", "cli", "agent"]);
 
         const listed = yield* cli("GET", "tokens", alice);
         assert.deepStrictEqual(listed.json.tokens?.map(({ kind }) => kind).sort(), ["agent", "cli"]);

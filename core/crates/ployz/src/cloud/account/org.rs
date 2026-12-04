@@ -39,27 +39,15 @@ pub(super) struct Listed {
     pub(super) organizations: Vec<OrganizationEntry>,
     #[serde(default)]
     via: Option<String>,
-    #[serde(default)]
-    unclaimed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Heard {
-    Signer,
-    Agent,
-    SandboxAgent,
-}
-
+/// Whether Cloud hears `credential` as an agent, as it hears an Agent sandbox's key.
+///
 /// # Errors
 ///
 /// Returns a Cloud failure.
-pub(crate) async fn heard(credential: &Credential) -> Result<Heard, LoginError> {
-    let listed = listed(credential).await?;
-    Ok(match (listed.via.as_deref(), listed.unclaimed) {
-        (Some("agent"), true) => Heard::SandboxAgent,
-        (Some("agent"), false) => Heard::Agent,
-        _ => Heard::Signer,
-    })
+pub(crate) async fn heard_as_agent(credential: &Credential) -> Result<bool, LoginError> {
+    Ok(listed(credential).await?.via.as_deref() == Some("agent"))
 }
 
 pub(super) async fn listed(credential: &Credential) -> Result<Listed, LoginError> {

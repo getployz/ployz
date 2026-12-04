@@ -40,8 +40,11 @@ computer's device, and the device signs every deploy.
    export PLOYZ_KEY=<key>
    export PLOYZ_CONNECT=ssh://root@HOST
    curl -fsSL https://ployz.sh | sh
-   ployz server add root@HOST
+   ployz server add root@HOST --accept-new-host-key
    ```
+
+   `--accept-new-host-key` trusts the server's SSH host key the first time this computer sees
+   it. Leave it out when you have already recorded that key.
 
 2. Make a project with one service, and give it an https address on the port the image listens on.
 
@@ -70,12 +73,9 @@ on their way back. A person who is already signed in clicks **Keep this Organiza
 The organization, its servers and its projects are theirs now, and they become its owner. The
 agent's key keeps working for 90 more days, and the servers keep trusting the agent's device.
 
-Your servers trust only the agent's device until you approve your passkey on them. Copy your
-passkey's code from **Account** and have the agent run:
-
-```sh
-ployz device approve <passkey code> --yes
-```
+Your servers trust only the agent's device until you approve your passkey on them. Copy the
+`ployz device approve …` command **Account** shows beside your passkey, and have the agent run it
+with `--yes` added.
 
 If the agent is gone, approve your own computer over SSH instead:
 `ployz device approve --this-device --connect ssh://root@HOST`.

@@ -51,12 +51,13 @@ Put the `key` from the reply before every `ployz` command, as in
 `PLOYZ_KEY=<key> ployz deploy`. A command with the key acts in the sandbox. Set it on each
 command, because a shell you open later doesn't keep an `export`. With root SSH to the user's
 server, also set `PLOYZ_CONNECT=ssh://root@HOST`, add the server from this computer with
-`ployz server add root@HOST`, and deploy with `ployz deploy --yes`: the server trusts this
+`ployz server add root@HOST --accept-new-host-key`, and deploy with `ployz deploy --yes`: the server trusts this
 computer's device, which signs your deploys. Give the user the `claimUrl`.
 They open it and sign in with GitHub to keep what you built. Ployz starts removing the sandbox and
 its projects 24 hours after the call unless someone keeps it. Custom domains, CI keys, invites,
-billing and GitHub wait for a claim. Once they keep it, ask for their passkey's code from
-**Account** and run `ployz device approve <code> --yes`, so their servers trust them too. See
+billing and GitHub wait for a claim. Once they keep it, ask them for the `ployz device approve …`
+command **Account** shows beside their passkey, and run it with `--yes`, so their servers trust
+them too. See
 https://ployz.dev/docs/account/try-without-an-account.
 
 In a sandbox, `ployz login --agent` waits for a claim, because it makes a token. In step 3, skip it

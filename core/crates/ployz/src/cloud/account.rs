@@ -32,8 +32,8 @@ pub(crate) use credential::{
     named_cloud, only_retired_token_set,
 };
 pub(crate) use org::{
-    Heard, OrganizationEntry, Target, heard, new_organization, organizations, remove_organization,
-    use_organization,
+    OrganizationEntry, Target, heard_as_agent, new_organization, organizations,
+    remove_organization, use_organization,
 };
 pub(crate) use reply::{SIGN_IN_PAST_TOKEN, StoreCallError, refusal, refusal_of};
 pub(crate) use servers::{
