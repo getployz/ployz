@@ -3905,6 +3905,7 @@ fn a_copy_of_the_image_a_server_built_from_a_signed_source_finds_that_build_and_
     let built = |source| SourceBuilt {
         source,
         namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+        sealed: None,
         image,
         mac: SourceBuildMac::from_bytes([1; 32]),
     };

@@ -114,26 +114,36 @@ hex_newtype!(
 pub struct SourceBuilt {
     pub source: SignedSource,
     pub namespace: crate::Namespace,
+    /// The Sealed values the build read, which a container of the image must carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sealed: Option<super::SealedDigest>,
     pub image: BuiltImageDigest,
     pub mac: SourceBuildMac,
 }
 
 impl SourceBuilt {
     /// The bytes the MAC is over: a fixed prefix, the source in canonical JSON, a newline,
-    /// the Namespace, a newline and the image. So one build of one source for one
-    /// Namespace in one Cluster.
+    /// the Namespace, a newline, the Sealed digest or nothing, a newline and the image.
+    /// So one build of one source with one set of Sealed values for one Namespace in one
+    /// Cluster.
     ///
     /// # Errors
     /// Returns a [`CanonicalError`] when the source has no canonical form.
     pub fn input(
         source: &SignedSource,
         namespace: &crate::Namespace,
+        sealed: Option<&super::SealedDigest>,
         image: &BuiltImageDigest,
     ) -> Result<Vec<u8>, CanonicalError> {
         let mut input = crate::separation::SOURCE_BUILD.to_vec();
         input.extend(canonical::to_canonical(source)?.as_bytes());
         input.push(b'\n');
         input.extend(namespace.as_str().as_bytes());
+        input.push(b'\n');
+        if let Some(sealed) = sealed {
+            input.extend(sealed.to_string().as_bytes());
+        }
         input.push(b'\n');
         input.extend(image.to_string().as_bytes());
         Ok(input)

@@ -515,7 +515,7 @@ impl LocalMachine {
             return Err(refused(MismatchField::Machine));
         }
         self.approvals
-            .mark_rule(&rule, Admit::Check, Error::RuleGrantRefused)
+            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
             .await?;
         if rule.ended {
             return Err(refused(MismatchField::EndedRule));

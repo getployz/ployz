@@ -116,6 +116,7 @@ async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_t
     let built = SourceBuilt {
         source: source.clone(),
         namespace: namespace.clone(),
+        sealed: None,
         image,
         mac: SourceBuildMac::from_bytes([1; 32]),
     };

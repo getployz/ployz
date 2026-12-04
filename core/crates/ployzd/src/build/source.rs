@@ -11,7 +11,7 @@ use ployz_build::{
 use ployz_core::{
     OpaquePayload, ResolvedUpdateConfig, ServiceId, UpdateOrder,
     authority::{
-        BuildPolicy, PolicyDigest, Timestamp,
+        BuildPolicy, PolicyDigest, SealedDigest, Timestamp,
         rule::{PolicyCache, template},
     },
     error_chain,
@@ -235,7 +235,17 @@ async fn captured(
                 .await
                 .map_err(|error| error_chain::inline(&error))?
                 .map_err(|refusal| format!("{UNSIGNED} {refusal}"))?;
-            Caller::Source(source, namespace)
+            let sealed = ployz_core::SealedRecord::of(input.service)
+                .map_err(|error| error_chain::inline(&error))?
+                .as_ref()
+                .map(SealedDigest::of)
+                .transpose()
+                .map_err(|_| UNSIGNED.to_owned())?;
+            Caller::Source(Box::new(super::SourceCaller {
+                source,
+                namespace: namespace.clone(),
+                sealed,
+            }))
         }
         (SourceAuthority::Rule { rule: signed, .. }, Some((rule, policy))) => {
             let derived = BuildPolicy::derive(
@@ -250,6 +260,7 @@ async fn captured(
                 return Err(UNRULED.into());
             }
             Caller::Rule(Box::new(super::CheckedRuleBuild {
+                namespace: namespace.clone(),
                 policy: PolicyDigest::of(&policy).map_err(|_| UNRULED.to_owned())?,
                 rule: *signed,
                 service: service.clone(),

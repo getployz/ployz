@@ -51,12 +51,20 @@ struct ExecutionAdmission {
 pub(crate) enum Caller {
     Full,
     Free,
-    Source(ployz_core::authority::SignedSource, ployz_core::Namespace),
+    Source(Box<SourceCaller>),
     Rule(Box<CheckedRuleBuild>),
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct SourceCaller {
+    pub(crate) source: ployz_core::authority::SignedSource,
+    pub(crate) namespace: ployz_core::Namespace,
+    pub(crate) sealed: Option<ployz_core::authority::SealedDigest>,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct CheckedRuleBuild {
+    pub(crate) namespace: ployz_core::Namespace,
     pub(crate) rule: ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
     pub(crate) service: ployz_core::ServiceName,
     pub(crate) policy: ployz_core::authority::PolicyDigest,
@@ -386,6 +394,19 @@ async fn attempt(
             return outcome;
         }
     };
+    if let Caller::Rule(build) = &caller
+        && let Err(error) = local
+            .check_rule_build(
+                &build.rule,
+                &build.namespace,
+                &build.service,
+                ployz_core::authority::Timestamp::now(),
+            )
+            .await
+    {
+        bound.stopped(crate::machine::Seen::NeverSent);
+        return failed(Stage::Admission, ployz_core::error_chain::inline(&error));
+    }
     let turns = full.is_some().then(|| runner.cache_turns());
     let slot = admission.slot();
     let admission = {
@@ -730,8 +751,8 @@ fn receive_and_execute(
             // A Free Build only loads: its definition was refused otherwise.
             match caller {
                 Caller::Free => free_images(machine_id, completed.images, sealing),
-                Caller::Source(source, namespace) => {
-                    source_image(machine_id, completed.images, (source, namespace), sealing)
+                Caller::Source(source) => {
+                    source_image(machine_id, completed.images, source, sealing)
                 }
                 Caller::Rule(build) => rule_image(machine_id, completed.images, build, sealing),
                 Caller::Full => match definition.output {
@@ -782,7 +803,7 @@ fn free_images(
 fn source_image(
     machine_id: MachineId,
     images: Vec<ployz_build::BuiltImage>,
-    (source, namespace): (&ployz_core::authority::SignedSource, &ployz_core::Namespace),
+    source: &SourceCaller,
     sealing: &SealingKeyStore,
 ) -> Outcome {
     let Ok([image]) = <[_; 1]>::try_from(images) else {
@@ -794,7 +815,14 @@ fn source_image(
             "the source Build's image has no content digest",
         );
     };
-    match sealing.source_built((source.clone(), namespace.clone()), digest) {
+    match sealing.source_built(
+        (
+            source.source.clone(),
+            source.namespace.clone(),
+            source.sealed,
+        ),
+        digest,
+    ) {
         Ok(Some(built)) => Outcome::Source {
             machine_id,
             image,

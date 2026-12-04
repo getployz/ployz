@@ -604,6 +604,7 @@ fn built(source: SignedSource, image: &str) -> SourceBuilt {
     SourceBuilt {
         source,
         namespace: namespace(),
+        sealed: None,
         image: BuiltImageDigest::parse(image).unwrap(),
         mac: crate::authority::SourceBuildMac::from_bytes([1; 32]),
     }
@@ -719,6 +720,29 @@ fn a_version_of_a_source_refuses_a_build_made_for_another_environment() {
         &resolved(&running(BUILT)),
         &SourceBuilt {
             namespace: Namespace::parse("other").unwrap(),
+            ..built(source('a'), BUILT)
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::SourceBuild
+        })
+    );
+}
+
+#[test]
+fn a_version_of_a_source_refuses_a_build_made_with_other_sealed_values() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let refused = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+        &SourceBuilt {
+            sealed: Some(crate::authority::SealedDigest::from_bytes([3; 32])),
             ..built(source('a'), BUILT)
         },
     );

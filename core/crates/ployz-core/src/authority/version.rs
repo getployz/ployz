@@ -544,6 +544,18 @@ fn requested(
                 field: MismatchField::Image,
             });
         }
+        let sealed = crate::SealedRecord::of(&spec).ok().and_then(|record| {
+            record
+                .as_ref()
+                .map(super::SealedDigest::of)
+                .transpose()
+                .ok()
+        });
+        if sealed.as_ref() != Some(&built.sealed) {
+            return Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::SourceBuild,
+            });
+        }
         spec.container.image = built
             .source
             .image()
