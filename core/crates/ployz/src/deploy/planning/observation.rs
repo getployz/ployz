@@ -117,6 +117,7 @@ pub(super) fn warnings(
             | DeployWarning::MovedOff { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
+            | DeployWarning::SnapshotMissed { .. }
             | DeployWarning::Unrecognized => continue,
         };
         let Some(machine) = snapshot.machine(machine_id) else {
@@ -270,6 +271,7 @@ pub(super) fn release_unpicked(
             | DeployWarning::MovedOff { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
+            | DeployWarning::SnapshotMissed { .. }
             | DeployWarning::Unrecognized => continue,
         };
         let Some(machine) = snapshot.machine(machine_id) else {
@@ -326,6 +328,7 @@ pub(super) fn release_unpicked(
         | DeployWarning::CleanupUnconfirmed { .. }
         | DeployWarning::CopiesShare { .. }
         | DeployWarning::NotInStore { .. }
+        | DeployWarning::SnapshotMissed { .. }
         | DeployWarning::RouteReadUnanswered { .. }
         | DeployWarning::Unrecognized => true,
     });

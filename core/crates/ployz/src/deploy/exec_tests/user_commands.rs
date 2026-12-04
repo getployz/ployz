@@ -112,6 +112,14 @@ impl CopyLifecycle for Recording {
 }
 
 impl DeployOperations for Recording {
+    async fn snapshot_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        self.fake.snapshot_volume(machine_id, request).await
+    }
+
     async fn prepare_volumes(
         &self,
         machine_id: &MachineId,

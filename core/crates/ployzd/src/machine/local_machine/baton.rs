@@ -317,6 +317,178 @@ impl LocalMachine {
             .await?)
     }
 
+    /// The born origin of `name`'s root here, if it has one.
+    pub(super) async fn root_origin(
+        &self,
+        name: &ployz_core::DockerVolumeName,
+    ) -> Option<VolumeOrigin> {
+        let view: ployz_core::VolumeCopyView = self
+            .plugin
+            .call(
+                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                &ployz_core::InspectVolumeCopyRequest {
+                    name: name.clone(),
+                    prove: false,
+                },
+            )
+            .await
+            .ok()?;
+        match view.copy? {
+            ployz_core::VolumeCopy::Root { origin, .. } => origin,
+            _ => None,
+        }
+    }
+
+    /// After a delete of the Volume born as `origin`, the Baton record here that holds it
+    /// passes to nobody: a Retire. Docker refused the delete while any Container used it.
+    pub(super) async fn retire_deleted(&self, origin: VolumeOrigin) {
+        let retired = async {
+            let containers = self.docker()?;
+            let lifecycle = containers.lifecycle();
+            let _records = RECORDS.lock().await;
+            let batons = lifecycle.batons().await?;
+            let Some(KeptBaton { birth, record }) = naming(&batons, &[origin]) else {
+                return Ok::<_, Error>(());
+            };
+            let Some(held) = record.held() else {
+                return Ok(());
+            };
+            let pass = Pass {
+                number: held.number,
+                to: To::Nobody,
+                run: person_run(),
+                volumes: Vec::new(),
+            };
+            let Ok(Begin::Passing(passing)) = begin_pass(Some(record), &pass) else {
+                return Ok(());
+            };
+            lifecycle
+                .keep_baton(birth, &Record::Passing(passing.clone()))
+                .await?;
+            let ended = end_pass(&passing, &Steps::Done { newest: Vec::new() });
+            lifecycle.keep_baton(birth, &ended).await?;
+            tracing::info!(?birth, "retired the Baton of a deleted Volume");
+            Ok(())
+        }
+        .await;
+        if let Err(error) = retired {
+            tracing::warn!(error = %inline(&error), "the Baton of a deleted Volume wasn't retired");
+        }
+    }
+
+    /// A person's rollback of `request.name` to one of its snapshots, while nothing runs
+    /// on it. The Baton record that holds it passes to itself at the rolled-back point, so
+    /// the next start checks it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses while a Container runs on the Volume, and answers the plugin's refusal: no
+    /// writer root here, no such snapshot, or no room for the clone.
+    pub(crate) async fn rollback_volume(
+        &self,
+        request: ployz_core::baton::RollbackVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeRolledBack, Error> {
+        let containers = self.docker()?;
+        let lifecycle = containers.lifecycle();
+        let _records = RECORDS.lock().await;
+        let name = request.name.clone();
+        if let Some((_, running)) = lifecycle
+            .active_on(std::slice::from_ref(&name), None)
+            .await?
+            .first()
+        {
+            return Err(refused(format!(
+                "{running} still runs on {name}; stop it first, then roll back"
+            )));
+        }
+        let origin = self.root_origin(&name).await;
+        let rolled: crate::volume_copy::RolledBack = self
+            .plugin
+            .call(
+                crate::volume_copy::ROLLBACK_ROUTE,
+                &crate::volume_copy::RollbackRequest {
+                    name: name.clone(),
+                    snapshot: request.snapshot.clone(),
+                },
+            )
+            .await?;
+        let batons = lifecycle.batons().await?;
+        if let Some(origin) = origin
+            && let Some(KeptBaton { birth, record }) = naming(&batons, &[origin])
+            && let Some(held) = record.held()
+        {
+            let pass = Pass {
+                number: held.number,
+                to: To::Itself,
+                run: person_run(),
+                volumes: held
+                    .volumes
+                    .iter()
+                    .map(|mount| Mount {
+                        volume: mount.volume,
+                        point: (mount.volume == origin).then_some(rolled.point),
+                    })
+                    .collect(),
+            };
+            if let Ok(Begin::Passing(passing)) = begin_pass(Some(record), &pass) {
+                lifecycle
+                    .keep_baton(birth, &Record::Passing(passing.clone()))
+                    .await?;
+                let ended = end_pass(&passing, &Steps::Done { newest: Vec::new() });
+                lifecycle.keep_baton(birth, &ended).await?;
+                tracing::info!(volume = %name, ?birth, "rolled back a Volume and passed its Baton to itself");
+            }
+        }
+        Ok(ployz_core::baton::VolumeRolledBack {
+            snapshot: request.snapshot,
+            trash: rolled.trash,
+        })
+    }
+
+    /// A person's or a Deploy's snapshot of `request.name`, named by who asked, never
+    /// letting go of a point a Baton record here names.
+    ///
+    /// # Errors
+    ///
+    /// Refuses when the Volume has no writer root here or its Pool is past 95%.
+    pub(crate) async fn snapshot_volume(
+        &self,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, Error> {
+        let named = match &request.ask {
+            ployz_core::baton::SnapshotAsk::Manual { request } => {
+                snapshots::name(snapshots::Kind::Manual, request)
+            }
+            ployz_core::baton::SnapshotAsk::Asked {
+                deployment,
+                service,
+            } => snapshots::name(snapshots::Kind::Asked, &format!("{deployment}-{service}")),
+        };
+        let snapshot =
+            named.ok_or_else(|| refused("that snapshot name isn't one Ployz gives".to_owned()))?;
+        let keep = match self.docker() {
+            Ok(containers) => containers
+                .lifecycle()
+                .batons()
+                .await?
+                .iter()
+                .flat_map(|kept| named_volumes(&kept.record).to_vec())
+                .filter_map(|mount| mount.point)
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let taken = self
+            .take_snapshot(&request.name, Some(snapshot.clone()), keep)
+            .await?;
+        let guid = taken.taken.ok_or_else(|| {
+            refused(format!(
+                "this Server's Pool is over 95% full, so it took no snapshot of {}",
+                request.name
+            ))
+        })?;
+        Ok(ployz_core::baton::VolumeSnapshotTaken { snapshot, guid })
+    }
+
     /// Once an hour until `shutdown`, the Volume loop: an Hourly snapshot of each Volume
     /// written since its newest, and every Volume's snapshots pruned as the Pool's room
     /// calls for, never letting go of a point a Baton record here names.

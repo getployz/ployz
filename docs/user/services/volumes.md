@@ -185,6 +185,46 @@ To keep deploying your other services meanwhile, see
 > A mirror isn't an offsite backup either. Your servers often share one provider and one account.
 > For a copy that survives losing them, see [Back up a database](databases.md#back-up-a-database).
 
+## Snapshots
+
+Each server keeps snapshots of the volumes it writes:
+
+- **Hourly**, when the volume changed in that hour. The last 24 are kept.
+- **Before a deploy** of a service that writes the volume, and before each restart. The last 10
+  are kept.
+- **Before another service starts**, when that service names this one in
+  [Snapshot before start](settings.md#snapshot-before-start). The last 10 are kept.
+- **Yours**, from `ployz volume snapshot`:
+
+```bash
+ployz volume snapshot data
+```
+
+It prints the snapshot's name, like `manual-0193f0c2…`, and the server that took it. Ployz never
+deletes a snapshot you took.
+
+When the server's storage is over 85% full, Ployz deletes every snapshot it may, keeping each
+volume's newest and yours. Over 95%, it takes only the one before a deploy, and
+`ployz volume snapshot` refuses. When a volume's snapshots take more than half its storage
+limit, the hourly ones go first, then those before a deploy, then those before another service
+starts. Snapshots live on the volume's own server, so they are lost with it.
+
+### Roll back to a snapshot
+
+Stop the services that mount the volume, roll it back, then start them again:
+
+```bash
+ployz service stop db
+ployz volume rollback data --to manual-0193f0c2…
+ployz service start db
+```
+
+The volume's data before the rollback goes to its server's [trash](#get-deleted-data-back),
+with the snapshots taken after the one you picked, so you can get it back for 7 days. A name the
+volume has no snapshot of is refused with the snapshots it has. Ployz refuses while anything
+still runs on the volume, and when the server has no room for the volume's storage limit beside
+what it holds.
+
 ## Copies
 
 A volume's copies are the places its data lives besides the server that writes it. With Ployz

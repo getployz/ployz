@@ -356,6 +356,8 @@ impl MachineRpc for MachineService {
         list_kept_volumes,
         remove_kept_volumes,
         baton_status,
+        snapshot_volume,
+        rollback_volume,
         set_ingress_doors,
         set_private_access,
     }

@@ -81,6 +81,7 @@ pub enum ServiceSettingInput {
     UpdateOrder(Option<ServiceUpdateOrder>),
     StopSignal(Option<ServiceStopSignal>),
     StopGracePeriod(Option<u16>),
+    SnapshotBeforeStart(Vec<ServiceName>),
     Replicas(Replicas),
     Placement(Option<crate::PlacementPreferences>),
     CpuLimit(Option<f64>),
@@ -172,6 +173,7 @@ impl AuthoredServiceConfig {
             update_order,
             stop_signal,
             stop_grace_period,
+            snapshot_before_start,
             replicas,
             placement,
             cpu_limit,
@@ -236,6 +238,11 @@ impl AuthoredServiceConfig {
         else {
             variant_changed()
         };
+        let ServiceSettingInput::SnapshotBeforeStart(snapshot_before_start) =
+            ServiceSettingInput::SnapshotBeforeStart(snapshot_before_start).normalized()?
+        else {
+            variant_changed()
+        };
         let ServiceSettingInput::Source(source) =
             ServiceSettingInput::Source(source).normalized()?
         else {
@@ -277,6 +284,7 @@ impl AuthoredServiceConfig {
             update_order,
             stop_signal,
             stop_grace_period,
+            snapshot_before_start,
             replicas,
             placement,
             cpu_limit,
@@ -329,6 +337,11 @@ impl ServiceSettingInput {
             | Self::StopSignal(_)
             | Self::Placement(_)
             | Self::PrivateDns(_) => Ok(()),
+            Self::SnapshotBeforeStart(names) => {
+                names.sort();
+                names.dedup();
+                Ok(())
+            }
             Self::StopGracePeriod(value) => range(
                 value.is_none_or(|seconds| (1..=STOP_GRACE_PERIOD_MAX).contains(&seconds)),
                 "stopGracePeriod",
@@ -569,6 +582,7 @@ fn expected(field: &str) -> &'static str {
         "updateOrder" => "Expected start-first, stop-first or rolling",
         "stopSignal" => "Use SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGUSR1, SIGUSR2 or SIGWINCH.",
         "stopGracePeriod" => "Use 1 to 600 seconds.",
+        "snapshotBeforeStart" => "Use a list of Service names in this Environment.",
         _ => "Invalid setting value",
     }
 }

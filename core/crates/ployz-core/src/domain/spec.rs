@@ -414,6 +414,11 @@ pub struct UpdateConfig {
     pub order: Option<UpdateOrder>,
     #[serde(default)]
     pub monitor_millis: Option<u64>,
+    /// Services whose Volumes a Deploy snapshots before this Service's first new Container
+    /// starts. A Server never reads it, so changing it replaces no Container.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub snapshot_before_start: Vec<ServiceName>,
 }
 
 /// Update configuration after deploy-time order resolution.
@@ -422,6 +427,10 @@ pub struct ResolvedUpdateConfig {
     pub order: UpdateOrder,
     #[serde(default)]
     pub monitor_millis: Option<u64>,
+    /// As [`UpdateConfig::snapshot_before_start`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub snapshot_before_start: Vec<ServiceName>,
 }
 
 impl Default for ResolvedUpdateConfig {
@@ -429,6 +438,7 @@ impl Default for ResolvedUpdateConfig {
         Self {
             order: UpdateOrder::StartFirst,
             monitor_millis: None,
+            snapshot_before_start: Vec::new(),
         }
     }
 }
@@ -866,6 +876,7 @@ impl ResolvedServiceSpec {
             update: UpdateConfig {
                 order: Some(self.update.order),
                 monitor_millis: self.update.monitor_millis,
+                snapshot_before_start: self.update.snapshot_before_start.clone(),
             },
         }
     }

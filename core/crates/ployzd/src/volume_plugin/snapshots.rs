@@ -204,7 +204,7 @@ impl VolumeStorage {
         Ok(pruned)
     }
 
-    async fn listed(&self, dataset: &str) -> Result<Vec<Listed<SnapshotGuid>>> {
+    pub(super) async fn listed(&self, dataset: &str) -> Result<Vec<Listed<SnapshotGuid>>> {
         let output = self
             .zfs(&[
                 "list",

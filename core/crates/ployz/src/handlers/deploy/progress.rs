@@ -3078,6 +3078,7 @@ mod tests {
                 ployz_core::ResolvedUpdateConfig {
                     order: ployz_core::UpdateOrder::StartFirst,
                     monitor_millis: None,
+                    snapshot_before_start: Vec::new(),
                 },
             )
             .unwrap();

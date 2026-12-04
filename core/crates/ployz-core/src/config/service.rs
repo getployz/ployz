@@ -37,6 +37,11 @@ pub struct AuthoredServiceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stop_grace_period: Option<u16>,
+    /// Services in this Environment whose Volumes a Deploy snapshots before this Service's
+    /// first new Container starts. Skipped when empty, so documents without it hash the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub snapshot_before_start: Vec<ServiceName>,
     #[serde(default = "default_replicas")]
     pub replicas: Replicas,
     /// Where new replicas go first and which Servers they skip, within the Servers their

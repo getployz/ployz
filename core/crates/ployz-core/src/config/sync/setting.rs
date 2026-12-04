@@ -34,6 +34,7 @@ pub enum Setting {
     DockerfilePath,
     BuildCommand,
     Placement,
+    SnapshotBeforeStart,
 }
 
 type Write = fn(&mut AuthoredServiceConfig, &str, Value) -> Result<(), serde_json::Error>;
@@ -58,7 +59,7 @@ struct Def {
     write: Option<Write>,
 }
 
-const TABLE: &[Def; 20] = &[
+const TABLE: &[Def; 21] = &[
     Def {
         setting: Setting::Source,
         path: "source",
@@ -314,6 +315,22 @@ const TABLE: &[Def; 20] = &[
             Ok(())
         }),
     },
+    Def {
+        setting: Setting::SnapshotBeforeStart,
+        path: "snapshotBeforeStart",
+        carried: false,
+        owner: None,
+        default: || Value::Null,
+        read: |config, _| match config.snapshot_before_start.as_slice() {
+            [] => Value::Null,
+            names => json!(names),
+        },
+        write: Some(|config, _, value| {
+            config.snapshot_before_start =
+                serde_json::from_value::<Option<_>>(value)?.unwrap_or_default();
+            Ok(())
+        }),
+    },
 ];
 
 impl Setting {
@@ -323,8 +340,8 @@ impl Setting {
         clippy::indexing_slicing,
         reason = "A const loop bounded by the table's length; the assertion is the check."
     )]
-    pub const ALL: [Self; 20] = {
-        let mut all = [Self::Source; 20];
+    pub const ALL: [Self; 21] = {
+        let mut all = [Self::Source; 21];
         let mut row = 0;
         while row < all.len() {
             assert!(
@@ -465,7 +482,7 @@ mod tests {
     use crate::config::{At, RowId, parse_service_config};
 
     /// The paths a row id and a Never sync mark have stored; they never change.
-    const PATHS: [&str; 20] = [
+    const PATHS: [&str; 21] = [
         "source",
         "source.branch",
         "privateDns",
@@ -486,6 +503,7 @@ mod tests {
         "build.dockerfilePath",
         "build.command",
         "placement",
+        "snapshotBeforeStart",
     ];
 
     #[test]
