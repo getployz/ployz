@@ -138,6 +138,7 @@ impl ImageIngest {
         }
         crate::docker_image::prepare_image(
             docker.client(),
+            docker.flights(),
             IMAGE.as_str(),
             ployz_core::PullPolicy::Missing,
             None,

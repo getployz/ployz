@@ -116,6 +116,7 @@ pub struct LocalDocker {
     /// Peer pulls: their Docker CLI and its host, their ledger of staging names, the
     /// retention lock, and the sweep.
     peer_pulls: Arc<peer_pull::PeerPulls>,
+    flights: crate::docker_image::Flights,
     retired: Arc<crate::network::Retired>,
 }
 
@@ -178,6 +179,10 @@ impl LocalDocker {
         &self.client
     }
 
+    pub(crate) fn flights(&self) -> &crate::docker_image::Flights {
+        &self.flights
+    }
+
     pub(crate) fn with_retired(self, retired: Arc<crate::network::Retired>) -> Self {
         Self { retired, ..self }
     }
@@ -189,6 +194,7 @@ impl LocalDocker {
             endpoint_creates: Arc::default(),
             creates: Arc::default(),
             peer_pulls: Arc::new(peer_pull::PeerPulls::new("docker".into(), host, None)),
+            flights: crate::docker_image::Flights::default(),
             retired: Arc::new(crate::network::Retired::off()),
         }
     }
@@ -615,8 +621,14 @@ impl ContainerRuntime {
             },
             None => crate::docker_image::Credential::Auth(None),
         };
-        crate::docker_image::pull_pinned(&self.docker.client, &reference, &pin.digest, credential)
-            .await
+        crate::docker_image::pull_pinned(
+            &self.docker.client,
+            &self.docker.flights,
+            &reference,
+            &pin.digest,
+            credential,
+        )
+        .await
     }
 
     /// The secret files this Machine keeps for the Containers that mount them.

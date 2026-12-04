@@ -3,6 +3,8 @@
 use bollard::{Docker, auth::DockerCredentials, errors::Error};
 use ployz_core::{PullPolicy, RegistryAuth};
 
+pub(crate) use flight::Flights;
+
 /// What a pull presents to the image's registry.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Credential<'a> {
@@ -114,6 +116,7 @@ pub(crate) fn pinned_reference(image: &str, id: &ployz_core::ImageDigest) -> Str
 /// IPv4 route, comes through ployz.sh: see [`over_ipv6`].
 pub(crate) async fn prepare_image(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     policy: PullPolicy,
     auth: Option<&RegistryAuth>,
@@ -126,9 +129,9 @@ pub(crate) async fn prepare_image(
         .then(|| over_ipv6(image, crate::network::has_ipv4_route))
         .flatten();
     let Some((through, repo, tag)) = route else {
-        return pull_image(docker, image, auth).await;
+        return pull_image(docker, flights, image, auth).await;
     };
-    pull_image(docker, &through, None).await?;
+    pull_image(docker, flights, &through, None).await?;
     // The containerd image store finds `repo:…@sha256:…` under any tag of `repo` that holds
     // that digest, so a tag of the pin's own gives it locally as if pulled from ghcr.io.
     // The ployz.sh name stays: it shares the content, and another pull may be tagging it.
@@ -152,6 +155,7 @@ pub(crate) async fn prepare_image(
 /// login's refusal when a pull is issued that it can't open for.
 pub(crate) async fn prepare(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     policy: PullPolicy,
     credential: Credential<'_>,
@@ -160,7 +164,7 @@ pub(crate) async fn prepare(
         .await
         .map_err(crate::docker::Error::ImagePull)?
     {
-        pull_with(docker, image, credential).await?;
+        pull_with(docker, flights, image, credential).await?;
     }
     Ok(())
 }
@@ -173,11 +177,12 @@ pub(crate) async fn prepare(
 /// Returns the login's refusal, or [`crate::docker::Error::ImagePull`] when the pull fails.
 pub(crate) async fn pull_with(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     credential: Credential<'_>,
 ) -> Result<(), crate::docker::Error> {
     let auth = credential.open(docker, image).await?;
-    pull_image(docker, image, auth.as_ref())
+    pull_image(docker, flights, image, auth.as_ref())
         .await
         .map_err(crate::docker::Error::ImagePull)
 }
@@ -227,10 +232,11 @@ fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, 
 /// the digest alone, `repo:tag@sha256:…` as `repo@sha256:…`, so the pull writes no tag.
 async fn pull_image(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    let (_flight, mut pulled) = flight::join(docker, pulled_name(image), auth);
+    let (_flight, mut pulled) = flights.join(docker, pulled_name(image), auth);
     let mut away = crate::progress::Away::begin();
     loop {
         let state = pulled.borrow_and_update().clone();
@@ -258,7 +264,7 @@ async fn pull_image(
 mod flight {
     use std::{
         collections::HashMap,
-        sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
+        sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     };
 
     use bollard::{
@@ -282,12 +288,13 @@ mod flight {
         id: u64,
         key: Key,
         task: tokio::task::AbortHandle,
+        flights: Flights,
     }
 
     impl Drop for Flight {
         fn drop(&mut self) {
             self.task.abort();
-            let mut flights = FLIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut flights = self.flights.lock();
             if flights
                 .running
                 .get(&self.key)
@@ -300,69 +307,77 @@ mod flight {
 
     type Key = (String, Option<(Option<String>, String)>);
 
-    struct Flights {
+    /// The registry pulls running against one Docker, which overlapping pulls of the same
+    /// image with the same login join.
+    #[derive(Clone, Default)]
+    pub(crate) struct Flights(Arc<Mutex<Table>>);
+
+    #[derive(Default)]
+    struct Table {
         next: u64,
         running: HashMap<Key, (u64, Weak<Flight>, watch::Receiver<Pulled>)>,
     }
 
-    static FLIGHTS: LazyLock<Mutex<Flights>> = LazyLock::new(|| {
-        Mutex::new(Flights {
-            next: 0,
-            running: HashMap::new(),
-        })
-    });
-
-    pub(super) fn join(
-        docker: &Docker,
-        name: String,
-        auth: Option<&RegistryAuth>,
-    ) -> (Arc<Flight>, watch::Receiver<Pulled>) {
-        let key: Key = (
-            name.clone(),
-            auth.map(|auth| (auth.username.clone(), auth.password.clone())),
-        );
-        let mut flights = FLIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, flight, pulled)) = flights.running.get(&key)
-            && pulled.has_changed().is_ok()
-            && let Some(flight) = flight.upgrade()
-        {
-            return (flight, pulled.clone());
+    impl Flights {
+        fn lock(&self) -> MutexGuard<'_, Table> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
         }
-        flights.next += 1;
-        let id = flights.next;
-        let (sender, pulled) = watch::channel(Pulled {
-            phase: None,
-            on_registry: true,
-            outcome: None,
-        });
-        let docker = docker.clone();
-        let auth = auth.cloned();
-        let ended = key.clone();
-        let task = tokio::spawn(
-            async move {
-                let outcome = pull(&docker, &name, auth.as_ref(), &sender).await;
-                let mut flights = FLIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
-                if flights
-                    .running
-                    .get(&ended)
-                    .is_some_and(|(running, ..)| *running == id)
-                {
-                    flights.running.remove(&ended);
-                }
-                drop(flights);
-                sender.send_modify(|pulled| pulled.outcome = Some(outcome.map_err(Arc::new)));
+
+        pub(super) fn join(
+            &self,
+            docker: &Docker,
+            name: String,
+            auth: Option<&RegistryAuth>,
+        ) -> (Arc<Flight>, watch::Receiver<Pulled>) {
+            let key: Key = (
+                name.clone(),
+                auth.map(|auth| (auth.username.clone(), auth.password.clone())),
+            );
+            let mut flights = self.lock();
+            if let Some((_, flight, pulled)) = flights.running.get(&key)
+                && pulled.has_changed().is_ok()
+                && let Some(flight) = flight.upgrade()
+            {
+                return (flight, pulled.clone());
             }
-            .in_current_span(),
-        );
-        let flight = Arc::new(Flight {
-            id,
-            key: key.clone(),
-            task: task.abort_handle(),
-        });
-        flights
-            .running
-            .insert(key, (id, Arc::downgrade(&flight), pulled.clone()));
-        (flight, pulled)
+            flights.next += 1;
+            let id = flights.next;
+            let (sender, pulled) = watch::channel(Pulled {
+                phase: None,
+                on_registry: true,
+                outcome: None,
+            });
+            let docker = docker.clone();
+            let auth = auth.cloned();
+            let ended = key.clone();
+            let table = self.clone();
+            let task = tokio::spawn(
+                async move {
+                    let outcome = pull(&docker, &name, auth.as_ref(), &sender).await;
+                    let mut flights = table.lock();
+                    if flights
+                        .running
+                        .get(&ended)
+                        .is_some_and(|(running, ..)| *running == id)
+                    {
+                        flights.running.remove(&ended);
+                    }
+                    drop(flights);
+                    sender.send_modify(|pulled| pulled.outcome = Some(outcome.map_err(Arc::new)));
+                }
+                .in_current_span(),
+            );
+            let flight = Arc::new(Flight {
+                id,
+                key: key.clone(),
+                task: task.abort_handle(),
+                flights: self.clone(),
+            });
+            flights
+                .running
+                .insert(key, (id, Arc::downgrade(&flight), pulled.clone()));
+            (flight, pulled)
+        }
     }
 
     async fn pull(
@@ -524,7 +539,11 @@ pub enum UnsignedImage {
 /// and answer the ID of the image that pull placed. A tag is resolved to its digest first,
 /// with no login, and only the digest is pulled: the pull writes no name, so a tag here
 /// keeps naming what a caller with Full access put under it.
-pub(crate) async fn pull_public(docker: &Docker, image: &str) -> Result<String, UnsignedImage> {
+pub(crate) async fn pull_public(
+    docker: &Docker,
+    flights: &Flights,
+    image: &str,
+) -> Result<String, UnsignedImage> {
     require_public_registry(image).await?;
     let pinned = match ployz_core::ImageRef::new(image).digest {
         Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
@@ -539,7 +558,7 @@ pub(crate) async fn pull_public(docker: &Docker, image: &str) -> Result<String, 
             format!("{}@{digest}", ployz_core::image_repository(image))
         }
     };
-    pull_image(docker, &pinned, None)
+    pull_image(docker, flights, &pinned, None)
         .await
         .map_err(UnsignedImage::Pull)?;
     docker
@@ -574,6 +593,7 @@ pub enum RegistryPull {
 /// the registry, and the image it placed must carry the digest it asked for.
 pub(crate) async fn pull_pinned(
     docker: &Docker,
+    flights: &Flights,
     reference: &str,
     digest: &ployz_core::ImageDigest,
     credential: Credential<'_>,
@@ -605,7 +625,7 @@ pub(crate) async fn pull_pinned(
     if answered != digest.as_str() {
         return Err(RegistryPull::OtherDigest { answered });
     }
-    pull_image(docker, reference, auth)
+    pull_image(docker, flights, reference, auth)
         .await
         .map_err(RegistryPull::Pull)?;
     let placed = docker
@@ -1113,9 +1133,15 @@ mod tests {
             ("[::1]:5000/app", "[::1]:5000/app:latest"),
             ("app@sha256:abcd", "app@sha256:abcd"),
         ] {
-            prepare_image(&docker, image, PullPolicy::Always, None)
-                .await
-                .unwrap();
+            prepare_image(
+                &docker,
+                &Flights::default(),
+                image,
+                PullPolicy::Always,
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(requests.lock().unwrap().pop().as_deref(), Some(expected));
         }
         server.abort();
@@ -1148,10 +1174,17 @@ mod tests {
             username: Some("octocat".into()),
             password: "token".into(),
         };
-        prepare_image(&docker, "ghcr.io/acme/api", PullPolicy::Always, Some(&auth))
-            .await
-            .unwrap();
-        prepare_image(&docker, "nginx", PullPolicy::Always, None)
+        let flights = Flights::default();
+        prepare_image(
+            &docker,
+            &flights,
+            "ghcr.io/acme/api",
+            PullPolicy::Always,
+            Some(&auth),
+        )
+        .await
+        .unwrap();
+        prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None)
             .await
             .unwrap();
         server.abort();
@@ -1174,6 +1207,7 @@ mod tests {
 
     struct GatedDocker {
         docker: Docker,
+        flights: Flights,
         gate: Arc<tokio::sync::Semaphore>,
         arrived: Arc<tokio::sync::Semaphore>,
         logins: Arc<Mutex<Vec<Option<String>>>>,
@@ -1209,6 +1243,7 @@ mod tests {
         .unwrap();
         GatedDocker {
             docker,
+            flights: Flights::default(),
             gate,
             arrived,
             logins,
@@ -1220,6 +1255,7 @@ mod tests {
     async fn overlapping_pulls_of_one_image_share_one_docker_pull_and_a_later_one_pulls_again() {
         let GatedDocker {
             docker,
+            flights,
             gate,
             arrived,
             logins: pulls,
@@ -1227,8 +1263,8 @@ mod tests {
         } = gated_docker().await;
         let both = async {
             tokio::join!(
-                prepare_image(&docker, "nginx", PullPolicy::Always, None),
-                prepare_image(&docker, "nginx", PullPolicy::Always, None),
+                prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None),
+                prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None),
             )
         };
         let open = async {
@@ -1239,7 +1275,7 @@ mod tests {
         first.unwrap();
         second.unwrap();
         assert_eq!(pulls.lock().unwrap().len(), 1);
-        prepare_image(&docker, "nginx", PullPolicy::Always, None)
+        prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None)
             .await
             .unwrap();
         assert_eq!(pulls.lock().unwrap().len(), 2);
@@ -1274,16 +1310,22 @@ mod tests {
             bollard::API_DEFAULT_VERSION,
         )
         .unwrap();
-        let leading = docker.clone();
-        let leader =
-            tokio::spawn(
-                async move { prepare_image(&leading, "app", PullPolicy::Always, None).await },
-            );
+        let flights = Flights::default();
+        let (leading, leading_flights) = (docker.clone(), flights.clone());
+        let leader = tokio::spawn(async move {
+            prepare_image(&leading, &leading_flights, "app", PullPolicy::Always, None).await
+        });
         arrived.acquire().await.unwrap().forget();
         let work = async move {
-            crate::progress::busy(prepare_image(&docker, "app", PullPolicy::Always, None))
-                .await
-                .unwrap();
+            crate::progress::busy(prepare_image(
+                &docker,
+                &flights,
+                "app",
+                PullPolicy::Always,
+                None,
+            ))
+            .await
+            .unwrap();
             never_answers()
         };
         let mut stream = crate::progress::serve(
@@ -1311,13 +1353,26 @@ mod tests {
     async fn a_caller_that_leaves_a_shared_pull_leaves_it_running_for_the_other() {
         let GatedDocker {
             docker,
+            flights,
             gate,
             arrived,
             logins: pulls,
             server,
         } = gated_docker().await;
-        let mut leaving = Box::pin(prepare_image(&docker, "redis", PullPolicy::Always, None));
-        let mut staying = Box::pin(prepare_image(&docker, "redis", PullPolicy::Always, None));
+        let mut leaving = Box::pin(prepare_image(
+            &docker,
+            &flights,
+            "redis",
+            PullPolicy::Always,
+            None,
+        ));
+        let mut staying = Box::pin(prepare_image(
+            &docker,
+            &flights,
+            "redis",
+            PullPolicy::Always,
+            None,
+        ));
         tokio::select! {
             biased;
             _ = &mut leaving => panic!("the pull waits on the gate"),
@@ -1335,6 +1390,7 @@ mod tests {
     async fn overlapping_pulls_with_different_logins_each_pull() {
         let GatedDocker {
             docker,
+            flights,
             gate,
             arrived,
             logins: pulls,
@@ -1347,14 +1403,27 @@ mod tests {
         let (one, other) = (login("one"), login("other"));
         let both = async {
             tokio::join!(
-                prepare_image(&docker, "ghcr.io/acme/api", PullPolicy::Always, Some(&one)),
                 prepare_image(
                     &docker,
+                    &flights,
+                    "ghcr.io/acme/api",
+                    PullPolicy::Always,
+                    Some(&one)
+                ),
+                prepare_image(
+                    &docker,
+                    &flights,
                     "ghcr.io/acme/api",
                     PullPolicy::Always,
                     Some(&other)
                 ),
-                prepare_image(&docker, "ghcr.io/acme/api", PullPolicy::Always, None),
+                prepare_image(
+                    &docker,
+                    &flights,
+                    "ghcr.io/acme/api",
+                    PullPolicy::Always,
+                    None
+                ),
             )
         };
         let open = async {
@@ -1445,7 +1514,7 @@ mod tests {
                 bollard::API_DEFAULT_VERSION,
             )
             .unwrap();
-            let result = prepare_image(&docker, "test", policy, None).await;
+            let result = prepare_image(&docker, &Flights::default(), "test", policy, None).await;
             server.abort();
             assert_eq!(result.is_ok(), succeeds, "{policy:?}: {result:?}");
             assert_eq!(*paths.lock().unwrap(), expected_paths, "{policy:?}");
