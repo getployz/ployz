@@ -324,3 +324,72 @@ pub struct VolumeRolledBack {
     /// None when a rollback run again found it already done.
     pub trash: Option<crate::TrashId>,
 }
+
+/// A person's ask about a Volume's Mirrors, sent to the Server the ask names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorVolumeRequest {
+    pub name: crate::DockerVolumeName,
+    pub ask: MirrorAsk,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum MirrorAsk {
+    /// To the Server that will hold the Mirror: a slot for the Volume `home` writes, made
+    /// once per `request`, which the client mints once.
+    Start {
+        home: crate::MachineId,
+        request: String,
+    },
+    /// To the Mirror's Server: slot `slot` and its copy to the Trash.
+    Stop { slot: crate::SlotId },
+    /// To the Volume's own Server: a point held for slot `slot` on `to`, and its pull.
+    Pull {
+        to: crate::MachineId,
+        slot: crate::SlotId,
+    },
+    /// To the Volume's own Server: its holds for slot `slot` on `to` let go, once `to`
+    /// answers that it has no such slot.
+    Forget {
+        to: crate::MachineId,
+        slot: crate::SlotId,
+    },
+    /// To the Volume's own Server: its Mirrors of the Volume.
+    List,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum VolumeMirrors {
+    Started {
+        slot: crate::SlotId,
+    },
+    /// The start's slot was stopped before; a late start never makes it again.
+    Stopped,
+    Mirrors {
+        mirrors: Vec<VolumeMirror>,
+    },
+}
+
+/// One Mirror of a Volume, as its own Server holds points for it and the Mirror's Server
+/// answers.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMirror {
+    pub to: crate::MachineId,
+    pub slot: crate::SlotId,
+    /// The newest whole point the Mirror holds; none until its first pull lands.
+    pub newest: Option<crate::Snapshot>,
+    /// The send in flight to it.
+    pub copying: Option<MirrorCopying>,
+    /// Why its last pull failed, until one lands.
+    pub failure: Option<String>,
+    /// Why the Mirror's Server didn't answer.
+    pub silent: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MirrorCopying {
+    pub sent: u64,
+    pub total: Option<u64>,
+}

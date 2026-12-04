@@ -38,7 +38,7 @@ enum Restart {
     Skipped,
 }
 
-fn refused(message: String) -> Error {
+pub(super) fn refused(message: String) -> Error {
     Error::Docker(crate::docker::Error::BatonRefused(message))
 }
 
