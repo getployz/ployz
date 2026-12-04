@@ -1700,12 +1700,8 @@ pub enum Error {
     /// A sealed registry login this Machine won't pull with.
     #[error("this Server won't pull the image with its registry login")]
     RegistryLogin(#[from] crate::docker_image::LoginRefused),
-    /// A spec nothing signed names an image this Machine cannot pull itself with no login.
-    #[error("nothing signed this Service, so its image must be public")]
-    UnsignedImage(#[source] crate::docker_image::UnsignedImage),
-    /// A spec nothing signed carries a Free receipt this Machine won't run.
-    #[error("nothing signed this Service, and this Server won't run its free Build's image")]
-    FreeImage(#[source] crate::docker_image::FreeImageRefusal),
+    #[error("nothing signed this Service")]
+    Unsigned,
     /// A Container was about to be made from a spec nothing admitted.
     #[error("this Server did not admit the spec")]
     NotAdmitted,
@@ -1821,8 +1817,7 @@ impl Error {
             | Self::IngressHolderNotRunning
             | Self::TunnelOriginNotRunning
             | Self::UnrecognizedNetwork
-            | Self::UnsignedImage(_)
-            | Self::FreeImage(_)
+            | Self::Unsigned
             | Self::RegistryLogin(_)
             | Self::NotAdmitted
             | Self::Unadmitted(_)

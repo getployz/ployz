@@ -9,8 +9,8 @@ use bollard::{
 };
 use ployz_core::{
     AddressPart, ContainerId, ContainerKind, ContainerObservation, Gen, Machine, MachineId,
-    MachineStorageObservation, Namespace, PullPolicy, QualifiedService, ResolvedServiceSpec,
-    ServiceName, ServiceNetwork, ServicePlacementEligibility, ServicePlacementIneligibleReason,
+    MachineStorageObservation, Namespace, QualifiedService, ResolvedServiceSpec, ServiceName,
+    ServiceNetwork, ServicePlacementEligibility, ServicePlacementIneligibleReason,
     ServicePlacementUnknownReason, SlotKey,
 };
 
@@ -19,7 +19,7 @@ use ployz_core::MachineGateway;
 use ployz_decide::retired_fence::{self, Remove};
 
 use crate::{
-    docker_image::{ImagePull, UnsignedImage},
+    docker_image::ImagePull,
     machine::AdmittedSpec,
     network::{DOCKER_NETWORK_NAME, TUNNEL_NETWORK_NAME, bridge},
 };
@@ -604,48 +604,9 @@ impl Lifecycle {
             body.image = Some(id.to_string());
         }
         if !creating.admitted.signed() {
-            // The caller's word that the image is here, and its login, count for nothing.
-            match creating.image {
-                ImagePull::Free(free) => {
-                    // Never pulled: only a Free Build of this Cluster made what its ID names.
-                    match self.docker.client.inspect_image(free.id().as_str()).await {
-                        Ok(_) => {}
-                        Err(error) if crate::docker_image::is_not_found(&error) => {
-                            return Err(Error::FreeImage(
-                                crate::docker_image::FreeImageRefusal::Absent(free.id().clone()),
-                            ));
-                        }
-                        Err(error) => return Err(Error::Docker(error)),
-                    }
-                    body.image = Some(free.id().to_string());
-                }
-                ImagePull::Pinned(id) => {
-                    // A digest pull can't change what it names, so `always` asks nothing more.
-                    let policy = match spec.container.pull_policy {
-                        PullPolicy::Always => PullPolicy::Missing,
-                        policy @ (PullPolicy::Missing | PullPolicy::Never) => policy,
-                    };
-                    self.images
-                        .pull_free(
-                            &crate::docker_image::pinned_reference(&spec.container.image, id),
-                            policy,
-                        )
-                        .await?;
-                }
-                ImagePull::Placed(id) if self.images.is_free(id) => {
-                    body.image = Some(id.to_owned());
-                }
-                ImagePull::Policy(_) | ImagePull::Prepared | ImagePull::Placed(_) => {
-                    // By ID: the spec's tag here may name what a caller with Full access
-                    // put under it, which this creation must not run.
-                    let id = self
-                        .images
-                        .pull_free(&spec.container.image, spec.container.pull_policy)
-                        .await?;
-                    body.image = Some(id);
-                }
-            }
-        } else if let ImagePull::Placed(id) = creating.image {
+            return Err(Error::Unsigned);
+        }
+        if let ImagePull::Placed(id) = creating.image {
             body.image = Some(id.to_owned());
         } else if let ImagePull::Policy(credential) = creating.image
             && let Err(error) = crate::docker_image::prepare(
@@ -918,12 +879,6 @@ impl Lifecycle {
                 field: "container ID",
                 source,
             })?;
-        if !creating.admitted.signed()
-            && !self.runs_free_image(&container_id, creating.image).await?
-        {
-            self.remove_if_present(&container_id).await?;
-            return Err(Error::UnsignedImage(UnsignedImage::Moved));
-        }
         // A daemon killed here leaves a Container no spec describes.
         crate::faults::kill_inside(
             crate::faults::Point::Verb("CreateContainer.BeforeSpec"),
@@ -980,27 +935,6 @@ impl Lifecycle {
         container_id: &ContainerId,
     ) -> Result<Option<String>, Error> {
         Ok(self.docker.inspect(container_id).await?.image)
-    }
-
-    /// Whether the Container just made runs an image [`Images::pull_free`] placed, or the
-    /// one a Free receipt named. Its image was resolved when Docker made it, after
-    /// the pull, so a name another caller moved in between is caught here, before the
-    /// Container starts.
-    async fn runs_free_image(
-        &self,
-        container_id: &ContainerId,
-        pull: ImagePull<'_>,
-    ) -> Result<bool, Error> {
-        Ok(self
-            .image_of(container_id)
-            .await?
-            .is_some_and(|image| match pull {
-                ImagePull::Free(free) => image == free.id().as_str(),
-                ImagePull::Policy(_)
-                | ImagePull::Prepared
-                | ImagePull::Pinned(_)
-                | ImagePull::Placed(_) => self.images.is_free(&image),
-            }))
     }
 
     /// The Container an earlier create under `key` left behind, so a resend adopts it
@@ -1880,6 +1814,7 @@ mod tests {
             FakeDocker, container_request, fake_runtime_with, machine, spec_with_sources,
         },
     };
+    use ployz_core::PullPolicy;
 
     fn inspected(network_mode: &str, networks: serde_json::Value) -> Inspected {
         serde_json::from_value(serde_json::json!({

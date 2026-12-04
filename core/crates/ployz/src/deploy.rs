@@ -1157,17 +1157,6 @@ pub enum PlanError {
         /// The Servers left out for it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
-    /// The Service's new Containers carry a Free receipt, and every Server it could run on
-    /// is too old to take one.
-    #[error(
-        "Upgrade {} first. {service} builds without approval, which needs a newer Ployz on the server it runs on.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    FreeReceiptsUntaken {
-        service: ServiceName,
-        /// The Servers left out for it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
     /// A Server this Deploy waits on route acks through runs a ployz that can't read
     /// them for several Services at once.
     #[error(
@@ -1558,8 +1547,7 @@ impl PlanError {
             ),
             Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
-            | Self::VolumeOriginsUnchecked { .. }
-            | Self::FreeReceiptsUntaken { .. } => row(Conflict, Conflict, Internal, false),
+            | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RouteReadsUnbatched { .. } | Self::AddressPartsUnreported { .. } => {
                 row(Unsupported, Unsupported, Unsupported, false)
             }
@@ -1627,7 +1615,6 @@ impl PlanError {
             | Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
-            | Self::FreeReceiptsUntaken { .. }
             | Self::RouteReadsUnbatched { .. }
             | Self::AddressPartsUnreported { .. }
             | Self::RegionUnmatched { .. }
@@ -1654,8 +1641,7 @@ impl PlanError {
                 serde_json::json!({ "reason": "volume_server_takes_no_services" })
             }
             Self::FirstCopyUnfit { .. } => serde_json::json!({ "reason": "first_copy_unfit" }),
-            Self::VolumeOriginsUnchecked { names, .. }
-            | Self::FreeReceiptsUntaken { names, .. } => serde_json::json!({
+            Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
             }),

@@ -4348,32 +4348,17 @@ fn an_upload_is_recorded_with_its_base_commit_and_kept_for_later_deploys() {
     let head = String::from_utf8(head.stdout).unwrap().trim().to_owned();
     std::fs::write(source.path().join("app.txt"), "not committed").unwrap();
     let dir = source.path().to_str().unwrap();
-    for store in &targets() {
-        ok(store, &["project", "new", "shop"]);
-        ok(store, &["service", "add", "app"]);
-        let args = ["deploy", "--upload", dir];
-        match store {
-            Target::Local(_) => {
-                let deployed = no_server_answers(store, &args);
-                let upload = &deployed["upload"];
-                assert_eq!(upload["base"], json!({"commit": head, "changed": true}));
-                let digest = upload["digest"].as_str().unwrap();
-                assert!(ployz_core::is_lower_hex(digest, 64), "{digest}");
-                // A later deploy without a new upload reuses the latest one's images.
-                let redeployed = no_server_answers(store, &["deploy"]);
-                assert_eq!(&redeployed["upload"], upload);
-            }
-            Target::Cloud { .. } => {
-                // Cloud takes the upload first and names who sent it.
-                let deployed = no_server_answers(store, &args);
-                assert_eq!(
-                    deployed["upload"]["base"],
-                    json!({"commit": head, "changed": true})
-                );
-                assert_eq!(deployed["upload"]["uploader"], json!("alice"));
-            }
-        }
-    }
+    let store = Target::Local(tempfile::tempdir().unwrap());
+    ok(&store, &["project", "new", "shop"]);
+    ok(&store, &["service", "add", "app"]);
+    let deployed = no_server_answers(&store, &["deploy", "--upload", dir]);
+    let upload = &deployed["upload"];
+    assert_eq!(upload["base"], json!({"commit": head, "changed": true}));
+    let digest = upload["digest"].as_str().unwrap();
+    assert!(ployz_core::is_lower_hex(digest, 64), "{digest}");
+    // A later deploy without a new upload reuses the latest one's images.
+    let redeployed = no_server_answers(&store, &["deploy"]);
+    assert_eq!(&redeployed["upload"], upload);
 }
 
 #[test]
@@ -4802,8 +4787,8 @@ fn in_dir(
 }
 
 /// `ployz up` in a directory without Git creates a Project named after it, links it,
-/// adds a Service (on Cloud with a generated domain), uploads it and deploys. Again,
-/// it reuses all of that; an unlinked directory of the same name is refused.
+/// adds a Service, uploads it and deploys. Again, it reuses all of that; an unlinked
+/// directory of the same name is refused.
 #[test]
 fn up_ships_a_directory_without_git() {
     // Adding a Server needs a signed-in device, and is checked before anything else.
@@ -4812,104 +4797,88 @@ fn up_ships_a_directory_without_git() {
     assert_eq!(unsigned["error"]["details"]["next"], json!("ployz login"));
 
     let args = [&["up"][..], &UNREACHABLE_SERVER].concat();
-    for store in &targets() {
-        let home = tempfile::tempdir().unwrap();
-        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let dir = first.path().canonicalize().unwrap().join("My Shop");
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 80\n").unwrap();
+    let local = Target::Local(tempfile::tempdir().unwrap());
+    let store = &local;
+    let home = tempfile::tempdir().unwrap();
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dir = first.path().canonicalize().unwrap().join("My Shop");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 80\n").unwrap();
 
-        let (code, up) = in_dir(store, home.path(), &dir, &args, &[]);
-        assert_eq!(code, Some(1), "{up}");
-        assert_eq!(up["directory"], json!(dir.to_str().unwrap()));
-        let deployment = &up["deployment"];
-        assert_eq!(deployment["environment"]["project"], json!("my-shop"));
-        assert_eq!(deployment["environment"]["name"], json!("production"));
-        assert_eq!(deployment["upload"]["base"], json!(null), "{up}");
-        let id = deployment["id"].as_str().unwrap();
-        assert_eq!(
-            up["next"],
-            json!(format!("ployz deployment show {}", deployment["number"]))
-        );
-        match store {
-            Target::Local(_) => {
-                assert_eq!(up["urls"], json!([]));
-                assert_eq!(up.get("dashboard"), None);
-            }
-            Target::Cloud { url, .. } => {
-                assert_eq!(up["urls"], json!(["https://my-shop.acme.ployz.app"]));
-                assert_eq!(
-                    up["dashboard"],
-                    json!(format!("{url}/cloud/alice/my-shop/production"))
-                );
-                assert!(UPLOADS.lock().unwrap().contains_key(id));
-                // The domain reaches the Dockerfile's EXPOSEd port.
-                let (_, domains) = in_dir(store, home.path(), &dir, &["domain", "ls"], &[]);
-                assert_eq!(domains["domains"][0]["port"], json!(80), "{domains}");
-            }
-        }
+    let (code, up) = in_dir(store, home.path(), &dir, &args, &[]);
+    assert_eq!(code, Some(1), "{up}");
+    assert_eq!(up["directory"], json!(dir.to_str().unwrap()));
+    let deployment = &up["deployment"];
+    assert_eq!(deployment["environment"]["project"], json!("my-shop"));
+    assert_eq!(deployment["environment"]["name"], json!("production"));
+    assert_eq!(deployment["upload"]["base"], json!(null), "{up}");
+    assert_eq!(
+        up["next"],
+        json!(format!("ployz deployment show {}", deployment["number"]))
+    );
+    assert_eq!(up["urls"], json!([]));
+    assert_eq!(up.get("dashboard"), None);
 
-        let (code, again) = in_dir(store, home.path(), &dir, &args, &[]);
-        assert_eq!(code, Some(1), "{again}");
-        assert_eq!(
-            again["deployment"]["environment"]["project"],
-            json!("my-shop")
-        );
-        let (_, services) = in_dir(store, home.path(), &dir, &["service", "ls"], &[]);
-        assert_eq!(
-            services["services"].as_array().map(Vec::len),
-            Some(1),
-            "{services}"
-        );
-        let (_, method) = in_dir(
-            store,
-            home.path(),
-            &dir,
-            &["get", "my-shop.buildMethod"],
-            &[],
-        );
-        assert_eq!(
-            method["settings"][0]["value"],
-            json!("dockerfile"),
-            "{method}"
-        );
-        // A one-off `--env` leaves the directory's link alone.
-        in_dir(store, home.path(), &dir, &["env", "new", "staging"], &[]);
-        let staging = [&args[..], &["--env", "staging"]].concat();
-        let (_, other_env) = in_dir(store, home.path(), &dir, &staging, &[]);
-        assert_eq!(
-            other_env["deployment"]["environment"]["name"],
-            json!("staging"),
-            "{other_env}"
-        );
-        let (_, status) = in_dir(store, home.path(), &dir, &["status"], &[]);
-        assert_eq!(
-            status.pointer("/environment/name"),
-            Some(&json!("production")),
-            "{status}"
-        );
+    let (code, again) = in_dir(store, home.path(), &dir, &args, &[]);
+    assert_eq!(code, Some(1), "{again}");
+    assert_eq!(
+        again["deployment"]["environment"]["project"],
+        json!("my-shop")
+    );
+    let (_, services) = in_dir(store, home.path(), &dir, &["service", "ls"], &[]);
+    assert_eq!(
+        services["services"].as_array().map(Vec::len),
+        Some(1),
+        "{services}"
+    );
+    let (_, method) = in_dir(
+        store,
+        home.path(),
+        &dir,
+        &["get", "my-shop.buildMethod"],
+        &[],
+    );
+    assert_eq!(
+        method["settings"][0]["value"],
+        json!("dockerfile"),
+        "{method}"
+    );
+    // A one-off `--env` leaves the directory's link alone.
+    in_dir(store, home.path(), &dir, &["env", "new", "staging"], &[]);
+    let staging = [&args[..], &["--env", "staging"]].concat();
+    let (_, other_env) = in_dir(store, home.path(), &dir, &staging, &[]);
+    assert_eq!(
+        other_env["deployment"]["environment"]["name"],
+        json!("staging"),
+        "{other_env}"
+    );
+    let (_, status) = in_dir(store, home.path(), &dir, &["status"], &[]);
+    assert_eq!(
+        status.pointer("/environment/name"),
+        Some(&json!("production")),
+        "{status}"
+    );
 
-        let other = second.path().join("My Shop");
-        std::fs::create_dir(&other).unwrap();
-        let events = home.path().join("events.jsonl");
-        let empty_args = [&args[..], &["--events", events.to_str().unwrap()]].concat();
-        let (code, empty) = in_dir(store, home.path(), &other, &empty_args, &[]);
-        assert_eq!(code, Some(2), "{empty}");
-        assert!(
-            empty["error"]["message"]
-                .as_str()
-                .is_some_and(|message| message.starts_with("Nothing to deploy: ")),
-            "{empty}"
-        );
-        assert!(!events.exists(), "a refused up leaves --events alone");
-        std::fs::write(other.join("Dockerfile"), "FROM scratch\n").unwrap();
-        let (code, taken) = in_dir(store, home.path(), &other, &args, &[]);
-        assert_eq!(code, Some(1), "{taken}");
-        assert_eq!(
-            taken["error"]["details"]["next"],
-            json!("ployz up --project my-shop")
-        );
-    }
+    let other = second.path().join("My Shop");
+    std::fs::create_dir(&other).unwrap();
+    let events = home.path().join("events.jsonl");
+    let empty_args = [&args[..], &["--events", events.to_str().unwrap()]].concat();
+    let (code, empty) = in_dir(store, home.path(), &other, &empty_args, &[]);
+    assert_eq!(code, Some(2), "{empty}");
+    assert!(
+        empty["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("Nothing to deploy: ")),
+        "{empty}"
+    );
+    assert!(!events.exists(), "a refused up leaves --events alone");
+    std::fs::write(other.join("Dockerfile"), "FROM scratch\n").unwrap();
+    let (code, taken) = in_dir(store, home.path(), &other, &args, &[]);
+    assert_eq!(code, Some(1), "{taken}");
+    assert_eq!(
+        taken["error"]["details"]["next"],
+        json!("ployz up --project my-shop")
+    );
 }
 
 /// `ployz up --project` into a Project whose Services all pull images adds the
@@ -5024,35 +4993,35 @@ fn up_into_an_existing_project_adds_the_directory_s_service() {
 #[test]
 fn a_copy_of_an_uploaded_service_names_up_to_ship_it() {
     let up = [&["up"][..], &UNREACHABLE_SERVER].concat();
-    for store in &targets() {
-        let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let dir = root.path().canonicalize().unwrap().join("up-local");
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 80\n").unwrap();
-        let run = |args: &[&str]| in_dir(store, home.path(), &dir, args, &[]);
-        let (code, shipped) = run(&up);
-        assert_eq!(code, Some(1), "{shipped}");
+    let local = Target::Local(tempfile::tempdir().unwrap());
+    let store = &local;
+    let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dir = root.path().canonicalize().unwrap().join("up-local");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 80\n").unwrap();
+    let run = |args: &[&str]| in_dir(store, home.path(), &dir, args, &[]);
+    let (code, shipped) = run(&up);
+    assert_eq!(code, Some(1), "{shipped}");
 
-        let (code, made) = run(&["env", "new", "staging", "--from", "production"]);
-        assert_eq!(code, Some(0), "{made}");
-        assert_eq!(made["next"], json!("ployz up --env staging"));
-        let deploy = [&["deploy", "--env", "staging"][..], &UNREACHABLE_SERVER].concat();
-        let (code, refused) = run(&deploy);
-        assert_eq!(code, Some(2), "{refused}");
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .is_some_and(|message| message.contains("has nothing to run yet")),
-            "{refused}"
-        );
-        let (code, staging) = run(&[&up[..], &["--env", "staging"]].concat());
-        assert_eq!(code, Some(1), "{staging}");
-        assert_eq!(
-            staging["deployment"]["environment"]["name"],
-            json!("staging"),
-            "{staging}"
-        );
-    }
+    let (code, made) = run(&["env", "new", "staging", "--from", "production"]);
+    assert_eq!(code, Some(0), "{made}");
+    assert_eq!(made["next"], json!("ployz up --env staging"));
+    let deploy = [&["deploy", "--env", "staging"][..], &UNREACHABLE_SERVER].concat();
+    let (code, refused) = run(&deploy);
+    assert_eq!(code, Some(2), "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("has nothing to run yet")),
+        "{refused}"
+    );
+    let (code, staging) = run(&[&up[..], &["--env", "staging"]].concat());
+    assert_eq!(code, Some(1), "{staging}");
+    assert_eq!(
+        staging["deployment"]["environment"]["name"],
+        json!("staging"),
+        "{staging}"
+    );
 }
 
 /// `config mount` written the way `config add --mount` takes it names the order it takes,
@@ -5995,11 +5964,10 @@ fn a_login_reaches_cloud_only_sealed_whatever_path_sets_it() {
     }
 }
 
-/// Over Cloud, `deploy --upload` hands Cloud the directory before admitting the
-/// Deployment it's for; Cloud names the uploader. With no upload to build from, the
-/// Deploy is refused up front.
+/// Over Cloud, a Deploy with nothing to build from is refused up front, and
+/// `deploy --upload` is refused before anything uploads.
 #[test]
-fn an_agent_uploads_a_directory_to_cloud_and_is_told_when_to_upload_again() {
+fn cloud_refuses_an_upload_before_anything_uploads() {
     let cloud = Target::Cloud {
         url: fake_cloud(),
         who: "alice",
@@ -6013,11 +5981,12 @@ fn an_agent_uploads_a_directory_to_cloud_and_is_told_when_to_upload_again() {
     let source = tempfile::tempdir().unwrap();
     std::fs::write(source.path().join("Dockerfile"), "FROM scratch\n").unwrap();
     let dir = source.path().to_str().unwrap();
-    let uploaded = no_server_answers(&cloud, &["deploy", "--upload", dir]);
-    assert_eq!(uploaded["upload"]["uploader"], json!("alice"));
-    let id = uploaded["id"].as_str().unwrap();
-    let archive = UPLOADS.lock().unwrap().get(id).cloned().unwrap();
-    assert_eq!(archive.get(..2), Some(&[0x1f, 0x8b][..]), "a gzip");
+    let refused = error(
+        &cloud,
+        &[&["deploy", "--upload", dir][..], &UNREACHABLE_SERVER].concat(),
+    );
+    assert_eq!(refused["code"], json!("unsupported"), "{refused}");
+    assert!(UPLOADS.lock().unwrap().is_empty(), "nothing uploaded");
 }
 
 #[test]

@@ -809,12 +809,9 @@ fn the_build_order_and_preferred_builder_apply_at_once_and_shape_each_walk() {
     );
 }
 
-/// A Git Service that reaches no data builds free: only on a Server, whatever its
-/// Preferred Builder, and its runner learns so. Once a Server verified a build of it, it
-/// ran signed and every Server keeps its name, so it walks its Builders again.
 #[test]
-fn a_service_that_reaches_no_data_builds_free_on_a_server_until_it_ran_signed() {
-    let (store, who, url, _dir) = own_git_shop();
+fn a_service_that_reaches_no_data_walks_its_builders() {
+    let (store, who, _url, _dir) = own_git_shop();
     store
         .write(
             &who,
@@ -824,7 +821,7 @@ fn a_service_that_reaches_no_data_builds_free_on_a_server_until_it_ran_signed() 
     let first = admit(&store, &who, 1, &[]);
     assert_eq!(
         store.sources(&first).unwrap()[0].builders,
-        [Builder::Servers]
+        [Builder::Github, Builder::Servers]
     );
     store
         .pin_as(
@@ -834,28 +831,11 @@ fn a_service_that_reaches_no_data_builds_free_on_a_server_until_it_ran_signed() 
             ATTEMPT,
         )
         .unwrap();
-    let runner = RunnerId::parse("cloud-1").unwrap();
-    let claimed = store.claim(&first, &runner).unwrap();
-    assert_eq!(claimed.sources[0].builders, [Builder::Servers]);
-    assert_eq!(
-        claimed
-            .free
-            .iter()
-            .map(ServiceName::as_str)
-            .collect::<Vec<_>>(),
-        ["web"]
-    );
-    store
-        .record(&first, &runner, report(BuildStatus::Building, None, "#1\n"))
+    let claimed = store
+        .claim(&first, &RunnerId::parse("cloud-1").unwrap())
         .unwrap();
-    backend::execute(
-        &url,
-        &format!("UPDATE config_build SET verified = '{{}}' WHERE deployment_id = '{first}'"),
-    );
-
-    let second = admit(&store, &who, 2, &[]);
     assert_eq!(
-        store.sources(&second).unwrap()[0].builders,
+        claimed.sources[0].builders,
         [Builder::Github, Builder::Servers]
     );
 }

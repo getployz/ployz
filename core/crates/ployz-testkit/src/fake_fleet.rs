@@ -1783,7 +1783,6 @@ macro_rules! fleet_service {
         impl MachineRpc for FleetService {
             type ExecStream = FrameStream;
             type BuildStream = FrameStream;
-            type BuildFreeStream = FrameStream;
             type TailLogsStream = FrameStream;
             type RuntimeChangesStream = FrameStream;
             type EnsureContainerStream = FrameStream;
@@ -1792,7 +1791,6 @@ macro_rules! fleet_service {
             type RemoveVolumeStream = FrameStream;
             type RemoveVolumeExactStream = FrameStream;
             type PullImageStream = FrameStream;
-            type PullFreeImageStream = FrameStream;
             type PullImageFromMachineStream = FrameStream;
             type RestoreHandoffStream = FrameStream;
 

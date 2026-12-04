@@ -4,8 +4,8 @@ use ployz_store::testing::backend;
 use ployz_store::{
     Actor, Admit, AuthorizedRepository, Change, Command, ConfigStore, CreateGitService,
     CreateProject, CreateService, Deploy, DeploymentId, Edit, EnvironmentId, EnvironmentQuery,
-    EnvironmentRef, OrganizationId, PlanQuery, ProjectId, ProjectName, RemoveService, RunEvidence,
-    RunnerId, ServiceLineageId, SettingPath, Trusted, VersionsQuery,
+    EnvironmentRef, OrganizationId, PlanQuery, ProjectId, ProjectName, RemoveService, RunnerId,
+    ServiceLineageId, SettingPath, Trusted,
 };
 use serde_json::{Value, json};
 
@@ -265,47 +265,4 @@ fn deploying_one_of_two_services_running_an_image_ships_the_other_too() {
             .all(|name| shipped.iter().any(|s| s == name)),
         "{shipped:?}"
     );
-}
-
-#[test]
-fn a_service_running_anothers_free_build_keeps_its_free_receipt_for_a_drain() {
-    let (store, who) = shop();
-    set(&store, &who, "worker.imageFrom", json!("web")).unwrap();
-    for (service, renamed) in [("web", "site"), ("worker", "background")] {
-        store
-            .write(
-                &who,
-                &ployz_store::RenameService {
-                    environment: EnvironmentRef::default(),
-                    service: name(service),
-                    name: name(renamed),
-                },
-            )
-            .unwrap();
-    }
-    let id = admit(&store, &who, 1, &["site"]);
-    let runner = RunnerId::parse("cloud-1").unwrap();
-    let claimed = store.claim(&id, &runner).unwrap();
-    let image = format!("sha256:{}", "1".repeat(64));
-    let free = json!({"image": image, "mac": "b".repeat(64)});
-    let receipt = json!({"fingerprint": "f".repeat(64), "free": free});
-    store
-        .record(
-            &id,
-            &runner,
-            RunEvidence::Built([(name("web"), receipt)].into()),
-        )
-        .unwrap();
-    let kept = store
-        .read(
-            &who,
-            &VersionsQuery {
-                namespace: claimed.intent.namespace,
-                service: name("worker"),
-                digest: ployz_core::authority::PayloadDigest::parse(&"ab".repeat(32)).unwrap(),
-                image: Some(ployz_core::authority::BuiltImageDigest::parse(&image).unwrap()),
-            },
-        )
-        .unwrap();
-    assert_eq!(kept.free, Some(serde_json::from_value(free).unwrap()));
 }

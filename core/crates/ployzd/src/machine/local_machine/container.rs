@@ -21,9 +21,9 @@ use ployz_core::{
     CopyRotation, DockerVolumeName, Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason,
     ImagePulled, ImagesRemoved, KeptVolumes, KeptVolumesRemoved, ListKeptVolumesRequest,
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
-    PruneImagesRequest, PullFreeImageRequest, PullImageFromMachineRequest, PullImageRequest,
-    QualifiedService, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget,
-    RpcError, RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
+    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
+    RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
+    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -461,22 +461,6 @@ impl LocalMachine {
             .identity())
     }
 
-    /// Place the image a Writer start's Create runs, under shared admission like
-    /// [`Self::pull_free_image`], and read its ID, so that Create, after the promote,
-    /// runs that ID and reaches no registry. The ID the admission resolved, as a
-    /// registry rule's pull does, comes first, and a promote's `recorded` ID must agree
-    /// with it. A signed start the admission resolved no ID for takes the `recorded`
-    /// one, or else pulls `spec`'s image with the Service's sealed `login`. An unsigned
-    /// start pulls as [`Images::pull_free`] does whatever the record says, since only
-    /// that pull proves an image public.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, the login or pull is
-    /// refused or fails, Docker no longer holds the image chosen, or the `recorded` ID
-    /// is not the one the admission resolved.
-    ///
-    /// [`Images::pull_free`]: crate::docker::Images::pull_free
     pub(crate) async fn place_holder_image(
         &self,
         spec: ResolvedServiceSpec,
@@ -484,6 +468,9 @@ impl LocalMachine {
         recorded: Option<String>,
         login: Option<ployz_core::SealedLogin>,
     ) -> Result<PlacedHolder, Error> {
+        if !admitted.signed() {
+            return Err(crate::docker::Error::Unsigned.into());
+        }
         self.finish_shared(move |local| async move {
             let docker = local.docker()?;
             let images = docker.images();
@@ -500,8 +487,8 @@ impl LocalMachine {
                     .into());
                 }
                 (None, Some(resolved), _) => images.placed(resolved.as_str()).await?,
-                (None, None, Some(id)) if admitted.signed() => images.placed(&id).await?,
-                (None, None, _) if admitted.signed() => {
+                (None, None, Some(id)) => images.placed(&id).await?,
+                (None, None, None) => {
                     let credential = match &login {
                         Some(login) => Credential::Sealed {
                             login,
@@ -511,7 +498,6 @@ impl LocalMachine {
                     };
                     images.place(image, policy, credential).await?
                 }
-                (None, None, _) => images.pull_free(image, policy).await?,
             };
             Ok(PlacedHolder { admitted, id })
         })
@@ -1306,20 +1292,6 @@ impl LocalMachine {
         }
     }
 
-    /// Remove the Free Builds' images that went idle, as each Free Build ends, so a
-    /// Server only Cloud deploys to never keeps them all.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, or Docker cannot list
-    /// images or Containers.
-    pub(crate) async fn prune_free_images(&self) -> Result<ImagesRemoved, Error> {
-        self.finish_mutation(move |local| async move {
-            Ok(local.docker()?.images().prune_free_images().await?)
-        })
-        .await
-    }
-
     /// This Machine's Kept Volumes, each measured if there is time.
     ///
     /// # Errors
@@ -1451,54 +1423,6 @@ impl LocalMachine {
             }
         }
         Ok(request)
-    }
-
-    /// Pull one image as the creation it serves does, under shared admission like
-    /// [`Self::pull_image`]: a Full caller's creation runs the tag by name, so the tag is
-    /// what this places, and an Operator's runs what the tag names, which this pulls
-    /// without writing it.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable, admission is busy, or the pull is refused or
-    /// fails.
-    pub(crate) async fn pull_free_image(
-        &self,
-        request: PullFreeImageRequest,
-    ) -> Result<ImagePulled, Error> {
-        // What a free pull places runs with no signature, so a login never makes it.
-        let operator = matches!(self.scope_now()?, Scope::Operator);
-        if request.registry_login.is_some() || (operator && request.registry_auth.is_some()) {
-            return Err(Error::PullRefused(
-                ployz_core::RpcError::invalid_argument(
-                    "A free pull carries no registry login: sign the Service to pull its private image.",
-                )
-                .with_details(serde_json::json!({
-                    "target": self.record().id().to_string(),
-                    "capability": ployz_core::PULL_FREE_IMAGE_CAPABILITY,
-                })),
-            ));
-        }
-        self.finish_shared_with_caller(move |local, gone| async move {
-            let images = local.docker()?.images();
-            let pulled = match local.scope() {
-                Scope::Full(_) => {
-                    gone.run_until_cancelled(images.pull_image(
-                        &request.image,
-                        request.policy,
-                        Credential::Auth(request.registry_auth.as_ref()),
-                    ))
-                    .await
-                }
-                Scope::Operator => {
-                    gone.run_until_cancelled(images.pull_free_image(&request.image, request.policy))
-                        .await
-                }
-            };
-            let exposed_ports = pulled.ok_or(Error::CallerLeft)??;
-            Ok(ImagePulled { exposed_ports })
-        })
-        .await
     }
 
     /// Pull one image from peer ingest under shared admission: transfers run side by
@@ -2112,41 +2036,20 @@ impl LocalMachine {
         Box::pin(self.converge_now(want, admitted, replaced)).await
     }
 
-    /// The one image `want` may run. A pin and a receipt that name different images are
-    /// refused. An unsigned creation's receipt must hold under this Machine's key; a signed
-    /// creation ignores the receipt.
-    fn runs(&self, want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Result<Runs, Error> {
+    fn runs(want: &ContainerWant, admitted: Option<&AdmittedSpec>) -> Runs {
         let ContainerWant::Running {
             container: RunTarget::New(new),
             ..
         } = want
         else {
-            return Ok(Runs::Spec);
+            return Runs::Spec;
         };
-        if let (Some(pinned), Some(receipt)) = (&new.image_id, &new.free_receipt)
-            && *pinned != receipt.image
-        {
-            return Err(crate::docker::Error::FreeImage(
-                crate::docker_image::FreeImageRefusal::Conflicts {
-                    pinned: pinned.clone(),
-                    receipt: receipt.image.clone(),
-                },
-            )
-            .into());
-        }
-        let unsigned = admitted.is_some_and(|admitted| !admitted.signed());
         // A registry rule's pull, admitted already, governs over the caller's pin, which
         // admission refused when it named other content.
-        let pinned = admitted
+        admitted
             .and_then(AdmittedSpec::pin)
-            .or(new.image_id.as_ref());
-        match (&new.free_receipt, pinned) {
-            (Some(receipt), _) if unsigned => Ok(Runs::Free(
-                crate::docker_image::FreeImage::check(receipt, self.docker()?.sealing())?,
-            )),
-            (_, Some(pinned)) => Ok(Runs::Pinned(pinned.clone())),
-            (_, None) => Ok(Runs::Spec),
-        }
+            .or(new.image_id.as_ref())
+            .map_or(Runs::Spec, |pinned| Runs::Pinned(pinned.clone()))
     }
 
     fn stop_copy(
@@ -2224,17 +2127,7 @@ impl LocalMachine {
         };
         let replan = (!self.in_switch.held()).then(|| want.clone());
         let mut now = self.container_now(&locator).await?;
-        // The one image this request may run, settled before any Container serves it:
-        // every branch below reads it, never the pin or the receipt.
-        let runs = match self.runs(&want, admitted.as_ref()) {
-            Ok(runs) => runs,
-            Err(error) => {
-                return Ok(EnsuredContainer::Refused {
-                    now: redacted(now),
-                    refusal: create_refusal(error)?,
-                });
-            }
-        };
+        let runs = Self::runs(&want, admitted.as_ref());
         let admission = admitted
             .as_ref()
             .map_or(ployz_core::Admission::Free, AdmittedSpec::admission);
@@ -2517,7 +2410,6 @@ impl LocalMachine {
                         deployment_id: new.deployment_id,
                         r#gen: new.r#gen,
                         image: match (&runs, new.image_prepared) {
-                            (Runs::Free(free), _) => ImagePull::Free(free),
                             (Runs::Pinned(pin), _) => ImagePull::Pinned(pin),
                             (Runs::Spec, true) => ImagePull::Prepared,
                             // A sealed login opens only if this pull reaches a registry.
@@ -2623,10 +2515,6 @@ impl LocalMachine {
                 .await?
                 .map_err(Error::PreviewRefused)?;
         }
-        // Only a key or a rule keeps a name: Cloud never learns of a deploy through this
-        // Server's own socket, so a name it kept would refuse every later Cloud deploy of a
-        // Service that reaches no data. System Containers are skipped: the replica may be
-        // one of them.
         let keeps_name = admitted.admission() == ployz_core::Admission::Signed
             && kind == ContainerKind::ServiceContainer
             && *namespace != Namespace::system();
@@ -3313,13 +3201,10 @@ fn refuse(reason: ContainerRefusalReason, message: impl Into<String>) -> Contain
     }
 }
 
-/// The one image a request may run: what its spec names, an image ID it is pinned to,
-/// or a Free Build's image whose receipt held. Every Container the request names runs it.
 #[derive(Debug)]
 enum Runs {
     Spec,
     Pinned(ployz_core::ImageDigest),
-    Free(crate::docker_image::FreeImage),
 }
 
 impl Runs {
@@ -3327,7 +3212,6 @@ impl Runs {
         match self {
             Self::Spec => None,
             Self::Pinned(id) => Some(id),
-            Self::Free(free) => Some(free.id()),
         }
     }
 }
@@ -3396,8 +3280,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             | Docker::ImageAbsent { .. }
             | Docker::PlacedImageGone { .. }
             | Docker::PlacedImageDisagrees { .. }
-            | Docker::UnsignedImage(_)
-            | Docker::FreeImage(_)
+            | Docker::Unsigned
             | Docker::DiskFull { .. }
             | Docker::RegistryLogin(
                 LoginRefused::Uppercase(_)

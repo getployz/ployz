@@ -139,7 +139,7 @@ fn moving(snapshot: &DeploySnapshot, to: &str, from: Option<&str>) -> Result<Pla
         &target(to),
         from.map(target).as_ref(),
     )?;
-    planned.fits(snapshot, false)?;
+    planned.fits(snapshot)?;
     Ok(planned)
 }
 

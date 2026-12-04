@@ -133,14 +133,8 @@ impl PreparedDeploy {
         let (retained, census) = self.prep.lock().expect("prepared deploy lock").confirm()?;
         let cancel = session.inner.cancel.child_token();
         let (tx, rx) = mpsc::unbounded_channel();
-        let free = retained
-            .iter()
-            .filter_map(|built| Some((built.name.clone(), built.free.clone()?)))
-            .collect();
-        let client = crate::deploy::Approved::new(
-            client,
-            crate::deploy::Approvals::signed(versions, rules).with_free(free),
-        );
+        let client =
+            crate::deploy::Approved::new(client, crate::deploy::Approvals::signed(versions, rules));
         let started = client.started_replicas();
         let preview = self.preview.clone();
         let token = cancel.clone();

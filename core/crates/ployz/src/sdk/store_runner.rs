@@ -962,7 +962,6 @@ impl Run {
                     } => *preferred_machine,
                     Build::Upload { .. } => None,
                 },
-                free: claimed.free.clone(),
                 ..PreparationInput::default()
             };
             target.input(&mut input);
@@ -1137,7 +1136,6 @@ impl Run {
                     .map(|(service, receipt)| (service.clone(), vec![receipt.clone()]))
                     .collect(),
                 pins: pins.clone(),
-                free: claimed.free.clone(),
                 ..PreparationInput::default()
             };
             for target in &targets {

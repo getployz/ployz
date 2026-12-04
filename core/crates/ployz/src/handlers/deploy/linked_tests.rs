@@ -367,7 +367,7 @@ async fn losing_cloud_after_the_approval_says_it_was_approved_with_the_link() {
 }
 
 #[test]
-fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
+fn a_keyed_up_through_cloud_is_refused_before_anything_uploads() {
     let config = tempfile::tempdir().unwrap();
     let config = config.path().join("config.toml");
     crate::device::key::store(
@@ -377,23 +377,11 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
     .unwrap();
     let source = tempfile::tempdir().unwrap();
     std::fs::write(source.path().join("index.html"), "hello").unwrap();
-    let reads = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&reads);
-    let cloud = fake_cloud(move |route, _| {
-        if route.starts_with("POST /api/config/upload/") {
-            return (200, json!({}));
-        }
-        if route.starts_with("GET /api/cli/proposals/") {
-            counted.fetch_add(1, Ordering::SeqCst);
-            return (
-                200,
-                json!({ "proposal": { "status": "denied", "reason": null } }),
-            );
-        }
-        let StoreCallError::Refused(refused) = link_answer("https://cloud.test") else {
-            unreachable!()
-        };
-        (409, json!({ "error": refused }))
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let cloud = fake_cloud(move |_, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        (200, json!({}))
     });
     let root = crate::cli::command()
         .try_get_matches_from([
@@ -423,14 +411,10 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
         None,
         &crate::ui::Follow::granted(),
     ) else {
-        panic!("a denied link admitted a Deployment");
+        panic!("Cloud took an upload");
     };
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        1,
-        "a keyed CLI under --approve link and --json follows the link"
-    );
-    assert_eq!(failure.to_string(), "Denied. Nothing deployed.");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(failure.json().get("code"), Some(&json!("unsupported")));
 }
 
 #[test]

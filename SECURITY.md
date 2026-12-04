@@ -22,13 +22,13 @@ We'll confirm we've received it, keep you updated while we fix it, and credit yo
 
 ## The short version
 
-Ployz runs your apps on **your own Servers**. **Ployz Cloud** holds your settings, runs the dashboard and coordinates deploys, but it doesn't get to decide what runs on your Servers with your secrets, Volumes or host access.
+Ployz runs your apps on **your own Servers**. **Ployz Cloud** holds your settings, runs the dashboard and coordinates deploys, but it can't get your Servers to run anything you didn't sign.
 
 Think of it as three zones:
 
 1. **On your Servers: trusted.** Anyone logged into one of your Servers (root, or a user in its `ployz` group), and any computer you've approved with `ployz device approve`, can do anything across the whole cluster: deploy, read every secret and Volume. We don't try to protect your cluster from people you've let onto it.
 2. **Your apps: boxed in.** Your containers run what you deployed. They can talk to your other apps in the same Organization, but they must not get out onto the Server, reach Ployz's own API, or touch another Organization.
-3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI or agent key is trusted only to roll out a new image of something a person already signed. **None of these can get your Servers to open a secret or Volume, or reach the host, unless you, or a computer you approved, signed off on that change or a rule that covers it.** That's the main promise.
+3. **Everything outside: not trusted.** The internet, Ployz Cloud itself, other Organizations, and any token or agent that isn't on an approved computer. A CI key is trusted only to roll out a new image of something a person already signed. An agent key's deploys wait for a person to approve them. **None of these can get your Servers to run anything without a trusted signature: your passkey, an approved computer, an automatic deploy rule you signed, or root on the Server itself.** That's the main promise.
 
 Rule of thumb: **outside getting in is a bug we want to hear about. Inside doing inside things is how it works.**
 
@@ -47,7 +47,7 @@ How serious a report is depends on which of these lines it crosses.
 ## In scope
 
 - Someone who isn't signed in reads or changes data, or runs code.
-- **Ployz Cloud, or a Cloud-only credential (session, agent token), gets a Server to run a workload that opens a secret or Volume or reaches the host, without a trusted signature for that change.** This is the one we most want to hear about.
+- **Ployz Cloud, or a Cloud-only credential (session, agent token), gets a Server to run any workload without a trusted signature for it.** This is the one we most want to hear about.
 - A CI key changes anything beyond the image of a signed version, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.

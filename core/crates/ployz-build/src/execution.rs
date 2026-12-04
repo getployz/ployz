@@ -329,7 +329,6 @@ pub struct Admission {
     pub(crate) cancellation: Cancellation,
     pub(crate) resources: crate::policy::Resources,
     pub(crate) fence: Option<crate::FenceInstaller>,
-    pub(crate) access: crate::Access,
     pub(crate) reuse: crate::builder::Reuse,
     /// This attempt's own directory in its slot's upload staging, never another's.
     attempt: String,
@@ -569,7 +568,6 @@ impl Admission {
             cancellation,
             resources,
             fence,
-            access: crate::Access::Full,
             reuse,
             attempt,
             staging,
@@ -595,12 +593,6 @@ impl Admission {
     ) -> Self {
         self.cache.deferred = Some(Box::new(later));
         self.cache.pruned = Some(Box::new(pruned));
-        self
-    }
-    /// Run this attempt with `access`, before its upload is admitted.
-    #[must_use]
-    pub fn with_access(mut self, access: crate::Access) -> Self {
-        self.access = access;
         self
     }
     /// This attempt's capture: its own directory in its build slot's upload staging.
