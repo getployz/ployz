@@ -9,8 +9,8 @@ use std::time::Duration;
 use clap::ArgMatches;
 use ployz_core::authority::{
     Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
-    RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion, Signed,
-    SignerKey, Timestamp, Unknown, birth,
+    ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion,
+    Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
@@ -23,13 +23,16 @@ use ployz_core::{
     cluster_sealing_key, op,
 };
 use ployz_store::{
-    CommitSha, EnvironmentRef, Parent, ParentQuery, Pick, PlanQuery, PostedVersion, RulePrior,
-    RuleQuery, SavedRule, TagPin,
+    CommitSha, EnvironmentRef, EnvironmentSummary, NodeChange, Parent, ParentQuery, Pick,
+    PlanQuery, PostedVersion, RuleChange, RulePrior, RuleQuery, RuleView, SavedRule, SourcesQuery,
+    TagPin,
 };
+use serde::Serialize;
 use serde_json::json;
 
 use super::super::key::members::Member;
-use super::super::store::Store;
+use super::super::permissions::{Decision, Effect, deploy_decision};
+use super::super::store::{Backend, Store};
 use super::super::{Error, route};
 use super::silent::{self, ImageEdit};
 use crate::cli::Rerun;
@@ -91,8 +94,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 ///
 /// # Errors
 /// Refuses before admission when the person declines the lines it shows, or no terminal
-/// can ask, when a Service it ships builds from source and no automatic deploy rule
-/// builds it, when a tag image can't be pinned
+/// can ask, when a tag image can't be pinned
 /// (its registry wants credentials, can't be reached, or has no such tag), when no Server
 /// answers or reports the Cluster's key, when a Server's row says it can't check what this
 /// CLI signs, and
@@ -124,6 +126,21 @@ pub(in crate::handlers) fn sign(
             return Ok(None);
         }
         silent::refuse_forget(matches)?;
+        let widens = store
+            .read(&RuleQuery {
+                environment: environment.clone(),
+                staged: true,
+            })
+            .ok()
+            .and_then(|view| view.signs())
+            .is_some_and(RuleChange::widens);
+        if widens {
+            return Err(Error::detailed(
+                RpcErrorCode::ConfirmationRequired,
+                keyed_rule().reason,
+                json!({ "decision": "ask" }),
+            ));
+        }
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;
         return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
@@ -192,6 +209,13 @@ pub(in crate::handlers) fn sign(
             json!({ "service": pick.builder_service, "commit": pick.commit }),
         ));
     }
+    let decided = match unasked(matches) {
+        true => Some(decision(store, &plan.environment, &plan.changes)?),
+        false => None,
+    };
+    if let Some(decided) = &decided {
+        refused(decided)?;
+    }
     let now = Timestamp::now();
     let seed = birth::seed();
     let signer = SignerKey::Device(signing.device_key());
@@ -207,7 +231,8 @@ pub(in crate::handlers) fn sign(
         &enforcing,
         (signer, &seed, now),
     );
-    let mut target = signable(ruled.building(plan.target)?)?;
+    let mut target = ruled.building(plan.target)?.ok_or_else(unplanned)?;
+    let sources = sourced(matches, store, environment, &ruled.sources, &target)?;
     let pins = pin_tags(matches, &target)?;
     let namespace = plan.namespace;
     let minted = birth::mint(&mut target, (&namespace, &plan.volumes), now, |name| {
@@ -254,13 +279,15 @@ pub(in crate::handlers) fn sign(
         }),
     };
     let approved =
-        ApprovedChange::of(&target, &namespace, &pins, &mounts).map_err(|error| match error {
-            ChangeError::Digest(error) => Error::command(error),
-            ChangeError::Mounts(error) => Error::caused(
-                RpcErrorCode::InvalidArgument,
-                "Can't sign this deploy",
-                error,
-            ),
+        ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts).map_err(|error| {
+            match error {
+                ChangeError::Digest(error) => Error::command(error),
+                ChangeError::Mounts(error) => Error::caused(
+                    RpcErrorCode::InvalidArgument,
+                    "Can't sign this deploy",
+                    error,
+                ),
+            }
         })?;
     show(&approved, flag(matches, "show-signed"));
     let forget_older = flag(matches, "forget-older");
@@ -330,27 +357,37 @@ pub(in crate::handlers) fn sign(
         )));
     }
     let signs_picks = !selecting.is_empty();
-    let signed_at = consent(
-        (
-            &namespace,
-            &approved,
-            source.as_ref().map(|drafted| &drafted.summary),
-            &picked_services,
-        ),
-        store.again().switch("yes"),
-        |question, refusal, declined| {
-            if flag(matches, "yes") && !signs_picks {
-                return Ok(());
-            }
-            if crate::cli::approves_by_link(matches) && !forget_older {
-                return Err(Error::coded(
-                    RpcErrorCode::ConfirmationRequired,
-                    "This deploy waits on a link a person approves.",
-                ));
-            }
-            crate::ui::confirm(question, refusal, declined)
-        },
-    )?;
+    let rule = source
+        .as_ref()
+        .map(|drafted| (&drafted.summary, drafted.change));
+    let signed_at = match decided.is_some() && !signs_picks {
+        true => {
+            let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
+            headless(chosen, (&approved, rule), store.again().switch("yes"))?;
+            Timestamp::now()
+        }
+        false => consent(
+            (
+                &namespace,
+                &approved,
+                rule.map(|(summary, _)| summary),
+                &picked_services,
+            ),
+            store.again().switch("yes"),
+            |question, refusal, declined| {
+                if flag(matches, "yes") && !signs_picks {
+                    return Ok(());
+                }
+                if crate::cli::approves_by_link(matches) && !forget_older {
+                    return Err(Error::coded(
+                        RpcErrorCode::ConfirmationRequired,
+                        "This deploy waits on a link a person approves.",
+                    ));
+                }
+                crate::ui::confirm(question, refusal, declined)
+            },
+        )?,
+    };
     let versions = approved
         .iter()
         .map(|change| {
@@ -377,6 +414,7 @@ pub(in crate::handlers) fn sign(
                     image: change.image.clone(),
                 }),
                 births,
+                source: (change.source.as_ref()).map(|reviewed| reviewed.source.clone()),
             })
         })
         .collect::<Result<_, Error>>()?;
@@ -544,6 +582,7 @@ fn commit_prefix(given: &str) -> Result<String, Error> {
 /// An automatic deploy rule drafted for this Device to sign with a Deploy's versions.
 struct Drafted {
     rule: AutoDeployRule,
+    change: RuleChange,
     births: Births,
     prior: Option<RulePrior>,
     summary: RuleSummary,
@@ -564,8 +603,7 @@ struct Ruled {
 
 impl Ruled {
     /// The specs of `target` this Device signs a version of: all but the Git Services that
-    /// build under the rule that stands once the Deploy is admitted. Any other Git Service
-    /// is refused before anything is signed: no Server would build it.
+    /// build under the rule that stands once the Deploy is admitted.
     fn building(
         &self,
         target: Option<Vec<RequestedServiceSpec>>,
@@ -573,7 +611,6 @@ impl Ruled {
         let Some(target) = target else {
             return Ok(None);
         };
-        let (built, signed): (Vec<_>, Vec<_>) = target.into_iter().partition(built);
         let drafted = self.drafted.as_ref().map(|drafted| &drafted.rule);
         let replaced = |kept: &AutoDeployRule| {
             drafted.is_some_and(|drafted| drafted.rule == kept.rule)
@@ -594,23 +631,24 @@ impl Ruled {
                     .map(|kept| (kept, false)),
             )
             .collect();
-        for spec in &built {
+        let mut signed = Vec::new();
+        for spec in target {
             let name = &spec.name;
+            if !built(&spec) {
+                signed.push(spec);
+                continue;
+            }
             let approved =
                 (standing.iter()).any(|(rule, drafted)| self.approves(rule, *drafted, name));
-            let message = match self.unread {
-                Some(why) => {
-                    format!("{why}, so {name} can't build under it. Nothing deployed.")
+            let Some(why) = self.unread else {
+                if !approved {
+                    signed.push(spec);
                 }
-                None if approved => continue,
-                None => format!(
-                    "No automatic deploy rule covers {name} as it stands, so your servers won't \
-                     build it. Nothing deployed."
-                ),
+                continue;
             };
             return Err(Error::detailed(
                 RpcErrorCode::InvalidArgument,
-                message,
+                format!("{why}, so {name} can't build under it. Nothing deployed."),
                 json!({ "service": name }),
             ));
         }
@@ -747,6 +785,17 @@ fn source(
         }
     }
     let kept = basis.kept_branch(github.repository_id, &github.branch);
+    let change = match &kept {
+        Some(kept) if !kept.ended => {
+            let builder =
+                |rule: &AutoDeployRule| rule.source.github().map(|github| github.builder.clone());
+            match kept.services == rule.services && builder(kept) == builder(&rule) {
+                true => RuleChange::Renews,
+                false => RuleChange::Widens,
+            }
+        }
+        _ => RuleChange::Creates,
+    };
     let summary = rule.summary(&basis);
     let prior = kept.map(|kept| RulePrior {
         rule: kept.rule,
@@ -757,6 +806,7 @@ fn source(
         prior,
         births: basis.minted,
         rule,
+        change,
         summary,
         withdrawals,
     }))
@@ -782,24 +832,38 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
             false => format!("{}  {}", summary.service, summary.changes.join(", ")),
         });
         let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
+        if let Some(reviewed) = &summary.source {
+            let source = &reviewed.source;
+            row(
+                "Source",
+                format!(
+                    "{} on {} at {}",
+                    reviewed.repository,
+                    source.git_ref,
+                    source.commit.short()
+                ),
+            );
+        }
         if !exact {
             if !summary.host.is_empty() {
                 row("Host", summary.host.join(", "));
             }
             continue;
         }
-        let image = &summary.image;
-        let mut shown = image.repository.clone();
-        if let Some(tag) = &image.tag {
-            shown = format!("{shown}:{tag}");
+        if summary.source.is_none() {
+            let image = &summary.image;
+            let mut shown = image.repository.clone();
+            if let Some(tag) = &image.tag {
+                shown = format!("{shown}:{tag}");
+            }
+            if let Some(digest) = &image.digest {
+                shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
+            }
+            if let Some(was) = &image.was {
+                shown = format!("{shown}, was {was}");
+            }
+            row("Image", shown);
         }
-        if let Some(digest) = &image.digest {
-            shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
-        }
-        if let Some(was) = &image.was {
-            shown = format!("{shown}, was {was}");
-        }
-        row("Image", shown);
         let variables: Vec<String> = (summary.variables.iter())
             .map(|variable| {
                 let value: String = (variable.value.iter())
@@ -897,24 +961,204 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
-/// What a person says to signing `approved` in `namespace`, asked after its lines show:
-/// Cloud relays the plan, so a setting it planted, or another Environment's Namespace, must
-/// be refusable before this Device signs it. A run that can't ask refuses before signing,
-/// naming `yes`, the same deploy with `--yes`, except to a coding agent, which a link
-/// suits; a person who says no deploys nothing. A yes answers with the time it was given,
-/// which every version signed for it carries, so a forget reaches each version signed
-/// before the yes, not only those signed before the prompt.
-fn consent(
-    (namespace, approved, rule, picked): (
-        &Namespace,
-        &[ApprovedChange],
-        Option<&RuleSummary>,
-        &[ServiceName],
-    ),
+const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's key. You're \
+     allowed to do this. Continue with --yes if that's what the user wants, or show this to the \
+     user first. To deploy without asking, an owner or admin allows it: ployz permissions allow \
+     deploy. Nothing deployed.";
+
+#[derive(Serialize)]
+pub(super) struct Preview {
+    #[serde(flatten)]
+    decision: Decision,
+    /// A headless run that signs anything stops for `--yes`: an allow nobody chose, or a rule it signs.
+    needs_yes: bool,
+    automatic_deploys: Option<RuleChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pushes: Vec<String>,
+}
+
+impl Preview {
+    pub(super) fn say(&self) {
+        crate::ui::stream(format_args!(
+            "Decision: {}. {}",
+            self.decision.effect.as_str(),
+            self.decision.said()
+        ));
+        if self.needs_yes && self.decision.effect == Effect::Allow {
+            crate::ui::stream("Without a terminal it stops for --yes.");
+        }
+        if let Some(change) = self.automatic_deploys
+            && change.widens()
+        {
+            crate::ui::stream(format_args!(
+                "Turns on automatic deploys: every push to {} deploys.",
+                self.pushes.join(", ")
+            ));
+        }
+    }
+}
+
+pub(super) fn preview(
+    matches: &ArgMatches,
+    store: &Store,
+    (environment, plan): (&EnvironmentRef, &ployz_store::PlanView),
+) -> Result<Preview, Error> {
+    let view = store
+        .read(&RuleQuery {
+            environment: environment.clone(),
+            staged: true,
+        })
+        .ok();
+    let automatic_deploys = view.as_ref().and_then(RuleView::signs);
+    let pushes: Vec<String> = (view.iter().flat_map(|view| &view.sources))
+        .filter_map(|source| {
+            Some(format!(
+                "{} of {}",
+                source.branch.as_deref()?,
+                source.repository
+            ))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut decision = decision(store, &plan.environment, &plan.changes)?;
+    let keyed = silent::key(matches)?.is_some();
+    if keyed
+        && automatic_deploys.is_some_and(RuleChange::widens)
+        && decision.effect == Effect::Allow
+    {
+        decision = keyed_rule();
+    }
+    Ok(Preview {
+        needs_yes: !keyed
+            && decision.effect == Effect::Allow
+            && (!decision.chosen || automatic_deploys.is_some()),
+        decision,
+        automatic_deploys,
+        pushes,
+    })
+}
+
+fn keyed_rule() -> Decision {
+    Decision {
+        effect: Effect::Ask,
+        reason: ployz_store::ONLY_A_PERSON_SIGNS_RULES.to_owned(),
+        rule: None,
+        organization_rule: None,
+        chosen: false,
+    }
+}
+
+fn unasked(matches: &ArgMatches) -> bool {
+    crate::ui::unasked().is_some()
+        && !flag(matches, "forget-older")
+        && !flag(matches, "yes")
+        && !crate::cli::approves_by_link(matches)
+}
+
+fn decision(
+    store: &Store,
+    environment: &EnvironmentSummary,
+    changes: &[NodeChange],
+) -> Result<Decision, Error> {
+    let destroys = (changes.iter())
+        .any(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete);
+    match store.backend() {
+        Backend::Local(..) => Ok(Decision::own_store()),
+        Backend::Cloud(runtime, credential) => {
+            Ok(runtime.block_on(deploy_decision(credential, environment, destroys))?)
+        }
+    }
+}
+
+fn refused(decision: &Decision) -> Result<(), Error> {
+    match decision.effect {
+        Effect::Allow => Ok(()),
+        Effect::Ask => Err(Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!("{} A person approves it by link.", decision.said()),
+            json!({ "decision": "ask" }),
+        )),
+        Effect::Deny => {
+            let who = match &decision.organization_rule {
+                Some(id) => format!(
+                    " An owner or admin can remove that rule with ployz permissions rm {id}."
+                ),
+                None => String::new(),
+            };
+            Err(Error::detailed(
+                RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+                format!("{}{who} Nothing deployed.", decision.said()),
+                json!({ "decision": "deny" }),
+            ))
+        }
+    }
+}
+
+fn headless(
+    chosen: bool,
+    (approved, rule): (&[ApprovedChange], Option<(&RuleSummary, RuleChange)>),
     yes: Rerun,
-    mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
-) -> Result<Timestamp, Error> {
-    let services: Vec<&str> = match (approved, rule) {
+) -> Result<(), Error> {
+    let marked = marked(approved, rule.map(|(summary, _)| summary));
+    if !marked.is_empty() {
+        return Err(Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "This deploy uses data only a person can approve: {}. A person approves it by \
+                 link.",
+                marked.join("; ")
+            ),
+            json!({ "decision": "ask", "confirm": marked }),
+        ));
+    }
+    let Some((summary, change)) = rule else {
+        return match chosen {
+            true => Ok(()),
+            false => Err(Error::detailed(
+                RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+                DEFAULT_ALLOW,
+                json!({ "decision": "allow" }),
+            )
+            .hint(Hint::from(yes))),
+        };
+    };
+    let services: Vec<&str> = (summary.services.iter())
+        .map(|service| service.name.as_str())
+        .collect();
+    let services = services.join(", ");
+    let pushes = pushes(summary);
+    let what = if change == RuleChange::Creates {
+        format!(
+            "This turns on automatic deploys: {pushes} builds and runs {services} on your servers."
+        )
+    } else {
+        format!(
+            "This changes automatic deploys: {pushes} builds and runs {services} on your servers."
+        )
+    };
+    Err(Error::detailed(
+        RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+        format!(
+            "{what} You're allowed to do this. Continue with --yes if that's what the user \
+             wants, or show this to the user first. Nothing deployed."
+        ),
+        json!({
+            "decision": "allow",
+            "automatic_deploys": change,
+            "services": services,
+            "pushes": pushes,
+        }),
+    )
+    .hint(Hint::from(yes)))
+}
+
+fn services<'a>(
+    approved: &'a [ApprovedChange],
+    rule: Option<&'a RuleSummary>,
+    picked: &'a [ServiceName],
+) -> Vec<&'a str> {
+    match (approved, rule) {
         ([], Some(rule)) => (rule.services.iter())
             .map(|service| service.name.as_str())
             .collect(),
@@ -922,7 +1166,10 @@ fn consent(
         _ => (approved.iter())
             .map(|change| change.service.as_str())
             .collect(),
-    };
+    }
+}
+
+fn marked(approved: &[ApprovedChange], rule: Option<&RuleSummary>) -> Vec<String> {
     let mut marked: Vec<String> = approved
         .iter()
         .flat_map(|change| {
@@ -947,9 +1194,40 @@ fn consent(
             marked.push(format!("builder {builder}, not Ployz's own release"));
         }
     }
-    let answer = crate::agent_call::agent_name()
-        .is_none()
-        .then(|| Hint::from(yes));
+    marked
+}
+
+fn pushes(rule: &RuleSummary) -> String {
+    match &rule.source {
+        ployz_core::authority::SourceSummary::Github {
+            repository, branch, ..
+        } => format!("every push to {branch} of {repository}"),
+        ployz_core::authority::SourceSummary::Registry { repository } => {
+            format!("every image pushed to {repository}")
+        }
+    }
+}
+
+/// What a person says to signing `approved` in `namespace`, asked after its lines show:
+/// Cloud relays the plan, so a setting it planted, or another Environment's Namespace, must
+/// be refusable before this Device signs it. A run that can't ask refuses before signing,
+/// naming `yes`, the same deploy with `--yes`; a person who says no deploys nothing. A yes
+/// answers with the time it was given, which every version signed for it carries, so a
+/// forget reaches each version signed before the yes, not only those signed before the
+/// prompt.
+fn consent(
+    (namespace, approved, rule, picked): (
+        &Namespace,
+        &[ApprovedChange],
+        Option<&RuleSummary>,
+        &[ServiceName],
+    ),
+    yes: Rerun,
+    mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
+) -> Result<Timestamp, Error> {
+    let services = services(approved, rule, picked);
+    let marked = marked(approved, rule);
+    let answer = Hint::from(yes);
     let refusal = |why| {
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
@@ -971,14 +1249,7 @@ fn consent(
         )
         .hint(answer.clone())
     };
-    let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
-        ployz_core::authority::SourceSummary::Github { branch, .. } => {
-            format!(", then every push to {branch}")
-        }
-        ployz_core::authority::SourceSummary::Registry { repository } => {
-            format!(", then every image pushed to {repository}")
-        }
-    });
+    let pushes = rule.map_or_else(String::new, |rule| format!(", then {}", pushes(rule)));
     confirm(
         &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
         &refusal,
@@ -1143,17 +1414,89 @@ fn named_mounts(spec: &RequestedServiceSpec) -> bool {
         .any(|volume| volume.source.docker_volume_name().is_some())
 }
 
+fn unplanned() -> Error {
+    Error::coded(
+        RpcErrorCode::Unsupported,
+        "This Config Store can't plan a deploy for a device to approve. Upgrade it, then \
+         deploy again.",
+    )
+}
+
+fn sourced(
+    matches: &ArgMatches,
+    store: &Store,
+    environment: &EnvironmentRef,
+    views: &[RuleSourceView],
+    target: &[RequestedServiceSpec],
+) -> Result<BTreeMap<ServiceName, ReviewedSource>, Error> {
+    let built: Vec<&RequestedServiceSpec> = target.iter().filter(|spec| built(spec)).collect();
+    if built.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let states = store
+        .read(&SourcesQuery {
+            environment: environment.clone(),
+        })?
+        .sources;
+    built
+        .into_iter()
+        .map(|spec| {
+            let name = &spec.name;
+            let refused = |message: String| {
+                Error::detailed(
+                    RpcErrorCode::Unavailable,
+                    message,
+                    json!({ "service": name }),
+                )
+            };
+            let Some(view) = views.iter().find(|view| view.service == *name) else {
+                return Err(refused(format!(
+                    "{name} runs another service's build, which no automatic deploy rule \
+                     covers. Turn on Deploy every push, then deploy again."
+                )));
+            };
+            let latest = (states.iter())
+                .filter(|state| {
+                    state.service == view.service
+                        && state.repository_id.get() == view.repository_id
+                        && view.branch.as_deref() == Some(state.branch.as_str())
+                })
+                .find_map(|state| state.latest.as_ref())
+                .map(|latest| latest.sha.as_str().to_owned())
+                .or_else(|| branch_head(matches, view))
+                .and_then(|sha| ployz_core::authority::CommitSha::parse(sha.as_str()).ok());
+            let Some(commit) = latest else {
+                return Err(refused(format!(
+                    "No commit of {name}'s branch is known yet. Try again in a moment."
+                )));
+            };
+            let source = SignedSource::of(view, spec, commit).map_err(Error::command)?;
+            let repository = view.repository.clone();
+            Ok((name.clone(), ReviewedSource { repository, source }))
+        })
+        .collect()
+}
+
+fn branch_head(matches: &ArgMatches, view: &RuleSourceView) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Commits {
+        commits: Vec<Resolved>,
+    }
+    let branch = view.branch.as_deref()?;
+    let listed: Commits = super::super::github::read_repository(
+        matches,
+        "commits",
+        &json!({ "repository": view.repository, "branch": branch }),
+    )
+    .ok()?;
+    listed.commits.into_iter().next().map(|commit| commit.sha)
+}
+
 /// The plan's target when a Device can sign every spec it ships, once its tags are pinned.
 pub(super) fn signable(
     target: Option<Vec<RequestedServiceSpec>>,
 ) -> Result<Vec<RequestedServiceSpec>, Error> {
-    let Some(target) = target else {
-        return Err(Error::coded(
-            RpcErrorCode::Unsupported,
-            "This Config Store can't plan a deploy for a device to approve. Upgrade it, then \
-             deploy again.",
-        ));
-    };
+    let target = target.ok_or_else(unplanned)?;
     if let Some(built) = target.iter().find(|spec| built(spec)) {
         return Err(Error::detailed(
             RpcErrorCode::InvalidArgument,
@@ -1176,7 +1519,7 @@ fn pin_tags(
 ) -> Result<BTreeMap<ServiceName, String>, Error> {
     let tagged: Vec<_> = target
         .iter()
-        .filter(|spec| !content_addressed(&spec.container.image))
+        .filter(|spec| !content_addressed(&spec.container.image) && !built(spec))
         .collect();
     if tagged.is_empty() {
         return Ok(BTreeMap::new());

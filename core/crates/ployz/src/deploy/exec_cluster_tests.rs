@@ -617,6 +617,7 @@ async fn run_container(
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
             run: None,

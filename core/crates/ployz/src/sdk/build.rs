@@ -6,10 +6,12 @@ use ployz_core::RpcError;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use super::preparation::{self, BuildReceipt, OutsideBuildInput, PreparationInput};
+use super::preparation::{self, OutsideBuildInput};
 use super::prepare::{PreparationError, build_images};
 use super::running::Reporter;
 use crate::connect::Client;
+use ployz_build::preparation::{BuildReceipt, PreparationInput};
+use ployz_build::remote::SourceAuthority;
 
 /// How one Image Build call ended, short of failure.
 #[derive(Debug, Serialize)]
@@ -19,7 +21,10 @@ pub enum BuildOutcome {
     Queued,
     /// The build finished; its receipt identifies the image. `reused`: an earlier
     /// image of the same build inputs served it, and nothing was built.
-    Built { receipt: BuildReceipt, reused: bool },
+    Built {
+        receipt: Box<BuildReceipt>,
+        reused: bool,
+    },
 }
 
 /// Build the one Service; withdraw it as `Queued` if no Build Machine admits
@@ -31,7 +36,26 @@ pub(super) async fn run(
     token: CancellationToken,
     reporter: Reporter,
 ) -> Result<BuildOutcome, RpcError> {
-    let captured = super::capture(input).await?;
+    let source = input.source.clone();
+    let mut captured = super::capture(input).await?;
+    if let Some(source) = &source {
+        captured.reusable.retain(|built| match &source.authority {
+            SourceAuthority::Signed { source: signed, .. } => {
+                built.source.as_ref().is_some_and(|built| {
+                    built.source == *signed && built.namespace == source.namespace
+                })
+            }
+            SourceAuthority::Rule { rule, pinned } => {
+                built.rule_built.as_ref().is_some_and(|built| {
+                    rule.open().is_ok_and(|rule| {
+                        built.claim.rule == rule.rule
+                            && built.claim.generation == rule.generation
+                            && built.claim.commit == *pinned
+                    })
+                })
+            }
+        });
+    }
     // An uploaded Service without its source has no target: its receipt alone serves it.
     let services: std::collections::BTreeSet<_> = captured
         .fingerprints
@@ -53,6 +77,7 @@ pub(super) async fn run(
         captured.preference,
         admit_by,
         &token,
+        source.as_ref(),
         &|progress| reporter.report(progress),
     )
     .await;
@@ -66,7 +91,7 @@ pub(super) async fn run(
                         .iter()
                         .any(|reused| reused.image == receipt.image)
                 }),
-                receipt,
+                receipt: Box::new(receipt),
             })
             .ok_or_else(|| RpcError::invalid_argument("Build produced no receipt")),
         Err(PreparationError::Build(crate::build::Error::Withdrawn)) => Ok(BuildOutcome::Queued),
@@ -93,7 +118,7 @@ pub enum OutsideBuild {
     /// Nothing: the receipt is for this commit, runs on every Machine the Service may
     /// be placed on, and `machine_name` still holds its image. The receipt names it.
     Reuse {
-        receipt: BuildReceipt,
+        receipt: Box<BuildReceipt>,
         machine_name: String,
     },
     /// Build these platforms: the Build Platform Requirement, what the Service's
@@ -109,7 +134,7 @@ pub(super) async fn outside(
     input: OutsideBuildInput,
     token: CancellationToken,
 ) -> Result<OutsideBuild, RpcError> {
-    let intent = preparation::frozen_intent(input.deployment.clone())?;
+    let intent = ployz_build::preparation::frozen_intent(input.deployment.clone())?;
     let machines = super::prepare::observe_machines(&mut client, &intent, &token)
         .await
         .map_err(|error| super::preparation_error(error, token.is_cancelled()))?;
@@ -118,7 +143,7 @@ pub(super) async fn outside(
     {
         return Ok(reused);
     }
-    let platforms = crate::build::placement_platforms(&intent, &machines)
+    let platforms = ployz_build::checkout::placement_platforms(&intent, &machines)
         .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
     Ok(OutsideBuild::Build {
         platforms: platforms.into_iter().collect(),
@@ -133,14 +158,14 @@ async fn reuse(
     machines: &[ployz_core::MachineObservation],
     token: &CancellationToken,
 ) -> Result<Option<OutsideBuild>, RpcError> {
-    let runners = preparation::image_builders(&input.deployment)?;
+    let runners = ployz_build::preparation::image_builders(&input.deployment)?;
     let mut builders = (intent.target.iter()).filter(|spec| !runners.contains_key(&spec.name));
     let (Some(spec), None) = (builders.next(), builders.next()) else {
         return Err(RpcError::invalid_argument(
             "the deployment must build exactly one Service",
         ));
     };
-    let fingerprints = preparation::expected_fingerprints(
+    let fingerprints = ployz_build::preparation::expected_fingerprints(
         input.deployment,
         std::collections::BTreeMap::from([(spec.name.clone(), input.commit)]),
     )?;
@@ -179,10 +204,10 @@ async fn reuse(
             |observed| observed.machine.name.to_string(),
         );
     Ok(Some(OutsideBuild::Reuse {
-        receipt: BuildReceipt {
+        receipt: Box::new(BuildReceipt {
             machine_id,
             ..receipt
-        },
+        }),
         machine_name,
     }))
 }

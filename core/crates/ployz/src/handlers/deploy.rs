@@ -48,10 +48,10 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 .action(ArgAction::Append)
                 .help("Deploy only these Services [default: every Service]"),
         )
-        .arg(
-            switch("plan", None)
-                .help("Show what would deploy, and any ingress it brings back; run nothing"),
-        )
+        .arg(switch("plan", None).visible_alias("dry-run").help(
+            "Show what would deploy, whether you may deploy it here, and whether it \
+                     turns on automatic deploys; run nothing",
+        ))
         .arg(
             switch("latest", None)
                 .requires("service")
@@ -456,7 +456,7 @@ pub(super) fn upload_and_ship(
     let listing = source
         .as_deref()
         .map(|dir| {
-            crate::build::UploadListing::read(dir)
+            ployz_build::checkout::UploadListing::read(dir)
                 .map(|listing| (dir, listing))
                 .map_err(unreadable(dir))
         })
@@ -470,16 +470,21 @@ pub(super) fn upload_and_ship(
     let staged = images(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
-    let device = match &listing {
-        Some(_) => None,
+    let (device, asked) = match &listing {
+        Some(_) => (None, None),
         None => match approve::sign(matches, store, (&environment, &services), edits, &at) {
             // Unsigned, so Cloud makes a link a person approves and this waits on it.
-            Err(error) if link && wants_a_person(matches, &error) => None,
+            Err(error) if link && wants_a_person(matches, &error) => (None, None),
+            Err(error) if ui::unasked().is_some() && wants_a_person(matches, &error) => {
+                let reason = error.report().message;
+                ui::note(&reason);
+                (None, Some(reason))
+            }
             Err(error) if wants_a_person(matches, &error) => {
                 let error = error.hint(Hint::from(store.again().set("approve", "link")));
                 return Err(staged.unstage(store, error));
             }
-            signed => signed.map_err(|error| staged.unstage(store, error))?,
+            signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
     // Under `--forget-older` every version this Device signed is marked to forget.
@@ -538,7 +543,13 @@ pub(super) fn upload_and_ship(
                     false => linked::admitted(out, store, refused, &id, approval),
                 })
         })
-        .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
+        .map_err(|error| {
+            let error = store.accepting(store.at_review(error, "diff"));
+            match &asked {
+                Some(reason) => error.with_detail("reason", reason.clone().into()),
+                None => error,
+            }
+        })?;
     let forgot = (!forgets.is_empty())
         .then(|| forget::everywhere(matches, forgets))
         .transpose()?;
@@ -1716,6 +1727,8 @@ fn ships_all(ours: &[ServiceName], newer: &[ServiceName]) -> bool {
 struct Planned<'p> {
     #[serde(flatten)]
     plan: &'p ployz_store::PlanView,
+    #[serde(flatten)]
+    preview: &'p approve::Preview,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     domain_changes: Vec<super::store::DomainLine>,
     /// What the ingress step would do on each Server; `None` when it couldn't check.
@@ -1788,6 +1801,7 @@ fn plan(
         .without("plan")
         .set("expect-version", plan.version.as_str())
         .line();
+    let preview = approve::preview(matches, store, (&environment(matches)?, &plan))?;
     let (ingress, ingress_unchecked, machines) = match ingress_check(matches) {
         Ok((check, machines)) => (Some(check.repairs), check.unchecked, machines),
         Err(Unchecked { cause, silent }) => {
@@ -1850,6 +1864,7 @@ fn plan(
         waiting,
         matches: row_matches,
         prunes,
+        preview: &preview,
     };
     let followed = Next::new(&shown, Some(hint));
     out.reply(&followed, || {
@@ -1929,6 +1944,7 @@ fn plan(
         if let Some(undecided) = undecided(&plan.unresolved, !plan.regions.is_empty()) {
             ui::stream(format_args!("{undecided}"));
         }
+        preview.say();
         followed.say();
     })
 }
@@ -2100,10 +2116,10 @@ fn provenance(deployment: &DeploymentSummary) -> Option<String> {
 
 /// Why `dir` couldn't be read: its ignore rules are the user's input; a missing
 /// directory is `not_found`; anything else is the CLI's own failure.
-pub(super) fn unreadable(dir: &Path) -> impl Fn(crate::build::Error) -> Error + '_ {
+pub(super) fn unreadable(dir: &Path) -> impl Fn(ployz_build::checkout::Error) -> Error + '_ {
     move |error| {
         let message = format!("Could not read {}.", dir.display());
-        let code = if matches!(error, crate::build::Error::Invalid(_)) {
+        let code = if matches!(error, ployz_build::checkout::Error::Invalid(_)) {
             RpcErrorCode::InvalidArgument
         } else if !dir.exists() {
             RpcErrorCode::NotFound
@@ -2118,7 +2134,7 @@ pub(super) fn unreadable(dir: &Path) -> impl Fn(crate::build::Error) -> Error + 
 /// at, if any, with whether it holds changes that commit doesn't.
 fn uploaded_source(
     dir: &Path,
-    listing: &crate::build::UploadListing,
+    listing: &ployz_build::checkout::UploadListing,
 ) -> Result<UploadedSource, Error> {
     let digest = listing.digest().map_err(unreadable(dir))?;
     let digest =

@@ -59,7 +59,10 @@ use std::collections::BTreeSet;
 
 use ployz_core::RpcError;
 
-pub use auto_rule::{ApproveRule, RULE_APPROVE_GONE, RulePrior, RuleQuery, RuleView, SavedRule};
+pub use auto_rule::{
+    ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RulePrior, RuleQuery,
+    RuleView, SavedRule,
+};
 pub use automation::{
     Automated, BranchHead, CheckConclusion, CheckStatus, CheckSuite, Skipped, SystemEvent,
 };
@@ -420,6 +423,25 @@ impl ConfigStore {
     ) -> Result<(), RpcError> {
         self.storage
             .write(|tx| build::keep_verified(tx, deployment, runner, kept))
+    }
+
+    /// Keep the build a Server answered for each Service's signed source in Deployment
+    /// `deployment`, for a later creation of the same spec. A build of another source than
+    /// the Service's signed one is skipped. In-process only.
+    ///
+    /// # Errors
+    /// Returns `conflict` when another runner holds the Deployment, or a storage error.
+    pub fn keep_source_built(
+        &self,
+        deployment: &DeploymentId,
+        runner: &RunnerId,
+        built: &std::collections::BTreeMap<
+            ployz_core::ServiceName,
+            ployz_core::authority::SourceBuilt,
+        >,
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| deployment::versions::keep_source_built(tx, deployment, runner, built))
     }
 
     /// Record when steps of Deployment `deployment` ran, replacing what an earlier write

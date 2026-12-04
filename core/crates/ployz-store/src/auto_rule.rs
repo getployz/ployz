@@ -3,6 +3,7 @@ use ployz_core::authority::{
     SealedDigest, Signed,
     rule::{preview_template, template},
     rule_draft::{RuleImageView, RuleSourceView},
+    version_draft::{SourceNeed, source_need},
 };
 use ployz_core::config::{
     SavedEnvironmentIntent, SavedServiceIntent, ServiceSource, canonicalize_environment_intent,
@@ -128,6 +129,48 @@ impl RuleView {
             volumes: self.volumes.clone(),
             minted: Births::new(),
         }
+    }
+
+    /// What a Deploy of this read does to automatic deploys when it signs the rule
+    /// with its versions, or `None` when it signs none: no Service's push deploys from a
+    /// branch, the kept rule already approves it, it is ended, or it deploys a
+    /// registry's images, which only the dashboard approves.
+    #[must_use]
+    pub fn signs(&self) -> Option<RuleChange> {
+        let basis = self.basis();
+        match source_need(&basis) {
+            SourceNeed::None => None,
+            SourceNeed::Servers => Some(RuleChange::Renews),
+            SourceNeed::Rule if basis.kept().iter().any(|kept| !kept.ended) => {
+                Some(RuleChange::Widens)
+            }
+            SourceNeed::Rule => Some(RuleChange::Creates),
+        }
+    }
+}
+
+/// Why a CI or agent key's deploy that turns on or widens automatic deploys waits for a
+/// person: only a person signs a rule.
+pub const ONLY_A_PERSON_SIGNS_RULES: &str = "This turns on automatic deploys, and only a person \
+     can: they approve this deploy by link, or turn on Deploy every push once in Ployz Cloud.";
+
+/// What signing a rule with a Deploy does to automatic deploys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleChange {
+    /// Turns them on: every push to the branch builds and deploys.
+    Creates,
+    /// Approves settings or Services the kept rule doesn't.
+    Widens,
+    /// Names Servers the kept rule doesn't, and approves nothing new.
+    Renews,
+}
+
+impl RuleChange {
+    /// Whether it lets pushes deploy something no rule let them before.
+    #[must_use]
+    pub const fn widens(self) -> bool {
+        matches!(self, Self::Creates | Self::Widens)
     }
 }
 

@@ -496,7 +496,11 @@ impl FakeMachine for DiscoveryService {
             let targets = match &frame {
                 Input::Start(definition) => &definition.targets,
                 Input::Check(targets) => targets,
-                Input::Entry { .. } | Input::Data(_) | Input::Finish | Input::Cancel => {
+                Input::Entry { .. }
+                | Input::Data(_)
+                | Input::Finish
+                | Input::Cancel
+                | Input::Source(_) => {
                     panic!("expected Build start or capability check")
                 }
             };

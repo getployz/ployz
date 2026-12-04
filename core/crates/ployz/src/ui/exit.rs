@@ -34,7 +34,9 @@ pub fn exit_code(code: &RpcErrorCode) -> u8 {
         RpcErrorCode::ConfirmationRequired => APPROVAL_EXIT,
         RpcErrorCode::Unknown(code) if code == ployz_core::APPROVAL_REQUIRED_CODE => APPROVAL_EXIT,
         RpcErrorCode::Unknown(code)
-            if code == super::prompt::CHOICE_REQUIRED || code == super::prompt::SECRET_REQUIRED =>
+            if code == super::prompt::CHOICE_REQUIRED
+                || code == super::prompt::SECRET_REQUIRED
+                || code == super::prompt::ALLOWED_NEEDS_CONFIRM =>
         {
             APPROVAL_EXIT
         }
@@ -264,6 +266,7 @@ mod tests {
             (RpcErrorCode::from("approval_required"), 4),
             (RpcErrorCode::from("choice_required"), 4),
             (RpcErrorCode::from("secret_required"), 4),
+            (RpcErrorCode::from("allowed_needs_confirm"), 4),
             (RpcErrorCode::from("forbidden"), 5),
             (RpcErrorCode::Ambiguous, 2),
             (RpcErrorCode::Unsupported, 1),

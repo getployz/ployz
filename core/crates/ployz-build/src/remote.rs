@@ -85,6 +85,45 @@ pub enum Input {
     Data(Vec<u8>),
     Finish,
     Cancel,
+    /// Build a Git Service from a commit the Server fetches from GitHub and captures
+    /// itself; no Entry or Data follows, only a Cancel.
+    Source(Box<SourceBuild>),
+}
+
+/// What a Server needs to build one Git Service from a commit it fetches itself. Only
+/// `authority` is a person's word: the Server checks the deployment it captures against
+/// it, and builds nothing it doesn't approve.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceBuild {
+    pub namespace: ployz_core::Namespace,
+    pub service: ployz_core::ServiceName,
+    pub authority: SourceAuthority,
+    /// The frozen deployment the Store's runner prepares from.
+    pub deployment: serde_json::Value,
+    /// Platforms the image must carry. Empty builds the Server's own.
+    pub platforms: Vec<String>,
+    /// A token that may read the repository. `None` reads a public repository.
+    pub reader: Option<ployz_core::GithubToken>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum SourceAuthority {
+    Signed {
+        source: ployz_core::authority::SignedSource,
+        versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
+    },
+    /// The automatic deploy rule, which approves the head of its branch.
+    Rule {
+        rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
+        pinned: ployz_core::authority::CommitSha,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RuleBuilt {
+    pub claim: ployz_core::authority::BuildClaim,
+    pub verified: ployz_core::authority::VerifiedBuild,
 }
 
 /// Admission, observed progress, or the terminal host report.
@@ -108,6 +147,18 @@ pub enum Outcome {
     Images {
         machine_id: MachineId,
         images: Vec<BuiltImage>,
+    },
+    /// The image a source Build made, and the Server's answer that binds it to the
+    /// source.
+    Source {
+        machine_id: MachineId,
+        image: BuiltImage,
+        built: Box<ployz_core::authority::SourceBuilt>,
+    },
+    RuleBuilt {
+        machine_id: MachineId,
+        image: BuiltImage,
+        built: Box<RuleBuilt>,
     },
     Validated {
         machine_id: MachineId,
@@ -195,6 +246,8 @@ impl Outcome {
             Self::Failed { blocker, .. } | Self::Unknown { blocker, .. } => *blocker,
             Self::CapabilitiesChecked { .. }
             | Self::Images { .. }
+            | Self::Source { .. }
+            | Self::RuleBuilt { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => None,
         }
@@ -207,6 +260,8 @@ impl Outcome {
             Self::Failed { work, .. } | Self::Unknown { work, .. } => *work = evidence,
             Self::CapabilitiesChecked { .. }
             | Self::Images { .. }
+            | Self::Source { .. }
+            | Self::RuleBuilt { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => {}
         }

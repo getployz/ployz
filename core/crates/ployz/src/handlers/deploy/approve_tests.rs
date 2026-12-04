@@ -6,10 +6,12 @@ use ployz_store::CommitSha;
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Probe, Ruled, admit, asked_for, commit_prefix, consent, enforced, outdated,
-    picked, pin_tags, signable, unclaimed, unpinnable,
+    Behind, Enforcing, Probe, Ruled, admit, asked_for, commit_prefix, consent, enforced, headless,
+    outdated, picked, pin_tags, refused, signable, unclaimed, unpinnable,
 };
+use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
+use ployz_store::RuleChange;
 
 const PINNED: &str =
     "nginx@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -43,7 +45,7 @@ fn change(spec: &RequestedServiceSpec, pins: &BTreeMap<ServiceName, String>) -> 
     let [change] = ApprovedChange::of(
         std::slice::from_ref(spec),
         &Namespace::parse("app").unwrap(),
-        pins,
+        (pins, &BTreeMap::new()),
         &ployz_core::authority::Mounts {
             namespace: &Namespace::parse("app").unwrap(),
             volumes: &BTreeMap::new(),
@@ -272,8 +274,10 @@ fn refusal(ruled: &Ruled) -> String {
     ruled.building(web_and_api()).unwrap_err().report().message
 }
 
-const UNCOVERED: &str = "No automatic deploy rule covers web as it stands, so your servers \
-                         won't build it. Nothing deployed.";
+fn signed(ruled: &Ruled, target: Option<Vec<RequestedServiceSpec>>) -> Vec<String> {
+    let signed = ruled.building(target).unwrap().unwrap();
+    signed.iter().map(|spec| spec.name.to_string()).collect()
+}
 
 #[test]
 fn a_built_service_the_kept_rule_approves_builds_under_it_and_only_the_rest_is_signed() {
@@ -287,7 +291,7 @@ fn a_built_service_the_kept_rule_approves_builds_under_it_and_only_the_rest_is_s
 }
 
 #[test]
-fn a_built_service_the_kept_rule_no_longer_approves_is_refused_before_signing() {
+fn a_built_service_no_rule_approves_as_it_stands_is_signed_as_its_source() {
     let changed = Ruled {
         changed: vec![ServiceName::parse("web").unwrap()],
         ..kept_over_web(false)
@@ -297,18 +301,13 @@ fn a_built_service_the_kept_rule_no_longer_approves_is_refused_before_signing() 
         ..kept_over_web(false)
     };
 
-    for ruled in [changed, moved, kept_over_web(true), Ruled::default()] {
-        let error = ruled.building(web_and_api()).unwrap_err();
-        assert_eq!(
-            error.report().code,
-            ployz_core::RpcErrorCode::InvalidArgument
-        );
-        assert_eq!(error.report().message, UNCOVERED);
+    for ruled in [changed, moved, Ruled::default()] {
+        assert_eq!(signed(&ruled, web_and_api()), ["web", "api"]);
     }
 }
 
 #[test]
-fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_covers_it() {
+fn a_drafted_rule_that_drops_a_built_service_signs_its_source_though_the_kept_rule_covers_it() {
     let mut rule = rule_over_web(false);
     rule.services.clear();
     let summary = ployz_core::authority::RuleSummary {
@@ -332,13 +331,19 @@ fn a_drafted_rule_that_drops_a_built_service_refuses_it_though_the_kept_rule_cov
             rule,
             births: Default::default(),
             prior: None,
+            change: ployz_store::RuleChange::Widens,
             summary,
             withdrawals: Vec::new(),
         }),
         ..kept_over_web(false)
     };
 
-    assert_eq!(refusal(&ruled), UNCOVERED);
+    assert_eq!(signed(&ruled, web_and_api()), ["web", "api"]);
+}
+
+#[test]
+fn a_built_service_whose_rule_was_ended_is_signed_as_its_source() {
+    assert_eq!(signed(&kept_over_web(true), web_and_api()), ["web", "api"]);
 }
 
 #[test]
@@ -663,14 +668,49 @@ fn a_service_running_anothers_build_builds_under_the_rule_that_tracks_its_builde
 }
 
 #[test]
-fn a_service_running_anothers_build_is_refused_once_its_own_settings_changed() {
+fn a_service_running_anothers_build_leaves_the_rule_once_its_own_settings_changed() {
     let changed = Ruled {
         changed: vec![ServiceName::parse("worker").unwrap()],
         ..kept_over_web_and_its_runner()
     };
 
-    let error = changed.building(web_and_worker()).unwrap_err();
-    assert!(error.report().message.contains("covers worker"));
+    assert_eq!(signed(&changed, web_and_worker()), ["worker"]);
+}
+
+fn pushes_to_web(confirm: &[&str]) -> ployz_core::authority::RuleSummary {
+    ployz_core::authority::RuleSummary {
+        namespace: "app".to_owned(),
+        source: ployz_core::authority::SourceSummary::Github {
+            repository: "acme/web".to_owned(),
+            branch: "main".to_owned(),
+            workflow: "ployz.yml".to_owned(),
+            builder: String::new(),
+            pinned: true,
+        },
+        servers: 1,
+        generation: 1,
+        ended: false,
+        services: vec![ployz_core::authority::rule_draft::RuleServiceSummary {
+            name: ServiceName::parse("web").unwrap(),
+            builds: String::new(),
+            changes: Vec::new(),
+            settings: Vec::new(),
+            host: Vec::new(),
+            confirm: confirm.iter().map(|line| (*line).to_owned()).collect(),
+        }],
+        preview: None,
+        withdrawn: Vec::new(),
+    }
+}
+
+fn decided(effect: Effect, organization_rule: Option<&str>) -> Decision {
+    Decision {
+        effect,
+        reason: "Rule says so.".to_owned(),
+        rule: None,
+        chosen: organization_rule.is_some(),
+        organization_rule: organization_rule.map(str::to_owned),
+    }
 }
 
 fn pick(
@@ -727,6 +767,71 @@ fn at_takes_a_commit_or_its_first_digits_in_either_case() {
             "{refused}"
         );
     }
+}
+
+#[test]
+fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
+    let approved = [approved(&spec(PINNED))];
+    let rule = pushes_to_web(&[]);
+    assert!(refused(&decided(Effect::Allow, None)).is_ok());
+    assert!(headless(true, (&approved, None), deploying()).is_ok());
+    let default = headless(false, (&approved, None), deploying())
+        .unwrap_err()
+        .report();
+    assert_eq!(
+        default.code.to_string(),
+        crate::ui::ALLOWED_NEEDS_CONFIRM,
+        "only an allow someone chose signs without --yes"
+    );
+
+    let standing = headless(
+        true,
+        (&approved, Some((&rule, RuleChange::Creates))),
+        deploying(),
+    )
+    .unwrap_err()
+    .report();
+    assert_eq!(standing.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
+    assert_eq!(
+        standing.message,
+        "This turns on automatic deploys: every push to main of acme/web builds and runs web \
+         on your servers. You're allowed to do this. Continue with --yes if that's what the \
+         user wants, or show this to the user first. Nothing deployed."
+    );
+    assert_eq!(crate::ui::exit_code(&standing.code), 4);
+    assert!(
+        headless(
+            true,
+            (&approved, Some((&rule, RuleChange::Renews))),
+            deploying()
+        )
+        .is_err(),
+        "Cloud relays the kept rule unverified, so a renewal confirms too"
+    );
+
+    let data = pushes_to_web(&["Storage db at /data, existing data"]);
+    let marked = headless(
+        true,
+        (&approved, Some((&data, RuleChange::Renews))),
+        deploying(),
+    )
+    .unwrap_err()
+    .report();
+    assert_eq!(marked.code, ployz_core::RpcErrorCode::ConfirmationRequired);
+    assert_eq!(marked.details.get("decision"), Some(&json!("ask")));
+
+    let ask = refused(&decided(Effect::Ask, None)).unwrap_err().report();
+    assert_eq!(ask.code, ployz_core::RpcErrorCode::ConfirmationRequired);
+
+    let deny = refused(&decided(Effect::Deny, Some("rule-1")))
+        .unwrap_err()
+        .report();
+    assert_eq!(crate::ui::exit_code(&deny.code), crate::ui::DENIED_EXIT);
+    assert!(
+        deny.message.contains("ployz permissions rm rule-1"),
+        "{}",
+        deny.message
+    );
 }
 
 #[test]

@@ -323,6 +323,7 @@ macro_rules! pass_through {
 impl MachineRpc for MachineService {
     type ExecStream = RpcStream;
     type BuildStream = RpcStream;
+    type BuildSourceStream = RpcStream;
     type TailLogsStream = RpcStream;
     type RuntimeChangesStream = RuntimeChangesStream;
     type EnsureContainerStream = ProgressStream;
@@ -711,6 +712,22 @@ impl MachineRpc for MachineService {
             .containers()
             .map_err(|error| Status::unavailable(error.message))?;
         Ok(Response::new(crate::build::start(
+            self.at(&request),
+            request.into_inner(),
+            self.builds.clone(),
+            containers.sealing().clone(),
+            crate::build::Caller::Full,
+        )))
+    }
+
+    async fn build_source(
+        &self,
+        request: Request<tonic::Streaming<OpaquePayload>>,
+    ) -> Result<Response<Self::BuildSourceStream>, Status> {
+        let containers = self
+            .containers()
+            .map_err(|error| Status::unavailable(error.message))?;
+        Ok(Response::new(crate::build::source::start(
             self.at(&request),
             request.into_inner(),
             self.builds.clone(),

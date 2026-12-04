@@ -163,6 +163,88 @@ impl SealingKey {
             .expect("HMAC takes a key of any length")
     }
 
+    pub(crate) fn rule_built(
+        &self,
+        build: &crate::build::CheckedRuleBuild,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Option<ployz_build::remote::RuleBuilt> {
+        use hkdf::hmac::Mac as _;
+        let rule = build.rule.open().ok()?;
+        let claim = ployz_core::authority::BuildClaim {
+            cluster: self.public_key(),
+            rule: rule.rule,
+            generation: rule.generation,
+            service: build.service.clone(),
+            policy: build.policy,
+            commit: build.commit,
+            authority: ployz_core::authority::CommitAuthority::Head,
+            stage: ployz_core::authority::BuildStage::Built {
+                image,
+                attest: self.attest().attest(),
+            },
+        };
+        let input = ployz_core::authority::VerifiedBuild::input(&build.rule, &claim).ok()?;
+        let mut mac = self.verified_build();
+        mac.update(&input);
+        Some(ployz_build::remote::RuleBuilt {
+            claim,
+            verified: ployz_core::authority::VerifiedBuild::from_bytes(
+                mac.finalize().into_bytes().into(),
+            ),
+        })
+    }
+
+    pub(crate) fn source_built(
+        &self,
+        (source, namespace, sealed): (
+            ployz_core::authority::SignedSource,
+            ployz_core::Namespace,
+            Option<ployz_core::authority::SealedDigest>,
+        ),
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Option<ployz_core::authority::SourceBuilt> {
+        use hkdf::hmac::Mac as _;
+        let input =
+            ployz_core::authority::SourceBuilt::input(&source, &namespace, sealed.as_ref(), &image)
+                .ok()?;
+        let mut mac = self.source_build();
+        mac.update(&input);
+        Some(ployz_core::authority::SourceBuilt {
+            source,
+            namespace,
+            sealed,
+            image,
+            mac: ployz_core::authority::SourceBuildMac::from_bytes(
+                mac.finalize().into_bytes().into(),
+            ),
+        })
+    }
+
+    pub(crate) fn made_source_built(&self, built: &ployz_core::authority::SourceBuilt) -> bool {
+        use hkdf::hmac::Mac as _;
+        let Ok(input) = ployz_core::authority::SourceBuilt::input(
+            &built.source,
+            &built.namespace,
+            built.sealed.as_ref(),
+            &built.image,
+        ) else {
+            return false;
+        };
+        let mut mac = self.source_build();
+        mac.update(&input);
+        mac.verify_slice(built.mac.as_bytes()).is_ok()
+    }
+
+    fn source_build(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
+        use hkdf::hmac::Mac as _;
+        let mut key = Zeroizing::new([0; 32]);
+        hkdf::Hkdf::<sha2_0_10::Sha256>::new(None, &self.0)
+            .expand(separation::SOURCE_BUILD_KEY, key.as_mut())
+            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        hkdf::hmac::Hmac::<sha2_0_10::Sha256>::new_from_slice(key.as_ref())
+            .expect("HMAC takes a key of any length")
+    }
+
     /// Classifies `<data_dir>/sealing.key`: 32 bytes are the key, no file is
     /// [`KeyFile::Absent`], and any other length is [`KeyFile::Unusable`].
     ///

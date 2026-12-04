@@ -18,7 +18,9 @@ use super::LineCap;
 use super::machine::Stop;
 use super::published::CommandRun;
 use super::refusal::{Refusal, ToolResult};
-use ployz_store::{Command, DeploymentId, EnvironmentId, Query, VolumeId, VolumeName};
+use ployz_store::{
+    Command, DeploymentId, EnvironmentId, EnvironmentRef, Query, VolumeId, VolumeName,
+};
 use ployz_store::{GithubFileQuery, GithubTreeQuery};
 
 /// A Server's name. Machine names stand in until Servers get their own.
@@ -122,6 +124,12 @@ pub enum CloudQuery {
     },
     Operations(OperationsQuery),
     Events(EventsQuery),
+    /// What the Organization's rules decide for this agent's deploy to `environment`, one
+    /// that `destroys` something or not.
+    DeployDecision {
+        environment: EnvironmentRef,
+        destroys: bool,
+    },
 }
 
 /// A page of Activity: the crashes, healthcheck changes, Deployments and Servers joining

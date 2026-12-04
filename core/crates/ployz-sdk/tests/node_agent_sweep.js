@@ -31,6 +31,7 @@ const fresh = { seen_by: "web-1", observed_at: NOW, read_at: NOW, age_seconds: 0
 
 const cloudAnswers = {
   github_connection: () => ({ connected: true, repositories: ["acme/api"], connect_at: "https://github.com/apps/ployz/installations/new" }),
+  deploy_decision: () => ({ decision: "allow", reason: "This deploy is allowed.", rule: "change:default (built-in)" }),
   github_branches: () => ({ default_branch: "main", branches: ["main", "feature"] }),
   github_tree: (q) => ({ repository: q.repository, ref: "main", paths: ["src/main.rs", "src/lib.rs"], truncated: false }),
   github_file: (q) => ({ repository: q.repository, ref: "main", path: q.path, size: 5 * U32_MAX, content: "fn main() {}\n" }),

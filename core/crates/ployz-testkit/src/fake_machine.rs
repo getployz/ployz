@@ -212,6 +212,7 @@ macro_rules! fake_machine {
         impl<T: FakeMachine> MachineRpc for Fake<T> {
             type ExecStream = FakeStream;
             type BuildStream = FakeStream;
+            type BuildSourceStream = FakeStream;
             type TailLogsStream = FakeStream;
             type RuntimeChangesStream = FakeStream;
             type EnsureContainerStream = FakeStream;

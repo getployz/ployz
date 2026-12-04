@@ -105,6 +105,35 @@ pub(crate) fn pin_admitted(
     pin_stored(tx, &stored, (commits, approval), trusted)
 }
 
+pub(crate) fn pin_signed(
+    tx: &mut dyn Tx,
+    stored: &Stored,
+    service: &ServiceName,
+    source: &ployz_core::authority::SignedSource,
+) -> Result<(), RpcError> {
+    let built = unrouted(tx, stored)?.into_iter().find(|built| {
+        built.service == *service && u64::from(built.repository_id) == source.repository_id
+    });
+    let Some(built) = built else {
+        return Err(error::invalid(
+            format!("This Deployment builds {service} from no repository its signed source names"),
+            json!({ "service": service, "repository_id": source.repository_id }),
+        ));
+    };
+    let commit = CommitSha::parse(source.commit.to_string())?;
+    if built
+        .commit
+        .as_ref()
+        .is_some_and(|pinned| *pinned != commit)
+    {
+        return Err(error::invalid(
+            format!("This Deployment already builds another commit of {service}"),
+            json!({ "service": service, "commit": commit }),
+        ));
+    }
+    pending(tx, &stored.summary.id, service, Some(&commit))
+}
+
 fn pin_stored(
     tx: &mut dyn Tx,
     stored: &Stored,
@@ -262,6 +291,7 @@ pub(crate) fn routed(
     saved: &ployz_core::config::SavedEnvironmentIntent,
 ) -> Result<Vec<GitSource>, RpcError> {
     let organization = deployment::organization(tx, &stored.summary.id)?;
+    let signed = deployment::versions::signed_sources(tx, &stored.summary.id)?;
     let mut sources = Vec::new();
     for (id, mut source) in git_sources(tx, stored, saved)? {
         (source.builders, source.preferred_machine) = builders::walk(
@@ -270,14 +300,14 @@ pub(crate) fn routed(
             &stored.summary.environment_id,
             &id,
         )?;
-        // A build under the automatic deploy rule runs only on the rule's builder, which
-        // GitHub runs: a Server would build it with no approval of its own to show, and
-        // every Server that enforces refuses that.
-        if super::github::rule_of(tx, stored, &source.service)?.is_some() {
+        if signed.contains(&source.service) {
+            source.builders = vec![Builder::Servers];
+        } else if super::github::rule_of(tx, stored, &source.service)?.is_some_and(|rule| {
+            crate::auto_rule::opened(rule.signed()).is_some_and(|rule| rule.preview.is_some())
+        }) {
             if !source.builders.contains(&Builder::Github) && source.message.is_none() {
                 source.message = Some(
-                    "Its automatic deploy rule builds it on GitHub, which your Build Order \
-                     leaves out"
+                    "Its preview rule builds it on GitHub, which your Build Order leaves out"
                         .to_owned(),
                 );
             }

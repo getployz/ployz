@@ -574,6 +574,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Operator",
         "BidiStreaming",
     ),
+    (
+        "BuildSource",
+        "build_source",
+        "ployz.build.source.v1",
+        "Container",
+        "Operator",
+        "BidiStreaming",
+    ),
 ];
 
 /// Capabilities that name no route, in catalog order: `(capability, advertisement)`.

@@ -91,6 +91,10 @@ export function namesReview(current: string, given: string) {
   return reviewed === current || reviewed.startsWith(`${current}:`);
 }
 
+/**
+ * Whether `entry`'s Service builds from source under the automatic deploy rule, so no passkey signs a version of it. The
+ * Deploy's tap may sign the rule with it, and each Server checks the build against the rule that stands.
+ */
 export const underRule = ({ needs }: Unsigned) => needs === "rule" || needs === "rebuild";
 
 /**
@@ -130,11 +134,14 @@ export function admission(input: {
   if (rule.kind === "signed" && rule.sourced === null) {
     return { kind: "refused", reason: "This deploy's automatic deploy rule isn't the one your passkey signed. Approve it again.", unreached: false };
   }
+  const unbuilt = (plan.sources ?? []).filter((service) => !covered.has(service) && !(rule.kind === "signed" && rule.sourced?.has(service)));
+  const drafts = rule.kind === "none" && source?.kind === "sign";
+  const asked = open.length > 0 || picks.length > 0 || (unbuilt.length > 0 && !drafts);
   if (servers.kind === "refused" && (open.length > 0 || picks.length > 0)) return { kind: "refused", reason: servers.message, unreached: true };
   if (servers.kind !== "ready") return { kind: "admit", source: false };
   const stops = blocked(open);
   if (stops !== null) return { kind: "refused", reason: stops, unreached: false };
-  if (open.length > 0 || picks.length > 0) return { kind: "ask", reason: "Sign this deploy with your passkey on its approval page." };
+  if (asked) return { kind: "ask", reason: "Sign this deploy with your passkey on its approval page." };
   return { kind: "admit", source: rule.kind === "none" && source?.kind === "sign" && (plan.sources ?? []).length > 0 };
 }
 
@@ -189,7 +196,7 @@ export async function prepareDeploy(
 ): Promise<Prepared> {
   const planned = await read(command);
   if (planned.kind === "refused") return planned;
-  const { plan, tap: gate, source } = planned;
+  const { plan, tap: gate, source, commits = [] } = planned;
   if (command.version !== null && command.version !== undefined && !namesReview(plan.version, command.version)) return { kind: "stale" };
   const bound: AdmitDeploy = { ...command, version: command.version ?? plan.version };
   let held: Held | null = source?.kind === "held" ? { reason: source.reason, unchecked: source.unchecked } : null;
@@ -197,23 +204,24 @@ export async function prepareDeploy(
   // A version the Deploy already carries, such as one a CLI's device key signed, covers its Service: only the rest ask.
   const covered = new Set((command.versions ?? []).map(versionService));
   const unsigned = (plan.unsigned ?? []).filter((entry) => !covered.has(entry.service) && !underRule(entry));
+  const built = (plan.sources ?? []).filter((service) => !covered.has(service));
   const rule = source?.kind === "sign" && gate.kind === "ready" && ownerOf !== undefined ? source : null;
   const picks = plan.picks ?? [];
   const picked = new Set((command.selected ?? []).map(pickedService));
   const signing = picksToSign(picks, picked);
-  if (gate.kind === "off" || (unsigned.length === 0 && rule === null && signing.length === 0)) return admit();
+  if (gate.kind === "off" || (unsigned.length === 0 && built.length === 0 && rule === null && signing.length === 0)) return admit();
   if (gate.kind === "refused") return gate;
   const refused = blocked(unsigned);
   if (refused !== null) return { kind: "refused", message: refused };
   if (signing.length > 0 && rule === null) {
     return { kind: "refused", message: source?.kind === "held" ? source.reason : "Couldn't check automatic deploys. Try again." };
   }
-  const names = new Set(unsigned.map((entry) => entry.service));
+  const names = new Set([...unsigned.map((entry) => entry.service), ...built]);
   const specs = (plan.target ?? []).filter((spec) => names.has(spec.name));
   const asked = {
     cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
     operation, issued_at: now, expires_at: now + WINDOW_MS,
-    seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against,
+    seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against, commits,
   };
   const selecting = (chosen: readonly PlannedPick[]) =>
     chosen.map(({ commit, builder_service, run_services }) => ({ commit, builder_service, run_services }));
@@ -257,6 +265,7 @@ export async function signVersions(ask: Ask): Promise<Answer> {
   const versions = ask.draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
     if (step.tag !== undefined) posted.pin = { tag: step.tag, image: step.image };
+    if (step.source !== undefined) posted.source = step.source;
     return posted;
   });
   const picked = (ask.draft.selected ?? []).map((step): SignedPick => ({ body: step.body, signatures: [], proposal }));

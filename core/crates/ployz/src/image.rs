@@ -22,9 +22,7 @@ mod peer;
 mod pin;
 #[cfg(test)]
 pub(crate) use built::push_from_machine;
-pub(crate) use built::{
-    available_variant, holds_platform, platform_compatible, push_from_machine_using_machines,
-};
+pub(crate) use built::{available_variant, holds_platform, push_from_machine_using_machines};
 pub use cleanup::prune_images;
 pub(crate) use cleanup::prune_targets;
 pub(crate) use holders::{ImageHints, ImageHolders};

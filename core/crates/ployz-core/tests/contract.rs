@@ -1564,6 +1564,7 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
                 answer: AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
             run: None,

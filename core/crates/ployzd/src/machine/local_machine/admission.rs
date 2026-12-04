@@ -6,7 +6,7 @@ use ployz_core::{
     ResolvedServiceSpec, RunTarget, Sealing, SlotKey, Start,
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
-        ServiceVersion, Signed, SigningPublicKey, Timestamp, TrustedKeys, ValueReach,
+        ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
         VerifiedBuild, VersionFacts, deploy::Creation, version,
     },
 };
@@ -659,15 +659,71 @@ impl LocalMachine {
         budget: &mut Budget,
         admit: Admit,
     ) -> Result<Result<AdmittedBy, AuthorityRefusal>, Error> {
+        self.versions_admit(
+            (
+                &new.slot.namespace,
+                creation(new),
+                new.source_built.as_ref(),
+            ),
+            service,
+            versions,
+            budget,
+            admit,
+        )
+        .await
+    }
+
+    pub(crate) async fn source_versions_admit(
+        &self,
+        namespace: &Namespace,
+        spec: &ResolvedServiceSpec,
+        versions: &[Signed<ServiceVersion>],
+    ) -> Result<Result<(), AuthorityRefusal>, Error> {
+        let creation = Creation {
+            service: &spec.name,
+            kind: ContainerKind::ServiceContainer,
+            spec,
+        };
+        let service = QualifiedService::new(namespace.clone(), spec.name.clone());
+        let admitted = self
+            .versions_admit(
+                (namespace, creation, None),
+                &service,
+                versions,
+                &mut Budget::default(),
+                Admit::Check,
+            )
+            .await?;
+        Ok(admitted.map(|_| ()))
+    }
+
+    async fn versions_admit(
+        &self,
+        (namespace, creation, built): (&Namespace, Creation<'_>, Option<&SourceBuilt>),
+        service: &QualifiedService,
+        versions: &[Signed<ServiceVersion>],
+        budget: &mut Budget,
+        admit: Admit,
+    ) -> Result<Result<AdmittedBy, AuthorityRefusal>, Error> {
         let record = self.record();
         let cluster = self.cluster_key(record.phase());
+        if let Some(built) = built
+            && !self
+                .held_sealing_key(record.phase())
+                .is_some_and(|key| key.made_source_built(built))
+        {
+            return Ok(Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::SourceBuild,
+            }));
+        }
         let approved = match version::verify(
             versions,
             &VersionFacts {
                 cluster,
                 trusted: &record.trusted_keys(),
-                namespace: &new.slot.namespace,
-                creation: creation(new),
+                namespace,
+                creation,
+                built,
             },
             budget,
         ) {
@@ -696,9 +752,9 @@ impl LocalMachine {
             Err(refused) => return Ok(Err(floor_refusal(refused))),
         };
         tracing::info!(
-            kind = %new.slot.kind,
+            kind = %creation.kind,
             "{} admitted by signed version from {:?} digest={}",
-            new.slot.service,
+            creation.service,
             keys,
             approved.digest.short(),
         );
@@ -827,6 +883,7 @@ impl LocalMachine {
                 answer: AnswerWhen::default(),
                 image_id: None,
                 replaces: None,
+                source_built: None,
             }),
             rotation: rotation.clone(),
             run: None,

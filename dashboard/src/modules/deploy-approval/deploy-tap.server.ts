@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
-import { type Against, reopens, sourceNeed } from "@ployz/sdk/authority";
+import { type Against, type CommitAsked, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
@@ -9,6 +9,8 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { beyondEnvironment } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { environmentProtected } from "#/modules/config-store/store-lookup.server";
+import { sourcesQuery } from "#/modules/config-store/store-freshness";
+import { listGithubCommits } from "#/modules/github/github.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyCode } from "@ployz/sdk/authority";
@@ -62,7 +64,7 @@ export type DeploySource =
 
 /** The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. */
 export type DeployPlan =
-  | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource }
+  | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource; readonly commits?: readonly CommitAsked[] }
   | { readonly kind: "refused"; readonly message: string; readonly details?: JsonValue };
 
 /**
@@ -91,6 +93,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   if (!read.ok) return { kind: "refused", message: read.refusal.message, details: read.refusal.details } satisfies DeployPlan;
   const plan = read.value;
   const unsigned = (plan.unsigned ?? []).filter((entry) => !underRule(entry));
+  const built = plan.sources ?? [];
   const picks = picksToSign(plan.picks ?? [], new Set());
   if (picks.length < (plan.picks ?? []).length) {
     const refusal = yield* cannotCheckPicks(access.organization.id);
@@ -107,14 +110,14 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     .pipe(Effect.map((read): Readonly<Record<string, Parent>> => read.ok ? read.value.services : {}));
   // A member who can't protect this Protected Environment signs nothing here: their Deploy becomes a proposal, and the
   // owner or admin who approves it signs it there.
-  const asks = input.classify !== true && access.kind === "member" && (unsigned.length > 0 || picks.length > 0) && !mayProtect(access, plan.environment.id)
+  const asks = input.classify !== true && access.kind === "member" && (unsigned.length + built.length > 0 || picks.length > 0) && !mayProtect(access, plan.environment.id)
     && (yield* environmentProtected(access.organization.id, plan.environment.project, plan.environment.id).pipe(
       Effect.catchTag("StoreRefused", () => Effect.succeed(false)),
     ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
   let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, signer === null, picks);
-  const versions = (unsigned.length === 0 && picks.length === 0) || asks ? Effect.succeed<DeployTap>({ kind: "off" })
+  const versions = (unsigned.length + built.length === 0 && picks.length === 0) || asks ? Effect.succeed<DeployTap>({ kind: "off" })
     : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: picks.length > 0 ? SIGNS_PICK : SIGNS });
   let tap: DeployTap;
   if (source?.kind === "sign" && picks.length === 0) {
@@ -133,8 +136,30 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     if (!shown.ok) return { kind: "refused", message: shown.refusal.message } satisfies DeployPlan;
     return { kind: "plan", plan: shown.value, tap } satisfies DeployPlan;
   }
-  const planned: DeployPlan = { kind: "plan", plan, tap };
+  const commits = signer === null || tap.kind !== "ready" || built.length === 0 ? []
+    : yield* commitsOf(access, actor, input, built);
+  const planned: DeployPlan = { kind: "plan", plan, tap, commits };
   return source === null ? planned : { ...planned, source };
+});
+
+const commitsOf = Effect.fn("DeployTap.commits")(function* (
+  access: Access, actor: Actor, input: Pick<TapInput, "organizationSlug" | "environment">, services: readonly string[],
+) {
+  const gate = { approval: "not_required", permissions: access.permissions, environment: access.environment } as const;
+  const [rule, heads] = yield* Effect.all([
+    callStore(access.organization.id, actor.userId, { operation: "read", query: { query: "rule", environment: input.environment, staged: true } }, gate),
+    callStore(access.organization.id, actor.userId, { operation: "read", query: sourcesQuery(input.environment) }, gate),
+  ], { concurrency: 2 });
+  if (!rule.ok || !heads.ok) return [];
+  const asked = rule.value.sources.filter((source) => services.includes(source.service) && source.branch !== null && source.branch !== undefined);
+  return yield* Effect.forEach(asked, (source) => Effect.gen(function* () {
+    const latest = heads.value.sources.find((state) => state.service === source.service
+      && state.repository_id === source.repository_id && state.branch === source.branch)?.latest?.sha
+      ?? (yield* listGithubCommits(actor, {
+        organizationSlug: input.organizationSlug, repositoryId: source.repository_id, installationId: null, branch: source.branch ?? "",
+      }).pipe(Effect.map(({ commits }) => commits[0]?.sha), Effect.orElseSucceed(() => undefined)));
+    return latest === undefined ? [] : [{ source, commit: latest } satisfies CommitAsked];
+  }), { concurrency: 4 }).pipe(Effect.map((found) => found.flat()));
 });
 
 const sourceOf = Effect.fn("DeployTap.source")(function* (
