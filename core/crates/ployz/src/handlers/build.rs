@@ -158,11 +158,7 @@ fn build_under_rule(
     let runtime = runtime()?;
     let checked_in: rule::CheckIns = match runtime.block_on(until_cancelled(
         &cancellation,
-        cloud.post(
-            &oidc,
-            "/api/builds/check-in",
-            &json!({"commit": commit, "every": true}),
-        ),
+        cloud.post(&oidc, "/api/builds/check-in", &json!({"commit": commit})),
     )) {
         Err(error) if error.report().details.get("reason") == Some(&json!("no_build")) => {
             crate::ui::note("Ployz Cloud has nothing for this run to build.");
@@ -170,15 +166,19 @@ fn build_under_rule(
         }
         checked_in => checked_in?,
     };
-    let rule::Taken {
+    let rule::CheckIns {
         builds,
+        budget_ms,
         failed,
-        budget,
-    } = checked_in.taken(RUN_BUDGET);
+    } = checked_in;
     if builds.is_empty() && failed.is_empty() {
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
-    let stop = until_budget(&runtime, &cancellation, std::time::Instant::now() + budget);
+    let stop = until_budget(
+        &runtime,
+        &cancellation,
+        std::time::Instant::now() + std::time::Duration::from_millis(budget_ms),
+    );
     let grace = after_grace(&runtime, &stop);
     let mut isolation = Isolation::default();
     let ended = each_until(&stop, &builds, |checked_in| {
@@ -257,8 +257,6 @@ fn build_under_rule(
     }
     Ok(out.end())
 }
-
-const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
 /// How long cleanup and the final report may still take once the run is told to stop.
 const GRACE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -1226,14 +1224,15 @@ mod tests {
             .build()
             .unwrap();
         let cancellation = CancellationToken::new();
+        let budget = std::time::Duration::from_secs(2 * 60 * 60);
         let started = runtime.block_on(async { tokio::time::Instant::now() });
-        let stop = until_budget(&runtime, &cancellation, started.into_std() + RUN_BUDGET);
+        let stop = until_budget(&runtime, &cancellation, started.into_std() + budget);
         assert!(!stop.is_cancelled());
         let stopped = runtime.block_on(async {
             stop.cancelled().await;
             tokio::time::Instant::now()
         });
-        assert!(stopped >= started + RUN_BUDGET);
+        assert!(stopped >= started + budget);
         assert!(
             !cancellation.is_cancelled(),
             "the budget signals nothing else"

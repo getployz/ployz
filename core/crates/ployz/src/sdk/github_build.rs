@@ -451,49 +451,6 @@ pub struct RuleCheckIn {
     pub approval: Option<ployz_core::authority::Signed<ployz_core::authority::CommitApproval>>,
 }
 
-/// A rule build's runner checks in, on the run of the push it builds, with the OIDC
-/// `claims` Cloud verified and the `commit` it checked out. Returns the rule and the
-/// Cluster's keys as the entry Machine reports them. Changes nothing: the grant does.
-///
-/// # Errors
-/// Returns `not_found` when no build holds the run, `unauthenticated` for a token of
-/// another repository, workflow or run, and `conflict` when the build pins another
-/// commit, holds a grant, or builds under no rule.
-pub async fn github_rule_check_in(
-    store: Arc<ConfigStore>,
-    claims: GithubClaims,
-    commit: String,
-    connections: Vec<Connection>,
-    expect: Option<ClusterExpectation>,
-) -> Result<Dialed<RuleCheckIn>, RpcError> {
-    let (id, rule, built) = rule_build(&store, &claims, None, &commit).await?;
-    let session = session(connections, expect).await?;
-    let foreign = session.foreign();
-    let contract = session.about().await;
-    session.close().await;
-    let contract = contract?;
-    let (Some(ployz_core::Sealing::Held { public_key }), Some(attest)) =
-        (contract.sealing, contract.attest)
-    else {
-        return Err(ployz_core::RpcError::conflict(
-            "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
-        )
-        .with_details(serde_json::json!({ "reason": "servers_lack" })));
-    };
-    Ok(Dialed {
-        outcome: RuleCheckIn {
-            deployment: only(&built.input, &id.service)?,
-            build: id.clone(),
-            rule,
-            cluster: public_key,
-            attest,
-            service: id.service,
-            approval: built.approval,
-        },
-        foreign,
-    })
-}
-
 /// What [`github_rule_check_ins`] answers: one check-in per build the run took that
 /// can start, and why each other one failed.
 #[derive(Clone, Debug, Serialize)]
@@ -511,12 +468,13 @@ pub struct Unstartable {
 
 /// A rule build's runner checks in once for every build `ids` its run took
 /// ([`ConfigStore::github_close_cohort`]), all of one Organization, whose Servers
-/// `connections` reach: for each, what [`github_rule_check_in`] answers for one. A build
-/// whose rule or inputs no longer read fails at once, saying why, and is named in
-/// `failed`.
+/// `connections` reach: for each, the rule, the Service's narrowed inputs and the
+/// Cluster's keys as the entry Machine reports them. A build whose rule or inputs no
+/// longer read fails at once, saying why, and is named in `failed`. Changes nothing:
+/// the grant does.
 ///
 /// # Errors
-/// As [`github_rule_check_in`] for the Cluster's keys.
+/// Returns `conflict` when the Servers hold no Sealing Key or attest key.
 pub async fn github_rule_check_ins(
     store: Arc<ConfigStore>,
     ids: Vec<GithubBuildId>,
@@ -535,7 +493,8 @@ pub async fn github_rule_check_ins(
     else {
         return Err(ployz_core::RpcError::conflict(
             "GitHub builds under an automatic deploy rule need a newer Ployz on your servers",
-        ));
+        )
+        .with_details(serde_json::json!({ "reason": "servers_lack" })));
     };
     let run_id: u64 = claims
         .run_id
@@ -544,7 +503,7 @@ pub async fn github_rule_check_ins(
     let mut checked_in = Vec::with_capacity(ids.len());
     let mut failed = Vec::new();
     for id in ids {
-        let taken = rule_build(&store, &claims, Some(id.clone()), &commit)
+        let taken = rule_build(&store, &claims, id.clone(), &commit)
             .await
             .and_then(|(id, rule, built)| {
                 Ok(RuleCheckIn {
@@ -610,8 +569,9 @@ pub struct RuleGranted {
 /// run's check-in on that build.
 ///
 /// # Errors
-/// As [`github_rule_check_in`], plus `unauthenticated` for a build of another repository,
-/// workflow or run, and the Machine's refusal.
+/// Returns `unauthenticated` for a build of another repository, workflow or run,
+/// `conflict` when the build pins another commit, holds a grant, or builds under no
+/// rule, and the Machine's refusal.
 pub async fn github_rule_grant(
     store: Arc<ConfigStore>,
     id: GithubBuildId,
@@ -621,7 +581,7 @@ pub async fn github_rule_grant(
     connections: Vec<Connection>,
     expect: Option<ClusterExpectation>,
 ) -> Result<Dialed<RuleGranted>, RpcError> {
-    let (id, rule, built) = rule_build(&store, &claims, Some(id), &ask.commit.to_string()).await?;
+    let (id, rule, built) = rule_build(&store, &claims, id, &ask.commit.to_string()).await?;
     if ask.service != id.service {
         return Err(ployz_core::RpcError::conflict(
             "The grant asks for another Service than its build's",
@@ -685,7 +645,7 @@ pub async fn github_rule_grant(
 async fn rule_build(
     store: &Arc<ConfigStore>,
     claims: &GithubClaims,
-    id: Option<GithubBuildId>,
+    id: GithubBuildId,
     commit: &str,
 ) -> Result<
     (
@@ -695,17 +655,9 @@ async fn rule_build(
     ),
     RpcError,
 > {
-    let run_id = claims_run(claims)?;
     let claims = claims.clone();
     let commit = commit.to_owned();
     store_call(store, move |store| {
-        let id = match id {
-            Some(id) => id,
-            None => store.github_by_run(run_id)?.ok_or_else(|| {
-                RpcError::not_found("No build holds this run yet".to_owned())
-                    .with_details(serde_json::json!({ "reason": "no_build" }))
-            })?,
-        };
         let build = store.github_authorize(&id, &claims)?;
         if build.status != BuildStatus::Building || build.grant.is_some() {
             return Err(ployz_core::RpcError::conflict(
@@ -1069,9 +1021,6 @@ pub async fn github_report(
     Ok(GithubReported { received, ended })
 }
 
-/// Why a build passes on when an older builder built another Service of its run instead.
-pub const ONE_SERVICE_PER_RUN: &str = "This push's workflow builds one service per push, so it didn't build this one. Update the workflow under Organization → Builds, then approve the rule again.";
-
 /// How [`github_finish`] left a build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1131,18 +1080,12 @@ pub async fn github_finish(
     }
     let owe = matches!(look, GithubLook::Budget | GithubLook::StartLimit);
     let (end, waits) = match github_build::first(build.taken(), look) {
-        First::Unstarted(why) => {
-            let alone = why == github_build::Why::EndedBeforeStart
-                && store_call(&store, move |store| store.github_run_alone(run_id))
-                    .await
-                    .unwrap_or(false);
-            let message = if alone {
-                ONE_SERVICE_PER_RUN.to_owned()
-            } else {
-                why.message().to_owned()
-            };
-            (GithubEnd::Unstarted { message }, true)
-        }
+        First::Unstarted(why) => (
+            GithubEnd::Unstarted {
+                message: why.message().to_owned(),
+            },
+            true,
+        ),
         First::Unbuilt(why) => (
             GithubEnd::Failed {
                 message: why.message().to_owned(),
@@ -1989,20 +1932,5 @@ mod tests {
             Some(github_build::Why::EndedBeforeStart.message())
         );
         assert_eq!(finish(&store, &api).await.0, BuildStatus::Failed);
-    }
-
-    #[tokio::test]
-    async fn an_older_builder_that_built_one_service_passes_the_other_on_saying_how_to_build_both()
-    {
-        let (store, web, api) = held_by_one_run();
-        let grant = ployz_store::GithubGrant {
-            id: "grant".into(),
-            machine: ployz_core::MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
-            fingerprint: "f".repeat(64),
-        };
-        store.github_check_in(&api, 77, &grant).unwrap();
-        let (status, message) = finish(&store, &web).await;
-        assert_eq!(status, BuildStatus::Pending);
-        assert_eq!(message.as_deref(), Some(ONE_SERVICE_PER_RUN));
     }
 }

@@ -447,7 +447,7 @@ fn a_cache_scope_is_one_services_under_its_rule_generation_secrets_and_attest_ke
 }
 
 #[test]
-fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
+fn a_check_in_reads_every_build_its_run_holds() {
     let rule = rule(golden_policy());
     let answer = |service: &str| {
         json!({
@@ -459,14 +459,9 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
             "deployment": deployment(json!({})),
         })
     };
-    let fallback = std::time::Duration::from_secs(7200);
-    let read = |answer: Value| {
+    let builds = |answer: Value| {
         serde_json::from_value::<CheckIns>(answer)
             .unwrap()
-            .taken(fallback)
-    };
-    let builds = |answer: Value| {
-        read(answer)
             .builds
             .into_iter()
             .map(|build| build.build)
@@ -475,25 +470,35 @@ fn a_check_in_reads_every_build_its_run_holds_and_an_older_cloud_s_one() {
     assert_eq!(
         builds(json!({
             "builds": [answer("web"), answer("api")],
+            "failed": [],
+            "budgetMs": 90_000,
             "cohort": "closed",
             "foreign": [],
         })),
         ["deployment.web", "deployment.api"]
     );
-    assert_eq!(builds(answer("web")), ["deployment.web"]);
-    assert_eq!(
-        read(json!({"builds": [answer("web")], "budgetMs": 90_000})).budget,
-        std::time::Duration::from_secs(90),
-        "the run builds until Cloud's budget for it ends"
+    assert!(
+        serde_json::from_value::<CheckIns>(json!({"builds": [answer("web")], "failed": []}))
+            .is_err(),
+        "the check-in names how long the run may build"
     );
-    assert_eq!(read(answer("web")).budget, fallback);
-    assert!(builds(json!({"builds": [], "cohort": "timed_out"})).is_empty());
-    let failed = read(json!({
+    assert!(
+        builds(json!({"builds": [], "failed": [], "budgetMs": 0, "cohort": "timed_out"}))
+            .is_empty()
+    );
+    let CheckIns {
+        failed, budget_ms, ..
+    } = serde_json::from_value::<CheckIns>(json!({
         "builds": [answer("web")],
         "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
+        "budgetMs": 90_000,
         "cohort": "closed",
     }))
-    .failed;
+    .unwrap();
+    assert_eq!(
+        budget_ms, 90_000,
+        "the run builds until Cloud's budget for it ends"
+    );
     assert_eq!(
         failed
             .iter()
