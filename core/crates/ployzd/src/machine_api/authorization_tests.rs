@@ -56,6 +56,11 @@ const UNIT_ONLY: &[(&str, &str, &str)] = &[
         "with a rule and its proof",
         "rule_grant_tests::a_valid_token_mints_and_its_secrets_open_only_for_the_build",
     ),
+    (
+        ployz_core::BUILD_SOURCE_CAPABILITY,
+        "a commit",
+        "ployz-core authority::version::tests::a_version_of_a_source_refuses_another_commits_build, with a_version_of_a_source_refuses_a_build_made_for_another_environment and a_version_of_a_source_refuses_a_build_made_with_other_sealed_values",
+    ),
 ];
 
 struct Enforcing {

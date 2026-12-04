@@ -297,7 +297,7 @@ fn service_for_upload(
 
 /// Refuse a directory with nothing to upload before anything is created.
 fn refuse_empty(directory: &Path) -> Result<(), Error> {
-    let listing = crate::build::UploadListing::read(directory)
+    let listing = ployz_build::checkout::UploadListing::read(directory)
         .map_err(super::deploy::unreadable(directory))?;
     if listing.is_empty() {
         return Err(Error::usage(format!(

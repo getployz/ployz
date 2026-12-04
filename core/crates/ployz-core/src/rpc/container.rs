@@ -326,6 +326,12 @@ pub struct NewContainer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub replaces: Option<crate::ContainerId>,
+    /// A Server's answer for the source this creation's image was built from. A version
+    /// that signs the source admits the creation when its MAC holds under the Cluster's
+    /// Sealing Key and the creation runs exactly that image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_built: Option<crate::authority::SourceBuilt>,
 }
 
 /// When the Machine answers a new creation: once it starts, or once its health settles.

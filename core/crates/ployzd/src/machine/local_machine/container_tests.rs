@@ -540,6 +540,7 @@ mod plan {
             answer: ployz_core::AnswerWhen::Started,
             image_id: None,
             replaces: None,
+            source_built: None,
         }
     }
 
@@ -3392,6 +3393,7 @@ mod anonymous_volumes {
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces,
+                source_built: None,
             };
             let reply = self
                 .local

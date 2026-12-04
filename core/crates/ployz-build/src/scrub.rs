@@ -163,6 +163,8 @@ impl OutputScrub {
                 blocker,
             },
             other @ (Outcome::Images { .. }
+            | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. }
             | Outcome::CapabilitiesChecked { .. }) => other,

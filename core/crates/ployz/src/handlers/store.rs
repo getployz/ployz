@@ -553,7 +553,7 @@ impl<'m> Store<'m> {
         &self,
         deployment: &DeploymentId,
         dir: &Path,
-        listing: &crate::build::UploadListing,
+        listing: &ployz_build::checkout::UploadListing,
     ) -> Result<(), Error> {
         let Backend::Cloud(runtime, credential) = &self.backend else {
             return Ok(());

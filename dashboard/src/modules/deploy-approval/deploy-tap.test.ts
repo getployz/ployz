@@ -78,6 +78,36 @@ describe("prepareDeploy", () => {
   });
 });
 
+describe("a Git Service no rule covers", () => {
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+  const building = (commits: { source: ReturnType<typeof view>["sources"][number]; commit: string }[]) => async () => ({
+    kind: "plan" as const,
+    plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [], sources: ["web"], target: view().target }),
+    tap: ready, commits,
+  });
+
+  it("is signed as the latest commit of its branch", async () => {
+    const commits = view().sources.map((source) => ({ source, commit: COMMIT }));
+    const prepared = await prepareDeploy(admitDeploy(here, "d8"), building(commits), async () => ({ ownerId: 7 }));
+    if (prepared.kind !== "ask") throw new Error(`asked: ${prepared.kind}`);
+
+    expect(prepared.ask.draft?.summaries[0]?.source).toMatchObject({ repository: "acme/web", source: { git_ref: "main", commit: COMMIT } });
+    expect(prepared.ask.draft?.steps[0]?.source).toMatchObject({ repository_id: 11, git_ref: "main", commit: COMMIT });
+  });
+
+  it("refuses before any prompt when no commit of its branch is known", async () => {
+    expect(await prepareDeploy(admitDeploy(here, "d9"), building([]), async () => ({ ownerId: 7 }))).toEqual({
+      kind: "refused", message: "No commit of web's branch is known yet. Try again in a moment.",
+    });
+  });
+
+  it("makes a Deploy no tap drafts a rule for wait on a person's signature", () => {
+    expect(admission({
+      plan: { unsigned: [], sources: ["web"] }, servers: ready, source: undefined, covered: new Set(), carriedPickBuilders: new Set(), rule: { kind: "none" },
+    })).toMatchObject({ kind: "ask" });
+  });
+});
+
 describe("deployWith", () => {
   it("sends a confirmed retry with the rule answered for its review, even once a fresh plan needs none", async () => {
     const answer: Answer = { versions: [], rule: asTestDouble<SavedRule>()({ prior: { rule: "9".repeat(32), generation: 3 } }) };

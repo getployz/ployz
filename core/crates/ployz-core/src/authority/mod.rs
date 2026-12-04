@@ -26,6 +26,7 @@ pub mod rule;
 pub mod rule_draft;
 pub mod scope;
 pub mod shown;
+pub mod source;
 pub mod summary;
 pub mod trash;
 pub mod trusted_key;
@@ -71,6 +72,9 @@ pub use rule_draft::{
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
+};
+pub use source::{
+    ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,
 };
 pub use summary::{
     ChangeSummary, ImageView, SummaryBase, VariableChange, VariablePart, VariableView,

@@ -204,6 +204,26 @@ impl SealingKeyStore {
         serde_json::from_slice(&opened).map_err(|_| unopenable())
     }
 
+    pub(crate) fn rule_built(
+        &self,
+        build: &crate::build::CheckedRuleBuild,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Result<Option<ployz_build::remote::RuleBuilt>, OpenError> {
+        Ok(self.load()?.rule_built(build, image))
+    }
+
+    pub(crate) fn source_built(
+        &self,
+        source: (
+            ployz_core::authority::SignedSource,
+            ployz_core::Namespace,
+            Option<ployz_core::authority::SealedDigest>,
+        ),
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Result<Option<ployz_core::authority::SourceBuilt>, OpenError> {
+        Ok(self.load()?.source_built(source, image))
+    }
+
     /// The Cluster's build attest key pair, derived from the Sealing Key.
     ///
     /// # Errors

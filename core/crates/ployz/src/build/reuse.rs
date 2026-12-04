@@ -1,45 +1,40 @@
 //! Reuse completed images only after observing complete content and placement coverage.
-use super::{BuiltService, CapturedBuild, CapturedTarget, platforms::placeable};
+use super::BuiltService;
 use crate::connect::Client;
+use ployz_build::checkout::{CapturedBuild, CapturedTarget, placeable};
 use ployz_core::{
     DeployIntent, MachineId, MachineObservation, Namespace, PartialResult, RequestedServiceSpec,
     RpcError,
 };
 use tokio_util::sync::CancellationToken;
 
-impl CapturedBuild {
-    /// Remove targets whose previous image is still complete somewhere and
-    /// covers every Machine the Service may run on; return those images.
-    pub(crate) async fn reuse_images(
-        &mut self,
-        client: &Client,
-        intent: &DeployIntent,
-        machines: &[MachineObservation],
-        receipts: &[BuiltService],
-        cancellation: &CancellationToken,
-    ) -> Vec<BuiltService> {
-        if receipts.is_empty() {
-            return Vec::new();
-        }
-        let Some(stores) = image_stores(client, machines, cancellation).await else {
-            return Vec::new();
-        };
-        let mut reused = Vec::new();
-        let mut remaining = Vec::new();
-        for captured in std::mem::take(&mut self.targets) {
-            let runners: Vec<_> = self
-                .image_runners
-                .runners_of(&captured.name)
-                .cloned()
-                .collect();
-            match reusable(&captured, (intent, &runners), machines, receipts, &stores) {
-                Some(image) => reused.push(image),
-                None => remaining.push(captured),
-            }
-        }
-        self.targets = remaining;
-        reused
+pub(crate) async fn reuse_images(
+    build: &mut CapturedBuild,
+    client: &Client,
+    intent: &DeployIntent,
+    machines: &[MachineObservation],
+    receipts: &[BuiltService],
+    cancellation: &CancellationToken,
+) -> Vec<BuiltService> {
+    if receipts.is_empty() {
+        return Vec::new();
     }
+    let Some(stores) = image_stores(client, machines, cancellation).await else {
+        return Vec::new();
+    };
+    let image_runners = build.image_runners().clone();
+    let mut reused = Vec::new();
+    build.retain_targets(|captured| {
+        let runners: Vec<_> = image_runners.runners_of(captured.name()).cloned().collect();
+        match reusable(captured, (intent, &runners), machines, receipts, &stores) {
+            Some(image) => {
+                reused.push(image);
+                false
+            }
+            None => true,
+        }
+    });
+    reused
 }
 
 fn reusable(
@@ -52,13 +47,13 @@ fn reusable(
     let spec = intent
         .target
         .iter()
-        .find(|spec| spec.name == captured.name)?;
+        .find(|spec| spec.name == *captured.name())?;
     receipts
         .iter()
-        .filter(|receipt| receipt.name == captured.name)
+        .filter(|receipt| receipt.name == *captured.name())
         .find_map(|receipt| {
             let covers_platforms = captured
-                .target
+                .target()
                 .platforms
                 .iter()
                 .all(|platform| receipt.built.platforms.contains(platform));
@@ -134,7 +129,10 @@ pub(crate) fn runs_everywhere(
 ) -> bool {
     placeable(spec, namespace, machines).all(|machine| {
         built.platforms.iter().any(|platform| {
-            crate::image::platform_compatible(platform, &machine.machine.runtime.architecture)
+            ployz_build::checkout::platform_compatible(
+                platform,
+                &machine.machine.runtime.architecture,
+            )
         })
     })
 }

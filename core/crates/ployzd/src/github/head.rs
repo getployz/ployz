@@ -19,7 +19,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A GitHub token that may read the repository, such as an installation token narrowed to
 /// `contents: read` and that one repository. Its Debug never prints it.
-pub struct GithubToken(Zeroizing<String>);
+pub struct GithubToken(pub(super) Zeroizing<String>);
 
 impl GithubToken {
     #[must_use]
@@ -68,8 +68,8 @@ struct GitObject {
 
 /// GitHub's REST API as this Machine reads it.
 pub struct GithubApi {
-    client: reqwest::Client,
-    base: Url,
+    pub(super) client: reqwest::Client,
+    pub(super) base: Url,
 }
 
 impl GithubApi {
@@ -101,7 +101,7 @@ impl GithubApi {
         Ok(Self::with(client, base))
     }
 
-    fn with(client: reqwest::Client, base: Url) -> Self {
+    pub(super) fn with(client: reqwest::Client, base: Url) -> Self {
         Self { client, base }
     }
 
@@ -174,7 +174,7 @@ impl GithubApi {
     }
 }
 
-fn branch_segments(branch: &str) -> Result<Vec<&str>, HeadError> {
+pub(super) fn branch_segments(branch: &str) -> Result<Vec<&str>, HeadError> {
     let segments: Vec<&str> = branch.split('/').collect();
     if segments
         .iter()

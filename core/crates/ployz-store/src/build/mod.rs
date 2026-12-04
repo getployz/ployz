@@ -26,7 +26,8 @@ pub use proof::{ImageToken, VerifiedClaim};
 pub(crate) use proof::{image_tokens, keep_verified, verified, verified_proof};
 pub use sources::GitSource;
 pub(crate) use sources::{
-    pending, pin, pin_admitted, pin_running, pinner, retried, routed, sources, uploads_of,
+    pending, pin, pin_admitted, pin_running, pin_signed, pinner, retried, routed, sources,
+    uploads_of,
 };
 
 use ployz_core::authority::{CommitApproval, CommitAuthority, SelectedCommit, Signed};

@@ -47,21 +47,17 @@ const checkoutSources = Effect.fn("StoreDeployment.checkoutSources")(function* (
   return Object.fromEntries(checkouts.flat());
 });
 
-/**
- * A token that only reads the contents of the Deployment's GitHub repository, for each Server to read the branch head an
- * automatic deploy rule builds from before it creates under the rule. None for a public repository, and none when
- * GitHub can't mint one: a Server then reads a public head or refuses.
- */
-const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
+const githubReader = Effect.fn("StoreDeployment.githubReader")(function* (store: ConfigStore, deploymentId: string) {
   const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
-  for (const source of sources) {
-    if (source.access.type === "public") continue;
-    const authority = yield* GithubAuthority;
-    return yield* authority.readToken(source.access.installationId, { repositoryIds: [source.repository_id], permissions: { contents: "read" } }).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
-    );
-  }
-  return null;
+  const first = sources.find((source) => source.access.type !== "public");
+  if (first === undefined || first.access.type === "public") return null;
+  const installationId = first.access.installationId;
+  const repositoryIds = [...new Set(sources.flatMap((source) =>
+    source.access.type !== "public" && source.access.installationId === installationId ? [source.repository_id] : []))];
+  const authority = yield* GithubAuthority;
+  return yield* authority.readToken(installationId, { repositoryIds, permissions: { contents: "read", pull_requests: "read" } }).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
+  );
 });
 
 /**
@@ -92,7 +88,7 @@ export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
       Effect.catchTag("SourceUnreadable", (error) => Effect.succeed({ failure: error.message })),
       Effect.ensuring(recordSteps(store, data.deploymentId, [preparing, fetching])),
     );
-    const reader = yield* headReader(store, data.deploymentId);
+    const reader = yield* githubReader(store, data.deploymentId);
     const withReader = "failure" in sources || reader === null ? sources : { ...sources, reader };
     return yield* storeTry(async () => ({
       ran: await store.runDeployment(data.organizationId, data.deploymentId, runner, connections, withReader, expect),

@@ -235,8 +235,8 @@ pub(in crate::handlers) fn sign(
         now,
         against: None,
     };
-    let approved =
-        ApprovedChange::of(&shown, &plan.namespace, &pins, &mounts).map_err(Error::command)?;
+    let approved = ApprovedChange::of(&shown, &plan.namespace, (&pins, &BTreeMap::new()), &mounts)
+        .map_err(Error::command)?;
     super::approve::show(&approved, super::approve::flag(matches, "show-signed"));
     let versions = posted(children, signing, now)?;
     // Only a person signs a rule: it stands for every future push.
@@ -277,6 +277,7 @@ fn posted(
                 statement,
                 pin: child.pin,
                 births: BTreeMap::new(),
+                source: None,
             })
         })
         .collect()

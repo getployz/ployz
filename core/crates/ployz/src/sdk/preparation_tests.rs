@@ -74,6 +74,7 @@ fn input(root: &Path, snapshots: Vec<Value>) -> crate::sdk::PreparationInput {
         build_index: 0,
         preferred_machine: None,
         pins: BTreeMap::new(),
+        source: None,
     }
 }
 
@@ -1166,7 +1167,10 @@ async fn builder_selection_filters_observations_without_using_service_policy_or_
     assert_eq!(
         crate::sdk::prepare::select_build_machine(
             &mut client,
-            &build_targets(&["linux/amd64"]),
+            (
+                &build_targets(&["linux/amd64"]),
+                crate::sdk::prepare::BuildRoute::Upload
+            ),
             &visible,
             Default::default(),
             &Default::default()
@@ -1195,7 +1199,10 @@ async fn builder_selection_reports_missing_capability() {
     let visible = client.machines().await.unwrap();
     let error = crate::sdk::prepare::select_build_machine(
         &mut client,
-        &build_targets(&["linux/amd64"]),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload,
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1230,7 +1237,10 @@ async fn failed_builder_selection_records_why_each_machine_was_rejected_without_
     let visible = client.machines().await.unwrap();
     let selection = crate::sdk::prepare::select_build_machine(
         &mut client,
-        &build_targets(&["linux/amd64"]),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload,
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1277,7 +1287,10 @@ async fn a_server_that_cant_build_says_why_and_what_to_do_without_dockers_words(
     let visible = client.machines().await.unwrap();
     let selection = crate::sdk::prepare::select_build_machine(
         &mut client,
-        &build_targets(&["linux/amd64"]),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload,
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1319,7 +1332,10 @@ async fn a_machine_that_enforces_device_approval_is_rejected_by_saying_so() {
     let visible = client.machines().await.unwrap();
     let selection = crate::sdk::prepare::select_build_machine(
         &mut client,
-        &build_targets(&["linux/amd64"]),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload,
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1357,7 +1373,10 @@ async fn builder_selection_requires_one_worker_for_every_command_target_before_u
     let visible = client.machines().await.unwrap();
     let selected = crate::sdk::prepare::select_build_machine(
         &mut client,
-        &build_targets(&["linux/arm64"]),
+        (
+            &build_targets(&["linux/arm64"]),
+            crate::sdk::prepare::BuildRoute::Upload,
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1368,7 +1387,7 @@ async fn builder_selection_requires_one_worker_for_every_command_target_before_u
     let targets = build_targets(&["linux/amd64", "linux/arm64"]);
     let error = crate::sdk::prepare::select_build_machine(
         &mut client,
-        &targets,
+        (&targets, crate::sdk::prepare::BuildRoute::Upload),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1428,7 +1447,7 @@ async fn the_server_named_in_the_latest_receipt_builds_the_service_while_it_can(
     let (root, service) = two_builders();
     let (sdk, server) = session(service.clone()).await;
     // A stale receipt still names the Machine whose build cache is warm.
-    let receipt: crate::sdk::preparation::BuildReceipt = serde_json::from_value(json!({
+    let receipt: ployz_build::preparation::BuildReceipt = serde_json::from_value(json!({
         "fingerprint": "0".repeat(64), "variables": "all", "machine_id": "c".repeat(32),
         "image": {"reference": format!("sha256:{}", "f".repeat(64)), "tags": [],
             "platforms": ["linux/amd64"], "location": "unused"}
@@ -1581,6 +1600,7 @@ async fn sdk_reuses_unchanged_git_image_when_another_service_changes() {
         build_index: 0,
         preferred_machine: None,
         pins: BTreeMap::new(),
+        source: None,
     };
     let first = session
         .prepare(input(deployment.clone(), BTreeMap::new(), "a".repeat(40)))
@@ -1722,6 +1742,7 @@ async fn one_image_build_returns_the_receipt_prepare_reuses() {
     let crate::sdk::BuildOutcome::Built { receipt, .. } = built else {
         panic!("an admitted build must finish with a receipt: {built:?}");
     };
+    let receipt = *receipt;
     assert_eq!(
         receipt.image.reference,
         format!("sha256:{}", "1".repeat(64))
@@ -1778,12 +1799,14 @@ fn uploaded(root: &Path, with_source: bool) -> crate::sdk::PreparationInput {
         source_commits: BTreeMap::new(),
         uploads: BTreeMap::from([(
             name,
-            super::UploadDigest::parse(crate::build::content_digest(root).unwrap()).unwrap(),
+            ployz_core::UploadDigest::parse(ployz_build::checkout::content_digest(root).unwrap())
+                .unwrap(),
         )]),
         build_receipts: BTreeMap::new(),
         build_index: 0,
         preferred_machine: None,
         pins: BTreeMap::new(),
+        source: None,
     }
 }
 
@@ -2053,6 +2076,7 @@ async fn an_outside_build_reuses_a_held_unchanged_image_and_never_builds() {
     else {
         panic!("an admitted build must finish with a receipt");
     };
+    let receipt = *receipt;
     let deployment = input(&root, vec![git("one", "dockerfile")]).deployment;
     let outside = |commit: &str, receipt: Option<crate::sdk::BuildReceipt>| {
         session.outside_build(crate::sdk::OutsideBuildInput {
@@ -2356,6 +2380,7 @@ async fn an_outside_build_reuses_an_image_only_where_every_service_running_it_ca
     else {
         panic!("an admitted build must finish with a receipt");
     };
+    let receipt = *receipt;
     let app = ServiceName::parse("app").unwrap();
     let outside = |worker: &str| {
         let deployment =

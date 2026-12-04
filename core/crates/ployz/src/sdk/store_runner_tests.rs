@@ -985,6 +985,7 @@ fn creation(
             image_id: None,
             answer: ployz_core::AnswerWhen::Started,
             replaces: None,
+            source_built: None,
         }),
         rotation: ployz_core::RunRotation::Pending,
         run: None,

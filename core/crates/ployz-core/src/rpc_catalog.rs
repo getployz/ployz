@@ -139,6 +139,7 @@ macro_rules! rpc_catalog {
             bidi_streaming {
                 Exec: (exec, EXEC_CONTAINER_CAPABILITY, "ployz.container.exec.v1", Container, Full),
                 Build: (build, BUILD_CAPABILITY, "ployz.build.v1", Container, Operator),
+                BuildSource: (build_source, BUILD_SOURCE_CAPABILITY, "ployz.build.source.v1", Container, Operator),
             }
             capabilities {
                 JOIN_APPROVAL_CAPABILITY: ("ployz.machine.join.device-approval.v1", Always),
