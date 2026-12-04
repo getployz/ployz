@@ -402,31 +402,36 @@ struct NeedsDirectDevice;
 /// status that carries them.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "This Server runs Ployz {}; your ployz CLI is older than 0.4. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
+    "This Server runs Ployz {}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
     env!("CARGO_PKG_VERSION")
 )]
-struct CliBefore04;
+struct OlderCli;
 
-/// The refusal of a Deploy's change from a ployz CLI before 0.4, whose Deploy this Server
-/// never completes. Its reads and Server upgrades still go through.
+/// The refusal of a change to Containers, Images or Volumes from a ployz CLI that doesn't name
+/// itself in its user agent, as none before this check does: this Server never completes its
+/// Deploy or Service command. Its reads and Server upgrades still go through.
 fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>> {
-    const DEPLOY_CHANGES: [&str; 6] = [
+    const CHANGES: [&str; 10] = [
         op::EnsureContainer::PATH,
         op::UpdateContainerLimits::PATH,
         op::PrepareVolumes::PATH,
         op::PullImage::PATH,
         op::PullImageFromMachine::PATH,
         op::EnsureImageIngest::PATH,
+        op::RemoveVolume::PATH,
+        op::SetVolumeSize::PATH,
+        op::SetVolumeCopy::PATH,
+        op::SeedVolume::PATH,
     ];
     let current = request
         .headers()
         .get(http::header::USER_AGENT)
         .and_then(|agent| agent.to_str().ok())
         .is_some_and(|agent| agent.starts_with("ployz/"));
-    (!current && DEPLOY_CHANGES.contains(&request.uri().path())).then(|| {
+    (!current && CHANGES.contains(&request.uri().path())).then(|| {
         ployz_core::rpc::hinted_status(
             tonic::Code::PermissionDenied,
-            &CliBefore04,
+            &OlderCli,
             serde_json::json!({}),
         )
         .into_http()

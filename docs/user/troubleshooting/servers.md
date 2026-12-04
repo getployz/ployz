@@ -639,15 +639,15 @@ error: this Server no longer serves ployz.runtime.watch.v1: upgrade your Ployz C
 Your `ployz` is older than the server it connects through. Upgrade the CLI, then run the command
 again.
 
-## A deploy says your CLI is older than 0.4
+## The CLI says it's older than the server
 
 ```text
-error: This Server runs Ployz 0.4.0; your ployz CLI is older than 0.4. Upgrade your CLI: curl -fsSL https://ployz.sh | sh
+error: This Server runs Ployz 0.4.0; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh
 ```
 
-A server on 0.4 takes deploys only from a 0.4 CLI. A 0.3 CLI can still upgrade servers and read
-them, so this usually shows up right after `ployz server upgrade`. Upgrade the CLI, then run the
-deploy again.
+The server can't finish deploys or service and volume changes from your CLI, so it refuses them.
+Reads and `ployz server upgrade` still work, so this usually shows up right after an upgrade.
+Upgrade the CLI, then run the command again.
 
 ## A server's cluster store was lost
 

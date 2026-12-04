@@ -69,8 +69,8 @@ pub(crate) async fn channel_to(socket: &Path) -> Channel {
     .await
 }
 
-/// A channel to `socket` as a ployz CLI before 0.4 opens one, under tonic's own user agent.
-pub(crate) async fn channel_before_0_4(socket: &Path) -> Channel {
+/// A channel to `socket` as an older ployz CLI opens one, under tonic's own user agent.
+pub(crate) async fn older_cli_channel_to(socket: &Path) -> Channel {
     connect(endpoint(), socket).await
 }
 

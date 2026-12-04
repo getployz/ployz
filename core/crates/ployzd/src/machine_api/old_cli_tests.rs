@@ -15,11 +15,11 @@ async fn refusal(channel: Channel, path: &str) -> Option<tonic::Status> {
         .unwrap();
     let response = channel.oneshot(request).await.unwrap();
     tonic::Status::from_header_map(response.headers())
-        .filter(|status| status.message().contains("older than 0.4"))
+        .filter(|status| status.message().contains("your ployz CLI is older"))
 }
 
 #[tokio::test]
-async fn a_cli_before_0_4_is_refused_its_deploy_but_not_its_reads_or_upgrade() {
+async fn an_older_cli_is_refused_its_changes_but_not_its_reads_or_upgrade() {
     let data_dir = std::env::temp_dir().join(format!(
         "ployzd-old-cli-{}",
         ployz_core::MachineId::random()
@@ -32,7 +32,7 @@ async fn a_cli_before_0_4_is_refused_its_deploy_but_not_its_reads_or_upgrade() {
         &socket,
     )
     .await;
-    let old = || test_socket::channel_before_0_4(&socket);
+    let old = || test_socket::older_cli_channel_to(&socket);
 
     let refused = refusal(old().await, op::EnsureContainer::PATH)
         .await
@@ -41,16 +41,14 @@ async fn a_cli_before_0_4_is_refused_its_deploy_but_not_its_reads_or_upgrade() {
     assert_eq!(
         refused.message(),
         format!(
-            "This Server runs Ployz {}; your ployz CLI is older than 0.4. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
+            "This Server runs Ployz {}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
             env!("CARGO_PKG_VERSION")
         )
     );
     assert!(!refused.details().is_empty());
-    assert!(
-        refusal(old().await, op::PrepareVolumes::PATH)
-            .await
-            .is_some()
-    );
+    for path in [op::PrepareVolumes::PATH, op::RemoveVolume::PATH] {
+        assert!(refusal(old().await, path).await.is_some(), "{path}");
+    }
 
     for path in [
         op::RequestMachineUpgrade::PATH,
