@@ -78,7 +78,7 @@ environment's settings or with `ployz env protect`, not here.
 - **ask** makes the change wait for a person to approve it with a passkey. It works for `deploy`.
   In the dashboard, your own click answers it.
 - **allow** lets an agent's change go ahead without asking you first. In a Protected environment
-  it lets an owner's or admin's agent deploy without asking, while the person who set it is
+  it lets an owner's or admin's agent, or their own `--for full` login, deploy without asking, while the person who set it is
   still an owner or admin. It never lifts a member's ask there, a refusal, or what your role or a
   token's grant leaves out.
 
