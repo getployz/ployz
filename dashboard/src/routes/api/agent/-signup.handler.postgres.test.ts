@@ -33,7 +33,7 @@ const signUp = Effect.fn(function* (ip: string) {
 });
 
 /** What `ployz` sends with the sandbox's key in `PLOYZ_KEY`. */
-const bearer = (key: string) => new Headers({ authorization: `Bearer ${keyToken(Buffer.from(key, "hex"))}` });
+const bearer = (key: string) => new Headers({ authorization: `Bearer ${keyToken(Buffer.from(key.replace(/^sandbox_/, ""), "hex"))}` });
 
 it.live("signs up an agent with a key that acts as the owner of a fresh sandbox for 24 hours, and Cloud keeps only its token's hash", () =>
   inCloud(Effect.gen(function* () {
@@ -48,7 +48,7 @@ it.live("signs up an agent with a key that acts as the owner of a fresh sandbox 
     expect(expiresAt).toBeGreaterThanOrEqual(before + DAY_MS);
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + DAY_MS);
 
-    expect(body.key).toMatch(/^[0-9a-f]{64}$/);
+    expect(body.key).toMatch(/^sandbox_[0-9a-f]{64}$/);
     const caller = yield* resolveCaller(bearer(body.key));
     expect(caller.organization).toEqual(sandbox);
     expect(caller.via).toBe("agent");

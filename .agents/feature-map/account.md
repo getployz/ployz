@@ -302,9 +302,9 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-35 Get an Agent sandbox without an account
 - **Surface:** CLI
 - **Reach:** `curl -fsS -X POST <local>/api/agent/signup`; repeat 6 times within an hour from one address
-- **Proof:** the reply has a 64-hex `key`, `organization`, `claimUrl` and `expiresAt` 24 hours out; `PLOYZ_KEY=<key> ployz status` acts in an Organization named Agent sandbox; `server add` and a deploy through Cloud work and sign nothing; `ployz key add --ci` with the key set is refused; the sixth call answers `429`; a deploy there asks nobody
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server (`--cloud`, `server add` with the sandbox key)
+- **Proof:** the reply has a `key` of `sandbox_` and 64 hex digits, `organization`, `claimUrl` and `expiresAt` 24 hours out; `PLOYZ_KEY=<key> ployz status` acts in an Organization named Agent sandbox; with `PLOYZ_CONNECT=ssh://root@HOST`, `ployz server add root@HOST --accept-new-host-key` founds a Cluster that trusts this computer's device, `ployz deploy --yes` of an image, a Volume and a secret variable is signed by that device and asks nobody, and `ployz server add root@HOST2 --accept-new-host-key` joins a second Server, even run under `timeout`; `sudo ployz server add` on the Server with only the key is refused for its missing first key; `ployz key add --ci` with the key set is refused; the sixth call answers `429`
+- **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Drive:** verify-server (`--cloud --bare --machines 2`, `server add` with the sandbox key)
 - **Compat:** none
 - **Docs:** account/try-without-an-account.md
 
