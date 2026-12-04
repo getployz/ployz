@@ -37,7 +37,7 @@ const inCloud = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.gen(function* 
 const sandbox = Effect.fn(function* () {
   const signup = yield* signUpAnonymous();
   const secret = new URL(signup.claimUrl).pathname.split("/").at(-1) ?? "";
-  return { ...signup, secret, token: keyToken(Buffer.from(signup.key.replace(/^sandbox_/, ""), "hex")) };
+  return { ...signup, secret, token: keyToken(Buffer.from(signup.key, "hex")) };
 });
 
 /** A person who just signed in with GitHub: a user, the Organization sign-in made for them, and a session in it. */
