@@ -539,7 +539,7 @@ pub(crate) fn record(
                 Outcome::NotExecuted {
                     reason: format!(
                         "{names} has no source to build: its last upload is gone and no \
-                         image is left to reuse. Upload it again or add an image."
+                         image is left to reuse. Connect a repository or add an image."
                     ),
                     cause: Vec::new(),
                     needs_upload: services,

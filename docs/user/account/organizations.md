@@ -141,7 +141,7 @@ How you say yes depends on where the change starts:
 
 Which commands ask:
 
-- `ployz deploy`, `ployz deploy --skip-deploy`, `ployz up` and `ployz deployment redeploy` ask
+- `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask
   only when the change deletes a volume's data. Rolling out a new image, changing variables, or
   removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
   that too.

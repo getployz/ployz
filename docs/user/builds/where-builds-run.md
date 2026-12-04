@@ -93,7 +93,6 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 - **The service deploys a public repository without the GitHub App**, or **runs on both x86 and
   ARM servers.** These build on your servers. With **GitHub only**, they fail, so keep your
   servers in the order for them.
-- **You deployed with `ployz up`.** Uploads always build on your servers.
 
 ![A build log: GitHub skipped, then Building on ployz-prod-1](../images/deployment-page-build.png)
 
@@ -110,7 +109,7 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 | **GitHub, then your servers** | The default. GitHub first when the repository has the workflow, otherwise your servers. |
 | **Your servers, then GitHub** | Your servers first. GitHub only when none of your servers runs builds. |
 | **Your servers only** | Never GitHub, unless a service prefers **GitHub Actions**. |
-| **GitHub only** | Only GitHub, and a build waits for a GitHub runner however long that takes. Uploads from `ployz up` still build on your servers, and a service that prefers one of your servers builds on your servers while any of them runs builds. |
+| **GitHub only** | Only GitHub, and a build waits for a GitHub runner however long that takes. A service that prefers one of your servers builds on your servers while any of them runs builds. |
 
 ## Prefer a builder for one service
 

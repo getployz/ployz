@@ -91,7 +91,7 @@ Either way the service is removed from the environment. A replica on web-2 may s
 that server is back, until your next deploy of the whole environment removes it.
 
 To keep those other services, pick **Deploy, keep other services** in the bottom bar's **⋮** menu,
-or run `ployz deploy --no-prune` (`ployz up --no-prune` too). It still removes the services you
+or run `ployz deploy --no-prune`. It still removes the services you
 removed, and names each one it keeps, such as `postgres: running, not in this environment; kept.`
 
 Deploying only some services never removes another: after `ployz service rm big`,
@@ -416,7 +416,7 @@ a person deploys on a device again.
 ### Deploy with no key
 
 A deploy from a computer with no device key or `PLOYZ_KEY` doesn't queue unsigned. When your passkey can sign every service it leaves unsigned,
-`ployz deploy` and `ployz up` print a link to an approval page, and so does a coding agent's
+`ployz deploy` prints a link to an approval page, and so does a coding agent's
 deploy. Open it, check what it destroys and what changes, and tap once. The
 deploy then starts as whoever asked. See [Deploy without a key](../cli/overview.md#deploy-without-a-key)
 for how the CLI waits.
@@ -564,7 +564,7 @@ Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an ap
 ```
 
 The deployment page shows why, and what already runs keeps running. That covers an organization
-token, `ployz up`, a restore, a first deploy to a new server, and a redeploy or rollback of a
+token, a restore, a first deploy to a new server, and a redeploy or rollback of a
 deployment nobody signed, from its page or by [the agent](../account/agent-sidebar.md). Deploy
 from the dashboard, run `ployz deploy` on an approved device, or push under an
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push). Running
@@ -648,7 +648,7 @@ Work Ployz stopped because the deployment lost its runner reads **Interrupted**.
 another deployment takes the environment over, or when the runner stops reporting in time. The
 deployment then reads **Unknown**. A build reads **Interrupted** when its deployment ended, or lost
 its runner, before the build reported how it ended. Nothing says whether the build itself would
-have failed, so deploy again (`ployz up` for an upload) to build it.
+have failed, so deploy again to build it.
 
 To follow and inspect deployments from the CLI, see
 [Follow and inspect deployments](../cli/overview.md#follow-and-inspect-deployments).
