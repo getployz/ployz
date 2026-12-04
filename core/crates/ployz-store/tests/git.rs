@@ -1757,6 +1757,40 @@ fn a_runner_that_stops_a_build_before_its_grant_fails_that_build_alone() {
 }
 
 #[test]
+fn a_build_the_run_s_budget_stopped_before_its_grant_says_it_ran_out_of_time() {
+    let (store, who) = shop();
+    let (web, _) = both_on_one_run(&store, &who);
+    store
+        .github_report(
+            &web,
+            RUN,
+            &GithubReport {
+                from: 0,
+                lines: Vec::new(),
+                ended: Some(ployz_store::RunEnd::OutOfTime),
+            },
+        )
+        .unwrap();
+    let View::BuildLog(log) = store
+        .read(
+            &who,
+            &Query::BuildLog(BuildLogQuery {
+                deployment: web.deployment.clone(),
+                service: web.service,
+            }),
+        )
+        .unwrap()
+    else {
+        panic!("a build log")
+    };
+    assert_eq!(log.build.status, BuildStatus::Failed);
+    assert_eq!(
+        log.build.message.as_deref(),
+        Some("the run ran out of time")
+    );
+}
+
+#[test]
 fn a_github_input_without_sealed_values_does_not_look_up_the_built_service() {
     let dir = tempfile::tempdir().unwrap();
     let url = backend::fresh_url(&dir);

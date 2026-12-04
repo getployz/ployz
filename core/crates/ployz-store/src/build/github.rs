@@ -328,6 +328,8 @@ pub enum RunEnd {
     },
     /// Its build failed.
     Failed,
+    /// The run stopped it at the run's build budget.
+    OutOfTime,
 }
 
 /// A Git build handed to GitHub, as Cloud follows it.
@@ -1553,7 +1555,7 @@ pub(crate) fn github_report(
     let (run, started) = match row.building_on(run_id) {
         Some(GithubHold::CheckedIn { run, started }) => (run, started),
         Some(GithubHold::Dispatched { .. } | GithubHold::Accepted { .. })
-            if report.ended == Some(RunEnd::Failed) =>
+            if matches!(report.ended, Some(RunEnd::Failed | RunEnd::OutOfTime)) =>
         {
             let mut log = row.log.clone();
             for line in &report.lines {
@@ -1567,8 +1569,12 @@ pub(crate) fn github_report(
                 &log,
                 row.stage.github(),
             )?;
+            let message = match report.ended {
+                Some(RunEnd::OutOfTime) => ployz_decide::github_build::Why::RanOutOfTime.message(),
+                _ => STOPPED_BEFORE_GRANT,
+            };
             let end = GithubEnd::Failed {
-                message: STOPPED_BEFORE_GRANT.to_owned(),
+                message: message.to_owned(),
             };
             github_end(tx, id, Some(run_id), &end)?;
             return Ok(report.lines.len() as u64);

@@ -471,18 +471,34 @@ fn a_check_in_reads_every_build_its_run_holds() {
         builds(json!({
             "builds": [answer("web"), answer("api")],
             "failed": [],
+            "budgetMs": 90_000,
             "cohort": "closed",
             "foreign": [],
         })),
         ["deployment.web", "deployment.api"]
     );
-    assert!(builds(json!({"builds": [], "failed": [], "cohort": "timed_out"})).is_empty());
-    let CheckIns { failed, .. } = serde_json::from_value::<CheckIns>(json!({
+    assert!(
+        serde_json::from_value::<CheckIns>(json!({"builds": [answer("web")], "failed": []}))
+            .is_err(),
+        "the check-in names how long the run may build"
+    );
+    assert!(
+        builds(json!({"builds": [], "failed": [], "budgetMs": 0, "cohort": "timed_out"}))
+            .is_empty()
+    );
+    let CheckIns {
+        failed, budget_ms, ..
+    } = serde_json::from_value::<CheckIns>(json!({
         "builds": [answer("web")],
         "failed": [{"service": "api", "message": "Ployz couldn't reach your servers"}],
+        "budgetMs": 90_000,
         "cohort": "closed",
     }))
     .unwrap();
+    assert_eq!(
+        budget_ms, 90_000,
+        "the run builds until Cloud's budget for it ends"
+    );
     assert_eq!(
         failed
             .iter()

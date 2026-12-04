@@ -731,6 +731,7 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
     );
   });
   const byOrganization = new Map<string, string[]>();
+  let acceptedAt: number | null = null;
   for (const id of ids) {
     const build = yield* guardHeldBuild(yield* heldGithubBuild(id)).pipe(
       Effect.catch((error) => Effect.gen(function* () {
@@ -741,6 +742,7 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
     );
     if (build === null) continue;
     byOrganization.set(build.organization, [...byOrganization.get(build.organization) ?? [], id]);
+    if (build.checked_in_at !== null) acceptedAt = Math.min(acceptedAt ?? Infinity, build.checked_in_at * 1000);
   }
   const builds = [];
   for (const [organization, taken] of byOrganization) {
@@ -755,7 +757,8 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
     builds.push(...checkedIn?.builds ?? []);
     failed.push(...checkedIn?.failed ?? []);
   }
-  return { builds, failed, cohort };
+  const budgetMs = Math.max(0, (acceptedAt ?? Date.now()) + GITHUB_RUN_BUDGET_MS - Date.now());
+  return { builds, failed, cohort, budgetMs };
 });
 
 export const checkInRuleBuild = Effect.fn("StoreGithub.ruleCheckIn")(function* (request: Request, text: string) {

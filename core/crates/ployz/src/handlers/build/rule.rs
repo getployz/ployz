@@ -60,7 +60,8 @@ impl CheckedIn {
 #[derive(Debug, Deserialize)]
 pub(super) struct CheckIns {
     pub(super) builds: Vec<CheckedIn>,
-    /// The builds the run took that failed before they could start.
+    #[serde(rename = "budgetMs")]
+    pub(super) budget_ms: u64,
     pub(super) failed: Vec<Unstartable>,
 }
 
