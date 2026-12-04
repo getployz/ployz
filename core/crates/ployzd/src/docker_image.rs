@@ -225,9 +225,6 @@ fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, 
 
 /// Pull `image` from the registry it names. A reference that names a digest is pulled by
 /// the digest alone, `repo:tag@sha256:…` as `repo@sha256:…`, so the pull writes no tag.
-/// Pulls of the same name with the same login that overlap on this Machine share one
-/// Docker pull, so the registry resolves its manifest once; each caller reports that
-/// pull's progress as its own.
 async fn pull_image(
     docker: &Docker,
     image: &str,
@@ -248,7 +245,7 @@ async fn pull_image(
         if let Some(outcome) = state.outcome {
             drop(away);
             crate::progress::moved();
-            return outcome.map_err(|error| flight::copied(&error));
+            return outcome.map_err(|error| flight::lossy_copy(&error));
         }
         if pulled.changed().await.is_err() {
             return Err(Error::DockerStreamError {
@@ -274,7 +271,6 @@ mod flight {
 
     use super::Downloads;
 
-    /// What one Docker pull has shown so far, and how it ended.
     #[derive(Clone)]
     pub(super) struct Pulled {
         pub(super) phase: Option<ployz_core::ServerPhase>,
@@ -282,7 +278,6 @@ mod flight {
         pub(super) outcome: Option<Result<(), Arc<Error>>>,
     }
 
-    /// One Docker pull its callers share. The last caller to leave stops it.
     pub(super) struct Flight {
         id: u64,
         task: tokio::task::AbortHandle,
@@ -308,7 +303,6 @@ mod flight {
         })
     });
 
-    /// The running pull of `name` with `auth`, joined, or a new one.
     pub(super) fn join(
         docker: &Docker,
         name: String,
@@ -398,8 +392,7 @@ mod flight {
         crate::trace::docker("pull", pull).await
     }
 
-    /// `error` again, for each caller of a shared pull: Docker's status and message.
-    pub(super) fn copied(error: &Error) -> Error {
+    pub(super) fn lossy_copy(error: &Error) -> Error {
         if let Error::DockerResponseServerError {
             status_code,
             message,
@@ -466,8 +459,6 @@ impl Downloads {
         }
     }
 
-    /// Whether the pull waits on its registry: until Docker has downloaded something and
-    /// names no layer still to download.
     fn on_registry(&self) -> bool {
         !(self.downloading.is_empty() && self.downloaded_any)
     }
@@ -1174,19 +1165,19 @@ mod tests {
         );
     }
 
-    /// A fake Docker whose pulls each wait for a permit on the gate, recording each pull's
-    /// login and adding a permit to `arrived` as it reaches the gate.
-    async fn gated_docker() -> (
-        Docker,
-        Arc<tokio::sync::Semaphore>,
-        Arc<tokio::sync::Semaphore>,
-        Arc<Mutex<Vec<Option<String>>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
+    struct GatedDocker {
+        docker: Docker,
+        gate: Arc<tokio::sync::Semaphore>,
+        arrived: Arc<tokio::sync::Semaphore>,
+        logins: Arc<Mutex<Vec<Option<String>>>>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    async fn gated_docker() -> GatedDocker {
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         let arrived = Arc::new(tokio::sync::Semaphore::new(0));
-        let pulls = Arc::new(Mutex::new(Vec::new()));
-        let (waiting, reached, counted) = (gate.clone(), arrived.clone(), pulls.clone());
+        let logins = Arc::new(Mutex::new(Vec::new()));
+        let (waiting, reached, counted) = (gate.clone(), arrived.clone(), logins.clone());
         let app = Router::new().fallback(move |headers: axum::http::HeaderMap| {
             let (waiting, reached, counted) = (waiting.clone(), reached.clone(), counted.clone());
             async move {
@@ -1209,12 +1200,24 @@ mod tests {
             bollard::API_DEFAULT_VERSION,
         )
         .unwrap();
-        (docker, gate, arrived, pulls, server)
+        GatedDocker {
+            docker,
+            gate,
+            arrived,
+            logins,
+            server,
+        }
     }
 
     #[tokio::test]
     async fn overlapping_pulls_of_one_image_share_one_docker_pull_and_a_later_one_pulls_again() {
-        let (docker, gate, arrived, pulls, server) = gated_docker().await;
+        let GatedDocker {
+            docker,
+            gate,
+            arrived,
+            logins: pulls,
+            server,
+        } = gated_docker().await;
         let both = async {
             tokio::join!(
                 prepare_image(&docker, "nginx", PullPolicy::Always, None),
@@ -1299,7 +1302,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_that_leaves_a_shared_pull_leaves_it_running_for_the_other() {
-        let (docker, gate, arrived, pulls, server) = gated_docker().await;
+        let GatedDocker {
+            docker,
+            gate,
+            arrived,
+            logins: pulls,
+            server,
+        } = gated_docker().await;
         let mut leaving = Box::pin(prepare_image(&docker, "redis", PullPolicy::Always, None));
         let mut staying = Box::pin(prepare_image(&docker, "redis", PullPolicy::Always, None));
         tokio::select! {
@@ -1317,7 +1326,13 @@ mod tests {
 
     #[tokio::test]
     async fn overlapping_pulls_with_different_logins_each_pull() {
-        let (docker, gate, arrived, pulls, server) = gated_docker().await;
+        let GatedDocker {
+            docker,
+            gate,
+            arrived,
+            logins: pulls,
+            server,
+        } = gated_docker().await;
         let login = |password: &str| RegistryAuth {
             username: Some("octocat".into()),
             password: password.into(),
