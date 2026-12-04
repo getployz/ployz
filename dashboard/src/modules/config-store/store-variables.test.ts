@@ -8,8 +8,8 @@ import {
   receivingValues,
   serviceVariables,
   storeVariableWriter,
-  variableReferrers,
 } from "./store-variables";
+import { variableReferrers } from "#/modules/variables/variable-template";
 import { SealError } from "#/modules/sealing/seal-error";
 import { withPendingChanges } from "./store-pending";
 

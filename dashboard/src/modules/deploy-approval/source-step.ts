@@ -3,7 +3,7 @@
  * the Servers check, from the Store's staged rule view, as the last step of the bundle a Save or a Deploy signs.
  */
 import type { AutoDeployRule, RuleDraft, RuleView, SavedRule, VersionsDraft } from "@ployz/sdk";
-import { type PushBranch, type PushImages, type SourceAsked, versionSteps } from "@ployz/sdk/authority";
+import type { PushBranch, PushImages, SourceAsked, versionSteps } from "@ployz/sdk/authority";
 import type { QueryClient } from "@tanstack/react-query";
 import { githubRepositoryOwnerQueryOptions } from "#/modules/github/github.queries";
 
@@ -38,6 +38,7 @@ export type SourceDrafted =
  * owner. `on` turns the rule on for that branch or repository.
  */
 export async function draftSource(asked: Asked, view: RuleView, members: readonly string[], ownerOf: OwnerOf, on?: SourceOn): Promise<SourceDrafted> {
+  const { versionSteps } = await import("@ployz/sdk/authority");
   const draft = (ownerId: number) => {
     const source: SourceAsked = {
       rule: view.rule ?? null, sources: view.sources, images: view.images ?? [], target: view.target, machines: [...members], owner_id: ownerId,

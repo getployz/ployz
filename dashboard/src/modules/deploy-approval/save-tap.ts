@@ -5,7 +5,6 @@
  * only relays the rule view and the answer, and each Server checks the rule on every push.
  */
 import type { ConfigCommand, PostedVersion, RuleView, SavedRule, VersionsDraft } from "@ployz/sdk";
-import { sourceNeed } from "@ployz/sdk/authority";
 import { StoreRefused } from "#/lib/refusal";
 import type { OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
@@ -84,6 +83,7 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
   if (first.kind === "refused") return first;
   if (first.kind === "off") return skip(NOT_HERE);
   if (!saves(first.view, command)) return skip(MOVED);
+  const { sourceNeed } = await import("@ployz/sdk/authority");
   let need: ReturnType<typeof sourceNeed>;
   try {
     need = on === undefined ? sourceNeed(first.view) : "rule";

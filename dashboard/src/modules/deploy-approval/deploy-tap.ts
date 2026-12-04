@@ -7,7 +7,6 @@
  */
 import type { PlanView, PostedVersion, SavedRule, Unsigned, VersionsDraft } from "@ployz/sdk";
 import { Option, Schema } from "effect";
-import { versionSteps } from "@ployz/sdk/authority";
 import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
@@ -178,7 +177,7 @@ export async function prepareDeploy(
     else {
       // Without the rule, only a push placed on a Server the kept rule doesn't name waits, unless the draft named more.
       if (drafted?.kind === "held") held = { reason: drafted.reason, unchecked: rule !== null && rule.unchecked && !drafted.drafted };
-      if (specs.length > 0) draft = versionSteps(asked);
+      if (specs.length > 0) draft = (await import("@ployz/sdk/authority")).versionSteps(asked);
     }
   } catch (error) {
     return { kind: "refused", message: error instanceof Error ? error.message : "This browser couldn't draft the deploy." };

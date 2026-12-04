@@ -1,4 +1,6 @@
+import type { EnvironmentView } from "@ployz/sdk";
 import { templateTokens } from "@ployz/sdk/config";
+import { Schema } from "effect";
 
 /**
  * `${{ }}` references as the client (autocomplete, add form, display) and the server use them, so this must not import
@@ -130,4 +132,16 @@ export function renameReferences(text: string, owner: string, service: string, k
     return { ...part, key: to };
   });
   return renamed ? partsToDisplay(switched) : null;
+}
+
+const SERVICE_VARIABLE = /^([^.]+)\.env\.([^.]+)$/u;
+const isText = Schema.is(Schema.String);
+
+/** The variables of `view` that reference variable `key` of Service `service`, as `SERVICE.KEY`: what a rename switches. */
+export function variableReferrers(view: EnvironmentView, service: string, key: string): string[] {
+  return view.settings.flatMap(({ path, value }) => {
+    const [, owner, own] = SERVICE_VARIABLE.exec(path) ?? [];
+    if (owner === undefined || own === undefined || !isText(value)) return [];
+    return renameReferences(value, owner, service, key, key) === null ? [] : [`${owner}.${own}`];
+  });
 }

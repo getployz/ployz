@@ -25,7 +25,7 @@ export async function fillPending(
   const { environment, pending } = planned.details;
   const sealer = await seal();
   const changes = await Promise.all(pending.map(async ({ service, id, key, generated }): Promise<Change> => {
-    const value = await sealer({ key, value: madeSecret(generated), target: { environment, service: id } });
+    const value = await sealer({ key, value: await madeSecret(generated), target: { environment, service: id } });
     return { op: "set", path: envPath(service, key), value: { secret: { ...value, generated } } };
   }));
   const written = await edit(changes);

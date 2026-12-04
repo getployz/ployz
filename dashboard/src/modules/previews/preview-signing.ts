@@ -5,7 +5,6 @@
  * passkey approves that commit for that preview. Cloud only relays the views and the answers; each Server checks them.
  */
 import type { PreviewRuleView, PreviewSettings, Signed } from "@ployz/sdk";
-import { commitApprovalBody, previewRuleBody, previewRuleEndBody } from "@ployz/sdk/authority";
 import type { QueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -59,6 +58,7 @@ export async function signPreviewRule(input: {
   const ready = await signing(input.organizationSlug, input.view.namespace);
   const owner = await ownerLookup(input.queryClient, input.organizationSlug)(input.repository, input.repositoryId);
   if ("problem" in owner) throw new PreviewSignRefused(owner.problem);
+  const { previewRuleBody } = await import("@ployz/sdk/authority");
   const draft = drafted(() => previewRuleBody(input.view, {
     cluster: ready.cluster,
     machines: [...machineIds(input.servers)].sort(),
@@ -73,6 +73,7 @@ export async function signPreviewRule(input: {
 /** The ending generation of the preview rule `view` keeps, answered by the person's passkey. */
 export async function signPreviewEnd(organizationSlug: string, view: PreviewRuleView): Promise<Signed> {
   const ready = await signing(organizationSlug, view.namespace);
+  const { previewRuleEndBody } = await import("@ployz/sdk/authority");
   const draft = drafted(() => previewRuleEndBody(view, { issued_at: Date.now(), signer: "passkey" }));
   return answer(draft.body, ready.passkeys);
 }
@@ -91,6 +92,7 @@ export async function signCommitApproval(input: {
   const rule = ruleBody(input.settings.rule);
   if (rule === null) throw new PreviewSignRefused("Preview settings couldn't be read. Reload and try again.");
   const ready = await signing(input.organizationSlug, input.namespace);
+  const { commitApprovalBody } = await import("@ployz/sdk/authority");
   const body = drafted(() => commitApprovalBody({
     cluster: ready.cluster,
     rule: rule.rule,

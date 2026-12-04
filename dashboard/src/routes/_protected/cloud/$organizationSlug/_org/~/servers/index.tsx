@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { DashboardPage } from "#/components/dashboard-page";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
-import { regionLabels } from "#/modules/machines/server-regions";
+import { regionLabels } from "#/modules/machines/server-region-rules";
 import { useRegions } from "#/modules/machines/server-regions.hooks";
 import { useServers } from "#/modules/machines/use-servers";
 import { NEWEST_RELEASE } from "#/modules/server-upgrade/server-upgrade";
