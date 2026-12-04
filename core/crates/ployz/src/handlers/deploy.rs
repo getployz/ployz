@@ -757,47 +757,28 @@ impl<'a> WithApproved<'a> {
         approved: &'a [ployz_core::authority::ApprovedChange],
         forgot: Option<&'a forget::Forgot>,
     ) -> Self {
-        let deploy_warnings = || {
-            view.deployment.warnings.iter().filter_map(|warning| {
-                let ployz_store::DeploymentWarning::Deploy { warning } = warning else {
+        let skipped = prune_skipped(&view.deployment, view.preview.as_ref()).is_some();
+        let unanswered = (view.deployment.warnings.iter())
+            .filter_map(|warning| {
+                let ployz_store::DeploymentWarning::Deploy {
+                    warning:
+                        ployz_core::DeployWarning::LeftRunning {
+                            machine,
+                            unanswered: true,
+                            ..
+                        },
+                } = warning
+                else {
                     return None;
                 };
-                Some(warning)
+                Some(machine.clone())
             })
-        };
-        let prune_skipped = view.deployment.prune
-            && view.deployment.services.is_empty()
-            && (view.preview.as_ref()).is_some_and(|preview| {
-                preview.prune_refusal == Some(ployz_core::PruneRefusal::IncompleteSnapshot)
-            });
-        let removal_unanswered = deploy_warnings().filter_map(|warning| {
-            let ployz_core::DeployWarning::LeftRunning {
-                machine,
-                unanswered: true,
-                ..
-            } = warning
-            else {
-                return None;
-            };
-            Some(machine.clone())
-        });
-        let away = deploy_warnings().filter_map(|warning| {
-            let ployz_core::DeployWarning::MixedAfterReturn { machine } = warning else {
-                return None;
-            };
-            Some(machine.clone())
-        });
-        let gaps = (view.preview.iter())
-            .flat_map(|preview| preview.warnings.iter())
-            .chain(deploy_warnings())
-            .filter_map(ployz_core::DeployWarning::observation_gap)
-            .map(|(_, gap)| gap.machine_name.to_string());
-        let unanswered = removal_unanswered.chain(away).chain(gaps).collect();
+            .collect();
         Self {
             view,
             approved,
             forgot,
-            prune_skipped,
+            prune_skipped: skipped,
             unanswered,
         }
     }
@@ -3261,35 +3242,55 @@ mod tests {
                 },
             }
         };
-        view.deployment.warnings = vec![left('c', "busy", "docker is busy", false)];
+        view.deployment.warnings = vec![
+            left('b', "busy", "docker is busy", false),
+            left('c', "nodocker", "Docker is not available", false),
+            ployz_store::DeploymentWarning::Deploy {
+                warning: ployz_core::DeployWarning::LeftRunning {
+                    service: "shop-production/api".parse().unwrap(),
+                    container_id: ployz_core::ContainerId::parse("d".repeat(64)).unwrap(),
+                    machine: "stale".to_owned(),
+                    reason: "proxy on lagging did not confirm".to_owned(),
+                    unrouted: false,
+                    unanswered: false,
+                },
+            },
+            ployz_store::DeploymentWarning::Deploy {
+                warning: ployz_core::DeployWarning::MixedAfterReturn {
+                    machine: "lagging".to_owned(),
+                },
+            },
+        ];
         assert_eq!(result(&view).get("prune_skipped"), None);
         assert_eq!(result(&view).get("unanswered"), None);
         view.deployment
             .warnings
             .push(left('e', "edge", "edge did not answer", true));
-        assert_eq!(result(&view).get("prune_skipped"), None);
         assert_eq!(
             result(&view).get("unanswered"),
             Some(&serde_json::json!(["edge"]))
         );
-        view.preview = Some(
+        let refused = |refusal: &str| -> ployz_core::DeployPreview {
             serde_json::from_value(serde_json::json!({
                 "namespace": "shop-production", "operations": [], "would_remove": [],
-                "preserved_volumes": [], "prune_refusal": "incomplete_snapshot",
+                "preserved_volumes": [], "prune_refusal": refusal,
                 "warnings": [{
                     "type": "observation_omitted", "kind": "container", "machine_id": "d".repeat(32),
                     "gap": {"machine_name": "fsn-2", "reason": "down"}
                 }]
             }))
-            .unwrap(),
-        );
+            .unwrap()
+        };
+        view.preview = Some(refused("incomplete_snapshot"));
         assert_eq!(result(&view).get("prune_skipped"), None);
         view.deployment.prune = true;
         let pruned = result(&view);
         assert_eq!(pruned.get("prune_skipped"), Some(&serde_json::json!(true)));
+        assert_eq!(pruned.get("unanswered"), Some(&serde_json::json!(["edge"])));
+        view.preview = Some(refused("unadmitted"));
         assert_eq!(
-            pruned.get("unanswered"),
-            Some(&serde_json::json!(["edge", "fsn-2"]))
+            result(&view).get("prune_skipped"),
+            Some(&serde_json::json!(true))
         );
         view.deployment.services = vec![ServiceName::parse("api").unwrap()];
         assert_eq!(result(&view).get("prune_skipped"), None);

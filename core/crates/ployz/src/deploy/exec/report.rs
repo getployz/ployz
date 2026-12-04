@@ -131,14 +131,15 @@ impl<'a> Report<'a> {
         container_id: ContainerId,
         error: RpcError,
     ) {
-        let (reason, away) = self.failed_on(machine_id, error);
+        let unanswered = error.target_unanswered();
+        let (reason, _) = self.failed_on(machine_id, error);
         progress.warn(DeployWarning::LeftRunning {
             service: service.clone(),
             container_id,
             machine: self.machine_name(&machine_id),
             reason,
             unrouted: false,
-            unanswered: away.contains(&machine_id),
+            unanswered,
         });
     }
 
@@ -222,6 +223,7 @@ impl<'a> Report<'a> {
     }
 
     fn left(&self, progress: &Progress, copy: &cleanup::Copy, left: Left, unrouted: bool) {
+        let unanswered = removal_unanswered(&left);
         let (reason, away) = self.explain(copy, left);
         progress.warn(DeployWarning::LeftRunning {
             service: copy.service.clone(),
@@ -229,7 +231,7 @@ impl<'a> Report<'a> {
             machine: self.machine_name(&copy.machine_id),
             reason,
             unrouted,
-            unanswered: away.contains(&copy.machine_id),
+            unanswered,
         });
         if unrouted {
             return;
@@ -299,5 +301,20 @@ impl<'a> Report<'a> {
             Some(reason) => (reason, vec![machine_id]),
             None => (error.message, Vec::new()),
         }
+    }
+}
+
+pub(super) fn removal_unanswered(left: &Left) -> bool {
+    match left {
+        Left::Failed(error) => error.target_unanswered(),
+        Left::NotRestored(left, _) | Left::OlderNotRemoved(left) => removal_unanswered(left),
+        Left::NotConfirmed(_)
+        | Left::Interrupted
+        | Left::RemovalReplyInterrupted
+        | Left::Unread(_)
+        | Left::NotListed
+        | Left::Refused(_)
+        | Left::DeployFailed
+        | Left::Unreached => false,
     }
 }

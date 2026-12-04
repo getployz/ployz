@@ -4007,6 +4007,82 @@ async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serv
     client.assert_done();
 }
 
+#[test]
+fn an_unavailable_answer_is_a_reply_and_only_an_unanswered_target_is_not() {
+    use super::super::report::{Left, removal_unanswered};
+    let answered = RpcError::unavailable("Docker is not available");
+    let silent = RpcError::unanswered_target(
+        RpcErrorCode::Unavailable,
+        "target Machine RPC timed out".into(),
+    );
+    assert!(!removal_unanswered(&Left::Failed(answered.clone())));
+    assert!(removal_unanswered(&Left::Failed(silent.clone())));
+    assert!(removal_unanswered(&Left::NotRestored(
+        Box::new(Left::Failed(silent)),
+        "refused".into()
+    )));
+    assert!(!removal_unanswered(&Left::OlderNotRemoved(Box::new(
+        Left::Failed(answered)
+    ))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removal_error_the_owner_answered_is_not_named_unanswered() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let plan = crate::deploy::DeployPlan::for_execution_test(
+        vec![
+            global_replacement(&first, &one, UpdateOrder::StartFirst),
+            global_replacement(&second, &two, UpdateOrder::StartFirst),
+        ],
+        test_namespace(),
+    )
+    .with_machine_names(&[first, second]);
+    let client = Scripted::new(vec![
+        created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+        created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+        observed(Call::Inspect(first, one), running()),
+        observed(Call::Inspect(second, two), running()),
+        Step(
+            Call::Remove(first, one),
+            Reply::Error(RpcError::internal("docker is busy")),
+        ),
+        Step(
+            Call::Remove(second, two),
+            Reply::Error(RpcError::unanswered_target(
+                RpcErrorCode::Internal,
+                "target Machine RPC timed out".into(),
+            )),
+        ),
+    ])
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let (_, warnings) = reported_warnings(&plan, &client, &CancellationToken::new()).await;
+
+    let unanswered: BTreeMap<ContainerId, bool> = warnings
+        .iter()
+        .filter_map(|warning| {
+            let DeployWarning::LeftRunning {
+                container_id,
+                unanswered,
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            Some((*container_id, *unanswered))
+        })
+        .collect();
+    assert_eq!(
+        unanswered,
+        BTreeMap::from([(one, false), (two, true)]),
+        "{warnings:?}"
+    );
+    client.assert_done();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_brief_unanswered_route_read_does_not_end_the_group_wait() {
     let (first, second) = (machine('1'), machine('2'));

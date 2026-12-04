@@ -140,8 +140,12 @@ impl Retiring {
                         };
                         if let Some(left) = left {
                             left_any.store(true, std::sync::atomic::Ordering::Relaxed);
-                            let unrouted = !cancellation.is_cancelled()
-                                && every_proxy_dropped(client, copy).await;
+                            let unrouted = known_running
+                                && tokio::select! {
+                                    biased;
+                                    () = cancellation.cancelled() => false,
+                                    dropped = every_proxy_dropped(client, copy) => dropped,
+                                };
                             report.unfinished_retirement(
                                 progress,
                                 copy,
