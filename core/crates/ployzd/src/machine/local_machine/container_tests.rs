@@ -6,6 +6,29 @@ use ployz_core::{MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceMo
 use serde_json::json;
 
 use super::Runs;
+
+#[test]
+fn only_a_gone_of_an_out_copy_is_fenced_before_its_stop() {
+    use ployz_core::{CopyRotation, DeploymentLogId, RotationTarget};
+    let run = DeploymentLogId::parse("run").unwrap();
+    for (target, rotation, fenced) in [
+        (RotationTarget::Gone, CopyRotation::Out, true),
+        (RotationTarget::Gone, CopyRotation::Pending, false),
+        (RotationTarget::Stopped, CopyRotation::Out, false),
+        (RotationTarget::Held(run.clone()), CopyRotation::In, false),
+        (
+            RotationTarget::Held(run.clone()),
+            CopyRotation::Held(run),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            super::fences_on_stop(&target, &rotation),
+            fenced,
+            "{target:?} from {rotation:?}"
+        );
+    }
+}
 use crate::machine::{LocalMachine, LocalMachineError, LocalMachineStore, RecordOwner};
 use crate::storage::test_support::FakePlugin;
 
@@ -2760,6 +2783,114 @@ mod stopped_on_request {
             "shutdown released the record before the stopped copy was removed"
         );
         removal.await.unwrap().unwrap();
+        fixture.finish();
+    }
+
+    async fn gone_out(
+        fixture: &Fixture,
+        local: &LocalMachine,
+        drain: Drain,
+    ) -> tokio::task::JoinHandle<Result<EnsuredContainer, LocalMachineError>> {
+        fixture.sockets(&[(8080, "0A")]);
+        let run = ployz_core::DeploymentLogId::parse("run").unwrap();
+        for want in [
+            ContainerWant::Held {
+                container: ContainerLocator::Id(fixture.id),
+                run: run.clone(),
+                expect: None,
+                handoff: None,
+            },
+            ContainerWant::Out {
+                container: ContainerLocator::Id(fixture.id),
+                allow_empty: true,
+                expect: Some(ployz_core::CopyRotation::Held(run)),
+            },
+        ] {
+            ensure(&fixture.local, want).await;
+        }
+        let (local, id) = (local.clone(), fixture.id);
+        tokio::spawn(async move {
+            local
+                .ensure_full_access(ContainerWant::Gone {
+                    container: ContainerLocator::Id(id),
+                    drain,
+                    anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
+                })
+                .await
+        })
+    }
+
+    fn own_proxy_routing(
+        copy: ContainerId,
+    ) -> (
+        tokio::sync::watch::Sender<crate::ingress::PublishedRoutes>,
+        tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
+    ) {
+        let api = ployz_core::QualifiedService::new(
+            Namespace::parse("app").unwrap(),
+            ployz_core::ServiceName::parse("api").unwrap(),
+        );
+        tokio::sync::watch::channel(crate::ingress::PublishedRoutes {
+            with_door: Some(BTreeMap::from([(
+                api,
+                std::collections::BTreeSet::from([copy]),
+            )])),
+            ..crate::ingress::PublishedRoutes::default()
+        })
+    }
+
+    fn stop_sent(fixture: &Fixture) -> bool {
+        fixture
+            .fake
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, path)| *method == axum::http::Method::POST && path.contains("/stop"))
+    }
+
+    #[tokio::test]
+    async fn a_gone_of_an_out_copy_stops_once_its_own_proxy_dropped_it() {
+        let fixture = Fixture::start().await;
+        let (publish, published) = own_proxy_routing(fixture.id);
+        let local = fixture.local.clone().with_published_routes(published);
+        let mut parked = local.fence_parked.subscribe();
+
+        let removal = gone_out(&fixture, &local, Drain::FENCED).await;
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            parked.wait_for(|parked| *parked > 0),
+        )
+        .await
+        .expect("the drain waits on this Server's proxy past its floor")
+        .unwrap();
+        assert!(
+            !stop_sent(&fixture),
+            "the copy stopped while this Server's proxy still routed it"
+        );
+        publish.send_modify(|published| published.with_door = Some(BTreeMap::new()));
+
+        let removed = tokio::time::timeout(Duration::from_secs(10), removal)
+            .await
+            .expect("the removal ends once the proxy dropped the copy");
+        assert!(removed.unwrap().is_ok());
+        assert!(stop_sent(&fixture));
+        fixture.finish();
+    }
+
+    #[tokio::test]
+    async fn a_gone_whose_own_proxy_never_drops_the_copy_ends_at_the_cap() {
+        let fixture = Fixture::start().await;
+        let (_publish, published) = own_proxy_routing(fixture.id);
+        let local = fixture.local.clone().with_published_routes(published);
+
+        let removal = gone_out(&fixture, &local, Drain::try_from(1_500).unwrap()).await;
+
+        let removed = tokio::time::timeout(Duration::from_secs(10), removal)
+            .await
+            .expect("the removal ends at the drain's cap");
+        assert!(removed.unwrap().is_ok());
+        assert!(stop_sent(&fixture));
         fixture.finish();
     }
 

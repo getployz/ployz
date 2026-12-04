@@ -788,6 +788,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                                 of: ContainerLocator::Id(container('a')),
                             },
                             verified: None,
+                            rotation_written: false,
                         })
                     }
                     other @ (RpcRequestBody::DescribeContract(_)
@@ -1160,6 +1161,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                                 health: None,
                                 now: ContainerNow::Present(stopped.clone()),
                                 verified: None,
+                                rotation_written: false,
                             })
                         }
                         // Restoring v1 fails too, so the retry replans the candidate as a run.
@@ -1189,6 +1191,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                                     health: None,
                                     now: ContainerNow::Present(existing.clone()),
                                     verified: None,
+                                    rotation_written: false,
                                 })
                             } else {
                                 let mut candidate = observation(

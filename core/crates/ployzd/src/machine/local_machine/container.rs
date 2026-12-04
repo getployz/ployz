@@ -746,12 +746,16 @@ impl Installed {
             Ok(withdrawal) => withdrawal,
             Err(refused) => return Ok(Err(refused)),
         };
-        let spread = tokio::time::Instant::now() + WITHDRAWAL_PROPAGATION;
-        let _ = tokio::time::timeout(
-            drain.as_duration(),
-            self.until_idle(containers, container, spread),
-        )
-        .await;
+        let started = tokio::time::Instant::now();
+        let (spread, cap) = (
+            started + WITHDRAWAL_PROPAGATION,
+            started + drain.as_duration(),
+        );
+        if let Some(service) = guard.fenced_service(&observed) {
+            self.fence_once_own_proxy_dropped(containers, container, service, spread, cap)
+                .await?;
+        }
+        let _ = tokio::time::timeout_at(cap, self.until_idle(containers, container, spread)).await;
         if let Err(refused) = guard.drained().await? {
             return Ok(Err(refused));
         }
@@ -800,6 +804,40 @@ impl Installed {
                 .await?,
         )))
     }
+
+    async fn fence_once_own_proxy_dropped(
+        &self,
+        containers: &crate::docker::ContainerRuntime,
+        container: &ContainerId,
+        service: &QualifiedService,
+        spread: tokio::time::Instant,
+        cap: tokio::time::Instant,
+    ) -> Result<(), Error> {
+        let mut published = self.published_routes.clone();
+        let dropped = async {
+            tokio::time::sleep_until(spread).await;
+            let Some(published) = published.as_mut() else {
+                return;
+            };
+            while !own_proxy_dropped(Some(&mut *published), service, container) {
+                #[cfg(test)]
+                self.fence_parked.send_modify(|parked| *parked += 1);
+                if published.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        if tokio::time::timeout_at(cap, dropped).await.is_err()
+            && !own_proxy_dropped(published.as_mut(), service, container)
+        {
+            tracing::warn!("drain of {container} ended while this Server's proxy still routed it");
+        }
+        let turn = self.stop_turn(service).await?;
+        match containers.lifecycle().fence(&turn, container).await {
+            Err(crate::docker::Error::ContainerNotFound(_)) => Ok(()),
+            fenced => Ok(fenced?),
+        }
+    }
 }
 
 enum StopOutcome {
@@ -813,6 +851,27 @@ impl StopOutcome {
             Self::AlreadyStopped(observed) | Self::Stopped(observed) => observed,
         }
     }
+}
+
+fn fences_on_stop(target: &RotationTarget, rotation: &CopyRotation) -> bool {
+    *target == RotationTarget::Gone && *rotation == CopyRotation::Out
+}
+
+fn own_proxy_dropped(
+    published: Option<&mut tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
+    service: &QualifiedService,
+    copy: &ContainerId,
+) -> bool {
+    use ployz_decide::retired_fence::OwnProxy;
+    let Some(published) = published else {
+        return ployz_decide::retired_fence::own_proxy_dropped(OwnProxy::Absent, service, copy);
+    };
+    let published = published.borrow_and_update();
+    let own = match &published.with_door {
+        Some(dials) => OwnProxy::Dials(dials),
+        None => OwnProxy::Unconfirmed,
+    };
+    ployz_decide::retired_fence::own_proxy_dropped(own, service, copy)
 }
 
 /// Ends once Docker no longer runs `container`, read every [`STOP_POLL`]. A read that
@@ -1685,6 +1744,7 @@ impl LocalMachine {
                     now,
                     health: Some(health),
                     verified: None,
+                    rotation_written: false,
                 })
             }
             other => other,
@@ -1741,6 +1801,7 @@ impl LocalMachine {
                 now: ContainerNow::Present(proxy.now),
                 health: None,
                 verified: None,
+                rotation_written: false,
             }),
             (_, failure) => {
                 let message = failure.map_or_else(
@@ -1854,6 +1915,7 @@ impl LocalMachine {
             now: ContainerNow::Present(observed),
             health: Some(health),
             verified: None,
+            rotation_written: false,
         })
     }
 
@@ -2203,6 +2265,7 @@ impl LocalMachine {
                         now: redacted(now),
                         health: None,
                         verified: None,
+                        rotation_written: false,
                     },
                     Some(refusal) => EnsuredContainer::Refused {
                         now: redacted(now),
@@ -2342,6 +2405,7 @@ impl LocalMachine {
                 now,
                 health: None,
                 verified: None,
+                rotation_written: false,
             },
             Some(refusal) => EnsuredContainer::Refused { now, refusal },
         })
@@ -2682,6 +2746,7 @@ trait StopGuard {
 
     /// Whether a stop that ended a run records it.
     fn records(&self) -> bool;
+    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService>;
     /// Takes the copy out of ingress, held until the stop ends.
     async fn withdraw(&self, local: &Installed)
     -> Result<Result<Withdrawal, Self::Refusal>, Error>;
@@ -2709,6 +2774,10 @@ impl<'a> StopGuard for Fence<'a> {
 
     fn records(&self) -> bool {
         false
+    }
+
+    fn fenced_service(&self, _: &ContainerObservation) -> Option<&QualifiedService> {
+        None
     }
 
     /// Marked under the Service's claim shared, so a removal that took a replaced copy's
@@ -2813,6 +2882,10 @@ impl<'a> StopGuard for Leaving<'a> {
 
     fn records(&self) -> bool {
         matches!(self.departure, Departure::Stop(_))
+    }
+
+    fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
+        fences_on_stop(&self.departure.target(), observed.rotation()).then_some(self.service)
     }
 
     /// Marked under the Service's claim shared, as [`Fence`]'s is.

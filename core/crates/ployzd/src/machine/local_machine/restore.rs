@@ -250,6 +250,7 @@ impl LocalMachine {
                 now,
                 health: None,
                 verified: None,
+                rotation_written: false,
             },
             Some(why) => EnsuredContainer::Refused {
                 now,

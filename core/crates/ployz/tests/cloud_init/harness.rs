@@ -611,6 +611,7 @@ fn ensured(now: ContainerNow) -> Result<Response<OpaquePayload>, Status> {
         now,
         health: None,
         verified: None,
+        rotation_written: false,
     })
 }
 
