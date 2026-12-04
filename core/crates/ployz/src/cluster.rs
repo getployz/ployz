@@ -1786,6 +1786,12 @@ impl StreamRpc for op::BuildFree {
     const ENTRY_ONLY: bool = true;
 }
 
+impl StreamRpc for op::BuildSource {
+    const PATH: &'static str = op::BuildSource::PATH;
+    const CLIENT_STREAM: bool = true;
+    const ENTRY_ONLY: bool = true;
+}
+
 impl StreamRpc for op::Exec {
     const PATH: &'static str = op::Exec::PATH;
     const CLIENT_STREAM: bool = true;

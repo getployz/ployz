@@ -95,6 +95,7 @@ exit "$status"
             self.selected,
             None,
             CancellationToken::new(),
+            None,
             |_| {},
         )
         .await;

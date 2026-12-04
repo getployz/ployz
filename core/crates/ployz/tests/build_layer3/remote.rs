@@ -54,6 +54,7 @@ async fn remote_dockerfile_runs_on_selected_machine_and_bounds_abandoned_attempt
         selected,
         None,
         CancellationToken::new(),
+        None,
         |_| {},
     )
     .await
@@ -151,6 +152,7 @@ async fn remote_dockerfile_runs_on_selected_machine_and_bounds_abandoned_attempt
                 selected,
                 None,
                 cancellation,
+                None,
                 |event| {
                     let active = match &event {
                         Progress::Output(bytes) => {
@@ -351,6 +353,7 @@ async fn queue_upload_timeout_and_daemon_restart_discard_waiters_before_a_safe_b
             selected,
             None,
             CancellationToken::new(),
+            None,
             |_| {},
         ),
     )
@@ -538,6 +541,7 @@ async fn railpack_preparation_derives_machine_platforms() {
             preferred_machine: None,
             free: Default::default(),
             pins: BTreeMap::new(),
+            source: None,
         })
         .unwrap();
     let mut platforms = None;

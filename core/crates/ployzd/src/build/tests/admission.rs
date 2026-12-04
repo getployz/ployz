@@ -78,6 +78,7 @@ async fn running_build_finishes_after_build_acceptance_is_revoked() {
             fixture.machine.id,
             None,
             Default::default(),
+            None,
             |_| {}
         ),
         revoke,

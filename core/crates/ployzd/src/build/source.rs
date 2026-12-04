@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ployz_build::{
-    Stage,
+    Progress, Stage,
     checkout::Submission,
     preparation::{PreparationInput, prepare},
     remote::{self, Event, Input, Outcome, SourceBuild},
@@ -49,6 +49,12 @@ pub(crate) fn start(
             },
             _ => return finish(&events, "Build request ended before admission").await,
         };
+        // Reading the commit can outlast an admission wait, so the client hears it queued.
+        if let Ok(queued) = remote::encode(&Event::Progress(Progress::Stage(Stage::Queued)))
+            && events.send(Ok(queued)).await.is_err()
+        {
+            return;
+        }
         let source = request.source.clone();
         let (submission, checkout) = match captured(&local, request).await {
             Ok(captured) => captured,
@@ -81,11 +87,16 @@ pub(crate) fn start(
             Caller::Source(source),
         );
         while let Some(event) = built.next().await {
-            if let Ok(payload) = &event
-                && matches!(remote::decode(payload), Ok(Event::Admitted { .. }))
-                && let Some(admitted) = admitted.take()
-            {
-                let _ = admitted.send(());
+            if let Ok(payload) = &event {
+                match remote::decode(payload) {
+                    Ok(Event::Admitted { .. }) => {
+                        if let Some(admitted) = admitted.take() {
+                            let _ = admitted.send(());
+                        }
+                    }
+                    Ok(Event::Progress(Progress::Stage(Stage::Queued))) => continue,
+                    _ => {}
+                }
             }
             if events.send(event).await.is_err() {
                 return;

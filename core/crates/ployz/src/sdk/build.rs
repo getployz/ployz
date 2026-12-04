@@ -32,7 +32,17 @@ pub(super) async fn run(
     token: CancellationToken,
     reporter: Reporter,
 ) -> Result<BuildOutcome, RpcError> {
-    let captured = super::capture(input).await?;
+    let source = input.source.clone();
+    let mut captured = super::capture(input).await?;
+    // A source build serves only an image the Server built from that same source.
+    if let Some(source) = &source {
+        captured.reusable.retain(|built| {
+            built
+                .source
+                .as_ref()
+                .is_some_and(|built| built.source == source.source)
+        });
+    }
     // An uploaded Service without its source has no target: its receipt alone serves it.
     let services: std::collections::BTreeSet<_> = captured
         .fingerprints
@@ -54,6 +64,7 @@ pub(super) async fn run(
         captured.preference,
         admit_by,
         &token,
+        source.as_ref(),
         &|progress| reporter.report(progress),
     )
     .await;

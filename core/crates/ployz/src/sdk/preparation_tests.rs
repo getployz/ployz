@@ -75,6 +75,7 @@ fn input(root: &Path, snapshots: Vec<Value>) -> crate::sdk::PreparationInput {
         preferred_machine: None,
         free: Default::default(),
         pins: BTreeMap::new(),
+        source: None,
     }
 }
 
@@ -1167,7 +1168,10 @@ async fn builder_selection_filters_observations_without_using_service_policy_or_
     assert_eq!(
         crate::sdk::prepare::select_build_machine(
             &mut client,
-            (&build_targets(&["linux/amd64"]), ployz_build::Access::Full),
+            (
+                &build_targets(&["linux/amd64"]),
+                crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full)
+            ),
             &visible,
             Default::default(),
             &Default::default()
@@ -1196,7 +1200,10 @@ async fn builder_selection_reports_missing_capability() {
     let visible = client.machines().await.unwrap();
     let error = crate::sdk::prepare::select_build_machine(
         &mut client,
-        (&build_targets(&["linux/amd64"]), ployz_build::Access::Full),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full),
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1231,7 +1238,10 @@ async fn failed_builder_selection_records_why_each_machine_was_rejected_without_
     let visible = client.machines().await.unwrap();
     let selection = crate::sdk::prepare::select_build_machine(
         &mut client,
-        (&build_targets(&["linux/amd64"]), ployz_build::Access::Full),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full),
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1278,7 +1288,10 @@ async fn a_server_that_cant_build_says_why_and_what_to_do_without_dockers_words(
     let visible = client.machines().await.unwrap();
     let selection = crate::sdk::prepare::select_build_machine(
         &mut client,
-        (&build_targets(&["linux/amd64"]), ployz_build::Access::Full),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full),
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1320,7 +1333,10 @@ async fn a_machine_that_enforces_device_approval_is_rejected_by_saying_so() {
     let visible = client.machines().await.unwrap();
     let selection = crate::sdk::prepare::select_build_machine(
         &mut client,
-        (&build_targets(&["linux/amd64"]), ployz_build::Access::Full),
+        (
+            &build_targets(&["linux/amd64"]),
+            crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full),
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1358,7 +1374,10 @@ async fn builder_selection_requires_one_worker_for_every_command_target_before_u
     let visible = client.machines().await.unwrap();
     let selected = crate::sdk::prepare::select_build_machine(
         &mut client,
-        (&build_targets(&["linux/arm64"]), ployz_build::Access::Full),
+        (
+            &build_targets(&["linux/arm64"]),
+            crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full),
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1369,7 +1388,10 @@ async fn builder_selection_requires_one_worker_for_every_command_target_before_u
     let targets = build_targets(&["linux/amd64", "linux/arm64"]);
     let error = crate::sdk::prepare::select_build_machine(
         &mut client,
-        (&targets, ployz_build::Access::Full),
+        (
+            &targets,
+            crate::sdk::prepare::BuildRoute::Upload(ployz_build::Access::Full),
+        ),
         &visible,
         Default::default(),
         &Default::default(),
@@ -1583,6 +1605,7 @@ async fn sdk_reuses_unchanged_git_image_when_another_service_changes() {
         preferred_machine: None,
         free: Default::default(),
         pins: BTreeMap::new(),
+        source: None,
     };
     let first = session
         .prepare(input(deployment.clone(), BTreeMap::new(), "a".repeat(40)))
@@ -1788,6 +1811,7 @@ fn uploaded(root: &Path, with_source: bool) -> crate::sdk::PreparationInput {
         preferred_machine: None,
         free: Default::default(),
         pins: BTreeMap::new(),
+        source: None,
     }
 }
 
@@ -2456,6 +2480,7 @@ fn only_a_free_builds_receipt_serves_a_free_service() {
                 mac: serde_json::from_value(json!("0".repeat(64))).unwrap(),
             })
         }),
+        source: None,
     };
     for (free, receipt_free, reused) in [
         (true, false, false),

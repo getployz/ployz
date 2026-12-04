@@ -50,6 +50,7 @@ async fn ployz_build_pushes_into_a_machine_with_a_build_grant() {
             preferred_machine: None,
             free: Default::default(),
             pins: BTreeMap::new(),
+            source: None,
         })
         .unwrap()
         .finished()

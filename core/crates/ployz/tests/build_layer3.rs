@@ -181,6 +181,7 @@ async fn prepare(
             preferred_machine: None,
             free: Default::default(),
             pins: BTreeMap::new(),
+            source: None,
         })
         .unwrap()
         .finished()

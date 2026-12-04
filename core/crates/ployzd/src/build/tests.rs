@@ -585,6 +585,7 @@ async fn captured_build_crosses_owned_rpc_and_returns_only_remote_image_evidence
         fixture.machine.id,
         None,
         tokio_util::sync::CancellationToken::new(),
+        None,
         |event| events.lock().unwrap().push(event),
     )
     .await
@@ -636,6 +637,7 @@ async fn builds_at_once(fixture: &Fixture, count: usize) -> (Vec<bool>, String) 
             fixture.machine.id,
             None,
             Default::default(),
+            None,
             move |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     let _ = queued.try_send(());
@@ -757,6 +759,7 @@ async fn retained_build_images_do_not_block_same_machine_mutation() {
         fixture.machine.id,
         None,
         tokio_util::sync::CancellationToken::new(),
+        None,
         |_| {},
     )
     .await
@@ -808,6 +811,7 @@ async fn oversized_diagnostics_still_return_a_definite_terminal_failure() {
             fixture.machine.id,
             None,
             tokio_util::sync::CancellationToken::new(),
+            None,
             |_| {},
         )
         .await,
@@ -989,6 +993,7 @@ async fn active_cancellation_confirms_cleanup_or_quarantines_uncertain_terminati
                 fixture.machine.id,
                 None,
                 cancellation,
+                None,
                 |progress| {
                     if matches!(progress, Progress::Output(_)) {
                         cancel.cancel();
@@ -1088,6 +1093,7 @@ async fn terminal_failures_preserve_completed_images_and_uncertain_targets() {
                 fixture.machine.id,
                 None,
                 tokio_util::sync::CancellationToken::new(),
+                None,
                 |_| {},
             )
             .await,
@@ -1190,6 +1196,7 @@ async fn captured_client_cancels_in_queue_without_uploading() {
             fixture.machine.id,
             None,
             cancellation.clone(),
+            None,
             |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     cancellation.cancel();
@@ -1227,6 +1234,7 @@ async fn client_waits_past_connection_deadline_and_uploads_only_after_admission(
             selected,
             None,
             Default::default(),
+            None,
             |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     waiting.try_send(()).unwrap();
@@ -1310,6 +1318,7 @@ async fn dropping_completed_build_releases_only_its_temporary_tags() {
             fixture.machine.id,
             None,
             tokio_util::sync::CancellationToken::new(),
+            None,
             |_| {},
         )
         .await
@@ -1322,6 +1331,7 @@ async fn dropping_completed_build_releases_only_its_temporary_tags() {
                 fixture.machine.id,
                 None,
                 tokio_util::sync::CancellationToken::new(),
+                None,
                 |_| {},
             ),
         )
@@ -1369,6 +1379,7 @@ async fn a_sealed_value_opens_into_a_private_file_and_never_into_the_output() {
         fixture.machine.id,
         None,
         tokio_util::sync::CancellationToken::new(),
+        None,
         |progress| {
             if let Progress::Output(bytes) = progress {
                 output.lock().unwrap().extend(bytes);
@@ -1438,6 +1449,7 @@ async fn a_sealed_value_read_only_by_mount_builds_with_no_arg_override() {
         fixture.machine.id,
         None,
         tokio_util::sync::CancellationToken::new(),
+        None,
         |_| {},
     )
     .await
@@ -1478,6 +1490,7 @@ async fn a_failed_sealed_arg_build_removes_its_private_override() {
             fixture.machine.id,
             None,
             tokio_util::sync::CancellationToken::new(),
+            None,
             |_| {},
         )
         .await,
@@ -1525,6 +1538,7 @@ async fn a_cancelled_sealed_build_leaves_no_opened_file_even_in_a_retained_root(
                 fixture.machine.id,
                 None,
                 cancellation,
+                None,
                 |progress| {
                     if matches!(progress, Progress::Output(_)) {
                         cancel.cancel();
@@ -1616,6 +1630,7 @@ async fn a_build_whose_device_goes_before_its_upload_ends_opens_no_sealed_value(
         fixture.machine.id,
         None,
         Default::default(),
+        None,
         |progress| {
             // The client reports the upload stage once admitted, before it uploads.
             if matches!(progress, Progress::Stage(Stage::Upload))
@@ -1676,6 +1691,7 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
             fixture.machine.id,
             None,
             Default::default(),
+            None,
             |_| {}
         ),
         remove,
@@ -1710,6 +1726,7 @@ async fn a_queued_build_ends_with_its_device() {
             selected,
             None,
             Default::default(),
+            None,
             |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     queued.try_send(()).unwrap();
@@ -1772,6 +1789,7 @@ async fn a_removal_says_when_a_build_cannot_confirm_it_stopped() {
             fixture.machine.id,
             None,
             Default::default(),
+            None,
             |_| {}
         ),
         remove,
@@ -1806,6 +1824,7 @@ async fn a_build_that_ended_unconfirmed_before_its_removal_stays_reported_until_
         fixture.machine.id,
         None,
         Default::default(),
+        None,
         |_| {},
     )
     .await;
@@ -1862,6 +1881,7 @@ async fn a_sealed_value_this_machine_cannot_open_fails_closed_before_docker() {
                 fixture.machine.id,
                 None,
                 tokio_util::sync::CancellationToken::new(),
+                None,
                 |_| {},
             )
             .await,
@@ -1913,6 +1933,7 @@ async fn a_build_queues_behind_startup_cleanup_and_then_runs() {
             selected,
             None,
             Default::default(),
+            None,
             |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     waiting.try_send(()).unwrap();
@@ -2043,6 +2064,7 @@ async fn an_admission_recovering_a_slot_queues_and_holds_no_one_else_back() {
             fixture.machine.id,
             None,
             Default::default(),
+            None,
             |_| {},
         ),
     )
@@ -2098,6 +2120,7 @@ async fn a_build_waits_for_a_recovery_its_requester_left() {
             selected,
             None,
             Default::default(),
+            None,
             |event| {
                 if matches!(event, Progress::Stage(Stage::Queued)) {
                     queued.try_send(()).unwrap();

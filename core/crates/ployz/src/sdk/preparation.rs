@@ -61,6 +61,7 @@ pub(crate) fn receipts(
                         image: build.built.clone(),
                         machine_id: build.machine_id,
                         free: build.free.clone().map(Box::new),
+                        source: build.source.clone().map(Box::new),
                     }
                 }
             };
@@ -98,6 +99,7 @@ pub(crate) fn capture_opened(
                     placement: service.placement.clone(),
                     built: receipt.image.clone(),
                     free: receipt.free.as_deref().cloned(),
+                    source: receipt.source.as_deref().cloned(),
                     _retention: None,
                 })
         })

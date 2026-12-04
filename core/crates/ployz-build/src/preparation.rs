@@ -50,6 +50,10 @@ pub struct PreparationInput {
     /// it is lowered. Only a Store runner sets it.
     #[serde(skip)]
     pub pins: BTreeMap<ServiceName, String>,
+    /// The signed source the one Service builds from, which a Server reads from GitHub
+    /// and captures itself. Only a Store runner sets it.
+    #[serde(skip)]
+    pub source: Option<crate::remote::SourceBuild>,
 }
 
 /// Private build evidence, independent of deployment success or current image availability.
@@ -66,6 +70,10 @@ pub struct BuildReceipt {
     /// of it carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub free: Option<Box<ployz_core::FreeReceipt>>,
+    /// The answer a Server gave for the image when it built it from a signed source, which
+    /// a creation of it carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Box<ployz_core::authority::SourceBuilt>>,
 }
 
 impl BuildReceipt {
@@ -695,6 +703,7 @@ mod tests {
             preferred_machine: None,
             free: Default::default(),
             pins: BTreeMap::new(),
+            source: None,
         })
         .unwrap();
         assert!(captured.build.targets().next().is_none());
@@ -738,6 +747,7 @@ mod tests {
             preferred_machine: None,
             free: Default::default(),
             pins: BTreeMap::new(),
+            source: None,
         })
         .unwrap();
         assert!(captured.intent.options.removals.contains(&old));

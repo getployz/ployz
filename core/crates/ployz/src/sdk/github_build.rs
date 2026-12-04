@@ -1072,6 +1072,7 @@ pub async fn github_finish(
                             location: "build-grant".to_owned(),
                         },
                         free: None,
+                        source: None,
                     };
                     GithubEnd::Built {
                         receipt: serde_json::to_value(receipt).expect("a build receipt is JSON"),

@@ -6,7 +6,7 @@ use crate::connect::Client;
 use ployz_build::{
     Access, Progress, Stage, TIMING,
     checkout::Submission,
-    remote::{self, BuildBlocker, Event, Input, Outcome},
+    remote::{self, BuildBlocker, Event, Input, Outcome, SourceBuild},
 };
 use ployz_core::error_chain;
 use ployz_core::{MachineId, MachineTarget, op};
@@ -32,7 +32,7 @@ impl Client {
         let mut admitted = match open_and_admit(
             self,
             Input::Check(targets.to_vec()),
-            access,
+            Route::Build(access),
             machine_id,
             cancellation,
             &mut |_| {},
@@ -191,10 +191,17 @@ impl CapabilityCheckError {
     }
 }
 
+/// Which Build route a request opens.
+#[derive(Clone, Copy)]
+enum Route {
+    Build(Access),
+    Source,
+}
+
 async fn open_and_admit(
     client: &Client,
     request: Input,
-    access: Access,
+    route: Route,
     machine_id: MachineId,
     cancellation: &CancellationToken,
     progress: &mut impl FnMut(Progress),
@@ -208,20 +215,26 @@ async fn open_and_admit(
     sender.send(start).await.expect("request receiver is owned");
     let target = MachineTarget::from(&machine_id);
     let requests = ReceiverStream::new(receiver);
-    let capability = match access {
-        Access::Full => ployz_core::BUILD_CAPABILITY,
-        Access::Free => ployz_core::BUILD_FREE_CAPABILITY,
+    let capability = match route {
+        Route::Build(Access::Full) => ployz_core::BUILD_CAPABILITY,
+        Route::Build(Access::Free) => ployz_core::BUILD_FREE_CAPABILITY,
+        Route::Source => ployz_core::BUILD_SOURCE_CAPABILITY,
     };
     let opened = async {
-        match access {
-            Access::Full => {
+        match route {
+            Route::Build(Access::Full) => {
                 client
                     .open_stream::<op::Build>(Some(&target), requests)
                     .await
             }
-            Access::Free => {
+            Route::Build(Access::Free) => {
                 client
                     .open_stream::<op::BuildFree>(Some(&target), requests)
+                    .await
+            }
+            Route::Source => {
+                client
+                    .open_stream::<op::BuildSource>(Some(&target), requests)
                     .await
             }
         }
@@ -322,7 +335,7 @@ async fn execute_attempt(
     let admission = open_and_admit(
         client,
         Input::Start(submission.definition().clone()),
-        access,
+        Route::Build(access),
         machine_id,
         &cancellation,
         &mut progress,
@@ -411,6 +424,120 @@ async fn execute_attempt(
             )),
         },
         Err(failure) => Completion::Failed(failure),
+    }
+}
+
+/// How a source Build ended.
+pub(super) enum SourceCompletion {
+    /// The image, the Server's answer binding it to the source, and the stream that keeps
+    /// the image's temporary retention.
+    Built {
+        image: ployz_build::BuiltImage,
+        built: ployz_core::authority::SourceBuilt,
+        stream: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
+    },
+    Failed(RemoteBuildFailure),
+    Withdrawn,
+}
+
+/// Ask `machine_id` to build the signed source `request` names: it reads the commit from
+/// GitHub and captures it itself, so nothing is uploaded.
+pub(super) async fn execute_source(
+    request: SourceBuild,
+    target: ployz_build::Target,
+    client: &Client,
+    machine_id: MachineId,
+    admit_by: Option<tokio::time::Instant>,
+    cancellation: CancellationToken,
+    mut progress: impl FnMut(Progress),
+) -> SourceCompletion {
+    let mut evidence = ployz_build::WorkEvidence::new(std::slice::from_ref(&target));
+    let source = request.source.clone();
+    let admission = open_and_admit(
+        client,
+        Input::Source(Box::new(request)),
+        Route::Source,
+        machine_id,
+        &cancellation,
+        &mut progress,
+        &evidence,
+    );
+    let admitted = match admit_by {
+        None => admission.await,
+        Some(deadline) => tokio::select! {
+            biased;
+            admitted = admission => admitted,
+            () = tokio::time::sleep_until(deadline) => return SourceCompletion::Withdrawn,
+        },
+    };
+    let Admitted {
+        sender,
+        mut responses,
+        active_timeout,
+    } = match admitted {
+        Ok(admitted) => admitted,
+        Err(Refused { failure, .. }) => return SourceCompletion::Failed(failure),
+    };
+    let mut stage = Stage::Upload;
+    let mut cancelling = false;
+    let mut deadline = tokio::time::Instant::now() + TIMING.result_wait(active_timeout);
+    let outcome = loop {
+        tokio::select! {
+            result = responses.message() => match result {
+                Ok(Some(payload)) => match remote::decode::<Event>(&payload) {
+                    Ok(Event::Progress(event)) => {
+                        if let Progress::Stage(observed) = &event { stage = *observed; }
+                        evidence.observe(&event);
+                        progress(event);
+                    }
+                    Ok(Event::Finished(outcome)) => break outcome,
+                    _ => return SourceCompletion::Failed(unknown(stage, "invalid Build response; termination was not confirmed").with_work(evidence)),
+                },
+                Ok(None) => return SourceCompletion::Failed(unknown(stage, "Build stream ended without a result; termination was not confirmed").with_work(evidence)),
+                Err(status) => return SourceCompletion::Failed(unknown(stage, format!("{}; termination was not confirmed", disconnected(status))).with_work(evidence)),
+            },
+            () = cancellation.cancelled(), if !cancelling => {
+                cancelling = true;
+                deadline = tokio::time::Instant::now() + TIMING.termination_grace;
+                if send_cancellation(&sender).await.is_err() {
+                    return SourceCompletion::Failed(unknown(stage, "Build cancellation could not be delivered; termination was not confirmed").with_work(evidence));
+                }
+            },
+            () = tokio::time::sleep_until(deadline) => return SourceCompletion::Failed(unknown(stage, "Build response deadline expired; termination was not confirmed").with_work(evidence)),
+        }
+    };
+    match outcome {
+        Outcome::Source {
+            machine_id: built_on,
+            image,
+            built,
+        } if built_on == machine_id
+            && built.source == source
+            && ployz_core::authority::BuiltImageDigest::named_by(&image.reference)
+                == Some(built.image)
+            && !image.platforms.is_empty()
+            && image
+                .platforms
+                .iter()
+                .all(|platform| remote::linux_platform(platform)) =>
+        {
+            SourceCompletion::Built {
+                image,
+                built,
+                stream: Arc::new(Mutex::new(responses)),
+            }
+        }
+        outcome => SourceCompletion::Failed(
+            RemoteBuildFailure::try_from(outcome)
+                .map(|failure| failure.with_work(evidence.clone()))
+                .unwrap_or_else(|_| {
+                    unknown(
+                        Stage::Output,
+                        "Build result does not match the signed source",
+                    )
+                    .with_work(evidence)
+                }),
+        ),
     }
 }
 
@@ -730,7 +857,7 @@ mod tests {
         }) = open_and_admit(
             &client,
             Input::Check(Vec::new()),
-            Access::Full,
+            Route::Build(Access::Full),
             MachineId::random(),
             &CancellationToken::new(),
             &mut |_| {},

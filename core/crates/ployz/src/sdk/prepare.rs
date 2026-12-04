@@ -115,9 +115,17 @@ const UNEXPLAINED_CHECK: &str =
 /// Select the first capable observed Machine in [`rank`] order.
 /// # Errors
 /// Returns exhausted eligibility evidence.
+/// The Build route a Builder must answer: a captured upload at an Access, or a signed
+/// source it reads from GitHub itself.
+#[derive(Clone, Copy, Debug)]
+pub enum BuildRoute {
+    Upload(ployz_build::Access),
+    Source,
+}
+
 pub async fn select_build_machine(
     client: &mut crate::connect::Client,
-    (targets, access): (&[ployz_build::Target], ployz_build::Access),
+    (targets, route): (&[ployz_build::Target], BuildRoute),
     visible: &[MachineObservation],
     preference: BuildPreference,
     cancellation: &tokio_util::sync::CancellationToken,
@@ -165,9 +173,14 @@ pub async fn select_build_machine(
                     "answered as a different Machine",
                 ),
                 Ok(contract)
-                    if !contract.supports(match access {
-                        ployz_build::Access::Full => ployz_core::BUILD_CAPABILITY,
-                        ployz_build::Access::Free => ployz_core::BUILD_FREE_CAPABILITY,
+                    if !contract.supports(match route {
+                        BuildRoute::Upload(ployz_build::Access::Full) => {
+                            ployz_core::BUILD_CAPABILITY
+                        }
+                        BuildRoute::Upload(ployz_build::Access::Free) => {
+                            ployz_core::BUILD_FREE_CAPABILITY
+                        }
+                        BuildRoute::Source => ployz_core::BUILD_SOURCE_CAPABILITY,
                     }) =>
                 {
                     (
@@ -175,8 +188,24 @@ pub async fn select_build_machine(
                         "lacks the Build capability",
                     )
                 }
+                // The Server checks a source's platforms itself once it has read it.
+                Ok(_) if matches!(route, BuildRoute::Source) => {
+                    return Ok(SelectedBuilder {
+                        machine: machine.clone(),
+                        reason,
+                        rejections: reasons,
+                    });
+                }
                 Ok(_) => match client
-                    .check_build_capabilities(machine.id, targets, access, cancellation)
+                    .check_build_capabilities(
+                        machine.id,
+                        targets,
+                        match route {
+                            BuildRoute::Upload(access) => access,
+                            BuildRoute::Source => ployz_build::Access::Full,
+                        },
+                        cancellation,
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -373,6 +402,7 @@ pub async fn prepare(
         preference,
         None,
         cancellation,
+        None,
         &progress,
     )
     .await?;
@@ -428,6 +458,7 @@ pub(super) async fn build_images(
     preference: BuildPreference,
     admit_by: Option<tokio::time::Instant>,
     cancellation: &CancellationToken,
+    source: Option<&ployz_build::remote::SourceBuild>,
     progress: &impl Fn(Progress),
 ) -> Result<Vec<BuiltService>, PreparationError> {
     // Receipts with no captured target are uploads that came without source.
@@ -506,7 +537,13 @@ pub(super) async fn build_images(
     let selected = read(cancellation, async {
         select_build_machine(
             client,
-            (&targets, build.access()),
+            (
+                &targets,
+                match source {
+                    Some(_) => BuildRoute::Source,
+                    None => BuildRoute::Upload(build.access()),
+                },
+            ),
             &builders,
             preference,
             cancellation,
@@ -526,6 +563,7 @@ pub(super) async fn build_images(
             id,
             admit_by,
             cancellation.clone(),
+            source,
             |event| progress(Progress::Build(event)),
         )
         .await?,

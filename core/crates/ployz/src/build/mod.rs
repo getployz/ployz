@@ -152,6 +152,9 @@ pub struct BuiltService {
     /// The receipt a free Build's Server gave for the image, which an unsigned creation of
     /// it carries. None for a Full Build's image.
     pub free: Option<ployz_core::FreeReceipt>,
+    /// The Server's answer binding the image to the signed source it built it from, which
+    /// a creation of it carries. None for any other Build.
+    pub source: Option<ployz_core::authority::SourceBuilt>,
     /// Keeps the Build Machine's temporary image retention alive.
     pub(crate) _retention: Option<Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>>,
 }
@@ -164,6 +167,7 @@ impl PartialEq for BuiltService {
             && self.placement == other.placement
             && self.built == other.built
             && self.free == other.free
+            && self.source == other.source
     }
 }
 
@@ -198,6 +202,7 @@ pub async fn execute_remote_images(
     machine_id: MachineId,
     admit_by: Option<tokio::time::Instant>,
     cancellation: tokio_util::sync::CancellationToken,
+    source: Option<&ployz_build::remote::SourceBuild>,
     progress: impl Fn(Progress),
 ) -> Result<Vec<BuiltService>, Error> {
     let targets = build.to_targets();
@@ -216,6 +221,49 @@ pub async fn execute_remote_images(
         let image = captured.image().to_owned();
         let placement = captured.placement().clone();
         let target = captured.target().name.clone();
+        if let Some(request) = source.filter(|request| request.service == name) {
+            let request = ployz_build::remote::SourceBuild {
+                platforms: captured.target().platforms.clone(),
+                ..request.clone()
+            };
+            match remote::execute_source(
+                request,
+                captured.target().clone(),
+                client,
+                machine_id,
+                admit_by,
+                cancellation.clone(),
+                &progress,
+            )
+            .await
+            {
+                remote::SourceCompletion::Built {
+                    image: built,
+                    built: source_built,
+                    stream,
+                } => {
+                    work.0.insert(target, TargetEvidence::Image(built.clone()));
+                    completed.push(BuiltService {
+                        name,
+                        machine_id,
+                        image,
+                        placement,
+                        built,
+                        free: None,
+                        source: Some(source_built),
+                        _retention: Some(stream),
+                    });
+                }
+                remote::SourceCompletion::Failed(failure) => {
+                    if let Some(evidence) = failure.work().0.get(&target) {
+                        work.0.insert(target, evidence.clone());
+                    }
+                    return Err(failure.with_work(work).into());
+                }
+                remote::SourceCompletion::Withdrawn => return Err(Error::Withdrawn),
+            }
+            continue;
+        }
         let outcome = remote::execute(
             captured.submission(),
             client,
@@ -239,6 +287,7 @@ pub async fn execute_remote_images(
                     placement,
                     built,
                     free,
+                    source: None,
                     _retention: Some(stream),
                 });
             }
@@ -322,6 +371,7 @@ mod tests {
                 location: "unix:///var/run/docker.sock".into(),
             },
             free: None,
+            source: None,
             _retention: None,
         });
         bind(&mut intent, &builds).unwrap();
