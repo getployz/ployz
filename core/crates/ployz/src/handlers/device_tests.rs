@@ -755,7 +755,6 @@ async fn rm_reaches_a_server_admitted_by_one_that_joined_while_it_ran() {
     server.abort();
 }
 
-/// One `--connect` picks the entry, and the change still reaches every Member through it.
 #[tokio::test]
 async fn one_connect_reaches_every_member_through_its_entry() {
     let (client, sent, server) = removal_fleet(|_| (vec![key(1)], Vec::new())).await;
@@ -777,7 +776,6 @@ async fn one_connect_reaches_every_member_through_its_entry() {
     server.abort();
 }
 
-/// Through one `--connect`, a Member that joins while the change runs gets it too.
 #[tokio::test]
 async fn one_connect_follows_a_member_that_joins() {
     let (client, sent, server) = fleet(|_| (vec![key(1)], Vec::new()), 1).await;

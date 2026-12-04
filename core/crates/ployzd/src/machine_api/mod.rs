@@ -40,6 +40,7 @@ pub struct MachineApi {
     proxy: MachineProxy,
     machine_id: MachineId,
     service: local::MachineService,
+    takes_relays: bool,
 }
 
 /// Configure this Machine's Machine API before it becomes servable.
@@ -161,6 +162,7 @@ fn wrap(service: local::MachineService) -> MachineApi {
         proxy,
         machine_id,
         service,
+        takes_relays: true,
     }
 }
 
@@ -199,6 +201,14 @@ impl Service<http::Request<Body>> for MachineApi {
 }
 
 impl MachineApi {
+    /// This API on a listener the mesh firewall doesn't guard, where a relayed `SetDevice`
+    /// may come from anyone.
+    #[must_use]
+    pub fn refusing_relays(mut self) -> Self {
+        self.takes_relays = false;
+        self
+    }
+
     fn serve(
         &mut self,
         mut request: http::Request<Body>,
@@ -207,7 +217,7 @@ impl MachineApi {
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
         else {
-            return match refuse_local(&mut request) {
+            return match refuse_local(&mut request, self.takes_relays) {
                 None => self.proxy.call(request),
                 Some(refused) => Box::pin(async { Ok(refused) }),
             };
@@ -239,7 +249,10 @@ impl MachineApi {
 /// A daemon that advertises `ployz.machine.enforced.v1` never gives a mesh caller Full scope:
 /// only this Server's local socket and a Device's own connection make Full calls, which is
 /// what the trusted snapshot rests on.
-fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body>> {
+fn refuse_local(
+    request: &mut http::Request<Body>,
+    takes_relays: bool,
+) -> Option<http::Response<Body>> {
     let local = request
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
@@ -247,6 +260,7 @@ fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body
     let set_device = request.uri().path() == op::SetDevice::PATH;
     let headers = request.headers_mut();
     let relayed = !local
+        && takes_relays
         && set_device
         && headers.remove(ployz_core::LOCAL_RELAY_HEADER).is_some()
         && !headers.contains_key(ployz_core::CLOUD_ROUTED_HEADER);

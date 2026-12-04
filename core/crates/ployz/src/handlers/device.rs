@@ -684,10 +684,16 @@ pub(super) struct Reach {
 }
 
 impl Reach {
+    /// Whether a Full call through this CLI's routes reaches every Member: one route enters
+    /// the Cluster and its Server relays a `SetDevice` on to the rest.
+    fn through_entry(client: &Client) -> bool {
+        client.full_routes().single() || client.full_machines().is_empty()
+    }
+
     async fn full(client: &mut Client) -> Result<Self, Error> {
         let mut reach = Self::of(client).await?;
-        let direct = client.full_machines();
-        if !client.full_routes().single() && !direct.is_empty() {
+        if !Self::through_entry(client) {
+            let direct = client.full_machines();
             reach.silent.extend(
                 reach
                     .asked
@@ -796,7 +802,7 @@ impl Reach {
         })
         .await;
         let direct = client.full_machines();
-        let routed = client.full_routes().single() || direct.is_empty();
+        let routed = Self::through_entry(client);
         let mut joined = Self {
             asked: Vec::new(),
             silent: Vec::new(),

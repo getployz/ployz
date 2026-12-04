@@ -31,14 +31,14 @@ fn full(request: &http::Request<Body>) -> bool {
 #[test]
 fn a_set_device_from_the_local_socket_is_marked_for_peers() {
     let mut asked = request(op::SetDevice::PATH, true, &[]);
-    assert!(refuse_local(&mut asked).is_none());
+    assert!(refuse_local(&mut asked, true).is_none());
     assert!(asked.headers().contains_key(LOCAL_RELAY_HEADER));
 }
 
 #[test]
 fn a_peer_takes_a_relayed_set_device_at_full_scope() {
     let mut relayed = request(op::SetDevice::PATH, false, &[LOCAL_RELAY_HEADER]);
-    assert!(refuse_local(&mut relayed).is_none());
+    assert!(refuse_local(&mut relayed, true).is_none());
     assert!(full(&relayed));
     assert!(!relayed.headers().contains_key(LOCAL_RELAY_HEADER));
 }
@@ -50,11 +50,11 @@ fn a_relay_mark_lifts_nothing_cloud_routed_or_other_than_set_device() {
         false,
         &[LOCAL_RELAY_HEADER, CLOUD_ROUTED_HEADER],
     );
-    assert!(refuse_local(&mut routed).is_some());
+    assert!(refuse_local(&mut routed, true).is_some());
     let mut other = request(op::SetManagementClient::PATH, false, &[LOCAL_RELAY_HEADER]);
-    assert!(refuse_local(&mut other).is_some());
+    assert!(refuse_local(&mut other, true).is_some());
     let mut unmarked = request(op::SetDevice::PATH, false, &[]);
-    assert!(refuse_local(&mut unmarked).is_some());
+    assert!(refuse_local(&mut unmarked, true).is_some());
 }
 
 #[test]
@@ -64,6 +64,12 @@ fn an_operator_on_the_local_socket_relays_nothing() {
         true,
         &[OPERATOR_SCOPE_HEADER, LOCAL_RELAY_HEADER],
     );
-    let _ = refuse_local(&mut asked);
+    let _ = refuse_local(&mut asked, true);
     assert!(!asked.headers().contains_key(LOCAL_RELAY_HEADER));
+}
+
+#[test]
+fn a_listener_off_the_mesh_takes_no_relay() {
+    let mut relayed = request(op::SetDevice::PATH, false, &[LOCAL_RELAY_HEADER]);
+    assert!(refuse_local(&mut relayed, false).is_some());
 }

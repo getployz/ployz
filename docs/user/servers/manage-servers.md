@@ -389,7 +389,7 @@ A server checks these itself, whoever asks. Ployz Cloud carries a signature but 
 - **`exec`, `service port-forward` and approving devices.** These use a direct authenticated
   connection to each target server. A connection through the mesh has Operator access only,
   except that a server passes `device approve` and `device rm` from its own SSH or terminal on
-  to every other server. So root on any one server can approve a device on all of them. Neither
+  to every other server. So whoever controls any one server can approve a device on all of them. Neither
   goes on from a call Ployz Cloud routed.
 - **An exact release.** Only SSH, the server itself or an approved device can name an exact
   version to upgrade to. Ployz Cloud can name only `stable` or `beta`, and no server takes a

@@ -258,6 +258,7 @@ impl Daemon {
         };
         let mut network =
             NetworkPlane::start(&local_record, &config.data_dir, specs.clone()).await?;
+        let mesh_api = config.machine_api_address.is_none();
         let machine_api_listener = match config
             .machine_api_address
             .or_else(|| network.as_ref().map(NetworkPlane::machine_api_address))
@@ -371,6 +372,14 @@ impl Daemon {
             machine_api = machine_api.with_machines(link.view.clone());
         }
         let machine_api = machine_api.build();
+        let tcp_machine_api = EndsOnShutdown::new(
+            if mesh_api {
+                machine_api.clone()
+            } else {
+                machine_api.clone().refusing_relays()
+            },
+            shutdown.clone(),
+        );
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
@@ -443,7 +452,7 @@ impl Daemon {
                     optional_plane(machine_api_listener, &shutdown, |listener| async {
                         rpc_server()
                             .serve_with_incoming_shutdown(
-                                machine_api.clone(),
+                                tcp_machine_api.clone(),
                                 TcpListenerStream::new(listener),
                                 shutdown.clone().cancelled_owned(),
                             )
