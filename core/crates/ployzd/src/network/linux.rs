@@ -266,6 +266,16 @@ impl NetworkPlane {
 
     pub async fn cleanup(&mut self) -> Result<(), NetworkError> {
         let mut failures = Vec::new();
+        // The mesh goes first, so no Container's NAT66 reaches a peer while the fence comes down.
+        match wireguard_device_exists() {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Err(error) = self.wireguard.remove_interface() {
+                    failures.push(ployz_core::error_chain::inline(&error));
+                }
+            }
+            Err(error) => failures.push(ployz_core::error_chain::inline(&error)),
+        }
         if let Err(error) = remove_firewall(self.machine.subnet).await {
             failures.push(ployz_core::error_chain::inline(&error));
         }
@@ -277,11 +287,6 @@ impl NetworkPlane {
                 }
             }
             Err(error) => failures.push(ployz_core::error_chain::inline(&error)),
-        }
-        if wireguard_device_exists()?
-            && let Err(error) = self.wireguard.remove_interface()
-        {
-            failures.push(ployz_core::error_chain::inline(&error));
         }
         if failures.is_empty() {
             Ok(())
@@ -308,8 +313,8 @@ impl NetworkPlane {
     /// restored the bridge and its Containers before this start, and keeps them running.
     async fn rollback_start(&mut self, docker_created: bool, wireguard_created: bool) {
         if wireguard_created {
-            let _ = remove_firewall(self.machine.subnet).await;
             let _ = self.wireguard.remove_interface();
+            let _ = remove_firewall(self.machine.subnet).await;
         }
         if docker_created
             && self
