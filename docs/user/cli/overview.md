@@ -759,8 +759,12 @@ terminal never prompts either.
 A `ployz deploy` that nobody can be asked in does what your organization's
 [permissions](../account/permissions.md) decide for that login:
 
-- **allow**: it deploys. One that turns on or changes automatic deploys stops first and exits 4
-  with `allowed_needs_confirm`, because every later push to the branch deploys too: `This turns on automatic deploys: every push to main of acme/web builds and runs
+- **allow**: when an owner or admin set an allow rule for it, such as
+  `ployz permissions allow deploy --for full`, it deploys. Allowed only by Ployz's built-in rules,
+  it stops and exits 4 with `allowed_needs_confirm`: `You're allowed to do this. Continue with
+  --yes if that's what the user wants, or show this to the user first.` One that turns on or
+  changes automatic deploys always stops this way, because every later push to the branch deploys
+  too: `This turns on automatic deploys: every push to main of acme/web builds and runs
   web on your servers. You're allowed to do this. Continue with --yes if that's what the user wants,
   or show this to the user first. Nothing deployed.` It names the command with `--yes`.
 - **ask**: it prints the reason and a link a person approves with their passkey, and exits 4 with
@@ -773,7 +777,8 @@ Data only a person can approve, such as a volume mount that holds existing data,
 whatever the rules allow. A CI key or `ployz login --agent` never turns on automatic deploys
 itself: its deploy waits for a person's link, or for someone to turn on **Deploy every push** once.
 Check first with `ployz deploy --dry-run --json`: it adds `decision` (`allow`, `ask` or `deny`),
-`reason` and `automatic_deploys` (`creates`, `widens`, `renews` or `null`) to the plan. The
+`reason`, `rule`, `needs_yes` and `automatic_deploys` (`creates`, `widens`, `renews` or `null`) to
+the plan. The
 `review` tool gives an agent the same answer. At a terminal, turning on automatic deploys is part
 of the deploy's one question: `Deploy web to app, then every push to main of acme/web?` On Linux, nor does one at a terminal whose input has already ended,
 such as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it

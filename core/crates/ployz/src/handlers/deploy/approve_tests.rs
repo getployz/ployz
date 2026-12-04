@@ -711,6 +711,7 @@ fn decided(effect: Effect, organization_rule: Option<&str>) -> Decision {
         effect,
         reason: "Rule says so.".to_owned(),
         rule: None,
+        chosen: organization_rule.is_some(),
         organization_rule: organization_rule.map(str::to_owned),
     }
 }
@@ -719,7 +720,15 @@ fn decided(effect: Effect, organization_rule: Option<&str>) -> Decision {
 fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     let approved = [approved(&spec(PINNED))];
     let rule = pushes_to_web(&[]);
-    assert!(allowed(&decided(Effect::Allow, None)).is_ok());
+    assert!(allowed(&decided(Effect::Allow, Some("rule-1")), deploying()).is_ok());
+    let default = allowed(&decided(Effect::Allow, None), deploying())
+        .unwrap_err()
+        .report();
+    assert_eq!(
+        default.code.to_string(),
+        crate::ui::ALLOWED_NEEDS_CONFIRM,
+        "only an allow someone chose signs without --yes"
+    );
     assert!(headless((&approved, None), deploying()).is_ok());
 
     let standing = headless((&approved, Some((&rule, RuleChange::Creates))), deploying())
@@ -745,10 +754,12 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     assert_eq!(marked.code, ployz_core::RpcErrorCode::ConfirmationRequired);
     assert_eq!(marked.details.get("decision"), Some(&json!("ask")));
 
-    let ask = allowed(&decided(Effect::Ask, None)).unwrap_err().report();
+    let ask = allowed(&decided(Effect::Ask, None), deploying())
+        .unwrap_err()
+        .report();
     assert_eq!(ask.code, ployz_core::RpcErrorCode::ConfirmationRequired);
 
-    let deny = allowed(&decided(Effect::Deny, Some("rule-1")))
+    let deny = allowed(&decided(Effect::Deny, Some("rule-1")), deploying())
         .unwrap_err()
         .report();
     assert_eq!(crate::ui::exit_code(&deny.code), crate::ui::DENIED_EXIT);

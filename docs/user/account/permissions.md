@@ -83,9 +83,9 @@ environment's settings or with `ployz env protect`, not here.
   token's grant leaves out.
 
 A `ployz deploy` with nobody to ask, such as one an agent runs, acts on these rules without
-prompting: it deploys when they allow it, prints an approval link when they ask, and stops naming
-the rule when they deny it. One they allow that turns on automatic deploys still stops once and
-names `--yes`, so the agent continues or shows it to you first. `ployz deploy --dry-run --json`
+prompting. An allow rule you set for `deploy` lets it deploy; Ployz's built-in allow alone, or a
+deploy that turns on automatic deploys, stops once and names `--yes`, so the agent continues or
+shows it to you first. An ask prints an approval link, and a deny stops naming the rule. `ployz deploy --dry-run --json`
 answers before anything runs. See [When nobody is there to answer](../cli/overview.md#when-nobody-is-there-to-answer).
 
 An agent or a token can't change these rules, and none of them can loosen what asks before keys,

@@ -168,7 +168,10 @@ pub(in crate::handlers) fn sign(
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
     let plan = plan?;
     if unasked(matches) {
-        allowed(&decision(store, &plan.environment, &plan.changes)?)?;
+        allowed(
+            &decision(store, &plan.environment, &plan.changes)?,
+            store.again().switch("yes"),
+        )?;
     }
     let now = Timestamp::now();
     let seed = birth::seed();
@@ -650,10 +653,17 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
+const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's key. You're \
+     allowed to do this. Continue with --yes if that's what the user wants, or show this to the \
+     user first. To deploy without asking, an owner or admin allows it: ployz permissions allow \
+     deploy. Nothing deployed.";
+
 #[derive(Serialize)]
 pub(super) struct Preview {
     #[serde(flatten)]
     decision: Decision,
+    /// A headless run of it stops for `--yes`: an allow nobody chose, or a rule it signs.
+    needs_yes: bool,
     automatic_deploys: Option<RuleChange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pushes: Vec<String>,
@@ -666,6 +676,9 @@ impl Preview {
             self.decision.effect.as_str(),
             self.decision.said()
         ));
+        if self.needs_yes && self.decision.effect == Effect::Allow {
+            crate::ui::stream("Without a terminal it stops for --yes.");
+        }
         if let Some(change) = self.automatic_deploys
             && change.widens()
         {
@@ -709,6 +722,8 @@ pub(super) fn preview(
         decision = keyed_rule();
     }
     Ok(Preview {
+        needs_yes: decision.effect == Effect::Allow
+            && (!decision.chosen || automatic_deploys.is_some()),
         decision,
         automatic_deploys,
         pushes,
@@ -721,6 +736,7 @@ fn keyed_rule() -> Decision {
         reason: ployz_store::ONLY_A_PERSON_SIGNS_RULES.to_owned(),
         rule: None,
         organization_rule: None,
+        chosen: false,
     }
 }
 
@@ -746,9 +762,15 @@ fn decision(
     }
 }
 
-fn allowed(decision: &Decision) -> Result<(), Error> {
+fn allowed(decision: &Decision, yes: Rerun) -> Result<(), Error> {
     match decision.effect {
-        Effect::Allow => Ok(()),
+        Effect::Allow if decision.chosen => Ok(()),
+        Effect::Allow => Err(Error::detailed(
+            RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+            DEFAULT_ALLOW,
+            json!({ "decision": "allow", "rule": decision.rule }),
+        )
+        .hint(Hint::from(yes))),
         Effect::Ask => Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!("{} A person approves it by link.", decision.said()),

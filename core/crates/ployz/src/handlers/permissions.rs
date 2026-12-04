@@ -400,6 +400,10 @@ pub(super) struct Decision {
     pub(super) rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) organization_rule: Option<String>,
+    /// Allowed by a rule someone chose: an Organization rule, or a Config Store this
+    /// computer runs. A built-in allow is only the default.
+    #[serde(skip)]
+    pub(super) chosen: bool,
 }
 
 impl Decision {
@@ -409,6 +413,7 @@ impl Decision {
             reason: "This deploy is allowed: this computer runs its Config Store.".to_owned(),
             rule: None,
             organization_rule: None,
+            chosen: true,
         }
     }
 
@@ -453,6 +458,7 @@ pub(super) async fn deploy_decision(
         effect: outcome.effect,
         reason,
         rule: Some(format!("{} ({})", outcome.rule.id, outcome.rule.source)),
+        chosen: outcome.rule.source == "organization",
         organization_rule: (outcome.rule.source == "organization").then_some(outcome.rule.id),
     })
 }
