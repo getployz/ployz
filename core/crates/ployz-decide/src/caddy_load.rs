@@ -224,6 +224,10 @@ impl<I, A: Clone + Default> CaddyLoad<I, A> {
     }
 }
 
+/// Past this many copies of one Service in doubt, [`RouteEvidence::widened`] gives
+/// [`RouteEvidence::Unknown`] until a confirmed outcome settles it again.
+pub const POSSIBLY_IN_PER_SERVICE: usize = 1024;
+
 /// What the proxy may say it routes: a bound over every config its Caddy may run now and the
 /// Caddyfile a restart reads, per Service and copy. `S` names a Service and `C` a copy.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -272,6 +276,16 @@ impl<S: Ord + Clone, C: Ord + Clone> RouteEvidence<S, C> {
             for copy in copies {
                 known.entry(copy.clone()).or_insert(Routed::PossiblyIn);
             }
+        }
+        let overgrown = routes.values().any(|copies| {
+            copies
+                .values()
+                .filter(|routed| **routed == Routed::PossiblyIn)
+                .count()
+                > POSSIBLY_IN_PER_SERVICE
+        });
+        if overgrown {
+            return Self::Unknown;
         }
         Self::Bounded(routes)
     }
@@ -372,6 +386,19 @@ mod tests {
             applied,
             marker_after: Some(0),
         }
+    }
+
+    #[test]
+    fn evidence_widened_past_the_doubt_cap_is_unknown() {
+        let settled = RouteEvidence::<u8, usize>::Bounded(BTreeMap::new());
+        let at_cap = BTreeMap::from([(0_u8, (1..=POSSIBLY_IN_PER_SERVICE).collect())]);
+        let past_cap = BTreeMap::from([(0_u8, (1..=POSSIBLY_IN_PER_SERVICE + 1).collect())]);
+
+        assert!(matches!(
+            settled.clone().widened(&at_cap),
+            RouteEvidence::Bounded(_)
+        ));
+        assert_eq!(settled.widened(&past_cap), RouteEvidence::Unknown);
     }
 
     #[test]
