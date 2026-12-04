@@ -133,13 +133,11 @@ impl<'m> Store<'m> {
         }
     }
 
-    /// How Cloud hears this CLI. The in-process Store hears everyone as a person.
-    ///
     /// # Errors
     /// Returns a Cloud failure.
     pub(crate) fn heard(&self) -> Result<crate::cloud::account::Heard, Error> {
         match &self.backend {
-            Backend::Local(..) => Ok(crate::cloud::account::Heard::Person),
+            Backend::Local(..) => Ok(crate::cloud::account::Heard::Signer),
             Backend::Cloud(runtime, credential) => {
                 Ok(runtime.block_on(crate::cloud::account::heard(credential))?)
             }

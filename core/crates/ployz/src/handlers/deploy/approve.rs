@@ -81,10 +81,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// the Deploy for a person to approve, and a Server refuses what nobody approved. The
 /// Servers are asked while the Store plans.
 ///
-/// An agent key in `PLOYZ_KEY` signs nothing: Cloud holds its Deploy for a person, as any
-/// keyless caller's. An unclaimed Agent sandbox has no person, so there this computer's
-/// Device signs instead, the one its Servers took as their First Key. Any other CI or
-/// agent key always signs, with no person to ask, only an edit of
+/// A CI key or the agent login's key signs, with no person to ask, only an edit of
 /// the last version a person approved, as [`silent::sign`] says. Otherwise this computer's
 /// Device key signs Cloud's plan once the person says yes to the lines it shows, or with
 /// `--yes`, which is their yes given up front.
@@ -111,20 +108,20 @@ pub(in crate::handlers) fn sign(
         target: true,
         deployment: None,
     };
-    if let Some(key) = silent::key(matches)? {
-        let heard = (!crate::agent_login::acting())
-            .then(|| store.heard())
-            .transpose()?;
-        match heard {
-            Some(Heard::Agent) => return Ok(None),
-            Some(Heard::SandboxAgent) => {}
-            Some(Heard::Person) | None => {
-                silent::refuse_forget(matches)?;
-                silent::servers_ready(matches)?;
-                let plan = store.read(&plan_query)?;
-                return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
-            }
-        }
+    let silent_key = match silent::key(matches)? {
+        Some(key) if crate::agent_login::acting() => Some(key),
+        Some(key) => match store.heard()? {
+            Heard::Signer => Some(key),
+            Heard::Agent => return Ok(None),
+            Heard::SandboxAgent => None,
+        },
+        None => None,
+    };
+    if let Some(key) = silent_key {
+        silent::refuse_forget(matches)?;
+        silent::servers_ready(matches)?;
+        let plan = store.read(&plan_query)?;
+        return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
     }
     let key = crate::device::key::path(&super::super::config_path(matches)?);
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {

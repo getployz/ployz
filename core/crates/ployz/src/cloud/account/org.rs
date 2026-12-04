@@ -43,19 +43,13 @@ pub(super) struct Listed {
     unclaimed: bool,
 }
 
-/// How Cloud hears a credential.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
-    /// A person, or a CI key.
-    Person,
-    /// An agent acting for the people of its Organization, who say yes for it.
+    Signer,
     Agent,
-    /// The agent of an Agent sandbox nobody claimed: no person exists to say yes.
     SandboxAgent,
 }
 
-/// How Cloud hears `credential`.
-///
 /// # Errors
 ///
 /// Returns a Cloud failure.
@@ -64,7 +58,7 @@ pub(crate) async fn heard(credential: &Credential) -> Result<Heard, LoginError> 
     Ok(match (listed.via.as_deref(), listed.unclaimed) {
         (Some("agent"), true) => Heard::SandboxAgent,
         (Some("agent"), false) => Heard::Agent,
-        _ => Heard::Person,
+        _ => Heard::Signer,
     })
 }
 
