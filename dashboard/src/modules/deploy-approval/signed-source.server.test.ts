@@ -50,7 +50,8 @@ describe("sourceServices", () => {
 describe("deviceRuleCovers", () => {
   const source = (service: string, repository_id: number) => asTestDouble<RuleSourceView>()({ service, repository_id, branch: "main" });
   const sources = [source("web", 11), source("api", 12), source("worker", 13)];
-  const rule = (body: object): SavedRule => ({ rule: { body: JSON.stringify(body), signatures: [] }, births: {}, prior: null });
+  type BranchRuleBody = { readonly ended?: boolean; readonly source: { readonly repository_id: number; readonly branch: string }; readonly services: readonly { readonly name: string }[] };
+  const rule = (body: BranchRuleBody): SavedRule => ({ rule: { body: JSON.stringify(body), signatures: [] }, births: {}, prior: null });
   const signed = rule({ source: { repository_id: 11, branch: "main" }, services: [{ name: "web" }, { name: "worker" }] });
   const admits = (covered: readonly string[]) => admission({
     plan: { unsigned: [], sources: ["web", "api", "worker"], picks: [] }, servers: ready, source: undefined,
