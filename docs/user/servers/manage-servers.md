@@ -127,14 +127,15 @@ ployz device approve mmg42-klgyq-p3w7d-xa5re
 `approve` takes the code with or without dashes, in any case. The device must have run
 `ployz login` in the last 24 hours, and runs it again afterwards to start using the device.
 
-To approve your computer's own device, run this on your computer, once for each of your servers:
+To approve your computer's own device, run this on your computer, connecting to any one of your
+servers:
 
 ```sh
 ployz device approve --this-device --connect ssh://root@HOST
 ```
 
-It makes the device key if your computer has none and adds it to that one server only, and names
-the servers it left out. With
+It makes the device key if your computer has none and adds it to every server it reaches through
+that one. With
 `--connect`, the server's first key trusts only your computer and the server's SSH. Run on a
 server's own terminal, it refuses: a device made there would stay trusted after the server is
 gone.
