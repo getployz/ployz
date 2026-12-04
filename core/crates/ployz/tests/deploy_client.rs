@@ -1236,6 +1236,40 @@ async fn observing_a_server_that_answers_with_an_error_names_it_and_the_error() 
     server.abort();
 }
 
+/// A Server whose pool is missing lists none of its copies, so a removal that trusted
+/// that list would drop the Volume's record over data the pool still holds.
+#[tokio::test]
+async fn observing_a_server_whose_storage_pool_is_missing_refuses_the_removal_check() {
+    use ployz_core::{DockerVolumeName, StorageReading};
+    use ployz_store::ObservationStage;
+
+    let mut one = machine('a', "one");
+    one.machine.runtime.storage = Some(StorageReading {
+        storage: None,
+        observed_at_unix_seconds: 0,
+    });
+    let id = one.machine.id;
+    let (address, server) = listening(DeployService::new(one)).await;
+
+    let observed = ployz::sdk::observe_volumes(
+        vec![ployz::context::Connection::tcp(address)],
+        vec![DockerVolumeName::parse("shop-production_data").unwrap()],
+        None,
+    )
+    .await
+    .unwrap();
+
+    let failure = observed.failure.expect("the check refuses");
+    assert_eq!(failure.stage, ObservationStage::Answered { server: Some(id) });
+    assert!(
+        failure
+            .reason
+            .starts_with("The storage pool on one is missing"),
+        "{failure:?}"
+    );
+    server.abort();
+}
+
 #[tokio::test]
 async fn deletion_review_holds_a_mirror_slot_as_the_server_keeping_it() {
     use ployz_core::{CopyRole, DockerVolumeId, DockerVolumeName, ProvisionedCopy};

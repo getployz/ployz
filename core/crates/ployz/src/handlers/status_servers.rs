@@ -405,14 +405,7 @@ fn judge(
         services: Names::new(deployed, authored),
         pool_missing: machines
             .iter()
-            .filter(|observed| {
-                observed.invites_rpc()
-                    && observed
-                        .machine
-                        .runtime
-                        .storage
-                        .is_some_and(|reading| reading.storage.is_none())
-            })
+            .filter(|observed| observed.storage_pool_missing())
             .map(|observed| observed.machine.id)
             .collect(),
     };

@@ -573,6 +573,25 @@ impl Client {
         sought: Vec<DockerVolumeName>,
     ) -> Result<ployz_store::VolumeObservation, RpcError> {
         let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
+        // A Server without its pool lists none of its copies, so deleting by that list
+        // would drop a Volume whose data it still holds.
+        if !sought.is_empty()
+            && let Some(missing) = machines
+                .iter()
+                .find(|machine| machine.storage_pool_missing())
+        {
+            let name = &missing.machine.name;
+            return Ok(ployz_store::VolumeObservation::failed(
+                sought,
+                vec![missing.machine.id],
+                ployz_store::ObservationFailure::answered(
+                    Some(missing.machine.id),
+                    RpcError::unavailable(format!(
+                        "The storage pool on {name} is missing, so whether it holds this data is unknown. Reconnect its disk, or run zpool import on {name}, then deploy again"
+                    )),
+                ),
+            ));
+        }
         let inspector = self.clone();
         // Seeking nothing asks only who answers: storage holds nothing sought.
         let storage: &[MachineObservation] = match sought.is_empty() {
