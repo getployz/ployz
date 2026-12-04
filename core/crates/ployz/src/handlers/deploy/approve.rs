@@ -562,7 +562,7 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
         }
         for (index, mount) in summary.storage.iter().enumerate() {
             let data = if mount.fresh {
-                "new and empty"
+                "new"
             } else {
                 mount.data.as_str()
             };

@@ -362,9 +362,6 @@ fn a_rule_that_adds_a_mount_mints_it_and_prints_the_line() {
     );
 }
 
-/// A rule has no verified version to compare with, so every mount of existing data asks
-/// for a yes, even data from before births, which a person's Deploy would refuse here.
-/// A new Volume asks nothing.
 #[test]
 fn a_rule_asks_about_each_mount_of_existing_data() {
     let mut view: Value = view_json();

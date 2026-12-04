@@ -1,9 +1,5 @@
 //! A Volume's birth as the approver's client mints it, and the line a person reads for
 //! each mount before signing.
-//!
-//! The Config Store lists which Volumes a plan's specs mount for the first time. Only the
-//! signer mints, and only it says "a new volume": a birth Cloud relays in the spec
-//! reads as the data it names, whatever Cloud claims about it.
 
 use std::collections::BTreeMap;
 
@@ -583,9 +579,7 @@ impl Mounts<'_> {
         let name = mounted.volume.name;
         let called = self.volumes.get(name).map(|planned| planned.name.as_str());
         match mounted.volume.birth {
-            Some(birth) if self.minted.get(name) == Some(birth) => {
-                Shown::words("a new volume").and(witness)
-            }
+            Some(_) if self.is_minted(mounted) => Shown::words("a new volume").and(witness),
             Some(birth) => calls(
                 self.made(birth),
                 called.filter(|called| *called != birth.name),
