@@ -1,6 +1,6 @@
 # Networking (NET)
 
-How visitors and services reach each other: generated and custom domains, their certificates and status, the Ingress Proxy (Caddy) on each Server that takes web traffic, the Public Door and the Cloudflare Tunnel Door, Hosted DNS for generated domains, the private WireGuard network with its private DNS (`NAME.internal`, `NAME.NAMESPACE.CLUSTER.ployz.internal`), the container network fence around Volume holders, Cluster names and Tailscale Private Access. Verifiers start at `docs/user/services/domains.md` and `services/private-networking.md`, then `troubleshooting/app-not-reachable.md` for the refusals to provoke. Lab limits that shape most rows here: Hosted DNS is fake (`*.ployz.test`, throwaway CA), so a real certificate needs a real name (sslip.io on a Boat IPv6 host); Boat Machines are public on IPv6 only; Cloudflare and Tailscale need outside accounts. 0.3.19's CLI has no `ployz ingress`, `private-access`, `cluster name` or `device pin`.
+How visitors and services reach each other: generated and custom domains, their certificates and status, the Ingress Proxy (Caddy) on each Server that takes web traffic, the Public Door and the Cloudflare Tunnel Door, Hosted DNS for generated domains, the private WireGuard network with its private DNS (`NAME.internal`, `NAME.NAMESPACE.CLUSTER.ployz.internal`), Cluster names and Tailscale Private Access. Verifiers start at `docs/user/services/domains.md` and `services/private-networking.md`, then `troubleshooting/app-not-reachable.md` for the refusals to provoke. Lab limits that shape most rows here: Hosted DNS is fake (`*.ployz.test`, throwaway CA), so a real certificate needs a real name (sslip.io on a Boat IPv6 host); Boat Machines are public on IPv6 only; Cloudflare and Tailscale need outside accounts. 0.3.19's CLI has no `ployz ingress`, `private-access`, `cluster name` or `device pin`.
 
 ### NET-01 Generate a domain for a Service in the dashboard
 - **Surface:** dashboard
@@ -308,14 +308,14 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Compat:** none
 - **Docs:** services/private-networking.md#how-it-works
 
-### NET-35 Only signed containers reach a Service that holds a Volume
+### NET-35 Containers keep reaching each other across Servers through an upgrade from the volume fence
 - **Surface:** daemon
-- **Reach:** deploy `db` with a Volume from an approved device; deploy `free` with no sealed value and no Volume over `--connect ssh://` unsigned; `ployz exec free -- nc -zv db.internal 5432` and by address; repeat from a signed Service on another Server
-- **Proof:** the unsigned container's connection is refused, by name and by address; the signed one connects; a Service with no Volume takes connections from both; the 33rd signed Volume-holder container on one Server fails with `every signed data address on this Server's ployz network is taken`
+- **Reach:** on two Servers running 0.4.0-beta.5, deploy `db` with a Volume on one and `web` on the other; upgrade both; `ployz exec web -- nc -zv db.internal 5432` during and after
+- **Proof:** the connection opens throughout; `iptables -S` shows `-A DOCKER-USER -i ployz-wg -o ployz -j ACCEPT` first and no `PLOYZ-FENCE`, `PLOYZ-PREVIEW` or `PLOYZ-PV-*` chain; `ip6tables -S DOCKER-USER` has no `-i ployz -o ployz -j DROP`; `ployz-fence.service`, `docker.service.d/ployz-fence.conf` and `/var/lib/ployz/fence.rules` are gone; Docker never restarted
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
-- **Compat:** Server upgrade: until `ployz deploy --recreate` runs in every Environment, pre-upgrade containers keep their old reach; check the downgrade path with the fence present
-- **Docs:** services/private-networking.md#who-can-reach-a-service-that-holds-a-volume
+- **Compat:** Server upgrade from 0.4.0-beta.3 to beta.5; a Server still on those releases drops traffic from newer Servers' containers until it upgrades
+- **Docs:** services/private-networking.md#firewall
 
 ### NET-36 ping and raw sockets don't work inside a Service
 - **Surface:** daemon

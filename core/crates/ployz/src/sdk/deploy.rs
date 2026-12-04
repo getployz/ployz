@@ -133,11 +133,7 @@ impl PreparedDeploy {
         let (retained, census) = self.prep.lock().expect("prepared deploy lock").confirm()?;
         let cancel = session.inner.cancel.child_token();
         let (tx, rx) = mpsc::unbounded_channel();
-        let free = retained
-            .iter()
-            .filter_map(|built| Some((built.name.clone(), built.free.clone()?)))
-            .collect();
-        let mut approvals = crate::deploy::Approvals::signed(versions, rules).with_free(free);
+        let mut approvals = crate::deploy::Approvals::signed(versions, rules);
         for built in &retained {
             if let Some(source) = &built.source {
                 approvals.note_source_built(built.name.clone(), source.clone());

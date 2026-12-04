@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ts_rs::TS;
 
-use super::TargetNode;
 use crate::build::VerifiedClaim;
 use crate::error;
 use crate::id::{CommitSha, DeploymentId, EnvironmentId};
@@ -34,8 +33,7 @@ pub struct Pick {
     /// Each Service that runs its build, by the name it runs under: the builder, and each
     /// Service that runs its image.
     pub run_services: Vec<ServiceName>,
-    /// Whether the Deploy's tap signs a pick of it. Not for Services that run unsigned,
-    /// nor when an image a Server verified for this commit, under the rule as it stands,
+    /// Whether the Deploy's tap signs a pick of it. Not when an image a Server verified for this commit, under the rule as it stands,
     /// covers every Service that runs it.
     pub signs: bool,
     /// Whether the automatic deploy rule needs a new generation in the same tap: it is
@@ -53,21 +51,15 @@ pub(crate) struct Picked {
 
 pub(crate) fn picks(
     tx: &mut dyn Tx,
-    (environment, organization, namespace): (&EnvironmentId, &str, &Namespace),
+    (environment, namespace): (&EnvironmentId, &Namespace),
     saved: &SavedEnvironmentIntent,
-    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
+    target: &[RequestedServiceSpec],
     at: &BTreeMap<ServiceName, CommitSha>,
 ) -> Result<Vec<Picked>, RpcError> {
     if at.is_empty() {
         return Ok(Vec::new());
     }
     let stored = crate::auto_rule::stored(tx, environment)?;
-    let free = super::versions::free_builds(
-        tx,
-        (environment, organization, namespace),
-        saved,
-        (nodes, target),
-    )?;
     let shipped: BTreeSet<&ServiceName> = target.iter().map(|spec| &spec.name).collect();
     let mut picked: Vec<Picked> = Vec::new();
     for (named, commit) in at {
@@ -106,13 +98,11 @@ pub(crate) fn picks(
             .map_or_else(Vec::new, |rule| {
                 crate::auto_rule::approved(rule, namespace, saved, target)
             });
-        let unsigned = run_services.iter().all(|name| free.contains(name));
-        let refresh = !unsigned
-            && (rule
-                .as_ref()
-                .is_none_or(|rule| stale(rule) || !rule.builds_for(&builder, &run_services))
-                || !run_services.iter().all(|name| approved.contains(name)));
-        let reuse = match (&rule, body, unsigned || refresh) {
+        let refresh = rule
+            .as_ref()
+            .is_none_or(|rule| stale(rule) || !rule.builds_for(&builder, &run_services))
+            || !run_services.iter().all(|name| approved.contains(name));
+        let reuse = match (&rule, body, refresh) {
             (Some(rule), Some(body), false) => verified(
                 tx,
                 environment,
@@ -126,7 +116,7 @@ pub(crate) fn picks(
             pick: Pick {
                 running: running(tx, environment, producer)?,
                 auto_deploy: crate::policy::load(tx, environment, &producer.id)?.auto_deploy,
-                signs: !unsigned && reuse.is_none(),
+                signs: reuse.is_none(),
                 builder_service: builder,
                 commit: commit.clone(),
                 run_services,

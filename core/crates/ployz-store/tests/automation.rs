@@ -1945,13 +1945,18 @@ fn mount(store: &ConfigStore, who: &Actor, service: &str, id: u8) {
         .unwrap();
 }
 
-/// A Git Service that reaches no data builds free on a Server, so a Deploy of it needs
-/// no Source step and nobody's signature.
 #[test]
-fn a_git_service_that_reaches_no_data_needs_no_source_step() {
+fn a_git_service_that_reaches_no_data_needs_the_rule() {
+    use ployz_store::Needs;
     let (store, who) = shop();
-    assert_eq!(unsigned(&store, &who), []);
-    assert_eq!(sources(&store, &who, &[]), Vec::<String>::new());
+    assert_eq!(
+        unsigned(&store, &who),
+        [
+            ("web".to_owned(), Needs::Rule),
+            ("api".to_owned(), Needs::Rule)
+        ]
+    );
+    assert_eq!(sources(&store, &who, &[]), ["web", "api"]);
 }
 
 /// Cloud takes a Deploy's Source step only when it names each of these, so a Service
@@ -2002,7 +2007,13 @@ fn a_built_service_that_reaches_data_needs_a_build_its_rule_vouches_for() {
             },
         )
         .unwrap();
-    assert_eq!(unsigned(&store, &who), [("web".to_owned(), Needs::Rule)]);
+    assert_eq!(
+        unsigned(&store, &who),
+        [
+            ("web".to_owned(), Needs::Rule),
+            ("api".to_owned(), Needs::Rule)
+        ]
+    );
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
     // The rule approves web as it stands, but a person's Deploy builds nothing under it.
@@ -2118,26 +2129,6 @@ fn turning_auto_deploy_off_keeps_the_service_in_the_rule_a_tap_drafts() {
     assert!(
         names.contains(&"web") && names.contains(&"api"),
         "{names:?}"
-    );
-}
-
-/// A Service a rule deployed ran signed, so every Server keeps its name for a signed
-/// Container. Once the rule ends, a person's Deploy of it needs approval even though it
-/// reaches no data.
-#[test]
-fn a_service_a_rule_deployed_needs_approval_once_the_rule_ends() {
-    use ployz_store::Needs;
-    let (store, who) = shop();
-    publish(&store, &who);
-    assert_eq!(unsigned(&store, &who), []);
-    approve_rule(&store, &who, 1).unwrap();
-    end_rule(&store, &who, 2);
-    assert_eq!(
-        unsigned(&store, &who),
-        [
-            ("web".to_owned(), Needs::Rule),
-            ("api".to_owned(), Needs::Rule)
-        ]
     );
 }
 

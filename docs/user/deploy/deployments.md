@@ -91,7 +91,7 @@ Either way the service is removed from the environment. A replica on web-2 may s
 that server is back, until your next deploy of the whole environment removes it.
 
 To keep those other services, pick **Deploy, keep other services** in the bottom bar's **⋮** menu,
-or run `ployz deploy --no-prune` (`ployz up --no-prune` too). It still removes the services you
+or run `ployz deploy --no-prune`. It still removes the services you
 removed, and names each one it keeps, such as `postgres: running, not in this environment; kept.`
 
 Deploying only some services never removes another: after `ployz service rm big`,
@@ -271,8 +271,8 @@ so, check the clock on the device that signed it and on the server, for example 
 Ployz Cloud keeps every version you sign, and each deployment records the image each signed
 service ran. **Roll back** or **Redeploy** runs the images that deployment ran and sends their
 signatures, so every server runs them, even one that never ran that version, and even after
-the tag moved. A service that deployment ran unsigned runs the image its settings named
-then: a digest as written, or a tag as it points now. A deploy that changes only how many
+the tag moved. A service that deployment ran with no signature has none to send, so your
+servers refuse it. A deploy that changes only how many
 copies run, where they run or their CPU and memory limits runs the image the service last
 ran, with its signature, as long as your settings still name the same tag. Change anything else, such as a variable, and it runs the image your
 settings name now. Ployz Cloud can replay a version you signed, but it can't sign one.
@@ -415,7 +415,7 @@ a person deploys on a device again.
 ### Deploy with no key
 
 A deploy from a computer with no device key or `PLOYZ_KEY` doesn't queue unsigned. When your passkey can sign every service it leaves unsigned,
-`ployz deploy` and `ployz up` print a link to an approval page, and so does a coding agent's
+`ployz deploy` prints a link to an approval page, and so does a coding agent's
 deploy. Open it, check what it destroys and what changes, and tap once. The
 deploy then starts as whoever asked. See [Deploy without a key](../cli/overview.md#deploy-without-a-key)
 for how the CLI waits.
@@ -425,9 +425,9 @@ approves it as it stands, the page shows the rule too, and the same tap signs it
 builds that service, and later pushes to its branch deploy with no prompt. A deploy with only such
 services to sign still gets a link.
 
-A deploy from an upload, as `ployz up` sends one, either queues at once or waits for approval like
-any other deploy. Either way, it then fails at its build with
-`This server runs only builds an approved device starts.`
+Ployz Cloud refuses a deploy from an upload, as `ployz up` sends one, before anything uploads:
+nothing can approve an image before it's built. Push the code to Git and deploy it under an
+[automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) instead.
 
 Otherwise it's refused with what to do, and no link opens. A private tag needs its image written
 by digest. When Ployz
@@ -473,14 +473,14 @@ When one runs an older `ployz`, it changes nothing and names the server to upgra
 error: Upgrade web-1 first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.
 ```
 
-### After a server upgrade, deploy each service once
+### After a server upgrade, deploy each unsigned service once
 
-A server starts a container only from a deploy an approved device signed. A container made before the server upgraded has no record of one, so the server won't
-start it again. If a service stops, or a deploy that stops the old copy first fails, the old copy
-stays stopped. The line reads `Could not restore the old Container.`, and a start from the
-dashboard is refused too: `This container was made before this server's upgrade ...`. Deploy
-the service again with a current `ployz`, which signs it, and the new copy runs.
-Deploy each service once after you upgrade its server, so a restart never needs it.
+Containers already running keep starting, stopping and restarting after the upgrade. The next
+deploy of a service that ran unsigned asks for a signature, even one that only scales it down.
+Deploy each such service once: **Deploy** in the dashboard signs it, and so does `ployz deploy`.
+
+A container from a release that kept no record of who approved it won't start again, and a start
+says `This container was made before this server's upgrade ...`. Deploy that service again.
 
 Upgrading from 0.4.0-beta.2 or earlier, upgrade every server first, then deploy each environment
 once with your passkey or `ployz deploy`. That deploy restarts each service once, including ones
@@ -511,8 +511,8 @@ deploys.
 
 ### Deploy from the dashboard
 
-**Deploy** at the bottom of an environment asks for your passkey once for the services a
-server runs only signed. A dialog lists each service with what changes, and **Show** opens its
+**Deploy** at the bottom of an environment asks for your passkey once for the services it
+deploys. A dialog lists each service with what changes, and **Show** opens its
 image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
 tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
 
@@ -528,14 +528,8 @@ fold into one line. Lines that need your yes show under **Needs your yes**, abov
 approving says yes to them. A volume from before this version that nothing vouches for stops the
 deploy before it asks, with the same words as the CLI.
 
-These need no prompt:
-
-- A service that reaches no data: no sealed value, no volume, no login for its image, and nothing
-  of its server beyond a plain container. Once it has run from a signed deploy or an automatic
-  deploy rule, even one that has since ended, it asks like the rest: its name
-  [stays signed](../services/private-networking.md#good-to-know).
-- A version someone already signed: a change of only replicas, placement or limits, and a
-  rollback or redeploy of a signed deployment.
+A version someone already signed needs no prompt: a change of only replicas, placement or
+limits, and a rollback or redeploy of a signed deployment.
 
 Your servers must trust your passkey. Add it under **Account**, **Passkeys**. Before it asks,
 Deploy stops and says why, and deploys nothing, when:
@@ -562,15 +556,14 @@ If Ployz Cloud doesn't answer after you approve, the sheet says
 A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) stops at a service
 that needs your passkey. Deploy that service from the dashboard, then switch again.
 
-A server refuses a container that reaches data from any deploy no person signed, and says what
-the service reaches:
+A server refuses a container from any deploy nothing signed:
 
 ```
-This service mounts a volume, so this server runs it only from a deploy an approved device signed.
+Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule.
 ```
 
 The deployment page shows why, and what already runs keeps running. That covers an organization
-token, `ployz up`, a restore, a first deploy to a new server, and a redeploy or rollback of a
+token, a restore, a first deploy to a new server, and a redeploy or rollback of a
 deployment nobody signed, from its page or by [the agent](../account/agent-sidebar.md). Deploy
 from the dashboard, run `ployz deploy` on an approved device, or push under an
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push). Running
@@ -654,7 +647,7 @@ Work Ployz stopped because the deployment lost its runner reads **Interrupted**.
 another deployment takes the environment over, or when the runner stops reporting in time. The
 deployment then reads **Unknown**. A build reads **Interrupted** when its deployment ended, or lost
 its runner, before the build reported how it ended. Nothing says whether the build itself would
-have failed, so deploy again (`ployz up` for an upload) to build it.
+have failed, so deploy again to build it.
 
 To follow and inspect deployments from the CLI, see
 [Follow and inspect deployments](../cli/overview.md#follow-and-inspect-deployments).

@@ -101,16 +101,14 @@ version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-pu
   pushed since, so [deploy that commit](github.md#deploy-a-specific-commit) instead.
 - **Redeploy** and **Roll back** in the dashboard, `ployz deployment redeploy` and a redeploy by
   [the agent](../account/agent-sidebar.md) sign nothing. They send the signature Ployz Cloud
-  kept for each version that deployment ran, so a server runs a version a device signed, and
-  any service that reaches no data. It refuses any other container, and the deployment fails
-  without changing what runs.
+  kept for each version that deployment ran, so a server runs a version a device signed. It
+  refuses any other container, and the deployment fails without changing what runs.
 
 ## Forget older versions
 
 To retire the approvals of older versions, deploy the version you want with
 `ployz deploy --forget-older` on an approved device. It signs each version it ships marked to
-forget, and every server then refuses a new container of an older version of those services
-that opens a sealed value, mounts a volume, pulls its image with a login or reaches its server.
+forget, and every server then refuses a new container of an older version of those services.
 That includes the signatures Ployz Cloud kept, so **Redeploy** and **Roll back** to such an
 older version fail too.
 
@@ -123,9 +121,6 @@ service's older versions too, and runs the version it signed for it.
 
 - **Running containers keep running.** Forget only stops new ones. A stopped container that an
   older version made won't start again through Ployz when it needs that version's approval.
-- **An older version that reaches no data can still run.** A server runs a service with no
-  sealed value, no volume, no login for its image and nothing of its server without any
-  signature, so a forget doesn't stop it. A rollback to one still works.
 - **Every server is asked, not only the ones that run the service.** The command prints what
   each server did. A server that doesn't answer, refuses the forget, or runs a ployz too old to
   forget, is named, and the command exits 3. Run the same deploy again once it answers. A server that joins later takes

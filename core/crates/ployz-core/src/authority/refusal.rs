@@ -2,7 +2,6 @@
 
 use thiserror::Error;
 
-use super::admission::DataReach;
 use super::canonical::Timestamp;
 use super::keys::{Purpose, SigningPublicKey};
 use super::scope::KeyKind;
@@ -40,8 +39,8 @@ pub enum AuthorityRefusal {
         kind: KeyKind,
         volume: DockerVolumeName,
     },
-    #[error("the spec {reach}, and nothing signed it")]
-    NeedsSignature { reach: DataReach },
+    #[error("nothing signed the spec")]
+    NeedsSignature,
     /// No Device or rule signed the spec, but its Service has run signed in this Cluster,
     /// and such a name answers only for a signed Container.
     #[error("{service} has run signed, and nothing signed this spec")]

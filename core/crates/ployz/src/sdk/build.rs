@@ -169,11 +169,9 @@ async fn reuse(
         input.deployment,
         std::collections::BTreeMap::from([(spec.name.clone(), input.commit)]),
     )?;
-    // A Builder outside the Cluster builds only a Service that runs signed: only a Server
-    // makes a Free receipt, so a free Build's receipt never serves one here.
     if !fingerprints
         .get(&spec.name)
-        .is_some_and(|fingerprint| receipt.serves(fingerprint, false))
+        .is_some_and(|fingerprint| receipt.serves(fingerprint))
     {
         return Ok(None);
     }

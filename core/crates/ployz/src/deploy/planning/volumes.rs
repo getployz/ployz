@@ -544,13 +544,8 @@ impl VolumePlan<'_> {
             // must not hold it; its definitions still conflict with the applied ones.
             let applied = requested.iter().any(|applied| applied.name == spec.name);
             let result = (|| {
-                // A spec that mounts a Volume reaches data, so it never runs free.
-                let candidates = match super::placement_candidates(
-                    spec,
-                    &self.namespace,
-                    snapshot,
-                    &PlanOptions::default(),
-                ) {
+                let candidates = match super::placement_candidates(spec, &self.namespace, snapshot)
+                {
                     Ok(candidates) => candidates,
                     Err(_) if !applied => return Ok(()),
                     Err(error) => return Err(error),
@@ -1192,7 +1187,7 @@ fn volume_eligible_machine_ids(
     options: &PlanOptions,
 ) -> Result<Vec<MachineId>, PlanError> {
     plan.refuse_volume_conflicts(spec)?;
-    let mut machines = super::eligible_machines(spec, &plan.namespace, snapshot, options)?;
+    let mut machines = super::eligible_machines(spec, &plan.namespace, snapshot)?;
     super::Order::Legacy.apply(&mut machines, &plan.namespace, spec, options);
     planned_volume_constraints(spec, snapshot, plan, &mut machines)?;
     Ok(machines

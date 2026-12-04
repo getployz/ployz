@@ -40,11 +40,6 @@ pub struct PreparationInput {
     /// The Service's Preferred Machine, tried before any other Machine.
     #[serde(default)]
     pub preferred_machine: Option<ployz_core::MachineId>,
-    /// The Services, by runtime name, that build free: they run unsigned, so a Server
-    /// builds each with nothing secret and its image runs by the receipt that Server
-    /// gives. Only a receipt a free Build gave serves one, and only one serves it.
-    #[serde(default)]
-    pub free: std::collections::BTreeSet<ServiceName>,
     /// The content-addressed image each Service's tag runs as, written into its spec once
     /// it is lowered. Only a Store runner sets it.
     #[serde(skip)]
@@ -65,10 +60,6 @@ pub struct BuildReceipt {
     pub variables: BuildVariables,
     pub image: crate::BuiltImage,
     pub machine_id: ployz_core::MachineId,
-    /// The receipt a free Build's Server gave for the image, which an unsigned creation
-    /// of it carries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub free: Option<Box<ployz_core::FreeReceipt>>,
     /// The answer a Server gave for the image when it built it from a signed source, which
     /// a creation of it carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,14 +70,10 @@ pub struct BuildReceipt {
 
 impl BuildReceipt {
     /// Whether this receipt's image may run a Service now: the build read the inputs that
-    /// give `fingerprint`, its image holds a platform, and it is a free Build's exactly when
-    /// the Service builds `free`. A free Service runs only an image a free Build vouched
-    /// for, and one that runs signed never reuses one.
+    /// give `fingerprint` and its image holds a platform.
     #[must_use]
-    pub fn serves(&self, fingerprint: &str, free: bool) -> bool {
-        !self.image.platforms.is_empty()
-            && self.fingerprint == fingerprint
-            && self.free.is_some() == free
+    pub fn serves(&self, fingerprint: &str) -> bool {
+        !self.image.platforms.is_empty() && self.fingerprint == fingerprint
     }
 }
 
@@ -299,7 +286,6 @@ fn capture_frozen(
     }
     let intent = frozen.intent;
     let mut build = crate::checkout::capture(&intent, builds, opened).map_err(invalid)?;
-    build.build_free(&input.free);
     build.set_image_runners(frozen.builder_of);
     // The latest receipt names the warm Machine even when its image is stale.
     // ponytail: one preference per call; a multi-Service prepare builds on one
@@ -324,12 +310,7 @@ fn capture_frozen(
             .remove(&service.name)
             .unwrap_or_default()
             .into_iter()
-            .filter(|receipt| {
-                receipt.serves(
-                    &fingerprint(identity, service, &receipt.variables),
-                    input.free.contains(&service.name),
-                )
-            })
+            .filter(|receipt| receipt.serves(&fingerprint(identity, service, &receipt.variables)))
             .collect();
         if !matching.is_empty() {
             reused.insert(service.name.clone(), matching);
@@ -700,7 +681,6 @@ mod tests {
             build_receipts: BTreeMap::new(),
             build_index: 0,
             preferred_machine: None,
-            free: Default::default(),
             pins: BTreeMap::new(),
             source: None,
         })
@@ -744,7 +724,6 @@ mod tests {
             build_receipts: BTreeMap::new(),
             build_index: 0,
             preferred_machine: None,
-            free: Default::default(),
             pins: BTreeMap::new(),
             source: None,
         })

@@ -490,26 +490,6 @@ pub(crate) fn record(
             for (service, receipt) in &receipts {
                 save_receipt(tx, &stored.summary.environment_id, service, receipt)?;
             }
-            let saved = saved_at(tx, &stored.summary.environment_id, stored.summary.saved)?;
-            let mut free = receipts.clone();
-            for (builder, receipt) in &receipts {
-                let Some(built) =
-                    (saved.services.iter()).find(|s| s.config.private_dns == *builder)
-                else {
-                    continue;
-                };
-                for runner in (saved.services.iter()).filter(|service| {
-                    service.config.source.image_from() == Some(built.lineage_id.as_str())
-                }) {
-                    free.insert(runner.config.private_dns.clone(), receipt.clone());
-                }
-            }
-            let organization = organization(tx, &stored.summary.id)?;
-            super::versions::keep_free_receipts(
-                tx,
-                (organization.as_str(), stored.namespace()),
-                &free,
-            )?;
             Ok(receipt(stored))
         }
         RunEvidence::Build(report) => {
@@ -559,7 +539,7 @@ pub(crate) fn record(
                 Outcome::NotExecuted {
                     reason: format!(
                         "{names} has no source to build: its last upload is gone and no \
-                         image is left to reuse. Upload it again or add an image."
+                         image is left to reuse. Connect a repository or add an image."
                     ),
                     cause: Vec::new(),
                     needs_upload: services,

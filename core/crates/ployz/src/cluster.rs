@@ -65,15 +65,14 @@ pub(crate) use session::Refusal;
 use session::Session;
 
 /// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
-/// and the rule's proof that approve it, for an unsigned creation of a Free Build's
-/// image, that image's Free receipt.
+/// and the rule's proof that approve it, and for a Server's build of a signed source, its
+/// answer for that build.
 #[derive(Default)]
 pub struct Carried {
     /// A rule's proof, with the login of what's applied for a registry rule: one value, so
     /// no creation takes the rule without its login.
     pub rule: Option<ployz_core::authority::KeptRule>,
     pub versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
-    pub free: Option<ployz_core::FreeReceipt>,
     pub source_built: Option<ployz_core::authority::SourceBuilt>,
 }
 
@@ -1092,8 +1091,7 @@ impl Client {
             >,
     {
         // Boxed so a Deploy's nested ensure futures fit a test thread's stack.
-        let request =
-            Box::pin(self.ensure_request(&MachineTarget::from(machine_id), want, carry)).await?;
+        let request = Box::pin(self.ensure_request(want, carry)).await?;
         let payload = R::into_request(request)
             .encode()
             .map_err(|error| rpc_error(ConnectError::Codec(error)))?;
@@ -1102,11 +1100,8 @@ impl Client {
             .map_err(|error| answered_by(machine_id, error))
     }
 
-    /// The one place an `EnsureContainer` is built: it asks `carry` for what goes with
-    /// `want`. A creation that carries a Free receipt goes only to a Machine that takes one.
     async fn ensure_request(
         &self,
-        target: &MachineTarget,
         mut want: ContainerWant,
         carry: impl AsyncFnOnce(&ContainerWant) -> Carried,
     ) -> Result<EnsureContainerRequest, RpcError> {
@@ -1131,10 +1126,6 @@ impl Client {
             ..
         } = &mut want
         {
-            if carried.free.is_some() {
-                crate::build::admit_free(self, target, &new.slot.service).await?;
-            }
-            new.free_receipt = carried.free;
             new.source_built = carried.source_built;
         }
         Ok(EnsureContainerRequest {
@@ -1824,12 +1815,6 @@ pub(crate) trait StreamRpc {
 
 impl StreamRpc for op::Build {
     const PATH: &'static str = op::Build::PATH;
-    const CLIENT_STREAM: bool = true;
-    const ENTRY_ONLY: bool = true;
-}
-
-impl StreamRpc for op::BuildFree {
-    const PATH: &'static str = op::BuildFree::PATH;
     const CLIENT_STREAM: bool = true;
     const ENTRY_ONLY: bool = true;
 }

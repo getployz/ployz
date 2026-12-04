@@ -326,13 +326,6 @@ pub struct NewContainer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub replaces: Option<crate::ContainerId>,
-    /// The receipt a Free Build's Server gave for the image this creation runs. An
-    /// unsigned creation that carries one runs exactly that image, which must already be
-    /// on the Machine, and only when the receipt's MAC holds under the Cluster's Sealing
-    /// Key. A signed creation ignores it. An older Machine ignores it and pulls as before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub free_receipt: Option<crate::FreeReceipt>,
     /// A Server's answer for the source this creation's image was built from. A version
     /// that signs the source admits the creation when its MAC holds under the Cluster's
     /// Sealing Key and the creation runs exactly that image.

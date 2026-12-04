@@ -9,7 +9,7 @@ name first. The page opens on the card that failed, with its servers and logs. S
 
 ## Following a deploy in the CLI
 
-`ployz deploy` and `ployz up` show progress on stderr. On a terminal, the live block
+`ployz deploy` shows progress on stderr. On a terminal, the live block
 shows one row per Service, grouped under the depth at which it starts. The count on a
 row is Servers, not replicas. A deploy downloads each image only onto the Servers that run it,
 and a Service starts on a Server as soon as its own image is there, so one large image holds
@@ -34,7 +34,7 @@ deploy leaves old replicas running, the row reads like `switched 3/3, 2 left run
 summary adds `2 copies left running`; see
 [Old and new versions answer at once](#old-and-new-versions-answer-at-once). The block
 ends with a summary that counts the Servers involved. When a Service doesn't end up serving its
-new copies, `ployz deploy` and `ployz up` follow the summary with a line per Service on stdout,
+new copies, `ployz deploy` follows the summary with a line per Service on stdout,
 as `ployz deployment show` prints it, such as `a: serves its new copies`,
 `b: not switched to its new copies` and `c: not started`. In CI or redirected output, Ployz
 prints changes as lines and says `still waiting:` after 30 seconds without a change. To capture those lines through a pipe, use `ployz deploy 2>&1 | cat`.
@@ -67,11 +67,8 @@ configuration, such as two of your services claiming the same hostname, two serv
 depend on each other, or a service you asked to remove that your configuration still
 contains. Its message says what to change, and deploying again without a change fails the
 same way. A hostname another service still publishes keeps the retry, even when this
-deploy moves it: a deploy of that service can drop the hostname before you try again. A refused `ployz up` gets no `retry: ployz up` for the same
-reason. An image that won't pull offers `undo: ployz history undo N` to go back
-to the version before it, even when another Server's failure picked the `inspect:` line. A failed `ployz up` retries with `ployz up`, which uploads your fixed
-directory; `ployz deploy` would ship the last upload that built. `up` leaves out the `Open`
-lines when the deploy failed. When a newer deployment, such as a push, takes the place of the
+deploy moves it: a deploy of that service can drop the hostname before you try again. An image that won't pull offers `undo: ployz history undo N` to go back
+to the version before it, even when another Server's failure picked the `inspect:` line. When a newer deployment, such as a push, takes the place of the
 one you were following without shipping all of its services, the CLI says
 `Deployment #3 was superseded by #4 (push bbe4f9e).` and points at `ployz deployment show 4`.
 When a newer deploy takes over the environment while one running on your machine is still going,
@@ -518,7 +515,7 @@ answer the same way.
 
 Your connection moves less than about 17 KB/s (140 kbit/s), so the server's answers to the CLI's
 checks wait behind your upload or download for more than a minute, and the CLI gives up as if the
-server had stopped answering. It happens during `ployz up` and builds that upload your code, and
+server had stopped answering. It happens during builds that upload your code, and
 when a busy `ployz logs -f` waits on you, such as while you scroll it in `less`.
 
 Run the command again from a faster connection, such as a CI runner.
@@ -772,12 +769,11 @@ Cloud instead of your servers, and checks no disk.
 
 ## Deploy says a service has nothing to run
 
-`api has nothing to run yet: add an image, connect a repository, or run ployz up in its directory`
+`api has nothing to run yet: add an image or connect a repository`
 
 The service has no source, and its card shows **No source**. Ployz won't deploy the environment
 until it has one. Open its **Settings → Source** and click **GitHub repository** or **Container
-image**, or delete the service. A service you uploaded with `ployz up` has no source in a new
-copy: run `ployz up --env <copy>` from your app's directory.
+image**, or delete the service.
 
 ## My branch is now an environment of its own
 
@@ -786,38 +782,6 @@ of its own, copied from its old parent: its settings show **Copied from producti
 deployed and no data was deleted. Each value it read from a service of its parent, like the
 database's address, is now staged in it as a plain value. A value that needed one of the
 parent's secrets is **Not set**: choose **Set value** on it, then deploy.
-
-## My uploaded code is gone
-
-`api has no source to build: its last upload is gone and no image is left to reuse. Upload it again or add an image.`
-
-Ployz keeps a service's latest upload, up to 95 MiB, until you upload again or delete the service
-or its environment. You see this when that upload is gone and no image of it is left.
-
-Run `ployz up` again from your app's directory, or click **Add an image to api** on the
-deployment's page.
-
-## Deploy says a service must build again from an earlier upload
-
-`web must build again from an earlier upload than this Deployment's, and a Deployment builds from one upload. Deploy it on its own: ployz deploy web`
-
-You uploaded `api` and `web` separately, and a deploy of both changed something `web`'s build
-reads, such as one of its variables. Each service keeps its own upload, but one deploy builds from
-only one of them. Services that don't need a new build reuse their images, so this only stops when
-the service with the older upload must build again. Run the command it shows, and `web` builds
-from its own upload.
-
-## A waiting deploy says its upload is chosen when it starts
-
-`uploaded by nick, sha256 3f2a9c81b0d4 for now; chosen again when it starts`
-
-In Ployz Cloud: **Uploaded by nick for now; chosen again when it starts**
-
-A deploy without a new upload builds each service from the upload it last ran. If you deploy
-while another deployment is still running, yours waits, and which upload each service ran is
-known only once that one ends. When yours starts, its page and `ployz deployment show` show the
-upload it runs, which can differ from the one it showed while it waited. To ship the code in your
-directory instead, run `ployz up`.
 
 ## A volume change didn't finish when my deploy failed
 

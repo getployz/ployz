@@ -129,7 +129,6 @@ macro_rules! rpc_catalog {
                 RemoveVolume: (remove_volume, RemoveVolumeRequest, VolumeRemoved, REMOVE_VOLUME_CAPABILITY, "ployz.volume.remove.v1", Container, Operator),
                 RemoveVolumeExact: (remove_volume_exact, RemoveVolumeExactRequest, VolumeRemoved, REMOVE_VOLUME_EXACT_CAPABILITY, "ployz.volume.remove-exact.v1", Container, Operator),
                 PullImage: (pull_image, PullImageRequest, ImagePulled, PULL_IMAGE_CAPABILITY, "ployz.image.pull.v1", Container, Operator),
-                PullFreeImage: (pull_free_image, PullFreeImageRequest, ImagePulled, PULL_FREE_IMAGE_CAPABILITY, "ployz.image.pull-free.v1", Container, Operator),
                 PullImageFromMachine: (pull_image_from_machine, PullImageFromMachineRequest, ImagePulled, PULL_IMAGE_FROM_MACHINE_CAPABILITY, "ployz.image.pull-from-machine.v1", Container, Operator),
                 RestoreHandoff: (restore_handoff, RestoreHandoffRequest, HandoffsRestored, RESTORE_HANDOFF_CAPABILITY, "ployz.container.restore-handoff.v1", Container, Operator),
             }
@@ -140,7 +139,6 @@ macro_rules! rpc_catalog {
             bidi_streaming {
                 Exec: (exec, EXEC_CONTAINER_CAPABILITY, "ployz.container.exec.v1", Container, Full),
                 Build: (build, BUILD_CAPABILITY, "ployz.build.v1", Container, Operator),
-                BuildFree: (build_free, BUILD_FREE_CAPABILITY, "ployz.build.free.v1", Container, Operator),
                 BuildSource: (build_source, BUILD_SOURCE_CAPABILITY, "ployz.build.source.v1", Container, Operator),
             }
             capabilities {
@@ -173,8 +171,6 @@ macro_rules! rpc_catalog {
                 CERTIFICATE_POLICY_CAPABILITY: ("ployz.certificates.policy.v1", Always),
                 /// `Inspect` can report requested current local Machine storage evidence.
                 MACHINE_STORAGE_OBSERVATION_CAPABILITY: ("ployz.machine.storage-observation.v1", Always),
-                /// `Inspect`'s bridge capacity counts the free addresses in each part of the Machine Subnet.
-                BRIDGE_ADDRESS_PARTS_CAPABILITY: ("ployz.machine.bridge-address-parts.v1", Always),
                 /// The daemon refuses each RPC its caller's Management Scope does not reach.
                 MANAGEMENT_SCOPE_CAPABILITY: ("ployz.management.scope.v1", Always),
                 /// `RequestMachineUpgrade` takes an exact version no Release Channel resolves to only from a Full caller.
@@ -198,8 +194,6 @@ macro_rules! rpc_catalog {
                 SIGNED_VERSION_CAPABILITY: ("ployz.container.signed-version.v1", Always),
                 /// A signed version may be an unsigned step of a signed proposal bundle that rides in its envelope.
                 SIGNED_VERSION_PROPOSAL_CAPABILITY: ("ployz.container.signed-version.proposal.v1", Always),
-                /// `EnsureContainer` takes a Free Build's receipt and runs an unsigned creation's Container from exactly the image it names, once its MAC holds under the Cluster's Sealing Key.
-                FREE_RECEIPT_CAPABILITY: ("ployz.container.free-receipt.v1", Always),
                 /// `EnsureContainer` takes an automatic deploy rule with its image token and creates an Operator's Container under it only for the head's image built under the rule.
                 DEPLOY_RULE_CAPABILITY: ("ployz.container.deploy-rule.v1", Always),
                 /// `EnsureContainer` takes a registry automatic deploy rule, and creates an Operator's Container under it only from the image this Machine pulled itself from the rule's repository, by the digest the spec names.

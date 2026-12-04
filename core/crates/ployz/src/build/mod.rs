@@ -8,8 +8,6 @@ use ployz_build::{
 use ployz_core::{DeployIntent, MachineId, Placement, ServiceName};
 use thiserror::Error;
 
-mod free;
-pub(crate) use free::{admit_free, free_builders, free_destinations, takes_free_receipts};
 mod local;
 pub use local::{LocalImage, execute_local, export_local_cache};
 mod remote;
@@ -86,7 +84,6 @@ impl TryFrom<Outcome> for RemoteBuildFailure {
             }),
             outcome @ (Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
-            | Outcome::FreeImages { .. }
             | Outcome::Source { .. }
             | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
@@ -148,9 +145,6 @@ pub struct BuiltService {
     pub placement: Placement,
     /// The completed image, identified by content.
     pub built: BuiltImage,
-    /// The receipt a free Build's Server gave for the image, which an unsigned creation of
-    /// it carries. None for a Full Build's image.
-    pub free: Option<ployz_core::FreeReceipt>,
     /// The Server's answer binding the image to the signed source it built it from, which
     /// a creation of it carries. None for any other Build.
     pub source: Option<ployz_core::authority::SourceBuilt>,
@@ -166,7 +160,6 @@ impl PartialEq for BuiltService {
             && self.image == other.image
             && self.placement == other.placement
             && self.built == other.built
-            && self.free == other.free
             && self.source == other.source
             && self.rule_built == other.rule_built
     }
@@ -254,7 +247,6 @@ pub async fn execute_remote_images(
                         image,
                         placement,
                         built,
-                        free: None,
                         source,
                         rule_built,
                         _retention: Some(retention),
@@ -281,7 +273,7 @@ pub async fn execute_remote_images(
         .await;
         match outcome {
             remote::Completion::Images { images, stream } => {
-                let (built, free) = images
+                let built = images
                     .into_iter()
                     .next()
                     .expect("remote adapter validated the count");
@@ -292,7 +284,6 @@ pub async fn execute_remote_images(
                     image,
                     placement,
                     built,
-                    free,
                     source: None,
                     rule_built: None,
                     _retention: Some(stream),
@@ -310,19 +301,9 @@ pub async fn execute_remote_images(
     Ok(completed)
 }
 
-/// Use each Service's completed content for Containers and hooks. A tag
-/// overwritten by another Service or client cannot substitute its image. Each Service
-/// whose image runs by a Free receipt is planned only onto Servers that take one.
-///
 /// # Errors
 /// Rejects a completed image whose reference cannot name its content.
 pub(crate) fn bind(intent: &mut DeployIntent, builds: &[BuiltService]) -> Result<(), Error> {
-    intent.options.free.extend(
-        builds
-            .iter()
-            .filter(|build| build.free.is_some())
-            .map(|build| build.name.clone()),
-    );
     for service in &mut intent.target {
         if let Some(build) = builds.iter().find(|build| build.name == service.name) {
             service.container.image =
@@ -377,7 +358,6 @@ mod tests {
                 platforms: vec!["linux/amd64".into()],
                 location: "unix:///var/run/docker.sock".into(),
             },
-            free: None,
             source: None,
             rule_built: None,
             _retention: None,

@@ -434,11 +434,10 @@ impl ConfigStore {
         #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        let who = actor(organization, None)?;
+        actor(organization, None)?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
-        let kept = (Arc::clone(&self.store), who.organization);
-        to_json(ployz::sdk::move_choices_kept(connections, expect, kept, &service).await)
+        to_json(ployz::sdk::move_choices(connections, expect, &service).await)
     }
 
     /// What admits the start of a moved Volume's Service on its new Server

@@ -1101,10 +1101,7 @@ mod picks {
                     .get(usize::try_from(draw.below(5)).unwrap())
                     .copied()
                     .unwrap();
-                (
-                    server.machine.id,
-                    BridgeEndpointCapacity::new(free, 0, ployz_core::FreeAddresses::each(free)),
-                )
+                (server.machine.id, BridgeEndpointCapacity::new(free, 0))
             })
             .collect();
         web = match draw.below(3) {
@@ -1218,12 +1215,7 @@ mod picks {
         ];
         let capacity = machines
             .iter()
-            .map(|server| {
-                (
-                    server.machine.id,
-                    BridgeEndpointCapacity::new(8, 0, ployz_core::FreeAddresses::each(8)),
-                )
-            })
+            .map(|server| (server.machine.id, BridgeEndpointCapacity::new(8, 0)))
             .collect();
         let snapshot = DeploySnapshot {
             machines,

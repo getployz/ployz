@@ -30,7 +30,6 @@ mod peer_sent;
 mod placement;
 mod recovery;
 pub(crate) use peer_pull::ImageProxy;
-mod preview_fence;
 mod private_access;
 mod processes;
 mod spec_store;
@@ -107,9 +106,7 @@ pub const TUNNEL_NETWORK_NAME: &str = "ployz-tunnel";
 #[derive(Clone)]
 pub struct LocalDocker {
     client: Docker,
-    /// Serializes bridge endpoint creates, and holds the last bridge address handed out
-    /// in each part.
-    endpoint_creates: Arc<Mutex<crate::network::bridge::address::Handed>>,
+    handed: Arc<Mutex<crate::network::bridge::address::Handed>>,
     /// Counts container creates, so a stranded ingress retry can tell a newer
     /// container may have appeared since its scan, or be appearing still.
     creates: Arc<Creates>,
@@ -191,7 +188,7 @@ impl LocalDocker {
     fn from_client(client: Docker, host: String) -> Self {
         Self {
             client,
-            endpoint_creates: Arc::default(),
+            handed: Arc::default(),
             creates: Arc::default(),
             peer_pulls: Arc::new(peer_pull::PeerPulls::new("docker".into(), host, None)),
             flights: crate::docker_image::Flights::default(),
@@ -1700,12 +1697,8 @@ pub enum Error {
     /// A sealed registry login this Machine won't pull with.
     #[error("this Server won't pull the image with its registry login")]
     RegistryLogin(#[from] crate::docker_image::LoginRefused),
-    /// A spec nothing signed names an image this Machine cannot pull itself with no login.
-    #[error("nothing signed this Service, so its image must be public")]
-    UnsignedImage(#[source] crate::docker_image::UnsignedImage),
-    /// A spec nothing signed carries a Free receipt this Machine won't run.
-    #[error("nothing signed this Service, and this Server won't run its free Build's image")]
-    FreeImage(#[source] crate::docker_image::FreeImageRefusal),
+    #[error("nothing signed this Service")]
+    Unsigned,
     /// A Container was about to be made from a spec nothing admitted.
     #[error("this Server did not admit the spec")]
     NotAdmitted,
@@ -1821,8 +1814,7 @@ impl Error {
             | Self::IngressHolderNotRunning
             | Self::TunnelOriginNotRunning
             | Self::UnrecognizedNetwork
-            | Self::UnsignedImage(_)
-            | Self::FreeImage(_)
+            | Self::Unsigned
             | Self::RegistryLogin(_)
             | Self::NotAdmitted
             | Self::Unadmitted(_)

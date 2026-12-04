@@ -1145,7 +1145,6 @@ pub async fn github_finish(
                             platforms: platforms.to_vec(),
                             location: "build-grant".to_owned(),
                         },
-                        free: None,
                         source: None,
                         rule_built: None,
                     };

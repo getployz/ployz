@@ -282,32 +282,15 @@ pub(crate) fn uploads_of(
 /// The Git Services `stored` builds, with the Builders each tries.
 pub(crate) fn sources_of(tx: &mut dyn Tx, stored: &Stored) -> Result<Vec<GitSource>, RpcError> {
     let saved = deployment::saved_at(tx, &stored.summary.environment_id, stored.summary.saved)?;
-    // A Deployment that doesn't lower fails its claim; until then its builds route as any.
-    let target = match deployment::lowered(tx, stored, &saved) {
-        Ok(lowered) => lowered.intent.target,
-        Err(refused) if refused.code == ployz_core::RpcErrorCode::InvalidArgument => Vec::new(),
-        Err(error) => return Err(error),
-    };
-    routed(tx, stored, &saved, &target)
+    routed(tx, stored, &saved)
 }
 
 pub(crate) fn routed(
     tx: &mut dyn Tx,
     stored: &Stored,
     saved: &ployz_core::config::SavedEnvironmentIntent,
-    target: &[ployz_core::RequestedServiceSpec],
 ) -> Result<Vec<GitSource>, RpcError> {
     let organization = deployment::organization(tx, &stored.summary.id)?;
-    let free = deployment::versions::free_builds(
-        tx,
-        (
-            &stored.summary.environment_id,
-            organization.as_str(),
-            stored.namespace(),
-        ),
-        saved,
-        (&stored.nodes, target),
-    )?;
     let signed = deployment::versions::signed_sources(tx, &stored.summary.id)?;
     let mut sources = Vec::new();
     for (id, mut source) in git_sources(tx, stored, saved)? {
@@ -331,11 +314,6 @@ pub(crate) fn routed(
             source
                 .builders
                 .retain(|builder| *builder == Builder::Github);
-        }
-        // A free Build runs only where its image's receipt is made: on a Server, whatever
-        // the Build Order says, as an upload's does.
-        if free.contains(&source.service) {
-            source.builders = vec![Builder::Servers];
         }
         sources.push(source);
     }

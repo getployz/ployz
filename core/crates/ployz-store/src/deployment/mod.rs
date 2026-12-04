@@ -815,10 +815,6 @@ pub struct Claimed {
     /// off for good, which its home Server closes rather than its Volumes being deleted
     /// one by one. None for any other Deployment, a preview's shut down included.
     pub closes: Option<Namespace>,
-    /// Each Service it builds whose build is a free Build, by runtime name: it runs
-    /// unsigned, so a Server builds it with nothing secret and its image runs by the
-    /// receipt that Server gives.
-    pub free: BTreeSet<ServiceName>,
     pub admitted_prune: ployz_core::AdmittedPrune,
 }
 

@@ -840,7 +840,6 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::PruneImages(_)
                     | RpcRequestBody::EnsureImageIngest(_)
                     | RpcRequestBody::PullImage(_)
-                    | RpcRequestBody::PullFreeImage(_)
                     | RpcRequestBody::PullImageFromMachine(_)
                     | RpcRequestBody::RestoreHandoff(_)
                     | RpcRequestBody::AwaitPeerPullSent(_)
@@ -1140,7 +1139,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                         complete: true,
                         down: Default::default(),
                     }),
-                    RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_) => {
+                    RpcRequestBody::PullImage(_) => {
                         RpcResponse::from(ployz_core::ImagePulled::default())
                     }
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
@@ -1226,7 +1225,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
         containers: state.lock().unwrap().clone(),
         capacity: Some(BTreeMap::from([(
             target.id,
-            BridgeEndpointCapacity::new(2, used, ployz_core::FreeAddresses::each(2)),
+            BridgeEndpointCapacity::new(2, used),
         )])),
         ..Default::default()
     };
@@ -1277,7 +1276,6 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
                 source_built: None,
             }),
             rotation: RunRotation::Pending,

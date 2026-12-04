@@ -452,17 +452,15 @@ pub async fn move_copy_kept(
 }
 
 /// Every Server holding a copy of `service` (`namespace/name`) the Engine would move, and
-/// where each copy could go now, read over `connections` with the signed versions `store`
-/// keeps for `organization`, as a move checks them. Nothing moves.
+/// where each copy could go now, read over `connections`. Nothing moves.
 ///
 /// # Errors
 /// Returns `invalid_argument` for no `connections` or a malformed `service`, the
 /// connection's error when no Server can be reached, or the refusal that holds for every
 /// Server: the Service isn't found or stays where it is.
-pub async fn move_choices_kept(
+pub async fn move_choices(
     connections: Vec<Connection>,
     expect: Option<crate::connect::ClusterExpectation>,
-    (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
     service: &str,
 ) -> Result<Vec<crate::service_move::MoveSource>, RpcError> {
     let service = ployz_core::QualifiedService::parse(service)
@@ -473,14 +471,12 @@ pub async fn move_choices_kept(
         expect,
     )
     .await?;
-    let approvals =
-        crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
     let choices = match session.client() {
         Ok(mut client) => {
             session
                 .until_closed(async {
                     client
-                        .move_choices(&(&service).into(), approvals)
+                        .move_choices(&(&service).into())
                         .await
                         .map_err(RpcError::from)
                 })

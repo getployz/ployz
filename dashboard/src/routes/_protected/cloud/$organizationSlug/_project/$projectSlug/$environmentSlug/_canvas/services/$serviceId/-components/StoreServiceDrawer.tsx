@@ -635,7 +635,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
   if (state.source === "uploaded") {
     return (
       <SettingsRow label="Uploaded" commit="none"
-        hint={<>Uploaded from a directory with <code>ployz up</code>; run it again there to ship new code.</>} />
+        hint="Connect a repository or add an image to ship new code." />
     );
   }
 

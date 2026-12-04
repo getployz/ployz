@@ -10,7 +10,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::{
-    Access, Output, Target,
+    Output, Target,
     remote::{Definition, Input, InputError, SealedFiles},
 };
 use inputs::BuildInputs;
@@ -105,8 +105,6 @@ pub struct CapturedTarget {
     build_method: BuildMethod,
     retained_tag: String,
     inputs: BuildInputs,
-    /// Whether it builds free: with nothing secret, its image loaded under no name.
-    access: Access,
 }
 
 impl CapturedTarget {
@@ -136,24 +134,18 @@ impl CapturedTarget {
         self.inputs.root()
     }
 
-    /// This target as the Build protocol carries it to a Builder. A free Build's Server
-    /// loads its image under no name, so it retains no tag.
+    /// This target as the Build protocol carries it to a Builder.
     #[must_use]
     pub fn submission(self) -> Submission {
-        let retained_tags = match self.access {
-            Access::Full => vec![self.retained_tag],
-            Access::Free => Vec::new(),
-        };
         Submission {
             definition: Definition {
-                retained_tags,
+                retained_tags: vec![self.retained_tag],
                 targets: vec![self.target],
                 image_contexts: BTreeMap::new(),
                 output: Output::Load,
                 no_cache: false,
                 pull: false,
             },
-            access: self.access,
             inputs: self.inputs,
         }
     }
@@ -164,7 +156,6 @@ impl CapturedTarget {
 /// [`Input::Finish`].
 pub struct Submission {
     definition: Definition,
-    access: Access,
     inputs: BuildInputs,
 }
 
@@ -174,28 +165,14 @@ impl Submission {
         &self.definition
     }
 
-    #[must_use]
-    pub fn access(&self) -> Access {
-        self.access
-    }
-
-    /// Check the capture is one a Builder takes for its access. The Builder opens the
-    /// Sealed values; here their files are named, not present. A free Build's capture
-    /// drops its registry configuration first.
+    /// Check the capture is one a Builder takes. The Builder opens the Sealed values;
+    /// here their files are named, not present.
     ///
     /// # Errors
     /// Names what the Builder would refuse.
     pub fn check(&self) -> Result<(), InputError> {
-        let files = match self.access {
-            Access::Full => SealedFiles::Pending,
-            Access::Free => {
-                self.inputs
-                    .without_registry_config()
-                    .map_err(|error| error.to_string())?;
-                SealedFiles::Free
-            }
-        };
-        crate::remote::validate_capture(self.inputs.root(), &self.definition, files).map(drop)
+        crate::remote::validate_capture(self.inputs.root(), &self.definition, SealedFiles::Pending)
+            .map(drop)
     }
 
     /// Send the capture as Entry and Data frames, then Finish: what follows
@@ -358,7 +335,6 @@ fn capture_target(
         build_method,
         retained_tag,
         inputs,
-        access: crate::Access::Full,
     })
 }
 
@@ -429,16 +405,6 @@ impl CapturedBuild {
         &self.local_cache
     }
 
-    /// Build each of `free` free: with nothing secret, its image loaded under no name and
-    /// run by the receipt its Server gives.
-    pub fn build_free(&mut self, free: &std::collections::BTreeSet<ServiceName>) {
-        for captured in &mut self.targets {
-            if free.contains(&captured.name) {
-                captured.access = Access::Free;
-            }
-        }
-    }
-
     pub fn set_image_runners(&mut self, builder_of: BTreeMap<ServiceName, ServiceName>) {
         self.image_runners = ImageRunners { builder_of };
     }
@@ -446,30 +412,6 @@ impl CapturedBuild {
     #[must_use]
     pub fn image_runners(&self) -> &ImageRunners {
         &self.image_runners
-    }
-
-    /// The Services it builds free.
-    pub fn free(&self) -> impl Iterator<Item = &ServiceName> {
-        self.targets
-            .iter()
-            .filter(|captured| captured.access == Access::Free)
-            .map(|captured| &captured.name)
-    }
-
-    /// How a Builder is checked for it: free when every target builds free, since a
-    /// Server that enforces Device approval refuses a Full Build from Cloud.
-    #[must_use]
-    pub fn access(&self) -> Access {
-        if !self.targets.is_empty()
-            && self
-                .targets
-                .iter()
-                .all(|captured| captured.access == Access::Free)
-        {
-            Access::Free
-        } else {
-            Access::Full
-        }
     }
 
     /// Owned copies of [`Self::targets`], for requests that carry them.

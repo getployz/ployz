@@ -2,7 +2,6 @@
 //! termination evidence; the informing test proves a real remote image.
 
 mod admission;
-mod free;
 
 use super::*;
 use crate::{
@@ -32,7 +31,6 @@ struct Fixture {
     address: String,
     server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     building: tokio::sync::watch::Receiver<bool>,
-    docker: crate::docker::test_support::FakeDocker,
 }
 
 impl Fixture {
@@ -69,8 +67,7 @@ impl Fixture {
             })
             .unwrap();
         let machine = store.record().machine().unwrap().clone();
-        let (runtime, docker) =
-            crate::docker::test_support::fake_runtime_with(Default::default()).await;
+        let (runtime, _) = crate::docker::test_support::fake_runtime_with(Default::default()).await;
         let runtime = match sealing_key_dir {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
@@ -117,7 +114,6 @@ impl Fixture {
             address,
             server,
             building,
-            docker,
         }
     }
     /// Trust a Device whose key also holds Cloud's slot, and serve this Machine to it as its
@@ -860,7 +856,7 @@ case "$1 $2" in
   'info --format') printf '%s\n' '{{"OSType":"linux","CgroupVersion":"2","Architecture":"x86_64","DriverStatus":[["driver-type","io.containerd.snapshotter.v1"]]}}' ;;
   'buildx rm')
     if [ -f "$root/fail-cleanup" ] && {{ [ -f "$root/executed" ] || [ -f "$root/checking" ]; }}; then exit 1; fi ;;
-  'buildx version'|'buildx create'|'volume create') exit 0 ;;
+  'buildx version'|'buildx create'|'volume create'|'volume rm') exit 0 ;;
   'inspect --format') printf 'Error: no such object: %s\n' "$4" >&2; exit 1 ;;
   'stop --time')
     # A listed worker that won't stop while `fail-stop` exists.

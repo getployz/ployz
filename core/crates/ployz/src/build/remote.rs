@@ -4,7 +4,7 @@
 use super::RemoteBuildFailure;
 use crate::connect::Client;
 use ployz_build::{
-    Access, Progress, Stage, TIMING,
+    Progress, Stage, TIMING,
     checkout::Submission,
     remote::{self, BuildBlocker, Event, Input, Outcome, SourceAuthority, SourceBuild},
 };
@@ -27,13 +27,12 @@ impl Client {
         &self,
         machine_id: MachineId,
         targets: &[ployz_build::Target],
-        access: Access,
         cancellation: &CancellationToken,
     ) -> Result<(), CapabilityCheckError> {
         let mut admitted = match open_and_admit(
             self,
             Input::Check(targets.to_vec()),
-            Route::Build(access),
+            Route::Build,
             machine_id,
             cancellation,
             &mut |_| {},
@@ -77,9 +76,8 @@ impl Client {
 }
 
 pub(super) enum Completion {
-    /// Each image, with the receipt its Server gave when a free Build made it.
     Images {
-        images: Vec<(ployz_build::BuiltImage, Option<ployz_core::FreeReceipt>)>,
+        images: Vec<ployz_build::BuiltImage>,
         stream: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
     },
     /// The Build Machine reported the attempt failed, or its termination unconfirmed.
@@ -194,7 +192,7 @@ impl CapabilityCheckError {
 
 #[derive(Clone, Copy)]
 enum Route {
-    Build(Access),
+    Build,
     Source,
 }
 
@@ -216,20 +214,14 @@ async fn open_and_admit(
     let target = MachineTarget::from(&machine_id);
     let requests = ReceiverStream::new(receiver);
     let capability = match route {
-        Route::Build(Access::Full) => ployz_core::BUILD_CAPABILITY,
-        Route::Build(Access::Free) => ployz_core::BUILD_FREE_CAPABILITY,
+        Route::Build => ployz_core::BUILD_CAPABILITY,
         Route::Source => ployz_core::BUILD_SOURCE_CAPABILITY,
     };
     let opened = async {
         match route {
-            Route::Build(Access::Full) => {
+            Route::Build => {
                 client
                     .open_stream::<op::Build>(Some(&target), requests)
-                    .await
-            }
-            Route::Build(Access::Free) => {
-                client
-                    .open_stream::<op::BuildFree>(Some(&target), requests)
                     .await
             }
             Route::Source => {
@@ -330,12 +322,11 @@ async fn execute_attempt(
             failed(Stage::Preparation, error.to_string()).with_work(evidence),
         );
     }
-    let access = submission.access();
     let expected = submission.definition().targets.len();
     let admission = open_and_admit(
         client,
         Input::Start(submission.definition().clone()),
-        Route::Build(access),
+        Route::Build,
         machine_id,
         &cancellation,
         &mut progress,
@@ -382,7 +373,7 @@ async fn execute_attempt(
                             progress(event);
                         }
                         Ok(Event::Finished(outcome)) => {
-                            let validated = validate_outcome(outcome, (machine_id, access), expected, evidence);
+                            let validated = validate_outcome(outcome, machine_id, expected, evidence);
                             if validated.is_ok() { retained = Some(responses); }
                             return validated;
                         },
@@ -547,7 +538,6 @@ pub(super) async fn execute_source(
         (
             outcome @ (Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
-            | Outcome::FreeImages { .. }
             | Outcome::Source { .. }
             | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
@@ -607,90 +597,63 @@ async fn send_cancellation(
         .map_err(|_| "Build request stream closed before cancellation".into())
 }
 
-/// The images a finished Build made, each with its receipt when a free Build made it: a
-/// Full Build's are named by tags, and a free Build's by nothing but an ID its receipt
-/// names.
 fn validate_outcome(
     outcome: Outcome,
-    (expected, access): (MachineId, Access),
+    expected: MachineId,
     count: usize,
     evidence: ployz_build::WorkEvidence,
-) -> Result<Vec<(ployz_build::BuiltImage, Option<ployz_core::FreeReceipt>)>, RemoteBuildFailure> {
-    let images: Vec<(ployz_build::BuiltImage, Option<ployz_core::FreeReceipt>)> =
-        match (outcome, access) {
-            (Outcome::Images { machine_id, images }, Access::Full)
-                if machine_id == expected && images.len() == count =>
-            {
-                images.into_iter().map(|image| (image, None)).collect()
-            }
-            (Outcome::FreeImages { machine_id, images }, Access::Free)
-                if machine_id == expected && images.len() == count =>
-            {
-                images
-                    .into_iter()
-                    .map(|free| (free.image, Some(free.receipt)))
-                    .collect()
-            }
-            (
-                Outcome::Failed {
-                    stage,
-                    message,
-                    work,
-                    ..
-                },
-                _,
-            ) => {
-                return Err(RemoteBuildFailure::Failed {
-                    stage,
-                    message,
-                    work: observed_first(work, evidence),
-                });
-            }
-            (
-                Outcome::Unknown {
-                    stage,
-                    message,
-                    work,
-                    ..
-                },
-                _,
-            ) => {
-                return Err(RemoteBuildFailure::Unknown {
-                    stage,
-                    message,
-                    work: observed_first(work, evidence),
-                });
-            }
-            (
-                Outcome::CapabilitiesChecked { .. }
-                | Outcome::Images { .. }
-                | Outcome::FreeImages { .. }
-                | Outcome::Source { .. }
-                | Outcome::RuleBuilt { .. }
-                | Outcome::Validated { .. }
-                | Outcome::Published { .. },
-                _,
-            ) => {
-                return Err(unknown(
-                    Stage::Output,
-                    "Build result does not match the admitted request",
-                )
-                .with_work(evidence));
-            }
-        };
-    let invalid = |(image, free): &(ployz_build::BuiltImage, Option<ployz_core::FreeReceipt>)| {
+) -> Result<Vec<ployz_build::BuiltImage>, RemoteBuildFailure> {
+    let images: Vec<ployz_build::BuiltImage> = match outcome {
+        Outcome::Images { machine_id, images }
+            if machine_id == expected && images.len() == count =>
+        {
+            images
+        }
+        Outcome::Failed {
+            stage,
+            message,
+            work,
+            ..
+        } => {
+            return Err(RemoteBuildFailure::Failed {
+                stage,
+                message,
+                work: observed_first(work, evidence),
+            });
+        }
+        Outcome::Unknown {
+            stage,
+            message,
+            work,
+            ..
+        } => {
+            return Err(RemoteBuildFailure::Unknown {
+                stage,
+                message,
+                work: observed_first(work, evidence),
+            });
+        }
+        Outcome::CapabilitiesChecked { .. }
+        | Outcome::Images { .. }
+        | Outcome::Source { .. }
+        | Outcome::RuleBuilt { .. }
+        | Outcome::Validated { .. }
+        | Outcome::Published { .. } => {
+            return Err(unknown(
+                Stage::Output,
+                "Build result does not match the admitted request",
+            )
+            .with_work(evidence));
+        }
+    };
+    let invalid = |image: &ployz_build::BuiltImage| {
         ployz_core::ReportedImageDigest::parse(image.reference.as_str()).is_err()
             || image.platforms.is_empty()
             || image
                 .platforms
                 .iter()
                 .any(|platform| !remote::linux_platform(platform))
-            || match free {
-                None => image.tags.is_empty(),
-                Some(receipt) => {
-                    !image.tags.is_empty() || receipt.image.as_str() != image.reference
-                }
-            }
+            || image.tags.is_empty()
     };
     if images.iter().any(invalid) {
         return Err(unknown(
@@ -773,7 +736,7 @@ mod tests {
             },
         ] {
             let Err(RemoteBuildFailure::Unknown { work: retained, .. }) =
-                validate_outcome(outcome, (machine_id, Access::Full), 1, work.clone())
+                validate_outcome(outcome, machine_id, 1, work.clone())
             else {
                 panic!("malformed success was accepted")
             };
@@ -792,7 +755,7 @@ mod tests {
                         ..image.clone()
                     }],
                 },
-                (machine_id, Access::Full),
+                machine_id,
                 1,
                 work.clone(),
             ) else {
@@ -817,14 +780,14 @@ mod tests {
                         ..image.clone()
                     }],
                 },
-                (machine_id, Access::Full),
+                machine_id,
                 1,
                 work.clone(),
             ) else {
                 panic!("{reference} was refused")
             };
             assert_eq!(
-                images.first().map(|(image, _)| image.reference.as_str()),
+                images.first().map(|image| image.reference.as_str()),
                 Some(reference.as_str())
             );
         }
@@ -845,12 +808,7 @@ mod tests {
         })
         .await;
         let error = client
-            .check_build_capabilities(
-                MachineId::random(),
-                &[],
-                Access::Full,
-                &CancellationToken::new(),
-            )
+            .check_build_capabilities(MachineId::random(), &[], &CancellationToken::new())
             .await
             .unwrap_err();
         assert!(
@@ -890,7 +848,7 @@ mod tests {
         }) = open_and_admit(
             &client,
             Input::Check(Vec::new()),
-            Route::Build(Access::Full),
+            Route::Build,
             MachineId::random(),
             &CancellationToken::new(),
             &mut |_| {},

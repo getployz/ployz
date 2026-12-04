@@ -59,7 +59,6 @@ pub(crate) fn receipts(
                         variables: variables.clone(),
                         image: build.built.clone(),
                         machine_id: build.machine_id,
-                        free: build.free.clone().map(Box::new),
                         source: build.source.clone().map(Box::new),
                         rule_built: build.rule_built.clone().map(Box::new),
                     }
@@ -98,7 +97,6 @@ pub(crate) fn capture_opened(
                     image: service.container.image.clone(),
                     placement: service.placement.clone(),
                     built: receipt.image.clone(),
-                    free: receipt.free.as_deref().cloned(),
                     source: receipt.source.as_deref().cloned(),
                     rule_built: receipt.rule_built.as_deref().cloned(),
                     _retention: None,
