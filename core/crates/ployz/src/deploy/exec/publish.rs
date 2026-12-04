@@ -1,7 +1,7 @@
 use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
-use crate::deploy::cleanup::{ACK_POLL, NotIn, RotationFailure};
+use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
@@ -68,12 +68,11 @@ impl ListedPublishes {
     }
 }
 
-/// The old copies publishes took out of rotation, or that never went In. No proxy
-/// routes them, so they retire once the Deploy's Outcome is out.
 struct Retirement {
     copy: cleanup::Copy,
     ask: AnonymousVolumes,
     running: bool,
+    proxy_wait: ProxyWait,
 }
 
 #[derive(Default)]
@@ -126,13 +125,13 @@ impl Retiring {
             join_all(
                 copies
                     .iter()
-                    .map(|Retirement { copy, ask, running }| async {
+                    .map(|Retirement { copy, ask, running, proxy_wait }| async {
                         let (left, known_running) = if cancellation.is_cancelled() {
                             (Some(Left::Interrupted), *running)
                         } else {
                             tokio::select! {
                                 biased;
-                                removed = cleanup::remove(client, copy, *ask) => {
+                                removed = cleanup::remove(client, copy, proxy_wait.drain(), *ask) => {
                                     (left_unless_done(removed.map(cleanup::Rotated::from)), *running)
                                 }
                                 () = cancellation.cancelled() => (Some(Left::RemovalReplyInterrupted), false),
@@ -461,10 +460,15 @@ pub(super) async fn publish_group<C: MachineOperations>(
     // later rotation change, so the group does not publish.
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
+    let mut fenced = Vec::new();
+    let proxy_wait = shared.plan.proxy_wait(client, None, service, &ids).await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
-            Ok(None) => unlisting.push(copy),
-            Ok(Some(refusal)) => {
+            Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
+                fenced.push(copy);
+            }
+            Ok(Ok(_)) => unlisting.push(copy),
+            Ok(Err(refusal)) => {
                 shared.report.unfinished_removal(
                     progress,
                     &copy,
@@ -540,11 +544,15 @@ pub(super) async fn publish_group<C: MachineOperations>(
     }
     // The group retires only once no proxy routes any of its old copies: one left
     // running, such as a copy a gap Server's proxy still routes, holds it switching.
-    let switched = unconfirmed.is_none() && gone.len() + missing == old.len();
-    if switched && !gone.is_empty() {
+    let switched = unconfirmed.is_none() && gone.len() + fenced.len() + missing == old.len();
+    if switched && !(gone.is_empty() && fenced.is_empty()) {
         retiring(operations, progress, &new);
     }
-    shared.retiring.add(gone.into_iter().map(|copy| {
+    let retirements = gone
+        .into_iter()
+        .map(|copy| (copy, ProxyWait::UntilUnlisted))
+        .chain(fenced.into_iter().map(|copy| (copy, ProxyWait::Skip)));
+    shared.retiring.add(retirements.map(|(copy, proxy_wait)| {
         let ask = asks
             .get(&copy.container_id)
             .copied()
@@ -553,6 +561,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
             running: running_old.contains(&copy.container_id),
             copy,
             ask,
+            proxy_wait,
         }
     }));
     match (unconfirmed, gapped) {

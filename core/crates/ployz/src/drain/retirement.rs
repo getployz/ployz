@@ -1,7 +1,7 @@
 //! Let go of the copies a Drain's move left Out on the drained Server.
 
 use ployz_core::error_chain;
-use ployz_core::{AnonymousVolumes, MachineId};
+use ployz_core::{AnonymousVolumes, Drain, MachineId};
 use tokio_util::sync::CancellationToken;
 
 use super::placement::{MachineRef, OldCopyEnd, Unconfirmed};
@@ -18,7 +18,7 @@ pub(crate) async fn let_go<C: CopyLifecycle>(
         .await
         .map(cleanup::Waited::failure);
     let ended = match unlisted {
-        Ok(Ok(())) => cleanup::remove(client, copy, AnonymousVolumes::keep())
+        Ok(Ok(())) => cleanup::remove(client, copy, Drain::DEFAULT, AnonymousVolumes::keep())
             .await
             .map(cleanup::Removal::failure),
         unlisted => unlisted,

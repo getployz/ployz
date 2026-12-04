@@ -1,13 +1,15 @@
 ---
 name: verify-retired-fence
-description: Model-check the reset fence on removed Containers' bridge addresses (Retired's arm before Docker's remove, the disarm after a failed remove, hand_out before a create, rebuild from the kernel's PLOYZ-RETIRED at daemon start, the keeper's re-apply after an external flush, a reboot) and the proxy's carried route dropping deleted rows, with the Stateright model in core/crates/ployz-verify/src/retired_fence.rs, which calls ployz_decide::retired_fence and ployz_core::carried_in_view. Use when a change touches core/crates/ployz-decide/src/retired_fence.rs, core/crates/ployzd/src/network/linux/bridge/retired.rs, Lifecycle::retire, create_container or join_bridge in core/crates/ployzd/src/docker/lifecycle.rs, install, Installed::reapply, write_retired or rebuild_retired in core/crates/ployzd/src/network/firewall.rs, carried_in_view or proxy_routes in core/crates/ployz-core/src/service/serving.rs, or Reach::pass in core/crates/ployzd/src/reach.rs.
+description: Model-check the reset fence on removed Containers' bridge addresses (a Gone's arm at its drain's floor before the stop, a Held stop that never arms and its restore, Retired's arm before Docker's remove, the disarm after a failed remove, hand_out before a create, rebuild from the kernel's PLOYZ-RETIRED at daemon start, the keeper's re-apply after an external flush, a reboot) and the proxy's carried route dropping deleted rows, with the Stateright model in core/crates/ployz-verify/src/retired_fence.rs, which calls ployz_decide::retired_fence and ployz_core::carried_in_view. Use when a change touches core/crates/ployz-decide/src/retired_fence.rs, core/crates/ployzd/src/network/linux/bridge/retired.rs, stop_checked, Leaving or StopThenRemove in core/crates/ployzd/src/machine/local_machine/container.rs, Lifecycle::retire, create_container or join_bridge in core/crates/ployzd/src/docker/lifecycle.rs, install, Installed::reapply, write_retired or rebuild_retired in core/crates/ployzd/src/network/firewall.rs, carried_in_view or proxy_routes in core/crates/ployz-core/src/service/serving.rs, or Reach::pass in core/crates/ployzd/src/reach.rs.
 ---
 
 # Verify the retired fence
 
 The model in `core/crates/ployz-verify/src/retired_fence.rs` explores one owner Server and a stale proxy. A bare function name below is in the file the description names for it.
 
-- **The owner daemon.** `Lifecycle::retire` arms a Container's address, then Docker's remove ends `Removed`, `Refused` (the Container stays) or, with `remove_times_out`, `TimedOut` (the answer is `Failed` and Docker removes it anyway). A remove that answered `Failed` disarms. `create_container` takes an address under `endpoint_creates`, hands it out, and Docker's create lands later. A daemon restart forgets the set and the allocator's notes, and Docker finishes the creates it was sent. The next start runs `Retired::rebuild` (the chain less every address a live Container holds) and then `apply_firewall_rules`. A reboot also deletes the chain and its hook.
+- **Rotation.** The owner records each Container Pending (a landed copy), In, Held or Out. An In copy goes Out, or is Held: the owner writes Held and stops it, and never arms it. A restore brings a stopped Held copy back In and starts it. A Held copy may also go Out.
+- **A Gone of a running Out copy.** At the drain's floor the owner arms the address while the copy still runs. The arm may fail, and then nothing is stopped and the copy stays Out and running. Then Docker's stop, which may fail and leave the copy running, Out and fenced until a resend or a restart. A Gone of a running Pending copy stops it without arming. A stopped Pending or Out copy then goes through `retire`.
+- **The owner daemon.** `Lifecycle::retire` arms a stopped Container's address, which writes nothing when the floor already armed it, then Docker's remove ends `Removed`, `Refused` (the Container stays) or, with `remove_times_out`, `TimedOut` (the answer is `Failed` and Docker removes it anyway). A remove that answered `Failed` disarms. `create_container` takes an address under `endpoint_creates`, hands it out, and Docker's create lands later. A daemon restart forgets the set and the allocator's notes, and Docker finishes the creates it was sent. The next start runs `Retired::rebuild` (the chain less every address a running or stopped Container holds) and then `apply_firewall_rules`. A reboot also deletes the chain and its hook.
 - **The firewall keeper.** `Installed::reapply` rewrites PLOYZ-RETIRED from the set, under the set's lock, and puts the DOCKER-USER hook back. An external flush deletes the chain and the hook, as firewalld's reload does. With `flush_keeps_chain`, it empties both and leaves the chain declared, as `iptables -F` does.
 - **The stale proxy.** It dials any address. Its replica's rows arrive Pending, go In, lose a column (incomplete), come back whole and get deleted once the Container is gone, each with lag. `Reach::pass` carries the route through the real `carried_in_view` and `proxy_routes`.
 
@@ -15,12 +17,12 @@ Each change to the set is one step: the set's std `Mutex`, then `writer()`, are 
 
 The properties:
 
-- `NO_LIVE_FENCED` (R6): while the daemon is up, no live Container's address is fenced, except during that Container's own retire.
+- `NO_LIVE_FENCED` (R6): while the daemon is up, no Pending, In or Held Container's address is fenced, except during that Container's own retire. An Out copy may be fenced from its arm.
 - `NO_FENCED_BODY`: no create body carries a fenced address.
-- `STALE_DIAL_RESET`: a dial to an address, from its retire's first step until its next hand-out, gets a reset. The exceptions: a reboot came between, the daemon started while the chain was missing or emptied by an external flush the keeper had not yet re-applied, or such a flush is still waiting for its re-apply.
+- `STALE_DIAL_RESET`: a dial to an address, from its arm until its next hand-out, gets a reset. For a Gone of a running Out copy the arm is the one at the drain's floor; otherwise it is the retire's first step. The exceptions: a reboot came between, a daemon restarted while a Container still held the address (a running or stopped copy between its arm and its remove; the resent Gone re-arms it), the daemon started while the chain was missing or emptied by an external flush the keeper had not yet re-applied, or such a flush is still waiting for its re-apply.
 - `DELETED_NEVER_ROUTED`: no pass routes a copy whose row was deleted.
 
-Each `COVERAGE` row is a `sometimes` that `as_shipped_keeps_every_property` must reach. For example, a stale dial to a removed Container's address gets a reset, a daemon start keeps that address fenced, a daemon start unfences a Container its retire left armed, and an incomplete row's copy stays carried.
+Each `COVERAGE` row is a `sometimes` that `as_shipped_keeps_every_property` must reach. For example, a stale dial to a removed Container's address gets a reset, a daemon start keeps that address fenced, a daemon start unfences a Container its retire left armed, an incomplete row's copy stays carried, a failed arm at the floor stops nothing, a failed stop leaves a fenced running Out copy, and a Held copy restored In is never fenced.
 
 ## Run it
 
@@ -36,10 +38,12 @@ Use a private target dir and delete it afterwards. One test thread keeps each st
 | Flag | Guard it removes | Breaks |
 |---|---|---|
 | `arm_after_remove` | arm before Docker's remove | `STALE_DIAL_RESET` (a dial between the remove and the arm); `NO_LIVE_FENCED` (the arm lands on the next holder) |
-| `keeps_failed_fence` | `disarms(Failed)` | `NO_LIVE_FENCED`: a refused remove leaves the Container fenced |
+| `keeps_failed_fence` | `disarms(Failed)` | `NO_LIVE_FENCED`: a refused remove leaves a Pending Container fenced |
 | `reapply_snapshot_released` | the re-apply holding the set's lock across `install` | `NO_FENCED_BODY`, when the copy predates a hand-out; `STALE_DIAL_RESET`, when it predates an arm |
 | `reapply_declares_only_when_missing` | `install` rewriting the chain on every re-apply | `STALE_DIAL_RESET`, with `flush_keeps_chain`: `iptables -F` empties the chain, and the re-apply puts the hook back in front of it empty |
-| `rebuild_keeps_held` | `rebuild` subtracting held addresses | `NO_LIVE_FENCED`, after a restart between the arm and the remove |
+| `rebuild_keeps_held` | `rebuild` subtracting held addresses | `NO_LIVE_FENCED`, after a restart between a Pending copy's arm and its remove |
+| `arms_held_stop` | a Held stop never arms | `NO_LIVE_FENCED`: the restore brings the Held copy back In with its address fenced, so every remote proxy gets a reset |
+| `arm_at_remove_only` | the arm at the drain's floor, before the stop (stage 2 armed only in `retire`) | `STALE_DIAL_RESET`: a dial between the stop and the remove times out |
 | `carry_keeps_deleted` | `carried_in_view` | `DELETED_NEVER_ROUTED`: `proxy_routes` keeps a route whose copy is out of view while another copy is Pending |
 | `hand_out_unlocked` | `hand_out` under `endpoint_creates` | Nothing, even with two creates in flight (`creates_at_once: 2`). `take` notes the address in `Handed` until Docker answers, so no other create takes it, and nothing arms an address that no Container holds. The test asserts that every property holds |
 
@@ -61,11 +65,15 @@ When a change alters the fence:
 
 ## Bounds and blind spots
 
-The bounds are two addresses, three Containers in all (one In at the start), one retire and one create in flight (two creates under `creates_at_once`), one daemon restart, one reboot, one external flush and one incomplete row. The shipped model has about 1.86 million states. The whole run takes about 5 minutes in release on codex-vm.
+The bounds are two addresses, three Containers in all (one In at the start, each with one recorded rotation), one retire and one create in flight (two creates under `creates_at_once`), one daemon restart, one reboot, one external flush and one incomplete row. The shipped model has about 3.46 million states. The whole run takes about 14 minutes in release on codex-vm.
 
 These are out of scope:
 
 - `How::Departing`, which arms nothing.
+- `own_proxy_dropped` and the drain's wait on this Server's own Ingress Proxy. Its unit tests cover the predicate; whether what the proxy published matches what Caddy runs belongs to verify-caddy-load.
+- A landed copy going In, and a `Stopped` want. The first Container carries every In, Held and Out path, and a Held stop is the stop that never arms.
+- The proxy replica's row reading Held or Out. The stale proxy dials any address regardless.
+- A Held stop's own steps: the Held write, the drain and the stop are one step here, since none of them touches the fence.
 - Two retires of one Container. `retire` inspects before it arms, so a second retire racing the first could arm an address that a create has since handed out. Nothing here shows that two can run at once.
 - `join_bridge` and the boot's `pin_members`, which use the same `hand_out`.
 - A failed Docker listing at daemon start, which fences nothing.

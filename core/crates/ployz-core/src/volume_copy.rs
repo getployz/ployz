@@ -89,6 +89,10 @@ impl From<CreationKey> for String {
     }
 }
 
+/// The most old copies of one Service a Deploy retires without waiting for every proxy to
+/// drop them.
+pub const FENCED_RETIREMENTS: usize = 4;
+
 /// How long the Machine keeps a running Container out of ingress before it
 /// stops it. Patience, not a safety wait (DESIGN.md bet 6). The
 /// Machine does not check that any other Machine's proxy reloaded.
@@ -106,6 +110,9 @@ impl Drain {
     /// observations: 1.41 s unloaded, 2.0 s under CPU load
     /// (evidence/drain/REPORT.md). 3 s is 2.1x and 1.5x those.
     pub const DEFAULT: Drain = Drain(3_000);
+    /// What a Deploy sends for an old copy it removes without waiting for every proxy to
+    /// drop it.
+    pub const FENCED: Drain = Drain(8_000);
     pub const MAX: Drain = Drain(30_000);
 
     #[must_use]

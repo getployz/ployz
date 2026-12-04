@@ -321,6 +321,8 @@ impl Daemon {
             ),
             (runtime, _) => runtime,
         };
+        let (route_publishes, published_routes) =
+            tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
         let serving_local = planes::serving_local(
             local.clone(),
             containers.clone(),
@@ -330,7 +332,8 @@ impl Daemon {
         let serving_local = match config.containers {
             ContainerMode::Absent => serving_local.without_docker_or_volume_plugin(),
             ContainerMode::Auto => serving_local,
-        };
+        }
+        .with_published_routes(published_routes.clone());
         let ingest = ImageIngest::new(
             config.containerd_socket.clone(),
             containers.as_ref().map(ContainerRuntime::local_docker),
@@ -357,8 +360,6 @@ impl Daemon {
         let builds_cleaned = builds.cleaned();
         builds.follow(local.watch());
         let (endpoint_chooser, endpoint_choices) = tokio::sync::mpsc::channel(8);
-        let (route_publishes, published_routes) =
-            tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
         let paths = network
             .as_ref()
             .map(NetworkPlane::paths)

@@ -329,6 +329,10 @@ pub enum EnsuredContainer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         verified: Option<crate::authority::VerifiedBuild>,
+        /// This call wrote the rotation its want asked for. `false` when the copy already had
+        /// it, for a want that writes no rotation, and from older daemons.
+        #[serde(default)]
+        rotation_written: bool,
     },
     Refused {
         now: ContainerNow,

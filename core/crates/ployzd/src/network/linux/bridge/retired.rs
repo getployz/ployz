@@ -90,8 +90,10 @@ impl Retired {
         }
         self.blocking(move |retired| {
             let mut fenced = retired.fenced();
-            let armed = retired_fence::arm(&fenced, &addresses);
-            write_retired(&mut fenced, armed)
+            match retired_fence::arm(&fenced, &addresses) {
+                Some(armed) => write_retired(&mut fenced, armed),
+                None => Ok(()),
+            }
         })
         .await
     }
