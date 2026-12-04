@@ -40,7 +40,7 @@ use crate::{
         InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
         RecordOwnerStopped, StoreError,
     },
-    machine_api::{EndsOnShutdown, MachineApi},
+    machine_api::{EndsOnShutdown, MachineApi, Relays},
     machine_api_socket::MachineApiSocket,
     management::{self, ManagementConfig},
     network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
@@ -258,7 +258,10 @@ impl Daemon {
         };
         let mut network =
             NetworkPlane::start(&local_record, &config.data_dir, specs.clone()).await?;
-        let mesh_api = config.machine_api_address.is_none();
+        let relays = match config.machine_api_address {
+            None => Relays::Taken,
+            Some(_) => Relays::Refused,
+        };
         let machine_api_listener = match config
             .machine_api_address
             .or_else(|| network.as_ref().map(NetworkPlane::machine_api_address))
@@ -372,14 +375,8 @@ impl Daemon {
             machine_api = machine_api.with_machines(link.view.clone());
         }
         let machine_api = machine_api.build();
-        let tcp_machine_api = EndsOnShutdown::new(
-            if mesh_api {
-                machine_api.clone()
-            } else {
-                machine_api.clone().refusing_relays()
-            },
-            shutdown.clone(),
-        );
+        let tcp_machine_api =
+            EndsOnShutdown::new(machine_api.clone().with_relays(relays), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
