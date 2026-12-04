@@ -4823,10 +4823,7 @@ fn signed_out_store_commands_name_the_context_cloud_is_needed_for() {
             "{refused}"
         );
         let message = refused["error"]["message"].as_str().unwrap();
-        assert!(
-            message.contains("Context lab reaches its servers"),
-            "{refused}"
-        );
+        assert!(message.contains("even with context lab"), "{refused}");
         assert_eq!(refused["error"]["details"]["next"], json!("ployz login"));
     }
 }
@@ -4839,24 +4836,21 @@ fn a_ci_key_needs_ployz_cloud_and_never_deploys_over_connect() {
     assert_eq!(made["error"]["details"]["next"], json!("ployz login"));
 
     let home = tempfile::tempdir().unwrap();
-    let output = isolated(home.path())
-        .env("PLOYZ_KEY", "11".repeat(32))
-        .args([
-            "--json",
-            "--connect",
-            "ssh://root@192.0.2.1",
-            "deploy",
-            "--yes",
-        ])
-        .output()
-        .unwrap();
-    let refused = result_of(&output.stdout);
-    assert_eq!(output.status.code(), Some(2), "{refused}");
-    assert_eq!(
-        refused["error"]["code"],
-        json!("invalid_argument"),
-        "{refused}"
-    );
+    for args in [&["deploy", "--yes"][..], &["deployment", "redeploy", "1"]] {
+        let output = isolated(home.path())
+            .env("PLOYZ_KEY", "11".repeat(32))
+            .args(["--json", "--connect", "ssh://root@192.0.2.1"])
+            .args(args)
+            .output()
+            .unwrap();
+        let refused = result_of(&output.stdout);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {refused}");
+        assert_eq!(
+            refused["error"]["code"],
+            json!("invalid_argument"),
+            "{refused}"
+        );
+    }
 }
 
 /// `ployz up` in a directory without Git creates a Project named after it, links it,

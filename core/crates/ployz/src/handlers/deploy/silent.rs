@@ -151,7 +151,14 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
     ))
 }
 
-pub(in crate::handlers) fn cloud_only() -> Error {
+pub(in crate::handlers) fn refuse_over_cluster(matches: &ArgMatches) -> Result<(), Error> {
+    match route::names_cluster(matches) && key(matches)?.is_some() {
+        true => Err(cloud_only()),
+        false => Ok(()),
+    }
+}
+
+fn cloud_only() -> Error {
     Error::coded(
         RpcErrorCode::InvalidArgument,
         "A CI or agent key deploys only through Ployz Cloud, not over --connect or --context. \

@@ -637,8 +637,8 @@ fn signed_out(matches: &ArgMatches) -> Error {
         Some(context) if !cloud::account::only_retired_token_set() => Error::coded(
             ployz_core::RpcErrorCode::Unauthenticated,
             format!(
-                "Not signed in to Cloud. Context {} reaches its servers directly, but \
-                 projects and deploys need Ployz Cloud.",
+                "Not signed in to Cloud. Projects and deploys need Ployz Cloud, even with \
+                 context {}.",
                 crate::ui::escaped(&context)
             ),
         )
