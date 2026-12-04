@@ -92,11 +92,15 @@ export function admission(input: {
   if (rule.kind === "signed" && rule.sourced === null) {
     return { kind: "refused", reason: "This deploy's automatic deploy rule isn't the one your passkey signed. Approve it again.", unreached: false };
   }
-  if (servers.kind === "refused" && open.length > 0) return { kind: "refused", reason: servers.message, unreached: true };
+  // A Git Service no rule builds is signed as its commit, unless the tap still drafts the rule that may build it.
+  const unbuilt = (plan.sources ?? []).filter((service) => !covered.has(service) && !(rule.kind === "signed" && rule.sourced?.has(service)));
+  const drafts = rule.kind === "none" && source?.kind === "sign";
+  const asked = open.length > 0 || (unbuilt.length > 0 && !drafts);
+  if (servers.kind === "refused" && (open.length > 0 || unbuilt.length > 0)) return { kind: "refused", reason: servers.message, unreached: true };
   if (servers.kind !== "ready") return { kind: "admit", source: false };
   const stops = blocked(open);
   if (stops !== null) return { kind: "refused", reason: stops, unreached: false };
-  if (open.length > 0) return { kind: "ask", reason: "Sign this deploy with your passkey on its approval page." };
+  if (asked) return { kind: "ask", reason: "Sign this deploy with your passkey on its approval page." };
   return { kind: "admit", source: rule.kind === "none" && source?.kind === "sign" && (plan.sources ?? []).length > 0 };
 }
 
@@ -151,7 +155,7 @@ export async function prepareDeploy(
 ): Promise<Prepared> {
   const planned = await read(command);
   if (planned.kind === "refused") return planned;
-  const { plan, tap: gate, source } = planned;
+  const { plan, tap: gate, source, commits = [] } = planned;
   if (command.version !== null && command.version !== undefined && !namesReview(plan.version, command.version)) return { kind: "stale" };
   const bound: AdmitDeploy = { ...command, version: command.version ?? plan.version };
   let held: Held | null = source?.kind === "held" ? { reason: source.reason, unchecked: source.unchecked } : null;
@@ -159,17 +163,18 @@ export async function prepareDeploy(
   // A version the Deploy already carries, such as one a CLI's device key signed, covers its Service: only the rest ask.
   const covered = new Set((command.versions ?? []).map(versionService));
   const unsigned = (plan.unsigned ?? []).filter((entry) => !covered.has(entry.service) && !underRule(entry));
+  const built = (plan.sources ?? []).filter((service) => !covered.has(service));
   const rule = source?.kind === "sign" && gate.kind === "ready" && ownerOf !== undefined ? source : null;
-  if (gate.kind === "off" || (unsigned.length === 0 && rule === null)) return admit();
+  if (gate.kind === "off" || (unsigned.length === 0 && built.length === 0 && rule === null)) return admit();
   if (gate.kind === "refused") return gate;
   const refused = blocked(unsigned);
   if (refused !== null) return { kind: "refused", message: refused };
-  const names = new Set(unsigned.map((entry) => entry.service));
+  const names = new Set([...unsigned.map((entry) => entry.service), ...built]);
   const specs = (plan.target ?? []).filter((spec) => names.has(spec.name));
   const asked = {
     cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
     operation, issued_at: now, expires_at: now + WINDOW_MS,
-    seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against,
+    seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against, commits,
   };
   let draft: VersionsDraft | null = null;
   try {
@@ -206,6 +211,7 @@ export async function signVersions(ask: Ask): Promise<Answer> {
   const versions = ask.draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
     if (step.tag !== undefined) posted.pin = { tag: step.tag, image: step.image };
+    if (step.source !== undefined) posted.source = step.source;
     return posted;
   });
   const source = ask.draft.source;

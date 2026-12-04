@@ -6,6 +6,7 @@
 //! answers a [`SourceBuilt`], a MAC every Machine of the Cluster can check, which lets the
 //! built image stand in for the token when a Machine checks the version.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -13,8 +14,10 @@ use sha2::{Digest as _, Sha256};
 use ts_rs::TS;
 
 use super::canonical::{self, CanonicalError};
-use super::rule::{BuiltImageDigest, CommitSha, PolicyDigest};
+use super::rule::{BuildPolicy, BuiltImageDigest, CommitSha, PolicyCache, PolicyDigest};
+use super::rule_draft::RuleSourceView;
 use crate::value::hex_newtype;
+use crate::{RequestedServiceSpec, ServiceName};
 
 /// What a source's image token starts with. No registry serves it, so a Container never
 /// runs the token itself.
@@ -33,7 +36,43 @@ pub struct SignedSource {
     pub policy: PolicyDigest,
 }
 
+/// Why a Git Service can't be signed as a source.
+#[derive(Debug, thiserror::Error)]
+pub enum SourceError {
+    #[error("{0}'s branch is disconnected. Connect it, then deploy again.")]
+    Disconnected(ServiceName),
+    #[error("A source has no canonical form. Nothing signed.")]
+    Canonical(#[from] CanonicalError),
+}
+
 impl SignedSource {
+    /// `commit` of the branch `view` builds from, with the build policy a Server builds
+    /// `spec` with: no platforms, which the Server picks, and no cache.
+    ///
+    /// # Errors
+    /// Refuses a disconnected branch, and a policy with no canonical form.
+    pub fn of(
+        view: &RuleSourceView,
+        spec: &RequestedServiceSpec,
+        commit: CommitSha,
+    ) -> Result<Self, SourceError> {
+        let git_ref =
+            (view.branch.clone()).ok_or_else(|| SourceError::Disconnected(view.service.clone()))?;
+        let policy = BuildPolicy::derive(
+            &view.root_dir,
+            &view.build,
+            spec,
+            BTreeSet::new(),
+            PolicyCache::Off,
+        );
+        Ok(Self {
+            repository_id: view.repository_id,
+            git_ref,
+            commit,
+            policy: PolicyDigest::of(&policy)?,
+        })
+    }
+
     /// The image the spec a version signs names in place of a built image:
     /// [`SOURCE_IMAGE_PREFIX`] and the SHA-256 of this source in canonical JSON.
     ///
@@ -47,6 +86,15 @@ impl SignedSource {
         }
         Ok(image)
     }
+}
+
+/// A source as the person reads it before signing: the repository by name, beside what
+/// they sign.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct ReviewedSource {
+    /// `owner/name`.
+    pub repository: String,
+    pub source: SignedSource,
 }
 
 hex_newtype!(

@@ -343,8 +343,15 @@ fn derived_fields_change_nothing() {
         &["mode"],
         json!({"mode": "replicated", "replicas": 7}),
     ));
-    let shown =
-        |spec| ApprovedChange::of(&[spec], &namespace(), &BTreeMap::new(), &unnamed()).unwrap();
+    let shown = |spec| {
+        ApprovedChange::of(
+            &[spec],
+            &namespace(),
+            (&BTreeMap::new(), &BTreeMap::new()),
+            &unnamed(),
+        )
+        .unwrap()
+    };
     assert_eq!(
         shown(counted.clone()),
         shown(base),
@@ -693,7 +700,10 @@ fn a_pinned_change_signs_the_digest_of_the_spec_the_runner_sends() {
     let changes = ApprovedChange::of(
         std::slice::from_ref(&tagged),
         &namespace(),
-        &BTreeMap::from([(web(), PINNED.to_owned())]),
+        (
+            &BTreeMap::from([(web(), PINNED.to_owned())]),
+            &BTreeMap::new(),
+        ),
         &unnamed(),
     )
     .unwrap();
@@ -1049,7 +1059,7 @@ fn draft_lines(spec: Value) -> Vec<String> {
     ApprovedChange::of(
         &[requested(spec)],
         &namespace(),
-        &BTreeMap::new(),
+        (&BTreeMap::new(), &BTreeMap::new()),
         &unnamed(),
     )
     .unwrap()

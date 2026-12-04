@@ -175,7 +175,7 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
         ..Mounts::unnamed(Timestamp::from_millis(0).unwrap())
     };
     let pins = BTreeMap::new();
-    let [change] = ApprovedChange::of(&[now], &namespace, &pins, &mounts)
+    let [change] = ApprovedChange::of(&[now], &namespace, (&pins, &BTreeMap::new()), &mounts)
         .unwrap()
         .try_into()
         .unwrap();

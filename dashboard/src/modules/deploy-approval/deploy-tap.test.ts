@@ -4,7 +4,7 @@ import { StoreRefused } from "#/lib/refusal";
 import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { type Answer, type Ask, type DeploySteps, deployWith, prepareDeploy, sendAnswer } from "./deploy-tap";
+import { type Answer, type Ask, type DeploySteps, admission, deployWith, prepareDeploy, sendAnswer } from "./deploy-tap";
 import { ready, view } from "./rule-view.test-fixture";
 
 const here = { project: "shop", environment: "production" };
@@ -55,6 +55,36 @@ describe("prepareDeploy", () => {
     expect(await prepareDeploy(command, read, async () => ({ problem: "Couldn't read acme/web on GitHub." }))).toEqual({
       kind: "admit", command: { ...command, version: "v1" }, held: { reason: "Couldn't read acme/web on GitHub.", unchecked: false },
     });
+  });
+});
+
+describe("a Git Service no rule covers", () => {
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+  const building = (commits: { source: ReturnType<typeof view>["sources"][number]; commit: string }[]) => async () => ({
+    kind: "plan" as const,
+    plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [], sources: ["web"], target: view().target }),
+    tap: ready, commits,
+  });
+
+  it("is signed as the latest commit of its branch", async () => {
+    const commits = view().sources.map((source) => ({ source, commit: COMMIT }));
+    const prepared = await prepareDeploy(admitDeploy(here, "d8"), building(commits), async () => ({ ownerId: 7 }));
+    if (prepared.kind !== "ask") throw new Error(`asked: ${prepared.kind}`);
+
+    expect(prepared.ask.draft.summaries[0]?.source).toMatchObject({ repository: "acme/web", source: { git_ref: "main", commit: COMMIT } });
+    expect(prepared.ask.draft.steps[0]?.source).toMatchObject({ repository_id: 11, git_ref: "main", commit: COMMIT });
+  });
+
+  it("refuses before any prompt when no commit of its branch is known", async () => {
+    expect(await prepareDeploy(admitDeploy(here, "d9"), building([]), async () => ({ ownerId: 7 }))).toEqual({
+      kind: "refused", message: "No commit of web's branch is known yet. Try again in a moment.",
+    });
+  });
+
+  it("makes a Deploy no tap drafts a rule for wait on a person's signature", () => {
+    expect(admission({
+      plan: { unsigned: [], sources: ["web"] }, servers: ready, source: undefined, covered: new Set(), rule: { kind: "none" },
+    })).toMatchObject({ kind: "ask" });
   });
 });
 

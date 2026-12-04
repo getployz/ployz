@@ -47,6 +47,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
             unanswered: Vec::new(),
         },
         source: None,
+        commits: Vec::new(),
     }
 }
 
@@ -568,4 +569,104 @@ fn switching_image_deploys_to_another_repository_signs_the_kept_rules_next_gener
         (next.rule, next.generation, next.source),
         (kept.rule, 2, RuleSource::Registry(api))
     );
+}
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A Deploy's tap that signs web, which builds from `view_json`'s branch, at `COMMIT`.
+fn sourcing(mut asked: VersionsAsked) -> VersionsAsked {
+    let view = view_json();
+    asked
+        .services
+        .push(serde_json::from_value(view["target"][0].clone()).unwrap());
+    asked.commits = vec![CommitAsked {
+        source: serde_json::from_value(view["sources"][0].clone()).unwrap(),
+        commit: CommitSha::parse(COMMIT).unwrap(),
+    }];
+    asked
+}
+
+#[test]
+fn a_git_service_no_rule_covers_is_signed_as_its_commit_which_a_servers_build_stands_in_for() {
+    let mut asked = asked(BTreeMap::new());
+    asked.services.clear();
+    let draft = sourcing(asked).draft().unwrap().unwrap();
+    let passkey = Authenticator::es256(4);
+    let versions = answered(&draft, &passkey);
+    let [step] = draft.steps.as_slice() else {
+        panic!("one version of web: {:?}", draft.steps);
+    };
+    let source = step.source.clone().unwrap();
+    assert_eq!(
+        (source.git_ref.as_str(), source.commit.to_string()),
+        ("main", COMMIT.to_owned())
+    );
+    let mut sent: RequestedServiceSpec =
+        serde_json::from_value(view_json()["target"][0].clone()).unwrap();
+    sent.container.image = format!("registry.test/web@{DIGEST}");
+    let resolved = sent
+        .to_resolved(
+            ServiceId::parse("c".repeat(32)).unwrap(),
+            ResolvedUpdateConfig::default(),
+        )
+        .unwrap();
+    let built = crate::authority::SourceBuilt {
+        source,
+        image: crate::authority::BuiltImageDigest::parse(DIGEST).unwrap(),
+        mac: crate::authority::SourceBuildMac::from_bytes([1; 32]),
+    };
+    let check = |built| {
+        verify(
+            &versions,
+            &VersionFacts {
+                cluster: Some(SealingPublicKey::from_bytes(CLUSTER)),
+                trusted: &trusting(&passkey),
+                namespace: &Namespace::parse("shop").unwrap(),
+                creation: Creation {
+                    service: &ServiceName::parse("web").unwrap(),
+                    kind: ContainerKind::ServiceContainer,
+                    spec: &resolved,
+                },
+                built,
+            },
+            &mut Budget::default(),
+        )
+        .map(drop)
+    };
+
+    assert_eq!(check(Some(&built)), Ok(()));
+    assert!(
+        check(None).is_err(),
+        "the version signs the commit, not an image"
+    );
+    assert!(
+        (draft.lines.iter()).any(|line| line
+            == &format!("Approved web: Ployz-test/lab-service on main at {COMMIT} (hook migrate)")),
+        "the person reads the repository, branch and whole commit: {:?}",
+        draft.lines
+    );
+}
+
+#[test]
+fn a_git_service_the_source_step_covers_builds_under_its_rule_with_no_version() {
+    let draft = sourcing(saving(None, view_json()["sources"].clone()))
+        .draft()
+        .unwrap()
+        .unwrap();
+
+    assert!(draft.steps.is_empty(), "{:?}", draft.steps);
+    assert!(draft.source.is_some());
+}
+
+#[test]
+fn a_git_service_with_no_commit_known_refuses_before_any_bundle() {
+    let mut asked = asked(BTreeMap::new());
+    asked.services.clear();
+    let mut asked = sourcing(asked);
+    asked.commits.clear();
+
+    assert!(matches!(
+        asked.draft(),
+        Err(DraftError::NoCommit(service)) if service.as_str() == "web"
+    ));
 }
