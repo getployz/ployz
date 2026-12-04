@@ -163,6 +163,48 @@ impl SealingKey {
             .expect("HMAC takes a key of any length")
     }
 
+    /// This Server's answer for `image`, which it built from `source` itself, or `None`
+    /// for a source with no canonical form.
+    pub(crate) fn source_built(
+        &self,
+        source: ployz_core::authority::SignedSource,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Option<ployz_core::authority::SourceBuilt> {
+        use hkdf::hmac::Mac as _;
+        let input = ployz_core::authority::SourceBuilt::input(&source, &image).ok()?;
+        let mut mac = self.source_build();
+        mac.update(&input);
+        Some(ployz_core::authority::SourceBuilt {
+            source,
+            image,
+            mac: ployz_core::authority::SourceBuildMac::from_bytes(
+                mac.finalize().into_bytes().into(),
+            ),
+        })
+    }
+
+    /// Whether a Machine holding this Sealing Key made `built`, compared in constant time.
+    pub(crate) fn made_source_built(&self, built: &ployz_core::authority::SourceBuilt) -> bool {
+        use hkdf::hmac::Mac as _;
+        let Ok(input) = ployz_core::authority::SourceBuilt::input(&built.source, &built.image)
+        else {
+            return false;
+        };
+        let mut mac = self.source_build();
+        mac.update(&input);
+        mac.verify_slice(built.mac.as_bytes()).is_ok()
+    }
+
+    fn source_build(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
+        use hkdf::hmac::Mac as _;
+        let mut key = Zeroizing::new([0; 32]);
+        hkdf::Hkdf::<sha2_0_10::Sha256>::new(None, &self.0)
+            .expand(separation::SOURCE_BUILD_KEY, key.as_mut())
+            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        hkdf::hmac::Hmac::<sha2_0_10::Sha256>::new_from_slice(key.as_ref())
+            .expect("HMAC takes a key of any length")
+    }
+
     /// The receipt for `image`, which a Free Build loaded here: a MAC over its ID under a
     /// key every Machine holding this Sealing Key derives, and nothing without it can.
     pub(crate) fn free_receipt(&self, image: &ployz_core::ImageDigest) -> ployz_core::FreeReceipt {

@@ -657,6 +657,15 @@ impl LocalMachine {
     ) -> Result<Result<AdmittedBy, AuthorityRefusal>, Error> {
         let record = self.record();
         let cluster = self.cluster_key(record.phase());
+        if let Some(built) = &new.source_built
+            && !self
+                .held_sealing_key(record.phase())
+                .is_some_and(|key| key.made_source_built(built))
+        {
+            return Ok(Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::SourceBuild,
+            }));
+        }
         let approved = match version::verify(
             versions,
             &VersionFacts {
@@ -664,7 +673,7 @@ impl LocalMachine {
                 trusted: &record.trusted_keys(),
                 namespace: &new.slot.namespace,
                 creation: creation(new),
-                built: None,
+                built: new.source_built.as_ref(),
             },
             budget,
         ) {
@@ -825,6 +834,7 @@ impl LocalMachine {
                 image_id: None,
                 replaces: None,
                 free_receipt: None,
+                source_built: None,
             }),
             rotation: rotation.clone(),
         };

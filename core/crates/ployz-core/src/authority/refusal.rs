@@ -163,6 +163,7 @@ pub enum MismatchField {
     UnusedSubnet,
     JoinConfirmation,
     VerifiedBuild,
+    SourceBuild,
     Audience,
     GitHubClient,
     ApprovalRecord,
@@ -265,6 +266,7 @@ impl MismatchField {
             Self::UnusedSubnet => "an unused subnet",
             Self::JoinConfirmation => "a join confirmation",
             Self::VerifiedBuild => "a verified build",
+            Self::SourceBuild => "a server's build of the signed commit",
             Self::Audience => "an audience",
             Self::GitHubClient => "a GitHub client",
             Self::ApprovalRecord => "the approval record",
@@ -380,6 +382,7 @@ impl MismatchField {
             | Self::UnusedSubnet
             | Self::JoinConfirmation
             | Self::VerifiedBuild
+            | Self::SourceBuild
             | Self::Audience
             | Self::GitHubClient
             | Self::ApprovalRecord
@@ -452,6 +455,7 @@ impl MismatchField {
                 "The automatic deploy rule was approved more than 10 minutes ahead of this server's clock. Check the clock of the device that approved it, and this server's."
             }
             Self::SystemNamespace
+            | Self::SourceBuild
             | Self::KeptReach
             | Self::KeptKey
             | Self::Parent

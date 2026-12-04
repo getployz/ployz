@@ -72,6 +72,7 @@ fn want_of(
             answer: ployz_core::AnswerWhen::Started,
             replaces: None,
             free_receipt: None,
+            source_built: None,
         }),
         rotation: RunRotation::Pending,
     }

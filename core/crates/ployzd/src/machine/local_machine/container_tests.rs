@@ -515,6 +515,7 @@ mod plan {
             image_id: None,
             replaces: None,
             free_receipt: None,
+            source_built: None,
         }
     }
 
@@ -3458,6 +3459,7 @@ mod anonymous_volumes {
                 image_id: None,
                 replaces,
                 free_receipt: None,
+                source_built: None,
             };
             let reply = self
                 .local

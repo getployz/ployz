@@ -618,6 +618,7 @@ async fn run_container(
                 image_id: None,
                 replaces: None,
                 free_receipt: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
         },

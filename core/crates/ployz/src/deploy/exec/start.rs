@@ -326,6 +326,7 @@ pub(crate) async fn move_container<C: MachineOperations>(
             // A move's copy lands on another Machine, so it takes no copy's place there.
             replaces: None,
             free_receipt: None,
+            source_built: None,
         }),
         rotation: RunRotation::Pending,
     };
@@ -625,6 +626,7 @@ pub(super) async fn run_new<C: MachineOperations>(
             image_id: None,
             replaces,
             free_receipt: None,
+            source_built: None,
         }),
         rotation: RunRotation::Pending,
     };

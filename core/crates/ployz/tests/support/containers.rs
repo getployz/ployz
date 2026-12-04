@@ -152,6 +152,7 @@ async fn create(
                 image_id: None,
                 replaces: None,
                 free_receipt: None,
+                source_built: None,
             }),
             rotation,
         },
