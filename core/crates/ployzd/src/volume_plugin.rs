@@ -37,6 +37,7 @@ mod seed;
 mod send_point;
 mod size;
 mod slot;
+mod snapshots;
 mod storage;
 mod transfer;
 mod trash;
@@ -46,11 +47,12 @@ pub(crate) use trash::TrashSwept;
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
-        BATON_POINT_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE,
-        PREVIEW_CLOSE_ROUTE, PULL_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_ROUTE, STORAGE_DEMOTE_ROUTE,
-        STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
-        TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE,
-        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, WRITER_ROUTE,
+        CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, PREVIEW_CLOSE_ROUTE, PULL_ROUTE,
+        SEND_POINT_ROUTE, SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE,
+        STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE,
+        TRASH_EMPTY_ROUTE, TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE,
+        VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
+        WRITER_ROUTE,
     },
 };
 use error::PluginError;
@@ -180,7 +182,8 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(PULL_ROUTE), post(copy::pull))
         .route(&at(DESTROY_ROUTE), post(copy::destroy))
         .route(&at(SEND_POINT_ROUTE), post(send_point::send_point))
-        .route(&at(BATON_POINT_ROUTE), post(copy::baton_point))
+        .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
+        .route(&at(SNAPSHOT_TICK_ROUTE), post(snapshots::tick))
         .route(&at(TRASH_LIST_ROUTE), post(trash::list))
         .route(&at(TRASH_RESTORE_ROUTE), post(trash::restore))
         .route(&at(TRASH_EMPTY_ROUTE), post(trash::empty))

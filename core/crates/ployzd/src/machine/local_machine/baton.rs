@@ -12,16 +12,19 @@ use ployz_core::{
     },
     error_chain::inline,
 };
-use ployz_decide::baton::{
-    Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-    restart_after, take,
+use ployz_decide::{
+    baton::{
+        Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
+        restart_after, take,
+    },
+    snapshots,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
 use crate::docker::{
     ContainerRuntime,
-    baton_gate::{BatonEvent, Governed, naming},
+    baton_gate::{BatonEvent, Governed, named_volumes, naming},
 };
 
 static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -122,7 +125,7 @@ impl LocalMachine {
                     .iter()
                     .any(|mount| mount.volume == *origin && mount.point.is_some());
             let newest = if checked {
-                self.newest_point(name, None).await?
+                self.take_snapshot(name, None, Vec::new()).await?.newest
             } else {
                 None
             };
@@ -244,11 +247,26 @@ impl LocalMachine {
                 return Steps::Failed { stopped: false };
             }
         }
-        let fix = format!(
-            "pass-{}-{}",
-            &birth.nonce.to_string()[..8],
-            passing.held.number.next().0
-        );
+        let fixed: Vec<_> = passing
+            .held
+            .volumes
+            .iter()
+            .filter_map(|mount| mount.point.map(|point| (mount.volume, point)))
+            .collect();
+        if passing.held.started.is_empty() && fixed.len() == passing.held.volumes.len() {
+            return Steps::Done { newest: fixed };
+        }
+        let keep: Vec<SnapshotGuid> = fixed.iter().map(|(_, point)| *point).collect();
+        let Some(fix) = snapshots::name(
+            snapshots::Kind::Pass,
+            &format!(
+                "{}-{}",
+                &birth.nonce.to_string()[..8],
+                passing.held.number.next().0
+            ),
+        ) else {
+            return Steps::Failed { stopped: true };
+        };
         let mut newest = Vec::new();
         for mount in &passing.held.volumes {
             let Some((_, name)) = governed
@@ -258,9 +276,14 @@ impl LocalMachine {
             else {
                 return Steps::Failed { stopped: true };
             };
-            match self.newest_point(name, Some(&fix)).await {
-                Ok(Some(point)) => newest.push((mount.volume, point)),
-                Ok(None) => return Steps::Failed { stopped: true },
+            match self
+                .take_snapshot(name, Some(fix.clone()), keep.clone())
+                .await
+            {
+                Ok(crate::volume_copy::TakenSnapshot {
+                    taken: Some(point), ..
+                }) => newest.push((mount.volume, point)),
+                Ok(_) => return Steps::Failed { stopped: true },
                 Err(error) => {
                     tracing::warn!(volume = %name, error = %inline(&error), "a pass couldn't fix its point");
                     return Steps::Failed { stopped: true };
@@ -270,21 +293,70 @@ impl LocalMachine {
         Steps::Done { newest }
     }
 
-    async fn newest_point(
+    /// Takes `snapshot` of `name` when named and absent, then prunes `name`'s snapshots,
+    /// never letting go of `keep`.
+    async fn take_snapshot(
         &self,
         name: &ployz_core::DockerVolumeName,
-        fix: Option<&str>,
-    ) -> Result<Option<SnapshotGuid>, Error> {
+        snapshot: Option<String>,
+        keep: Vec<SnapshotGuid>,
+    ) -> Result<crate::volume_copy::TakenSnapshot, Error> {
         Ok(self
             .plugin
             .call(
-                crate::volume_copy::BATON_POINT_ROUTE,
-                &crate::volume_copy::BatonPointRequest {
+                crate::volume_copy::SNAPSHOT_TAKE_ROUTE,
+                &crate::volume_copy::SnapshotTakeRequest {
                     name: name.clone(),
-                    fix: fix.map(str::to_owned),
+                    snapshot,
+                    keep,
                 },
             )
             .await?)
+    }
+
+    /// Once an hour until `shutdown`, the Volume loop: an Hourly snapshot of each Volume
+    /// written since its newest, and every Volume's snapshots pruned as the Pool's room
+    /// calls for, never letting go of a point a Baton record here names.
+    pub(crate) async fn snapshot_hourly(self, shutdown: CancellationToken) {
+        let mut ticks = tokio::time::interval(Duration::from_secs(3600));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                () = shutdown.cancelled() => return,
+                _ = ticks.tick() => {}
+            }
+            let ticked = async {
+                let keep = match self.docker() {
+                    Ok(containers) => containers
+                        .lifecycle()
+                        .batons()
+                        .await?
+                        .iter()
+                        .flat_map(|kept| named_volumes(&kept.record).to_vec())
+                        .filter_map(|mount| mount.point)
+                        .collect(),
+                    Err(_) => Vec::new(),
+                };
+                let hour = chrono::Utc::now().format("%Y%m%d%H").to_string();
+                let ticked: crate::volume_copy::SnapshotTicked = self
+                    .plugin
+                    .call(
+                        crate::volume_copy::SNAPSHOT_TICK_ROUTE,
+                        &crate::volume_copy::SnapshotTickRequest { hour, keep },
+                    )
+                    .await?;
+                Ok::<_, Error>(ticked)
+            };
+            match ticked.await {
+                Ok(ticked) if ticked.taken.is_empty() && ticked.pruned.is_empty() => {}
+                Ok(ticked) => {
+                    tracing::info!(taken = ?ticked.taken, pruned = ?ticked.pruned, "the Volume loop's hour")
+                }
+                Err(error) => {
+                    tracing::warn!(error = %inline(&error), "the Volume loop's hour failed")
+                }
+            }
+        }
     }
 
     /// After a stop of `id` for `run`, or a person without one: when the Held record here
