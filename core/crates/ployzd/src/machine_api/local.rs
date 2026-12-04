@@ -764,6 +764,23 @@ impl MachineRpc for MachineService {
         respond(MetricsLiveReply { containers })
     }
 
+    async fn check_container(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::CheckContainer>(request)?;
+        match local
+            .admit_spec(
+                &request.want,
+                request.rule.as_deref(),
+                &request.versions,
+                crate::machine::Admit::Check,
+            )
+            .await
+        {
+            Ok(_) => respond(ployz_core::ContainerAdmitted {}),
+            Err(error) => local_error(error),
+        }
+    }
+
     async fn tail_logs(
         &self,
         request: Request<OpaquePayload>,

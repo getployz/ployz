@@ -2031,3 +2031,42 @@ fn recorded(
     }
     steps
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_refuses_a_new_copy_keeps_every_old_copy_of_the_step_serving() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (old_first, old_second) = (container('a'), container('b'));
+    let plan = vec![
+        swap(&first, &old_first, UpdateOrder::StopFirst),
+        swap(&second, &old_second, UpdateOrder::StopFirst),
+    ];
+    let client = Scripted {
+        refused_checks: BTreeMap::from([(
+            second,
+            RpcError::forbidden("Nothing signed this deploy.").with_details(serde_json::json!({
+                "capability": ployz_core::SIGNED_VERSION_CAPABILITY,
+            })),
+        )]),
+        ..Scripted::new(vec![
+            observed(Call::Inspect(first, old_first), running()),
+            observed(Call::Inspect(second, old_second), running()),
+        ])
+    }
+    .with_copy(&first, &old_first, CopyRotation::In)
+    .with_copy(&second, &old_second, CopyRotation::In);
+
+    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+    let DeployOutcome::Failed { failed, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        format!("{failed:?}").contains("Nothing signed this deploy"),
+        "{failed:?}"
+    );
+    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::Old)]));
+    assert_eq!(client.rotation(&old_first), Some(CopyRotation::In));
+    assert_eq!(client.rotation(&old_second), Some(CopyRotation::In));
+    assert_eq!(*client.checked.lock().unwrap(), vec![first, second]);
+    client.assert_done();
+}

@@ -1100,6 +1100,22 @@ impl Client {
             .map_err(|error| answered_by(machine_id, error))
     }
 
+    pub async fn check_container(
+        &self,
+        machine_id: &MachineId,
+        want: ContainerWant,
+        carry: impl AsyncFnOnce(&ContainerWant) -> Carried,
+    ) -> Result<(), RpcError> {
+        let request = Box::pin(self.ensure_request(want, carry)).await?;
+        self.call_shared::<op::CheckContainer>(
+            request,
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map(drop)
+        .map_err(|error| answered_by(machine_id, error))
+    }
+
     async fn ensure_request(
         &self,
         mut want: ContainerWant,

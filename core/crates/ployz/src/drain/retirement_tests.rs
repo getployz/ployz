@@ -143,6 +143,14 @@ impl CopyLifecycle for Cluster {
         unreachable!("retirement settles nothing: {want:?}")
     }
 
+    async fn check_new(
+        &self,
+        _machine_id: &MachineId,
+        want: ContainerWant,
+    ) -> Result<(), RpcError> {
+        panic!("a retirement creates nothing: {want:?}")
+    }
+
     async fn ensure_new(
         &self,
         _machine_id: &MachineId,
