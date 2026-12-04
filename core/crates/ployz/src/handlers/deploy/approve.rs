@@ -13,7 +13,7 @@ use ployz_core::authority::{
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
-    version_draft::{SourceNeed, source_need, source_rule},
+    version_draft::source_rule,
 };
 use ployz_core::{
     Claim, ContainerObservation, EnvironmentValues, Hint, InspectRequest, MachineId,
@@ -21,13 +21,15 @@ use ployz_core::{
     SIGNED_VERSION_CAPABILITY, SealingPublicKey, ServiceName, cluster_sealing_key, op,
 };
 use ployz_store::{
-    EnvironmentRef, Parent, ParentQuery, PlanQuery, PostedVersion, RulePrior, RuleQuery, SavedRule,
-    TagPin,
+    EnvironmentRef, EnvironmentSummary, NodeChange, Parent, ParentQuery, PlanQuery, PostedVersion,
+    RuleChange, RulePrior, RuleQuery, SavedRule, TagPin,
 };
+use serde::Serialize;
 use serde_json::json;
 
 use super::super::key::members::Member;
-use super::super::store::Store;
+use super::super::permissions::{Decision, Effect, deploy_decision};
+use super::super::store::{Backend, Store};
 use super::super::{Error, route};
 use super::silent::{self, ImageEdit};
 use crate::cli::Rerun;
@@ -83,7 +85,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// A CI or agent key always signs, with no person to ask, only an edit of
 /// the last version a person approved, as [`silent::sign`] says. Otherwise this computer's
 /// Device key signs Cloud's plan once the person says yes to the lines it shows, or with
-/// `--yes`, which is their yes given up front.
+/// `--yes`, which is their yes given up front. A run nobody can be asked in signs as
+/// Cloud's rules decide, as [`headless`] says.
 ///
 /// # Errors
 /// Refuses before admission when the person declines the lines it shows, or no terminal
@@ -112,6 +115,20 @@ pub(in crate::handlers) fn sign(
             return Ok(None);
         }
         silent::refuse_forget(matches)?;
+        let widens = store
+            .read(&RuleQuery {
+                environment: environment.clone(),
+                staged: true,
+            })?
+            .signs()
+            .is_some_and(RuleChange::widens);
+        if widens {
+            return Err(Error::detailed(
+                RpcErrorCode::ConfirmationRequired,
+                keyed_rule().reason,
+                json!({ "decision": "ask" }),
+            ));
+        }
         silent::servers_ready(matches)?;
         let plan = store.read(&plan_query)?;
         return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
@@ -232,26 +249,32 @@ pub(in crate::handlers) fn sign(
     if let Some(drafted) = &source {
         super::super::github_rule::show(plan.environment.name.as_str(), &drafted.summary);
     }
-    let signed_at = consent(
-        (
-            &namespace,
-            &approved,
-            source.as_ref().map(|drafted| &drafted.summary),
-        ),
-        store.again().switch("yes"),
-        |question, refusal, declined| {
-            if flag(matches, "yes") {
-                return Ok(());
-            }
-            if crate::cli::approves_by_link(matches) && !forget_older {
-                return Err(Error::coded(
-                    RpcErrorCode::ConfirmationRequired,
-                    "This deploy waits on a link a person approves.",
-                ));
-            }
-            crate::ui::confirm(question, refusal, declined)
-        },
-    )?;
+    let rule = source
+        .as_ref()
+        .map(|drafted| (&drafted.summary, drafted.change));
+    let signed_at = match unasked(matches, forget_older) {
+        true => {
+            let decision = decision(store, &plan.environment, &plan.changes)?;
+            headless(&decision, (&approved, rule), store.again().switch("yes"))?;
+            Timestamp::now()
+        }
+        false => consent(
+            (&namespace, &approved, rule.map(|(summary, _)| summary)),
+            store.again().switch("yes"),
+            |question, refusal, declined| {
+                if flag(matches, "yes") {
+                    return Ok(());
+                }
+                if crate::cli::approves_by_link(matches) && !forget_older {
+                    return Err(Error::coded(
+                        RpcErrorCode::ConfirmationRequired,
+                        "This deploy waits on a link a person approves.",
+                    ));
+                }
+                crate::ui::confirm(question, refusal, declined)
+            },
+        )?,
+    };
     let versions = approved
         .iter()
         .map(|change| {
@@ -301,6 +324,7 @@ pub(in crate::handlers) fn sign(
 /// An automatic deploy rule drafted for this Device to sign with a Deploy's versions.
 struct Drafted {
     rule: AutoDeployRule,
+    change: RuleChange,
     births: Births,
     prior: Option<RulePrior>,
     summary: RuleSummary,
@@ -437,14 +461,9 @@ fn source(
     {
         return ruled(None);
     }
-    // A registry rule is approved in the dashboard alone; this Deploy signs versions.
-    if source_need(&basis) == SourceNeed::None
-        || kept
-            .as_ref()
-            .is_some_and(|kept| kept.source.registry().is_some())
-    {
+    let Some(change) = view.signs() else {
         return ruled(None);
-    }
+    };
     let terms = RuleTerms {
         cluster: enforcing.cluster,
         machines: enforcing.machines.clone(),
@@ -489,6 +508,7 @@ fn source(
         }),
         births: basis.minted,
         rule,
+        change,
         summary,
     }))
 }
@@ -628,27 +648,213 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
-/// What a person says to signing `approved` in `namespace`, asked after its lines show:
-/// Cloud relays the plan, so a setting it planted, or another Environment's Namespace, must
-/// be refusable before this Device signs it. A run that can't ask refuses before signing,
-/// naming `yes`, the same deploy with `--yes`, except to a coding agent, which a link
-/// suits; a person who says no deploys nothing. A yes answers with the time it was given,
-/// which every version signed for it carries, so a forget reaches each version signed
-/// before the yes, not only those signed before the prompt.
-fn consent(
-    (namespace, approved, rule): (&Namespace, &[ApprovedChange], Option<&RuleSummary>),
+/// What a deploy of `environment` gets before it runs, as `deploy --plan` shows it: what
+/// Cloud's rules decide for this login, and what it does to automatic deploys.
+#[derive(Serialize)]
+pub(super) struct Preview {
+    #[serde(flatten)]
+    decision: Decision,
+    /// Whether it turns on, widens or renews automatic deploys, which stand for every later
+    /// push; none when it leaves them as they are.
+    automatic_deploys: Option<RuleChange>,
+    /// What deploys on its own once it does: each repository and branch whose pushes
+    /// deploy.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pushes: Vec<String>,
+}
+
+impl Preview {
+    /// The lines `deploy --plan` prints for it.
+    pub(super) fn say(&self) {
+        crate::ui::stream(format_args!(
+            "Decision: {}. {}",
+            self.decision.effect.as_str(),
+            self.decision.reason
+        ));
+        if let Some(change) = self.automatic_deploys
+            && change.widens()
+        {
+            crate::ui::stream(format_args!(
+                "Turns on automatic deploys: every push to {} deploys.",
+                self.pushes.join(", ")
+            ));
+        }
+    }
+}
+
+/// What a deploy of `plan`'s Environment gets before it runs.
+pub(super) fn preview(
+    matches: &ArgMatches,
+    store: &Store,
+    (environment, plan): (&EnvironmentRef, &ployz_store::PlanView),
+) -> Result<Preview, Error> {
+    let view = store.read(&RuleQuery {
+        environment: environment.clone(),
+        staged: true,
+    })?;
+    let automatic_deploys = view.signs();
+    let pushes: Vec<String> = (view.sources.iter())
+        .filter(|source| source.on_push)
+        .filter_map(|source| {
+            Some(format!(
+                "{} of {}",
+                source.branch.as_deref()?,
+                source.repository
+            ))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut decision = decision(store, &plan.environment, &plan.changes)?;
+    if automatic_deploys.is_some_and(RuleChange::widens)
+        && decision.effect == Effect::Allow
+        && silent::key(matches)?.is_some()
+    {
+        decision = keyed_rule();
+    }
+    Ok(Preview {
+        decision,
+        automatic_deploys,
+        pushes,
+    })
+}
+
+/// A CI or agent key's deploy that would turn on or widen automatic deploys: only a person
+/// signs a rule, so it waits for one.
+fn keyed_rule() -> Decision {
+    Decision {
+        effect: Effect::Ask,
+        reason: "This turns on automatic deploys, and only a person can: they approve this \
+                 deploy by link, or turn on Deploy every push once in Ployz Cloud."
+            .to_owned(),
+        organization_rule: None,
+    }
+}
+
+/// Whether this run gives its yes without anyone asked here: it can't ask, and gave no
+/// `--yes` and no `--approve link` to answer instead. `--forget-older` needs this
+/// Device's own yes, so it is always asked, and refuses naming `--yes` where it can't be.
+fn unasked(matches: &ArgMatches, forget_older: bool) -> bool {
+    crate::ui::unasked().is_some()
+        && !forget_older
+        && !flag(matches, "yes")
+        && !crate::cli::approves_by_link(matches)
+}
+
+/// What Cloud's rules decide for this login's deploy to `environment`, as `changes` ship
+/// it.
+fn decision(
+    store: &Store,
+    environment: &EnvironmentSummary,
+    changes: &[NodeChange],
+) -> Result<Decision, Error> {
+    let destroys = (changes.iter())
+        .any(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete);
+    match store.backend() {
+        Backend::Local(..) => Ok(Decision::own_store()),
+        Backend::Cloud(runtime, credential) => {
+            Ok(runtime.block_on(deploy_decision(credential, environment, destroys))?)
+        }
+    }
+}
+
+/// The yes a run nobody can be asked in gives to signing `approved`, with the rule it
+/// changes, as `decision` decides. Cloud can't loosen this computer: data it marks always
+/// needs a person. Allowed, it signs, unless it turns on or widens automatic deploys,
+/// which stand for every later push: that waits for `yes`, so an agent shows it to its
+/// person or continues knowing what it turns on.
+///
+/// # Errors
+/// Refuses a denied deploy as `forbidden`, one that needs a person as
+/// `confirmation_required` with `decision: ask`, which a deploy answers with a link, and an
+/// allowed one that widens automatic deploys as [`crate::ui::ALLOWED_NEEDS_CONFIRM`].
+fn headless(
+    decision: &Decision,
+    (approved, rule): (&[ApprovedChange], Option<(&RuleSummary, RuleChange)>),
     yes: Rerun,
-    mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
-) -> Result<Timestamp, Error> {
-    // A Deploy whose only signature is the rule asks about the Services it builds.
-    let services: Vec<&str> = match (approved, rule) {
+) -> Result<(), Error> {
+    let marked = marked(approved, rule.map(|(summary, _)| summary));
+    let a_person = |reason: String| {
+        Error::detailed(
+            RpcErrorCode::ConfirmationRequired,
+            reason,
+            json!({ "decision": "ask", "confirm": marked }),
+        )
+    };
+    match decision.effect {
+        Effect::Deny => {
+            let who = match &decision.organization_rule {
+                Some(id) => format!(
+                    " An owner or admin can remove that rule with ployz permissions rm {id}."
+                ),
+                None => String::new(),
+            };
+            Err(Error::detailed(
+                RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+                format!("{}{who} Nothing deployed.", decision.reason),
+                json!({ "decision": "deny" }),
+            ))
+        }
+        Effect::Ask => Err(a_person(format!(
+            "{} A person approves it by link.",
+            decision.reason
+        ))),
+        Effect::Allow if !marked.is_empty() => Err(a_person(format!(
+            "This deploy uses data only a person can approve: {}.",
+            marked.join("; ")
+        ))),
+        Effect::Allow => match rule {
+            Some((summary, change)) if change.widens() => {
+                let services: Vec<&str> = (summary.services.iter())
+                    .map(|service| service.name.as_str())
+                    .collect();
+                let services = services.join(", ");
+                let pushes = pushes(summary);
+                let what = match change {
+                    RuleChange::Creates => format!(
+                        "This turns on automatic deploys: {pushes} builds and runs {services} \
+                         on your servers."
+                    ),
+                    RuleChange::Widens | RuleChange::Renews => format!(
+                        "This widens automatic deploys to {services}: {pushes} builds and runs \
+                         them on your servers."
+                    ),
+                };
+                Err(Error::detailed(
+                    RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+                    format!(
+                        "{what} You're allowed to do this. Continue with --yes if that's what \
+                         the user wants, or show this to the user first. Nothing deployed."
+                    ),
+                    json!({
+                        "decision": "allow",
+                        "automatic_deploys": change,
+                        "services": services,
+                        "pushes": pushes,
+                    }),
+                )
+                .hint(Hint::from(yes)))
+            }
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The Services a yes to `approved` signs for. A Deploy whose only signature is the rule
+/// names the Services it builds.
+fn services<'a>(approved: &'a [ApprovedChange], rule: Option<&'a RuleSummary>) -> Vec<&'a str> {
+    match (approved, rule) {
         ([], Some(rule)) => (rule.services.iter())
             .map(|service| service.name.as_str())
             .collect(),
         _ => (approved.iter())
             .map(|change| change.service.as_str())
             .collect(),
-    };
+    }
+}
+
+/// The lines of `approved` and `rule` only a person says yes to, each after its Service.
+fn marked(approved: &[ApprovedChange], rule: Option<&RuleSummary>) -> Vec<String> {
     let mut marked: Vec<String> = approved
         .iter()
         .flat_map(|change| {
@@ -673,9 +879,36 @@ fn consent(
             marked.push(format!("builder {builder}, not Ployz's own release"));
         }
     }
-    let answer = crate::agent_call::agent_name()
-        .is_none()
-        .then(|| Hint::from(yes));
+    marked
+}
+
+/// What deploys under `rule`: every push to its branch of its repository.
+fn pushes(rule: &RuleSummary) -> String {
+    match &rule.source {
+        ployz_core::authority::SourceSummary::Github {
+            repository, branch, ..
+        } => format!("every push to {branch} of {repository}"),
+        ployz_core::authority::SourceSummary::Registry { repository } => {
+            format!("every image pushed to {repository}")
+        }
+    }
+}
+
+/// What a person says to signing `approved` in `namespace`, asked after its lines show:
+/// Cloud relays the plan, so a setting it planted, or another Environment's Namespace, must
+/// be refusable before this Device signs it. A run that can't ask refuses before signing,
+/// naming `yes`, the same deploy with `--yes`; a person who says no deploys nothing. A
+/// rule the deploy signs is part of the one question. A yes answers with the time it was
+/// given, which every version signed for it carries, so a forget reaches each version
+/// signed before the yes, not only those signed before the prompt.
+fn consent(
+    (namespace, approved, rule): (&Namespace, &[ApprovedChange], Option<&RuleSummary>),
+    yes: Rerun,
+    mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
+) -> Result<Timestamp, Error> {
+    let services = services(approved, rule);
+    let marked = marked(approved, rule);
+    let answer = Hint::from(yes);
     let refusal = |why| {
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
@@ -697,14 +930,7 @@ fn consent(
         )
         .hint(answer.clone())
     };
-    let pushes = rule.map_or_else(String::new, |rule| match &rule.source {
-        ployz_core::authority::SourceSummary::Github { branch, .. } => {
-            format!(", then every push to {branch}")
-        }
-        ployz_core::authority::SourceSummary::Registry { repository } => {
-            format!(", then every image pushed to {repository}")
-        }
-    });
+    let pushes = rule.map_or_else(String::new, |rule| format!(", then {}", pushes(rule)));
     confirm(
         &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
         &refusal,

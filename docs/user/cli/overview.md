@@ -678,7 +678,7 @@ Scripts can tell failures apart by exit code:
 | 1 | It failed: something wasn't found, a server couldn't be reached, a deploy failed, Ployz refused, the server or Cloud doesn't support what you asked, or the output couldn't be written, as with `> /dev/full`. |
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old replica that may still get requests or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1, unless it went live first and left an old replica running, which exits 3. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
-| 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required` or `secret_required`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
+| 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required`, `secret_required`, `approval_required` or `allowed_needs_confirm`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
 | 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
@@ -754,7 +754,29 @@ command that answers it and says what stopped the question, a deploy waiting on 
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
 `CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Any other run without a
-terminal never prompts either. On Linux, nor does one at a terminal whose input has already ended,
+terminal never prompts either.
+
+A `ployz deploy` that nobody can be asked in does what your organization's
+[permissions](../account/permissions.md) decide for that login:
+
+- **allow**: it deploys. One that turns on automatic deploys, or widens them to new services or
+  settings, stops first and exits 4 with `allowed_needs_confirm`, because every later push to the
+  branch deploys too: `This turns on automatic deploys: every push to main of acme/web builds and runs
+  web on your servers. You're allowed to do this. Continue with --yes if that's what the user wants,
+  or show this to the user first. Nothing deployed.` It names the command with `--yes`.
+- **ask**: it prints the reason and a link a person approves with their passkey, and exits 4 with
+  `approval_required`. `ployz approval wait <id>` follows it, and `--approve link` waits for it
+  instead.
+- **deny**: it deploys nothing, exits 5 and names the rule. For an organization rule it also names
+  `ployz permissions rm <id>`, which an owner or admin runs.
+
+Data only a person can approve, such as a volume mount that holds existing data, always asks,
+whatever the rules allow. A CI key or `ployz login --agent` never turns on automatic deploys
+itself: its deploy waits for a person's link, or for someone to turn on **Deploy every push** once.
+Check first with `ployz deploy --dry-run --json`: it adds `decision` (`allow`, `ask` or `deny`),
+`reason` and `automatic_deploys` (`creates`, `widens`, `renews` or `null`) to the plan. The
+`review` tool gives an agent the same answer. At a terminal, turning on automatic deploys is part
+of the deploy's one question: `Deploy web to app, then every push to main of acme/web?` On Linux, nor does one at a terminal whose input has already ended,
 such as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass. Set `NO_COLOR=1` or pass `--color never` to turn color off, or `--color always` to keep it
 when you pipe the output. A piped list stays plain tab-separated text either way. Put `--color` before `--`, and before the command `ployz exec` runs;
 after either, it belongs to that command.

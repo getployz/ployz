@@ -25,7 +25,8 @@ pub use mode::{Mode, Surroundings, mode};
 pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
 pub(crate) use ployz_core::userinfo::mask;
 pub(crate) use prompt::{
-    CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm, input, secret, select,
+    ALLOWED_NEEDS_CONFIRM, CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm,
+    input, secret, select, unasked,
 };
 pub use result::json;
 pub(crate) use result::{

@@ -82,6 +82,12 @@ environment's settings or with `ployz env protect`, not here.
   still an owner or admin. It never lifts a member's ask there, a refusal, or what your role or a
   token's grant leaves out.
 
+A `ployz deploy` with nobody to ask, such as one an agent runs, acts on these rules without
+prompting: it deploys when they allow it, prints an approval link when they ask, and stops naming
+the rule when they deny it. One they allow that turns on automatic deploys still stops once and
+names `--yes`, so the agent continues or shows it to you first. `ployz deploy --dry-run --json`
+answers before anything runs. See [When nobody is there to answer](../cli/overview.md#when-nobody-is-there-to-answer).
+
 An agent or a token can't change these rules, and none of them can loosen what asks before keys,
 members or the rules themselves change.
 

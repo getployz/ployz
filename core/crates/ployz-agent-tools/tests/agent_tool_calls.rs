@@ -118,8 +118,13 @@ enum Cloud {
     Act(Act),
 }
 
+/// Ployz Cloud's built-in rules alone: an agent's deploy asks a person.
 fn no_cloud(cloud: Cloud) -> Result<Value, RpcError> {
     match cloud {
+        Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
+            "decision": "ask",
+            "reason": "This deploy waits for a person to approve it by link. Rule: agent:deploy (built-in).",
+        })),
         Cloud::Ask(query) => panic!("no Cloud in this test: {query:?}"),
         Cloud::Act(act) => panic!("no Cloud in this test: {act:?}"),
     }
@@ -813,7 +818,7 @@ fn a_service_goes_from_staged_to_deployed() {
     let review = call(&store, "review", json!({}), "review-1");
     assert_eq!(review.writes, 0);
     let review = review.ok();
-    assert_eq!(review["asks_approval"], true);
+    assert_eq!(review["decision"], "ask");
     assert!(
         review["lines"]
             .as_array()
@@ -4482,7 +4487,7 @@ fn review_says_every_agent_deploy_asks_on_cloud_and_none_does_locally() {
     let service = json!({ "name": "web", "image": "traefik/whoami" });
     call(&store, "service_add", service, "add-1").ok();
     let on_cloud = call(&store, "review", json!({}), "review-1").ok();
-    assert_eq!(on_cloud["asks_approval"], json!(true), "{on_cloud}");
+    assert_eq!(on_cloud["decision"], json!("ask"), "{on_cloud}");
     assert_eq!(on_cloud["destroys"], json!([]), "{on_cloud}");
     let local = drive(
         &store,
@@ -4493,7 +4498,26 @@ fn review_says_every_agent_deploy_asks_on_cloud_and_none_does_locally() {
         &mut no_cloud,
     )
     .ok();
-    assert_eq!(local["asks_approval"], json!(false), "{local}");
+    assert_eq!(local["decision"], json!("allow"), "{local}");
+}
+
+/// An Organization allow lets an agent's deploy go, except one that turns on automatic
+/// deploys: only a person signs that rule, so the review says it asks.
+#[test]
+fn review_asks_for_a_deploy_that_turns_on_automatic_deploys_even_where_rules_allow() {
+    let store = shop();
+    ployz_store::testing::shop::add_git_service(&store, &who(), 3, "web");
+    let allowed = &mut |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
+            "decision": "allow",
+            "reason": "This deploy is allowed. Rule: r (organization).",
+        })),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("unexpected act: {act:?}"),
+    };
+    let review = drive(&store, in_org(), "review", json!({}), "review-1", allowed).ok();
+    assert_eq!(review["automatic_deploys"], json!("creates"), "{review}");
+    assert_eq!(review["decision"], json!("ask"), "{review}");
 }
 
 /// `server_show` for `web-1` when Cloud keeps `runs` on it, newest first,

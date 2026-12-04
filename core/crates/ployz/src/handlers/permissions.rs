@@ -127,16 +127,16 @@ struct Environment {
     protected: bool,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Effect {
+pub(super) enum Effect {
     Allow,
     Ask,
     Deny,
 }
 
 impl Effect {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Allow => "allow",
             Self::Ask => "ask",
@@ -389,6 +389,73 @@ pub(super) fn rm(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
         cloud::account::call(credential, Method::DELETE, &path, None).await
     })?;
     out.done(&answer, format_args!("Removed rule {}.", answer.removed))
+}
+
+/// What Cloud's rules give this login for a deploy, which a run nobody can be asked in
+/// acts on and `deploy --plan` shows.
+#[derive(Debug, Serialize)]
+pub(super) struct Decision {
+    #[serde(rename = "decision")]
+    pub(super) effect: Effect,
+    /// What decides it, ending with the rule behind it.
+    pub(super) reason: String,
+    /// The Organization rule behind it, by ID, which an owner or admin removes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) organization_rule: Option<String>,
+}
+
+impl Decision {
+    /// The decision for a Config Store this CLI runs itself, which no Organization rule
+    /// reaches.
+    pub(super) fn own_store() -> Self {
+        Self {
+            effect: Effect::Allow,
+            reason: "This deploy is allowed: this computer runs its Config Store.".to_owned(),
+            organization_rule: None,
+        }
+    }
+}
+
+/// What Cloud's rules give `credential` for a deploy to `environment`, one that `destroys`
+/// something or not.
+///
+/// # Errors
+/// Returns Cloud's error when it can't answer.
+pub(super) async fn deploy_decision(
+    credential: &cloud::account::Credential,
+    environment: &ployz_store::EnvironmentSummary,
+    destroys: bool,
+) -> Result<Decision, cloud::login::LoginError> {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("action", "deploy");
+    query.append_pair("env", environment.name.as_str());
+    query.append_pair("project", environment.project.as_str());
+    let path = format!("permissions?{}", query.finish());
+    let answer: Answer = cloud::account::call(credential, Method::GET, &path, None).await?;
+    let Some(rule) = answer.rules.into_iter().next() else {
+        return Err(cloud::login::LoginError::Reply(
+            "Cloud answered no rule for deploy".to_owned(),
+        ));
+    };
+    let outcome = match (rule.destroying, destroys) {
+        (Some(destroying), true) => destroying,
+        _ => rule.outcome,
+    };
+    let by = format!("Rule: {} ({}).", outcome.rule.id, outcome.rule.source);
+    let reason = match (outcome.effect, outcome.reason, outcome.answers) {
+        (_, Some(reason), _) => format!("{reason} {by}"),
+        (Effect::Allow, None, _) => format!("This deploy is allowed. {by}"),
+        (Effect::Deny, None, _) => format!("This deploy is refused. {by}"),
+        (Effect::Ask, None, Some(Answerer::Protector)) => {
+            format!("This deploy waits for an owner or admin to approve it. {by}")
+        }
+        (Effect::Ask, None, _) => format!("This deploy waits for a person to approve it. {by}"),
+    };
+    Ok(Decision {
+        effect: outcome.effect,
+        reason,
+        organization_rule: (outcome.rule.source == "organization").then_some(outcome.rule.id),
+    })
 }
 
 /// The answer `check` gives for `rule`, the other answer it notes, and its exit code:

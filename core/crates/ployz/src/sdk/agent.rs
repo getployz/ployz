@@ -91,6 +91,9 @@ pub async fn ask(
         CloudQuery::Events(_) => Err(RpcError::unsupported(
             "Activity lives in Ployz Cloud; the Servers do not keep it",
         )),
+        CloudQuery::DeployDecision { .. } => Err(RpcError::unsupported(
+            "Ployz Cloud keeps the Organization's rules; the Servers do not",
+        )),
         CloudQuery::Operations(_)
         | CloudQuery::GithubTree(_)
         | CloudQuery::GithubFile(_)
