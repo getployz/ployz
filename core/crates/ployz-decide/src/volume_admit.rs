@@ -241,8 +241,9 @@ pub enum Sent<P> {
     NoSuchSlot,
 }
 
-/// The points a home holds for one slot after `sent`, from `held` before it. A point is
-/// held from its send's start, and the old base only until the target names a newer one.
+/// The points a home holds for one slot after `sent`, from `held` before it, oldest send
+/// first. A point is held from its send's start, and an older base only until the target
+/// names a newer one; a send begun after the named base stays held.
 #[must_use]
 pub fn slot_holds<P: Clone + PartialEq>(held: &[P], sent: &Sent<P>) -> Vec<P> {
     match sent {
@@ -253,7 +254,12 @@ pub fn slot_holds<P: Clone + PartialEq>(held: &[P], sent: &Sent<P>) -> Vec<P> {
             }
             held
         }
-        Sent::Confirmed(base) => vec![base.clone()],
+        Sent::Confirmed(base) => match held.iter().position(|point| point == base) {
+            Some(at) => held.iter().skip(at).cloned().collect(),
+            None => std::iter::once(base.clone())
+                .chain(held.iter().cloned())
+                .collect(),
+        },
         Sent::NoSuchSlot => Vec::new(),
     }
 }

@@ -202,9 +202,14 @@ pub fn begin_pass<I: Ids>(
     if pass.volumes.len() != successors {
         return Err(PassRefused::Volumes);
     }
-    if matches!(pass.to, To::Machine(_))
-        && (!held.started.is_empty() || held.volumes.iter().any(|mount| mount.point.is_none()))
-    {
+    let reuses = pass
+        .volumes
+        .iter()
+        .zip(&held.volumes)
+        .any(|(successor, mine)| {
+            successor.point.is_none() && (!held.started.is_empty() || mine.point.is_none())
+        });
+    if matches!(pass.to, To::Machine(_)) && reuses {
         return Err(PassRefused::StartedSince);
     }
     Ok(Begin::Passing(Passing {
@@ -220,11 +225,16 @@ pub fn needs_signed_version<I: Ids>(held: &Held<I>, pass: &Pass<I>) -> bool {
     match pass.to {
         To::Machine(_) => true,
         To::Nobody => false,
-        To::Itself => !held
-            .volumes
-            .iter()
-            .map(|mount| &mount.volume)
-            .eq(pass.volumes.iter()),
+        To::Itself => {
+            held.volumes.len() != pass.volumes.len()
+                || held
+                    .volumes
+                    .iter()
+                    .zip(&pass.volumes)
+                    .any(|(mine, successor)| {
+                        successor.volume != mine.volume || successor.point.is_some()
+                    })
+        }
     }
 }
 
@@ -232,7 +242,12 @@ pub fn needs_signed_version<I: Ids>(held: &Held<I>, pass: &Pass<I>) -> bool {
 #[must_use]
 pub fn leaving<I: Ids>(passing: &Passing<I>) -> Vec<I::Volume> {
     let stays = |volume: &I::Volume| {
-        matches!(passing.pass.to, To::Itself) && passing.pass.volumes.contains(volume)
+        matches!(passing.pass.to, To::Itself)
+            && passing
+                .pass
+                .volumes
+                .iter()
+                .any(|successor| successor.volume == *volume)
     };
     passing
         .held
@@ -255,8 +270,8 @@ pub const fn fixes_point<I: Ids>(passing: &Passing<I>) -> bool {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Steps<I: Ids> {
     /// Every Container stopped, every leaving Volume is read-only, and each Volume the
-    /// successor names here has `newest` as its newest snapshot: the point the pass fixed,
-    /// or a landed Volume's own.
+    /// successor names here that has a root has `newest` as its newest snapshot: the point
+    /// the pass fixed. A Volume still to land keeps the point it lands at.
     Done { newest: Vec<(I::Volume, I::Point)> },
     /// A step failed, or a daemon start found the pass Passing. `stopped` says whether
     /// every stop was confirmed.
@@ -301,12 +316,23 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
         To::Itself => next(
             pass.volumes
                 .iter()
-                .map(|volume| Mount {
-                    volume: volume.clone(),
-                    point: newest
-                        .iter()
-                        .find(|(fixed, _)| fixed == volume)
-                        .map(|(_, point)| point.clone()),
+                .map(|successor| Mount {
+                    volume: successor.volume.clone(),
+                    point: successor
+                        .point
+                        .clone()
+                        .or_else(|| {
+                            newest
+                                .iter()
+                                .find(|(fixed, _)| *fixed == successor.volume)
+                                .map(|(_, point)| point.clone())
+                        })
+                        .or_else(|| {
+                            held.volumes
+                                .iter()
+                                .find(|mount| mount.volume == successor.volume)
+                                .and_then(|mount| mount.point.clone())
+                        }),
                 })
                 .collect(),
             None,
@@ -320,9 +346,9 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
                 .volumes
                 .iter()
                 .zip(&held.volumes)
-                .map(|(volume, from)| Mount {
-                    volume: volume.clone(),
-                    point: from.point.clone(),
+                .map(|(successor, mine)| Mount {
+                    volume: successor.volume.clone(),
+                    point: successor.point.clone().or_else(|| mine.point.clone()),
                 })
                 .collect(),
             skipped: held.skipped.clone(),

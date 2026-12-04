@@ -4297,6 +4297,7 @@ dependencies = [
  "ployz",
  "ployz-core",
  "ployz-decide",
+ "serde",
  "serde_json",
  "stateright",
  "uuid",
