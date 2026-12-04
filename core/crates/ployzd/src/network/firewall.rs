@@ -296,7 +296,6 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
             rule: format!("-i {WIREGUARD_INTERFACE_NAME} -o {DOCKER_NETWORK_NAME} -j ACCEPT"),
             place: Place::Retired,
         },
-        // Earlier daemons fenced only Ployz's own bridge off the mesh over IPv6.
         Hook {
             program: "ip6tables",
             table: "filter",
@@ -518,10 +517,10 @@ fn mss_clamp() -> Hook {
 }
 
 /// Docker's NAT66 would rewrite a container's IPv6 into the mesh to this Machine's
-/// management address, which every peer trusts, from any bridge with IPv6, not only
-/// Ployz's. Nothing in the mesh dials a container over IPv6, so even replies drop: a
-/// container can forge the state of a DNAT'd connection through hairpin NAT. Container
-/// IPv4 into the mesh keeps its own source and reaches only containers, so it stays open.
+/// management address, which every peer trusts. Nothing in the mesh dials a
+/// container over IPv6, so even replies drop: a container can forge the state of a
+/// DNAT'd connection through hairpin NAT. Container IPv4 into the mesh keeps its own
+/// source and reaches only containers, so it stays open.
 fn container_mesh_fence() -> Hook {
     Hook {
         program: "ip6tables",

@@ -266,7 +266,6 @@ impl NetworkPlane {
 
     pub async fn cleanup(&mut self) -> Result<(), NetworkError> {
         let mut failures = Vec::new();
-        // The mesh goes first, so no Container's NAT66 reaches a peer while the fence comes down.
         if wireguard_device_exists()? {
             self.wireguard.remove_interface()?;
         }

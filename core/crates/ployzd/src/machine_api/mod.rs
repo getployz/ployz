@@ -40,16 +40,13 @@ pub struct MachineApi {
     proxy: MachineProxy,
     machine_id: MachineId,
     service: local::MachineService,
-    relays: Relays,
+    listener: Listener,
 }
 
-/// Whether a listener lets a peer pass on a `SetDevice` its own socket took.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Relays {
-    /// The mesh listener, which only peer Servers reach.
-    Taken,
-    /// A listener anyone may reach, such as `--machine-api-address`.
-    Refused,
+pub enum Listener {
+    Mesh,
+    Open,
 }
 
 /// Configure this Machine's Machine API before it becomes servable.
@@ -171,7 +168,7 @@ fn wrap(service: local::MachineService) -> MachineApi {
         proxy,
         machine_id,
         service,
-        relays: Relays::Taken,
+        listener: Listener::Mesh,
     }
 }
 
@@ -211,8 +208,8 @@ impl Service<http::Request<Body>> for MachineApi {
 
 impl MachineApi {
     #[must_use]
-    pub fn with_relays(mut self, relays: Relays) -> Self {
-        self.relays = relays;
+    pub fn on_listener(mut self, listener: Listener) -> Self {
+        self.listener = listener;
         self
     }
 
@@ -224,7 +221,7 @@ impl MachineApi {
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
         else {
-            return match refuse_local(&mut request, self.relays) {
+            return match refuse_local(&mut request, self.listener) {
                 None => self.proxy.call(request),
                 Some(refused) => Box::pin(async { Ok(refused) }),
             };
@@ -252,13 +249,16 @@ impl MachineApi {
 
 /// The refusal of a call that arrived over this Server's local socket or a mesh connection,
 /// or else the call marked with the scope it is served at.
-fn refuse_local(request: &mut http::Request<Body>, relays: Relays) -> Option<http::Response<Body>> {
+fn refuse_local(
+    request: &mut http::Request<Body>,
+    listener: Listener,
+) -> Option<http::Response<Body>> {
     let local = request
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
     let set_device = request.uri().path() == op::SetDevice::PATH;
-    let relayed = take_relay(request, local, relays);
+    let relayed = strip_relay_mark(request, local, listener);
     let headers = request.headers_mut();
     let full =
         relayed || (local && Provenance::of_headers(headers).scope() == ManagementScope::Full);
@@ -300,15 +300,13 @@ fn refuse_local(request: &mut http::Request<Body>, relays: Relays) -> Option<htt
     refuse_scope(request.uri().path(), provenance.scope())
 }
 
-/// Whether `request` is a peer passing on a `SetDevice` its own socket took. The mark never
-/// goes further than this.
-fn take_relay(request: &mut http::Request<Body>, local: bool, relays: Relays) -> bool {
+fn strip_relay_mark(request: &mut http::Request<Body>, local: bool, listener: Listener) -> bool {
     let set_device = request.uri().path() == op::SetDevice::PATH;
     let headers = request.headers_mut();
     let marked = headers.remove(ployz_core::LOCAL_RELAY_HEADER).is_some();
     marked
         && !local
-        && relays == Relays::Taken
+        && listener == Listener::Mesh
         && set_device
         && !headers.contains_key(ployz_core::CLOUD_ROUTED_HEADER)
 }
