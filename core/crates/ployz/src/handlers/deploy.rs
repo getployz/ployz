@@ -765,23 +765,31 @@ impl<'a> WithApproved<'a> {
                 Some(warning)
             })
         };
-        let left: BTreeSet<String> = deploy_warnings()
-            .filter_map(ployz_core::DeployWarning::left_running)
-            .map(|(_, _, machine, _)| machine.to_owned())
-            .collect();
+        let left_any = deploy_warnings().any(|warning| warning.left_running().is_some());
         let incomplete = view.deployment.prune
             && view.deployment.services.is_empty()
             && (view.preview.as_ref()).is_some_and(|preview| {
                 preview.prune_refusal == Some(ployz_core::PruneRefusal::IncompleteSnapshot)
             });
-        let skipped = incomplete || !left.is_empty();
+        let skipped = incomplete || left_any;
         let unanswered = if skipped {
+            let unrouted = deploy_warnings().filter_map(|warning| {
+                let ployz_core::DeployWarning::LeftRunning {
+                    machine,
+                    unrouted: true,
+                    ..
+                } = warning
+                else {
+                    return None;
+                };
+                Some(machine.clone())
+            });
             let gaps = (view.preview.iter())
                 .flat_map(|preview| preview.warnings.iter())
                 .chain(deploy_warnings())
                 .filter_map(ployz_core::DeployWarning::observation_gap)
                 .map(|(_, gap)| gap.machine_name.to_string());
-            left.into_iter().chain(gaps).collect()
+            unrouted.chain(gaps).collect()
         } else {
             BTreeSet::new()
         };
@@ -3239,15 +3247,27 @@ mod tests {
         };
         assert_eq!(result(&view).get("prune"), None);
         assert_eq!(result(&view).get("unanswered"), None);
-        view.deployment.warnings = vec![ployz_store::DeploymentWarning::Deploy {
-            warning: ployz_core::DeployWarning::LeftRunning {
-                service: "shop-production/api".parse().unwrap(),
-                container_id: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
-                machine: "edge".to_owned(),
-                reason: "edge did not answer".to_owned(),
-                unrouted: false,
-            },
-        }];
+        let left = |container: char, machine: &str, reason: &str, unrouted| {
+            ployz_store::DeploymentWarning::Deploy {
+                warning: ployz_core::DeployWarning::LeftRunning {
+                    service: "shop-production/api".parse().unwrap(),
+                    container_id: ployz_core::ContainerId::parse(container.to_string().repeat(64))
+                        .unwrap(),
+                    machine: machine.to_owned(),
+                    reason: reason.to_owned(),
+                    unrouted,
+                },
+            }
+        };
+        view.deployment.warnings = vec![left('c', "one", "proxy on two did not confirm", false)];
+        assert_eq!(
+            result(&view).get("prune"),
+            Some(&serde_json::json!("skipped"))
+        );
+        assert_eq!(result(&view).get("unanswered"), None);
+        view.deployment
+            .warnings
+            .push(left('e', "edge", "edge did not answer", true));
         view.deployment.prune = true;
         view.preview = Some(
             serde_json::from_value(serde_json::json!({
