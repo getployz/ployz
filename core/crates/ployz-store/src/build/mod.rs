@@ -32,6 +32,7 @@ pub(crate) use sources::{
 
 use ployz_core::authority::{CommitApproval, CommitAuthority, SelectedCommit, Signed};
 use ployz_core::{RpcError, ServiceName};
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ts_rs::TS;
@@ -480,6 +481,17 @@ impl BuildRow {
             interrupted: status.interrupted(),
         }
     }
+}
+
+pub(crate) fn authorities(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+) -> Result<BTreeMap<ServiceName, CommitAuthority>, RpcError> {
+    Ok(rows(tx, id)?
+        .into_iter()
+        .map(|row| (row.service.clone(), row.authority()))
+        .filter(|(_, authority)| !matches!(authority, CommitAuthority::Head))
+        .collect())
 }
 
 fn rows(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Vec<BuildRow>, RpcError> {

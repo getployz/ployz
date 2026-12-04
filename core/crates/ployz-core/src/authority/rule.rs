@@ -572,7 +572,8 @@ impl AutoDeployRule {
     /// Whether a Container in `namespace` deploys under this rule: the rule's own
     /// Namespace, or under a preview rule a preview Namespace carrying this rule's ID and
     /// never the Parent's.
-    fn deploys_in(&self, namespace: &Namespace) -> bool {
+    #[must_use]
+    pub fn deploys_in(&self, namespace: &Namespace) -> bool {
         match self.preview {
             None => &self.namespace == namespace,
             Some(_) => {

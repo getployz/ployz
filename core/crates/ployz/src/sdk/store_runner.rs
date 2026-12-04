@@ -1020,17 +1020,30 @@ impl Run {
                 Build::Upload { .. } => None,
             };
             let ruled = pinned.and_then(|pinned| {
-                let signed = claimed.rules.iter().find(|signed| {
-                    signed.open().is_ok_and(|rule| {
+                let (signed, rule) = (claimed.rules.iter())
+                    .filter_map(|signed| Some((signed, signed.open().ok()?)))
+                    .find(|(_, rule)| {
                         !rule.ended
-                            && rule.preview.is_none()
                             && rule.service(service).is_some()
                             && rule.built_by(service) == service
-                    })
-                })?;
-                Some(SourceAuthority::Rule {
-                    rule: Box::new(signed.clone()),
+                    })?;
+                let rule_box = Box::new(signed.clone());
+                if rule.preview.is_none() {
+                    return Some(SourceAuthority::Rule {
+                        rule: rule_box,
+                        pinned,
+                    });
+                }
+                let source = claimed.sources.iter().find(|source| source.service == *service)?;
+                Some(SourceAuthority::Preview {
+                    rule: rule_box,
                     pinned,
+                    branch: source.branch.as_ref().map(ToString::to_string).unwrap_or_default(),
+                    authority: claimed
+                        .authorities
+                        .get(service)
+                        .cloned()
+                        .unwrap_or(ployz_core::authority::CommitAuthority::Head),
                 })
             });
             if let Some(authority) = signed.or(ruled) {

@@ -533,9 +533,9 @@ impl LocalMachine {
 
     pub(crate) async fn check_rule_build(
         &self,
-        signed: &Signed<AutoDeployRule>,
+        (signed, authority): (&Signed<AutoDeployRule>, &CommitAuthority),
         namespace: &ployz_core::Namespace,
-        service: &ServiceName,
+        (service, commit): (&ServiceName, ployz_core::authority::CommitSha),
         now: Timestamp,
     ) -> Result<AutoDeployRule, Error> {
         let record = self.record();
@@ -547,6 +547,9 @@ impl LocalMachine {
         let mut budget = Budget::default();
         let charged = budget
             .charge(signed, &trusted)
+            .map_err(Error::RuleGrantRefused)?;
+        let charged_authority = authority
+            .charge(&mut budget, &trusted)
             .map_err(Error::RuleGrantRefused)?;
         let (rule, _) =
             verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
@@ -561,9 +564,18 @@ impl LocalMachine {
         if rule.ended {
             return Err(refused(MismatchField::EndedRule));
         }
-        if rule.preview.is_some() || rule.namespace != *namespace {
+        if !rule.deploys_in(namespace) {
             return Err(refused(MismatchField::Namespace));
         }
+        // No GitHub token names who pushed, so a rule that singles out pushers builds only
+        // on GitHub.
+        if (rule.preview.as_ref()).is_some_and(|preview| {
+            !preview.pushers.is_empty() && matches!(authority, CommitAuthority::Head)
+        }) {
+            return Err(refused(MismatchField::ClaimActor));
+        }
+        rule.verify_authority(charged_authority, cluster, commit, Some(namespace))
+            .map_err(Error::RuleGrantRefused)?;
         if rule.service(service).is_none() || rule.built_by(service) != service {
             return Err(refused(MismatchField::Service));
         }
