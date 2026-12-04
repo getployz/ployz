@@ -243,8 +243,7 @@ pub fn write_units(bin_dir: &Path, run_dir: &Path, systemd_dir: &Path) -> Result
         &volume_plugin_service_unit(bin_dir),
         "write Volume plugin service unit",
     )?;
-    remove_legacy_observe_unit(systemd_dir)?;
-    remove_legacy_fence_unit(systemd_dir)
+    remove_legacy_observe_unit(systemd_dir)
 }
 
 pub(super) fn remove_unknown_retired(running: &RunningDaemon) -> Result<(), Error> {
@@ -373,28 +372,6 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 "
     )
-}
-
-/// Removed, never stopped: stopping the unit would stop Docker with it.
-fn remove_legacy_fence_unit(systemd_dir: &Path) -> Result<(), Error> {
-    for path in [
-        systemd_dir
-            .join("docker.service.d")
-            .join("ployz-fence.conf"),
-        systemd_dir.join("ployz-fence.service"),
-    ] {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => {
-                return Err(Error::Io {
-                    stage: "remove legacy container network fence unit",
-                    source,
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The daemon writes the Observe Store as a runtime unit, which a

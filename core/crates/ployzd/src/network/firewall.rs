@@ -255,7 +255,6 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     }));
     hooks.push(mss_clamp());
     hooks.push(container_mesh_fence());
-    hooks.push(retired_bridge_ipv6_drop());
     hooks
 }
 
@@ -350,20 +349,6 @@ fn mesh_into_bridge() -> Hook {
     }
 }
 
-fn retired_bridge_ipv6_drop() -> Hook {
-    Hook {
-        program: "ip6tables",
-        table: "filter",
-        chain: "DOCKER-USER",
-        rule: format!("-i {DOCKER_NETWORK_NAME} -o {DOCKER_NETWORK_NAME} -j DROP"),
-        place: Place::Retired,
-    }
-}
-
-fn fence_chain(name: &str) -> bool {
-    matches!(name, "PLOYZ-FENCE" | "PLOYZ-PREVIEW") || name.starts_with("PLOYZ-PV-")
-}
-
 fn sections(
     program: &str,
     hooks: &[Hook],
@@ -373,11 +358,7 @@ fn sections(
         .iter()
         .filter(|hook| hook.program == program && hook.place == Place::First)
         .collect();
-    let tables: BTreeSet<&str> = first
-        .iter()
-        .map(|hook| hook.table)
-        .chain(["filter"])
-        .collect();
+    let tables: BTreeSet<&str> = first.iter().map(|hook| hook.table).collect();
     let mut document = String::new();
     for table in tables {
         let listing = xtables(program, &["-t", table, "-S"])?;
@@ -428,28 +409,6 @@ fn table_section(table: &str, listing: &str, first: &[&Hook], moved: &mut Vec<St
         for (position, rule) in wanted.iter().enumerate() {
             lines.push_str(&format!("-I {chain} {} {rule}\n", position + 1));
         }
-    }
-    let chains: Vec<&str> = listing
-        .lines()
-        .filter_map(|line| line.trim_end().strip_prefix("-N "))
-        .filter(|name| fence_chain(name))
-        .collect();
-    let jumps_to_fence = |rule: &str| {
-        let words: Vec<&str> = rule.split(' ').collect();
-        words
-            .windows(2)
-            .any(|pair| matches!(pair, ["-j" | "-g", target] if chains.contains(target)))
-    };
-    for (chain, rule) in &rules {
-        if !fence_chain(chain) && jumps_to_fence(rule) {
-            lines.push_str(&format!("-D {chain} {rule}\n"));
-        }
-    }
-    for chain in &chains {
-        lines.push_str(&format!("-F {chain}\n"));
-    }
-    for chain in &chains {
-        lines.push_str(&format!("-X {chain}\n"));
     }
     if lines.is_empty() {
         lines
@@ -1137,15 +1096,6 @@ pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), Network
             attempt(chain.remove(program));
         }
         attempt(remove_build_fences(program));
-        attempt(
-            sections(program, &[], &mut Vec::new()).and_then(|document| {
-                if document.is_empty() {
-                    Ok(())
-                } else {
-                    restore(program, &document)
-                }
-            }),
-        );
     }
     attempt(remove_retired_chain());
     if failures.is_empty() {
@@ -1429,45 +1379,25 @@ mod tests {
     }
 
     #[test]
-    fn the_first_install_on_a_fenced_server_swaps_the_fence_for_the_mesh_accept_in_one_commit() {
-        let fenced = "\
--P INPUT ACCEPT
--P FORWARD DROP
--P OUTPUT ACCEPT
+    fn an_install_puts_the_first_hooks_on_top_of_docker_user_in_order() {
+        let behind = "\
 -N DOCKER-USER
--N PLOYZ-FENCE
--N PLOYZ-INPUT
--N PLOYZ-PREVIEW
--N PLOYZ-PV-0123456789abcdef
--A INPUT -j PLOYZ-INPUT
 -A FORWARD -j DOCKER-USER
--A DOCKER-USER -i ployz -o ployz-wg -j PLOYZ-FENCE
--A DOCKER-USER -o ployz -j PLOYZ-FENCE
+-A DOCKER-USER -i ployz-wg -o ployz -j ACCEPT
+-A DOCKER-USER -o ployz -j PLOYZ-RETIRED
 -A DOCKER-USER -j RETURN
--A PLOYZ-FENCE -i ployz -s 0.0.0.128/0.0.0.224 -d 0.0.0.128/0.0.0.224 -o ployz -j PLOYZ-PREVIEW
--A PLOYZ-FENCE -i ployz-wg -j ACCEPT
--A PLOYZ-INPUT -p udp -m udp --dport 51820 -j ACCEPT
--A PLOYZ-PREVIEW -d 10.210.1.130/32 -g PLOYZ-PV-0123456789abcdef
--A PLOYZ-PREVIEW -j DROP
--A PLOYZ-PV-0123456789abcdef -s 10.210.1.131/32 -j MARK --set-xmark 0x10000000/0x10000000
 ";
         let first = [retired_hook(), mesh_into_bridge()];
         let first: Vec<&Hook> = first.iter().collect();
         let mut moved = Vec::new();
         assert_eq!(
-            table_section("filter", fenced, &first, &mut moved),
+            table_section("filter", behind, &first, &mut moved),
             "\
 *filter
+-D DOCKER-USER -i ployz-wg -o ployz -j ACCEPT
+-D DOCKER-USER -o ployz -j PLOYZ-RETIRED
 -I DOCKER-USER 1 -o ployz -j PLOYZ-RETIRED
 -I DOCKER-USER 2 -i ployz-wg -o ployz -j ACCEPT
--D DOCKER-USER -i ployz -o ployz-wg -j PLOYZ-FENCE
--D DOCKER-USER -o ployz -j PLOYZ-FENCE
--F PLOYZ-FENCE
--F PLOYZ-PREVIEW
--F PLOYZ-PV-0123456789abcdef
--X PLOYZ-FENCE
--X PLOYZ-PREVIEW
--X PLOYZ-PV-0123456789abcdef
 COMMIT
 "
         );
@@ -1548,68 +1478,6 @@ COMMIT
             xtables(program, &["-N", "DOCKER-USER"]).unwrap();
             xtables(program, &["-I", "FORWARD", "1", "-j", "DOCKER-USER"]).unwrap();
         }
-    }
-
-    #[test]
-    #[ignore = "needs root and ip netns"]
-    fn the_first_install_takes_an_earlier_releases_fence_away() {
-        if in_child() {
-            docker_user_chain_forwarded();
-            restore(
-                "iptables",
-                "*filter\n:PLOYZ-FENCE - [0:0]\n:PLOYZ-PREVIEW - [0:0]\n:PLOYZ-PV-0123456789abcdef - [0:0]\n\
--A PLOYZ-FENCE -i ployz -o ployz -j PLOYZ-PREVIEW\n-A PLOYZ-FENCE -i ployz-wg -j ACCEPT\n\
--A PLOYZ-PREVIEW -d 10.210.1.130/32 -g PLOYZ-PV-0123456789abcdef\n-A PLOYZ-PREVIEW -j DROP\n\
--A PLOYZ-PV-0123456789abcdef -s 10.210.1.131/32 -j MARK --set-xmark 0x10000000/0x10000000\n\
--I DOCKER-USER 1 -o ployz -j PLOYZ-FENCE\n-I DOCKER-USER 1 -i ployz -o ployz-wg -j PLOYZ-FENCE\nCOMMIT\n",
-            )
-            .unwrap();
-            restore(
-                "ip6tables",
-                "*filter\n-I DOCKER-USER 1 -i ployz -o ployz -j DROP\nCOMMIT\n",
-            )
-            .unwrap();
-            apply_firewall_rules(
-                "10.210.1.0/24".parse().unwrap(),
-                ManagementAddress("fdcc::1".parse().unwrap()),
-                BridgeFence::IfAvailable,
-                &Retired::off(),
-            )
-            .unwrap();
-            return;
-        }
-        let listings = in_namespace(
-            "network::firewall::tests::the_first_install_takes_an_earlier_releases_fence_away",
-            &["filter"],
-        );
-        let docker_user = |listing: &str| {
-            listing
-                .lines()
-                .filter(|line| line.starts_with("-A DOCKER-USER"))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        for listing in &listings {
-            assert!(
-                !listing.contains("PLOYZ-FENCE")
-                    && !listing.contains("PLOYZ-PREVIEW")
-                    && !listing.contains("PLOYZ-PV-")
-                    && !listing.contains("-i ployz -o ployz -j DROP"),
-                "the fence survived the install:\n{listing}"
-            );
-        }
-        let ipv4 = listings.first().map(String::as_str).unwrap_or_default();
-        assert_eq!(
-            docker_user(ipv4).get(..2),
-            Some(
-                [
-                    "-A DOCKER-USER -o ployz -j PLOYZ-RETIRED".to_owned(),
-                    "-A DOCKER-USER -i ployz-wg -o ployz -j ACCEPT".to_owned()
-                ]
-                .as_slice()
-            ),
-            "{ipv4}"
-        );
     }
 
     /// An earlier daemon's loose rules sit alongside this daemon's chain.

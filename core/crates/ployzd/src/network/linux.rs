@@ -127,10 +127,7 @@ impl NetworkPlane {
             fence,
             &plane.retired,
         ) {
-            Ok(installed) => {
-                plane.firewall = Some(installed);
-                remove_fence_file(data_dir);
-            }
+            Ok(installed) => plane.firewall = Some(installed),
             Err(error) => {
                 plane
                     .rollback_start(docker_created, wireguard_created)
@@ -299,15 +296,6 @@ impl NetworkPlane {
         if docker_created {
             let _ = self.docker.remove_network(DOCKER_NETWORK_NAME).await;
         }
-    }
-}
-
-fn remove_fence_file(data_dir: &Path) {
-    match std::fs::remove_file(data_dir.join("fence.rules")) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            eprintln!("could not remove an earlier release's fence.rules: {error}");
-        }
-        _ => {}
     }
 }
 

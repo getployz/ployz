@@ -86,6 +86,9 @@ This needs Docker's default iptables firewall. With `"firewall-backend": "nftabl
 
 Run the same Ployz release on every server in a cluster. A server still on an older release can
 drop traffic from containers on newer servers until you upgrade it.
+After upgrading from 0.4.0-beta.5 or earlier, run the
+[one-time cleanup](../servers/manage-servers.md#upgrading-a-server-from-040-beta5-or-earlier)
+on each server.
 
 ## Connect to another service
 

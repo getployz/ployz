@@ -910,11 +910,24 @@ the command follows the upgrade that's running.
 
 ### Upgrading a server from 0.4.0-beta.5 or earlier
 
-Earlier releases left build containers, a build cache and unnamed images that Ployz no longer
-removes. Once the server runs the new release, run this as root on it. It removes only what Ployz
-made:
+Earlier releases left a firewall fence between containers, build containers, a build cache and
+unnamed images that Ployz no longer removes. Until the fence goes, it can block traffic between
+containers. Once the server runs the new release, run this as root on it. It removes only what
+Ployz made:
 
 ```sh
+rm -f /etc/systemd/system/ployz-fence.service /etc/systemd/system/docker.service.d/ployz-fence.conf
+systemctl daemon-reload
+while iptables -w -D DOCKER-USER -o ployz -j PLOYZ-FENCE 2>/dev/null; do :; done
+while iptables -w -D DOCKER-USER -i ployz -o ployz-wg -j PLOYZ-FENCE 2>/dev/null; do :; done
+for chain in $(iptables -w -S | awk '$1 == "-N" && $2 ~ /^PLOYZ-(FENCE|PREVIEW|PV-)/ {print $2}'); do
+  iptables -w -F "$chain" || true
+done
+for chain in $(iptables -w -S | awk '$1 == "-N" && $2 ~ /^PLOYZ-(FENCE|PREVIEW|PV-)/ {print $2}'); do
+  iptables -w -X "$chain" || true
+done
+while ip6tables -w -D DOCKER-USER -i ployz -o ployz -j DROP 2>/dev/null; do :; done
+rm -f /var/lib/ployz/fence.rules
 for builder in $(docker buildx ls --format '{{.Name}}' 2>/dev/null | grep -E '^ployz-free-[0-9]+(-[0-9]+)?$'); do
   docker buildx rm --keep-daemon --keep-state "$builder" 2>/dev/null || true
 done
