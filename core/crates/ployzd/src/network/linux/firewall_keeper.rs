@@ -1,10 +1,10 @@
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use ployz_core::MachineSubnet;
 use tokio_util::sync::CancellationToken;
 
 use crate::network::{
-    NetworkError,
+    NetworkError, Retired,
     firewall::{Installed, remove_fence, remove_firewall_rules},
 };
 
@@ -19,7 +19,11 @@ pub(super) const FIREWALL_INTERVAL: Duration = Duration::from_secs(60);
 /// Apply `firewall` again every [`FIREWALL_INTERVAL`] until `stop`, or until a
 /// teardown retires it. Each apply runs off the runtime, so a slow iptables never
 /// holds up the mesh.
-pub(super) async fn keep_firewall(firewall: Installed, stop: CancellationToken) {
+pub(super) async fn keep_firewall(
+    firewall: Installed,
+    retired: Arc<Retired>,
+    stop: CancellationToken,
+) {
     let mut ticks = tokio::time::interval_at(
         tokio::time::Instant::now() + FIREWALL_INTERVAL,
         FIREWALL_INTERVAL,
@@ -31,7 +35,8 @@ pub(super) async fn keep_firewall(firewall: Installed, stop: CancellationToken) 
             () = stop.cancelled() => return,
             _ = ticks.tick() => {}
         }
-        match tokio::task::spawn_blocking(move || firewall.reapply()).await {
+        let retired = Arc::clone(&retired);
+        match tokio::task::spawn_blocking(move || firewall.reapply(&retired)).await {
             Ok(Ok(None)) => return,
             Ok(Ok(Some(restored))) => {
                 if !restored.displaced.is_empty() {

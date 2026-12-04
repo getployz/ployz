@@ -186,12 +186,12 @@ managed or a Docker volume and whose data it holds, with its subpath, labels and
 the mount signs:
 
 ```text
-  mounts managed volume uploads at /app/uploads, read-write: a new, empty volume
+  mounts managed volume uploads at /app/uploads, read-write: a new volume
   mounts managed volume previews at /srv/previews, read-write: data made as previews, 3 Nov 14:02 UTC, 16 days ago (Ployz Cloud calls it thumbs)
   mounts Docker volume shop-production_vol-db at /var/lib/postgresql/data, subpath pgdata, read-write: data from before this version of Ployz recorded where data began (Ployz Cloud calls it db)
 ```
 
-The deploy that first mounts a volume makes it new and empty, and every later deploy names that
+The deploy that first mounts a volume shows it as a new volume, and every later deploy names that
 data: the name it had then and when it began, with its name now in brackets when it changed. A
 volume from before this version is named as your servers name it, with Ployz Cloud's name in
 brackets.

@@ -132,7 +132,7 @@ impl Images {
         if policy == PullPolicy::Never {
             return Err(Error::UnsignedImage(UnsignedImage::NeverPulled));
         }
-        match crate::docker_image::pull_public(docker, image).await {
+        match crate::docker_image::pull_public(docker, &self.docker.flights, image).await {
             Ok(id) => {
                 let mut free = self.free_ids();
                 free.ids.insert(id.clone());
@@ -175,7 +175,10 @@ impl Images {
         credential: crate::docker_image::Credential<'_>,
     ) -> Result<Vec<ExposedPort>, Error> {
         let docker = &self.docker.client;
-        if let Err(error) = crate::docker_image::prepare(docker, image, policy, credential).await {
+        if let Err(error) =
+            crate::docker_image::prepare(docker, &self.docker.flights, image, policy, credential)
+                .await
+        {
             return Err(self.pull_failure(error).await);
         }
         self.held.hold(image);
@@ -222,7 +225,9 @@ impl Images {
                 Err(error) => return Err(Error::ImagePull(error)),
             }
         }
-        if let Err(error) = crate::docker_image::pull_with(docker, image, credential).await {
+        if let Err(error) =
+            crate::docker_image::pull_with(docker, &self.docker.flights, image, credential).await
+        {
             return Err(self.pull_failure(error).await);
         }
         docker

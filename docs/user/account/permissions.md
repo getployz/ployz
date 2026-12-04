@@ -77,8 +77,10 @@ environment's settings or with `ployz env protect`, not here.
   beats allowing.
 - **ask** makes the change wait for a person to approve it with a passkey. It works for `deploy`.
   In the dashboard, your own click answers it.
-- **allow** lets an agent's change go ahead without asking you first. It never lifts what a
-  Protected environment asks, a refusal, or what your role or a token's grant leaves out.
+- **allow** lets an agent's change go ahead without asking you first. In a Protected environment
+  it lets an owner's or admin's agent deploy without asking, while the person who set it is
+  still an owner or admin. It never lifts a member's ask there, a refusal, or what your role or a
+  token's grant leaves out.
 
 An agent or a token can't change these rules, and none of them can loosen what asks before keys,
 members or the rules themselves change.
@@ -104,7 +106,10 @@ doesn't hold. Use `ployz deploy --no-prune` to keep it. Tokens made before CI ke
 preset they were made with until they expire or you revoke them.
 
 Give CI a key for the environment it ships to, with `ployz key add --ci --env ENV`. Only an owner or
-admin can make one for a Protected environment. See
+admin can make one for a Protected environment. When an owner or admin makes a key for one
+environment, that's their approval for its deploys there, so they don't wait for anyone, Protected
+or not. The key shows **Deploys without approval** under **Organization → Tokens**, and
+`ployz permissions` lists the rule. It still can't destroy anything. See
 [Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect
 with [`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, and that token can't approve anything.
 
@@ -116,6 +121,7 @@ project's default environment starts Protected. See
 [Protect an environment](../environments/environments.md#protect-an-environment).
 
 A member can still deploy, stop and restart there. Each waits for an owner or admin who didn't ask.
+A CI key an owner or admin made for it deploys there without waiting.
 Anything else only an owner or admin can do is refused with **An owner or admin does this.**
 
 A merge into a Protected environment's deploy branch still deploys. Use GitHub branch protection to

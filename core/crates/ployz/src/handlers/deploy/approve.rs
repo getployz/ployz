@@ -80,9 +80,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// the Deploy for a person to approve, and a Server refuses what nobody approved. The
 /// Servers are asked while the Store plans.
 ///
-/// An Agent sandbox's key in `PLOYZ_KEY`, which Cloud hears as an agent, signs nothing: no
-/// Server trusts it, and Cloud takes its Deploy as any keyless caller's. Any other CI or
-/// agent key always signs, with no person to ask, only an edit of
+/// A CI or agent key always signs, with no person to ask, only an edit of
 /// the last version a person approved, as [`silent::sign`] says. Otherwise this computer's
 /// Device key signs Cloud's plan once the person says yes to the lines it shows, or with
 /// `--yes`, which is their yes given up front.
@@ -122,15 +120,15 @@ pub(in crate::handlers) fn sign(
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
         return Ok(None);
     };
-    let (probe, evidence, plan) = std::thread::scope(|scope| {
+    let (decide, decided) = std::sync::mpsc::channel();
+    let evidence = {
+        let matches = matches.clone();
+        std::thread::spawn(move || evidence(&matches, &decided))
+    };
+    let (probe, plan) = std::thread::scope(|scope| {
         let probe = scope.spawn(|| probe(matches));
-        let evidence = scope.spawn(|| evidence(matches));
         let plan = store.read(&plan_query);
-        (
-            probe.join().unwrap_or(Probe::Unknown),
-            evidence.join().ok().flatten(),
-            plan,
-        )
+        (probe.join().unwrap_or(Probe::Unknown), plan)
     });
     let enforcing = match probe {
         Probe::Unknown => {
@@ -175,8 +173,11 @@ pub(in crate::handlers) fn sign(
             error,
         )
     })?;
-    let evidence = evidence.filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
-    if evidence.is_none() && target.iter().any(named_mounts) {
+    let mounts = target.iter().any(named_mounts);
+    let _ = decide.send(mounts);
+    let evidence = (evidence.join().ok().flatten())
+        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
+    if evidence.is_none() && mounts {
         crate::ui::warn(
             "Couldn't read your servers' keys and containers over a route that answers for \
              itself, so every volume shows in full and data from before births is refused. \
@@ -190,9 +191,10 @@ pub(in crate::handlers) fn sign(
         &evidence,
         enforcing.cluster,
     );
-    let held = evidence.map(|evidence| {
-        let unanswered = unanswered(&enforcing, &evidence);
-        Held::of(&namespace, &evidence.containers, unanswered)
+    let held = evidence.as_ref().and_then(|evidence| {
+        let listing = evidence.listing.as_ref()?;
+        let unanswered = unanswered(&enforcing, evidence, listing);
+        Some(Held::of(&namespace, &listing.containers, unanswered))
     });
     let mounts = Mounts {
         namespace: &namespace,
@@ -562,7 +564,7 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
         }
         for (index, mount) in summary.storage.iter().enumerate() {
             let data = if mount.fresh {
-                "new and empty"
+                "new"
             } else {
                 mount.data.as_str()
             };
@@ -729,27 +731,29 @@ pub(in crate::handlers) fn ask_data(
 }
 
 /// What this Device read over a Full route whose entry answers for itself: the keys and
-/// Cluster key the entry holds, and every Server's Containers.
+/// Cluster key the entry holds, and every Server's Containers when the deploy mounts one.
 struct Evidence {
     entry: Member,
-    containers: Vec<ContainerObservation>,
-    /// The Servers whose listing came back.
-    answered: BTreeSet<MachineId>,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
+    listing: Option<Listing>,
 }
 
-/// The [`Evidence`] a mount's line is checked against, or `None` when no Full route
-/// answered, or its entry doesn't answer for itself, as through Ployz Cloud's Server Access.
-fn evidence(matches: &ArgMatches) -> Option<Evidence> {
+struct Listing {
+    /// The Servers whose listing came back.
+    answered: BTreeSet<MachineId>,
+    containers: Vec<ContainerObservation>,
+}
+
+fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> Option<Evidence> {
     let context = matches
         .try_get_one::<String>("context")
         .ok()
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    runtime.block_on(async {
-        let (client, machines, details) = tokio::time::timeout(PROBE_TIMEOUT, async {
+    let (client, machines, details) = runtime.block_on(async {
+        tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
             let entry = client.entry_machine()?;
@@ -767,30 +771,31 @@ fn evidence(matches: &ArgMatches) -> Option<Evidence> {
         })
         .await
         .ok()
-        .flatten()?;
-        // Each Server's listing ends on its own deadline, so one that doesn't answer is
-        // kept as unanswered beside the others' replies.
-        let live = client
-            .live_services_from(&machines, EnvironmentValues::Redacted)
-            .await
+        .flatten()
+    })?;
+    let names = (machines.iter())
+        .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
+        .collect();
+    let listing = if decided.recv().unwrap_or(false) {
+        let live = runtime
+            .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
             .ok()?
             .containers;
-        Some(Evidence {
-            entry: Member::of(details),
-            answered: live
-                .successes
-                .iter()
+        Some(Listing {
+            answered: (live.successes.iter())
                 .map(|success| success.machine_id)
                 .collect(),
-            names: (machines.into_iter())
-                .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
-                .collect(),
-            containers: live
-                .successes
-                .into_iter()
+            containers: (live.successes.into_iter())
                 .flat_map(|success| success.value)
                 .collect(),
         })
+    } else {
+        None
+    };
+    Some(Evidence {
+        entry: Member::of(details),
+        names,
+        listing,
     })
 }
 
@@ -842,13 +847,13 @@ fn bases(
 
 /// Each Server the probe or `evidence`'s route knew of whose listing didn't come back, by
 /// name. The two may enter through different Servers, so either roster may miss one.
-fn unanswered(enforcing: &Enforcing, evidence: &Evidence) -> Vec<String> {
+fn unanswered(enforcing: &Enforcing, evidence: &Evidence, listing: &Listing) -> Vec<String> {
     let known: BTreeSet<&MachineId> = (enforcing.machines.iter())
         .chain(evidence.names.keys())
         .collect();
     known
         .into_iter()
-        .filter(|id| !evidence.answered.contains(id))
+        .filter(|id| !listing.answered.contains(id))
         .map(|id| {
             (enforcing.names.get(id))
                 .or_else(|| evidence.names.get(id))

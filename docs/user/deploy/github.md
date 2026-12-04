@@ -108,8 +108,6 @@ the data changed since, the push keeps it and your next deploy asks; see
 **Deploy latest** builds and deploys the newest commit, using the service's last saved settings.
 Staged changes stay staged.
 
-With **Auto-deploy** off, the service's card on the canvas shows `3 behind` until you deploy.
-
 **Deploy** builds the newest commit of every service it deploys, so **Environment changes** lists a
 `Commit 3f2a91c → 9c1d0e4` row for each one it moves, with how many commits that is. When a deploy
 takes a service back to an older commit and **Auto-deploy** is on, the row says
@@ -228,7 +226,7 @@ Approving automatic deploys for production:
 `ployz github rule approve` is gone, from an older CLI too:
 `ployz github rule approve is gone. Turn on Deploy every push in Ployz Cloud.`
 
-A volume a service mounts shows as its own line, the way [`ployz deploy`](deployments.md#deploy-from-an-approved-device) shows it, such as `mounts managed volume uploads at /app/uploads, read-write: a new, empty volume`. A volume only services outside the rule mount stays as it was.
+A volume a service mounts shows as its own line, the way [`ployz deploy`](deployments.md#deploy-from-an-approved-device) shows it, such as `mounts managed volume uploads at /app/uploads, read-write: a new volume`. A volume only services outside the rule mount stays as it was.
 
 A rule has no approved version to compare a volume with, so each volume that already holds data
 needs your yes, every time you approve. That includes data from before this version of Ployz,

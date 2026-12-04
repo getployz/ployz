@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    DOCKER_NETWORK_NAME, EndpointChoice, MACHINE_API_PORT, MeshPeer, NetworkError,
+    DOCKER_NETWORK_NAME, EndpointChoice, MACHINE_API_PORT, MeshPeer, NetworkError, Retired,
     WIREGUARD_INTERFACE_NAME, WireGuardPrivateKey, attach_peer_selections,
     endpoint_memory::EndpointMemory,
     firewall::Installed,
@@ -47,6 +47,7 @@ pub struct NetworkPlane {
     /// This Server's Container records, which say the part of a member that needs a new
     /// address. `None` when the daemon runs without Containers.
     records: Option<MachineSpecStore>,
+    retired: Arc<Retired>,
 }
 
 impl NetworkPlane {
@@ -103,6 +104,7 @@ impl NetworkPlane {
             probed: watch::Sender::new(Vec::new()),
             firewall: None,
             records,
+            retired: Arc::new(Retired::kernel()),
         };
         // Boxed: settling the bridge is a large future, and inline it overflows the
         // stack of a daemon start.
@@ -129,6 +131,7 @@ impl NetworkPlane {
             plane.machine.subnet,
             plane.machine.management_address(),
             fence,
+            &plane.retired,
         ) {
             Ok(installed) => plane.firewall = Some(installed),
             Err(error) => {
@@ -157,7 +160,11 @@ impl NetworkPlane {
         let reapplying = shutdown.child_token();
         let _stop_reapplying = reapplying.clone().drop_guard();
         if let Some(firewall) = self.firewall {
-            tokio::spawn(keep_firewall(firewall, reapplying));
+            tokio::spawn(keep_firewall(
+                firewall,
+                Arc::clone(&self.retired),
+                reapplying,
+            ));
         }
         let Some((replicated, machines)) = machines else {
             drop(choices);
@@ -251,6 +258,7 @@ impl NetworkPlane {
             probed: watch::Sender::new(Vec::new()),
             firewall: None,
             records: None,
+            retired: Arc::new(Retired::off()),
         }
         .cleanup()
         .await
@@ -290,6 +298,10 @@ impl NetworkPlane {
             IpAddr::V6(self.machine.management_address().0),
             MACHINE_API_PORT,
         )
+    }
+
+    pub(crate) fn retired(&self) -> Arc<Retired> {
+        Arc::clone(&self.retired)
     }
 
     /// Undoes what this start created. The bridge fence stays while the bridge does: Docker

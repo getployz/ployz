@@ -63,7 +63,7 @@ MODEL_INPUTS = (
     "core/crates/ployz-core/src/volume_copy.rs", "core/crates/ployz-core/src/volume_switch.rs",
     "core/crates/ployz-core/src/volume_size.rs", "core/crates/ployz-core/src/domain/",
     "core/crates/ployz-core/src/storage_capacity.rs", "core/crates/ployz-core/src/labels.rs",
-    "core/crates/ployz-core/src/value.rs",
+    "core/crates/ployz-core/src/value.rs", "core/crates/ployz-core/src/service/serving.rs",
 )
 
 

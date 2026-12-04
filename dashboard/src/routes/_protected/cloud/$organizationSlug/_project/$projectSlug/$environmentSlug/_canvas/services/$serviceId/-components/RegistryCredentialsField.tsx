@@ -27,6 +27,8 @@ export function RegistryCredentialsField({
   onSet,
   onClear,
   onRestore,
+  startOpen = false,
+  onClose,
 }: {
   label?: string;
   image: string;
@@ -40,8 +42,10 @@ export function RegistryCredentialsField({
   onClear: () => void;
   /** Turns the stored credentials back on, when there are some to restore. */
   onRestore?: () => void;
+  startOpen?: boolean;
+  onClose?: () => void;
 }) {
-  const [mode, setMode] = useState<"create" | "edit" | null>(null);
+  const [mode, setMode] = useState<"create" | "edit" | null>(startOpen ? "create" : null);
   const provider = registryProvider(image);
   const providerLabel = provider.label;
   const fixedUsername = provider.fixedUsername;
@@ -49,9 +53,14 @@ export function RegistryCredentialsField({
   // Credentials seal for one registry host, so a host Docker can't reach takes none.
   const problem = registryHostProblem(image);
 
+  function close() {
+    setMode(null);
+    onClose?.();
+  }
+
   function handleSubmit(value: { username: string; secret: string }) {
     onSet(value);
-    setMode(null);
+    close();
   }
 
   function handleDelete() {
@@ -109,10 +118,10 @@ export function RegistryCredentialsField({
               username: fixedUsername,
               secret: secret.trim(),
             });
-            setMode(null);
+            close();
             return transaction;
           }}
-          onClose={() => setMode(null)}
+          onClose={close}
         />
       ) : (
         <ServiceRegistryCredentialForm
@@ -124,7 +133,7 @@ export function RegistryCredentialsField({
           baselineValue={baselineValue}
           isChanged={changed}
           onSubmit={handleSubmit}
-          onClose={() => setMode(null)}
+          onClose={close}
         />
       )}
     </SettingsWorkspace>

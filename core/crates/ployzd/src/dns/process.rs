@@ -349,7 +349,7 @@ async fn subscribe_then_snapshot(
 async fn load_snapshot(replicated: &ReplicatedStore) -> Result<Snapshot, CorrosionError> {
     // Names first: a signed copy that arrives after them is kept by its own observation.
     let kept = replicated.signed_services().await?;
-    let observations = replicated.containers().await?.observations;
+    let containers = replicated.containers().await?;
     let cluster = replicated.cluster_name().await.unwrap_or_else(|error| {
         eprintln!(
             "Internal DNS answers no Cluster alias: {error}",
@@ -358,7 +358,8 @@ async fn load_snapshot(replicated: &ReplicatedStore) -> Result<Snapshot, Corrosi
         None
     });
     Ok(Snapshot {
-        observations,
+        observations: containers.observations,
+        incomplete: containers.incomplete_ids.into_iter().collect(),
         cluster,
         kept,
     })

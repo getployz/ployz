@@ -112,6 +112,7 @@ fn deploying_the_latest_commit_ships_saved_state_and_leaves_staged_changes() {
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 message: None,
+                at: std::collections::BTreeMap::new(),
             })),
             &Trusted::default(),
         )
@@ -154,6 +155,7 @@ fn only_a_service_that_follows_a_git_branch_deploys_its_latest_commit() {
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("nope").unwrap()],
                 message: None,
+                at: std::collections::BTreeMap::new(),
             })),
             &Trusted::default(),
         )
@@ -187,6 +189,7 @@ fn an_approval_names_every_service_the_latest_deploy_ships() {
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 message: None,
+                at: std::collections::BTreeMap::new(),
             })),
             &Trusted {
                 approval: Approval::Required,

@@ -48,7 +48,7 @@ import { useSealing } from "#/modules/sealing/use-sealing";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { ServiceCommandField } from "./ServiceCommandField";
 import { HealthcheckSettings } from "./HealthcheckField";
-import { StoreSourceCommits } from "./StoreSourceCommits";
+import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
 import { StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef, useSourceLock } from "./StoreGitFields";
 import { SERVICE_SETTINGS_SECTIONS, type ServiceSettingsSectionId } from "./service-settings-sections";
 import { useRemoveStoreService } from "./useRemoveStoreService";
@@ -610,6 +610,7 @@ function ImageFromItems({ services, onPick }: { services: readonly ServiceListin
 
 export function StoreSourceSection({ state, services = [] }: { state: StoreService; services?: readonly ServiceListing[] }) {
   const [picking, setPicking] = useState<{ kind: SourceKind; replacing: boolean } | null>(null);
+  const [credentials, setCredentials] = useState(false);
   const githubWeb = useGithubWebOrigin();
   const set = (name: SourceKind | "branch", value: string | null) => state.set(name, value);
   const close = (open: boolean) => { if (!open) setPicking(null); };
@@ -675,6 +676,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
   }
 
   const connecting = change !== undefined && change.before === null;
+  const hasCredentials = state.rows.get("registryCredential")?.value != null || state.changes.has("registryCredential");
   const others = KINDS.filter((candidate) => candidate !== kind);
   return <>
     <SettingsList label="Source">
@@ -683,7 +685,10 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
         label={kind === "repository"
           ? <a className="truncate hover:underline" href={`${githubWeb}/${value}`} target="_blank" rel="noreferrer" title={change ? deployed : undefined}>{value}</a>
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
-        hint={kind === "repository" && locked ? locked : connecting ? "Connects on your next deploy." : state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined}
+        hint={kind === "repository" && locked ? locked : connecting ? "Connects on your next deploy." : (
+          <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
+            fallback={state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined} />
+        )}
         tone={connecting ? "new" : change ? "changed" : undefined}
         commit="change"
         actions={<>
@@ -723,6 +728,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
                     Switch to {SOURCES[candidate].label.toLowerCase()}
                   </DropdownMenuItem>
                 ))}
+                {kind === "image" && !hasCredentials ? <DropdownMenuItem onClick={() => setCredentials(true)}>Registry credentials</DropdownMenuItem> : null}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -734,18 +740,22 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
           </DropdownMenu>
         </>} />
     </SettingsList>
+    {change || state.changes.has("source") || state.changes.has("branch") ? null : (
+      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
+    )}
     {kind === "repository" ? (
       <>
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}
           change={state.changes.get("branch")} locked={locked} onSet={(branch) => set("branch", branch)} />
-        <StoreSourceCommits organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
         <StoreOptionalField state={state} name="rootDir" addLabel="Root directory" unset="/" />
         {/* Its Deployment Policy: when a push to the branch deploys. Both Settings share one note, said once. */}
         <StoreSettingField state={state} name="autoDeploy" noted />
-        <StoreSettingField state={state} name="waitForCi" />
+        {settingText(state.rows.get("autoDeploy")?.value ?? state.rows.get("autoDeploy")?.default) === "true" ? <StoreSettingField state={state} name="waitForCi" /> : null}
         <StoreOptionalField state={state} name="watchPaths" addLabel="Watch paths" />
       </>
-    ) : kind === "image" ? <StoreRegistryCredentials state={state} image={value} /> : null}
+    ) : kind === "image" ? (
+      <StoreRegistryCredentials state={state} image={value} opened={credentials} onClose={() => setCredentials(false)} />
+    ) : null}
     {dialogs}
   </>;
 }
@@ -755,12 +765,12 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
  * one at once; turning them off is staged and keeps the stored secret, which Restore turns back on. Reads show only
  * that there is one.
  */
-function StoreRegistryCredentials({ state, image }: { state: StoreService; image: string }) {
+function StoreRegistryCredentials({ state, image, opened, onClose }: { state: StoreService; image: string; opened: boolean; onClose: () => void }) {
   const { sealer } = useSealing(state.organizationSlug);
   const row = state.rows.get("registryCredential");
   const [configured, hold] = useCommitHold(row !== undefined && row.value !== null);
-  if (!row) return null;
   const change = state.changes.get("registryCredential");
+  if (!row || !(opened || configured || change)) return null;
   const shown = (value: JsonValue) => value === null ? "None" : "Configured";
   return (
     <RegistryCredentialsField
@@ -787,6 +797,8 @@ function StoreRegistryCredentials({ state, image }: { state: StoreService; image
         hold(true, write);
         return write;
       }}
+      startOpen={opened && !configured}
+      onClose={onClose}
       onClear={() => hold(false, state.set("registryCredential", null))}
       onRestore={!configured && change?.before != null ? () => hold(true, state.set("registryCredential", { secret: true })) : undefined}
     />

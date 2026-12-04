@@ -888,6 +888,7 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::ImagePortMismatch { .. }
             | DeployWarning::CleanupUnconfirmed { .. }
             | DeployWarning::MixedAfterReturn { .. }
+            | DeployWarning::RouteReadUnanswered { .. }
             | DeployWarning::MovedOff { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
@@ -1433,6 +1434,7 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::LeftRunning { .. }
                     | DeployWarning::CleanupUnconfirmed { .. }
                     | DeployWarning::MixedAfterReturn { .. }
+                    | DeployWarning::RouteReadUnanswered { .. }
                     | DeployWarning::MovedOff { .. }
                     | DeployWarning::CopiesShare { .. }
                     | DeployWarning::NotInStore { .. }

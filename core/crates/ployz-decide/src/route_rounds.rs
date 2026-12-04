@@ -7,8 +7,9 @@
 //!
 //! A waiter [`Rounds::join`]s the round open now and gets a [`Ticket`]. Each time it wakes
 //! it calls [`Rounds::step`]: it takes its round's answer, leads the round when nobody
-//! does, or waits. A leader sleeps until the round's start, then [`Rounds::send`]s it,
-//! which closes it to joiners and opens the next, and [`Rounds::answer`]s it with the read.
+//! does and no earlier round is out, or waits. A leader sleeps until the round's start,
+//! then [`Rounds::send`]s it, which closes it to joiners and opens the next, and
+//! [`Rounds::answer`]s it with the read.
 //! A waiter that stops waiting before it took an answer calls [`Rounds::leave`]; a leader
 //! that leaves mid-send hands its round's other waiters to the round open now.
 //!
@@ -122,8 +123,20 @@ impl<S: Ord + Clone, A: Clone, T: Copy + Ord> Rounds<S, A, T> {
         }
     }
 
-    /// What the waiter holding `ticket` does next, at `now`.
+    /// What the waiter holding `ticket` does next, at `now`. Nobody leads the round open
+    /// now while an earlier round is out, so an observer has at most one read out.
     pub fn step(&mut self, ticket: &mut Ticket, now: T) -> Step<A, T> {
+        self.step_leading(ticket, now, true)
+    }
+
+    /// [`Self::step`], except that a waiter leads the round open now while an earlier
+    /// round is still out.
+    #[cfg(feature = "verify-mutations")]
+    pub fn step_beside_out(&mut self, ticket: &mut Ticket, now: T) -> Step<A, T> {
+        self.step_leading(ticket, now, false)
+    }
+
+    fn step_leading(&mut self, ticket: &mut Ticket, now: T, one_out: bool) -> Step<A, T> {
         while let Some((later, waiters)) = self.moved.get_mut(&ticket.round) {
             let later = *later;
             *waiters -= 1;
@@ -141,7 +154,10 @@ impl<S: Ord + Clone, A: Clone, T: Copy + Ord> Rounds<S, A, T> {
             ticket.done = true;
             return Step::Taken(taken);
         }
-        if self.pending.round == ticket.round && self.pending.led.is_none() {
+        if self.pending.round == ticket.round
+            && self.pending.led.is_none()
+            && (!one_out || self.sending.is_empty())
+        {
             let start = self.next.map_or(now, |next| next.max(now));
             self.pending.led = Some(start);
             ticket.leading = Leading::Opening;

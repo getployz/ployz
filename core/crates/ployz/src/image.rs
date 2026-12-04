@@ -27,7 +27,7 @@ pub(crate) use built::{
 };
 pub use cleanup::prune_images;
 pub(crate) use cleanup::prune_targets;
-pub(crate) use holders::ImageHolders;
+pub(crate) use holders::{ImageHints, ImageHolders};
 use peer::PeerSource;
 pub use pin::{PinError, pin_public};
 
@@ -152,6 +152,8 @@ fn select_targets(
     Ok(resolve_machine_selectors(&machines, &selectors)?)
 }
 
+const MAX_HINTED_LISTINGS: usize = 2;
+
 /// Pull a missing image from a cluster peer that demonstrably holds it.
 ///
 /// `Always` leaves the registry pull to the destination Machine. `Missing` and
@@ -159,10 +161,9 @@ fn select_targets(
 /// architecture runs, selected by [`available_variant`]. `Missing` without such
 /// a peer leaves the registry pull to the destination. `Never` without one
 /// leaves the destination to fail if the image is absent. The destination is asked
-/// first, so an image it holds costs one listing; the rest of the Cluster is listed
-/// only when it doesn't, once per image in `holders`. Each holder serves a few pulls
-/// at a time and the rest wait for the next free one; a destination that pulled joins
-/// the holders, so one Deploy's pulls spread as a tree rather than all reading one peer.
+/// first, so an image it holds costs one listing. Each holder serves a few pulls at a
+/// time and the rest wait for the next free one; a destination that pulled joins the
+/// holders, so one Deploy's pulls spread as a tree rather than all reading one peer.
 ///
 /// # Errors
 ///
@@ -173,6 +174,45 @@ pub(crate) async fn ensure_cluster_image(
     dest: &MachineId,
     image: &str,
     policy: PullPolicy,
+) -> Result<Looked, RpcError> {
+    let hinted = match policy {
+        PullPolicy::Missing => {
+            holders::pinned(image).and_then(|pinned| holders.hints.owners(&pinned))
+        }
+        PullPolicy::Always | PullPolicy::Never => None,
+    };
+    let Some(owners) = hinted else {
+        return from_peers(client, holders, dest, image, policy, Peers::Everyone)
+            .await
+            .map(|()| Looked::Everywhere);
+    };
+    match from_peers(client, holders, dest, image, policy, Peers::Hinted(&owners)).await {
+        Ok(()) => Ok(Looked::ByHints),
+        Err(_) => from_peers(client, holders, dest, image, policy, Peers::Everyone)
+            .await
+            .map(|()| Looked::Everywhere),
+    }
+}
+
+/// Where a pull looked for a peer that holds its image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Looked {
+    Everywhere,
+    ByHints,
+}
+
+enum Peers<'owners> {
+    Hinted(&'owners std::collections::BTreeSet<MachineId>),
+    Everyone,
+}
+
+async fn from_peers(
+    client: &Client,
+    holders: &ImageHolders,
+    dest: &MachineId,
+    image: &str,
+    policy: PullPolicy,
+    peers: Peers<'_>,
 ) -> Result<(), RpcError> {
     match policy {
         PullPolicy::Always => return Ok(()),
@@ -207,32 +247,45 @@ pub(crate) async fn ensure_cluster_image(
     {
         return Ok(());
     }
-    let stores = holders.stores(image);
-    let stores = stores
-        .get_or_init(|| async {
-            let targets = machines
-                .iter()
-                .filter(|machine| machine.invites_rpc())
-                .map(|machine| machine.machine.clone())
-                .collect::<Vec<_>>();
-            client
-                .list_images(filter, &targets)
-                .await
-                .successes
-                .into_iter()
-                .map(|success| (success.machine_id, success.value.images))
-                .collect()
-        })
-        .await;
-    let sources = holders.sources(image, architecture, || {
-        stores
-            .iter()
-            .filter_map(|(machine_id, store)| {
-                available_variant(store, image, architecture)
-                    .map(|platform| (*machine_id, platform.to_owned()))
-            })
-            .collect()
-    });
+    let (pool, listed) = match peers {
+        Peers::Hinted(owners) => {
+            let found = hinted_variants(
+                client,
+                holders,
+                machines,
+                owners,
+                &filter,
+                image,
+                architecture,
+            )
+            .await;
+            if found.is_empty() {
+                return Ok(());
+            }
+            (holders::Pool::Hinted, found)
+        }
+        Peers::Everyone => {
+            let stores = holders.stores(image);
+            let stores = stores
+                .get_or_init(|| {
+                    listed_stores(
+                        client,
+                        &filter,
+                        machines
+                            .iter()
+                            .filter(|machine| machine.invites_rpc())
+                            .map(|machine| machine.machine.clone())
+                            .collect(),
+                    )
+                })
+                .await;
+            (
+                holders::Pool::Everyone,
+                variants(stores, image, architecture),
+            )
+        }
+    };
+    let sources = holders.sources(image, architecture, pool, || listed);
     let mut lent = loop {
         let Some(lent) = sources.lend(dest).await else {
             return Ok(());
@@ -260,6 +313,65 @@ pub(crate) async fn ensure_cluster_image(
         .map_err(|error| answered_by(dest, error))?;
     lent.served();
     Ok(())
+}
+
+async fn hinted_variants(
+    client: &Client,
+    holders: &ImageHolders,
+    machines: &[ployz_core::MachineObservation],
+    owners: &std::collections::BTreeSet<MachineId>,
+    filter: &Option<String>,
+    image: &str,
+    architecture: &str,
+) -> Vec<(MachineId, String)> {
+    let stores = holders.hinted_stores(image, architecture);
+    let stores = stores
+        .get_or_init(|| {
+            listed_stores(
+                client,
+                filter,
+                machines
+                    .iter()
+                    .filter(|machine| {
+                        machine.invites_rpc()
+                            && owners.contains(&machine.machine.id)
+                            && machine.machine.runtime.architecture == architecture
+                    })
+                    .take(MAX_HINTED_LISTINGS)
+                    .map(|machine| machine.machine.clone())
+                    .collect(),
+            )
+        })
+        .await;
+    variants(stores, image, architecture)
+}
+
+async fn listed_stores(
+    client: &Client,
+    filter: &Option<String>,
+    targets: Vec<Machine>,
+) -> Vec<(MachineId, MachineImages)> {
+    client
+        .list_images(filter.clone(), &targets)
+        .await
+        .successes
+        .into_iter()
+        .map(|success| (success.machine_id, success.value.images))
+        .collect()
+}
+
+fn variants(
+    stores: &[(MachineId, MachineImages)],
+    image: &str,
+    architecture: &str,
+) -> Vec<(MachineId, String)> {
+    stores
+        .iter()
+        .filter_map(|(machine_id, store)| {
+            available_variant(store, image, architecture)
+                .map(|platform| (*machine_id, platform.to_owned()))
+        })
+        .collect()
 }
 
 /// Ask `source` for `image` as a Deploy asks before it creates, so its Image Cleanup
@@ -327,9 +439,24 @@ pub(crate) async fn pull_cluster_image(
                 }) => {}
             pulled => return pulled,
         }
-    } else {
-        ensure_cluster_image(client, holders, dest, image, policy).await?;
+        return registry_pull(client, dest, image, policy, registry_login).await;
     }
+    let looked = ensure_cluster_image(client, holders, dest, image, policy).await?;
+    let pulled = registry_pull(client, dest, image, policy, registry_login.clone()).await;
+    if looked == Looked::ByHints && pulled.is_err() {
+        from_peers(client, holders, dest, image, policy, Peers::Everyone).await?;
+        return registry_pull(client, dest, image, policy, registry_login).await;
+    }
+    pulled
+}
+
+async fn registry_pull(
+    client: &Client,
+    dest: &MachineId,
+    image: &str,
+    policy: PullPolicy,
+    registry_login: Option<SealedLogin>,
+) -> Result<ImagePulled, RpcError> {
     client
         .clone()
         .call::<op::PullImage>(
@@ -339,7 +466,7 @@ pub(crate) async fn pull_cluster_image(
                 registry_auth: None,
                 registry_login,
             },
-            Call::keyed().to(&target),
+            Call::keyed().to(&MachineTarget::from(dest)),
         )
         .await
         .or_else(|error| pulls_on_create(answered_by(dest, error).pulling(image, policy)))
