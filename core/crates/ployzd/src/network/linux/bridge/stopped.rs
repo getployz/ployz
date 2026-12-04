@@ -67,6 +67,12 @@ impl Stopped {
     /// start: one refused beside a running holder starts there once that holder is gone.
     pub(super) async fn start(mut self, docker: &Docker) {
         let ids = std::mem::take(&mut self.ids);
+        let batons = match self.path.parent() {
+            Some(dir) => MachineSpecStore::open(dir.join(MachineSpecStore::FILE))
+                .await
+                .ok(),
+            None => None,
+        };
         let mut routed_stayed = false;
         for (id, routed) in self.routed_first(ids).await {
             if routed_stayed && !routed {
@@ -82,7 +88,9 @@ impl Stopped {
                     self.ids.insert(id);
                     continue;
                 }
-                Ok(member) => crate::docker::holder::start(docker, &member, None).await,
+                Ok(member) => {
+                    crate::docker::holder::start(docker, &member, None, batons.as_ref()).await
+                }
                 Err(error) => Err(error.into()),
             };
             match started {

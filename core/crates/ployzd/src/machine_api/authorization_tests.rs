@@ -555,6 +555,7 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             json!({"name": "app_data", "incarnation": "zfs:7", "force": false}),
         ),
         (ployz_core::LIST_TRASH_CAPABILITY, _) => unary::<op::ListTrash>(json!({})),
+        (ployz_core::BATON_STATUS_CAPABILITY, _) => unary::<op::BatonStatus>(json!({})),
         (ployz_core::RESTORE_TRASH_CAPABILITY, _) => {
             unary::<op::RestoreTrash>(json!({"id": "a".repeat(26)}))
         }
