@@ -1,4 +1,3 @@
-//! Cloud's frozen configuration and checked-out paths enter the capture seam here.
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -131,7 +130,6 @@ fn invalid(message: impl ToString) -> RpcError {
     RpcError::invalid_argument(message.to_string())
 }
 
-/// Authorized checkouts captured as Builds, with the receipts that may serve them.
 pub struct Captured {
     pub intent: DeployIntent,
     pub build: CapturedBuild,
@@ -145,7 +143,6 @@ pub struct Captured {
     pub cache_holder: Option<MachineId>,
 }
 
-/// Why checkouts were not captured.
 #[derive(Debug)]
 pub enum CaptureError {
     Refused(RpcError),

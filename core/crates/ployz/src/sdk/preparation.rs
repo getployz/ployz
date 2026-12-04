@@ -1,4 +1,3 @@
-//! Captured checkouts become what the SDK's preparation builds, reuses and reports.
 use std::collections::BTreeMap;
 
 use super::preparation_failure::{Preparation, PreparationFailure};
@@ -118,7 +117,6 @@ pub(crate) fn capture_opened(
     })
 }
 
-/// The SDK's answer when checkouts were not captured.
 pub(crate) fn refused(error: CaptureError) -> RpcError {
     match error {
         CaptureError::Refused(error) => error,

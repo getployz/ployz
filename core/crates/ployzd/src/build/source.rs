@@ -1,8 +1,3 @@
-//! A Build of a source a person signed. An Operator names the source and the deployment;
-//! this Server reads the commit from GitHub itself, captures it, checks the capture against
-//! the signed versions, and builds it. What it answers binds the image to the source, so a
-//! version of the source admits the image on any Server of the Cluster.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,11 +24,9 @@ use crate::machine::LocalMachine;
 use crate::machine::local_machine::rule_grant::GithubOnline;
 use crate::sealed_env::SealingKeyStore;
 
-/// What a Server refuses to build in place of what a person signed.
 const UNSIGNED: &str =
     "The deployment Ployz Cloud sent doesn't build what you signed, so this server won't build it.";
 
-/// Run one source Build for an Operator's `requests`.
 pub(crate) fn start(
     local: LocalMachine,
     mut requests: impl Stream<Item = Result<OpaquePayload, Status>> + Send + Unpin + 'static,
@@ -49,7 +42,6 @@ pub(crate) fn start(
             },
             _ => return finish(&events, "Build request ended before admission").await,
         };
-        // Reading the commit can outlast an admission wait, so the client hears it queued.
         if let Ok(queued) = remote::encode(&Event::Progress(Progress::Stage(Stage::Queued)))
             && events.send(Ok(queued)).await.is_err()
         {
@@ -113,8 +105,6 @@ async fn finish(events: &mpsc::Sender<Result<OpaquePayload, Status>>, message: &
     }
 }
 
-/// The signed source's commit, read from GitHub, captured as `request`'s deployment builds
-/// its Service, once the capture is what the versions sign; and the directory holding it.
 async fn captured(
     local: &LocalMachine,
     request: SourceBuild,
@@ -211,8 +201,6 @@ async fn captured(
     Ok((submission, directory))
 }
 
-/// Unpack GitHub's tarball into `into`, and answer the one directory it holds: the
-/// commit's tree. Unpacking keeps every entry inside `into`.
 fn unpack(tarball: std::fs::File, into: &std::path::Path) -> Result<std::path::PathBuf, String> {
     use std::io::Seek as _;
     let mut tarball = tarball;

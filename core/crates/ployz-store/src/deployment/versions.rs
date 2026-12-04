@@ -125,9 +125,8 @@ enum Origin {
 /// # Errors
 /// Returns `invalid_argument` for a statement whose body doesn't parse, names another
 /// Namespace or a Service `id` doesn't deploy, or names a Service an earlier statement
-/// already named, a pin that isn't content-addressed, a source beside a pin or whose
-/// image token the statement's digest doesn't cover; what pinning a source's commit or
-/// recording a birth refuses; or a storage error.
+/// already named, or a pin that isn't content-addressed; what recording a birth refuses;
+/// or a storage error.
 pub(crate) fn post(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -648,9 +647,6 @@ fn signed_parent(
     Ok(None)
 }
 
-/// The spec Deployment `id` ran `service` with, its tag pinned as `ran` says and its
-/// signed source's image token in place of its image, when it applied `service` and the
-/// spec still lowers to the digest `ran` names.
 fn ran_spec(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -680,21 +676,12 @@ fn ran_spec(
     (PayloadDigest::of(&spec, stored.namespace()).ok() == Some(ran.digest)).then_some(spec)
 }
 
-/// `spec` naming `source`'s image token in place of its image: the spec a person signs
-/// for a Git Service's source.
 fn token_spec(spec: &RequestedServiceSpec, source: &SignedSource) -> Option<RequestedServiceSpec> {
     let mut spec = spec.clone();
     spec.container.image = source.image().ok()?;
     Some(spec)
 }
 
-/// Record each of `built` on the Service of Deployment `id` it was built for, when that
-/// Service runs the source it built, so a later creation of the same spec runs its image.
-/// Only `runner`, which holds the Deployment, writes it.
-///
-/// # Errors
-/// Returns `conflict` when another runner holds the Deployment, a storage error, or
-/// `corrupt` for a record that doesn't read.
 pub(crate) fn keep_source_built(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -794,8 +781,7 @@ pub struct VersionsFields {
 }
 
 /// What `organization` keeps for the spec `query` names: its signed versions and, for an
-/// image a rule built, the newest verified build under the Environment's rule now, and for
-/// an image a Server built from a signed source, the newest such build.
+/// image a rule built, the newest verified build under the Environment's rule now.
 ///
 /// # Errors
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
@@ -834,8 +820,6 @@ pub(crate) fn versions(
     })
 }
 
-/// The newest Server's build of a signed source a Deployment of `service` in `namespace`
-/// kept that made `image`.
 fn source_built(
     tx: &mut dyn Tx,
     organization: &str,

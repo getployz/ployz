@@ -54,10 +54,7 @@ export type DeploySource =
   | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean }
   | { readonly kind: "held"; readonly reason: string; readonly unchecked: boolean };
 
-/**
- * The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. `commits` names
- * where each Git Service it builds from source builds from, at the latest commit Cloud saw on its branch.
- */
+/** The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. */
 export type DeployPlan =
   | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource; readonly commits?: readonly CommitAsked[] }
   | { readonly kind: "refused"; readonly message: string; readonly details?: JsonValue };
@@ -131,7 +128,6 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   return source === null ? planned : { ...planned, source };
 });
 
-/** Where each of `services` builds from, at the latest commit Cloud saw on its branch; one with none is left out. */
 const commitsOf = Effect.fn("DeployTap.commits")(function* (access: Access, userId: string, environment: EnvironmentRef, services: readonly string[]) {
   const gate = { approval: "not_required", permissions: access.permissions, environment: access.environment } as const;
   const [rule, heads] = yield* Effect.all([

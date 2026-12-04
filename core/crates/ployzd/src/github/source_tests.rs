@@ -15,9 +15,6 @@ const IN_PULL: &str = "2222222222222222222222222222222222222222";
 const FORKED: &str = "3333333333333333333333333333333333333333";
 const OTHER_PULL: &str = "4444444444444444444444444444444444444444";
 
-/// `main` reaches [`ON_MAIN`]; [`IN_PULL`] is a fork's commit in a pull request of this
-/// repository, [`OTHER_PULL`] one in a pull request of another, and [`FORKED`] lives only
-/// in the fork network.
 async fn compare(Path((id, basehead)): Path<(u64, String)>) -> Response {
     if id != REPOSITORY {
         return AxumStatus::NOT_FOUND.into_response();

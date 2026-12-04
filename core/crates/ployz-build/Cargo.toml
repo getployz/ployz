@@ -26,7 +26,6 @@ thiserror = "2.0.20"
 tracing = "0.1.44"
 
 [features]
-# Staging for a Free Build's upload and capture fixtures, for ployz's tests.
 test-support = []
 
 [dev-dependencies]

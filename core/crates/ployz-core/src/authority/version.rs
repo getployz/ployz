@@ -508,9 +508,7 @@ struct Requested {
 }
 
 /// The digest of the creation's spec, once its name, hook and image are ones a signed
-/// version can cover, whether it reaches its Server's host, and what else it reaches. A
-/// creation that runs the image `built` names is digested with the source's image token in
-/// place of that image.
+/// version can cover, whether it reaches its Server's host, and what else it reaches.
 fn requested(
     namespace: &Namespace,
     creation: Creation<'_>,

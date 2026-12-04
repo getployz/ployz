@@ -191,7 +191,6 @@ impl CapabilityCheckError {
     }
 }
 
-/// Which Build route a request opens.
 #[derive(Clone, Copy)]
 enum Route {
     Build(Access),
@@ -427,21 +426,16 @@ async fn execute_attempt(
     }
 }
 
-/// How a source Build ended.
 pub(super) enum SourceCompletion {
-    /// The image, the Server's answer binding it to the source, and the stream that keeps
-    /// the image's temporary retention.
     Built {
         image: ployz_build::BuiltImage,
         built: ployz_core::authority::SourceBuilt,
-        stream: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
+        retention: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
     },
     Failed(RemoteBuildFailure),
     Withdrawn,
 }
 
-/// Ask `machine_id` to build the signed source `request` names: it reads the commit from
-/// GitHub and captures it itself, so nothing is uploaded.
 pub(super) async fn execute_source(
     request: SourceBuild,
     target: ployz_build::Target,
@@ -524,7 +518,7 @@ pub(super) async fn execute_source(
             SourceCompletion::Built {
                 image,
                 built: *built,
-                stream: Arc::new(Mutex::new(responses)),
+                retention: Arc::new(Mutex::new(responses)),
             }
         }
         outcome @ (Outcome::CapabilitiesChecked { .. }

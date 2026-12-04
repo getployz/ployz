@@ -16,14 +16,11 @@ use url::Url;
 
 use super::head::{GithubApi, GithubToken, branch_segments};
 
-/// Longest a tarball download may take.
 const TARBALL_TIMEOUT: Duration = Duration::from_secs(600);
-/// Largest tarball this Machine downloads.
 const TARBALL_LIMIT: u64 = 2 << 30;
 /// The only host GitHub redirects a tarball to.
 const CODELOAD: &str = "codeload.github.com";
 
-/// Why this Machine could not read a signed commit from GitHub.
 #[derive(Debug, Error)]
 pub enum SourceError {
     #[error("{git_ref} is not a branch or tag name")]
@@ -148,7 +145,10 @@ impl GithubApi {
                     .get(header::LOCATION)
                     .and_then(|location| location.to_str().ok())
                     .and_then(|location| Url::parse(location).ok())
-                    .filter(|location| location.host_str() == Some(CODELOAD))
+                    .filter(|location| {
+                        location.host_str() == Some(CODELOAD)
+                            || location.origin() == self.base.origin()
+                    })
                     .ok_or(SourceError::Malformed)?;
                 self.client
                     .get(location)
@@ -203,8 +203,6 @@ impl GithubApi {
         request
     }
 
-    /// The body GitHub answers for `url`, or `None` when it says the commit or ref is
-    /// unknown to the repository.
     async fn read(
         &self,
         url: Url,

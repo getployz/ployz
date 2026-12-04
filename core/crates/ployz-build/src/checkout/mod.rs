@@ -1,5 +1,3 @@
-//! Capture Git checkouts as Builds.
-
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -42,7 +40,6 @@ pub enum Recipe {
     Railpack { command: Option<String> },
 }
 
-/// Why a checkout could not be captured as a Build.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum Error {
     #[error("invalid Build: {0}")]
@@ -118,7 +115,6 @@ impl CapturedTarget {
         &self.name
     }
 
-    /// The reference the Service requested.
     #[must_use]
     pub fn image(&self) -> &str {
         &self.image
@@ -413,12 +409,10 @@ impl CapturedBuild {
         &self.targets
     }
 
-    /// Keep only the targets `keep` accepts, visiting each once in order.
     pub fn retain_targets(&mut self, keep: impl FnMut(&CapturedTarget) -> bool) {
         self.targets.retain(keep);
     }
 
-    /// The captured targets, in order, to submit to a Builder.
     #[must_use]
     pub fn into_targets(self) -> Vec<CapturedTarget> {
         self.targets

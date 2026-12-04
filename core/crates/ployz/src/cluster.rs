@@ -65,8 +65,7 @@ use session::Session;
 
 /// What an `EnsureContainer` carries to the Machine beside its want: the signed versions
 /// and the rule's proof that approve it, for an unsigned creation of a Free Build's
-/// image, that image's Free receipt, and for a creation of an image a Server built from a
-/// signed source, that build.
+/// image, that image's Free receipt.
 #[derive(Default)]
 pub struct Carried {
     /// A rule's proof, with the login of what's applied for a registry rule: one value, so

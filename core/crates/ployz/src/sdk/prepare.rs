@@ -112,17 +112,15 @@ fn rank(
 const UNEXPLAINED_CHECK: &str =
     "its build capability check failed. Check Docker is running on it, and upgrade Ployz there";
 
-/// Select the first capable observed Machine in [`rank`] order.
-/// # Errors
-/// Returns exhausted eligibility evidence.
-/// The Build route a Builder must answer: a captured upload at an Access, or a signed
-/// source it reads from GitHub itself.
 #[derive(Clone, Copy, Debug)]
 pub enum BuildRoute {
     Upload(ployz_build::Access),
     Source,
 }
 
+/// Select the first capable observed Machine in [`rank`] order.
+/// # Errors
+/// Returns exhausted eligibility evidence.
 pub async fn select_build_machine(
     client: &mut crate::connect::Client,
     (targets, route): (&[ployz_build::Target], BuildRoute),
@@ -188,7 +186,6 @@ pub async fn select_build_machine(
                         "lacks the Build capability",
                     )
                 }
-                // The Server checks a source's platforms itself once it has read it.
                 Ok(_) if matches!(route, BuildRoute::Source) => {
                     return Ok(SelectedBuilder {
                         machine: machine.clone(),

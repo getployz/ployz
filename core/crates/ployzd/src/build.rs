@@ -47,15 +47,10 @@ struct ExecutionAdmission {
     installation: crate::mutation::MutationGuard,
 }
 
-/// Who a Build runs for.
 #[derive(Clone, Debug)]
 pub(crate) enum Caller {
-    /// A Full caller's, bound to its key's scope.
     Full,
-    /// A free one, which any caller may start and nothing signed.
     Free,
-    /// A source a person signed, which this Server checked against GitHub and captured
-    /// itself. It builds as a Full Build, and its outcome binds the image to the source.
     Source(ployz_core::authority::SignedSource),
 }
 
@@ -68,7 +63,6 @@ impl Caller {
     }
 }
 
-/// Run one Build for `caller`.
 pub(crate) fn start(
     local: crate::machine::LocalMachine,
     requests: impl Stream<Item = Result<OpaquePayload, Status>> + Send + Unpin + 'static,
@@ -772,7 +766,6 @@ fn free_images(
     }
 }
 
-/// A source Build's one image, with this Server's answer binding it to `source`.
 fn source_image(
     machine_id: MachineId,
     images: Vec<ployz_build::BuiltImage>,

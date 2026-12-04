@@ -669,9 +669,6 @@ impl LocalMachine {
         .await
     }
 
-    /// Whether `versions` admit the spec a source Build captured, its image the source's
-    /// token, as they would admit a creation of it here: so the Build opens only the Sealed
-    /// values a key that signs the source covers.
     pub(crate) async fn source_versions_admit(
         &self,
         namespace: &Namespace,

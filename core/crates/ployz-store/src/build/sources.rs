@@ -105,13 +105,6 @@ pub(crate) fn pin_admitted(
     pin_stored(tx, &stored, (commits, approval), trusted)
 }
 
-/// Pin `service`'s build in `stored` to the commit of the source a person signed for it,
-/// in the write that admits the version: the signature approves the commit, so no pull
-/// request's admission is checked.
-///
-/// # Errors
-/// Returns `invalid_argument` when `stored` builds no Git Service `service` from the
-/// signed repository, or already pinned another commit for it, or a storage error.
 pub(crate) fn pin_signed(
     tx: &mut dyn Tx,
     stored: &Stored,

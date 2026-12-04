@@ -92,7 +92,6 @@ export function admission(input: {
   if (rule.kind === "signed" && rule.sourced === null) {
     return { kind: "refused", reason: "This deploy's automatic deploy rule isn't the one your passkey signed. Approve it again.", unreached: false };
   }
-  // A Git Service no rule builds is signed as its commit, unless the tap still drafts the rule that may build it.
   const unbuilt = (plan.sources ?? []).filter((service) => !covered.has(service) && !(rule.kind === "signed" && rule.sourced?.has(service)));
   const drafts = rule.kind === "none" && source?.kind === "sign";
   const asked = open.length > 0 || (unbuilt.length > 0 && !drafts);

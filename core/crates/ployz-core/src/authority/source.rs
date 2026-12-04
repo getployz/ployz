@@ -36,7 +36,6 @@ pub struct SignedSource {
     pub policy: PolicyDigest,
 }
 
-/// Why a Git Service can't be signed as a source.
 #[derive(Debug, thiserror::Error)]
 pub enum SourceError {
     #[error("{0}'s branch is disconnected. Connect it, then deploy again.")]

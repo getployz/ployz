@@ -90,8 +90,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 ///
 /// # Errors
 /// Refuses before admission when the person declines the lines it shows, or no terminal
-/// can ask, when a Git Service it signs as a source has no commit Ployz Cloud saw, when a
-/// tag image can't be pinned
+/// can ask, when a tag image can't be pinned
 /// (its registry wants credentials, can't be reached, or has no such tag), when no Server
 /// answers or reports the Cluster's key, when a Server's row says it can't check what this
 /// CLI signs, and
@@ -326,9 +325,7 @@ struct Ruled {
 
 impl Ruled {
     /// The specs of `target` this Device signs a version of: all but the Git Services that
-    /// build under the rule that stands once the Deploy is admitted. Any other Git Service
-    /// is signed as its source, which a Server builds, unless a rule the person ended still
-    /// covers it.
+    /// build under the rule that stands once the Deploy is admitted.
     fn building(
         &self,
         target: Option<Vec<RequestedServiceSpec>>,
@@ -888,7 +885,6 @@ fn named_mounts(spec: &RequestedServiceSpec) -> bool {
         .any(|volume| volume.source.docker_volume_name().is_some())
 }
 
-/// The refusal for a Store that lowers no target.
 fn unplanned() -> Error {
     Error::coded(
         RpcErrorCode::Unsupported,
@@ -897,12 +893,6 @@ fn unplanned() -> Error {
     )
 }
 
-/// The source each Git Service of `target` is signed as: the branch `views` says it builds
-/// from, at the latest commit Ployz Cloud saw there, which the review shows.
-///
-/// # Errors
-/// Refuses a Service that runs another's build, one whose branch has no commit Ployz Cloud
-/// saw, and one whose branch is disconnected; returns the Store's error.
 fn sourced(
     store: &Store,
     environment: &EnvironmentRef,

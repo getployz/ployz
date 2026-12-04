@@ -163,8 +163,6 @@ impl SealingKey {
             .expect("HMAC takes a key of any length")
     }
 
-    /// This Server's answer for `image`, which it built from `source` itself, or `None`
-    /// for a source with no canonical form.
     pub(crate) fn source_built(
         &self,
         source: ployz_core::authority::SignedSource,
@@ -183,7 +181,6 @@ impl SealingKey {
         })
     }
 
-    /// Whether a Machine holding this Sealing Key made `built`, compared in constant time.
     pub(crate) fn made_source_built(&self, built: &ployz_core::authority::SourceBuilt) -> bool {
         use hkdf::hmac::Mac as _;
         let Ok(input) = ployz_core::authority::SourceBuilt::input(&built.source, &built.image)

@@ -573,7 +573,6 @@ fn switching_image_deploys_to_another_repository_signs_the_kept_rules_next_gener
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-/// A Deploy's tap that signs web, which builds from `view_json`'s branch, at `COMMIT`.
 fn sourcing(mut asked: VersionsAsked) -> VersionsAsked {
     let view = view_json();
     asked

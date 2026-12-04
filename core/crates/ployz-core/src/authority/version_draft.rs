@@ -115,10 +115,6 @@ pub struct PushImages {
 }
 
 impl SourceAsked {
-    /// The rule the tap signs as its Source step, with the basis it was drafted from, or
-    /// none when the kept rule still approves every Service a push deploys on every Server
-    /// it may place one on. A rule the person ended stays ended: only turning it on again
-    /// signs one.
     fn rule(
         self,
         (cluster, namespace, volumes): (SealingPublicKey, &Namespace, &PlannedVolumes),

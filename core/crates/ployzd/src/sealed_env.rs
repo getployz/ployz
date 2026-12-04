@@ -215,11 +215,6 @@ impl SealingKeyStore {
         Ok(self.load()?.free_receipt(image))
     }
 
-    /// This Server's answer for `image`, which it built from `source` itself, or `None`
-    /// for a source with no canonical form.
-    ///
-    /// # Errors
-    /// Returns [`OpenError::KeyMissing`] or [`OpenError::KeyUnreadable`] as opening does.
     pub(crate) fn source_built(
         &self,
         source: ployz_core::authority::SignedSource,

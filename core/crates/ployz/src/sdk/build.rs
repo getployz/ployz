@@ -37,7 +37,6 @@ pub(super) async fn run(
 ) -> Result<BuildOutcome, RpcError> {
     let source = input.source.clone();
     let mut captured = super::capture(input).await?;
-    // A source build serves only an image the Server built from that same source.
     if let Some(source) = &source {
         captured.reusable.retain(|built| {
             built

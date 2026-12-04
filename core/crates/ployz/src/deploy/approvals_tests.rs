@@ -99,8 +99,6 @@ async fn an_edit_carries_the_parentless_version_it_edits() {
     );
 }
 
-/// A Server admits a creation of the image it built from a signed source only with the
-/// versions that sign the source's image token, and the build that binds the two.
 #[tokio::test]
 async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_the_build() {
     use ployz_core::authority::{

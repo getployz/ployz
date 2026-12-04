@@ -3778,7 +3778,6 @@ fn signed_source(commit: char) -> ployz_core::authority::SignedSource {
     }
 }
 
-/// The digest of `web` as a Deploy would lower it now, running `image`.
 fn web_digest(
     store: &ConfigStore,
     who: &Actor,
@@ -3805,7 +3804,6 @@ fn web_digest(
     ployz_core::authority::PayloadDigest::of(&spec, &plan.namespace).unwrap()
 }
 
-/// A Device's signed version of `web` at `digest`, posted with `source`.
 fn sourced(
     digest: ployz_core::authority::PayloadDigest,
     source: ployz_core::authority::SignedSource,

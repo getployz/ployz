@@ -53,7 +53,6 @@ pub(crate) struct GithubOnline {
 }
 
 impl GithubOnline {
-    /// `api.github.com`, or a verify lab's fake of it.
     pub(crate) const fn api(&self) -> &GithubApi {
         &self.api
     }

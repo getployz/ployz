@@ -8,8 +8,6 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// Remove targets of `build` whose previous image is still complete somewhere and
-/// covers every Machine the Service may run on; return those images.
 pub(crate) async fn reuse_images(
     build: &mut CapturedBuild,
     client: &Client,

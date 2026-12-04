@@ -454,8 +454,6 @@ impl Run {
         }
     }
 
-    /// Keep each Server's answer for the signed source it built, so a later drain or move
-    /// of the image still admits. Failing to keep them costs only that.
     async fn keep_source_built(&self, built: BTreeMap<ServiceName, SourceBuilt>) {
         if built.is_empty() {
             return;

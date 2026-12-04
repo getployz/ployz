@@ -475,7 +475,6 @@ pub(super) struct CarriedVersion {
     pub(super) version: ServiceVersion,
     pub(super) image: String,
     pub(super) pin: Option<TagPin>,
-    /// The source a Server built the image from, whose token the version signs.
     pub(super) source: Option<ployz_core::authority::SignedSource>,
 }
 

@@ -1,5 +1,3 @@
-//! Run captured Builds on a Build Machine and bind their images to Services.
-
 use std::sync::{Arc, Mutex};
 
 use ployz_build::{
@@ -240,7 +238,7 @@ pub async fn execute_remote_images(
                 remote::SourceCompletion::Built {
                     image: built,
                     built: source_built,
-                    stream,
+                    retention,
                 } => {
                     work.0.insert(target, TargetEvidence::Image(built.clone()));
                     completed.push(BuiltService {
@@ -251,7 +249,7 @@ pub async fn execute_remote_images(
                         built,
                         free: None,
                         source: Some(source_built),
-                        _retention: Some(stream),
+                        _retention: Some(retention),
                     });
                 }
                 remote::SourceCompletion::Failed(failure) => {

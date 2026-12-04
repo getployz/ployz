@@ -29,8 +29,6 @@ pub(crate) struct Approvals {
     /// The Free receipt for each Service a Free Build built, which an unsigned creation of
     /// its image carries.
     free: BTreeMap<ServiceName, FreeReceipt>,
-    /// A Server's build of each Service's signed source, which a creation of its image
-    /// carries, and whose versions sign the source's image token in place of that image.
     built: BTreeMap<ServiceName, SourceBuilt>,
 }
 
@@ -93,10 +91,9 @@ impl KeptVersions {
     }
 
     /// Every version kept for the spec `new` asks for, by the digest its Server checks,
-    /// the newest verified build of its image when a rule built it, the Free receipt of
-    /// its image when a free Build built it, and the Server's build of a signed source
-    /// that made its image, with the versions of the source's spec. A Store that doesn't
-    /// answer gives none, and a Server that needs one refuses.
+    /// the newest verified build of its image when a rule built it, and the Free receipt of
+    /// its image when a free Build built it. A Store that doesn't answer gives none, and a
+    /// Server that needs one refuses.
     async fn of(&self, new: &NewContainer) -> Carried {
         self.read(&new.slot.namespace, &new.resolved_spec).await
     }
@@ -155,8 +152,6 @@ impl KeptVersions {
     }
 }
 
-/// The digest a Server checks a creation of `spec` in `namespace` by: with `built`'s
-/// source image token in place of the image it built.
 fn digest(
     namespace: &Namespace,
     spec: &ResolvedServiceSpec,
@@ -169,7 +164,6 @@ fn digest(
     PayloadDigest::of(&spec, namespace).ok()
 }
 
-/// Whether `spec` runs the image `built` names.
 fn runs_built(built: &SourceBuilt, spec: &ResolvedServiceSpec) -> bool {
     BuiltImageDigest::named_by(&spec.container.image) == Some(built.image)
 }
@@ -333,8 +327,6 @@ impl Approvals {
         }
     }
 
-    /// Hand each creation of `service` that runs the image `built` names that build, and
-    /// the versions that sign its source.
     pub(crate) fn note_source_built(&mut self, service: ServiceName, built: SourceBuilt) {
         self.built.insert(service, built);
     }
@@ -352,9 +344,6 @@ impl Approvals {
         }
     }
 
-    /// What a change of `want` carries. A new creation carries its spec's versions, and
-    /// the Server's build of its signed source when it runs that build's image; a step on
-    /// an existing Container carries none.
     pub(super) async fn carried(&self, want: &ContainerWant) -> Carried {
         let (versions, source_built) = match (want, &self.versions) {
             (
