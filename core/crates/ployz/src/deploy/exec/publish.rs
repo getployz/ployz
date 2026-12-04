@@ -86,11 +86,12 @@ impl Retiring {
 
     pub(super) fn abandon(&self, progress: &Progress, report: &super::report::Report<'_>) {
         for retirement in std::mem::take(&mut *self.0.lock().expect("retiring lock")) {
-            report.unfinished_removal(
+            report.unfinished_retirement(
                 progress,
                 &retirement.copy,
                 retirement.running,
                 Left::Interrupted,
+                false,
             );
         }
     }
@@ -139,7 +140,19 @@ impl Retiring {
                         };
                         if let Some(left) = left {
                             left_any.store(true, std::sync::atomic::Ordering::Relaxed);
-                            report.unfinished_removal(progress, copy, known_running, left);
+                            let unrouted = known_running
+                                && tokio::select! {
+                                    biased;
+                                    () = cancellation.cancelled() => false,
+                                    dropped = every_proxy_dropped(client, copy) => dropped,
+                                };
+                            report.unfinished_retirement(
+                                progress,
+                                copy,
+                                known_running,
+                                left,
+                                unrouted,
+                            );
                         }
                     }),
             )
@@ -544,6 +557,19 @@ async fn unrouted<C: MachineOperations>(
         .is_ok_and(|read| {
             read.complete
                 && cleanup::still_waiting(&read, &|routed| !routed.contains(container_id))
+                    .machines
+                    .is_empty()
+        })
+}
+
+async fn every_proxy_dropped<C: MachineOperations>(client: &C, copy: &cleanup::Copy) -> bool {
+    client
+        .read_routes_once(None, &copy.service)
+        .await
+        .is_ok_and(|read| {
+            read.complete
+                && read.down.is_empty()
+                && cleanup::still_waiting(&read, &|routed| !routed.contains(&copy.container_id))
                     .machines
                     .is_empty()
         })

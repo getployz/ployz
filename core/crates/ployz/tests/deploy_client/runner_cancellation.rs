@@ -420,7 +420,7 @@ async fn cancel_during_cleanup_records_each_copy_left_running_by_machine_name() 
     assert_eq!(
         left,
         [format!(
-            "shop-production/web copy {} left running on entry (interrupted). The next deploy cleans it up.",
+            "shop-production/web copy {} left running on entry and may still get requests (interrupted). The next deploy cleans it up.",
             &old_id.as_str()[..12]
         )]
     );
