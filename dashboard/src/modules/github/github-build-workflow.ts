@@ -1,4 +1,4 @@
-import { encodeGithubPath } from "#/modules/github/github-ingestion.contracts";
+import { encodeGithubPath } from "#/modules/github/github-ingestion.contracts.ts";
 
 /** Where the GitHub build workflow lives in a repository. Cloud dispatches it by this file name. */
 export const GITHUB_BUILD_WORKFLOW_FILE = "ployz-build.yml";
