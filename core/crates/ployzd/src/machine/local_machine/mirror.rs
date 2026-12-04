@@ -29,7 +29,11 @@ use crate::{
 
 const PULL_EVERY: Duration = Duration::from_secs(15 * 60);
 
-const ASK_TIMEOUT: Duration = Duration::from_secs(30);
+/// Inside the CLI's wait for the Volume's Server, so a Mirror's Server that is down reads
+/// as not answering rather than failing the whole list.
+const ASK_TIMEOUT: Duration = Duration::from_secs(6);
+
+const ASK_CONNECT: Duration = Duration::from_secs(3);
 
 /// One Mirror's work at a time on this Server: the loop's or a person's.
 static MIRRORING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -258,34 +262,42 @@ impl LocalMachine {
 
     /// This Server's Mirrors of `name`, as each Mirror's Server answers.
     async fn mirrors(&self, name: &DockerVolumeName) -> Result<Vec<VolumeMirror>, Error> {
-        let mut mirrors = Vec::new();
-        for hold in self.mirror_holds(Some(name)).await? {
-            let Some((slot, to)) = parse_tag(&hold.tag) else {
-                continue;
-            };
-            mirrors.push(match self.ask_mirror(&to, name, slot, None).await {
-                Answer::Silent(why) => silent(&to, slot, why),
-                Answer::Seen(MirrorSeen::Gone) => {
-                    silent(&to, slot, "has no such Mirror anymore".to_owned())
-                }
-                Answer::Seen(MirrorSeen::Here {
-                    newest,
-                    pulling,
-                    failure,
-                }) => VolumeMirror {
-                    to,
-                    slot,
-                    newest,
-                    copying: match pulling {
-                        Some(_) => self.copying(name, &to).await,
-                        None => None,
-                    },
-                    failure,
-                    silent: None,
+        let asks = self
+            .mirror_holds(Some(name))
+            .await?
+            .into_iter()
+            .filter_map(|hold| parse_tag(&hold.tag))
+            .map(|(slot, to)| self.mirror_seen(name, slot, to));
+        Ok(futures_util::future::join_all(asks).await)
+    }
+
+    async fn mirror_seen(
+        &self,
+        name: &DockerVolumeName,
+        slot: SlotId,
+        to: MachineId,
+    ) -> VolumeMirror {
+        match self.ask_mirror(&to, name, slot, None).await {
+            Answer::Silent(why) => silent(&to, slot, why),
+            Answer::Seen(MirrorSeen::Gone) => {
+                silent(&to, slot, "has no such Mirror anymore".to_owned())
+            }
+            Answer::Seen(MirrorSeen::Here {
+                newest,
+                pulling,
+                failure,
+            }) => VolumeMirror {
+                to,
+                slot,
+                newest,
+                copying: match pulling {
+                    Some(_) => self.copying(name, &to).await,
+                    None => None,
                 },
-            });
+                failure,
+                silent: None,
+            },
         }
-        Ok(mirrors)
     }
 
     async fn copying(&self, name: &DockerVolumeName, to: &MachineId) -> Option<MirrorCopying> {
@@ -346,6 +358,7 @@ impl LocalMachine {
         };
         let asked = async {
             reqwest::Client::builder()
+                .connect_timeout(ASK_CONNECT)
                 .timeout(ASK_TIMEOUT)
                 .build()?
                 .post(mirror_url(address, VOLUME_SEND_PORT))
