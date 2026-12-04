@@ -1370,7 +1370,7 @@ fn a_server_that_has_not_joined_names_how_to_forget_it_by_id() {
                 "machine": "machine-2",
             },
             {
-                "reason": "machine_down",
+                "reason": "machine_joining",
                 "message": format!(
                     "Hasn't joined and may still be joining. Once that Server is deleted or won't \
                      join, take it out with `ployz server forget {}`.",
@@ -2266,6 +2266,39 @@ fn status_shows_a_machine_down_only_on_the_entry_as_down_and_never_as_not_pickin
 }
 
 #[test]
+fn a_server_the_entry_has_not_learned_reads_unknown_not_down() {
+    let [one, two, mut three] = machines();
+    three.runtime.daemon_version = "0.4.0".to_owned();
+    let states = BTreeMap::from([(two.management_address(), MembershipEvidence::Up)]);
+    let observed = ployz_core::synthesize_membership(
+        vec![one.clone(), two.clone(), three.clone()],
+        &one.id,
+        &states,
+    );
+    let check = checked(
+        observed,
+        vec![(
+            web([routed_on(&one, '1'), routed_on(&three, '3')]),
+            Ok(routes_as_ployzd_answers(
+                &[(&one, &['1']), (&two, &['1'])],
+                &[],
+            )),
+        )],
+    );
+
+    assert_eq!(
+        serde_json::to_value(&check.attention).unwrap(),
+        json!([{
+            "reason": "machine_unknown",
+            "message": "Unknown to the Server status asked. It may still be joining.",
+            "machine": "machine-3",
+        }])
+    );
+    assert!(warned(&check).is_empty());
+    assert!(check.partial(), "status didn't check its copies");
+}
+
+#[test]
 fn status_warns_it_skips_a_machine_only_the_reader_calls_down() {
     let [one, two, three] = machines();
     let check = checked(
@@ -2670,7 +2703,7 @@ fn one_of_each_attention() -> Vec<Attention> {
             "A deploy is replacing it on machine-1, or stopped partway there.",
         )
         .next("ployz service start web"),
-        down_attention(&listed(&[], &[&one]).into_iter().next().unwrap()),
+        away_attention(&listed(&[], &[&one]).into_iter().next().unwrap()),
         Attention::new(
             Some(Subject::DiskFull {
                 machine: one.name.clone(),

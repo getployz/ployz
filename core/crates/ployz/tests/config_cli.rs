@@ -2118,7 +2118,7 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
     assert_eq!(
         status["attention"],
         json!([{
-            "reason": "machine_down",
+            "reason": "machine_joining",
             "message": "Hasn't joined and may still be joining. Once that Server is deleted or \
                         won't join, take it out with \
                         `ployz server forget cccccccccccccccccccccccccccccccc`.",

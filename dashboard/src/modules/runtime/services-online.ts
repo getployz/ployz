@@ -6,18 +6,17 @@ import { useRuntimeStatus } from "#/providers/runtime-provider";
 export function useRuntimeServices(organizationSlug: string) {
   const runtimeServices = useRuntimeServiceRecords(organizationSlug);
   const { lensStatus, incompleteIds } = useRuntimeStatus();
-  const { offline } = useRuntimeLens(organizationSlug);
+  const { unconfirmed } = useRuntimeLens(organizationSlug);
   const runtimeStatus: RuntimeLensStatus = isIncompleteObservation(incompleteIds) ? "unavailable" : lensStatus;
-  return { runtimeServices, runtimeStatus, offline };
+  return { runtimeServices, runtimeStatus, unconfirmed };
 }
 
 /** A container serves when it runs and is healthy, has no health check, or passed its check once and is failing it now. */
 export const containerServing = (container: RuntimeServiceRecord["containers"][number]) => container.runtime?.state === "running" &&
   (container.runtime.health === "healthy" || container.runtime.health === "not_configured" || container.runtime.health === "failing");
 
-/** A Service is online when one of its containers serves on a Server that is not `offline`. */
-const serviceOnline = (runtime: Pick<RuntimeServiceRecord, "containers">, offline: ReadonlySet<string>) =>
-  runtime.containers.some((container) => !offline.has(container.machineId) && containerServing(container));
+const serviceOnline = (runtime: Pick<RuntimeServiceRecord, "containers">, unconfirmed: ReadonlySet<string>) =>
+  runtime.containers.some((container) => !unconfirmed.has(container.machineId) && containerServing(container));
 
 /**
  * `2/3 services online`: a Service counts once when a running container serves; hooks never count.
@@ -27,12 +26,12 @@ export function servicesOnline(
   environment: { namespace: string; services: readonly { slug: string }[] },
   runtimeServices: readonly RuntimeServiceRecord[],
   runtimeStatus: RuntimeLensStatus,
-  offline: ReadonlySet<string>,
+  unconfirmed: ReadonlySet<string>,
 ) {
   const serviceCount = environment.services.length;
   const online = runtimeStatus === "observed"
     ? environment.services.filter(service => runtimeServices.some(runtime =>
-      runtime.identity === `${environment.namespace}/${service.slug}` && serviceOnline(runtime, offline))).length
+      runtime.identity === `${environment.namespace}/${service.slug}` && serviceOnline(runtime, unconfirmed))).length
     : null;
   const noun = serviceCount === 1 ? "service" : "services";
   const label = serviceCount === 0 ? "No services"

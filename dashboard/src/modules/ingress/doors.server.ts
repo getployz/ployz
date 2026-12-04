@@ -41,7 +41,7 @@ import { type RedeployPorts, redeployMoved, runSwitch } from "#/modules/ingress/
 import { ingressDoorsAttempt, organizationCloudflareIngress } from "#/modules/ingress/tables";
 import { type IngressDoorsRequestedEventData, ingressDoorsRequested } from "#/modules/ingress/ingress.events";
 import { observeClusterEnrollment } from "#/modules/machines/enrollment.server";
-import { isBuilding, offlineServers } from "#/modules/machines/server-status";
+import { isBuilding, unconfirmedServers } from "#/modules/machines/server-status";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -119,8 +119,8 @@ export const readClusterIngress = Effect.fn("IngressDoors.read")(function* (orga
 
 /**
  * What one look at the Servers finds: who takes web traffic, which Doors each holds open, and the hostnames published.
- * Null when none answers. Partial when a row wasn't read, or when a Server reads Offline: its rows are as it last
- * reported them, so what it serves now is unknown.
+ * Null when none answers. Partial when a row wasn't read, or when a Server reads Offline or Unknown: its rows are as it
+ * last reported them, so what it serves now is unknown.
  */
 export const observeClusterIngress = Effect.fn("IngressDoors.observe")(function* (organizationId: string) {
   const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.catch(() => Effect.succeed(null)));
@@ -129,13 +129,13 @@ export const observeClusterIngress = Effect.fn("IngressDoors.observe")(function*
 
 function observationOf(frame: RuntimeView): ClusterIngressObservation {
   const open = doorsOpenOn(frame);
-  const offline = offlineServers(frame.machines.map(({ machine, membership, heard }) =>
+  const unconfirmed = unconfirmedServers(frame.machines.map(({ machine, membership, heard }) =>
     ({ id: machine.id, membership, building: isBuilding(machine.runtime), unanswered: heard === "unanswered" })));
   return {
     servers: frame.machines.filter(({ machine }) => machine.accepts_ingress)
       .map(({ machine }) => ({ id: machine.id, name: machine.name, doors: [...(open.get(machine.id) ?? [])].sort() })),
     hostnames: publishedOf(frame),
-    partial: incompleteKeys(frame, "machine").length > 0 || incompleteKeys(frame, "container").length > 0 || offline.size > 0,
+    partial: incompleteKeys(frame, "machine").length > 0 || incompleteKeys(frame, "container").length > 0 || unconfirmed.size > 0,
   };
 }
 
