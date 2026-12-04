@@ -137,7 +137,7 @@ export function admission(input: {
   const unbuilt = (plan.sources ?? []).filter((service) => !covered.has(service) && !(rule.kind === "signed" && rule.sourced?.has(service)));
   const drafts = rule.kind === "none" && source?.kind === "sign";
   const asked = open.length > 0 || picks.length > 0 || (unbuilt.length > 0 && !drafts);
-  if (servers.kind === "refused" && (open.length > 0 || picks.length > 0 || unbuilt.length > 0)) return { kind: "refused", reason: servers.message, unreached: true };
+  if (servers.kind === "refused" && (open.length > 0 || picks.length > 0)) return { kind: "refused", reason: servers.message, unreached: true };
   if (servers.kind !== "ready") return { kind: "admit", source: false };
   const stops = blocked(open);
   if (stops !== null) return { kind: "refused", reason: stops, unreached: false };
