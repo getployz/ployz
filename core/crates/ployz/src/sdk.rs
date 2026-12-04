@@ -50,7 +50,7 @@ pub use build::{BuildOutcome, OutsideBuild};
 pub use deploy::ImageCleanup;
 pub use github_build::{
     GithubCheckIn, GithubFinish, GithubKey, GithubLook, GithubReported, GithubStart, RuleAsk,
-    RuleCheckIn, RuleGranted, github_check_in, github_finish, github_report, github_rule_check_in,
+    RuleCheckIn, RuleGranted, github_check_in, github_finish, github_report, github_rule_check_ins,
     github_rule_grant, github_start,
 };
 pub use observe::{observe_copies, observe_running, observe_volumes};
@@ -928,7 +928,7 @@ impl Session {
         let stream = tokio::select! {
             biased;
             () = self.inner.cancel.cancelled() => return Err(closed()),
-            stream = client.runtime_changes(request) => stream
+            stream = client.runtime_changes(request, None) => stream
                 .map_err(|error| name_refusal(error, op::RuntimeChanges::PATH, &entry))?,
         };
         Ok(RuntimeChanges {

@@ -1270,6 +1270,12 @@ pub enum DeployWarning {
         /// The Machine's name when the plan knows it, else its id.
         machine: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        unrouted: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        unanswered: bool,
     },
     /// Cleanup could not confirm the removal of this copy.
     CleanupUnconfirmed {
@@ -1345,6 +1351,17 @@ impl DeployWarning {
         )
     }
 
+    #[must_use]
+    pub const fn may_serve_the_old_version(&self) -> bool {
+        matches!(
+            self,
+            Self::LeftRunning {
+                unrouted: false,
+                ..
+            } | Self::MixedAfterReturn { .. }
+        )
+    }
+
     /// The copy cleanup left running: its Service, Container, Machine and why.
     #[must_use]
     pub fn left_running(&self) -> Option<(&QualifiedService, &ContainerId, &str, &str)> {
@@ -1354,6 +1371,7 @@ impl DeployWarning {
                 container_id,
                 machine,
                 reason,
+                ..
             } => Some((service, container_id, machine, reason)),
             Self::StorageHeadroom { .. }
             | Self::RetiredDiskDisclaimer
@@ -1457,11 +1475,22 @@ impl Display for DeployWarning {
                 container_id,
                 machine,
                 reason,
-            } => write!(
-                f,
-                "{service} copy {} left running on {machine} ({reason}). The next deploy cleans it up.",
-                container_id.as_str().get(..12).unwrap_or(container_id.as_str())
-            ),
+                unrouted,
+                ..
+            } => {
+                let copy = container_id.as_str().get(..12).unwrap_or(container_id.as_str());
+                if *unrouted {
+                    write!(
+                        f,
+                        "{service} copy {copy} left running on {machine}, no longer serving ({reason}). The next deploy removes it."
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{service} copy {copy} left running on {machine} and may still get requests ({reason}). The next deploy cleans it up."
+                    )
+                }
+            }
             Self::CleanupUnconfirmed {
                 service,
                 container_id,

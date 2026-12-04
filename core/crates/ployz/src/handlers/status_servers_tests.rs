@@ -27,6 +27,12 @@ fn rotated_on(machine: &Machine, hex: char, rotation: CopyRotation) -> Container
     copy.try_update(|parts| {
         parts.rotation = Some(rotation);
         parts.address = Some(ContainerAddress(Ipv4Addr::new(10, 210, 0, 1)));
+        parts.resolved_spec.ports = vec![ployz_core::PortPublication::Ingress {
+            hostname: ployz_core::IngressHost::parse("web.example.com").unwrap(),
+            load_balancer_port: std::num::NonZeroU16::new(443).unwrap(),
+            container_port: std::num::NonZeroU16::new(80).unwrap(),
+            http_protocol: ployz_core::HttpProtocol::Http,
+        }];
     })
     .unwrap();
     copy
@@ -1565,6 +1571,27 @@ fn status_names_no_machine_when_every_proxy_acks_the_new_copies() {
 }
 
 #[test]
+fn status_judges_a_copy_without_a_hostname_by_its_own_spec() {
+    let [one, two, three] = machines();
+    let mut private = routed_on(&two, '2');
+    private
+        .try_update(|parts| parts.resolved_spec.ports.clear())
+        .unwrap();
+    let check = checked(
+        listed(&[&one, &two, &three], &[]),
+        vec![(
+            web([routed_on(&one, '1'), private]),
+            Ok(routes_as_ployzd_answers(
+                &[(&one, &['1']), (&two, &['1']), (&three, &['1'])],
+                &[],
+            )),
+        )],
+    );
+
+    assert!(check.attention.is_empty());
+}
+
+#[test]
 fn status_names_a_live_machine_whose_proxy_lacks_a_new_copy() {
     let [one, two, three] = machines();
     let check = checked(
@@ -1896,6 +1923,56 @@ fn status_names_a_live_machine_whose_proxy_still_routes_an_out_copy() {
         }])
     );
     assert!(warned(&check).is_empty());
+}
+
+#[test]
+fn status_names_a_proxy_that_still_routes_the_old_copy_after_a_hostname_removal() {
+    let [one, two, three] = machines();
+    let mut private = routed_on(&two, '2');
+    private
+        .try_update(|parts| parts.resolved_spec.ports.clear())
+        .unwrap();
+    let check = checked(
+        listed(&[&one, &two, &three], &[]),
+        vec![(
+            web([rotated_on(&one, '1', CopyRotation::Out), private]),
+            Ok(routes_as_ployzd_answers(
+                &[(&one, &[]), (&two, &[]), (&three, &['1'])],
+                &[],
+            )),
+        )],
+    );
+
+    assert_eq!(
+        serde_json::to_value(&check.attention).unwrap(),
+        json!([{
+            "reason": "routes_not_acked",
+            "message": "machine-3 still routes the old copies. Check its network.",
+            "service": "app/web",
+            "machines": ["machine-3"],
+        }])
+    );
+}
+
+#[test]
+fn status_judges_no_private_old_copy_as_routed() {
+    let [one, two, three] = machines();
+    let mut private_out = rotated_on(&two, '2', CopyRotation::Out);
+    private_out
+        .try_update(|parts| parts.resolved_spec.ports.clear())
+        .unwrap();
+    let check = checked(
+        listed(&[&one, &two, &three], &[]),
+        vec![(
+            web([routed_on(&one, '1'), private_out]),
+            Ok(routes_as_ployzd_answers(
+                &[(&one, &['1']), (&two, &['1']), (&three, &['1', '2'])],
+                &[],
+            )),
+        )],
+    );
+
+    assert!(check.attention.is_empty());
 }
 
 #[test]

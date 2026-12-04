@@ -73,7 +73,7 @@ pub(crate) fn image_tokens(
                         image_token: Some(token),
                         ..
                     } => Some(terms(token.clone())),
-                    RunEnd::Built { .. } | RunEnd::Failed => None,
+                    RunEnd::Built { .. } | RunEnd::Failed | RunEnd::OutOfTime => None,
                 })?;
             Some((row.service, token))
         })

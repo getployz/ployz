@@ -15,6 +15,7 @@ import { resolvePreferredBuilders } from "#/modules/config-store/preferred-build
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { cancelDeploymentOwedRuns } from "#/modules/config-store/store-github-builds.server";
 import { githubMembers } from "#/modules/config-store/store-sources.server";
+import { freshImages } from "#/modules/config-store/store-images.server";
 import { commandEnvironments, isResealPending, MAX_SHOWN_VIEWS } from "#/modules/config-store/store.contract";
 import { StoreRefused } from "#/lib/refusal";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
@@ -234,8 +235,10 @@ export const callStore = <C extends StoreCall>(
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
     if (userId !== null) trusted.user = userId;
     if (call.operation === "read") {
-      const view = yield* storeTry(() => store.read(organizationId, call.query, trusted));
-      return { ok: true, value: view.view === "sources" ? yield* withGithub(organizationId, view) : view };
+      const query = call.query;
+      if (query.query !== "sources") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
+      const read = storeTry(() => store.read(organizationId, query, trusted));
+      return { ok: true, value: yield* withGithub(organizationId, yield* freshImages(store, organizationId, read)) };
     }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");

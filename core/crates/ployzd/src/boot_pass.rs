@@ -136,8 +136,8 @@ fn candidates<'a>(
             let mut routes = routed(routes.clone(), &service);
             routes.insert(*local, own.get(&service).cloned().unwrap_or_default());
             let acked = |sibling: &ContainerObservation| {
-                if membership.ackers == Ackers::NoneMustAck {
-                    return sibling.runtime.may_serve();
+                if !membership.ackers.must_ack(&copy.resolved_spec) {
+                    return sibling.runtime.may_serve() && sibling.address.is_some();
                 }
                 membership
                     .ackers
@@ -272,7 +272,7 @@ async fn confirmed<H: BootHost>(
     let (machine, container) = (row.machine_id, row.container_id);
     loop {
         if let Some(answer) = host.inspect(machine, container).await {
-            let serves = answer.runtime.may_serve();
+            let serves = answer.runtime.may_serve() && answer.address.is_some();
             let spec = confirmed_row(row, answer).map(|spec| (spec, serves));
             if spec.is_none() {
                 tracing::info!(
@@ -385,8 +385,12 @@ async fn pass<H: BootHost>(
     let observed = host.observe().await?;
     let own = route_publishes.borrow().routes.clone();
     let mut judged = candidates(&local, &observed, &own);
-    if observed.membership.ackers == Ackers::NoneMustAck {
-        for candidate in &mut judged {
+    for candidate in &mut judged {
+        if !observed
+            .membership
+            .ackers
+            .must_ack(&candidate.copy.resolved_spec)
+        {
             candidate
                 .newest
                 .retain(|sibling| !not_serving.contains(&sibling.container_id));

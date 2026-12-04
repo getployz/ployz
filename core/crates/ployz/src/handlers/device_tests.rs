@@ -755,10 +755,8 @@ async fn rm_reaches_a_server_admitted_by_one_that_joined_while_it_ran() {
     server.abort();
 }
 
-/// A change scoped to one Server with `--connect` reaches that Server only, and the
-/// Members it lists that were there all along are no gap.
 #[tokio::test]
-async fn a_change_scoped_to_one_server_reports_no_other_member_as_missed() {
+async fn one_connect_reaches_every_member_through_its_entry() {
     let (client, sent, server) = removal_fleet(|_| (vec![key(1)], Vec::new())).await;
     let connection =
         crate::context::Connection::tcp("127.0.0.1:7569".parse().unwrap()).with_machine_id(id('1'));
@@ -772,17 +770,14 @@ async fn a_change_scoped_to_one_server_reports_no_other_member_as_missed() {
         sent.iter()
             .map(|(machine_id, _)| *machine_id)
             .collect::<Vec<_>>(),
-        [id('1')]
+        [id('1'), id('2'), id('3')]
     );
     assert!(settled.gaps.is_complete(), "{:?}", settled.gaps);
-    assert_eq!(settled.unasked, ["machine-2", "machine-3"]);
     server.abort();
 }
 
-/// A change scoped to one Server with `--connect` reaches that Server only, even when a
-/// Member joins while it runs: that Member is no gap either.
 #[tokio::test]
-async fn a_change_scoped_to_one_server_never_follows_a_member_that_joins() {
+async fn one_connect_follows_a_member_that_joins() {
     let (client, sent, server) = fleet(|_| (vec![key(1)], Vec::new()), 1).await;
     let connection =
         crate::context::Connection::tcp("127.0.0.1:7569".parse().unwrap()).with_machine_id(id('1'));
@@ -796,7 +791,7 @@ async fn a_change_scoped_to_one_server_never_follows_a_member_that_joins() {
         sent.iter()
             .map(|(machine_id, _)| *machine_id)
             .collect::<Vec<_>>(),
-        [id('1')]
+        [id('1'), id('2'), id('3')]
     );
     assert!(settled.gaps.is_complete(), "{:?}", settled.gaps);
     server.abort();
@@ -1043,7 +1038,6 @@ fn ls_lists_passkeys_under_the_devices_with_their_account_and_approvers() {
         silent: Vec::new(),
         entry: None,
         names: [(id('1'), MachineName::parse("machine-1").unwrap())].into(),
-        follows_joins: true,
     };
     let [device, passkey] = roster.as_slice() else {
         panic!("one device and one passkey");

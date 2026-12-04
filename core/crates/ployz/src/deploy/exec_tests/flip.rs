@@ -1955,7 +1955,15 @@ pub(super) async fn reported_warnings<C: MachineOperations>(
 
 pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> String {
     format!(
-        "{} copy {} left running on {machine} ({reason}). The next deploy cleans it up.",
+        "{} copy {} left running on {machine} and may still get requests ({reason}). The next deploy cleans it up.",
+        api(),
+        &copy.as_str()[..12]
+    )
+}
+
+pub(super) fn left_unrouted(copy: &ContainerId, machine: &str, reason: &str) -> String {
+    format!(
+        "{} copy {} left running on {machine}, no longer serving ({reason}). The next deploy removes it.",
         api(),
         &copy.as_str()[..12]
     )
@@ -3939,7 +3947,7 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
-        "an applied Deploy that left a copy running exits partial: {outcome:?}"
+        "the new copies serve; the cut-off owner keeps its old copy out of traffic: {outcome:?}"
     );
     assert_eq!(
         client.rotation(&two),
@@ -3948,10 +3956,129 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
     );
     assert_eq!(
         warnings,
+        [left_unrouted(&one, "machine-1", "machine-1 did not answer")]
+    );
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serving() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let plan = vec![
+        global_replacement(&first, &one, UpdateOrder::StartFirst),
+        global_replacement(&second, &two, UpdateOrder::StartFirst),
+    ];
+    let client = Scripted {
+        down_after: Some((Move::To(one, CopyRotation::Out), first)),
+        ..Scripted::new(vec![
+            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+            observed(Call::Inspect(first, one), running()),
+            observed(Call::Inspect(second, two), running()),
+            Step(
+                Call::Remove(first, one),
+                Reply::Error(RpcError::unanswered_target(
+                    RpcErrorCode::Internal,
+                    "target Machine RPC timed out".into(),
+                )),
+            ),
+            ok(Call::Remove(second, two)),
+        ])
+    }
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let (outcome, warnings) =
+        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Success { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        warnings,
         [
             left_running(&one, "machine-1", "machine-1 did not answer"),
             mixed_after_return("machine-1"),
         ]
+    );
+    client.assert_done();
+}
+
+#[test]
+fn an_unavailable_answer_is_a_reply_and_only_an_unanswered_target_is_not() {
+    use super::super::report::{Left, removal_unanswered};
+    let answered = RpcError::unavailable("Docker is not available");
+    let silent = RpcError::unanswered_target(
+        RpcErrorCode::Unavailable,
+        "target Machine RPC timed out".into(),
+    );
+    assert!(!removal_unanswered(&Left::Failed(answered.clone())));
+    assert!(removal_unanswered(&Left::Failed(silent.clone())));
+    assert!(removal_unanswered(&Left::NotRestored(
+        Box::new(Left::Failed(silent)),
+        "refused".into()
+    )));
+    assert!(!removal_unanswered(&Left::OlderNotRemoved(Box::new(
+        Left::Failed(answered)
+    ))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removal_error_the_owner_answered_is_not_named_unanswered() {
+    let (first, second) = (machine('1'), machine('2'));
+    let (one, two) = (container('a'), container('b'));
+    let (new_one, new_two) = (container('c'), container('d'));
+    let plan = crate::deploy::DeployPlan::for_execution_test(
+        vec![
+            global_replacement(&first, &one, UpdateOrder::StartFirst),
+            global_replacement(&second, &two, UpdateOrder::StartFirst),
+        ],
+        test_namespace(),
+    )
+    .with_machine_names(&[first, second]);
+    let client = Scripted::new(vec![
+        created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
+        created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
+        observed(Call::Inspect(first, one), running()),
+        observed(Call::Inspect(second, two), running()),
+        Step(
+            Call::Remove(first, one),
+            Reply::Error(RpcError::internal("docker is busy")),
+        ),
+        Step(
+            Call::Remove(second, two),
+            Reply::Error(RpcError::unanswered_target(
+                RpcErrorCode::Internal,
+                "target Machine RPC timed out".into(),
+            )),
+        ),
+    ])
+    .with_copy(&first, &one, CopyRotation::In)
+    .with_copy(&second, &two, CopyRotation::In);
+
+    let (_, warnings) = reported_warnings(&plan, &client, &CancellationToken::new()).await;
+
+    let unanswered: BTreeMap<ContainerId, bool> = warnings
+        .iter()
+        .filter_map(|warning| {
+            let DeployWarning::LeftRunning {
+                container_id,
+                unanswered,
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            Some((*container_id, *unanswered))
+        })
+        .collect();
+    assert_eq!(
+        unanswered,
+        BTreeMap::from([(one, false), (two, true)]),
+        "{warnings:?}"
     );
     client.assert_done();
 }
@@ -5255,4 +5382,26 @@ fn recorded(
         }
     }
     steps
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gap_servers_proxy_never_keeps_a_copy_without_a_hostname() {
+    let (machine, gap) = (machine('1'), machine('2'));
+    let client = Scripted {
+        failed_route_reads: Mutex::new(usize::MAX),
+        ..Scripted::new(Vec::new())
+    };
+    let copy = |publishes_hostname| cleanup::Copy {
+        machine_id: machine,
+        service: api(),
+        container_id: container('a'),
+        rotation: CopyRotation::In,
+        publishes_hostname,
+    };
+
+    let internal = super::publish::gaps_still_routing(&client, &copy(false), [gap]).await;
+    let public = super::publish::gaps_still_routing(&client, &copy(true), [gap]).await;
+
+    assert_eq!(internal, None);
+    assert_eq!(public.map(|routing| routing.machines), Some(vec![gap]));
 }

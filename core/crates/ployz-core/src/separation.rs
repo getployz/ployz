@@ -74,8 +74,13 @@ pub const OTLP_TOKEN_SIGNATURE: &[u8] = b"ployz-otlp-v1\0";
 /// were removed still send. Reserved, so no new signature can pass for one.
 pub const CHECKIN_SIGNATURE: &[u8] = b"ployz-checkin-v1\0";
 
-/// Digest prefix of a build's cache scope.
+/// Digest prefix of a build's cache scope before it named its Service. Reserved, so no
+/// scope can pass for one.
 pub const BUILD_CACHE: &[u8] = b"ployz build cache v1\0";
+
+/// Digest prefix of a rule build's cache scope: one Service's, under one rule generation,
+/// policy, Sealed record and attest key.
+pub const BUILD_CACHE_SERVICE: &[u8] = b"ployz build cache v2\0";
 
 /// TLS exporter label, and signature prefix, of a management client's proof of its transport
 /// key.
@@ -94,7 +99,7 @@ pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 25] = [
+    const ALL: [(&str, &[u8]); 26] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -116,6 +121,7 @@ mod tests {
         ("OTLP_TOKEN_SIGNATURE", OTLP_TOKEN_SIGNATURE),
         ("CHECKIN_SIGNATURE", CHECKIN_SIGNATURE),
         ("BUILD_CACHE", BUILD_CACHE),
+        ("BUILD_CACHE_SERVICE", BUILD_CACHE_SERVICE),
         ("MANAGEMENT_PROOF", MANAGEMENT_PROOF),
         ("AUTHORITY_SIGNING", AUTHORITY_SIGNING),
         ("PREVIEW_HOME", PREVIEW_HOME),
@@ -136,7 +142,7 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 25] = [
+        let expected: [&[u8]; 26] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
@@ -158,6 +164,7 @@ mod tests {
             b"ployz-otlp-v1\0",
             b"ployz-checkin-v1\0",
             b"ployz build cache v1\0",
+            b"ployz build cache v2\0",
             b"ployz management client proof v1",
             b"ployz-authority/v1\n",
             b"ployz-preview-home-v1\0",

@@ -18,6 +18,7 @@
 )]
 
 mod builder;
+pub use builder::forget_local_state;
 pub mod capture;
 mod execution;
 mod fence;
@@ -1152,6 +1153,7 @@ struct Descriptor {
 pub(crate) struct Deadline {
     expires: Instant,
     budget: Duration,
+    cleanup_never_extends: bool,
 }
 
 impl Deadline {
@@ -1159,6 +1161,15 @@ impl Deadline {
         Self {
             expires: Instant::now() + budget,
             budget,
+            cleanup_never_extends: false,
+        }
+    }
+
+    fn until(expires: Instant) -> Self {
+        Self {
+            expires,
+            budget: expires.saturating_duration_since(Instant::now()),
+            cleanup_never_extends: true,
         }
     }
 
@@ -1237,12 +1248,16 @@ impl<'a> Docker<'a> {
             program: self.program,
             environment: self.environment,
             working_dir: self.working_dir,
-            deadline: Deadline::starting_now(if self.deadline.remaining().is_zero() {
-                CLEANUP_TIMEOUT
+            deadline: if self.deadline.cleanup_never_extends {
+                self.deadline
             } else {
-                self.deadline.remaining().min(CLEANUP_TIMEOUT)
-            }),
-            cancellation: None,
+                Deadline::starting_now(if self.deadline.remaining().is_zero() {
+                    CLEANUP_TIMEOUT
+                } else {
+                    self.deadline.remaining().min(CLEANUP_TIMEOUT)
+                })
+            },
+            cancellation: self.cancellation.and_then(Cancellation::cleanup_stop),
             progress: self.progress,
             recorder: self.recorder,
         }

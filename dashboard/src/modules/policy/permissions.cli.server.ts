@@ -47,8 +47,8 @@ export const permissionsCliRoutes = {
         as: { kind: token !== null ? "token" : who.via === "agent" ? "agent" : "you", name: who.name ?? null, role: who.role, via: who.via ?? caller.via },
         environment: environment === null ? null : { place: environment.place, protected: environment.protected },
         rules: (asked === null ? ACTIONS : [asked]).map((action) => effective(who, action, where)),
-        organization_rules: (yield* listRules(caller.organization.id)).map(({ id, effect, action, place, kind, setBy, setAt }) =>
-          ({ id, effect, action, place, kind, set_by: setBy, set_at: setAt })),
+        organization_rules: (yield* listRules(caller.organization.id)).map(({ id, effect, action, place, kind, token, tokenName, setBy, setAt }) =>
+          ({ id, effect, action, place, kind, token: token === null ? null : tokenName ?? token, set_by: setBy, set_at: setAt })),
         protected: yield* protectedPlaces(caller.organization.id),
       };
     }),

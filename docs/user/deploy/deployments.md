@@ -186,12 +186,12 @@ managed or a Docker volume and whose data it holds, with its subpath, labels and
 the mount signs:
 
 ```text
-  mounts managed volume uploads at /app/uploads, read-write: a new, empty volume
+  mounts managed volume uploads at /app/uploads, read-write: a new volume
   mounts managed volume previews at /srv/previews, read-write: data made as previews, 3 Nov 14:02 UTC, 16 days ago (Ployz Cloud calls it thumbs)
   mounts Docker volume shop-production_vol-db at /var/lib/postgresql/data, subpath pgdata, read-write: data from before this version of Ployz recorded where data began (Ployz Cloud calls it db)
 ```
 
-The deploy that first mounts a volume makes it new and empty, and every later deploy names that
+The deploy that first mounts a volume shows it as a new volume, and every later deploy names that
 data: the name it had then and when it began, with its name now in brackets when it changed. A
 volume from before this version is named as your servers name it, with Ployz Cloud's name in
 brackets.
@@ -633,10 +633,18 @@ page names each one, the server it runs on and why, such as
 `web copy 3f9c1e2a7b04 left running on web-2 (web-2 did not answer). The next full deploy cleans it up.`
 A service that failed to deploy keeps its old replica too, since that may be the one serving.
 
-A replica left running keeps serving alongside the new ones once its server is back. To remove it,
-wait until the server shows online on the **Servers** page, then deploy the whole environment
-again: click **Redeploy** on the newest deployment, or run `ployz deploy`. The CLI reports the same
-replicas at the end of `ployz deploy` and exits 3.
+`ployz deploy` names the same replicas at the end and says whether each one still gets requests:
+
+```text
+! my-app-production/web copy 3f9c1e2a7b04 left running on web-2, no longer serving (web-2 did not answer). The next deploy removes it.
+! my-app-production/web copy 8d21f0c9e5a3 left running on web-1 and may still get requests (proxy on web-2 did not confirm). The next deploy cleans it up.
+```
+
+A replica no longer serving gets no requests: every proxy confirmed it out of traffic. When that's
+the only thing a deploy left, it exits 0. A replica that may still get requests can answer
+alongside the new ones, so the deploy exits 3. Either way, to remove it, wait until
+the server shows online on the **Servers** page, then deploy the whole environment again: click
+**Redeploy** on the newest deployment, or run `ployz deploy`.
 
 Work your cancel stopped reads **Cancelled**. Work that failed on its own reads Failed, even in a
 cancelled deployment. So does work Ployz stopped for another reason, such as another service

@@ -51,21 +51,43 @@ the digest written, such as `ghcr.io/acme/web@sha256:…`. See
 
 ## Ship a new version of your image
 
-Ployz doesn't watch registries, so pushing a new image deploys nothing. When you push a new
-image under a tag you already deploy, such as `latest`, what picks it up depends on how you deploy:
+Each deploy pins every tag on a public registry, such as `latest`, to the digest the tag points to
+when the deploy starts. Every server runs that one image, even if you push a new one under the same
+tag while it deploys. Saved settings keep the tag.
 
-- `ployz deploy` from an [approved device](deployments.md#deploy-from-an-approved-device) asks
-  the registry for each public tag again and runs the image it points to now. So does a CI key's
-  `--image`, for each image it names, even an unchanged tag.
-- **Deploy** in the dashboard and an approval link ask the registry only for services they sign.
-  When a deploy can reuse a signed version, it keeps that version's image.
-- A service that runs unsigned runs by its tag. A server can reuse a copy it already pulled. If it
-  has to pull again, it gets the image the tag points to then.
-- **Redeploy** and **Roll back** reuse the images that deployment recorded. A service it ran by
-  tag behaves as an unsigned one does. See [History and rollback](history-and-rollback.md).
-- A private image is written by digest, so it changes only when you write a new one.
+- **Deploy**, in the dashboard or with `ployz deploy`, asks the registry again and runs the image the
+  tag points to now. When a service that [reaches your data](deployments.md#deploy-from-an-approved-device)
+  can reuse a signed version, a dashboard deploy keeps that version's image.
+- **Redeploy**, **Roll back**, a retry, a drain and a move run the digest that deployment pinned. They
+  never ask the registry again. See [History and rollback](history-and-rollback.md).
+- If the registry doesn't answer when a deploy pins a tag, the deploy fails and nothing changes.
+- A private image runs as written. Write it by digest to pin it.
 
-So give each release of a public image its own tag, like `1.5.0` or the Git commit, and change
+When a tag points to a newer image than the one running, the service's panel in the dashboard
+shows it under **Latest**, and `ployz status` lists it:
+
+```text
+$ ployz status
+...
+web = New image for ghcr.io/acme/web:latest (9f8e7d6, 40m ago)
+next: ployz deploy web --latest
+```
+
+**Deploy latest** in the panel, or `ployz deploy web --latest`, deploys the service's last saved
+settings with the image the tag points to now. Changes you staged stay staged.
+
+To run an older image of the same repository, deploy the service at its digest. It ships the last
+saved settings too, and its settings keep the tag, so the next deploy runs the tag's latest image
+again:
+
+```sh
+ployz deploy web --at sha256:…
+```
+
+Both run only services that don't reach your data, or that a registry rule covers. For one that
+reaches your data, change **Container image** and deploy it as usual, so you approve the image.
+
+To keep a record of each release, give it its own tag, like `1.5.0` or the Git commit, and change
 **Container image** to it. For a private image, write the new digest. Doing that from your CI after it pushes the image is CLI-only:
 
 ```sh

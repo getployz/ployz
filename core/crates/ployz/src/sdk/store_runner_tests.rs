@@ -2383,6 +2383,8 @@ async fn an_unacknowledged_finished_write_returns_applied_with_cleanup_unconfirm
         machine: "edge".into(),
         container_id: ployz_core::ContainerId::parse("a".repeat(64)).unwrap(),
         reason: "docker is busy".into(),
+        unrouted: false,
+        unanswered: false,
     };
     let (send, events) = tokio::sync::mpsc::unbounded_channel();
     send.send(ployz_core::DeployEvent::Warning {
@@ -2726,6 +2728,8 @@ async fn a_runner_behind_its_events_records_them_before_the_run_ends_without_an_
         machine: "one".into(),
         container_id: ployz_core::ContainerId::parse("a".repeat(64)).unwrap(),
         reason: "docker is busy".into(),
+        unrouted: false,
+        unanswered: false,
     };
     let events = vec![
         snapshot(&[completed()]),

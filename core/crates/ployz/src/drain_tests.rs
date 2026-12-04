@@ -300,6 +300,7 @@ fn left_on_server(rotation: CopyRotation) -> Copy {
         service: qualified("web"),
         container_id: container_id('c'),
         rotation,
+        publishes_hostname: true,
     }
 }
 

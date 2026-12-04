@@ -349,7 +349,8 @@ makes a server trust yours:
 sudo ployz key add pk1_…
 ```
 
-Run it as root on each server. It changes only the server you run it on.
+Run it on each server; members of its `ployz` group can leave out `sudo`. It changes only the
+server you run it on.
 
 Only an owner or admin, or [Ployz support](../account/organizations.md#let-ployz-support-in), can
 get an install command. For a member, **Add server** and **Get install command** say so instead.

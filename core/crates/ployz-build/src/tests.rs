@@ -23,7 +23,7 @@ fn later_uncertain_termination_preserves_the_first_failure_stage() {
 use super::*;
 use sha2::{Digest as _, Sha256};
 
-fn wait_on_another_process(duration: Duration) {
+pub(crate) fn wait_on_another_process(duration: Duration) {
     // real-wait: another process's exec, output burst, or signal delivery has no event this test can await
     std::thread::sleep(duration);
 }
@@ -1604,4 +1604,47 @@ fn a_free_build_whose_plan_resolves_to_a_group_never_runs() {
     let (result, ran) = free_build_resolving("web", r#"{"target":{"web":{"context":"."}}}"#);
     assert_eq!(result.unwrap().len(), 1);
     assert!(ran);
+}
+
+#[test]
+fn teardown_after_a_stop_runs_only_until_its_cleanup_ends() {
+    let directory = tempfile::tempdir().unwrap();
+    let program = directory.path().join("docker");
+    executable(
+        &program,
+        "#!/bin/sh\n[ \"$1\" = --ready ] && exit 0\nsleep 30\n",
+    );
+    let environment = BTreeMap::new();
+    let (stop, ended) = (
+        tokio_util::sync::CancellationToken::new(),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let cancellation = crate::Cancellation::from(stop.clone()).cleaning_until(ended.clone());
+    let docker = Docker {
+        program: &program,
+        environment: &environment,
+        working_dir: directory.path(),
+        deadline: Deadline::starting_now(EXECUTION_TIMEOUT),
+        cancellation: Some(&cancellation),
+        progress: None,
+        recorder: None,
+    };
+    stop.cancel();
+    assert!(matches!(
+        docker.run("solve", &["build"], Streams::Captured),
+        Err(BuildError::Cancelled)
+    ));
+    let ending = std::thread::spawn(move || {
+        wait_on_another_process(Duration::from_secs(1));
+        ended.cancel();
+    });
+    let started = std::time::Instant::now();
+    let torn = docker.releasing().run(
+        "remove the builder",
+        &["rm", "--force", "worker"],
+        Streams::Captured,
+    );
+    ending.join().unwrap();
+    assert!(torn.is_err());
+    assert!(started.elapsed() < Duration::from_secs(10), "{torn:?}");
 }

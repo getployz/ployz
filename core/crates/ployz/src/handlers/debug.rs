@@ -45,12 +45,12 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
             if !follow {
                 return out.one_object().show(&rows_json(
                     &client
-                        .runtime_view(RuntimeChangesRequest::default())
+                        .runtime_view(RuntimeChangesRequest::default(), None)
                         .await?,
                 ));
             }
             let mut stream = client
-                .runtime_changes(RuntimeChangesRequest::default())
+                .runtime_changes(RuntimeChangesRequest::default(), None)
                 .await?;
             let mut rows = RuntimeRows::new();
             loop {

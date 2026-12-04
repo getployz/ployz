@@ -47,7 +47,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
             if let Some(service) = service {
                 shared
                     .report
-                    .leave_unrouted(progress, service, *machine_id, container_id, error);
+                    .leave_failed(progress, service, *machine_id, container_id, error);
             }
             return running();
         }
@@ -149,7 +149,7 @@ pub(super) async fn remove_stray<C: MachineOperations>(
     };
     shared
         .report
-        .leave_unrouted(progress, service, *machine_id, container_id, error);
+        .leave_failed(progress, service, *machine_id, container_id, error);
 }
 
 const LATE_STRAY: &str = "it came into routing after this deploy planned";

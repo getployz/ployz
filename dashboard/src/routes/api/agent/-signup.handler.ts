@@ -25,7 +25,7 @@ export const handleAgentSignup = Effect.fn("Agent.signup")(function* (clientIp: 
   const signup = yield* signUpAnonymous();
   return Response.json(
     {
-      key: signup.key,
+      key: `sandbox_${signup.key}`,
       organization: signup.organization,
       claimUrl: signup.claimUrl,
       expiresAt: signup.expiresAt.toISOString(),

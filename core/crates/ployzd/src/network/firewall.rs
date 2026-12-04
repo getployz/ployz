@@ -297,6 +297,13 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
             place: Place::Retired,
         },
         Hook {
+            program: "ip6tables",
+            table: "filter",
+            chain: "DOCKER-USER",
+            rule: format!("-i {DOCKER_NETWORK_NAME} -o {WIREGUARD_INTERFACE_NAME} -j DROP"),
+            place: Place::Retired,
+        },
+        Hook {
             program: "iptables",
             table: "nat",
             chain: "POSTROUTING",
@@ -519,7 +526,7 @@ fn container_mesh_fence() -> Hook {
         program: "ip6tables",
         table: "filter",
         chain: "DOCKER-USER",
-        rule: format!("-i {DOCKER_NETWORK_NAME} -o {WIREGUARD_INTERFACE_NAME} -j DROP"),
+        rule: format!("! -i {WIREGUARD_INTERFACE_NAME} -o {WIREGUARD_INTERFACE_NAME} -j DROP"),
         place: Place::Fence,
     }
 }
@@ -857,7 +864,7 @@ pub(super) fn docker_ipv6_firewall() -> Result<(), Ipv6Off> {
     }
 }
 
-fn docker_user_chain() -> bool {
+pub(super) fn docker_user_chain() -> bool {
     command_succeeds("ip6tables", &["-t", "filter", "-S", "DOCKER-USER"])
 }
 
@@ -1646,7 +1653,10 @@ mod tests {
 
     #[test]
     fn containers_never_reach_the_mesh_over_ipv6() {
-        assert_eq!(container_mesh_fence().rule, "-i ployz -o ployz-wg -j DROP");
+        assert_eq!(
+            container_mesh_fence().rule,
+            "! -i ployz-wg -o ployz-wg -j DROP"
+        );
     }
 
     #[test]
