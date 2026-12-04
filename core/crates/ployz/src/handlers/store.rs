@@ -133,16 +133,15 @@ impl<'m> Store<'m> {
         }
     }
 
-    /// Whether Cloud hears this CLI as an agent, as it hears an Agent sandbox's key. The
-    /// in-process Store hears no one so.
+    /// How Cloud hears this CLI. The in-process Store hears everyone as a person.
     ///
     /// # Errors
     /// Returns a Cloud failure.
-    pub(crate) fn heard_as_agent(&self) -> Result<bool, Error> {
+    pub(crate) fn heard(&self) -> Result<crate::cloud::account::Heard, Error> {
         match &self.backend {
-            Backend::Local(..) => Ok(false),
+            Backend::Local(..) => Ok(crate::cloud::account::Heard::Person),
             Backend::Cloud(runtime, credential) => {
-                Ok(runtime.block_on(crate::cloud::account::heard_as_agent(credential))?)
+                Ok(runtime.block_on(crate::cloud::account::heard(credential))?)
             }
         }
     }

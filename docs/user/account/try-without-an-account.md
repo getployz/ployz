@@ -31,12 +31,16 @@ later.
 
 ## Add a server and deploy
 
-1. On the server, as root, set the key, install Ployz and add the server.
+Run these on the agent's own computer, with root SSH to the server. The server trusts this
+computer's device, and the device signs every deploy.
+
+1. Set the key and point `ployz` at the server, install Ployz, and add the server.
 
    ```sh
    export PLOYZ_KEY=<key>
+   export PLOYZ_CONNECT=ssh://root@HOST
    curl -fsSL https://ployz.sh | sh
-   ployz server add
+   ployz server add root@HOST
    ```
 
 2. Make a project with one service, and give it an https address on the port the image listens on.
@@ -47,23 +51,34 @@ later.
    ployz domain add web --port 80
    ```
 
-3. Deploy.
+3. Deploy. `--yes` signs it with this computer's device, as nobody else is there to say yes.
 
    ```sh
-   ployz deploy
+   ployz deploy --yes
    ```
 
 4. Run `ployz get web.domains` for the address, like `web.anon-56br6lsh.ployz.app`.
 
-Steps 2 to 4 work from any computer with `PLOYZ_KEY` set. A deploy doesn't wait for an
-approval while only the agent owns the organization.
+Volumes and secret variables work too, since the device signs them. To add another server, run
+`ployz server add root@HOST2` the same way: `PLOYZ_CONNECT` lets this computer approve its join
+on the first server.
 
 ## Hand over the claim link
 
 Send the person the `claimUrl`. They open it and sign in with GitHub, and they keep the sandbox
 on their way back. A person who is already signed in clicks **Keep this Organization** instead.
 The organization, its servers and its projects are theirs now, and they become its owner. The
-agent's key keeps working for 90 more days.
+agent's key keeps working for 90 more days, and the servers keep trusting the agent's device.
+
+Your servers trust only the agent's device until you approve your passkey on them. Copy your
+passkey's code from **Account** and have the agent run:
+
+```sh
+ployz device approve <passkey code> --yes
+```
+
+If the agent is gone, approve your own computer over SSH instead:
+`ployz device approve --this-device --connect ssh://root@HOST`.
 
 If the link says **This sandbox expired**, the 24 hours are up. Run the agent again for a new
 sandbox. If someone already kept it, its owner can invite you.

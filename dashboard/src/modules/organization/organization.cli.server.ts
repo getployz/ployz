@@ -3,6 +3,7 @@ import { callerOrganizations } from "#/modules/identity/caller.server";
 import { removeOrganization } from "#/modules/organization-teardown/organization-removal.server";
 import { CreateOrganization } from "#/modules/organization/organization-state";
 import { createOrganizationForSession } from "#/modules/organization/organization-state.server";
+import { hasApprover } from "#/modules/operations/gate.server";
 import { decodeBody, gated, type CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse } from "#/server/public-error";
 import { slugifySegment } from "#/utils/slug";
@@ -16,7 +17,7 @@ const NAME_WITHOUT_SLUG = "This name has no letters or digits to make a slug fro
 export const organizationCliRoutes = {
   "GET organizations": ({ caller }) =>
     Effect.gen(function* () {
-      return { organizations: yield* callerOrganizations(caller), via: caller.via };
+      return { organizations: yield* callerOrganizations(caller), via: caller.via, unclaimed: !(yield* hasApprover(caller.organization.id)) };
     }),
   "POST organizations": ({ caller, request }) =>
     Effect.gen(function* () {
