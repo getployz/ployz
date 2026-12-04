@@ -46,6 +46,7 @@ type BottomBarProps = {
   totalChanges: number;
   /** What the bar counts as changes: edits not yet saved. Defaults to `totalChanges`. */
   stagedChanges?: number;
+  moves?: number;
   waits?: ReviewProps["waits"];
   /** The latest Save when it is all there is to deploy: part of it is neither applied nor shipped by a Deploy in flight, which may ship the rest. */
   undeployedSave?: number | null;
@@ -94,6 +95,7 @@ export function BottomBar({
   groups,
   totalChanges,
   stagedChanges = totalChanges,
+  moves = 0,
   waits,
   undeployedSave = null,
   ranNothingSave = null,
@@ -217,7 +219,7 @@ export function BottomBar({
     return () => document.removeEventListener("keydown", deployOnShiftEnter);
   });
 
-  const subject = toDeploy(stagedChanges, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
+  const subject = toDeploy(stagedChanges > 0 ? stagedChanges + moves : 0, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
   // With only a Save left to deploy, Discard all returns to that Save: nothing would change.
   const nothingToDiscard = subject.kind === "save";
   const counted = countedWords(subject);

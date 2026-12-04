@@ -100,10 +100,15 @@ const storeWriteTitle = (command: ConfigCommand, place: string, shipped: readonl
       return `Cancel the deploy in ${place}`;
     case "admit":
       return command.admit === "shut_down" ? `Shut down ${place}` : command.admit === "retry" ? `Deploy ${place} again`
-        : command.admit === "latest" ? `Deploy the latest ${(shipped ?? command.services).join(", ")} to ${place}` : `Change ${place}`;
+        : command.admit === "latest" ? latestTitle(command.at, shipped ?? command.services, place) : `Change ${place}`;
     default:
       return `Change ${place}`;
   }
+};
+
+const latestTitle = (at: Readonly<Record<string, string>> | undefined, services: readonly string[], place: string) => {
+  const named = services.map((service) => at?.[service] === undefined ? service : `${service} at ${at[service].replace(/^sha256:/, "").slice(0, 7)}`);
+  return at === undefined || Object.keys(at).length === 0 ? `Deploy the latest ${named.join(", ")} to ${place}` : `Deploy ${named.join(", ")} to ${place}`;
 };
 
 /**

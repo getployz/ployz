@@ -222,6 +222,24 @@ impl ConfigStore {
         self.run(move |store| store.checks(&environment)).await
     }
 
+    /// Keep what Cloud read from each public tag's registry (`{tag: "sha256:…"}`) as what
+    /// it points to for `organization` now, so an `images` read shows it. Only Cloud
+    /// calls this.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed digest, or a storage error.
+    #[napi(ts_return_type = "Promise<null>")]
+    pub async fn observe_images(
+        &self,
+        organization: String,
+        #[napi(ts_arg_type = "Record<string, string>")] observed: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let organization = OrganizationId::parse(organization).map_err(rpc_to_napi)?;
+        let observed: BTreeMap<String, String> = decode(observed, "Expected a digest by tag")?;
+        self.run(move |store| store.observe_images(&organization, &observed))
+            .await
+    }
+
     /// The Git Services Deployment `deployment` builds (`GitSource[]`), each with its
     /// pinned commit, if any. Only Cloud's worker calls this, to read their sources.
     ///
