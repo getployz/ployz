@@ -1,10 +1,9 @@
 //! Docker image preparation shared by workloads and managed services.
 
-use bollard::{
-    Docker, auth::DockerCredentials, errors::Error, query_parameters::CreateImageOptionsBuilder,
-};
-use futures_util::TryStreamExt;
+use bollard::{Docker, auth::DockerCredentials, errors::Error};
 use ployz_core::{PullPolicy, RegistryAuth};
+
+pub(crate) use flight::Flights;
 
 /// What a pull presents to the image's registry.
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +116,7 @@ pub(crate) fn pinned_reference(image: &str, id: &ployz_core::ImageDigest) -> Str
 /// IPv4 route, comes through ployz.sh: see [`over_ipv6`].
 pub(crate) async fn prepare_image(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     policy: PullPolicy,
     auth: Option<&RegistryAuth>,
@@ -129,9 +129,9 @@ pub(crate) async fn prepare_image(
         .then(|| over_ipv6(image, crate::network::has_ipv4_route))
         .flatten();
     let Some((through, repo, tag)) = route else {
-        return pull_image(docker, image, auth).await;
+        return pull_image(docker, flights, image, auth).await;
     };
-    pull_image(docker, &through, None).await?;
+    pull_image(docker, flights, &through, None).await?;
     // The containerd image store finds `repo:…@sha256:…` under any tag of `repo` that holds
     // that digest, so a tag of the pin's own gives it locally as if pulled from ghcr.io.
     // The ployz.sh name stays: it shares the content, and another pull may be tagging it.
@@ -155,6 +155,7 @@ pub(crate) async fn prepare_image(
 /// login's refusal when a pull is issued that it can't open for.
 pub(crate) async fn prepare(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     policy: PullPolicy,
     credential: Credential<'_>,
@@ -163,7 +164,7 @@ pub(crate) async fn prepare(
         .await
         .map_err(crate::docker::Error::ImagePull)?
     {
-        pull_with(docker, image, credential).await?;
+        pull_with(docker, flights, image, credential).await?;
     }
     Ok(())
 }
@@ -176,11 +177,12 @@ pub(crate) async fn prepare(
 /// Returns the login's refusal, or [`crate::docker::Error::ImagePull`] when the pull fails.
 pub(crate) async fn pull_with(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     credential: Credential<'_>,
 ) -> Result<(), crate::docker::Error> {
     let auth = credential.open(docker, image).await?;
-    pull_image(docker, image, auth.as_ref())
+    pull_image(docker, flights, image, auth.as_ref())
         .await
         .map_err(crate::docker::Error::ImagePull)
 }
@@ -230,35 +232,204 @@ fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, 
 /// the digest alone, `repo:tag@sha256:…` as `repo@sha256:…`, so the pull writes no tag.
 async fn pull_image(
     docker: &Docker,
+    flights: &Flights,
     image: &str,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    let image = pulled_name(image);
-    let mut downloads = Downloads::begin();
-    let pull = docker
-        .create_image(
-            Some(
-                CreateImageOptionsBuilder::default()
-                    .from_image(&image)
-                    .build(),
-            ),
-            None,
-            auth.map(|auth| DockerCredentials {
-                username: auth.username.clone(),
-                password: Some(auth.password.clone()),
-                ..Default::default()
-            }),
-        )
-        .try_for_each(move |event| {
-            if let (Some(id), Some(status)) = (&event.id, &event.status) {
-                downloads.saw(id, status);
+    let (_flight, mut pulled) = flights.join(docker, pulled_name(image), auth);
+    let mut away = crate::progress::Away::begin();
+    loop {
+        let state = pulled.borrow_and_update().clone();
+        if let Some(phase) = state.phase {
+            crate::progress::phase(phase);
+        }
+        if state.on_registry {
+            away.left();
+        } else {
+            away.arrived();
+        }
+        if let Some(outcome) = state.outcome {
+            drop(away);
+            crate::progress::moved();
+            return outcome.map_err(|error| flight::lossy_copy(&error));
+        }
+        if pulled.changed().await.is_err() {
+            return Err(Error::DockerStreamError {
+                error: "the image pull stopped before it finished".into(),
+            });
+        }
+    }
+}
+
+mod flight {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    };
+
+    use bollard::{
+        Docker, auth::DockerCredentials, errors::Error, query_parameters::CreateImageOptionsBuilder,
+    };
+    use futures_util::TryStreamExt;
+    use ployz_core::RegistryAuth;
+    use tokio::sync::watch;
+    use tracing::Instrument as _;
+
+    use super::Downloads;
+
+    #[derive(Clone)]
+    pub(super) struct Pulled {
+        pub(super) phase: Option<ployz_core::ServerPhase>,
+        pub(super) on_registry: bool,
+        pub(super) outcome: Option<Result<(), Arc<Error>>>,
+    }
+
+    pub(super) struct Flight {
+        id: u64,
+        key: Key,
+        task: tokio::task::AbortHandle,
+        flights: Flights,
+    }
+
+    impl Drop for Flight {
+        fn drop(&mut self) {
+            self.task.abort();
+            let mut flights = self.flights.lock();
+            if flights
+                .running
+                .get(&self.key)
+                .is_some_and(|(id, ..)| *id == self.id)
+            {
+                flights.running.remove(&self.key);
             }
-            crate::progress::phase(downloads.phase());
-            std::future::ready(Ok(()))
-        });
-    let pulled = crate::trace::docker("pull", pull).await;
-    crate::progress::moved();
-    pulled
+        }
+    }
+
+    type Key = (String, Option<(Option<String>, String)>);
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Flights(Arc<Mutex<Table>>);
+
+    #[derive(Default)]
+    struct Table {
+        next: u64,
+        running: HashMap<Key, (u64, Weak<Flight>, watch::Receiver<Pulled>)>,
+    }
+
+    impl Flights {
+        fn lock(&self) -> MutexGuard<'_, Table> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        pub(super) fn join(
+            &self,
+            docker: &Docker,
+            name: String,
+            auth: Option<&RegistryAuth>,
+        ) -> (Arc<Flight>, watch::Receiver<Pulled>) {
+            let key: Key = (
+                name.clone(),
+                auth.map(|auth| (auth.username.clone(), auth.password.clone())),
+            );
+            let mut flights = self.lock();
+            if let Some((_, flight, pulled)) = flights.running.get(&key)
+                && pulled.has_changed().is_ok()
+                && let Some(flight) = flight.upgrade()
+            {
+                return (flight, pulled.clone());
+            }
+            flights.next += 1;
+            let id = flights.next;
+            let (sender, pulled) = watch::channel(Pulled {
+                phase: None,
+                on_registry: true,
+                outcome: None,
+            });
+            let docker = docker.clone();
+            let auth = auth.cloned();
+            let ended = key.clone();
+            let table = self.clone();
+            let task = tokio::spawn(
+                async move {
+                    let outcome = pull(&docker, &name, auth.as_ref(), &sender).await;
+                    let mut flights = table.lock();
+                    if flights
+                        .running
+                        .get(&ended)
+                        .is_some_and(|(running, ..)| *running == id)
+                    {
+                        flights.running.remove(&ended);
+                    }
+                    drop(flights);
+                    sender.send_modify(|pulled| pulled.outcome = Some(outcome.map_err(Arc::new)));
+                }
+                .in_current_span(),
+            );
+            let flight = Arc::new(Flight {
+                id,
+                key: key.clone(),
+                task: task.abort_handle(),
+                flights: self.clone(),
+            });
+            flights
+                .running
+                .insert(key, (id, Arc::downgrade(&flight), pulled.clone()));
+            (flight, pulled)
+        }
+    }
+
+    async fn pull(
+        docker: &Docker,
+        name: &str,
+        auth: Option<&RegistryAuth>,
+        sender: &watch::Sender<Pulled>,
+    ) -> Result<(), Error> {
+        let mut downloads = Downloads::begin();
+        let pull = docker
+            .create_image(
+                Some(
+                    CreateImageOptionsBuilder::default()
+                        .from_image(name)
+                        .build(),
+                ),
+                None,
+                auth.map(|auth| DockerCredentials {
+                    username: auth.username.clone(),
+                    password: Some(auth.password.clone()),
+                    ..Default::default()
+                }),
+            )
+            .try_for_each(move |event| {
+                if let (Some(id), Some(status)) = (&event.id, &event.status) {
+                    downloads.saw(id, status);
+                }
+                sender.send_modify(|pulled| {
+                    pulled.phase = Some(downloads.phase());
+                    pulled.on_registry = downloads.on_registry();
+                });
+                std::future::ready(Ok(()))
+            });
+        crate::trace::docker("pull", pull).await
+    }
+
+    pub(super) fn lossy_copy(error: &Error) -> Error {
+        if let Error::DockerResponseServerError {
+            status_code,
+            message,
+        } = error
+        {
+            return Error::DockerResponseServerError {
+                status_code: *status_code,
+                message: message.clone(),
+            };
+        }
+        let error = if let Error::DockerStreamError { error } = error {
+            error.clone()
+        } else {
+            error.to_string()
+        };
+        Error::DockerStreamError { error }
+    }
 }
 
 pub(crate) struct Downloads {
@@ -301,11 +472,15 @@ impl Downloads {
             _ => return,
         }
         self.announced.insert(id.to_owned());
-        if self.downloading.is_empty() && self.downloaded_any {
-            self.away.arrived();
-        } else {
+        if self.on_registry() {
             self.away.left();
+        } else {
+            self.away.arrived();
         }
+    }
+
+    fn on_registry(&self) -> bool {
+        !(self.downloading.is_empty() && self.downloaded_any)
     }
 
     pub(crate) fn phase(&self) -> ployz_core::ServerPhase {
@@ -362,7 +537,11 @@ pub enum UnsignedImage {
 /// and answer the ID of the image that pull placed. A tag is resolved to its digest first,
 /// with no login, and only the digest is pulled: the pull writes no name, so a tag here
 /// keeps naming what a caller with Full access put under it.
-pub(crate) async fn pull_public(docker: &Docker, image: &str) -> Result<String, UnsignedImage> {
+pub(crate) async fn pull_public(
+    docker: &Docker,
+    flights: &Flights,
+    image: &str,
+) -> Result<String, UnsignedImage> {
     require_public_registry(image).await?;
     let pinned = match ployz_core::ImageRef::new(image).digest {
         Some(digest) => format!("{}@{digest}", ployz_core::image_repository(image)),
@@ -377,7 +556,7 @@ pub(crate) async fn pull_public(docker: &Docker, image: &str) -> Result<String, 
             format!("{}@{digest}", ployz_core::image_repository(image))
         }
     };
-    pull_image(docker, &pinned, None)
+    pull_image(docker, flights, &pinned, None)
         .await
         .map_err(UnsignedImage::Pull)?;
     docker
@@ -412,6 +591,7 @@ pub enum RegistryPull {
 /// the registry, and the image it placed must carry the digest it asked for.
 pub(crate) async fn pull_pinned(
     docker: &Docker,
+    flights: &Flights,
     reference: &str,
     digest: &ployz_core::ImageDigest,
     credential: Credential<'_>,
@@ -443,7 +623,7 @@ pub(crate) async fn pull_pinned(
     if answered != digest.as_str() {
         return Err(RegistryPull::OtherDigest { answered });
     }
-    pull_image(docker, reference, auth)
+    pull_image(docker, flights, reference, auth)
         .await
         .map_err(RegistryPull::Pull)?;
     let placed = docker
@@ -951,9 +1131,15 @@ mod tests {
             ("[::1]:5000/app", "[::1]:5000/app:latest"),
             ("app@sha256:abcd", "app@sha256:abcd"),
         ] {
-            prepare_image(&docker, image, PullPolicy::Always, None)
-                .await
-                .unwrap();
+            prepare_image(
+                &docker,
+                &Flights::default(),
+                image,
+                PullPolicy::Always,
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(requests.lock().unwrap().pop().as_deref(), Some(expected));
         }
         server.abort();
@@ -986,10 +1172,17 @@ mod tests {
             username: Some("octocat".into()),
             password: "token".into(),
         };
-        prepare_image(&docker, "ghcr.io/acme/api", PullPolicy::Always, Some(&auth))
-            .await
-            .unwrap();
-        prepare_image(&docker, "nginx", PullPolicy::Always, None)
+        let flights = Flights::default();
+        prepare_image(
+            &docker,
+            &flights,
+            "ghcr.io/acme/api",
+            PullPolicy::Always,
+            Some(&auth),
+        )
+        .await
+        .unwrap();
+        prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None)
             .await
             .unwrap();
         server.abort();
@@ -1008,6 +1201,245 @@ mod tests {
                 .as_ref()
                 .is_none_or(|header| !header.to_str().unwrap().contains("token"))
         );
+    }
+
+    struct GatedDocker {
+        docker: Docker,
+        flights: Flights,
+        gate: Arc<tokio::sync::Semaphore>,
+        arrived: Arc<tokio::sync::Semaphore>,
+        logins: Arc<Mutex<Vec<Option<String>>>>,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    async fn gated_docker() -> GatedDocker {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let arrived = Arc::new(tokio::sync::Semaphore::new(0));
+        let logins = Arc::new(Mutex::new(Vec::new()));
+        let (waiting, reached, counted) = (gate.clone(), arrived.clone(), logins.clone());
+        let app = Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let (waiting, reached, counted) = (waiting.clone(), reached.clone(), counted.clone());
+            async move {
+                counted.lock().unwrap().push(
+                    headers
+                        .get("x-registry-auth")
+                        .map(|login| login.to_str().unwrap().to_owned()),
+                );
+                reached.add_permits(1);
+                waiting.acquire().await.unwrap().forget();
+                (StatusCode::OK, "{}\n")
+            }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let docker = Docker::connect_with_http(
+            &format!("http://{address}"),
+            5,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+        GatedDocker {
+            docker,
+            flights: Flights::default(),
+            gate,
+            arrived,
+            logins,
+            server,
+        }
+    }
+
+    #[tokio::test]
+    async fn overlapping_pulls_of_one_image_share_one_docker_pull_and_a_later_one_pulls_again() {
+        let GatedDocker {
+            docker,
+            flights,
+            gate,
+            arrived,
+            logins: pulls,
+            server,
+        } = gated_docker().await;
+        let both = async {
+            tokio::join!(
+                prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None),
+                prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None),
+            )
+        };
+        let open = async {
+            arrived.acquire().await.unwrap().forget();
+            gate.add_permits(2);
+        };
+        let ((first, second), ()) = tokio::join!(both, open);
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(pulls.lock().unwrap().len(), 1);
+        prepare_image(&docker, &flights, "nginx", PullPolicy::Always, None)
+            .await
+            .unwrap();
+        assert_eq!(pulls.lock().unwrap().len(), 2);
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_that_joins_a_running_pull_reports_its_progress() {
+        use crate::progress::tests::{
+            WINDOW, frames_during, longest_silence, never_answers, probe,
+        };
+        let arrived = Arc::new(tokio::sync::Semaphore::new(0));
+        let reached = arrived.clone();
+        let app = Router::new().fallback(move || {
+            reached.add_permits(1);
+            let events = futures_util::stream::unfold(0_u32, |sent| async move {
+                tokio::time::sleep(WINDOW / 2).await;
+                let event = serde_json::json!({ "id": "a", "status": "Downloading" });
+                Some((
+                    Ok::<_, std::convert::Infallible>(format!("{event}\n")),
+                    sent + 1,
+                ))
+            });
+            async move { axum::body::Body::from_stream(events) }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let docker = Docker::connect_with_http(
+            &format!("http://{address}"),
+            3600,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+        let flights = Flights::default();
+        let (leading, leading_flights) = (docker.clone(), flights.clone());
+        let leader = tokio::spawn(async move {
+            prepare_image(&leading, &leading_flights, "app", PullPolicy::Always, None).await
+        });
+        arrived.acquire().await.unwrap().forget();
+        let work = async move {
+            crate::progress::busy(prepare_image(
+                &docker,
+                &flights,
+                "app",
+                PullPolicy::Always,
+                None,
+            ))
+            .await
+            .unwrap();
+            never_answers()
+        };
+        let mut stream = crate::progress::serve(
+            crate::progress::Pulse::default(),
+            probe(true, true),
+            true,
+            work,
+        )
+        .into_inner();
+        let span = WINDOW * 4;
+        let frames = frames_during(&mut stream, span).await;
+        assert!(longest_silence(&frames, span) < WINDOW, "{frames:?}");
+        assert!(
+            frames
+                .iter()
+                .all(|(_, work)| work.phase.step() == ployz_core::ServerStep::Pulling),
+            "{frames:?}"
+        );
+        assert_eq!(arrived.available_permits(), 0);
+        leader.abort();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_leaves_a_shared_pull_leaves_it_running_for_the_other() {
+        let GatedDocker {
+            docker,
+            flights,
+            gate,
+            arrived,
+            logins: pulls,
+            server,
+        } = gated_docker().await;
+        let mut leaving = Box::pin(prepare_image(
+            &docker,
+            &flights,
+            "redis",
+            PullPolicy::Always,
+            None,
+        ));
+        let mut staying = Box::pin(prepare_image(
+            &docker,
+            &flights,
+            "redis",
+            PullPolicy::Always,
+            None,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut leaving => panic!("the pull waits on the gate"),
+            permit = arrived.acquire() => permit.unwrap().forget(),
+        }
+        assert!(futures_util::poll!(staying.as_mut()).is_pending());
+        drop(leaving);
+        gate.add_permits(1);
+        staying.await.unwrap();
+        assert_eq!(pulls.lock().unwrap().len(), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn overlapping_pulls_with_different_logins_each_pull() {
+        let GatedDocker {
+            docker,
+            flights,
+            gate,
+            arrived,
+            logins: pulls,
+            server,
+        } = gated_docker().await;
+        let login = |password: &str| RegistryAuth {
+            username: Some("octocat".into()),
+            password: password.into(),
+        };
+        let (one, other) = (login("one"), login("other"));
+        let both = async {
+            tokio::join!(
+                prepare_image(
+                    &docker,
+                    &flights,
+                    "ghcr.io/acme/api",
+                    PullPolicy::Always,
+                    Some(&one)
+                ),
+                prepare_image(
+                    &docker,
+                    &flights,
+                    "ghcr.io/acme/api",
+                    PullPolicy::Always,
+                    Some(&other)
+                ),
+                prepare_image(
+                    &docker,
+                    &flights,
+                    "ghcr.io/acme/api",
+                    PullPolicy::Always,
+                    None
+                ),
+            )
+        };
+        let open = async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), arrived.acquire_many(3))
+                .await
+                .expect("each login reaches Docker with its own pull")
+                .unwrap()
+                .forget();
+            gate.add_permits(3);
+        };
+        let ((first, second, third), ()) = tokio::join!(both, open);
+        first.unwrap();
+        second.unwrap();
+        third.unwrap();
+        let pulls = pulls.lock().unwrap().clone();
+        assert_eq!(pulls.len(), 3);
+        assert_eq!(pulls.iter().filter(|login| login.is_some()).count(), 2);
+        server.abort();
     }
 
     #[tokio::test]
@@ -1080,7 +1512,7 @@ mod tests {
                 bollard::API_DEFAULT_VERSION,
             )
             .unwrap();
-            let result = prepare_image(&docker, "test", policy, None).await;
+            let result = prepare_image(&docker, &Flights::default(), "test", policy, None).await;
             server.abort();
             assert_eq!(result.is_ok(), succeeds, "{policy:?}: {result:?}");
             assert_eq!(*paths.lock().unwrap(), expected_paths, "{policy:?}");

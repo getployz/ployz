@@ -425,12 +425,8 @@ impl Daemon {
             .as_ref()
             .filter(|_| !prefetched.is_empty())
             .map(|runtime| {
-                crate::images::prefetch(
-                    runtime.local_docker().client().clone(),
-                    prefetched,
-                    shutdown.clone(),
-                )
-                .shared()
+                crate::images::prefetch(runtime.local_docker(), prefetched, shutdown.clone())
+                    .shared()
             });
         // The Collector and the Image Ingest helper pull only after the prefetch, so on a
         // slow disk they don't hold up the images a join waits on.
