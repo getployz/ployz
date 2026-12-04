@@ -24,7 +24,6 @@ pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 pub(crate) const STRAGGLER_WAIT: Duration = Duration::from_secs(60);
 pub(crate) use ployz_core::ACK_WAIT;
 pub(crate) const UNANSWERED_READS_FOR: Duration = Duration::from_secs(30);
-const OWN_STORE_READ: Duration = Duration::from_secs(5);
 
 pub(crate) fn unanswered_read(error: &RpcError) -> bool {
     error.code == RpcErrorCode::Unavailable || error.target_unanswered() || error.timed_out()
@@ -396,56 +395,52 @@ pub(crate) async fn wait_in_on<C: CopyLifecycle>(
     cancellation: &CancellationToken,
 ) -> Result<Waited, RpcError> {
     let deadline = Instant::now() + ACK_WAIT;
-    let mut waiting = machines.clone();
-    loop {
-        let asked = Instant::now();
-        let reads = tokio::select! {
-            reads = futures_util::future::join_all(waiting.iter().map(|machine| async move {
-                let read = tokio::time::timeout(OWN_STORE_READ, client.containers_in_own_store(machine));
-                (*machine, read.await)
-            })) => Some(reads),
-            () = tokio::time::sleep_until(deadline) => None,
-            () = cancellation.cancelled() => return Ok(Waited::Cancelled),
-        };
-        let Some(reads) = reads else {
-            let away: Vec<MachineId> = waiting.into_iter().collect();
-            return Ok(Waited::TimedOut(Unconfirmed {
-                machines: away.clone(),
-                unanswered: away,
-            }));
-        };
-        let mut unanswered = Vec::new();
-        for (machine, read) in reads {
-            match read {
-                Err(_) => unanswered.push(machine),
-                Ok(Ok(rows)) => {
+    let watch = |machine: MachineId| async move {
+        loop {
+            let read = tokio::select! {
+                read = client.containers_in_own_store(&machine) => read,
+                () = tokio::time::sleep_until(deadline) => return Ok((machine, Some(true))),
+            };
+            let unanswered = match read {
+                Ok(rows) => {
                     let lists = ids.iter().all(|id| {
                         rows.iter().any(|row| {
                             row.container_id == *id && *row.rotation() == CopyRotation::In
                         })
                     });
                     if lists {
-                        waiting.remove(&machine);
+                        return Ok((machine, None));
                     }
+                    false
                 }
-                Ok(Err(error)) if unanswered_read(&error) => unanswered.push(machine),
-                Ok(Err(error)) => return Err(error),
+                Err(error) if unanswered_read(&error) => true,
+                Err(error) => return Err(error),
+            };
+            let next = Instant::now() + ACK_POLL;
+            if next >= deadline {
+                return Ok((machine, Some(unanswered)));
             }
+            tokio::time::sleep_until(next).await;
         }
-        if waiting.is_empty() {
-            return Ok(Waited::Done);
-        }
-        if Instant::now() >= deadline {
-            return Ok(Waited::TimedOut(Unconfirmed {
-                machines: waiting.into_iter().collect(),
-                unanswered,
-            }));
-        }
-        tokio::select! {
-            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
-            () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+    };
+    let watched = tokio::select! {
+        watched = futures_util::future::try_join_all(machines.iter().copied().map(watch)) => watched?,
+        () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+    };
+    let mut behind = Unconfirmed::default();
+    for (machine, waiting) in watched {
+        let Some(unanswered) = waiting else {
+            continue;
+        };
+        behind.machines.push(machine);
+        if unanswered {
+            behind.unanswered.push(machine);
         }
     }
+    if behind.machines.is_empty() {
+        return Ok(Waited::Done);
+    }
+    Ok(Waited::TimedOut(behind))
 }
 
 #[derive(Default)]

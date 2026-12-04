@@ -1947,7 +1947,7 @@ fn status_names_a_proxy_that_still_routes_the_old_copy_after_a_hostname_removal(
         serde_json::to_value(&check.attention).unwrap(),
         json!([{
             "reason": "routes_not_acked",
-            "message": "machine-3 has not picked up the new copies. Check its network.",
+            "message": "machine-3 still routes the old copies. Check its network.",
             "service": "app/web",
             "machines": ["machine-3"],
         }])
@@ -1966,7 +1966,7 @@ fn status_judges_no_private_old_copy_as_routed() {
         vec![(
             web([routed_on(&one, '1'), private_out]),
             Ok(routes_as_ployzd_answers(
-                &[(&one, &['1']), (&two, &['1']), (&three, &['1'])],
+                &[(&one, &['1']), (&two, &['1']), (&three, &['1', '2'])],
                 &[],
             )),
         )],

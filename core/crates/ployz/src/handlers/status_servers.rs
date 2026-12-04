@@ -578,9 +578,12 @@ fn judge(
             }
         }
         if !waiting.is_empty() {
-            check
-                .attention
-                .push(not_picked_up(service.identity, waiting));
+            let attention = if serving.is_empty() {
+                still_routes_old(service.identity, waiting)
+            } else {
+                not_picked_up(service.identity, waiting)
+            };
+            check.attention.push(attention);
         }
     }
     if !unreported.is_empty() {
@@ -730,6 +733,22 @@ fn not_picked_up(service: QualifiedService, machines: Vec<String>) -> Attention 
     };
     let message = format!(
         "{} {have} not picked up the new copies. Check {its} network.",
+        machines.join(", ")
+    );
+    Attention::new(
+        Some(Subject::NotPickedUp { service, machines }),
+        "routes_not_acked",
+        message,
+    )
+}
+
+fn still_routes_old(service: QualifiedService, machines: Vec<String>) -> Attention {
+    let (route, its) = match machines.as_slice() {
+        [_] => ("routes", "its"),
+        _ => ("route", "their"),
+    };
+    let message = format!(
+        "{} still {route} the old copies. Check {its} network.",
         machines.join(", ")
     );
     Attention::new(
