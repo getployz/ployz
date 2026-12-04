@@ -303,8 +303,9 @@ deploy of another environment from it builds on your servers.
   turn it off, or remove the device or passkey that approved it; see
   [Roll back a service a rule built](history-and-rollback.md#roll-back-a-service-a-rule-built).
 - **Someone who can push to the branch can deploy.** Ployz Cloud can't swap the commit, the
-  image or the settings, but its GitHub App can push a commit to the branch itself. Add a branch
-  ruleset on GitHub that blocks direct pushes to the branch.
+  image or the settings, and its GitHub App can't push code. Anyone else who can push to the
+  branch can, so protect it with a branch ruleset that requires a review. The **Ployz · ready to
+  merge** check isn't a review: don't let it alone allow a merge.
 
 ## Wait for CI
 
