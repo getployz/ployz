@@ -523,7 +523,11 @@ impl Scripted {
                 } else {
                     self.routes(service, true)
                 };
-                routes.retain(|machine, _| !down.contains(machine));
+                for (machine, routed) in &mut routes {
+                    if down.contains(machine) {
+                        *routed = None;
+                    }
+                }
                 routes
             },
         ))
@@ -789,8 +793,10 @@ impl Scripted {
         let mut reads = self.route_reads.lock().unwrap();
         proxies
             .into_iter()
-            .filter(|machine| !self.down.contains(machine))
             .map(|machine| {
+                if self.down.contains(&machine) {
+                    return (machine, None);
+                }
                 let route = match self.acks.get(&machine).copied().unwrap_or(Ack::Prompt) {
                     Ack::Prompt => Some(now(machine)),
                     Ack::After(reads_before) => {

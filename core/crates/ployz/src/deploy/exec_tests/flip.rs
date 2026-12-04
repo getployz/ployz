@@ -6226,3 +6226,39 @@ async fn a_gap_servers_proxy_never_keeps_a_copy_without_a_hostname() {
     assert_eq!(internal, None);
     assert_eq!(public.map(|routing| routing.machines), Some(vec![gap]));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_down_gap_counts_as_dropped_only_where_the_owner_lists_it() {
+    let (owner, listed, omitted) = (machine('1'), machine('2'), machine('3'));
+    let old = container('a');
+    let client = Scripted {
+        down: BTreeSet::from([listed, omitted]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&owner, &old, CopyRotation::In)
+    .with_copy(&listed, &container('b'), CopyRotation::In);
+    let copy = cleanup::Copy {
+        machine_id: owner,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+
+    let routing = super::publish::gaps_still_routing(&client, &copy, [listed, omitted]).await;
+
+    assert_eq!(routing.map(|routing| routing.machines), Some(vec![omitted]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_down_proxy_that_did_not_answer_never_shows_a_copy_unrouted() {
+    let (owner, proxy) = (machine('1'), machine('2'));
+    let client = Scripted {
+        down: BTreeSet::from([proxy]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&owner, &container('b'), CopyRotation::In)
+    .with_copy(&proxy, &container('c'), CopyRotation::In);
+
+    assert!(!super::publish::unrouted(&client, &owner, &api(), &container('a')).await);
+}

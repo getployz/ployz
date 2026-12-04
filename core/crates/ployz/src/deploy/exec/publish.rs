@@ -591,9 +591,9 @@ struct Checked {
     missing: usize,
 }
 
-/// Whether the owner's route read shows no proxy routing a copy the owner no longer
-/// knows. A Machine can lose a copy's record while a stale proxy still routes it.
-async fn unrouted<C: MachineOperations>(
+/// Whether every proxy the owner's route read lists answered that it routes none of a
+/// copy the owner no longer knows. A Machine can lose a copy's record while a stale proxy still routes it.
+pub(super) async fn unrouted<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
     service: &QualifiedService,
@@ -605,9 +605,11 @@ async fn unrouted<C: MachineOperations>(
         .await
         .is_ok_and(|read| {
             read.complete
-                && cleanup::still_waiting(&read, &|routed| routes_none(routed, &copies))
-                    .machines
-                    .is_empty()
+                && read.routes.values().all(|routed| {
+                    routed
+                        .as_ref()
+                        .is_some_and(|routed| routes_none(routed, &copies))
+                })
         })
 }
 
@@ -656,8 +658,8 @@ fn retiring(
 }
 
 /// Of `gaps`, the Servers whose stale proxy may still route `copy`: one the owner's
-/// route read doesn't report Down whose row lists the copy or is missing, or any
-/// when the read failed. None when there are none: those proxies' last routes
+/// route read omits, hears routing the copy, or doesn't hear from without reporting it
+/// Down, or any when the read failed. None when there are none: those proxies' last routes
 /// already leave the copy out, so it drains as it would without a gap.
 pub(super) async fn gaps_still_routing<C: MachineOperations>(
     client: &C,
@@ -677,15 +679,10 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     let routing: Vec<MachineId> = gaps
         .into_iter()
         .filter(|gap| {
-            // A Down Server's proxy no longer counts, as in any drain.
-            read.as_ref().is_none_or(|read| {
-                !read.down.contains(gap)
-                    && read
-                        .routes
-                        .get(gap)
-                        .cloned()
-                        .flatten()
-                        .is_none_or(|routed| routed.contains_key(&copy.container_id))
+            read.as_ref().is_none_or(|read| match read.routes.get(gap) {
+                None => true,
+                Some(None) => !read.down.contains(gap),
+                Some(Some(routed)) => routed.contains_key(&copy.container_id),
             })
         })
         .collect();
