@@ -351,9 +351,6 @@ const heldRun = (build: string) => heldGithubBuild(build).pipe(
 );
 const following = (runId: number | null): StoreGithubStart => runId === null ? done : { kind: "dispatched", runId };
 
-/** A push's run that ended before Cloud followed it runs again, unless it already took its cohort without this build. */
-const rerunsGaveUpCheckIn = (completed: boolean, cohortClosed: boolean) => completed && !cohortClosed;
-
 /**
  * Decide how a build starts on GitHub, reading but never asking GitHub to run anything: reuse the Service's latest
  * image when a Machine still holds it for this commit, skip GitHub when it can't take it (no GitHub App access, no
@@ -407,7 +404,7 @@ const prepareStoreGithubBuild = Effect.fn("StoreGithub.prepare")(function* (
         push: true, attempt: reads.attempt,
       };
       const cohortClosed = yield* storeTry(() => store.githubCohortClosed(run.runId));
-      if (rerunsGaveUpCheckIn(run.completed, cohortClosed)) {
+      if (run.completed && !cohortClosed) {
         if (run.attempt === null) return skip(UNSEEN_RERUN);
         return { ...ask, kind: "rerun", run: recorded, from: run.attempt } satisfies GithubAsk;
       }
@@ -450,7 +447,6 @@ const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => E
     const store = yield* cloudStore;
     const runId = ask.run.run_id;
     const claim = yield* storeTry(() => store.githubClaimRerun(runId, ask.from));
-    // GitHub may have taken a rerun it never answered: read the run's attempt before giving up on it.
     if (claim.won) {
       yield* rerunGithubRun({ access, repositoryId: ask.repositoryId, runId }).pipe(
         Effect.catch((error) => Effect.logWarning("GitHub didn't answer a rerun of a push's run.", error)),
@@ -458,7 +454,6 @@ const askGithub = (organizationId: string, ask: GithubAsk, attempt: string) => E
     }
     const deadline = Date.now() + RERUN_WAIT_MS;
     for (;;) {
-      // A read GitHub didn't answer is read again until the deadline.
       const now = yield* githubRunAttempt({ access, repositoryId: ask.repositoryId, runId }).pipe(
         Effect.catch((error) => Effect.logWarning("Could not read a push run's attempt.", error).pipe(Effect.as(null))),
       );
@@ -706,7 +701,6 @@ export const recordGithubStarts = Effect.fn("StoreGithub.startsRecorded")(functi
 /** How long a rule build's check-in waits for Cloud to follow its run: the push's webhook and the run race. */
 const RULE_CHECK_IN_WAIT_MS = 60_000;
 const RULE_CHECK_IN_LOOK = "2 seconds";
-/** How long a Deployment waits for GitHub to start running an ended push run again. */
 const RERUN_WAIT_MS = 30_000;
 const UNSEEN_RERUN = "GitHub ran this push's build before Ployz followed it, and didn't run it again. Deploy again to build it.";
 
@@ -767,9 +761,6 @@ const checkInRuleBuilds = Effect.fn("StoreGithub.ruleCheckIns")(function* (claim
   return { builds, failed, cohort, budgetMs };
 });
 
-/**
- * A rule build's check-in, on the run its push started: the rule, the Cluster's keys and its one-Service deployment.
- */
 export const checkInRuleBuild = Effect.fn("StoreGithub.ruleCheckIn")(function* (request: Request, text: string) {
   const claims = yield* runnerClaims(request);
   if (text.length > MAX_CHECK_IN_BYTES) return yield* new Validation({ message: "The check-in is not a commit." });

@@ -115,7 +115,6 @@ export const rerunGithubRun = Effect.fn("Github.rerunRun")(function* (input: { a
   yield* (yield* GithubAuthority).rerunBuild({ ...repository, runId: input.runId });
 });
 
-/** Which attempt of a run GitHub runs now, when its answer names it, and whether that attempt completed. */
 export const githubRunAttempt = Effect.fn("Github.runAttempt")(function* (input: { access: GithubAccess; repositoryId: number; runId: number }) {
   const repository = yield* repositoryOf(input.access, input.repositoryId);
   const run = yield* (yield* GithubAuthority).buildRun({ ...repository, runId: input.runId });

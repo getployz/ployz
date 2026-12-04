@@ -1237,13 +1237,8 @@ pub(crate) fn github_run_open(tx: &mut dyn Tx, run_id: u64) -> Result<bool, RpcE
         .any(|(_, hold)| *hold != Hold::Reported))
 }
 
-/// Why a push's build fails when its run had already taken its builds in its one
-/// check-in by the time Cloud followed it.
 pub const COHORT_CLOSED: &str = "This push's GitHub run had already started its builds when Ployz followed this service. Deploy again to build it.";
 
-/// Lock GitHub run `run_id`'s row, making it if it has none. A push run's check-in
-/// and every hand-off of a push build to it take this lock, so a build handed to the
-/// run either reaches its check-in or sees it closed.
 fn lock_run(tx: &mut dyn Tx, run_id: u64) -> Result<i64, RpcError> {
     let run = i64::try_from(run_id).map_err(|_| error::corrupt("GitHub run id"))?;
     ranked::take(Lock::GithubRun(run_id));
@@ -1265,9 +1260,6 @@ pub(crate) fn github_cohort_closed(tx: &mut dyn Tx, run_id: u64) -> Result<bool,
         .is_empty())
 }
 
-/// Which Deployment asks GitHub to run push run `run_id` again, from its attempt
-/// `attempt`, which ended before it checked in: only the first to ask, once per run.
-/// Every other one waits for the attempt after the one this answers.
 pub(crate) fn github_claim_rerun(
     tx: &mut dyn Tx,
     run_id: u64,
@@ -1294,9 +1286,6 @@ pub(crate) fn github_claim_rerun(
     })
 }
 
-/// The push run `claims` names checks in at `commit`. While a Deployment that builds
-/// the commit may still hand it a build, or none is handed yet, it waits, unless
-/// `late`. Then it takes every build it holds and closes.
 pub(crate) fn github_close_cohort(
     tx: &mut dyn Tx,
     claims: &GithubClaims,
@@ -1396,9 +1385,6 @@ pub(crate) fn github_starts_recorded(
     .map(drop)
 }
 
-/// Whether a Deployment may still hand the run `claims` names a build of `commit`: it
-/// has not recorded its starts, and builds the commit under a push rule whose repository
-/// and workflow are the run's.
 fn github_starts_pending(
     tx: &mut dyn Tx,
     claims: &GithubClaims,

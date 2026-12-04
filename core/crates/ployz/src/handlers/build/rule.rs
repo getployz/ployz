@@ -66,7 +66,6 @@ pub(super) struct CheckIns {
     pub(super) failed: Vec<Unstartable>,
 }
 
-/// A build the run took that Cloud failed before it could start, and why.
 #[derive(Debug, Deserialize)]
 pub(super) struct Unstartable {
     pub(super) service: ServiceName,

@@ -379,17 +379,12 @@ fn unbuilt(
     Err(BuildCommandError::Unbuilt(why.join("; ")).into())
 }
 
-/// Each Service builds on a worker and build state of its own: BuildKit keeps no secret
-/// in its cache keys. Once that state isn't confirmed gone, no later Service builds here.
 #[derive(Default)]
 struct Isolation {
     left: Option<String>,
 }
 
 impl Isolation {
-    /// Run `build` between two removals of the local build state, or refuse it when an
-    /// earlier removal failed. Each removal, its recovery of the slot included, runs until
-    /// `grace` ends, however late the run is told to stop.
     fn around<T>(
         &mut self,
         runtime: &tokio::runtime::Runtime,
@@ -405,8 +400,6 @@ impl Isolation {
         built
     }
 
-    /// Name build state a removal left behind, when the job already fails for another
-    /// reason.
     fn warn_left(&self) {
         if let Some(left) = &self.left {
             crate::ui::warn(BuildCommandError::StateLeft(left.clone()).to_string());
@@ -566,7 +559,6 @@ fn built_under_rule(
     }
 }
 
-/// How many times a build asks Cloud whether it still wants the image before it pushes.
 const WANTED_TRIES: u32 = 3;
 
 async fn run(
@@ -626,7 +618,6 @@ impl Pushed {
         let _ = until_cancelled(grace, docker(&["image", "rm", &self.local])).await;
     }
 
-    /// The Cloud runner's fixed result line, on stdout in every mode.
     fn print(
         &self,
         image_token: Option<&ployz_core::GithubToken>,
