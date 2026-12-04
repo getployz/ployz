@@ -3865,3 +3865,206 @@ async fn a_proxy_acks_only_services_with_a_hostname() {
     server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+/// Holds each load, once Caddy took it, until the test adds a permit; and each probe's
+/// read of Caddy's certificates the same way.
+#[derive(Clone)]
+struct HeldAdmin {
+    inner: RefusingAdmin,
+    loads: Arc<tokio::sync::Semaphore>,
+    probes: Arc<tokio::sync::Semaphore>,
+}
+
+impl CaddyAdmin for HeldAdmin {
+    async fn load(&self, caddyfile: &str) -> Result<(), CaddyError> {
+        let loaded = self.inner.load(caddyfile).await;
+        if loaded.is_ok() {
+            self.loads.acquire().await.unwrap().forget();
+        }
+        loaded
+    }
+
+    async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
+        self.probes.acquire().await.unwrap().forget();
+        self.inner.loaded_certificates().await
+    }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        self.inner.marker().await
+    }
+}
+
+fn evidence_of(
+    published: &crate::ingress::PublishedRoutes,
+    copies: &[&ContainerObservation],
+) -> Option<BTreeMap<ContainerId, ployz_core::Routed>> {
+    let mut asked = BTreeMap::<_, BTreeSet<_>>::new();
+    for copy in copies {
+        asked
+            .entry(copy.identity())
+            .or_default()
+            .insert(copy.container_id);
+    }
+    let answer = published.evidence.answer(&asked)?;
+    Some(answer.into_values().flatten().collect())
+}
+
+#[tokio::test]
+async fn a_proxy_knows_nothing_until_a_load_confirms_and_doubts_only_what_a_load_changes() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let api = state.api_container();
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let held = HeldAdmin {
+        inner: RefusingAdmin {
+            refused: "never refused",
+            loads: load_tx,
+            running: Arc::default(),
+        },
+        loads: Arc::new(tokio::sync::Semaphore::new(0)),
+        probes: Arc::new(tokio::sync::Semaphore::new(0)),
+    };
+    let admin = held.clone();
+    let (route_publishes, mut published) =
+        tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        route_publishes,
+        shutdown.clone(),
+        move || std::future::ready(Ok(Some(admin.clone()))),
+    ));
+
+    next_load(&mut load_rx).await;
+    assert_eq!(
+        evidence_of(&published.borrow(), &[&api]),
+        None,
+        "Caddy may still serve what an earlier daemon loaded"
+    );
+    held.loads.add_permits(1);
+    let settled = BTreeMap::from([(api.container_id, ployz_core::Routed::In)]);
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| evidence_of(published, &[&api]) == Some(settled.clone())),
+    )
+    .await
+    .expect("a confirmed load settles what the proxy routes")
+    .unwrap();
+
+    let second = observation(
+        3,
+        &machine.id,
+        "api",
+        Some([10, 210, 1, 3]),
+        vec![ingress("example.com", 80, HttpProtocol::Http)],
+    );
+    state.containers.lock().unwrap().push(second.clone());
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    assert!(next_load(&mut load_rx).await.contains("10.210.1.3:80"));
+    assert_eq!(
+        evidence_of(&published.borrow(), &[&api, &second]),
+        Some(BTreeMap::from([
+            (api.container_id, ployz_core::Routed::In),
+            (second.container_id, ployz_core::Routed::PossiblyIn),
+        ])),
+        "while the load is in doubt only the copy it adds is in doubt"
+    );
+    held.loads.add_permits(1);
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| {
+            evidence_of(published, &[&api, &second])
+                == Some(BTreeMap::from([
+                    (api.container_id, ployz_core::Routed::In),
+                    (second.container_id, ployz_core::Routed::In),
+                ]))
+        }),
+    )
+    .await
+    .expect("the confirmed load settles both copies")
+    .unwrap();
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_certificate_probe_leaves_the_proxy_unknown_until_a_load_confirms() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let api = state.api_container();
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let held = HeldAdmin {
+        inner: RefusingAdmin {
+            refused: r#""sni":["bad.example.com"]"#,
+            loads: load_tx,
+            running: Arc::default(),
+        },
+        loads: Arc::new(tokio::sync::Semaphore::new(100)),
+        probes: Arc::new(tokio::sync::Semaphore::new(0)),
+    };
+    let admin = held.clone();
+    let (route_publishes, mut published) =
+        tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        route_publishes,
+        shutdown.clone(),
+        move || std::future::ready(Ok(Some(admin.clone()))),
+    ));
+    let settled = |published: &crate::ingress::PublishedRoutes| {
+        evidence_of(published, &[&api])
+            == Some(BTreeMap::from([(api.container_id, ployz_core::Routed::In)]))
+    };
+    next_load(&mut load_rx).await;
+    timeout(Duration::from_secs(5), published.wait_for(settled))
+        .await
+        .unwrap()
+        .unwrap();
+
+    state.containers.lock().unwrap().push(observation(
+        4,
+        &machine.id,
+        "web",
+        Some([10, 210, 1, 5]),
+        vec![ingress("bad.example.com", 8443, HttpProtocol::Https)],
+    ));
+    state.write_certificates(&[("bad.example.com", material_body("bad.example.com"))]);
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| evidence_of(published, &[&api]).is_none()),
+    )
+    .await
+    .expect("a probe loads configs the proxy doesn't track, so it answers unknown")
+    .unwrap();
+    held.probes.add_permits(100);
+    timeout(Duration::from_secs(5), published.wait_for(settled))
+        .await
+        .expect("the load after the probe confirms the route again")
+        .unwrap();
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}

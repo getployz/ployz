@@ -137,6 +137,37 @@ pub struct RoutedAddresses {
     pub routes: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
 }
 
+/// Ask one Machine's proxy which of the named copies its Ingress Proxy may route, from
+/// what that daemon applied.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadRoutedCopiesRequest {
+    #[serde(default)]
+    pub asked: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+}
+
+/// One proxy's answer for the copies it was asked about.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoutedCopies {
+    /// The Machine that answered, so an answer from an address another Machine now holds
+    /// counts for no one.
+    pub machine: MachineId,
+    /// Each asked copy the proxy may route, by Service. An asked copy left out is routed by
+    /// neither the config Caddy may run nor the Caddyfile a restart reads. `None` while
+    /// this daemon can't bound what Caddy serves: before its first confirmed load, and
+    /// after a load it doesn't track: unknown, never empty.
+    #[serde(default)]
+    pub routes: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Routed {
+    /// Every config Caddy may serve, and the Caddyfile a restart reads, route it.
+    In,
+    /// A load, write or probe in doubt may have left Caddy routing it or not.
+    PossiblyIn,
+}
+
 /// One way into a Machine's Ingress Proxy. An unknown Door from a newer client
 /// reads as `Unrecognized`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, TS)]

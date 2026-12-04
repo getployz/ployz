@@ -241,6 +241,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
     ),
     (
+        "ployz.serving.routed.v1",
+        "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
+    ),
+    (
         "ployz.ingress.doors.v1",
         "gated: the CLI calls SetIngressDoors only on Machines advertising it, falls back: an older daemon keeps its running Ingress Proxy and the CLI names the Server as needing a newer Ployz, claims nothing: no proxy change on that Machine",
     ),

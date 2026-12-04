@@ -13,11 +13,12 @@ use ployz_core::{
     LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins, PendingJoinsRequest,
     PlacementRefusal, PrepareVolumesRequest, PreparedVolumes, PrivateAccessProblem,
     PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest,
-    PushTargetSet, ReadClusterNameRequest, ReadRoutedAddressesRequest, ReadRoutesBatchRequest,
-    RemoveVolumeRequest, RoutedAddresses, RoutesBatch, RoutesRead, RpcError, RpcErrorCode,
-    RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
-    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest,
-    VolumeInventory, VolumeObservationFailure, VolumeRemoved,
+    PushTargetSet, ReadClusterNameRequest, ReadRoutedAddressesRequest, ReadRoutedCopiesRequest,
+    ReadRoutesBatchRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RoutesBatch,
+    RoutesRead, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
+    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
+    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
+    VolumeRemoved,
 };
 use serde_json::{Value, json};
 
@@ -172,6 +173,12 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
         RoutesBatch => json!({ "services": [], "complete": false, "down": [] });
         ReadRoutedAddressesRequest => json!({});
         RoutedAddresses => json!({ "routes": null });
+        ReadRoutedCopiesRequest => json!({ "asked": { "default/api": [CONTAINER_ID] } });
+        RoutedCopies => json!({
+            "machine": MACHINE_ID,
+            "routes": { "default/api": { (CONTAINER_ID): "possibly_in" } },
+        });
+        RoutedCopies => json!({ "machine": MACHINE_ID, "routes": null });
         CreateVolumeRequest => json!({
             "name": "data",
             "driver": "local",

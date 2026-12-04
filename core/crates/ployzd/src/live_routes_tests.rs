@@ -1,0 +1,478 @@
+#![expect(
+    clippy::indexing_slicing,
+    reason = "assertions on what each proxy was heard to say and sent"
+)]
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    net::{Ipv6Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use ployz_core::{ContainerId, MachineId, QualifiedService, Routed, RoutedCopies};
+use ployz_decide::caddy_load::RouteEvidence;
+use tokio::{
+    sync::{Semaphore, watch},
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    Answer, AskError, Asked, Ended, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, Transport,
+};
+use crate::ingress::PublishedRoutes;
+
+#[derive(Clone)]
+enum Mode {
+    Answers,
+    /// Not reachable directly; a relay reaches it.
+    Unreached,
+    Hangs,
+    /// Answers once the test adds a permit.
+    Gated(Arc<Semaphore>),
+}
+
+#[derive(Clone)]
+struct FakeProxy {
+    answers_as: MachineId,
+    routes: Option<Answer>,
+    mode: Mode,
+}
+
+#[derive(Clone, Debug)]
+struct Sent {
+    address: SocketAddr,
+    via: Option<MachineId>,
+    question: Question,
+    at: Instant,
+}
+
+#[derive(Default)]
+struct FakeState {
+    proxies: HashMap<SocketAddr, FakeProxy>,
+    addresses: HashMap<MachineId, SocketAddr>,
+    sent: Vec<Sent>,
+    in_flight: HashMap<SocketAddr, usize>,
+    most_in_flight: usize,
+    dropped: Vec<Instant>,
+}
+
+#[derive(Clone)]
+struct Fake {
+    state: Arc<Mutex<FakeState>>,
+    asks: watch::Sender<usize>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            state: Arc::default(),
+            asks: watch::channel(0).0,
+        }
+    }
+
+    fn add(&self, id: MachineId, port: u16, routes: Option<Answer>, mode: Mode) -> Proxy {
+        let address = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), port);
+        let mut state = self.state.lock().unwrap();
+        state.proxies.insert(
+            address,
+            FakeProxy {
+                answers_as: id,
+                routes,
+                mode,
+            },
+        );
+        state.addresses.insert(id, address);
+        Proxy { id, address }
+    }
+
+    fn set(&self, proxy: &Proxy, change: impl FnOnce(&mut FakeProxy)) {
+        change(
+            self.state
+                .lock()
+                .unwrap()
+                .proxies
+                .get_mut(&proxy.address)
+                .unwrap(),
+        );
+    }
+
+    fn sent(&self) -> Vec<Sent> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    async fn asked(&self, count: usize) {
+        self.asks
+            .subscribe()
+            .wait_for(|asked| *asked >= count)
+            .await
+            .unwrap();
+    }
+}
+
+struct InFlight {
+    state: Arc<Mutex<FakeState>>,
+    address: SocketAddr,
+    finished: bool,
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap();
+        *state.in_flight.get_mut(&self.address).unwrap() -= 1;
+        if !self.finished {
+            state.dropped.push(Instant::now());
+        }
+    }
+}
+
+impl Transport for Fake {
+    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Asked {
+        let fake = self.clone();
+        Box::pin(async move {
+            let proxy = {
+                let mut state = fake.state.lock().unwrap();
+                state.sent.push(Sent {
+                    address,
+                    via,
+                    question: question.clone(),
+                    at: Instant::now(),
+                });
+                let in_flight = state.in_flight.entry(address).or_default();
+                *in_flight += 1;
+                let in_flight = *in_flight;
+                state.most_in_flight = state.most_in_flight.max(in_flight);
+                let target = via.map_or(address, |via| state.addresses[&via]);
+                state.proxies[&target].clone()
+            };
+            fake.asks.send_modify(|asks| *asks += 1);
+            let mut guard = InFlight {
+                state: Arc::clone(&fake.state),
+                address,
+                finished: false,
+            };
+            match proxy.mode {
+                Mode::Unreached if via.is_none() => {
+                    guard.finished = true;
+                    return Err(AskError::Unreached);
+                }
+                Mode::Hangs => std::future::pending().await,
+                Mode::Gated(gate) => gate.acquire().await.unwrap().forget(),
+                Mode::Answers | Mode::Unreached => {}
+            }
+            guard.finished = true;
+            Ok(RoutedCopies {
+                machine: proxy.answers_as,
+                routes: proxy.routes.map(|routes| answered(&routes, &question)),
+            })
+        })
+    }
+}
+
+fn answered(routes: &Answer, question: &Question) -> Answer {
+    question
+        .iter()
+        .filter_map(|(service, copies)| {
+            let routed = routes.get(service)?;
+            let answer: BTreeMap<_, _> = copies
+                .iter()
+                .filter_map(|copy| Some((*copy, *routed.get(copy)?)))
+                .collect();
+            (!answer.is_empty()).then(|| (service.clone(), answer))
+        })
+        .collect()
+}
+
+fn api() -> QualifiedService {
+    QualifiedService::parse("app/api").unwrap()
+}
+
+fn copy(n: u8) -> ContainerId {
+    ContainerId::parse(format!("{n:02x}").repeat(32)).unwrap()
+}
+
+fn question(copies: &[u8]) -> Question {
+    BTreeMap::from([(api(), copies.iter().map(|n| copy(*n)).collect())])
+}
+
+fn routes(copies: &[u8]) -> Answer {
+    BTreeMap::from([(
+        api(),
+        copies.iter().map(|n| (copy(*n), Routed::In)).collect(),
+    )])
+}
+
+fn lanes(fake: &Fake) -> (LiveRoutes, MachineId, watch::Sender<PublishedRoutes>) {
+    let local = MachineId::random();
+    let (published, receiver) = watch::channel(PublishedRoutes::default());
+    let live = LiveRoutes::new(local, receiver, Arc::new(fake.clone()));
+    (live, local, published)
+}
+
+fn answered_in(heard: &Heard, copies: &[u8]) -> bool {
+    let Heard::Answered(Some(answer)) = heard else {
+        return false;
+    };
+    copies
+        .iter()
+        .all(|n| answer.get(&api()).and_then(|copies| copies.get(&copy(*n))) == Some(&Routed::In))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_proxy_holds_up_no_other_and_never_counts() {
+    let fake = Fake::new();
+    let (live, local, published) = lanes(&fake);
+    published.send_modify(|published| {
+        published.evidence =
+            RouteEvidence::settled(&BTreeMap::from([(api(), BTreeSet::from([copy(1)]))]));
+    });
+    let healthy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let silent = fake.add(MachineId::random(), 2, Some(routes(&[1])), Mode::Hangs);
+    let start = Instant::now();
+    let local_proxy = Proxy {
+        id: local,
+        address: SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 3),
+    };
+    let watch = live.watch(
+        [healthy, silent, local_proxy],
+        question(&[1]),
+        start + Duration::from_secs(30),
+    );
+    let cancel = CancellationToken::new();
+
+    let Ended::Done(heard) = watch
+        .until(
+            |heard| answered_in(&heard[&healthy.id], &[1]) && answered_in(&heard[&local], &[1]),
+            &cancel,
+        )
+        .await
+    else {
+        panic!("the healthy proxy and this Machine's own answer arrive");
+    };
+    assert!(Instant::now() - start < Duration::from_millis(1));
+    assert_eq!(heard[&silent.id], Heard::Waiting);
+
+    tokio::time::sleep(READ_BOUND + Duration::from_millis(1)).await;
+    assert_eq!(
+        watch.heard()[&silent.id],
+        Heard::Failed,
+        "a read past its bound is a gap, never a confirmation"
+    );
+    assert!(answered_in(&watch.heard()[&healthy.id], &[1]));
+    assert_eq!(fake.state.lock().unwrap().most_in_flight, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_counts_only_from_its_readers_floor_and_question() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let gate = Arc::new(Semaphore::new(0));
+    let proxy = fake.add(
+        MachineId::random(),
+        1,
+        Some(routes(&[1, 2])),
+        Mode::Gated(Arc::clone(&gate)),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let first = live.watch([proxy], question(&[1]), deadline);
+    fake.asked(1).await;
+    let wider = live.watch([proxy], question(&[2]), deadline);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let later = live.watch([proxy], question(&[1]), deadline);
+    gate.add_permits(1);
+    let cancel = CancellationToken::new();
+    first
+        .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
+        .await;
+    assert_eq!(
+        wider.heard()[&proxy.id],
+        Heard::Waiting,
+        "a read that never asked about copy 2 says nothing of it"
+    );
+    assert_eq!(
+        later.heard()[&proxy.id],
+        Heard::Waiting,
+        "a read sent before the reader's floor never counts"
+    );
+
+    gate.add_permits(1);
+    let Ended::Done(_) = later
+        .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
+        .await
+    else {
+        panic!("the next read counts");
+    };
+    assert!(answered_in(&wider.heard()[&proxy.id], &[2]));
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    later.rejoined(&proxy.id);
+    assert_eq!(
+        later.heard()[&proxy.id],
+        Heard::Waiting,
+        "a proxy back from Down counts only reads sent since"
+    );
+    gate.add_permits(1);
+    later
+        .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
+        .await;
+    let sent = fake.sent();
+    assert_eq!(sent[1].question, question(&[1, 2]));
+    assert!(sent[1].at - sent[0].at >= Duration::from_millis(200));
+    assert_eq!(fake.state.lock().unwrap().most_in_flight, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_failure_or_another_machine_s_answer_replaces_an_answer() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let watch = live.watch(
+        [proxy],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(30),
+    );
+    let cancel = CancellationToken::new();
+    watch
+        .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
+        .await;
+
+    fake.set(&proxy, |proxy| proxy.mode = Mode::Unreached);
+    watch
+        .until(|heard| heard[&proxy.id] == Heard::Failed, &cancel)
+        .await;
+
+    fake.set(&proxy, |fake| {
+        fake.mode = Mode::Answers;
+        fake.answers_as = MachineId::random();
+    });
+    let reads = fake.sent().len();
+    fake.asked(reads + 1).await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(watch.heard()[&proxy.id], Heard::Failed);
+
+    fake.set(&proxy, |fake| {
+        fake.answers_as = proxy.id;
+        fake.routes = None;
+    });
+    let Ended::Done(heard) = watch
+        .until(|heard| heard[&proxy.id] == Heard::Answered(None), &cancel)
+        .await
+    else {
+        panic!("an unknown answer replaces the confirmation");
+    };
+    assert!(!answered_in(&heard[&proxy.id], &[1]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreached_proxy_is_read_once_through_a_proxy_this_machine_reached() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let reached = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let cut_off = fake.add(MachineId::random(), 2, Some(routes(&[1])), Mode::Unreached);
+    let watch = live.watch(
+        [reached, cut_off],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(30),
+    );
+    let cancel = CancellationToken::new();
+    let Ended::Done(_) = watch
+        .until(|heard| answered_in(&heard[&cut_off.id], &[1]), &cancel)
+        .await
+    else {
+        panic!("the relay reaches the cut-off proxy");
+    };
+    let relayed: Vec<_> = fake
+        .sent()
+        .into_iter()
+        .filter(|sent| sent.via.is_some())
+        .collect();
+    assert_eq!(relayed.len(), 1);
+    assert_eq!(relayed[0].address, reached.address);
+    assert_eq!(relayed[0].via, Some(cut_off.id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_satisfied_reader_slows_its_lane_to_a_refresh_every_second() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let watch = live.watch(
+        [proxy],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(60),
+    );
+    tokio::time::sleep(Duration::from_millis(1999)).await;
+    let polled = fake.sent().len();
+    assert_eq!(polled, 10, "a waiting reader reads every 200 ms");
+
+    watch.satisfied(&proxy.id, true);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        fake.sent().len() - polled,
+        3,
+        "a satisfied one every second"
+    );
+
+    watch.satisfied(&proxy.id, false);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(fake.sent().len() - polled >= 7);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reads_end_with_their_readers_and_never_outlive_the_deadline() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Hangs);
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(1);
+    let watch = live.watch([proxy], question(&[1]), deadline);
+    let cancel = CancellationToken::new();
+    let Ended::TimedOut(heard) = watch
+        .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
+        .await
+    else {
+        panic!("a silent proxy can't hold the wait past its deadline");
+    };
+    assert_eq!(Instant::now(), deadline);
+    assert!(!matches!(heard[&proxy.id], Heard::Answered(_)));
+    tokio::task::yield_now().await;
+    assert_eq!(
+        fake.state.lock().unwrap().dropped,
+        [deadline],
+        "the read's bound is clamped to the deadline"
+    );
+    drop(watch);
+
+    let watch = live.watch(
+        [proxy],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(30),
+    );
+    fake.asked(2).await;
+    cancel.cancel();
+    assert_eq!(watch.until(|_| false, &cancel).await, Ended::Cancelled);
+    drop(watch);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(
+        fake.state.lock().unwrap().dropped.len(),
+        2,
+        "the last reader's leaving cancels its read"
+    );
+    assert!(live.shared.lanes.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pool_closes_a_connection_idle_for_thirty_seconds() {
+    let pool = Pool::default();
+    let address = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), 1);
+    drop(pool.lease(address).unwrap());
+    tokio::time::sleep(Duration::from_secs(29)).await;
+    assert_eq!(pool.open(), 1);
+    let held = pool.lease(address).unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(pool.open(), 1, "a leased connection stays open");
+    drop(held);
+    tokio::time::sleep(Duration::from_secs(32)).await;
+    assert_eq!(pool.open(), 0);
+    assert!(!pool.inner.lock().unwrap().sweeping);
+}

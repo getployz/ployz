@@ -1747,6 +1747,12 @@ impl FakeMachine for DeployService {
     ) -> Result<Response<OpaquePayload>, Status> {
         unused()
     }
+    async fn read_routed_copies(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        unused()
+    }
     async fn prune_images(
         &self,
         _request: Request<OpaquePayload>,

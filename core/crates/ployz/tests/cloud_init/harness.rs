@@ -1216,6 +1216,12 @@ impl FakeMachine for JoinDaemon {
     ) -> Result<Response<OpaquePayload>, Status> {
         unused()
     }
+    async fn read_routed_copies(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        unused()
+    }
     async fn pull_image(
         &self,
         _request: Request<OpaquePayload>,

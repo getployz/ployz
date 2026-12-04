@@ -504,6 +504,7 @@ define_responses! {
     RoutesRead(RoutesRead) => "routes_read";
     RoutesBatch(RoutesBatch) => "routes_batch";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
+    RoutedCopies(RoutedCopies) => "routed_copies";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
     ClusterNamed(ClusterNamed) => "cluster_named";

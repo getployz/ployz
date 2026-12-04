@@ -431,6 +431,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ReadRoutedCopies",
+        "read_routed_copies",
+        "ployz.serving.routed.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "SetIngressDoors",
         "set_ingress_doors",
         "ployz.ingress.doors.v1",

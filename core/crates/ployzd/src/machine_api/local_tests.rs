@@ -8037,7 +8037,7 @@ mod read_routed_addresses {
     use super::*;
     use crate::ingress::PublishedRoutes;
 
-    fn service() -> MachineService {
+    pub(super) fn service() -> MachineService {
         let dir = std::env::temp_dir().join(format!("ployzd-routed-{}", MachineId::random()));
         let store = RecordOwner::spawn(LocalMachineStore::open(&dir).unwrap()).unwrap();
         MachineService::with_cluster(store, None)
@@ -8081,6 +8081,65 @@ mod read_routed_addresses {
         }
 
         assert_eq!(read(&service).await.routes, Some(routed(3)));
+    }
+}
+
+mod read_routed_copies {
+    use ployz_core::{QualifiedService, ReadRoutedCopiesRequest, Routed, RoutedCopies};
+    use ployz_decide::caddy_load::RouteEvidence;
+    use tokio::sync::watch;
+
+    use super::*;
+    use crate::ingress::PublishedRoutes;
+
+    async fn read(
+        service: &MachineService,
+        asked: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+    ) -> RoutedCopies {
+        let request = op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest { asked });
+        service
+            .read_routed_copies(Request::new(request.encode().unwrap()))
+            .await
+            .unwrap()
+            .into_inner()
+            .decode_response()
+            .unwrap()
+            .decode::<op::ReadRoutedCopies>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_proxy_answers_from_what_it_applied_and_says_who_it_is() {
+        let web = QualifiedService::parse("app/web").unwrap();
+        let [old, new, other] = ["a", "b", "c"].map(|c| ContainerId::parse(c.repeat(64)).unwrap());
+        let asked = BTreeMap::from([(web.clone(), BTreeSet::from([old, new, other]))]);
+        let (publishes, published) = watch::channel(PublishedRoutes::default());
+        let service = MachineService {
+            published_routes: published,
+            ..super::read_routed_addresses::service()
+        };
+        let machine = service.local.record().id();
+
+        let answer = read(&service, asked.clone()).await;
+        assert_eq!(answer.machine, machine);
+        assert_eq!(
+            answer.routes, None,
+            "before its first confirmed load a proxy says it doesn't know, never that it routes nothing"
+        );
+
+        let applied = BTreeMap::from([(web.clone(), BTreeSet::from([old]))]);
+        publishes.send_modify(|published| {
+            published.evidence = RouteEvidence::settled(&applied)
+                .widened(&BTreeMap::from([(web.clone(), BTreeSet::from([old, new]))]));
+        });
+        assert_eq!(
+            read(&service, asked).await.routes,
+            Some(BTreeMap::from([(
+                web,
+                BTreeMap::from([(old, Routed::In), (new, Routed::PossiblyIn)])
+            )])),
+            "a load in doubt leaves the new copy possibly in, and an asked copy no config routes out"
+        );
     }
 }
 

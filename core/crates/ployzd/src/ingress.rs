@@ -5,7 +5,9 @@ use ployz_core::{
     IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
     ServiceContainer, ServingContainer, route_acked_services, service_containers,
 };
-use ployz_decide::caddy_load::{self as load, Applied, CaddyFile, Input, Probe, Through};
+use ployz_decide::caddy_load::{
+    self as load, Applied, CaddyFile, Input, Probe, RouteEvidence, Through,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -60,7 +62,10 @@ use withheld::Withheld;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PublishedRoutes {
     pub(crate) count: u64,
-    pub(crate) routes: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+    pub(crate) routes: AckedCopies,
+    /// What `ReadRoutedCopies` answers: a bound over what Caddy may serve, from what this
+    /// process applied.
+    pub(crate) evidence: RouteEvidence<QualifiedService, ContainerId>,
     /// `None` while this process can't confirm what Caddy serves.
     pub(crate) addresses:
         Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
@@ -190,6 +195,7 @@ impl Input for CaddyInput {
 }
 
 type RoutedAddresses = BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>;
+type AckedCopies = BTreeMap<QualifiedService, BTreeSet<ContainerId>>;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Served {
@@ -331,7 +337,7 @@ where
     // Every Caddy reload clears passive health counts and re-arms a dead upstream, so an
     // unchanged input is never reloaded.
     let mut load = CaddyLoad::Unapplied;
-    let mut acked = Acked::Unread;
+    let mut rows = Acked::Unread;
     let mut proxy = ProxyRow::Unread;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
@@ -376,10 +382,10 @@ where
                 ..
             }))
         );
-        if acked == Acked::Unread {
+        if rows == Acked::Unread {
             match replicated.acked_services_of(&machine.id).await {
                 Ok(services) => {
-                    acked = Acked::Read(
+                    rows = Acked::Read(
                         services
                             .into_iter()
                             .map(|service| (service, None))
@@ -398,7 +404,7 @@ where
                 }
             }
         }
-        let Acked::Read(acked) = &mut acked else {
+        let Acked::Read(rows) = &mut rows else {
             continue;
         };
         if proxy == ProxyRow::Unread {
@@ -457,8 +463,15 @@ where
         };
         match input {
             Ok((caddy, no_caddy, served, projection, routes, acked_services)) => {
-                let mut acks = route_acks(&projection, &routes);
-                acks.retain(|service, _| acked_services.contains(service));
+                let acked = acked_copies(&projection, &routes);
+                let acks: BTreeMap<_, _> = acked
+                    .iter()
+                    .filter(|(service, _)| acked_services.contains(*service))
+                    .map(|(service, containers)| {
+                        let containers = containers.clone();
+                        (service.clone(), IngressRouteAck { containers })
+                    })
+                    .collect();
                 let input = CaddyInput {
                     projection,
                     caddy,
@@ -477,6 +490,7 @@ where
                     ) {
                         Ok(())
                     } else {
+                        widen(&route_publishes, &AckedCopies::new());
                         let (path, config) = (config_file.clone(), caddy::closed_config(&machine));
                         off_runtime(move || caddy::write_config(&path, &config)).await
                     };
@@ -502,15 +516,16 @@ where
                         return Ok(());
                     }
                     proxy = wanted;
+                    settle(&route_publishes, &AckedCopies::new());
                     let published = if drop_acks {
-                        acked.clear();
+                        rows.clear();
                         Some(BTreeMap::new())
                     } else {
                         let published = acks
                             .iter()
                             .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                             .collect();
-                        publish_route_acks(&replicated, &machine.id, acked, acks)
+                        publish_route_acks(&replicated, &machine.id, rows, acks)
                             .await
                             .then_some(published)
                     };
@@ -553,11 +568,13 @@ where
                     Some(connected) => connected,
                     None => connect().await,
                 };
-                let (pass, result) = match connected {
+                // What the outcome confirms Caddy and its Caddyfile route, when it confirms both.
+                let (pass, result, confirmed) = match connected {
                     Ok(Some(admin)) => match admin.marker().await {
                         Err(error) => (
                             PassOutcome::Unanswered,
                             Err(ApplyError::BeforeServing(error)),
+                            acked,
                         ),
                         Ok(live)
                             if load.skip(
@@ -567,9 +584,10 @@ where
                                 },
                             ) =>
                         {
-                            (PassOutcome::Cached { addresses: served }, Ok(()))
+                            (PassOutcome::Cached { addresses: served }, Ok(()), acked)
                         }
                         Ok(_) => {
+                            widen(&route_publishes, &acked);
                             let result = apply_caddy(
                                 &input.projection,
                                 &input.marker,
@@ -587,6 +605,11 @@ where
                                     Applied::AfterServing(*file)
                                 }
                                 Err(ApplyError::BeforeServing(caddy::Error::Admin(_))) => {
+                                    route_publishes.send_if_modified(|publishes| {
+                                        let known = publishes.evidence != RouteEvidence::Unknown;
+                                        publishes.evidence = RouteEvidence::Unknown;
+                                        known
+                                    });
                                     Applied::BeforeServing(
                                         certificates.find_refused(&input.projection, &admin).await,
                                     )
@@ -615,7 +638,7 @@ where
                                 applied,
                                 marker_after,
                             };
-                            (pass, result)
+                            (pass, result, acked)
                         }
                     },
                     Ok(None)
@@ -629,13 +652,22 @@ where
                             Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
                                 "Caddy's doors stay closed until its admin confirms a load",
                             ))),
+                            acked,
                         )
                     }
-                    Ok(None) if load.skip(&input, Through::File) => {
-                        (PassOutcome::Written { input }, Ok(()))
+                    // Unknown evidence writes the file again, so it settles on what the file holds.
+                    Ok(None)
+                        if load.skip(&input, Through::File)
+                            && route_publishes.borrow().evidence != RouteEvidence::Unknown =>
+                    {
+                        let validated = certificates.loaded_only(&input.projection);
+                        let confirmed = acked_copies(&validated, &routes);
+                        (PassOutcome::Written { input }, Ok(()), confirmed)
                     }
                     Ok(None) => {
                         let validated = certificates.loaded_only(&input.projection);
+                        let confirmed = acked_copies(&validated, &routes);
+                        widen(&route_publishes, &confirmed);
                         let applied =
                             apply_caddy::<A>(&validated, &input.marker, &config_file, None).await;
                         let pass = match applied {
@@ -645,11 +677,12 @@ where
                             }
                             Ok(()) => PassOutcome::CaddyStarted,
                         };
-                        (pass, applied)
+                        (pass, applied, confirmed)
                     }
                     Err(error) => (
                         PassOutcome::Unanswered,
                         Err(ApplyError::BeforeServing(error)),
+                        acked,
                     ),
                 };
                 let through_admin = pass.through_admin();
@@ -680,11 +713,12 @@ where
                     }
                     return Ok(());
                 }
+                settle(&route_publishes, &confirmed);
                 let published = acks
                     .iter()
                     .map(|(service, ack)| (service.clone(), ack.containers.clone()))
                     .collect();
-                if publish_route_acks(&replicated, &machine.id, acked, acks).await {
+                if publish_route_acks(&replicated, &machine.id, rows, acks).await {
                     route_publishes.send_modify(|publishes| {
                         publishes.count += 1;
                         publishes.routes = published;
@@ -725,10 +759,9 @@ fn next_pass(
     (pass.routes, projection)
 }
 
-fn route_acks(
-    projection: &IngressProjection,
-    routes: &ProxyRoutes,
-) -> BTreeMap<QualifiedService, IngressRouteAck> {
+/// The copies `routes` carries that Caddy serving `projection` acks: a copy that
+/// publishes a hostname its Service owns counts only where Caddy dials it.
+fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes) -> AckedCopies {
     let owned: BTreeSet<_> = projection
         .sites
         .iter()
@@ -749,9 +782,29 @@ fn route_acks(
                 })
                 .map(|copy| copy.container_id)
                 .collect();
-            (service.clone(), IngressRouteAck { containers })
+            (service.clone(), containers)
         })
         .collect()
+}
+
+/// Before a change that may leave Caddy routing `next`.
+fn widen(route_publishes: &watch::Sender<PublishedRoutes>, next: &AckedCopies) {
+    route_publishes.send_if_modified(|publishes| {
+        let widened = publishes.evidence.clone().widened(next);
+        let changed = widened != publishes.evidence;
+        publishes.evidence = widened;
+        changed
+    });
+}
+
+/// After an outcome that leaves Caddy and the Caddyfile routing `routes`.
+fn settle(route_publishes: &watch::Sender<PublishedRoutes>, routes: &AckedCopies) {
+    let settled = RouteEvidence::settled(routes);
+    route_publishes.send_if_modified(|publishes| {
+        let changed = publishes.evidence != settled;
+        publishes.evidence = settled;
+        changed
+    });
 }
 
 fn publishes_owned_hostname(

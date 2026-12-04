@@ -14,8 +14,8 @@ use ployz_core::{
     ClusterDoorsDeclared, ClusterNamed, ContainerId, ContainerList, ContainerObservation,
     ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate, GateReason,
     LiveLogTarget, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService, MachineRpc,
-    OpaquePayload, PROTOCOL_MAJOR, RoutedAddresses, RoutesBatch, RoutesRead, Rpc, RpcError,
-    RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest, ServiceRoutes,
+    OpaquePayload, PROTOCOL_MAJOR, RoutedAddresses, RoutedCopies, RoutesBatch, RoutesRead, Rpc,
+    RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest, ServiceRoutes,
     metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
@@ -1079,6 +1079,19 @@ impl MachineRpc for MachineService {
         expect::<op::ReadRoutedAddresses>(request)?;
         respond(RoutedAddresses {
             routes: self.published_routes.borrow().addresses.clone(),
+        })
+    }
+
+    async fn read_routed_copies(&self, request: Request<OpaquePayload>) -> Answer {
+        let request = expect::<op::ReadRoutedCopies>(request)?;
+        let routes = self
+            .published_routes
+            .borrow()
+            .evidence
+            .answer(&request.asked);
+        respond(RoutedCopies {
+            machine: self.local.record().id(),
+            routes,
         })
     }
 
