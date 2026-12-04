@@ -485,7 +485,10 @@ impl VolumeStorage {
         match checked_command(&self.zfs, &args).await {
             Err(error) if recursive => {
                 self.release_mirror_holds(dataset).await?;
-                checked_command(&self.zfs, &args).await.map(drop).map_err(|_| error)
+                checked_command(&self.zfs, &args)
+                    .await
+                    .map(drop)
+                    .map_err(|_| error)
             }
             destroyed => destroyed.map(drop),
         }
