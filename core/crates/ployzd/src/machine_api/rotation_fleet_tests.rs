@@ -884,6 +884,16 @@ fn rotation_of(reply: &EnsuredContainer) -> CopyRotation {
     observed.rotation().clone()
 }
 
+fn wrote_rotation(reply: &EnsuredContainer) -> bool {
+    matches!(
+        reply,
+        EnsuredContainer::Ensured {
+            rotation_written: true,
+            ..
+        }
+    )
+}
+
 fn ensured(reply: &EnsuredContainer) {
     assert!(
         matches!(reply, EnsuredContainer::Ensured { .. }),
@@ -911,6 +921,7 @@ async fn out_with_an_acked_sibling() {
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
 
     ensured(&reply);
+    assert!(wrote_rotation(&reply), "{reply:?}");
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
     assert!(fleet.node(0).running(a), "Out keeps the Container running");
 }
@@ -1103,6 +1114,7 @@ async fn in_for_an_out_copy_then_repeated_out() {
 
     let repeat = ensure(node, out(a, false, Some(CopyRotation::In))).await;
     ensured(&repeat);
+    assert!(!wrote_rotation(&repeat), "{repeat:?}");
     assert_eq!(rotation_of(&repeat), CopyRotation::Out);
 }
 

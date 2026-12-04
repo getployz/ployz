@@ -1169,14 +1169,17 @@ impl MachineService {
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
         let ensured = local.ensure_container(request.want, admitted).await;
         finish(ensured.map(|ensured| match ensured {
-            ployz_core::EnsuredContainer::Ensured { now, health, .. } => {
-                ployz_core::EnsuredContainer::Ensured {
-                    now,
-                    health,
-                    verified: issued,
-                    rotation_written: false,
-                }
-            }
+            ployz_core::EnsuredContainer::Ensured {
+                now,
+                health,
+                rotation_written,
+                ..
+            } => ployz_core::EnsuredContainer::Ensured {
+                now,
+                health,
+                verified: issued,
+                rotation_written,
+            },
             refused @ ployz_core::EnsuredContainer::Refused { .. } => refused,
         }))
     }
