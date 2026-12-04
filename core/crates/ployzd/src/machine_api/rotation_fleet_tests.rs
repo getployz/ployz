@@ -357,9 +357,15 @@ impl Fleet {
         for publish in publishes {
             tokio::time::timeout(
                 SETTLE,
-                publish
-                    .clone()
-                    .wait_for(|published| published.routes.get(service) == Some(&want)),
+                publish.clone().wait_for(|published| {
+                    published
+                        .evidence
+                        .answer(&BTreeMap::from([(service.clone(), Asked::Every)]))
+                        .and_then(|mut answer| answer.remove(service))
+                        .is_some_and(|routed| {
+                            routed.keys().copied().collect::<BTreeSet<_>>() == want
+                        })
+                }),
             )
             .await
             .unwrap_or_else(|_| panic!("an Ingress never acked {service} with {want:?}"))
@@ -370,10 +376,13 @@ impl Fleet {
     /// `index`'s proxy routes exactly `containers` of `service` from now on.
     fn ack(&self, index: usize, service: &QualifiedService, containers: &[ContainerId]) {
         self.node(index).routes.send_modify(|published| {
-            published
-                .routes
-                .insert(service.clone(), containers.iter().copied().collect());
-            published.evidence = RouteEvidence::settled(&published.routes);
+            let mut routes = match &published.evidence {
+                RouteEvidence::Bounded(routes) => routes.clone(),
+                RouteEvidence::Unknown => BTreeMap::new(),
+            };
+            let routed = containers.iter().map(|copy| (*copy, Routed::In)).collect();
+            routes.insert(service.clone(), routed);
+            published.evidence = RouteEvidence::Bounded(routes);
         });
     }
 
@@ -737,10 +746,7 @@ fn machine_row(octet: u8) -> Machine {
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
         )],
-        runtime: MachineRuntime {
-            capabilities: BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
-            ..MachineRuntime::default()
-        },
+        runtime: MachineRuntime::default(),
         join_approval: None,
         build_concurrency: None,
     }
@@ -2944,7 +2950,7 @@ async fn disabled_proxy(fleet: &Fleet, index: usize) {
         .unwrap();
     fleet
         .store
-        .publish_proxy(&row.id, ProxyState::Disabled { drop_acks: true })
+        .publish_proxy(&row.id, ProxyState::Disabled)
         .await
         .unwrap();
 }
@@ -2989,7 +2995,7 @@ async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
         publication.publish(worker).await.unwrap();
         fleet
             .store
-            .publish_proxy(&worker.id, ProxyState::Disabled { drop_acks: true })
+            .publish_proxy(&worker.id, ProxyState::Disabled)
             .await
             .unwrap();
     }

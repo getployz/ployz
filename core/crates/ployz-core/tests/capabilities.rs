@@ -232,10 +232,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: a Deploy, Drain or status that reads routes through a daemon lacking it fails, naming that Server's refusal",
     ),
     (
-        "ployz.ingress.disable.v1",
-        "gated: `server set --accepts-ingress=false` removes the web server only when every Server advertises it, and a Server without ingress drops its route acks only then, so an older daemon never waits on acks that were dropped",
-    ),
-    (
         "ployz.serving.routed-addresses.v1",
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
     ),

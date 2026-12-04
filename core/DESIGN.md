@@ -45,6 +45,16 @@ replaced by `ployz.runtime.changes.v1`. A 0.4 daemon no longer advertises it
 and refuses a call to it, naming `ployz.runtime.watch.v1` and asking for a newer
 CLI. It is not a precedent.
 
+**The 0.4 route read exception.** 0.4 removes `ployz.serving.routes.v1` and
+`ployz.serving.routes.batch.v1`, replaced by `ployz.serving.routes.live.v1`,
+which asks each Ingress Proxy what it routes instead of reading route acks
+replicated in the store. A 0.4 daemon no longer advertises either and refuses a
+call to them, naming the capability. It also stops writing route acks, and drops
+`ployz.ingress.disable.v1`, which only said when a proxy could stop writing
+them. A daemon from before 0.4 never sees a new ack, so its LastIn guard and boot
+pass leave a copy In that they would have taken Out. Upgrade the Machines
+together. It is not a precedent.
+
 **The 0.4 progress exception.** A 0.4 client asks for progress on a long call,
 such as a create, a pull or a Volume preparation, and gives up once the Machine
 reports none for 10 seconds. A Machine whose build has no progress support
@@ -56,8 +66,8 @@ needed while 0.3.0 to 0.3.4 Machines ran beside newer ones: the CLI's capability
 checks before it sends or builds with one, ployzd's wait for an old Log Store,
 and the recovery probe at founding. Every release from 0.3.5 has what those
 checks looked for. A Machine on 0.3.4 or earlier takes 0.3.5 or later before
-0.4, rather than upgrading straight to it. With the authority and Runtime Watch
-exceptions, it is all 0.x withdraws. The next withdrawal waits for a major.
+0.4, rather than upgrading straight to it. With the authority, Runtime Watch
+and route read exceptions, it is all 0.x withdraws. The next withdrawal waits for a major.
 
 **Rules.** Frozen formats only gain optional fields with defaults. Nothing is
 renamed or repurposed, and readers ignore unknown fields. Replicated bodies

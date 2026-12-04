@@ -906,7 +906,7 @@ impl Scripted {
             if !acked || rowless {
                 return Decision::Refused(refusal(
                     ContainerRefusalReason::LastIn,
-                    "no other In copy is acked by every live proxy",
+                    "no other In copy is routed by every live proxy",
                 ));
             }
         }

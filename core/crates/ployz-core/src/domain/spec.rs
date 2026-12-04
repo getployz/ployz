@@ -781,7 +781,8 @@ impl RequestedServiceSpec {
 }
 
 impl ResolvedServiceSpec {
-    /// Whether a copy of this spec publishes an Ingress Hostname, so its routes get Route Acks.
+    /// Whether a copy of this spec publishes an Ingress Hostname, so a copy counts only once
+    /// every live proxy routes it.
     #[must_use]
     pub fn publishes_hostname(&self) -> bool {
         self.ports

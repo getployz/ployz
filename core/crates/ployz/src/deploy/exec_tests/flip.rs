@@ -3412,7 +3412,7 @@ async fn global_with_no_matching_machine_keeps_last_copy_serving() {
         [left_running(
             &last,
             "machine-1",
-            "no other In copy is acked by every live proxy"
+            "no other In copy is routed by every live proxy"
         )]
     );
     client.assert_done();

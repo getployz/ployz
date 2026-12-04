@@ -7,10 +7,10 @@ use clap::{Arg, ArgAction, ArgMatches, Command, ValueHint};
 use crate::cli::{Rerun, base, log_flags, machine_policy_flags, many, positional, switch, value};
 use crate::env;
 use ployz_core::{
-    BuildConcurrencyUpdate, Claim, EnvironmentValues, Hint, INGRESS_DISABLE_CAPABILITY,
-    IngressDoors, InspectRequest, ListContainersRequest, Machine, MachineId, MachineName,
-    MachineObservation, MachineTarget, MachineUpdate, PublicIpUpdate, RpcError, RpcErrorCode,
-    SelectedEndpoint, UpdateMachineRequest, op,
+    BuildConcurrencyUpdate, EnvironmentValues, Hint, IngressDoors, InspectRequest,
+    ListContainersRequest, Machine, MachineId, MachineName, MachineObservation, MachineTarget,
+    MachineUpdate, PublicIpUpdate, RpcError, RpcErrorCode, SelectedEndpoint, UpdateMachineRequest,
+    op,
 };
 
 use ployz_store::region_key;
@@ -488,24 +488,6 @@ pub(crate) async fn apply_update(
         crate::ui::hint(&Hint::Next(next.clone()));
     }
     if accepts_ingress == Some(false) {
-        let every_server_disables = client.machines().await.is_ok_and(|machines| {
-            machines.iter().all(|observed| {
-                observed.machine.runtime.claim(INGRESS_DISABLE_CAPABILITY) == Claim::Advertises
-            })
-        });
-        if !every_server_disables {
-            crate::ui::stream(format_args!(
-                "Web traffic is off on {}. Its web server keeps running until every Server is upgraded.",
-                machine.name
-            ));
-            return out.json_only(&json!({
-                "server": server_json(&machine),
-                "endpoint": seeding,
-                "public_ip_pinned": public_ip_pinned,
-                "next": next,
-                "web_server_removed": false,
-            }));
-        }
         let removed = crate::global_slot::retire_once_listed_off(
             client,
             &machine.id,
@@ -1122,8 +1104,8 @@ mod tests {
         };
 
         use ployz_core::{
-            MachineLabelKey, MachineLabelValue, MachineList, MachineUpdated, MembershipObservation,
-            OpaquePayload, RpcRequestBody, RpcResponse,
+            ContainerList, MachineLabelKey, MachineLabelValue, MachineList, MachineUpdated,
+            MembershipObservation, OpaquePayload, RpcRequestBody, RpcResponse,
         };
         use tonic::{Request, Response};
 
@@ -1207,7 +1189,7 @@ mod tests {
                     async move {
                         #[expect(
                             clippy::wildcard_enum_match_arm,
-                            reason = "server set sends only the update and the list"
+                            reason = "server set sends only the update and the lists"
                         )]
                         let response = match request.into_inner().decode_request().unwrap().body {
                             RpcRequestBody::UpdateMachine(_) => {
@@ -1216,6 +1198,9 @@ mod tests {
                             RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                                 enrollment: None,
                                 machines: vec![listed],
+                            }),
+                            RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
+                                containers: Vec::new(),
                             }),
                             other => panic!("unexpected RPC: {other:?}"),
                         };
@@ -1260,9 +1245,7 @@ mod tests {
         }
     }
 
-    async fn removed_by_turning_ingress_off(
-        capabilities: std::collections::BTreeSet<String>,
-    ) -> Vec<ployz_core::ContainerLocator> {
+    async fn removed_by_turning_ingress_off() -> Vec<ployz_core::ContainerLocator> {
         use std::sync::{Arc, Mutex};
 
         use ployz_core::{
@@ -1274,7 +1257,6 @@ mod tests {
 
         let mut off = web("machine-3", false, None, MembershipObservation::Up);
         off.machine.id = crate::global_fixtures::machine('3', "machine-3").id;
-        off.machine.runtime.capabilities = capabilities;
         let id = off.machine.id;
         let door = |hex, door: QualifiedService| {
             let mut observation = crate::global_fixtures::running_on(&off.machine, hex);
@@ -1362,20 +1344,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn turning_ingress_off_removes_the_web_server_caddy_first() {
         assert_eq!(
-            removed_by_turning_ingress_off(ployz_core::served_capabilities()).await,
+            removed_by_turning_ingress_off().await,
             [
                 ployz_core::ContainerLocator::Id(crate::global_fixtures::container_id('a')),
                 ployz_core::ContainerLocator::Id(crate::global_fixtures::container_id('c')),
             ],
         );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn turning_ingress_off_keeps_the_web_server_while_a_server_runs_an_older_release() {
-        let mut older = ployz_core::served_capabilities();
-        older.remove(ployz_core::INGRESS_DISABLE_CAPABILITY);
-
-        assert!(removed_by_turning_ingress_off(older).await.is_empty());
     }
 
     #[test]

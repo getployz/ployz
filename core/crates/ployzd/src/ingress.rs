@@ -3,7 +3,7 @@
 use ployz_core::{
     CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HttpProtocol,
     IngressHost, KeptNames, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
-    ServiceContainer, ServingContainer, route_acked_services, service_containers,
+    ServiceContainer, ServingContainer, service_containers,
 };
 use ployz_decide::caddy_load::{
     self as load, Applied, CaddyFile, Input, Probe, RouteEvidence, Through,
@@ -21,8 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     corrosion::{
         CertificateRow, ChangeWatch, ClusterContext, ClusterLink, Debounce,
-        Error as CorrosionError, IngressRouteAck, IngressRouteChange, ProxyState, ReplicatedStore,
-        Wake, WatchPolicy,
+        Error as CorrosionError, ProxyState, ReplicatedStore, Wake, WatchPolicy,
     },
     filesystem::set_ployz_group,
     reach::Reach,
@@ -56,13 +55,11 @@ use certificates::{remove_stale_certificate_files, write_certificate_files};
 use projection::{IngressProjection, prepare_directory};
 use withheld::Withheld;
 
-/// What this process's ingress has published since it started: how many writes
-/// succeeded, and the Containers the last one acked per Service. A row already in
-/// Corrosion may predate a power-off, so only these count as this Machine's acks.
+/// What this process's ingress has applied since it started.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PublishedRoutes {
+    /// How many passes have confirmed what Caddy and its Caddyfile route.
     pub(crate) count: u64,
-    pub(crate) routes: AckedCopies,
     /// What `ReadRoutedCopies` answers: a bound over what Caddy may serve, from what this
     /// process applied.
     pub(crate) evidence: RouteEvidence<QualifiedService, ContainerId>,
@@ -124,17 +121,11 @@ fn serves_nothing(
     local.all(|observation| observation.runtime.at_rest())
 }
 
-#[derive(Eq, PartialEq)]
-enum Acked {
-    Unread,
-    Read(BTreeMap<QualifiedService, Option<IngressRouteAck>>),
-}
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ProxyRow {
     Unread,
     Serving,
-    Disabled { acks_dropped: bool },
+    Disabled,
 }
 
 fn newest_local_ingress(machine: &Machine, containers: &[ServiceContainer]) -> Option<ContainerId> {
@@ -337,7 +328,6 @@ where
     // Every Caddy reload clears passive health counts and re-arms a dead upstream, so an
     // unchanged input is never reloaded.
     let mut load = CaddyLoad::Unapplied;
-    let mut rows = Acked::Unread;
     let mut proxy = ProxyRow::Unread;
     let mut reach = Reach::new(machine.id);
     // Every name this process has seen run signed. Never shrinks, so a read that misses a
@@ -382,38 +372,11 @@ where
                 ..
             }))
         );
-        if rows == Acked::Unread {
-            match replicated.acked_services_of(&machine.id).await {
-                Ok(services) => {
-                    rows = Acked::Read(
-                        services
-                            .into_iter()
-                            .map(|service| (service, None))
-                            .collect(),
-                    );
-                }
-                Err(error) => {
-                    eprintln!(
-                        "failed to read this Machine's route acks: {error}",
-                        error = ployz_core::error_chain::inline(&error),
-                    );
-                    if wait_before_retry(&shutdown).await {
-                        continue;
-                    }
-                    return Ok(());
-                }
-            }
-        }
-        let Acked::Read(rows) = &mut rows else {
-            continue;
-        };
         if proxy == ProxyRow::Unread {
             match replicated.proxy_disabled(&machine.id).await {
                 Ok(disabled) => {
                     proxy = if disabled {
-                        ProxyRow::Disabled {
-                            acks_dropped: false,
-                        }
+                        ProxyRow::Disabled
                     } else {
                         ProxyRow::Serving
                     };
@@ -446,15 +409,12 @@ where
                 let (routes, projection) =
                     next_pass(&machine, &containers, &incomplete, &rows, &reach, &kept);
                 let projection = certificates.quarantine(projection);
-                let acked_services =
-                    route_acked_services(containers.iter().map(ServiceContainer::as_observation));
                 Ok((
                     newest_local_ingress(&machine, &containers),
                     serves_nothing(&machine.id, takes_ingress, &containers),
                     served(&projection, &routes),
                     projection,
                     routes,
-                    acked_services,
                 ))
             }
             (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
@@ -462,16 +422,8 @@ where
             }
         };
         match input {
-            Ok((caddy, no_caddy, served, projection, routes, acked_services)) => {
+            Ok((caddy, no_caddy, served, projection, routes)) => {
                 let acked = acked_copies(&projection, &routes);
-                let acks: BTreeMap<_, _> = acked
-                    .iter()
-                    .filter(|(service, _)| acked_services.contains(*service))
-                    .map(|(service, containers)| {
-                        let containers = containers.clone();
-                        (service.clone(), IngressRouteAck { containers })
-                    })
-                    .collect();
                 let input = CaddyInput {
                     projection,
                     caddy,
@@ -494,17 +446,11 @@ where
                         let (path, config) = (config_file.clone(), caddy::closed_config(&machine));
                         off_runtime(move || caddy::write_config(&path, &config)).await
                     };
-                    let drop_acks = every_machine_skips_disabled_acks(&replicated).await;
-                    let wanted = ProxyRow::Disabled {
-                        acks_dropped: drop_acks,
-                    };
                     let written = match closed {
                         Err(error) => Err(error.to_string()),
-                        Ok(()) if proxy != ProxyRow::Serving && (proxy == wanted || !drop_acks) => {
-                            Ok(())
-                        }
+                        Ok(()) if proxy == ProxyRow::Disabled => Ok(()),
                         Ok(()) => replicated
-                            .publish_proxy(&machine.id, ProxyState::Disabled { drop_acks })
+                            .publish_proxy(&machine.id, ProxyState::Disabled)
                             .await
                             .map_err(|error| ployz_core::error_chain::inline(&error)),
                     };
@@ -515,27 +461,12 @@ where
                         }
                         return Ok(());
                     }
-                    proxy = wanted;
+                    proxy = ProxyRow::Disabled;
                     settle(&route_publishes, &AckedCopies::new());
-                    let published = if drop_acks {
-                        rows.clear();
-                        Some(BTreeMap::new())
-                    } else {
-                        let published = acks
-                            .iter()
-                            .map(|(service, ack)| (service.clone(), ack.containers.clone()))
-                            .collect();
-                        publish_route_acks(&replicated, &machine.id, rows, acks)
-                            .await
-                            .then_some(published)
-                    };
                     route_publishes.send_modify(|publishes| {
                         publishes.addresses = Some(BTreeMap::new());
                         publishes.with_door = Some(BTreeMap::new());
-                        if let Some(published) = published {
-                            publishes.count += 1;
-                            publishes.routes = published;
-                        }
+                        publishes.count += 1;
                     });
                     reach.keep(routes);
                     if changes.next().await == Wake::Shutdown {
@@ -543,7 +474,7 @@ where
                     }
                     continue;
                 }
-                if matches!(proxy, ProxyRow::Disabled { .. }) {
+                if proxy == ProxyRow::Disabled {
                     match replicated
                         .publish_proxy(&machine.id, ProxyState::Serving)
                         .await
@@ -714,16 +645,7 @@ where
                     return Ok(());
                 }
                 settle(&route_publishes, &confirmed);
-                let published = acks
-                    .iter()
-                    .map(|(service, ack)| (service.clone(), ack.containers.clone()))
-                    .collect();
-                if publish_route_acks(&replicated, &machine.id, rows, acks).await {
-                    route_publishes.send_modify(|publishes| {
-                        publishes.count += 1;
-                        publishes.routes = published;
-                    });
-                }
+                route_publishes.send_modify(|publishes| publishes.count += 1);
                 reach.keep(routes);
             }
             Err(error) => {
@@ -868,54 +790,6 @@ fn dials(
             (!addresses.is_empty()).then(|| (service.clone(), addresses))
         })
         .collect()
-}
-
-async fn every_machine_skips_disabled_acks(replicated: &ReplicatedStore) -> bool {
-    replicated
-        .machines()
-        .await
-        .is_ok_and(|machines| crate::route_acks::every_machine_skips_disabled_acks(&machines))
-}
-
-async fn publish_route_acks(
-    replicated: &ReplicatedStore,
-    machine_id: &MachineId,
-    acked: &mut BTreeMap<QualifiedService, Option<IngressRouteAck>>,
-    acks: BTreeMap<QualifiedService, IngressRouteAck>,
-) -> bool {
-    let mut changes: BTreeMap<_, _> = acked
-        .keys()
-        .filter(|service| !acks.contains_key(*service))
-        .map(|service| (service.clone(), IngressRouteChange::Delete))
-        .collect();
-    for (service, ack) in &acks {
-        if acked.get(service).and_then(Option::as_ref) != Some(ack) {
-            changes.insert(service.clone(), IngressRouteChange::Upsert(ack.clone()));
-        }
-    }
-    match replicated
-        .publish_ingress_routes(machine_id, &changes)
-        .await
-    {
-        Ok(()) => {
-            *acked = acks
-                .into_iter()
-                .map(|(service, ack)| (service, Some(ack)))
-                .collect();
-            true
-        }
-        Err(error) => {
-            // The write may have committed anyway, so the next pass rewrites or deletes these rows.
-            for service in changes.into_keys() {
-                acked.insert(service, None);
-            }
-            tracing::warn!(
-                error = %ployz_core::error_chain::inline(&error),
-                "failed to publish ingress route acks, retrying next pass"
-            );
-            false
-        }
-    }
 }
 
 /// A failed Caddy apply, split by whether Caddy already serves the new config, and after

@@ -42,10 +42,7 @@ fn machine(name: &str, octet: u8) -> Machine {
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
         )],
-        runtime: MachineRuntime {
-            capabilities: BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
-            ..MachineRuntime::default()
-        },
+        runtime: MachineRuntime::default(),
         join_approval: None,
         build_concurrency: None,
     }
@@ -374,7 +371,6 @@ fn published(
         while !publishes.is_closed() {
             publishes.send_modify(|published| {
                 published.count += 1;
-                published.routes.clone_from(&routes);
                 published.evidence = RouteEvidence::settled(&routes);
             });
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1232,25 +1228,6 @@ async fn stale_own_row_does_not_ack() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_disabled_proxy_still_holds_back_while_a_machine_predates_disabling() {
-    let mut cluster = Cluster::new();
-    cluster.proxy.accepts_ingress = false;
-    cluster.peer.runtime = MachineRuntime::default();
-    let observed = observed(
-        &cluster.local,
-        &[&cluster.local, &cluster.peer, &cluster.proxy],
-        &[],
-        vec![cluster.old.clone(), cluster.new.clone()],
-        routes(&[
-            (&cluster.local, &[&cluster.new]),
-            (&cluster.peer, &[&cluster.new]),
-        ]),
-    );
-
-    assert!(pass(&cluster.local, observed).await.is_empty());
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_machine_whose_proxy_is_disabled_holds_nothing_back() {
     let mut cluster = Cluster::new();
     cluster.proxy.accepts_ingress = false;
@@ -1423,7 +1400,6 @@ fn rendered_from(
             tokio::time::sleep(Duration::from_millis(100)).await;
             publishes.send_modify(|published| {
                 published.count += 1;
-                published.routes.clone_from(routes);
                 published.evidence = RouteEvidence::settled(routes);
             });
         }
@@ -1514,7 +1490,6 @@ async fn waits_for_two_publishes_after_catch_up() {
     let host = FakeHost::new(&cluster.local, observed);
     let (publishes, published) = watch::channel(PublishedRoutes {
         count: 1,
-        routes: own.clone(),
         evidence: RouteEvidence::settled(&own),
         ..PublishedRoutes::default()
     });
@@ -1522,7 +1497,6 @@ async fn waits_for_two_publishes_after_catch_up() {
     let publish = || {
         publishes.send_modify(|published| {
             published.count += 1;
-            published.routes.clone_from(&own);
             published.evidence = RouteEvidence::settled(&own);
         });
     };

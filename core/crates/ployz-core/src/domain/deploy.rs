@@ -1292,7 +1292,7 @@ pub enum DeployWarning {
         /// The Machine's name when the plan knows it, else its id.
         machine: String,
     },
-    /// `machine` left a read of the proxies' route acks unanswered, and the Deploy read
+    /// `machine` left a read of the proxies' live routes unanswered, and the Deploy read
     /// again.
     RouteReadUnanswered {
         /// The Machine's name when the plan knows it, else its id. `None` is the entry

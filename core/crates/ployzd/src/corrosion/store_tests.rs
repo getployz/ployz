@@ -10,7 +10,7 @@ use super::fake_cluster::{
     QueryHold, corrosion_db, crsql_stand_ins, held_identity_store, identity_store,
 };
 use super::{
-    IngressRouteAck, IngressRouteChange, ReplicatedStore,
+    ReplicatedStore,
     store::{RuntimeOverlay, publishable_machine},
 };
 use crate::corrosion::{ApiClient, Statement};
@@ -1258,99 +1258,6 @@ async fn machine_reads_reject_document_identity_different_from_row_key() {
     let (store, task) = identity_store(db).await;
     assert!(store.machine(key.as_str()).await.is_err());
     assert!(store.machines().await.is_err());
-    task.abort();
-}
-
-#[tokio::test]
-async fn ingress_route_acks_upsert_and_delete_against_the_schema() {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("schema.sql")).unwrap();
-    let (store, task) = identity_store(db).await;
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let api = QualifiedService::parse("app/api").unwrap();
-    let web = QualifiedService::parse("app/web").unwrap();
-    let ack = |containers: &[&str]| IngressRouteAck {
-        containers: containers
-            .iter()
-            .map(|id| ContainerId::parse(id.repeat(64)).unwrap())
-            .collect(),
-    };
-    let rows = || async {
-        store
-            .api()
-            .query(Statement::new(
-                "SELECT machine_id, service_id, containers FROM ingress_routes ORDER BY service_id",
-                [],
-            ))
-            .await
-            .unwrap()
-            .rows(["machine_id", "service_id", "containers"])
-            .unwrap()
-            .into_iter()
-            .map(|row| row.map(|value| value.as_str().unwrap().to_owned()))
-            .collect::<Vec<_>>()
-    };
-
-    store
-        .publish_ingress_routes(
-            &machine,
-            &BTreeMap::from([
-                (api.clone(), IngressRouteChange::Upsert(ack(&["b", "a"]))),
-                (web.clone(), IngressRouteChange::Upsert(ack(&[]))),
-            ]),
-        )
-        .await
-        .unwrap();
-    store
-        .publish_ingress_routes(
-            &machine,
-            &BTreeMap::from([
-                (api, IngressRouteChange::Upsert(ack(&["c"]))),
-                (web, IngressRouteChange::Delete),
-            ]),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        rows().await,
-        vec![[
-            machine.to_string(),
-            "app/api".to_owned(),
-            format!("[\"{}\"]", "c".repeat(64)),
-        ]]
-    );
-    task.abort();
-}
-
-#[tokio::test]
-async fn remove_machine_deletes_route_ack() {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("schema.sql")).unwrap();
-    let (store, task) = identity_store(db).await;
-    let gone = MachineId::parse("a".repeat(32)).unwrap();
-    let kept = MachineId::parse("b".repeat(32)).unwrap();
-    let api = QualifiedService::parse("app/api").unwrap();
-    let ack = IngressRouteAck {
-        containers: [ContainerId::parse("c".repeat(64)).unwrap()].into(),
-    };
-    for machine in [&gone, &kept] {
-        store
-            .publish_ingress_routes(
-                machine,
-                &BTreeMap::from([(api.clone(), IngressRouteChange::Upsert(ack.clone()))]),
-            )
-            .await
-            .unwrap();
-    }
-
-    store.remove_machine(&gone).await.unwrap();
-
-    assert!(store.acked_services_of(&gone).await.unwrap().is_empty());
-    assert_eq!(
-        store.acked_services_of(&kept).await.unwrap(),
-        std::collections::BTreeSet::from([api])
-    );
     task.abort();
 }
 

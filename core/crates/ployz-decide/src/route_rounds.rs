@@ -1,4 +1,4 @@
-//! The rounds one Deploy run reads route acks in, for one observer.
+//! The rounds one Deploy run reads live routes in, for one observer.
 //!
 //! `RouteWatch` in `ployz`'s deploy/machine_calls/route_watch.rs keeps one [`Rounds`] per
 //! observer behind a lock and does the waiting and the reads; every decision about who

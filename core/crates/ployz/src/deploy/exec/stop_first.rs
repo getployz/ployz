@@ -433,7 +433,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
             Ok(Ran::default())
         }
         // The run already ends with its Service's publish gapped, and no In copy
-        // the gap proxy routes is acked by every proxy: the owner keeps this one In
+        // the gap proxy routes is routed by every proxy: the owner keeps this one In
         // for the next Deploy.
         Ok(Err(RotationFailure::Refused(refusal)))
             if gapped.is_some() && refusal.reason == ContainerRefusalReason::LastIn =>

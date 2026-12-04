@@ -108,7 +108,7 @@ pub enum ContainerWant {
     Out {
         container: ContainerLocator,
         /// Allow the Service to lose its last routed copy. Without it, an In copy
-        /// goes Out only while another In copy is acked by every live proxy.
+        /// goes Out only while every live proxy routes another In copy.
         allow_empty: bool,
         /// The rotation the caller read; `None` checks nothing.
         expect: Option<crate::CopyRotation>,
@@ -525,7 +525,7 @@ pub enum ContainerRefusalReason {
     ImagePullFailed,
     VolumesNotPrepared,
     NotFound,
-    /// No other In copy of the Service is acked by every live proxy.
+    /// No other In copy of the Service is routed by every live proxy.
     LastIn,
     /// A newer copy of the Service is already In.
     OlderThanIn,
