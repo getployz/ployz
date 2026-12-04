@@ -443,6 +443,7 @@ async fn pass<H: BootHost>(
     let local = host.machine_id();
     let retry_until = deadline.checked_sub(OUT_MARGIN).unwrap_or(deadline);
     let mut fetched = BTreeMap::new();
+    let mut tried = BTreeSet::new();
     let mut outs = BTreeSet::new();
     let mut backoff = ROUND_BACKOFF;
     loop {
@@ -453,15 +454,18 @@ async fn pass<H: BootHost>(
             .filter(|row| !fetched.contains_key(&row.container_id))
             .map(|row| (row.container_id, row))
             .collect::<BTreeMap<_, _>>();
-        fetched.extend(
-            join_all(rows.into_iter().map(|(container, row)| async move {
-                Some((container, confirmed(host, row, retry_until).await?))
-            }))
-            .await
-            .into_iter()
-            .flatten(),
-        );
-        let (observed, heard) = sweep(host, &route_publishes).await?;
+        if rows.keys().any(|container| !tried.contains(container)) {
+            tried.extend(rows.keys().copied());
+            fetched.extend(
+                join_all(rows.into_iter().map(|(container, row)| async move {
+                    Some((container, confirmed(host, row, retry_until).await?))
+                }))
+                .await
+                .into_iter()
+                .flatten(),
+            );
+            continue;
+        }
         decide(host, &observed, &heard, &fetched, &mut outs, sent).await;
         let left = unresolved(&local, &observed, &heard, &outs);
         if left == 0 {
@@ -479,6 +483,7 @@ async fn pass<H: BootHost>(
         );
         tokio::time::sleep(wait).await;
         backoff = (backoff * 2).min(ROUND_BACKOFF_MAX);
+        tried.clear();
     }
 }
 

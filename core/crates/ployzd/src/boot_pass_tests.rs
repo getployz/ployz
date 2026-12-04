@@ -1190,6 +1190,19 @@ async fn asks_a_silent_proxy_again_until_it_answers() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn judges_a_copy_its_proxy_confirms_only_on_a_later_sweep() {
+    let cluster = Cluster::new();
+    let observed = cluster.acked_everywhere();
+    let own = own_acks(&cluster.local, &observed);
+    let host = FakeHost::new(&cluster.local, observed);
+    host.silent.lock().unwrap().insert(cluster.proxy.id, 1);
+
+    run(host.clone(), synced(), published(own)).await;
+
+    assert_eq!(host.wants(), vec![out(&cluster.old)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_proxy_that_never_answers_keeps_the_copy_in_and_leaves_the_out_margin() {
     let cluster = Cluster::new();
     let observed = cluster.acked_everywhere();
