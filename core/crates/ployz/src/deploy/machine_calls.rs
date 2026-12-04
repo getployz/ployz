@@ -86,7 +86,22 @@ pub(crate) trait Session {
         None
     }
 
-    fn route_read_unanswered(&self, _observer: Option<&MachineId>) {}
+    fn route_read_unanswered(&self, _observer: Observer) {}
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub(crate) enum Observer {
+    Entry,
+    Machine(MachineId),
+}
+
+impl Observer {
+    pub(crate) fn machine(self) -> Option<MachineId> {
+        match self {
+            Self::Entry => None,
+            Self::Machine(machine) => Some(machine),
+        }
+    }
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
@@ -170,19 +185,15 @@ pub(crate) trait CopyLifecycle: Session {
         run: &DeploymentLogId,
         service: &QualifiedService,
     ) -> Result<HandoffsRestored, RpcError>;
-    /// Each live proxy's answer to each of `questions`, as `observer` reads them under one
-    /// membership sample: the entry Machine this client reaches when `None`. The observer
-    /// waits up to `within` for a proxy it hasn't heard since a question's wait began.
     async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         questions: &[RouteQuestion],
         within: Duration,
     ) -> Result<LiveRoutesRead, RpcError>;
-    /// `question`'s answers from one read, waiting as long as the observer will.
     async fn read_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
         let read = self
@@ -190,11 +201,9 @@ pub(crate) trait CopyLifecycle: Session {
             .await?;
         answer_of(&read, 0)
     }
-    /// One poll of a wait's `question`. A client that serves several waits at once answers
-    /// them from shared reads.
     async fn poll_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
         let read = self
@@ -204,7 +213,6 @@ pub(crate) trait CopyLifecycle: Session {
     }
 }
 
-/// The answer to the `index`th question of `read`, which a Machine answers for every one.
 pub(crate) fn answer_of(read: &LiveRoutesRead, index: usize) -> Result<RoutesRead, RpcError> {
     read.read(index).ok_or_else(|| {
         RpcError::new(
@@ -496,11 +504,11 @@ impl CopyLifecycle for Client {
 
     async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         questions: &[RouteQuestion],
         within: Duration,
     ) -> Result<LiveRoutesRead, RpcError> {
-        let target = observer.map(MachineTarget::from);
+        let target = observer.machine().as_ref().map(MachineTarget::from);
         self.call_shared::<op::ReadLiveRoutes>(
             ReadLiveRoutesRequest {
                 questions: questions.to_vec(),
@@ -887,7 +895,7 @@ impl CopyLifecycle for Approved {
 
     async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         questions: &[RouteQuestion],
         within: Duration,
     ) -> Result<LiveRoutesRead, RpcError> {

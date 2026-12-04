@@ -1,21 +1,3 @@
-//! Live route reads: each Ingress Proxy's own answer for the copies a reader names, from
-//! what its daemon applied, carried over one lane per proxy.
-//!
-//! A lane has at most one read in flight and sends only while some reader is interested:
-//! no sooner than [`POLL`] after its last read while a reader still waits on the proxy, and
-//! every [`REFRESH`] once each reader has what it needs from it, since a proxy can stop
-//! routing a copy it confirmed. A read is bounded by [`READ_BOUND`], clamped to the latest
-//! deadline among its readers. A read that never reached the proxy is sent once more
-//! through another proxy this Machine reached directly, within the same bound, and goes no
-//! further. Lanes dial through their own [`Pool`], which sends no keepalive pings, asks for
-//! no compression, and closes a connection left idle for [`IDLE`].
-//!
-//! A reader counts only the newest read its lane finished, and only when that read was sent
-//! at or after the reader's floor and asked at least the reader's question: an answer
-//! leaves out each asked copy no config routes, so a read that never asked about a copy
-//! says nothing about it. A later failure, an unknown answer or an answer from another
-//! Machine replaces an earlier answer.
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     future::Future,
@@ -40,58 +22,60 @@ use tonic::transport::{Channel, Endpoint};
 
 use crate::ingress::PublishedRoutes;
 
-/// Longest one read may take, dial, answer and relay together.
 pub(crate) const READ_BOUND: Duration = Duration::from_secs(5);
-/// Longest a dial may take, so a read that can't reach its proxy has bound left to relay.
 const DIAL_BOUND: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(200);
 const REFRESH: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(30);
-/// How long an observer keeps a wait's reader after the wait's last question.
-const KEEP: Duration = Duration::from_secs(5);
-/// The longest an observer waits for answers it hasn't heard before answering a question.
-pub(crate) const WITHIN: Duration = READ_BOUND;
+const READER_TTL: Duration = Duration::from_secs(5);
 
 pub(crate) type Question = BTreeMap<QualifiedService, Asked>;
 pub(crate) type Answer = BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>;
 
-/// A proxy to read and where its Machine API listens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Proxy {
     pub(crate) id: MachineId,
     pub(crate) address: SocketAddr,
 }
 
-/// What a reader has heard from one proxy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Heard {
-    /// The proxy answered a read that counts for this reader. `None` is unknown.
-    Answered(Option<Answer>),
-    /// No read that counts has finished.
+    Answered(Answer),
+    Unknown,
     Waiting,
-    /// The newest read since the reader's floor got no answer: the proxy wasn't reached,
-    /// didn't answer within the bound, refused, or another Machine answered.
     Failed,
 }
 
-/// A read the transport couldn't answer.
+impl Heard {
+    pub(crate) fn of(answer: Option<Answer>) -> Self {
+        answer.map_or(Self::Unknown, Self::Answered)
+    }
+
+    pub(crate) fn answered(&self) -> bool {
+        matches!(self, Self::Answered(_))
+    }
+
+    pub(crate) fn routes_in(&self, service: &QualifiedService, copy: &ContainerId) -> bool {
+        matches!(
+            self,
+            Self::Answered(answer)
+                if answer.get(service).and_then(|copies| copies.get(copy)) == Some(&Routed::In)
+        )
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum AskError {
-    /// The read never reached its target, or its connection broke: worth a relay.
     Unreached,
-    /// The target refused, or answered something undecodable.
     Unanswered,
 }
 
 pub(crate) type Reading = Pin<Box<dyn Future<Output = Result<RoutedCopies, AskError>> + Send>>;
 
-/// How a read reaches a Machine API: directly at `address`, or through the Machine at
-/// `address` to `via`. The lane bounds each read and drops it at its bound.
 pub(crate) trait Transport: Send + Sync + 'static {
     fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading;
 }
 
-/// This Machine's lanes, one per proxy any reader is waiting on.
 #[derive(Clone)]
 pub(crate) struct LiveRoutes {
     shared: Arc<Shared>,
@@ -109,7 +93,6 @@ struct Shared {
 struct Lane {
     proxy: MachineId,
     state: Mutex<LaneState>,
-    /// Wakes the lane's driver when its readers change.
     wake: Notify,
 }
 
@@ -119,8 +102,7 @@ struct LaneState {
     driving: bool,
     sent: Option<Instant>,
     newest: Option<Read>,
-    /// The newest read reached the proxy directly, so it can relay for others.
-    reached: bool,
+    reached_directly: bool,
 }
 
 struct Reader {
@@ -134,7 +116,7 @@ struct Reader {
 struct Read {
     sent: Instant,
     asked: Question,
-    answer: Option<Option<Answer>>,
+    heard: Heard,
 }
 
 impl LiveRoutes {
@@ -155,9 +137,6 @@ impl LiveRoutes {
         }
     }
 
-    /// Start asking each of `proxies` about `question`, counting only reads sent from now,
-    /// until the returned [`Watch`] drops or `deadline` passes. This Machine's own proxy
-    /// answers in process.
     pub(crate) fn watch(
         &self,
         proxies: impl IntoIterator<Item = Proxy>,
@@ -178,8 +157,6 @@ impl LiveRoutes {
     }
 }
 
-/// One reader's interest in a set of proxies. Dropping it stops its lanes' reads once no
-/// other reader needs them.
 pub(crate) struct Watch {
     shared: Arc<Shared>,
     id: u64,
@@ -191,8 +168,6 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    /// Read exactly `proxies` from now on: a proxy new to this watch counts only reads sent
-    /// from now, and one left out is no longer read for it.
     pub(crate) fn proxies(&mut self, proxies: impl IntoIterator<Item = Proxy>) {
         let proxies: BTreeMap<_, _> = proxies
             .into_iter()
@@ -228,7 +203,7 @@ impl Watch {
                             driving: false,
                             sent: None,
                             newest: None,
-                            reached: false,
+                            reached_directly: false,
                         }),
                         wake: Notify::new(),
                     })
@@ -238,7 +213,7 @@ impl Watch {
             if state.address != address {
                 state.address = address;
                 state.newest = None;
-                state.reached = false;
+                state.reached_directly = false;
             }
             state.readers.entry(self.id).or_insert_with(|| Reader {
                 floor,
@@ -257,7 +232,6 @@ impl Watch {
         }
     }
 
-    /// Keep reading until `deadline` rather than the watch's earlier one.
     pub(crate) fn extend(&mut self, deadline: Instant) {
         self.deadline = deadline;
         for lane in self.lanes.values() {
@@ -268,13 +242,11 @@ impl Watch {
         }
     }
 
-    /// Resolves once some proxy may have said something new.
     pub(crate) fn changed(&self) -> impl Future<Output = ()> + Send + 'static {
         let heard = Arc::clone(&self.heard);
         async move { heard.notified().await }
     }
 
-    /// What each proxy has said so far, without waiting.
     pub(crate) fn heard(&self) -> BTreeMap<MachineId, Heard> {
         let mut heard: BTreeMap<_, _> = self
             .lanes
@@ -288,13 +260,11 @@ impl Watch {
                 .borrow()
                 .evidence
                 .answer(&self.question);
-            heard.insert(self.shared.local, Heard::Answered(answer));
+            heard.insert(self.shared.local, Heard::of(answer));
         }
         heard
     }
 
-    /// Whether this reader has what it needs from `proxy` for now. A satisfied proxy is
-    /// still read every [`REFRESH`], since it can stop routing a copy it confirmed.
     pub(crate) fn satisfied(&self, proxy: &MachineId, satisfied: bool) {
         let Some(lane) = self.lanes.get(proxy) else {
             return;
@@ -324,12 +294,14 @@ impl Lane {
         if read.sent < reader.floor {
             return Heard::Waiting;
         }
-        match &read.answer {
-            None => Heard::Failed,
-            Some(answer) if covers(&read.asked, &reader.question) => {
-                Heard::Answered(answer.clone())
+        match &read.heard {
+            Heard::Failed => Heard::Failed,
+            heard @ (Heard::Answered(_) | Heard::Unknown | Heard::Waiting)
+                if covers(&read.asked, &reader.question) =>
+            {
+                heard.clone()
             }
-            Some(_) => Heard::Waiting,
+            Heard::Answered(_) | Heard::Unknown | Heard::Waiting => Heard::Waiting,
         }
     }
 }
@@ -340,7 +312,6 @@ fn covers(asked: &Question, question: &Question) -> bool {
         .all(|(service, wanted)| asked.get(service).is_some_and(|asked| asked.covers(wanted)))
 }
 
-/// What the lane sends next, once its readers' needs say when.
 struct Next {
     at: Instant,
     deadline: Instant,
@@ -385,7 +356,7 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
                 }
             }
         };
-        let Some((answer, reached)) = finished else {
+        let Some((heard, reached)) = finished else {
             continue;
         };
         let mut state = lock(&lane.state);
@@ -395,16 +366,15 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
         state.newest = Some(Read {
             sent: now,
             asked: next.question,
-            answer,
+            heard,
         });
-        state.reached = reached;
+        state.reached_directly = reached;
         for reader in state.readers.values() {
             reader.heard.notify_one();
         }
     }
 }
 
-/// The lane's next read, or `None` once no reader is left, which ends its driver.
 fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Option<Next> {
     let mut lanes = lock(&shared.lanes);
     let mut state = lock(&lane.state);
@@ -436,55 +406,58 @@ fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Option<Next> {
     })
 }
 
-/// One read of `proxy`: its answer (`None` when it gave none), and whether it reached the
-/// proxy directly.
 async fn read(
     shared: &Shared,
     proxy: MachineId,
     address: SocketAddr,
     question: &Question,
     deadline: Instant,
-) -> (Option<Option<Answer>>, bool) {
+) -> (Heard, bool) {
     let direct = shared.transport.ask(address, None, question.clone());
     let relayed = match tokio::time::timeout_at(deadline, direct).await {
         Ok(Ok(answer)) => return (identified(proxy, answer), true),
-        Ok(Err(AskError::Unanswered)) | Err(_) => return (None, false),
+        Ok(Err(AskError::Unanswered)) | Err(_) => return (Heard::Failed, false),
         Ok(Err(AskError::Unreached)) => match relay(shared, proxy) {
-            None => return (None, false),
+            None => return (Heard::Failed, false),
             Some(relay) => {
                 let relayed = shared.transport.ask(relay, Some(proxy), question.clone());
                 tokio::time::timeout_at(deadline, relayed).await
             }
         },
     };
-    let answer = relayed.ok().and_then(Result::ok);
-    (answer.and_then(|answer| identified(proxy, answer)), false)
+    let heard = match relayed {
+        Ok(Ok(answer)) => identified(proxy, answer),
+        Ok(Err(_)) | Err(_) => Heard::Failed,
+    };
+    (heard, false)
 }
 
-fn identified(proxy: MachineId, answer: RoutedCopies) -> Option<Option<Answer>> {
-    (answer.machine == proxy).then_some(answer.routes)
+fn identified(proxy: MachineId, answer: RoutedCopies) -> Heard {
+    if answer.machine == proxy {
+        Heard::of(answer.routes)
+    } else {
+        Heard::Failed
+    }
 }
 
-/// Another proxy whose newest read reached it directly, taken in turn across reads.
 fn relay(shared: &Shared, proxy: MachineId) -> Option<SocketAddr> {
     let lanes = lock(&shared.lanes);
-    let mut reached: Vec<_> = lanes
+    let mut relays: Vec<_> = lanes
         .values()
         .filter(|lane| lane.proxy != proxy)
         .filter_map(|lane| {
             let state = lock(&lane.state);
-            state.reached.then_some((lane.proxy, state.address))
+            state
+                .reached_directly
+                .then_some((lane.proxy, state.address))
         })
         .collect();
-    reached.sort_unstable_by_key(|(id, _)| *id);
+    relays.sort_unstable_by_key(|(id, _)| *id);
     let turn = shared.relays.fetch_add(1, Ordering::Relaxed);
-    let index = usize::try_from(turn).unwrap_or_default() % reached.len().max(1);
-    reached.get(index).map(|(_, address)| *address)
+    let index = usize::try_from(turn).unwrap_or_default() % relays.len().max(1);
+    relays.get(index).map(|(_, address)| *address)
 }
 
-/// The readers an observer keeps for the waits it answers, one per wait token, each
-/// dropped [`KEEP`] after its wait's last question. A wait's reader keeps the floor of the
-/// wait's first question, so a proxy slower than one question's window still counts later.
 #[derive(Clone)]
 pub(crate) struct Waits {
     live: LiveRoutes,
@@ -495,8 +468,7 @@ pub(crate) struct Waits {
 #[derive(Default)]
 struct Kept {
     waits: HashMap<u64, KeptWait>,
-    /// The reader each copy's Out reads through, so a resent Out keeps its reads.
-    outs: HashMap<ContainerId, u64>,
+    readers_by_out: HashMap<ContainerId, u64>,
     next: u64,
     sweeping: bool,
 }
@@ -517,8 +489,6 @@ impl Waits {
         }
     }
 
-    /// What each of `proxies` has said about each question, waiting up to `within` for
-    /// any that hasn't said anything yet, with the token each wait sends next.
     pub(crate) async fn read(
         &self,
         questions: Vec<RouteQuestion>,
@@ -533,9 +503,6 @@ impl Waits {
         .await
     }
 
-    /// What `proxies` have said about `asked` of `copy`'s Service for its Out, waiting up
-    /// to [`WITHIN`] until `done` holds. A resent Out of `copy` reads through the same
-    /// reader while it is kept, so a proxy slower than one Out still counts for the next.
     pub(crate) async fn read_out(
         &self,
         copy: ContainerId,
@@ -546,7 +513,7 @@ impl Waits {
     ) -> BTreeMap<MachineId, Heard> {
         let token = {
             let kept = lock(&self.kept);
-            kept.outs.get(&copy).map(|reader| RouteToken {
+            kept.readers_by_out.get(&copy).map(|reader| RouteToken {
                 observer: self.observer,
                 reader: *reader,
             })
@@ -558,7 +525,7 @@ impl Waits {
             satisfied: BTreeSet::new(),
         };
         let Some((token, heard)) = self
-            .read_until(vec![question], proxies, WITHIN, |heard| {
+            .read_until(vec![question], proxies, READ_BOUND, |heard| {
                 heard.iter().all(&done)
             })
             .await
@@ -566,11 +533,10 @@ impl Waits {
         else {
             return BTreeMap::new();
         };
-        lock(&self.kept).outs.insert(copy, token.reader);
+        lock(&self.kept).readers_by_out.insert(copy, token.reader);
         heard
     }
 
-    /// As [`Self::read`], waiting until `done` holds for what each question has heard.
     async fn read_until(
         &self,
         questions: Vec<RouteQuestion>,
@@ -580,7 +546,7 @@ impl Waits {
     ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
         let readers: Vec<u64> = {
             let mut kept = lock(&self.kept);
-            let until = Instant::now() + KEEP;
+            let until = Instant::now() + READER_TTL;
             let readers = questions
                 .into_iter()
                 .map(|question| self.keep(&mut kept, question, proxies, until))
@@ -591,7 +557,7 @@ impl Waits {
             }
             readers
         };
-        let end = Instant::now() + within.min(WITHIN);
+        let end = Instant::now() + within.min(READ_BOUND);
         loop {
             let (heard, changed): (Vec<_>, Vec<_>) = {
                 let kept = lock(&self.kept);
@@ -630,7 +596,6 @@ impl Waits {
         }
     }
 
-    /// The reader `question` asks through, kept or made, reading `proxies` until `until`.
     fn keep(
         &self,
         kept: &mut Kept,
@@ -683,15 +648,18 @@ impl Waits {
         reader
     }
 
-    /// Drop each reader its wait stopped asking through, and end once none is kept.
     async fn sweep(self) {
         loop {
             let next = {
                 let mut kept = lock(&self.kept);
                 let now = Instant::now();
                 kept.waits.retain(|_, wait| now < wait.until);
-                let Kept { waits, outs, .. } = &mut *kept;
-                outs.retain(|_, reader| waits.contains_key(reader));
+                let Kept {
+                    waits,
+                    readers_by_out,
+                    ..
+                } = &mut *kept;
+                readers_by_out.retain(|_, reader| waits.contains_key(reader));
                 if kept.waits.is_empty() {
                     kept.sweeping = false;
                     return;
@@ -700,7 +668,7 @@ impl Waits {
                     .values()
                     .map(|wait| wait.until)
                     .min()
-                    .unwrap_or(now + KEEP)
+                    .unwrap_or(now + READER_TTL)
             };
             tokio::time::sleep_until(next).await;
         }
@@ -713,8 +681,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The lanes' own connections to Machine APIs, apart from the router's, which ping while
-/// idle and never close.
 #[derive(Clone, Default)]
 pub(crate) struct Pool {
     inner: Arc<Mutex<PoolState>>,
@@ -724,29 +690,27 @@ pub(crate) struct Pool {
 struct PoolState {
     channels: HashMap<SocketAddr, Pooled>,
     sweeping: bool,
-    dialed: u64,
+    next_generation: u64,
 }
 
 struct Pooled {
     channel: Channel,
-    /// Tells a lease of an evicted connection from one of the connection that replaced it.
-    dial: u64,
+    generation: u64,
     leases: usize,
     idle_since: Instant,
 }
 
-/// A channel out of the pool; the connection counts as idle only once no lease holds it.
 struct Lease {
     pool: Pool,
     address: SocketAddr,
-    dial: u64,
+    generation: u64,
     channel: Channel,
 }
 
 impl Pool {
     fn lease(&self, address: SocketAddr) -> Result<Lease, tonic::transport::Error> {
         let mut state = lock(&self.inner);
-        let dial = state.dialed;
+        let generation = state.next_generation;
         let pooled = match state.channels.entry(address) {
             std::collections::hash_map::Entry::Occupied(pooled) => pooled.into_mut(),
             std::collections::hash_map::Entry::Vacant(vacant) => {
@@ -755,15 +719,15 @@ impl Pool {
                     .connect_lazy();
                 vacant.insert(Pooled {
                     channel,
-                    dial,
+                    generation,
                     leases: 0,
                     idle_since: Instant::now(),
                 })
             }
         };
         pooled.leases += 1;
-        let (channel, dial) = (pooled.channel.clone(), pooled.dial);
-        state.dialed += 1;
+        let (channel, generation) = (pooled.channel.clone(), pooled.generation);
+        state.next_generation += 1;
         if !state.sweeping {
             state.sweeping = true;
             tokio::spawn(self.clone().sweep());
@@ -771,17 +735,15 @@ impl Pool {
         Ok(Lease {
             pool: self.clone(),
             address,
-            dial,
+            generation,
             channel,
         })
     }
 
-    /// Drop the connection to `address`, so the next read dials again.
     fn evict(&self, address: SocketAddr) {
         lock(&self.inner).channels.remove(&address);
     }
 
-    /// Close each connection idle for [`IDLE`], and end once the pool is empty.
     async fn sweep(self) {
         loop {
             let next = {
@@ -815,7 +777,7 @@ impl Pool {
 impl Drop for Lease {
     fn drop(&mut self) {
         if let Some(pooled) = lock(&self.pool.inner).channels.get_mut(&self.address)
-            && pooled.dial == self.dial
+            && pooled.generation == self.generation
         {
             pooled.leases = pooled.leases.saturating_sub(1);
             pooled.idle_since = Instant::now();
@@ -823,15 +785,13 @@ impl Drop for Lease {
     }
 }
 
-/// Evicts its connection unless the read finished: a read dropped at its bound may sit on
-/// a connection that died silently, which nothing else would notice without pings.
-struct Unfinished<'pool> {
+struct EvictUnlessFinished<'pool> {
     pool: &'pool Pool,
     address: SocketAddr,
     finished: bool,
 }
 
-impl Drop for Unfinished<'_> {
+impl Drop for EvictUnlessFinished<'_> {
     fn drop(&mut self) {
         if !self.finished {
             self.pool.evict(self.address);
@@ -844,7 +804,7 @@ impl Transport for Pool {
         let pool = self.clone();
         Box::pin(async move {
             let lease = pool.lease(address).map_err(|_| AskError::Unreached)?;
-            let mut unfinished = Unfinished {
+            let mut unfinished = EvictUnlessFinished {
                 pool: &pool,
                 address,
                 finished: false,
@@ -879,8 +839,6 @@ impl Transport for Pool {
     }
 }
 
-/// Proxies a test answers by address, each from the routes it published. Any other
-/// address goes unanswered.
 #[cfg(test)]
 pub(crate) struct Published(
     pub(crate) BTreeMap<SocketAddr, (MachineId, watch::Receiver<PublishedRoutes>)>,

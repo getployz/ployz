@@ -1,8 +1,3 @@
-//! Three real Machine API handlers over one fake Corrosion cluster, each on its own
-//! fake Docker. The tests write membership by hand, and what each proxy routes too
-//! unless they run the real Ingress watchers; every Container row reaches the cluster
-//! through the real observation publisher.
-
 #![expect(clippy::indexing_slicing, reason = "JSON fixture reads")]
 
 use crate::progress::Answered as _;
@@ -61,7 +56,6 @@ struct Node {
     runtime: ContainerRuntime,
     fake: FakeDocker,
     row: Machine,
-    /// What this Machine's proxy answers its peers' route reads with.
     routes: watch::Sender<PublishedRoutes>,
 }
 
@@ -373,7 +367,6 @@ impl Fleet {
         }
     }
 
-    /// `index`'s proxy routes exactly `containers` of `service` from now on.
     fn ack(&self, index: usize, service: &QualifiedService, containers: &[ContainerId]) {
         self.node(index).routes.send_modify(|published| {
             let mut routes = match &published.evidence {
@@ -481,13 +474,10 @@ impl Fleet {
         id
     }
 
-    /// `service`'s routes as `index` reads them, with no proxy answering.
     async fn read_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
         self.read_live_routes(index, service, None).await
     }
 
-    /// `service`'s routes as `index` reads them, each proxy answering from what it
-    /// published when `ingress` runs, and none answering without it.
     async fn read_live_routes(
         &self,
         index: usize,
@@ -1582,8 +1572,6 @@ async fn in_write_rechecks_that_the_copy_runs() {
     assert_eq!(node.rotation(a).await, CopyRotation::Pending);
 }
 
-/// A copy moved while the LastIn guard read its sibling rows is checked again under
-/// the turn: the read leaves the turn free, and the fence refuses the stale want.
 #[tokio::test]
 async fn a_move_after_the_pre_read_is_caught_under_the_turn() {
     let fleet = Fleet::start().await;
@@ -1627,9 +1615,6 @@ async fn last_in_ignores_a_sibling_on_a_down_machine() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
-/// The guard reads the routes, the routed sibling exits, and the guard admits Out.
-/// The copy set Out still runs, so a proxy keeps routing it beside its exited
-/// sibling rather than routing the exited sibling alone.
 #[tokio::test]
 async fn a_running_copy_set_out_as_its_acked_sibling_exits_stays_routed() {
     let fleet = Fleet::start().await;

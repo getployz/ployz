@@ -16,11 +16,11 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::CopyLifecycle;
+use super::machine_calls::Observer;
 use ployz_core::error_chain::{then_sentence, with_reason};
 pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, retries_cover};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
-/// The longest a one-off route read waits for a proxy it hasn't heard.
 pub(crate) const ROUTE_WITHIN: Duration = Duration::from_secs(5);
 /// How long a proxy may stay silent once every other proxy has confirmed a route change
 /// before its Server counts as a gap. A live proxy that missed the change still rereads
@@ -208,7 +208,7 @@ pub(crate) async fn wait_listed<C: CopyLifecycle>(
 ) -> Result<Waited, RpcError> {
     wait_listed_beside(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &Listed::of(copy),
         &BTreeSet::new(),
@@ -237,7 +237,7 @@ impl Listed {
 /// dial: nothing there writes its ack.
 pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
     gaps: &BTreeSet<MachineId>,
@@ -258,7 +258,7 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
 /// [`wait_listed_beside`] that gives up at `deadline`, for a caller whose next step shares it.
 pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
     gaps: &BTreeSet<MachineId>,
@@ -281,8 +281,6 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     .await
 }
 
-/// Read through the entry Machine, which asks every proxy itself, so a cut-off owner in
-/// the group does not stop the wait.
 pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     client: &C,
     service: &QualifiedService,
@@ -294,7 +292,7 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     }
     wait_routes(
         client,
-        None,
+        Observer::Entry,
         service,
         &copies.ids,
         |routed| routes_none(routed, &copies.ids),
@@ -316,7 +314,7 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     let copies = BTreeSet::from([copy.container_id]);
     wait_routes(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &copies,
         |routed| routes_none(routed, &copies),
@@ -333,7 +331,7 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
 )]
 async fn wait_routes<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &BTreeSet<ContainerId>,
     satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
@@ -495,7 +493,7 @@ impl Heard {
         &mut self,
         error: RpcError,
         asked: Instant,
-        observer: Option<&MachineId>,
+        observer: Observer,
         deadline: Instant,
     ) -> ControlFlow<Result<Waited, RpcError>> {
         let silence = self.silence.get_or_insert(Silence {
@@ -506,7 +504,8 @@ impl Heard {
         tracing::warn!(
             target: crate::trace::TARGET,
             observer = observer
-                .map_or_else(|| String::from("entry"), ToString::to_string)
+                .machine()
+                .map_or_else(|| String::from("entry"), |machine| machine.to_string())
                 .as_str(),
             code = error.code.as_str(),
             error = error.message.as_str(),
@@ -522,7 +521,6 @@ impl Heard {
         ControlFlow::Break(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
 
-    /// The wait's deadline passed with a read still out.
     fn out_of_time(&mut self) -> Result<Waited, RpcError> {
         self.last_waiting
             .take()
@@ -759,7 +757,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     let deadline = Instant::now() + ACK_WAIT;
     let waited = wait_listed_until(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &Listed {
             ids: listed.clone(),

@@ -11,8 +11,8 @@ use ployz_core::{
     MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
     QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
     RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode,
-    ServiceName, ServiceObservation, ServingContainer, Unacked, is_route_acked, op, routes_all,
-    routes_none, serving_containers,
+    ServiceName, ServiceObservation, ServingContainer, Unacked, op, publishes_hostname_anywhere,
+    routes_all, routes_none, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -242,7 +242,7 @@ async fn observe(
     let services = live.services().into_iter().filter(|service| {
         service.identity.namespace == *namespace
             && !serving_containers(&service.containers).is_empty()
-            && is_route_acked(
+            && publishes_hostname_anywhere(
                 service
                     .containers
                     .iter()

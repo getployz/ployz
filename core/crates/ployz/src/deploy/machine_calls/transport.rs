@@ -19,7 +19,9 @@ use crate::deploy::progress::Progress;
 use crate::image::ImageHolders;
 
 use super::route_watch::RouteWatch;
-use super::{CopyLifecycle, DeployOperations, Listed, ProxyPlacement, RedialFailure, Session};
+use super::{
+    CopyLifecycle, DeployOperations, Listed, Observer, ProxyPlacement, RedialFailure, Session,
+};
 use crate::deploy::cleanup::ACK_POLL;
 
 pub(in crate::deploy) const RESTART_WAIT: Duration = Duration::from_secs(60);
@@ -43,7 +45,7 @@ struct Redials {
 struct UnansweredReads<'a> {
     progress: &'a Progress,
     names: &'a BTreeMap<MachineId, MachineName>,
-    warned: Mutex<BTreeSet<Option<MachineId>>>,
+    warned: Mutex<BTreeSet<Observer>>,
 }
 
 impl<'a, C: Session> RestartTolerant<'a, C> {
@@ -146,10 +148,10 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
     async fn watched_routes_once(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
-        let observer = self.entry_as_none(observer);
+        let observer = self.resolved(observer);
         self.routes
             .read(observer, question, |questions| async move {
                 let seen = self.session().await;
@@ -172,27 +174,30 @@ impl<C: CopyLifecycle + Session> RestartTolerant<'_, C> {
 }
 
 impl<C: Session> RestartTolerant<'_, C> {
-    fn entry_as_none<'m>(&self, observer: Option<&'m MachineId>) -> Option<&'m MachineId> {
-        observer.filter(|machine| Some(**machine) != self.inner.entry())
+    fn resolved(&self, observer: Observer) -> Observer {
+        match observer {
+            Observer::Machine(machine) if Some(machine) == self.inner.entry() => Observer::Entry,
+            observer @ (Observer::Entry | Observer::Machine(_)) => observer,
+        }
     }
 }
 
 impl<C: Session> Session for RestartTolerant<'_, C> {
-    fn route_read_unanswered(&self, observer: Option<&MachineId>) {
+    fn route_read_unanswered(&self, observer: Observer) {
         let Some(reads) = &self.unanswered_reads else {
             return;
         };
-        let observer = self.entry_as_none(observer);
+        let observer = self.resolved(observer);
         let first = reads
             .warned
             .lock()
             .expect("unanswered reads lock")
-            .insert(observer.copied());
+            .insert(observer);
         if !first {
             return;
         }
         let machine = observer
-            .copied()
+            .machine()
             .or_else(|| self.inner.entry())
             .map(|machine| {
                 reads
@@ -206,11 +211,6 @@ impl<C: Session> Session for RestartTolerant<'_, C> {
     }
 }
 
-// Each method names its restart policy. `wait` resends while the Machine is
-// restarting, so its daemon side must converge on a resend. `once` sends one
-// time and names why a resend is unsafe. `watched` answers from the run's shared
-// route rounds once, as the wait polling them reads again on its own. A row without a
-// policy does not parse.
 macro_rules! restart_policy {
     ($($trait:ident { $($policy:ident $(($reason:literal))? fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* })*) => {
         $(
@@ -247,9 +247,9 @@ restart_policy! {
         wait fn ensure_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<EnsuredContainer, RpcError>;
         wait fn inspect_container(&self, machine_id: &MachineId, container_id: &ContainerId) -> Result<ContainerDetails, RpcError>;
         wait fn restore_and_fence_handoff(&self, machine_id: &MachineId, run: &DeploymentLogId, service: &QualifiedService) -> Result<HandoffsRestored, RpcError>;
-        wait fn read_live_routes(&self, observer: Option<&MachineId>, questions: &[RouteQuestion], within: Duration) -> Result<LiveRoutesRead, RpcError>;
-        wait fn read_routes(&self, observer: Option<&MachineId>, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
-        watched fn poll_routes(&self, observer: Option<&MachineId>, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
+        wait fn read_live_routes(&self, observer: Observer, questions: &[RouteQuestion], within: Duration) -> Result<LiveRoutesRead, RpcError>;
+        wait fn read_routes(&self, observer: Observer, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
+        watched fn poll_routes(&self, observer: Observer, question: &RouteQuestion) -> Result<RoutesRead, RpcError>;
     }
     DeployOperations {
         wait fn prepare_volumes(&self, machine_id: &MachineId, specs: &[ployz_core::ServiceStorageSpec]) -> Result<ployz_core::PreparedVolumes, RpcError>;

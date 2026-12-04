@@ -49,8 +49,6 @@ pub struct MachineService {
     pub(crate) grants: Arc<crate::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<crate::network::EndpointChooser>,
     pub(crate) published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
-    /// The readers this Machine keeps for route waits it answers, once it publishes routes.
-    /// This Machine's observation of its mesh path to each peer.
     pub(crate) paths: crate::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
     pub(crate) machines: Option<crate::corrosion::MachineView>,
@@ -1018,7 +1016,7 @@ impl MachineRpc for MachineService {
                     .iter()
                     .map(|machine| {
                         let routes = match heard.remove(machine) {
-                            Some(Heard::Answered(Some(mut answer))) => {
+                            Some(Heard::Answered(mut answer)) => {
                                 Some(answer.remove(&service).unwrap_or_default())
                             }
                             _ => None,

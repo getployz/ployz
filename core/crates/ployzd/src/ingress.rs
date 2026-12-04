@@ -55,13 +55,9 @@ use certificates::{remove_stale_certificate_files, write_certificate_files};
 use projection::{IngressProjection, prepare_directory};
 use withheld::Withheld;
 
-/// What this process's ingress has applied since it started.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct PublishedRoutes {
-    /// How many passes have confirmed what Caddy and its Caddyfile route.
     pub(crate) count: u64,
-    /// What `ReadRoutedCopies` answers: a bound over what Caddy may serve, from what this
-    /// process applied.
     pub(crate) evidence: RouteEvidence<QualifiedService, ContainerId>,
     /// `None` while this process can't confirm what Caddy serves.
     pub(crate) addresses:
@@ -196,6 +192,12 @@ struct Served {
 
 type CaddyLoad = load::CaddyLoad<CaddyInput, Served>;
 type PassOutcome = load::PassOutcome<CaddyInput, Served>;
+
+struct Attempt {
+    pass: PassOutcome,
+    result: Result<(), ApplyError>,
+    settles: AckedCopies,
+}
 
 /// Certificates by file stem: those Caddy loaded last, and those it refused with its reason.
 /// A stem names one site's material, so new material for a refused site is tried again.
@@ -499,14 +501,17 @@ where
                     Some(connected) => connected,
                     None => connect().await,
                 };
-                // What the outcome confirms Caddy and its Caddyfile route, when it confirms both.
-                let (pass, result, confirmed) = match connected {
+                let Attempt {
+                    pass,
+                    result,
+                    settles,
+                } = match connected {
                     Ok(Some(admin)) => match admin.marker().await {
-                        Err(error) => (
-                            PassOutcome::Unanswered,
-                            Err(ApplyError::BeforeServing(error)),
-                            acked,
-                        ),
+                        Err(error) => Attempt {
+                            pass: PassOutcome::Unanswered,
+                            result: Err(ApplyError::BeforeServing(error)),
+                            settles: acked,
+                        },
                         Ok(live)
                             if load.skip(
                                 &input,
@@ -515,7 +520,11 @@ where
                                 },
                             ) =>
                         {
-                            (PassOutcome::Cached { addresses: served }, Ok(()), acked)
+                            Attempt {
+                                pass: PassOutcome::Cached { addresses: served },
+                                result: Ok(()),
+                                settles: acked,
+                            }
                         }
                         Ok(_) => {
                             widen(&route_publishes, &acked);
@@ -569,7 +578,11 @@ where
                                 applied,
                                 marker_after,
                             };
-                            (pass, result, acked)
+                            Attempt {
+                                pass,
+                                result,
+                                settles: acked,
+                            }
                         }
                     },
                     Ok(None)
@@ -578,27 +591,34 @@ where
                             caddy::Closed::Yes | caddy::Closed::Unreadable
                         ) =>
                     {
-                        (
-                            PassOutcome::Unanswered,
-                            Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
+                        Attempt {
+                            pass: PassOutcome::Unanswered,
+                            result: Err(ApplyError::BeforeServing(caddy::Error::Unconfirmed(
                                 "Caddy's doors stay closed until its admin confirms a load",
                             ))),
-                            acked,
-                        )
+                            settles: acked,
+                        }
                     }
-                    // Unknown evidence writes the file again, so it settles on what the file holds.
                     Ok(None)
-                        if load.skip(&input, Through::File)
-                            && route_publishes.borrow().evidence != RouteEvidence::Unknown =>
+                        if load.skip(
+                            &input,
+                            Through::File {
+                                routes_bounded: route_publishes.borrow().evidence
+                                    != RouteEvidence::Unknown,
+                            },
+                        ) =>
                     {
                         let validated = certificates.loaded_only(&input.projection);
-                        let confirmed = acked_copies(&validated, &routes);
-                        (PassOutcome::Written { input }, Ok(()), confirmed)
+                        Attempt {
+                            pass: PassOutcome::Written { input },
+                            result: Ok(()),
+                            settles: acked_copies(&validated, &routes),
+                        }
                     }
                     Ok(None) => {
                         let validated = certificates.loaded_only(&input.projection);
-                        let confirmed = acked_copies(&validated, &routes);
-                        widen(&route_publishes, &confirmed);
+                        let settles = acked_copies(&validated, &routes);
+                        widen(&route_publishes, &settles);
                         let applied =
                             apply_caddy::<A>(&validated, &input.marker, &config_file, None).await;
                         let pass = match applied {
@@ -608,13 +628,17 @@ where
                             }
                             Ok(()) => PassOutcome::CaddyStarted,
                         };
-                        (pass, applied, confirmed)
+                        Attempt {
+                            pass,
+                            result: applied,
+                            settles,
+                        }
                     }
-                    Err(error) => (
-                        PassOutcome::Unanswered,
-                        Err(ApplyError::BeforeServing(error)),
-                        acked,
-                    ),
+                    Err(error) => Attempt {
+                        pass: PassOutcome::Unanswered,
+                        result: Err(ApplyError::BeforeServing(error)),
+                        settles: acked,
+                    },
                 };
                 let through_admin = pass.through_admin();
                 let derives_again = pass.derives_again();
@@ -644,7 +668,7 @@ where
                     }
                     return Ok(());
                 }
-                settle(&route_publishes, &confirmed);
+                settle(&route_publishes, &settles);
                 route_publishes.send_modify(|publishes| publishes.count += 1);
                 reach.keep(routes);
             }
@@ -681,8 +705,6 @@ fn next_pass(
     (pass.routes, projection)
 }
 
-/// The copies `routes` carries that Caddy serving `projection` acks: a copy that
-/// publishes a hostname its Service owns counts only where Caddy dials it.
 fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes) -> AckedCopies {
     let owned: BTreeSet<_> = projection
         .sites
@@ -709,7 +731,6 @@ fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes) -> AckedCo
         .collect()
 }
 
-/// Before a change that may leave Caddy routing `next`.
 fn widen(route_publishes: &watch::Sender<PublishedRoutes>, next: &AckedCopies) {
     route_publishes.send_if_modified(|publishes| {
         let widened = publishes.evidence.clone().widened(next);
@@ -719,7 +740,6 @@ fn widen(route_publishes: &watch::Sender<PublishedRoutes>, next: &AckedCopies) {
     });
 }
 
-/// After an outcome that leaves Caddy and the Caddyfile routing `routes`.
 fn settle(route_publishes: &watch::Sender<PublishedRoutes>, routes: &AckedCopies) {
     let settled = RouteEvidence::settled(routes);
     route_publishes.send_if_modified(|publishes| {

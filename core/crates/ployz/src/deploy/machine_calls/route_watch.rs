@@ -1,30 +1,13 @@
-//! One Deploy run's polls of proxy routes, shared by every wait polling them.
-//!
-//! A waiter asks its question as one observer reads it: a copy's owner, or the entry.
-//! Every waiter on one observer joins that observer's next round. The round sends one
-//! `ReadLiveRoutes` naming each joined question, and answers every waiter from it. So
-//! calls per poll grow with the observers waited on, not the waits.
-//!
-//! A round is sent no sooner than [`ACK_POLL`] after the observer's previous one, and
-//! never before every waiter in it joined, so each answer is a read sent after its waiter
-//! asked: as fresh as the waiter's own read would have been. The waiter that opens a
-//! round leads it, sending it from its own future, so nothing reads once no waiter is
-//! left. A leader that is dropped before its round is answered hands the round on: the
-//! waiters it led join the next round, and one of them leads.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use ployz_core::{LiveRoutesRead, MachineId, RouteQuestion, RoutesRead, RpcError};
+use ployz_core::{LiveRoutesRead, RouteQuestion, RoutesRead, RpcError};
 use ployz_decide::route_rounds::{Rounds, Step, Ticket};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::answer_of;
+use super::{Observer, answer_of};
 use crate::deploy::cleanup::ACK_POLL;
-
-/// The Machine whose replicated view a read reflects; `None` is the entry.
-type Observer = Option<MachineId>;
 
 type Batch = Arc<Result<BTreeMap<RouteQuestion, RoutesRead>, RpcError>>;
 
@@ -46,18 +29,15 @@ impl RouteWatch {
         self.observers.lock().expect("route watch lock")
     }
 
-    /// `question`'s answers as `observer` reads them, from the first round sent after this
-    /// call. `send` reads the questions one round names, when this waiter leads it.
     pub(crate) async fn read<Sent>(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         question: &RouteQuestion,
         send: impl Fn(Vec<RouteQuestion>) -> Sent,
     ) -> Result<RoutesRead, RpcError>
     where
         Sent: Future<Output = Result<LiveRoutesRead, RpcError>>,
     {
-        let observer = observer.copied();
         let ticket = self
             .rounds()
             .entry(observer)

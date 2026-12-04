@@ -26,7 +26,6 @@ use super::{
 };
 use crate::ingress::PublishedRoutes;
 
-/// How a bounded wait on a [`Watch`] ended, with what was heard by then.
 #[derive(Debug, Eq, PartialEq)]
 enum Ended {
     Done(BTreeMap<MachineId, Heard>),
@@ -35,8 +34,6 @@ enum Ended {
 }
 
 impl Watch {
-    /// Wait until `done` holds for what was heard, the watch's deadline passes, or
-    /// `cancel` fires, whichever comes first.
     async fn until(
         &self,
         mut done: impl FnMut(&BTreeMap<MachineId, Heard>) -> bool,
@@ -63,10 +60,8 @@ impl Watch {
 #[derive(Clone)]
 enum Mode {
     Answers,
-    /// Not reachable directly; a relay reaches it.
     Unreached,
     Hangs,
-    /// Answers once the test adds a permit.
     Gated(Arc<Semaphore>),
 }
 
@@ -252,7 +247,7 @@ fn lanes(fake: &Fake) -> (LiveRoutes, MachineId, watch::Sender<PublishedRoutes>)
 }
 
 fn answered_in(heard: &Heard, copies: &[u8]) -> bool {
-    let Heard::Answered(Some(answer)) = heard else {
+    let Heard::Answered(answer) = heard else {
         return false;
     };
     copies
@@ -448,7 +443,7 @@ async fn a_later_failure_or_another_machine_s_answer_replaces_an_answer() {
         fake.routes = None;
     });
     let Ended::Done(heard) = watch
-        .until(|heard| heard[&proxy.id] == Heard::Answered(None), &cancel)
+        .until(|heard| heard[&proxy.id] == Heard::Unknown, &cancel)
         .await
     else {
         panic!("an unknown answer replaces the confirmation");

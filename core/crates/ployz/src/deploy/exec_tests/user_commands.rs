@@ -97,7 +97,7 @@ impl CopyLifecycle for Recording {
 
     async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         questions: &[ployz_core::RouteQuestion],
         within: std::time::Duration,
     ) -> Result<ployz_core::LiveRoutesRead, RpcError> {

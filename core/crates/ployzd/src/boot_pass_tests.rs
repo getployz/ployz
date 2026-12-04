@@ -20,7 +20,7 @@ use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed, Peers, run};
 use crate::{
     corrosion::{Error as CorrosionError, ReplicatedObservations},
     ingress::PublishedRoutes,
-    live_routes::Question,
+    live_routes::{Heard, Question},
     machine::LocalMachineError,
     route_acks::{Membership, required_ackers},
 };
@@ -88,7 +88,6 @@ fn copy(suffix: u8, machine: &Machine, r#gen: u64) -> ContainerObservation {
     .unwrap()
 }
 
-/// The copies of `api` each Machine's proxy routes.
 type Routes = BTreeMap<MachineId, BTreeSet<ContainerId>>;
 
 fn routes(routing: &[(&Machine, &[&ContainerObservation])]) -> Routes {
@@ -101,7 +100,6 @@ fn routes(routing: &[(&Machine, &[&ContainerObservation])]) -> Routes {
         .collect()
 }
 
-/// What the store holds, and what each proxy routes.
 #[derive(Clone)]
 struct View {
     observed: Observed,
@@ -198,9 +196,7 @@ struct FakeHost {
     /// The views the store gives, in order; the last one stays.
     observed: Arc<Mutex<VecDeque<View>>>,
     reads: Arc<Mutex<usize>>,
-    /// What each proxy routes in the view read last.
     routes: Arc<Mutex<Routes>>,
-    /// How many more route reads each proxy leaves unanswered.
     silent: Arc<Mutex<BTreeMap<MachineId, usize>>>,
     /// What each owner answers for its Containers; a Container missing here gets no answer.
     answers: BTreeMap<ContainerId, ContainerObservation>,
@@ -307,7 +303,10 @@ impl BootHost for FakeHost {
                             .filter(|copy| *service == api() && asked.names(copy))
                             .map(|copy| (*copy, Routed::In))
                             .collect();
-                        (*proxy, Some(routed))
+                        (
+                            *proxy,
+                            Heard::Answered(BTreeMap::from([(service.clone(), routed)])),
+                        )
                     })
                     .collect();
                 (service.clone(), answers)
@@ -349,8 +348,6 @@ impl BootHost for FakeHost {
     }
 }
 
-/// What this Machine's ingress routes per Service in `view`, as a process that
-/// published after catch-up would have it.
 fn own_acks(local: &Machine, view: &View) -> BTreeMap<QualifiedService, BTreeSet<ContainerId>> {
     view.routes
         .get(&local.id)
@@ -962,7 +959,7 @@ fn counts_a_copy_whose_newest_sibling_went_unconfirmed_as_unjudged() {
             .iter()
             .map(|(proxy, routed)| {
                 let routed = routed.iter().map(|copy| (*copy, Routed::In)).collect();
-                (*proxy, Some(routed))
+                (*proxy, Heard::Answered(BTreeMap::from([(api(), routed)])))
             })
             .collect(),
     )]);

@@ -129,11 +129,8 @@ pub fn proxy_routes(
         .collect()
 }
 
-/// Whether `service` has a Service Container in this view, in any rotation, whose spec
-/// publishes an Ingress Hostname, so a copy of it counts only once each live proxy routes
-/// it.
 #[must_use]
-pub fn is_route_acked<'view>(
+pub fn publishes_hostname_anywhere<'view>(
     view: impl IntoIterator<Item = &'view ContainerObservation>,
     service: &QualifiedService,
 ) -> bool {

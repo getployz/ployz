@@ -1126,7 +1126,6 @@ async fn a_failed_caddy_load_settles_no_routes() {
         .expect("failed load was not retried")
         .unwrap();
     assert_eq!(*attempts.borrow(), 2);
-    // The retry is held, so only the failed load could have settled the routes yet.
     assert_eq!(
         published.borrow().count,
         0,
@@ -2622,7 +2621,6 @@ fn no_down() -> std::future::Ready<Result<BTreeSet<MachineId>, CorrosionError>> 
     std::future::ready(Ok(BTreeSet::new()))
 }
 
-/// What `published` says the proxy routes of `app/api`, `None` while unknown.
 fn api_routes(published: &PublishedRoutes) -> Option<BTreeMap<ContainerId, Routed>> {
     let api = QualifiedService::parse("app/api").unwrap();
     published
@@ -2631,7 +2629,6 @@ fn api_routes(published: &PublishedRoutes) -> Option<BTreeMap<ContainerId, Route
         .map(|mut answer| answer.remove(&api).unwrap_or_default())
 }
 
-/// Waits until the proxy settles on routing exactly `routed` of `app/api`.
 async fn settles_on(
     published: &mut watch::Receiver<PublishedRoutes>,
     routed: &[&ContainerObservation],
@@ -2649,7 +2646,6 @@ async fn settles_on(
     .unwrap();
 }
 
-/// Waits until `count` passes have confirmed what Caddy and its Caddyfile route.
 async fn passes(published: &mut watch::Receiver<PublishedRoutes>, count: u64) {
     timeout(
         Duration::from_secs(5),
@@ -3305,9 +3301,9 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
             proxy_disabled(state) == Some(false)
         })
         .await;
+    let queried = state.container_queries();
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    // real-wait: proves no route settles across the watcher's real 1 s retry
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    state.wait_for_container_queries(queried + 2).await;
 
     assert_eq!(
         published.borrow().count,
@@ -3371,8 +3367,6 @@ async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// Holds each load, once Caddy took it, until the test adds a permit; and each probe's
-/// read of Caddy's certificates the same way.
 #[derive(Clone)]
 struct HeldAdmin {
     inner: RefusingAdmin,

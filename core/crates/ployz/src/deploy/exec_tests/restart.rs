@@ -921,7 +921,7 @@ async fn route_reads_out_when_the_entry_session_closes_share_one_failed_redial()
     let reads = futures_util::future::join_all(
         observers
             .iter()
-            .map(|observer| tolerant.poll_routes(Some(observer), &question)),
+            .map(|observer| tolerant.poll_routes(Observer::Machine(*observer), &question)),
     )
     .await;
 

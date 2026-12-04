@@ -69,12 +69,10 @@ impl Ackers {
 pub(crate) struct Membership {
     pub(crate) ackers: Ackers,
     pub(crate) down: BTreeSet<MachineId>,
-    /// Where each named acker's Machine API listens.
     pub(crate) addresses: BTreeMap<MachineId, ManagementAddress>,
 }
 
 impl Membership {
-    /// The named ackers' proxies, to read their live routes.
     pub(crate) fn proxies(&self) -> Vec<Proxy> {
         self.addresses
             .iter()
@@ -105,8 +103,6 @@ pub(crate) async fn sample_ackers(
     required_ackers(machines, disabled, local, states.as_ref())
 }
 
-/// The Machines a proxy drops from its routes, the same Down set `ReadLiveRoutes`
-/// and the LastIn guard read.
 pub(crate) async fn load_down(
     machines: &MachineView,
     admin: &AdminClient,

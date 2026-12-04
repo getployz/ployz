@@ -18,7 +18,7 @@ use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
     CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, MachineId,
-    QualifiedService, ResolvedServiceSpec, Routed, RunRotation, RunTarget, SlotKey,
+    QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
 use ployz_decide::rotation::{Checked, RotationWant, decide};
@@ -62,8 +62,6 @@ enum HandoffWrite {
     },
 }
 
-/// What the LastIn guard read before the turn: each live proxy's answer about the
-/// copies it may keep In instead, and those copies.
 struct RouteReads {
     heard: BTreeMap<MachineId, Heard>,
     membership: Membership,
@@ -661,9 +659,6 @@ impl LocalMachine {
         .collect()
     }
 
-    /// Asks every live proxy which of the other In copies it routes, waiting up to
-    /// [`crate::live_routes::WITHIN`] for one that every proxy routes In. A resent Out
-    /// of the same copy keeps reading through the same reader.
     async fn routed(&self, copy: &CopyState) -> Result<RouteReads, Error> {
         let replicated = self.replicated()?;
         let (observed, membership) = tokio::try_join!(
@@ -713,7 +708,9 @@ impl LocalMachine {
                                 membership
                                     .ackers
                                     .unacked(|proxy| {
-                                        routes_in(heard, proxy, &copy.service, candidate)
+                                        heard.get(proxy).is_some_and(|heard| {
+                                            heard.routes_in(&copy.service, candidate)
+                                        })
                                     })
                                     .is_empty()
                             })
@@ -730,11 +727,6 @@ impl LocalMachine {
         })
     }
 
-    /// Refuse In to Out unless every live proxy answered that it routes another In copy
-    /// of the Service In. A Machine list that is only partly replicated never passes, and a copy
-    /// on a Down Machine serves no one. A copy on another Machine counts only if its
-    /// owner answers that it is In and not leaving; one that doesn't answer counts as
-    /// gone, so the copy stays In.
     async fn last_in(
         &self,
         copy: &CopyState,
@@ -804,9 +796,11 @@ impl LocalMachine {
         let unacked = siblings
             .iter()
             .map(|sibling| {
-                membership
-                    .ackers
-                    .unacked(|proxy| routes_in(&heard, proxy, &copy.service, sibling))
+                membership.ackers.unacked(|proxy| {
+                    heard
+                        .get(proxy)
+                        .is_some_and(|heard| heard.routes_in(&copy.service, sibling))
+                })
             })
             .min_by_key(Vec::len)
             .unwrap_or_default();
@@ -875,21 +869,6 @@ impl LocalMachine {
             })
             .collect())
     }
-}
-
-/// Whether `proxy` answered that it routes `copy` of `service` In. An unanswered, unknown
-/// or possible route confirms nothing.
-fn routes_in(
-    heard: &BTreeMap<MachineId, Heard>,
-    proxy: &MachineId,
-    service: &QualifiedService,
-    copy: &ContainerId,
-) -> bool {
-    matches!(
-        heard.get(proxy),
-        Some(Heard::Answered(Some(answer)))
-            if answer.get(service).and_then(|copies| copies.get(copy)) == Some(&Routed::In)
-    )
 }
 
 fn created_by(deployment: Option<&DeploymentLogId>, run: Option<&DeploymentLogId>) -> bool {

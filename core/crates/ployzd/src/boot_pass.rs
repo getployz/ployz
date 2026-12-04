@@ -1,12 +1,3 @@
-//! Once per daemon start, set Out each In copy on this Machine that a Deploy
-//! would make anew, or that its Service has more of than it asks for, beside the
-//! newest In copies every live proxy routes. A Machine
-//! powered off during a Deploy comes back with its old copy In, and proxies would
-//! route it again. The pass decides only after this Machine has caught up with a
-//! peer's store and its own ingress has published since, and it never stops a
-//! Container. It asks the proxies only about Services with a local In copy that a
-//! newer In sibling may supersede, so a quiet boot reads no routes.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -18,7 +9,7 @@ use futures_util::future::join_all;
 use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerObservation, ContainerWant,
     CopyRotation, EnsuredContainer, Gen, MACHINE_API_PORT, Machine, MachineId, QualifiedService,
-    ResolvedServiceSpec, RouteQuestion, Routed, ServiceMode,
+    ResolvedServiceSpec, RouteQuestion, ServiceMode,
 };
 use tokio::{sync::watch, time::Instant};
 
@@ -40,15 +31,10 @@ const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PEER_RETRY: Duration = Duration::from_secs(1);
 /// Retries end this long before the deadline, so the Outs they decide still go.
 const OUT_MARGIN: Duration = Duration::from_secs(30);
-/// The first wait before asking again a proxy that didn't answer; each one doubles to
-/// [`ROUND_BACKOFF_MAX`].
 const ROUND_BACKOFF: Duration = Duration::from_secs(1);
 const ROUND_BACKOFF_MAX: Duration = Duration::from_secs(8);
 
-/// Each proxy's answer per Service: the asked copies it may route, or `None` when it
-/// didn't answer or answered unknown.
-pub(crate) type Answers =
-    BTreeMap<QualifiedService, BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>>;
+pub(crate) type Answers = BTreeMap<QualifiedService, BTreeMap<MachineId, Heard>>;
 
 pub(crate) trait BootHost: Send + Sync {
     fn machine_id(&self) -> MachineId;
@@ -60,8 +46,6 @@ pub(crate) trait BootHost: Send + Sync {
         target: &BTreeMap<String, i64>,
     ) -> impl Future<Output = Result<(), CorrosionError>> + Send;
     fn observe(&self) -> impl Future<Output = Result<Observed, CorrosionError>> + Send;
-    /// What each of `membership`'s proxies but this Machine's answers about `asked`,
-    /// within [`READ_BOUND`].
     fn routes(
         &self,
         membership: &Membership,
@@ -128,9 +112,6 @@ fn serving(membership: &Membership, copy: &ContainerObservation) -> bool {
         && !membership.down.contains(&copy.machine_id)
 }
 
-/// Each local In copy whose proxies must ack, beside a newer In sibling on a live
-/// Machine: the only copies the pass asks the proxies about. A Machine list that is
-/// only partly replicated, or never read, yields nothing.
 fn pre_candidates<'a>(
     local: &MachineId,
     Observed {
@@ -157,9 +138,6 @@ fn pre_candidates<'a>(
         .collect()
 }
 
-/// Each proxy's answer about every serving copy of each pre-candidate's Service. This
-/// Machine's own answer comes from `route_publishes`, what its ingress applied since it
-/// started.
 async fn ask<H: BootHost>(
     host: &H,
     observed: &Observed,
@@ -184,29 +162,25 @@ async fn ask<H: BootHost>(
     if asked.is_empty() {
         return Answers::new();
     }
-    let own = route_publishes.borrow().evidence.answer(&asked);
+    let own = Heard::of(route_publishes.borrow().evidence.answer(&asked));
     let mut heard = host.routes(&observed.membership, asked.clone()).await;
     for service in asked.keys() {
-        let own = own
-            .as_ref()
-            .map(|own| own.get(service).cloned().unwrap_or_default());
-        heard.entry(service.clone()).or_default().insert(local, own);
+        heard
+            .entry(service.clone())
+            .or_default()
+            .insert(local, own.clone());
     }
     heard
 }
 
-/// Whether `proxy` answered that it routes `copy` In.
 fn routes_in(heard: &Answers, proxy: &MachineId, copy: &ContainerObservation) -> bool {
+    let service = copy.identity();
     heard
-        .get(&copy.identity())
+        .get(&service)
         .and_then(|routes| routes.get(proxy))
-        .and_then(Option::as_ref)
-        .is_some_and(|routed| routed.get(&copy.container_id) == Some(&Routed::In))
+        .is_some_and(|heard| heard.routes_in(&service, &copy.container_id))
 }
 
-/// Each local In copy that has a newer In sibling every live proxy routes. A
-/// Machine list that is only partly replicated, or never read, yields nothing, and
-/// a copy on a Down Machine serves no one. A proxy that didn't answer routes nothing.
 fn candidates<'a>(
     local: &MachineId,
     Observed {
@@ -258,7 +232,6 @@ fn candidates<'a>(
         .collect()
 }
 
-/// The pre-candidates left In whose Service some required proxy hasn't answered for.
 fn unresolved(
     local: &MachineId,
     observed: &Observed,
@@ -276,7 +249,7 @@ fn unresolved(
                 .unacked(|proxy| {
                     routes
                         .and_then(|routes| routes.get(proxy))
-                        .is_some_and(Option::is_some)
+                        .is_some_and(Heard::answered)
                 })
                 .is_empty()
         })
@@ -473,8 +446,7 @@ async fn pass<H: BootHost>(
     let mut outs = BTreeSet::new();
     let mut backoff = ROUND_BACKOFF;
     loop {
-        let observed = host.observe().await?;
-        let heard = ask(host, &observed, &route_publishes).await;
+        let (observed, heard) = sweep(host, &route_publishes).await?;
         let rows = candidates(&local, &observed, &heard)
             .iter()
             .flat_map(Candidate::rows)
@@ -489,10 +461,7 @@ async fn pass<H: BootHost>(
             .into_iter()
             .flatten(),
         );
-        // The fetch can take minutes, and a Deploy meanwhile may have kept this
-        // Machine's copy and retired the siblings it was ranked against.
-        let observed = host.observe().await?;
-        let heard = ask(host, &observed, &route_publishes).await;
+        let (observed, heard) = sweep(host, &route_publishes).await?;
         decide(host, &observed, &heard, &fetched, &mut outs, sent).await;
         let left = unresolved(&local, &observed, &heard, &outs);
         if left == 0 {
@@ -513,8 +482,15 @@ async fn pass<H: BootHost>(
     }
 }
 
-/// Judges the local copies on `observed` and `heard` and sets Out each one judged
-/// superseded that no earlier round set Out.
+async fn sweep<H: BootHost>(
+    host: &H,
+    route_publishes: &watch::Receiver<PublishedRoutes>,
+) -> Result<(Observed, Answers), CorrosionError> {
+    let observed = host.observe().await?;
+    let heard = ask(host, &observed, route_publishes).await;
+    Ok((observed, heard))
+}
+
 async fn decide<H: BootHost>(
     host: &H,
     observed: &Observed,
@@ -704,21 +680,7 @@ impl BootHost for DaemonHost {
             .await
             .into_iter()
             .zip(services)
-            .map(|((_, heard), service)| {
-                let routes = heard
-                    .into_iter()
-                    .map(|(proxy, heard)| {
-                        let routes = match heard {
-                            Heard::Answered(Some(mut answer)) => {
-                                Some(answer.remove(&service).unwrap_or_default())
-                            }
-                            Heard::Answered(None) | Heard::Waiting | Heard::Failed => None,
-                        };
-                        (proxy, routes)
-                    })
-                    .collect();
-                (service, routes)
-            })
+            .map(|((_, heard), service)| (service, heard))
             .collect()
     }
 

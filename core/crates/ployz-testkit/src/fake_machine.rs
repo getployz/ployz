@@ -67,11 +67,6 @@ pub struct Proxies {
 }
 
 impl Proxies {
-    /// The copies the proxy on each of `machines` routes for `service` once it sees
-    /// `copies`, every copy addressed.
-    ///
-    /// # Panics
-    /// When the lock is poisoned or an address does not fit a copy.
     pub fn read(
         &self,
         service: &QualifiedService,
@@ -117,8 +112,6 @@ impl Proxies {
     }
 }
 
-/// The answer to each of `questions` when each proxy `routes` names routes the copies it
-/// lists In, `None` for one that didn't answer, keeping only the copies a question asks.
 pub fn live_routes(
     questions: &[RouteQuestion],
     complete: bool,

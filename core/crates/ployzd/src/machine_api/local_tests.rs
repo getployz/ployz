@@ -7497,7 +7497,6 @@ mod read_live_routes {
         QualifiedService::parse("app/api").unwrap()
     }
 
-    /// `service` reading through each of `answering`'s proxies, every other unanswered.
     fn reading(
         mut service: MachineService,
         answering: BTreeMap<SocketAddr, (MachineId, watch::Receiver<PublishedRoutes>)>,

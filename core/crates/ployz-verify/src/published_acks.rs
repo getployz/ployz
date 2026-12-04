@@ -1,16 +1,5 @@
-//! How a Deploy, LastIn and the boot pass learn which copies each Ingress Proxy routes, by
-//! asking each proxy over its own lane, against proxies that restart, go Down and rejoin,
-//! stay silent, answer late or load a config in doubt.
-//!
-//! A proxy's daemon answers from `PublishedRoutes.evidence`, the `RouteEvidence` the watcher
-//! widens before a load and settles after an outcome that confirms it, and that a restart
-//! leaves unknown while Caddy keeps dialing what it loaded. A reader on one Machine reads
-//! each other proxy over a lane that has one read in flight, and its own proxy in memory.
-//! It counts a lane's newest read only if it was sent at or after the reader's floor and
-//! asked at least the reader's question. A later failure replaces an earlier answer. The
-//! answers are staggered: each is one proxy's statement at its own instant, so every
-//! guarantee here holds at the reader's judgment, for the proxies its membership sample
-//! doesn't report Down, and a proxy reported Down that rejoins may still dial what it
+//! Every guarantee here holds at the reader's judgment, for the proxies its membership
+//! sample doesn't report Down, and a proxy reported Down that rejoins may still dial what it
 //! dialed until its next pass.
 
 use std::{
@@ -24,8 +13,8 @@ use ployz_core::{
     Asked, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
     ContainerObservationParts, ContainerRuntimeObservation, CopyRotation, HealthObservation,
     MachineId, Namespace, ProxyRoutes, QualifiedService, ResolvedServiceSpec, Routed, RoutesRead,
-    ServiceContainer, carried_in_view, is_route_acked, proxy_routes, routes_all, routes_none,
-    serving_containers,
+    ServiceContainer, carried_in_view, proxy_routes, publishes_hostname_anywhere, routes_all,
+    routes_none, serving_containers,
 };
 use ployz_decide::{
     caddy_load::RouteEvidence,
@@ -50,7 +39,6 @@ const DEPENDENT_TARGET: Replica = Replica::P1;
 pub(crate) enum CopyAt {
     Old,
     New,
-    /// An earlier run's copy, stopped and Out, that the plan never saw.
     Stray,
 }
 
@@ -120,16 +108,11 @@ impl Replica {
     }
 }
 
-/// One wait or guard reading the proxies, each from its own floor.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Reader {
-    /// The run's waits at the entry, and its one-off fenced read.
     Entry,
-    /// The run's listed wait at the old copy's owner.
     Owner,
-    /// LastIn on the owner, one reader for the Out'd copy across the run's retries.
     LastIn,
-    /// The owner's boot pass.
     Boot,
 }
 
@@ -153,8 +136,6 @@ impl Reader {
     }
 }
 
-/// A lane from an observer to a proxy on another Machine. The owner reads its own proxy in
-/// memory.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum LaneAt {
     EntryP1,
@@ -222,36 +203,23 @@ const STRAY_HOLDS_THE_SKIP: &str =
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Mutation {
-    /// Waits, LastIn and the boot pass decide whether to read by what the reader's view
-    /// publishes rather than by the copies they are about.
     JudgesByView,
-    /// The run takes LastIn's first refusal.
     OutAskedOnce,
-    /// The dependency gate reads the entry's view instead of the dependent target's.
     DependencyReadAtEntry,
-    /// A restarted daemon answers that its proxy routes nothing.
     RestartAnswersEmpty,
-    /// A load in doubt answers what it tried to load.
     UnsureAsNew,
-    /// A reader counts a lane's newest read whenever it was sent and whatever it asked.
     CountsAnyRead,
-    /// The fenced read takes a copy the plan never saw as one the run brought in.
     SkipTrustsUnknownCopies,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct PublishedAcks {
     pub(crate) variant: Variant<Mutation>,
-    /// Proxy daemon restarts.
     pub(crate) restarts: u8,
-    /// Times a proxy's Machine may be reported Down, each rejoining later.
     pub(crate) downs: u8,
     pub(crate) entry_restarts: u8,
-    /// A read may get no answer.
     pub(crate) silent: bool,
-    /// A load may end in doubt.
     pub(crate) doubts: bool,
-    /// Start from a fenced retirement whose plan never saw the stray copy one proxy routes.
     pub(crate) fenced: bool,
 }
 
@@ -285,7 +253,6 @@ impl Copies {
     }
 }
 
-/// What one route read asks about the Service.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Question {
     Copies(Copies),
@@ -308,8 +275,6 @@ impl Question {
     }
 }
 
-/// What a proxy may route, by copy: `None` while unknown. The proxy's evidence, and an
-/// answer, which is its evidence for the copies asked.
 type Known = Option<[Option<Routed>; COPIES]>;
 
 fn decided(known: Known) -> RouteEvidence<QualifiedService, ContainerId> {
@@ -354,7 +319,6 @@ fn widened(evidence: Known, acked: Option<Copies>) -> Known {
     known(&decided(evidence).widened(&next))
 }
 
-/// The proxy's answer to `question`, as `ReadRoutedCopies` gives it for one Service.
 fn answer(evidence: Known, question: Question) -> Known {
     let mut answer = decided(evidence).answer(&BTreeMap::from([(service(), question.asked())]))?;
     Some(projected(answer.remove(&service()).as_ref()))
@@ -368,7 +332,6 @@ pub(crate) enum Heard {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Read {
-    /// The readers whose floor this read was sent at or after.
     fresh: u8,
     asked: Question,
     heard: Heard,
@@ -423,9 +386,7 @@ pub(crate) struct View {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Proxy {
-    /// The route the daemon carries into its next pass; `None` after a restart.
     route: Option<Copies>,
-    /// What Caddy dials on a public listener. Caddy outlives the daemon.
     dials: Copies,
     evidence: Known,
 }
@@ -438,7 +399,6 @@ pub(crate) enum Run {
     RoutedNew,
     OwnerListed,
     Refused,
-    /// The Out landed and the fenced read is out.
     Fencing,
     SentOut,
     Unlisted,
@@ -471,9 +431,7 @@ pub(crate) struct State {
     proxies: [Proxy; PROXIES],
     lanes: [Lane; LANES],
     down: [bool; PROXIES],
-    /// The membership sample's Down set when the run judged its unlisting or skip.
     judged_down: [bool; PROXIES],
-    /// What the plan's snapshot listed.
     snapshot: Copies,
     run: Run,
     boot: Boot,
@@ -493,9 +451,7 @@ pub(crate) struct State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// Caddy and its Caddyfile confirm the load.
     Settled,
-    /// No outcome confirms the load; Caddy took it or not.
     Doubt { took: bool },
 }
 
@@ -523,7 +479,6 @@ pub(crate) enum Action {
     StartDependent,
 }
 
-/// What a proxy's next pass carries, dials and confirms.
 struct Next {
     route: Option<Copies>,
     dials: Copies,
@@ -687,15 +642,13 @@ impl State {
     }
 
     fn acked_in(&self, replica: Replica) -> bool {
-        is_route_acked(&self.observed(replica), &service())
+        publishes_hostname_anywhere(&self.observed(replica), &service())
     }
 
     fn synced(&self) -> bool {
         self.views.iter().all(|view| view.copies == self.copies)
     }
 
-    /// Clears `reader`'s floor on every lane of its observer: a read already sent no longer
-    /// counts for it.
     fn floor(&mut self, reader: Reader) {
         for lane in LaneAt::ALL {
             if lane.observer() != reader.observer() {
@@ -708,8 +661,6 @@ impl State {
         }
     }
 
-    /// A read that counts for no reader says nothing to anyone: a reader that asks later
-    /// floors it. An answer still in flight only blocks its lane.
     fn forget_stale_reads(&mut self) {
         for lane in &mut self.lanes {
             if lane.newest.is_some_and(|read| read.fresh == 0) {
@@ -723,7 +674,6 @@ impl State {
         }
     }
 
-    /// Every proxy outside the Down set dials `copy`.
     fn every_live_proxy_dials(&self, copy: CopyAt) -> bool {
         ProxyAt::ALL
             .into_iter()
@@ -736,7 +686,6 @@ impl PublishedAcks {
         self.variant.proposal() == Some(mutation)
     }
 
-    /// Whether a wait or guard about `judged` at `replica` reads the proxies at all.
     fn reads(self, state: &State, replica: Replica, judged: CopyAt) -> bool {
         if self.mutated(Mutation::JudgesByView) {
             return state.acked_in(replica);
@@ -744,7 +693,6 @@ impl PublishedAcks {
         state.publishes(judged)
     }
 
-    /// What `reader` asks the proxies now, or `None` while it reads nothing.
     fn question(self, state: &State, reader: Reader) -> Option<Question> {
         let new = Question::Copies(Copies::of(NEW));
         match reader {
@@ -780,8 +728,6 @@ impl PublishedAcks {
         Reader::ALL.map(|reader| self.question(state, reader))
     }
 
-    /// What `reader` has heard from `proxy`: its answer for the Service, or `None` while
-    /// unanswered, failed or unknown.
     fn heard(
         self,
         state: &State,
@@ -804,7 +750,6 @@ impl PublishedAcks {
         }
     }
 
-    /// `reader`'s read as `ReadLiveRoutes` returns it: each proxy outside the Down set.
     fn read(self, state: &State, reader: Reader) -> RoutesRead {
         let down: BTreeSet<MachineId> = ProxyAt::ALL
             .into_iter()
@@ -860,8 +805,6 @@ impl PublishedAcks {
         state.view(at).copy(NEW).is_in()
     }
 
-    /// LastIn and the boot pass: the new copy is In, on no Machine reported Down, and, while
-    /// its old sibling publishes, every proxy not Down answered `reader` that it routes it In.
     fn new_copy_holds(self, state: &State, reader: Reader) -> bool {
         let new = state.view(OWNER).copy(NEW);
         if !new.is_in() || !state.copy(NEW).is_in() || state.is_down(ProxyAt::P2) {
@@ -885,7 +828,6 @@ impl PublishedAcks {
         state.copy(OLD).is_in() && self.new_copy_holds(state, Reader::Boot)
     }
 
-    /// The fenced read: `retries_cover` over every proxy's answer for the whole Service.
     fn fence_skips(self, state: &State) -> bool {
         let read = self.read(state, Reader::Entry);
         let planned = PlannedCopies {
@@ -961,7 +903,6 @@ impl PublishedAcks {
         (next.route, next.dials, settled(next.acked)) != (proxy.route, proxy.dials, proxy.evidence)
     }
 
-    /// Every reader of every lane has heard its proxy's current answer.
     fn heard_current(self, state: &State) -> bool {
         LaneAt::ALL.into_iter().all(|at| {
             let lane = state.lane(at);
@@ -1057,9 +998,6 @@ impl PublishedAcks {
         }
     }
 
-    /// A fenced retirement of a Service that keeps its hostname. An earlier run stopped the
-    /// stray copy and set it Out on P1; P2's view still has it In, so P2 routes and dials
-    /// it, and the entry's view, which the plan read, never had it.
     fn fenced_init(self) -> State {
         let mut state = self.init([true; COPIES], false);
         let gone = Row::Live {

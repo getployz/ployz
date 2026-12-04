@@ -7,13 +7,6 @@
 //! older config, so a Deploy reads reachable when it is not (DESIGN.md bet 8), and an
 //! answer lets an owner stop a copy Caddy still dials.
 //!
-//! Caddy restarts in place under the same id (`docker restart`), which the watcher never
-//! sees, since the replicated observation carries no start time (#2787). A started Caddy
-//! serves the Caddyfile and its marker, and drops a load it had not applied. Caddy applies
-//! a `/config/` body it read under its config lock without checking that the sender gave
-//! up, so a lost load lands at any later step, but only while Caddy still runs the config
-//! whose ETag the load's `If-Match` names.
-//!
 //! Bounds: one Machine that takes ingress, one ingress container at a time (X, replaced
 //! once by Y), two projections, one pinned certificate, one lost load in flight, Caddy
 //! events only while the watcher waits and one per wait, except the one mid-apply
@@ -90,8 +83,6 @@ enum Copies {
     New,
 }
 
-/// `PublishedRoutes.evidence` for the one Service: `None` while unknown, else what each
-/// copy may be.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct Evidence(Option<[Option<Routed>; 2]>);
 
@@ -120,13 +111,10 @@ impl Evidence {
         })))
     }
 
-    /// The watcher's `widen`, before a change that may leave Caddy routing `next`.
     fn widened(self, next: Copies) -> Self {
         Self::of(&self.decided().widened(&Self::routes(next)))
     }
 
-    /// The watcher's `settle`, after an outcome that leaves Caddy and its Caddyfile routing
-    /// `routes`.
     fn settled(routes: Copies) -> Self {
         Self::of(&RouteEvidence::settled(&Self::routes(routes)))
     }
@@ -135,7 +123,6 @@ impl Evidence {
         BTreeMap::from([((), BTreeSet::from([copies]))])
     }
 
-    /// The answer to a read of every copy, or `None` while unknown.
     fn answer(self) -> Option<BTreeMap<Copies, Routed>> {
         let mut answer = self
             .decided()
@@ -415,7 +402,6 @@ struct State {
     addresses: Option<Served>,
     marker: Option<Marker>,
     evidence: Evidence,
-    /// The last record write settled the evidence.
     settled: bool,
     unconfirmed: bool,
     /// The action that led here, so a `sometimes` can name the call or event it
@@ -488,10 +474,6 @@ impl State {
         self.pc == Pc::Wait && self.caddy.unseen.is_none()
     }
 
-    /// The answer bounds every config Caddy may run: the one it serves, a lost load that
-    /// may still land and the Caddyfile a start reads. A copy answered In is routed by each
-    /// of them and a copy left out by none. An event the watcher has not read yet excuses
-    /// nothing: a reader may ask at any step.
     fn answer_served(&self) -> bool {
         let Some(answer) = self.evidence.answer() else {
             return true;
@@ -516,7 +498,6 @@ impl State {
             })
     }
 
-    /// `widen` before a change that may leave Caddy routing `next`.
     fn widen(&mut self, next: Copies, broken: Broken) {
         self.evidence = if broken.settles_before_loading {
             Evidence::settled(next)
@@ -689,9 +670,7 @@ struct Broken {
     loads_without_if_match: bool,
     unknown_reads_as_unchanged: bool,
     skips_the_reconnect: bool,
-    /// `widen` sets the evidence to what the pass is about to load, as if it had landed.
     settles_before_loading: bool,
-    /// The record write settles the evidence on a pass that failed.
     settles_failed_passes: bool,
 }
 
@@ -1151,9 +1130,12 @@ impl CaddyLoad {
                 };
             }
             Action::Same => {
-                state.pc = if state.load.skip(&state.input(), Through::File)
-                    && state.evidence.0.is_some()
-                {
+                state.pc = if state.load.skip(
+                    &state.input(),
+                    Through::File {
+                        routes_bounded: state.evidence.0.is_some(),
+                    },
+                ) {
                     Pc::Record {
                         pass: Pass::Written {
                             input: state.input(),
@@ -2037,7 +2019,6 @@ mod tests {
         assert!(!state.answer_served());
     }
 
-    /// The answer is settled while a lost load that may still land would route otherwise.
     fn answers_past_a_lost_load(state: &State) {
         over_answers(state);
         assert!(state.caddy.pending.is_some());

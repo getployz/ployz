@@ -55,7 +55,6 @@ pub struct LocalMachine {
     /// for a key it leaves short of Full scope.
     bound: bound::BoundWork,
     published_routes: Option<tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
-    /// This Machine's reads of every proxy's live routes, shared by every waiter it answers.
     route_waits: Option<crate::live_routes::Waits>,
     /// How many calls have asked for the switch lock, which a test awaits to know a call
     /// queued behind it.
@@ -435,7 +434,6 @@ impl LocalMachine {
         self
     }
 
-    /// Read proxies through `waits` instead of the mesh.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn with_route_waits(mut self, waits: crate::live_routes::Waits) -> Self {

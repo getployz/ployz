@@ -22,7 +22,7 @@ use ployz_decide::rotation::{Checked, RotationWant, in_rotation, in_rotation_ref
 use super::*;
 use crate::deploy::cleanup::ACK_POLL;
 use crate::deploy::machine_calls::{
-    CopyLifecycle, DeployOperations, Listed, RedialFailure, Session, Unanswered,
+    CopyLifecycle, DeployOperations, Listed, Observer, RedialFailure, Session, Unanswered,
     omission_requires_observation,
 };
 use crate::deploy::machine_calls::{RESTART_POLL, RESTART_WAIT, wait_out_restart};
@@ -297,8 +297,6 @@ struct Scripted {
     /// An Out ask on this copy lands, but no reply to it, or to a resend, ever
     /// arrives.
     unanswered_out: BTreeSet<ContainerId>,
-    /// An Out ask on this copy lands, and its answer arrives once the test's own delay
-    /// ends.
     slow_out: BTreeMap<ContainerId, fn() -> tokio::time::Sleep>,
     /// An In ask on this copy lands and the copy runs, but the Machine answers
     /// with an error, as when its inspect after the write fails.
@@ -328,11 +326,7 @@ struct Scripted {
     /// reads after it leaves In; `usize::MAX` never drops it.
     withheld: BTreeMap<QualifiedService, usize>,
     lingering: Mutex<BTreeMap<ContainerId, usize>>,
-    /// Every proxy answers this Machine with the routes from before the run for this
-    /// many of its reads; its owner checks LastIn on those answers.
     lagging: Mutex<BTreeMap<MachineId, usize>>,
-    /// This Machine's store doesn't list the new copies In yet, so its owner refuses this
-    /// many Outs (LastIn) after its route reads show them routed.
     rowless: Mutex<BTreeMap<MachineId, usize>>,
     /// Route reads answer that the Machine list is not replicated in full.
     incomplete: bool,
@@ -1697,26 +1691,26 @@ impl CopyLifecycle for Scripted {
 
     async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         questions: &[RouteQuestion],
         _within: Duration,
     ) -> Result<LiveRoutesRead, RpcError> {
-        if observer.is_none() && take_one(&self.timed_out_entry_reads) {
+        if observer == Observer::Entry && take_one(&self.timed_out_entry_reads) {
             return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
         }
         if let Some(out) = &self.closed_session_reads {
             out.wait().await;
             return Err(crate::connect::closed_session_error());
         }
-        if observer.is_some() && take_one(&self.unavailable_owner_reads) {
+        if observer != Observer::Entry && take_one(&self.unavailable_owner_reads) {
             return Err(RpcError::unavailable("the owner is restarting"));
         }
-        if (observer.is_none() || observer == self.entry.as_ref())
+        if (observer == Observer::Entry || observer.machine() == self.entry)
             && take_one(&self.unavailable_entry_reads)
         {
             return Err(RpcError::unavailable("the entry Machine is restarting"));
         }
-        if observer.is_none() {
+        if observer == Observer::Entry {
             let mut blipped = self.blipped_entry_reads.lock().unwrap();
             if *blipped > 0 {
                 *blipped -= 1;
@@ -1726,7 +1720,7 @@ impl CopyLifecycle for Scripted {
                 ));
             }
         }
-        self.read_at(observer, questions).await
+        self.read_at(observer.machine().as_ref(), questions).await
     }
 }
 
@@ -2408,8 +2402,6 @@ async fn a_removal_whose_reply_a_restart_lost_is_sent_again() {
     client.assert_done();
 }
 
-/// The Out lands, but its answer comes back only after the run's deadline. The wait
-/// gives up at the deadline and counts the Out as possibly landed.
 #[tokio::test(start_paused = true)]
 async fn an_out_answered_after_its_deadline_is_given_up_at_the_deadline() {
     let machine = machine('1');

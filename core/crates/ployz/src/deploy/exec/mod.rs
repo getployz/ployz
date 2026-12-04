@@ -36,7 +36,7 @@ mod start;
 mod stop_first;
 
 use super::machine_calls::{
-    DeployOperations, MachineOperations, RestartTolerant, SlotPolicy, naming_machine,
+    DeployOperations, MachineOperations, Observer, RestartTolerant, SlotPolicy, naming_machine,
 };
 use gens::Gens;
 pub(crate) use gens::Start;
@@ -1374,7 +1374,7 @@ impl<'a> PlanFacts<'a> {
     async fn proxy_wait<C: super::machine_calls::CopyLifecycle>(
         &self,
         client: &C,
-        observer: Option<&MachineId>,
+        observer: Observer,
         service: &QualifiedService,
         brought_in: &BTreeSet<ContainerId>,
     ) -> cleanup::ProxyWait {

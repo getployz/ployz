@@ -1,21 +1,5 @@
-//! How one Deploy run's waiters share live route reads: the rounds of `RouteWatch` in
-//! `ployz`'s deploy/machine_calls/route_watch.rs, which calls
-//! `ployz_decide::route_rounds` for every decision. The model calls the same functions.
-//!
 //! Waiters wait on one of two observers, O1 and O2 (a copy's owner and the entry), for one
-//! of two Services. Each step is what one waiter's future, or the world, does:
-//!
-//! - Join (`RouteWatch::read` entering): the waiter joins its observer's open round.
-//! - Step (a wake: `Rounds::step`): it takes its round's answer, leads its round from the
-//!   start the step names, or keeps waiting. A step that changes nothing is not offered,
-//!   since `Notify` wakes a waiter only when the rounds change and the step that answers
-//!   `Wait` changed nothing.
-//! - Send (the leader's `sleep_until(start)` ending, then `Rounds::send`): the round closes
-//!   and its read goes out. The next round may go out `POLL` after this one's start.
-//! - Answer (the read returning, then `Rounds::answer`).
-//! - Tick: the clock moves on one unit, offered only while a leader sleeps toward its start.
-//! - Leave (the waiter's future dropped, then `Rounds::leave`): at any point before it
-//!   took an answer, a leader opening or mid-send included.
+//! of two Services.
 //!
 //! Out of scope: what a read returns (the answer is the read's number) and the `Notify`
 //! wiring, which `route_watch_tests.rs` covers with the tokio clock.

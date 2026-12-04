@@ -55,7 +55,6 @@ impl fmt::Debug for CertificateMaterialChange {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct CertificateMaterialPublished {}
 
-/// What a route read asks one proxy about one Service.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(
     rename_all = "snake_case",
@@ -79,7 +78,6 @@ impl<C: Ord + Clone> Asked<C> {
         }
     }
 
-    /// One question that answers both.
     #[must_use]
     pub fn joined(self, other: &Self) -> Self {
         match (self, other) {
@@ -108,7 +106,6 @@ pub struct RouteToken {
     pub reader: u64,
 }
 
-/// One wait's question in a [`ReadLiveRoutesRequest`].
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct RouteQuestion {
     /// The token an earlier answer to this wait returned. Only reads the observer sent
@@ -146,7 +143,6 @@ pub struct LiveRoutesRead {
     pub down: BTreeSet<MachineId>,
 }
 
-/// One question's answers in a [`LiveRoutesRead`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RouteAnswer {
     /// Send it with the wait's next question.
@@ -157,21 +153,16 @@ pub struct RouteAnswer {
     pub routes: BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>,
 }
 
-/// One question's answers, as a reader judges them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RoutesRead {
-    /// As [`RouteAnswer::routes`].
     pub routes: BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>,
-    /// As [`LiveRoutesRead::complete`].
     pub complete: bool,
-    /// As [`LiveRoutesRead::down`].
     pub down: BTreeSet<MachineId>,
     /// As [`RouteAnswer::token`]; `None` for a read no observer answered.
     pub token: Option<RouteToken>,
 }
 
 impl LiveRoutesRead {
-    /// The answer to the `index`th question, as one [`RoutesRead`].
     #[must_use]
     pub fn read(&self, index: usize) -> Option<RoutesRead> {
         let answer = self.answers.get(index)?;
@@ -219,7 +210,6 @@ pub struct ReadRoutedCopiesRequest {
     pub asked: BTreeMap<QualifiedService, Asked>,
 }
 
-/// One proxy's answer for the copies it was asked about.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RoutedCopies {
     /// The Machine that answered, so an answer from an address another Machine now holds

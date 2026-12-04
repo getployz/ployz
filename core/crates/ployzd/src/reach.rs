@@ -125,8 +125,6 @@ impl DownMachines {
                 self.down = Some(down);
                 true
             }
-            // A failed sample is unknown evidence, as `ReadLiveRoutes` and the LastIn
-            // guard read it, so no Machine stays filtered as Down on a stale set.
             Err(error) => {
                 eprintln!(
                     "failed to load membership for routing; routing every Machine: {error}",

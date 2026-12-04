@@ -1,11 +1,7 @@
-//! Whether a Deploy may stop a retiring copy without waiting for every proxy to drop it,
-//! because a request that reaches its fenced address fails at once and retries another.
-
 use std::collections::BTreeSet;
 
 use ployz_core::{ContainerId, Routed, RoutesRead};
 
-/// The copies of one Service the plan saw, for [`retries_cover`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlannedCopies {
     pub planned_in: BTreeSet<ContainerId>,

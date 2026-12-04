@@ -1,17 +1,3 @@
-//! What the Caddy watcher last left the Ingress Proxy serving, and what it may claim about
-//! it.
-//!
-//! `watch_caddy` in `ployzd` runs the I/O of a pass and builds a [`PassOutcome`] from what
-//! each call returned. Everything after that is here and pure: whether the next pass loads
-//! anything ([`CaddyLoad::skip`]), what the pass left Caddy serving ([`CaddyLoad::after`])
-//! and the routed addresses `ployz status` may report ([`CaddyLoad::claim`]). The verify
-//! model for the watch loop calls these same functions.
-//!
-//! `I` is one pass's input and `A` the addresses a load routes; `ployzd` passes its
-//! `CaddyInput` and routed addresses, the model passes small stand-ins.
-//!
-//! [`RouteEvidence`] is what the proxy answers `ReadRoutedCopies` from.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{Asked, Routed};
@@ -87,7 +73,7 @@ pub enum PassOutcome<I: Input, A> {
 #[derive(Clone, Copy, Debug)]
 pub enum Through<'a, M> {
     Admin { live: Option<&'a M> },
-    File,
+    File { routes_bounded: bool },
 }
 
 impl<I: Input, A> PassOutcome<I, A> {
@@ -134,15 +120,17 @@ pub enum Probe {
 impl<I: Input, A> CaddyLoad<I, A> {
     /// Caddy already serves `input`, so the pass loads nothing. Through the admin, its last
     /// load is `input`, the files hold it and Caddy still runs its marker; without, the
-    /// Caddyfile was written from it.
+    /// Caddyfile was written from it and the proxy's route evidence is bounded.
     #[must_use]
     pub fn skip(&self, input: &I, through: Through<'_, I::Marker>) -> bool {
         match (self, through) {
             (Self::Loaded { input: loaded, .. }, Through::Admin { live }) => {
                 live == Some(loaded.marker()) && loaded.serves_as(input)
             }
-            (Self::Written { input: written }, Through::File) => written.serves_as(input),
-            (Self::Loaded { .. }, Through::File)
+            (Self::Written { input: written }, Through::File { routes_bounded }) => {
+                routes_bounded && written.serves_as(input)
+            }
+            (Self::Loaded { .. }, Through::File { .. })
             | (Self::Written { .. }, Through::Admin { .. })
             | (Self::Unapplied | Self::Served { .. }, _) => false,
         }
@@ -238,11 +226,6 @@ impl<I, A: Clone + Default> CaddyLoad<I, A> {
 
 /// What the proxy may say it routes: a bound over every config its Caddy may run now and the
 /// Caddyfile a restart reads, per Service and copy. `S` names a Service and `C` a copy.
-///
-/// The watcher widens it before anything that may change what Caddy serves (a load, a
-/// Caddyfile write, certificate files) and settles it only on an outcome that confirms
-/// both the running config and the file. A probe loads configs the watcher doesn't bound,
-/// so it makes the evidence [`RouteEvidence::Unknown`] until the next confirmed outcome.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum RouteEvidence<S, C> {
     /// This process hasn't confirmed a load since it started, or a probe left Caddy
@@ -409,7 +392,9 @@ mod tests {
                     live: Some(&X.page),
                 }
             } else {
-                Through::File
+                Through::File {
+                    routes_bounded: true,
+                }
             }
         };
         for (load, through_admin, skips) in table {
@@ -424,6 +409,15 @@ mod tests {
             "the page's value is not compared"
         );
         assert!(!loaded(X).skip(&Y, through(true)));
+        assert!(
+            !Load::Written { input: X }.skip(
+                &X,
+                Through::File {
+                    routes_bounded: false
+                }
+            ),
+            "unknown route evidence rewrites the Caddyfile"
+        );
         assert!(
             !loaded(X).skip(&X, Through::Admin { live: Some(&1) }),
             "Caddy runs another load's marker"

@@ -2,7 +2,7 @@ use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
 use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
-use crate::deploy::machine_calls::MachineOperations;
+use crate::deploy::machine_calls::{MachineOperations, Observer};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
 use futures_util::FutureExt;
@@ -401,7 +401,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     };
                     let left = match cleanup::wait_listed_beside(
                         client,
-                        Some(&copy.machine_id),
+                        Observer::Machine(copy.machine_id),
                         service,
                         &judged,
                         &gaps,
@@ -462,7 +462,10 @@ pub(super) async fn publish_group<C: MachineOperations>(
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
     let mut fenced = Vec::new();
-    let proxy_wait = shared.plan.proxy_wait(client, None, service, &ids).await;
+    let proxy_wait = shared
+        .plan
+        .proxy_wait(client, Observer::Entry, service, &ids)
+        .await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
             Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
@@ -598,7 +601,7 @@ async fn unrouted<C: MachineOperations>(
 ) -> bool {
     let copies = BTreeSet::from([*container_id]);
     client
-        .read_routes(Some(machine_id), &asking(service, &copies))
+        .read_routes(Observer::Machine(*machine_id), &asking(service, &copies))
         .await
         .is_ok_and(|read| {
             read.complete
@@ -608,7 +611,6 @@ async fn unrouted<C: MachineOperations>(
         })
 }
 
-/// A one-off question about `copies` of `service`.
 fn asking(service: &QualifiedService, copies: &BTreeSet<ContainerId>) -> RouteQuestion {
     RouteQuestion {
         token: None,
@@ -621,7 +623,7 @@ fn asking(service: &QualifiedService, copies: &BTreeSet<ContainerId>) -> RouteQu
 async fn every_proxy_dropped<C: MachineOperations>(client: &C, copy: &cleanup::Copy) -> bool {
     let copies = BTreeSet::from([copy.container_id]);
     client
-        .read_routes(None, &asking(&copy.service, &copies))
+        .read_routes(Observer::Entry, &asking(&copy.service, &copies))
         .await
         .is_ok_and(|read| {
             read.complete
@@ -667,7 +669,7 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     }
     let read = client
         .read_routes(
-            Some(&copy.machine_id),
+            Observer::Machine(copy.machine_id),
             &asking(&copy.service, &BTreeSet::from([copy.container_id])),
         )
         .await
@@ -803,8 +805,15 @@ async fn wait_new_routes<C: MachineOperations>(
     let deadline = Instant::now() + cleanup::ACK_WAIT;
     let gaps = shared.plan.gaps();
     let late_gaps = {
-        let waited =
-            cleanup::wait_listed_until(client, None, service, ids, gaps, cancellation, deadline);
+        let waited = cleanup::wait_listed_until(
+            client,
+            Observer::Entry,
+            service,
+            ids,
+            gaps,
+            cancellation,
+            deadline,
+        );
         tokio::pin!(waited);
         tokio::select! {
             biased;
@@ -819,7 +828,7 @@ async fn wait_new_routes<C: MachineOperations>(
     };
     cleanup::wait_listed_until(
         client,
-        None,
+        Observer::Entry,
         service,
         ids,
         &gaps.union(&late_gaps).copied().collect(),

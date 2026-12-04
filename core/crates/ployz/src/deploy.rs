@@ -27,7 +27,7 @@ pub(crate) use machine_calls::{
     StartedReplica, StartedReplicas, answer_of, set_each,
 };
 #[cfg(test)]
-pub(crate) use machine_calls::{RedialFailure, Session};
+pub(crate) use machine_calls::{Observer, RedialFailure, Session};
 pub(crate) mod pipeline;
 mod planning;
 mod progress;

@@ -13,7 +13,7 @@ use ployz_core::{
 };
 
 use super::*;
-use crate::deploy::Session;
+use crate::deploy::{Observer, Session};
 use crate::global_fixtures::{machine, running_on};
 use crate::global_slot::retire_ingress_proxy;
 
@@ -239,12 +239,12 @@ impl CopyLifecycle for Cluster {
 
     async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
+        observer: Observer,
         questions: &[ployz_core::RouteQuestion],
         _within: std::time::Duration,
     ) -> Result<ployz_core::LiveRoutesRead, RpcError> {
         assert!(
-            observer.is_some(),
+            observer != Observer::Entry,
             "retirement reads routes through the copy's own Machine"
         );
         if let Some(cancellation) = &self.cancel_on_read {
