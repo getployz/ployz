@@ -287,7 +287,6 @@ struct Check {
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
-    /// Servers that are up but report their storage pool missing.
     pool_missing: BTreeSet<MachineId>,
 }
 

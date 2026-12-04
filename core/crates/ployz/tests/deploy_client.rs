@@ -1236,8 +1236,6 @@ async fn observing_a_server_that_answers_with_an_error_names_it_and_the_error() 
     server.abort();
 }
 
-/// A Server whose pool is missing lists none of its copies, so a removal that trusted
-/// that list would drop the Volume's record over data the pool still holds.
 #[tokio::test]
 async fn observing_a_server_whose_storage_pool_is_missing_refuses_the_removal_check() {
     use ployz_core::{DockerVolumeName, StorageReading};

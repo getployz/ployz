@@ -2386,8 +2386,6 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     assert_eq!(rpc.details.get("reason").unwrap(), "no_writer");
 }
 
-/// An up Server whose storage pool is missing may hold the only copy, so the refusal
-/// never offers to delete the Volume and start over.
 #[test]
 fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
     let (intent, physical) = lowered_echo(true);
@@ -2408,8 +2406,6 @@ fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
     assert!(!rpc.message.contains("volume rm"), "{}", rpc.message);
 }
 
-/// A Volume added again under an old name would start empty while the old one's data
-/// may sit in a missing pool.
 #[test]
 fn a_new_volume_is_not_created_while_a_pool_is_missing() {
     let (intent, physical) = lowered_echo(false);

@@ -272,7 +272,6 @@ impl<'snapshot> VolumePlan<'snapshot> {
                         operator: self.operator,
                     });
                 }
-                // A new Volume under an old name would start empty beside the old data.
                 if let Some((machine, unread @ Unread::PoolMissing)) = self.unread_storage() {
                     return Err(PlanError::CopiesUnknown {
                         name: self.authored(name).to_owned(),
@@ -301,8 +300,6 @@ impl<'snapshot> VolumePlan<'snapshot> {
         Ok(VolumeLocality::Absent)
     }
 
-    /// A Machine whose storage this Deploy could not read, so it may hold any Volume: one
-    /// that is up with its storage pool missing, else one that did not answer.
     fn unread_storage(&self) -> Option<(ployz_core::MachineName, Unread)> {
         let unread = |wanted: Unread| {
             self.snapshot.machines.iter().find_map(|machine| {
@@ -313,8 +310,6 @@ impl<'snapshot> VolumePlan<'snapshot> {
         unread(Unread::PoolMissing).or_else(|| unread(Unread::Silent))
     }
 
-    /// A Machine without its pool answers its storage read with no copies, but can't
-    /// say what storage it has.
     fn storage_unread(&self, machine: &MachineObservation) -> Option<Unread> {
         match self.snapshot.storage_capacity.get(&machine.machine.id) {
             Some(Ok(_)) if machine.storage.is_none() => Some(Unread::PoolMissing),

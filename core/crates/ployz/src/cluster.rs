@@ -573,8 +573,6 @@ impl Client {
         sought: Vec<DockerVolumeName>,
     ) -> Result<ployz_store::VolumeObservation, RpcError> {
         let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
-        // A Server without its pool lists none of its copies, so deleting by that list
-        // would drop a Volume whose data it still holds.
         if !sought.is_empty()
             && let Some(missing) = machines
                 .iter()
