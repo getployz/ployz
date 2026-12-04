@@ -322,6 +322,13 @@ it("tells a build runner why the Store refused it in Cloud's own words when the 
   expect(named.headers.get("ployz-refusal-reason")).toBe("no_build");
   expect((await named.json()).message).toContain("automatic deploy rule for its branch is on and approved");
 
+  const starting = publicErrorResponse(runnerRefusal(new StoreRefused({
+    code: "unavailable", message: "still starting run 0190abcd", details: { reason: "starting" },
+  })));
+  expect(starting.status).toBe(503);
+  expect(starting.headers.get("ployz-refusal-reason")).toBe("starting");
+  expect((await starting.json()).message).toBe("Ployz was still starting this push's builds when the run stopped waiting for them. Deploy again to build it.");
+
   const unknown = publicErrorResponse(runnerRefusal(new StoreRefused({ code: "conflict", message: "row 0190 locked", details: { reason: "locked" } })));
   expect(unknown.headers.get("ployz-refusal-reason")).toBeNull();
   expect((await unknown.json()).message).toBe("The request conflicts with the current state.");

@@ -507,3 +507,38 @@ fn a_check_in_reads_every_build_its_run_holds() {
         ["api"]
     );
 }
+
+#[tokio::test]
+async fn a_refused_check_in_carries_the_reason_cloud_names() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let stub = tokio::spawn(async move {
+        for answer in [
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 15\r\nconnection: close\r\n\r\n{\"value\":\"jwt\"}",
+            "HTTP/1.1 404 Not Found\r\nPloyz-Refusal-Reason: no_build\r\ncontent-type: application/json\r\ncontent-length: 41\r\nconnection: close\r\n\r\n{\"message\":\"No build holds this run yet\"}",
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    });
+    let oidc = Oidc {
+        url: format!("{origin}/token"),
+        token: "request".to_owned(),
+        client: client().unwrap(),
+    };
+    let error = Cloud::new(&origin)
+        .unwrap()
+        .post::<Value>(&oidc, "/api/builds/check-in", &json!({}))
+        .await
+        .unwrap_err();
+    stub.await.unwrap();
+
+    let report = error.report();
+    assert_eq!(report.code, RpcErrorCode::NotFound);
+    assert_eq!(report.details.get("reason"), Some(&json!("no_build")));
+}
