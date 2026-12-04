@@ -325,7 +325,7 @@ impl Fleet {
                 },
                 dir.join("Caddyfile"),
                 dir.join("admin.sock"),
-                None,
+                crate::ingress::caddy::CaddyHost::NoContainers,
                 {
                     let (sender, receiver) = watch::channel(PublishedRoutes::default());
                     publishes.push(receiver);

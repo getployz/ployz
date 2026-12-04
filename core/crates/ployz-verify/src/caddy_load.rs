@@ -673,6 +673,9 @@ struct Broken {
     /// The Docker check in `caddy::run`'s connect: an admin that doesn't answer reads as
     /// no Caddy though one runs.
     unreachable_admin_reads_absent: bool,
+    /// `CaddyHost::DockerUnavailable` reads as no Caddy, as `CaddyHost::NoContainers`
+    /// does.
+    unavailable_docker_reads_absent: bool,
     settles_before_loading: bool,
     settles_failed_passes: bool,
 }
@@ -728,7 +731,7 @@ const COVERAGE: &[Coverage] = &[
     },
     Coverage {
         name: "connect finds no ingress container running",
-        on: everywhere,
+        on: |model| !model.docker_unavailable,
         omit: Some(Omit::Actions(&[Action::Connect(Admin::None)])),
         reached: |_, state| state.last == Some(Action::Connect(Admin::None)),
     },
@@ -855,7 +858,7 @@ const COVERAGE: &[Coverage] = &[
     },
     Coverage {
         name: "a pass without the admin writes the Caddyfile for a stopped Caddy",
-        on: everywhere,
+        on: |model| !model.docker_unavailable,
         omit: Some(Omit::End(End::Written)),
         reached: |_, state| state.ends() == Some(End::Written),
     },
@@ -1034,6 +1037,9 @@ struct CaddyLoad {
     reads_fail: bool,
     loads_lost: bool,
     starts_unmarked: bool,
+    /// The daemon runs Containers but Docker didn't attach, so nothing confirms that
+    /// no Caddy runs.
+    docker_unavailable: bool,
     broken: Broken,
     /// A coverage check's cut, `None` to run the whole model.
     omit: Option<Omit>,
@@ -1046,6 +1052,7 @@ impl CaddyLoad {
         reads_fail: false,
         loads_lost: false,
         starts_unmarked: false,
+        docker_unavailable: false,
         broken: Broken {
             reloaded_keeps_recorded_by: false,
             keep_ignores_the_container: false,
@@ -1057,6 +1064,7 @@ impl CaddyLoad {
             unknown_reads_as_unchanged: false,
             skips_the_reconnect: false,
             unreachable_admin_reads_absent: false,
+            unavailable_docker_reads_absent: false,
             settles_before_loading: false,
             settles_failed_passes: false,
         },
@@ -1078,6 +1086,16 @@ impl CaddyLoad {
                 matches!(after.pc, Pc::Record { pass, .. } if self.keeps(&after.load, pass))
             }
             Some(Omit::Unconfirmed(finding)) => action == finding && after.unconfirmed,
+        }
+    }
+
+    /// `connect()` answers `Ok(None)` with the admin silent: Docker confirms no Caddy
+    /// runs, or the daemon runs no Containers.
+    fn reads_absent(&self, state: &State) -> bool {
+        if self.docker_unavailable {
+            self.broken.unavailable_docker_reads_absent
+        } else {
+            state.no_caddy()
         }
     }
 
@@ -1327,7 +1345,7 @@ impl CaddyLoad {
                 };
             }
             Action::Reconnect => {
-                let started = !state.no_caddy()
+                let started = !self.reads_absent(&state)
                     && !self.broken.skips_the_reconnect
                     && !self.broken.unreachable_admin_reads_absent;
                 state.pc = Pc::Record {
@@ -1544,13 +1562,13 @@ impl Model for CaddyLoad {
             }
             Pc::Read => self.reads(actions),
             Pc::Connect => {
-                if state.no_caddy() {
-                    actions.push(Action::Connect(Admin::None));
-                } else {
+                if !state.no_caddy() {
                     actions.push(Action::Connect(Admin::Some));
-                    if self.broken.unreachable_admin_reads_absent {
-                        actions.push(Action::Connect(Admin::None));
-                    }
+                }
+                if self.reads_absent(state)
+                    || !state.no_caddy() && self.broken.unreachable_admin_reads_absent
+                {
+                    actions.push(Action::Connect(Admin::None));
                 }
                 actions.push(Action::Connect(Admin::Err));
             }
@@ -1893,7 +1911,7 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
         }
         Action::Reconnect => format!(
             "watcher: connect() again after the write: {} (watch_caddy)",
-            if before.no_caddy()
+            if model.reads_absent(before)
                 || model.broken.skips_the_reconnect
                 || model.broken.unreachable_admin_reads_absent
             {
@@ -2250,6 +2268,40 @@ mod tests {
         assert!(took_at(&path, Action::Start, |state| {
             matches!(state.pc, Pc::WriteCaddyfile { admin: false })
         }));
+    }
+
+    #[test]
+    fn current_code_holds_while_docker_is_unavailable() {
+        let checker = check(CaddyLoad {
+            docker_unavailable: true,
+            ..CaddyLoad::QUIET
+        });
+        println!(
+            "Docker unavailable: {} states",
+            checker.unique_state_count()
+        );
+        for property in [CLAIM_SERVED, CLAIM_CONFIRMED, ANSWER_SERVED] {
+            assert!(checker.discovery(property).is_none(), "{property}");
+        }
+    }
+
+    #[test]
+    fn unavailable_docker_is_not_an_absent_caddy() {
+        let path = breaks(
+            broken(
+                Broken {
+                    unavailable_docker_reads_absent: true,
+                    ..Broken::default()
+                },
+                CaddyLoad {
+                    docker_unavailable: true,
+                    ..CaddyLoad::QUIET
+                },
+            ),
+            ANSWER_SERVED,
+        );
+        over_answers(&last(&path));
+        assert!(took(&path, Action::Connect(Admin::None)));
     }
 
     #[test]

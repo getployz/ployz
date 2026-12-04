@@ -72,7 +72,7 @@ pub(crate) async fn run(
     link: ClusterLink,
     data_dir: PathBuf,
     runtime_dir: PathBuf,
-    docker: Option<crate::docker::LocalDocker>,
+    host: caddy::CaddyHost,
     route_publishes: watch::Sender<PublishedRoutes>,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
@@ -92,7 +92,7 @@ pub(crate) async fn run(
         },
         caddy::config_path(&data_dir),
         runtime_dir.join("caddy/admin.sock"),
-        docker,
+        host,
         route_publishes,
         shutdown,
     )

@@ -227,7 +227,7 @@ pub async fn run<LoadDown, DownFuture>(
     load_down: LoadDown,
     config_file: PathBuf,
     admin_socket: PathBuf,
-    docker: Option<LocalDocker>,
+    host: CaddyHost,
     route_publishes: tokio::sync::watch::Sender<super::PublishedRoutes>,
     shutdown: CancellationToken,
 ) -> io::Result<()>
@@ -248,21 +248,40 @@ where
         route_publishes,
         shutdown,
         move || {
-            let (admin_socket, docker) = (admin_socket.clone(), docker.clone());
+            let (admin_socket, host) = (admin_socket.clone(), host.clone());
             async move {
                 if let Some(admin) = AdminClient::connect_if_available(&admin_socket).await? {
                     return Ok(Some(admin));
                 }
-                match docker {
-                    Some(docker) if docker.runs_ingress_proxy().await.unwrap_or(true) => Err(
-                        Error::Unconfirmed("Caddy runs but its admin does not answer"),
-                    ),
-                    _ => Ok(None),
+                match host {
+                    CaddyHost::NoContainers => Ok(None),
+                    CaddyHost::Docker(docker) => {
+                        if docker.runs_ingress_proxy().await.unwrap_or(true) {
+                            Err(Error::Unconfirmed(
+                                "Caddy runs but its admin does not answer",
+                            ))
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                    CaddyHost::DockerUnavailable => Err(Error::Unconfirmed(
+                        "Docker is unavailable, so a silent admin may be a running Caddy",
+                    )),
                 }
             }
         },
     )
     .await
+}
+
+/// What tells a silent Caddy admin from no Caddy at all.
+#[derive(Clone)]
+pub enum CaddyHost {
+    Docker(LocalDocker),
+    /// The daemon runs Containers, but Docker didn't attach.
+    DockerUnavailable,
+    /// The daemon runs no Containers by its configuration.
+    NoContainers,
 }
 
 /// Render one already-derived projection and load it when Caddy runs, returning the

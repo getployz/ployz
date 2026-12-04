@@ -6,7 +6,7 @@ use crate::{
         ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
         fake_cluster::events,
     },
-    ingress::caddy::{CONFIG_FILE, CaddyAdmin, Error as CaddyError, Marker, run},
+    ingress::caddy::{CONFIG_FILE, CaddyAdmin, CaddyHost, Error as CaddyError, Marker, run},
     ingress::{PublishedRoutes, WATCH_DEBOUNCE, watch_caddy},
 };
 use axum::{
@@ -62,7 +62,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -769,7 +769,7 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -819,7 +819,7 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
         load_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -1076,13 +1076,50 @@ async fn routes_settle_without_a_caddy_admin() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         route_publishes,
         shutdown.clone(),
     ));
 
     wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
     settles_on(&mut published, &[&first]).await;
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let caddyfile = directory.join(CONFIG_FILE);
+    let (route_publishes, published) = watch::channel(Default::default());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(run(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        caddyfile.clone(),
+        directory.join("missing-admin.sock"),
+        CaddyHost::DockerUnavailable,
+        route_publishes,
+        shutdown.clone(),
+    ));
+
+    state.wait_for_container_queries(2).await;
+    assert_eq!(
+        api_routes(&published.borrow()),
+        None,
+        "a Caddy an earlier daemon started may still serve its last load"
+    );
+    assert!(!caddyfile.exists());
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
