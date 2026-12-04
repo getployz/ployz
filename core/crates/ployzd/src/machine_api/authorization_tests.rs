@@ -66,6 +66,11 @@ const UNIT_ONLY: &[(&str, &str, &str)] = &[
         "no secret",
         "build::tests::free::a_free_build_loads_its_image_untagged_with_its_clusters_receipt_and_reads_no_login, with machine_api::local::tests::an_unsigned_creation_runs_a_free_builds_image_only_by_its_clusters_receipt",
     ),
+    (
+        ployz_core::BUILD_SOURCE_CAPABILITY,
+        "a commit",
+        "ployz-core authority::version::tests::a_version_of_a_source_refuses_another_commits_build, with a_version_of_a_source_refuses_a_build_made_for_another_environment and a_version_of_a_source_refuses_a_build_made_with_other_sealed_values",
+    ),
 ];
 
 struct Enforcing {

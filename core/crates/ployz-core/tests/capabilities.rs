@@ -53,6 +53,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: nothing sends a free Build yet; Cloud must send one only to a Server that advertises it, and an older daemon refuses the unknown call",
     ),
     (
+        "ployz.build.source.v1",
+        "refused legibly: Cloud sends a source Build only to a Server it picked, and an older daemon refuses the unknown call, so the build fails naming that Server and nothing builds",
+    ),
+    (
         "ployz.container.free-receipt.v1",
         "gated: Cloud must attach a receipt only for a Server that advertises it. An older daemon ignores `free_receipt` and pulls the unsigned creation's image itself, which a free Build's image ID never names in a registry, so it fails closed",
     ),

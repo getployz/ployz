@@ -334,6 +334,8 @@ const PULLS_AGAIN: &str =
 const PULLS_ITS_OWN: &str = "the Machine pulls the image itself";
 const WRITES_NO_NAME: &str = "the Machine pulls the image by digest and writes no name";
 const PINNED_DOORS: &str = "only pinned images run";
+const SIGNED_COMMIT: &str =
+    "its image runs only under a Version signed for that commit, Environment and Sealed values";
 
 /// Every case an enforcing Machine is held to, in catalog order.
 pub const CASES: &[Case] = &[
@@ -812,5 +814,11 @@ pub const CASES: &[Case] = &[
         "no secret",
         "a free Build from Cloud of a public recipe",
         Expected::Bounded(LOADS_NO_NAME),
+    ),
+    case(
+        BUILD_SOURCE_CAPABILITY,
+        "a commit",
+        "a source Build from Cloud of a commit it names",
+        Expected::Bounded(SIGNED_COMMIT),
     ),
 ];

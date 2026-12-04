@@ -78,6 +78,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## participating / mesh with operator header
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -158,6 +159,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## participating / mesh with cloud-routed header
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -238,6 +240,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## participating / local socket
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -318,6 +321,7 @@ ployz.container.exec.v1 | from the mesh => status InvalidArgument: truncated str
 ployz.build.v1 | no statement => served
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## participating / local socket with operator header
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -398,6 +402,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: ployz.contai
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## resetting / mesh
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -478,6 +483,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## resetting / mesh with operator header
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -558,6 +564,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## resetting / mesh with cloud-routed header
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -638,6 +645,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## resetting / local socket
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -718,6 +726,7 @@ ployz.container.exec.v1 | from the mesh => status InvalidArgument: truncated str
 ployz.build.v1 | no statement => served
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## resetting / local socket with operator header
 ployz.machine.enroll.v1 | member, no capsule => status PermissionDenied: This Server has no key to check its join approval against: its install line named none, or its disk already used one. {"capability":"ployz.machine.join.device-approval.v1","next":"copy the install command again, or run sudo ployz key add LINE on this Server"}
 ployz.machine.enroll.v1 | member, approved capsule => error InvalidArgument: assignment does not match the local durable Machine ID null
@@ -798,6 +807,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: ployz.contai
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## busy with a mutation / mesh
 ployz.machine.enroll.v1 | member, no capsule => waits for the turn
 ployz.machine.enroll.v1 | member, approved capsule => waits for the turn
@@ -878,6 +888,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## busy with a mutation / mesh with operator header
 ployz.machine.enroll.v1 | member, no capsule => waits for the turn
 ployz.machine.enroll.v1 | member, approved capsule => waits for the turn
@@ -958,6 +969,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## busy with a mutation / mesh with cloud-routed header
 ployz.machine.enroll.v1 | member, no capsule => waits for the turn
 ployz.machine.enroll.v1 | member, approved capsule => waits for the turn
@@ -1038,6 +1050,7 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: This Server 
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## busy with a mutation / local socket
 ployz.machine.enroll.v1 | member, no capsule => waits for the turn
 ployz.machine.enroll.v1 | member, approved capsule => waits for the turn
@@ -1118,6 +1131,7 @@ ployz.container.exec.v1 | from the mesh => status InvalidArgument: truncated str
 ployz.build.v1 | no statement => served
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
 ## busy with a mutation / local socket with operator header
 ployz.machine.enroll.v1 | member, no capsule => waits for the turn
 ployz.machine.enroll.v1 | member, approved capsule => waits for the turn
@@ -1198,3 +1212,4 @@ ployz.container.exec.v1 | from the mesh => status PermissionDenied: ployz.contai
 ployz.build.v1 | no statement => status PermissionDenied: This server runs only builds an approved device starts. {"capability":"ployz.build.v1"}
 ployz.build.free.v1 | sealed values => proven in a unit test
 ployz.build.free.v1 | no secret => proven in a unit test
+ployz.build.source.v1 | a commit => proven in a unit test
