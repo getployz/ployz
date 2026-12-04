@@ -297,6 +297,9 @@ struct Scripted {
     /// An Out ask on this copy lands, but no reply to it, or to a resend, ever
     /// arrives.
     unanswered_out: BTreeSet<ContainerId>,
+    /// An Out ask on this copy lands, and its answer arrives once the test's own delay
+    /// ends.
+    slow_out: BTreeMap<ContainerId, fn() -> tokio::time::Sleep>,
     /// An In ask on this copy lands and the copy runs, but the Machine answers
     /// with an error, as when its inspect after the write fails.
     answered_error_after_in: BTreeSet<ContainerId>,
@@ -394,6 +397,7 @@ impl Scripted {
             unhealthy_in: BTreeMap::new(),
             unanswered_in: BTreeSet::new(),
             unanswered_out: BTreeSet::new(),
+            slow_out: BTreeMap::new(),
             answered_error_after_in: BTreeSet::new(),
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
@@ -1093,6 +1097,9 @@ impl Scripted {
                 RpcErrorCode::Unavailable,
                 self.unanswered_reason.into(),
             ));
+        }
+        if let Some(delay) = self.slow_out.get(&container_id).filter(|_| withdrawing) {
+            delay().await;
         }
         Ok(EnsuredContainer::Ensured {
             now: self.now(machine_id, &container_id),
@@ -2398,6 +2405,47 @@ async fn a_removal_whose_reply_a_restart_lost_is_sent_again() {
         matches!(gone, Ok(crate::deploy::cleanup::Gone::Removed)),
         "{gone:?}"
     );
+    client.assert_done();
+}
+
+/// The Out lands, but its answer comes back only after the run's deadline. The wait
+/// gives up at the deadline and counts the Out as possibly landed.
+#[tokio::test(start_paused = true)]
+async fn an_out_answered_after_its_deadline_is_given_up_at_the_deadline() {
+    let machine = machine('1');
+    let (old, other) = (container('a'), container('b'));
+    let client = Scripted {
+        slow_out: BTreeMap::from([(
+            old,
+            (|| tokio::time::sleep(crate::deploy::cleanup::ACK_WAIT + Duration::from_millis(1)))
+                as fn() -> _,
+        )]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine, &old, CopyRotation::In)
+    .with_copy(&machine, &other, CopyRotation::In);
+    let copy = crate::deploy::cleanup::Copy {
+        machine_id: machine,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+    let deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
+
+    let sent = crate::deploy::cleanup::send_out_retrying_last_in(
+        &client,
+        &copy,
+        &CancellationToken::new(),
+        deadline,
+    )
+    .await;
+
+    let Err(error) = sent else {
+        panic!("an answer after the deadline is not waited for: {sent:?}");
+    };
+    assert_eq!(tokio::time::Instant::now(), deadline);
+    assert!(error.timed_out() && error.reply_lost(), "{error:?}");
     client.assert_done();
 }
 

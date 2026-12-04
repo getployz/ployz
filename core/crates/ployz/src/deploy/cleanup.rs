@@ -705,9 +705,24 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
+    let abandoned = |why: &str| {
+        RpcError::unavailable(format!(
+            "The Out to {} on {} {why} before its answer came back.",
+            copy.container_id, copy.machine_id
+        ))
+        .reply_lost_from(&copy.machine_id)
+    };
     loop {
         let asked = Instant::now();
-        let refusal = match send_out(client, copy, EmptyPolicy::RequireOtherIn).await? {
+        let sent = tokio::select! {
+            biased;
+            sent = send_out(client, copy, EmptyPolicy::RequireOtherIn) => sent?,
+            () = cancellation.cancelled() => return Err(abandoned("was cancelled")),
+            () = tokio::time::sleep_until(deadline) => {
+                return Err(abandoned("reached its deadline").timed_out_call());
+            }
+        };
+        let refusal = match sent {
             Ok(sent) => return Ok(Ok(sent)),
             Err(refusal) => refusal,
         };
