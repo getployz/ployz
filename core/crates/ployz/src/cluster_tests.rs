@@ -230,11 +230,7 @@ async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
                             passkeys: Vec::new(),
                             management_clients: Vec::new(),
                             telemetry: Some(TelemetryObservation::BridgeCapacity {
-                                bridge: BridgeEndpointCapacity::new(
-                                    10,
-                                    0,
-                                    ployz_core::FreeAddresses::each(10),
-                                ),
+                                bridge: BridgeEndpointCapacity::new(10, 0),
                             }),
                             storage: None,
                             upgrade: None,

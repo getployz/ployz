@@ -8,10 +8,10 @@ use bollard::{
     },
 };
 use ployz_core::{
-    AddressPart, ContainerId, ContainerKind, ContainerObservation, Gen, Machine, MachineId,
-    MachineStorageObservation, Namespace, QualifiedService, ResolvedServiceSpec, ServiceName,
-    ServiceNetwork, ServicePlacementEligibility, ServicePlacementIneligibleReason,
-    ServicePlacementUnknownReason, SlotKey,
+    ContainerId, ContainerKind, ContainerObservation, Gen, Machine, MachineId,
+    MachineStorageObservation, Namespace, ResolvedServiceSpec, ServiceName, ServiceNetwork,
+    ServicePlacementEligibility, ServicePlacementIneligibleReason, ServicePlacementUnknownReason,
+    SlotKey,
 };
 
 #[cfg(test)]
@@ -851,11 +851,6 @@ impl Lifecycle {
                         .build(),
                 ),
                 body,
-                Some(ployz_core::part_of(
-                    &QualifiedService::new(namespace.clone(), spec.name.clone()),
-                    Some(creating.admitted.by().admission()),
-                    spec.volume_graph(),
-                )),
             )
             .await;
         let display_name = creation_name(&machine.id, namespace, &spec.name, kind, creation_key);
@@ -1205,14 +1200,6 @@ impl Lifecycle {
         Ok(self.specs.admitted_by(container_id).await?)
     }
 
-    /// Write the preview Namespaces' sets from Docker.
-    ///
-    /// # Errors
-    /// As [`super::LocalDocker::sync_preview_fence`].
-    pub(crate) async fn sync_preview_fence(&self) -> Result<(), Error> {
-        self.docker.sync_preview_fence().await
-    }
-
     /// The Namespace a managed Container's label names, `None` when it names none.
     pub(crate) async fn namespace_of(
         &self,
@@ -1246,17 +1233,6 @@ impl Lifecycle {
         if let Some(container_labels) = inspected.labels() {
             self.collector.cover(container_labels).await?;
         }
-        // A preview Container's start writes every preview's set from Docker first, so it
-        // meets its siblings and an address another preview held stops meeting that one. A
-        // write that fails refuses the start.
-        let preview = inspected
-            .labels()
-            .and_then(|labels| labels.get(labels::NAMESPACE))
-            .and_then(|namespace| Namespace::parse(namespace).ok())
-            .is_some_and(|namespace| ployz_core::PreviewNamespace::of(&namespace).is_some());
-        if preview {
-            self.docker.sync_preview_fence().await?;
-        }
         let spec = self.specs.get(container_id).await?;
         let _changing = self.standing.change(*container_id);
         match super::holder::start_inspected(&self.docker.client, inspected, spec.as_ref()).await {
@@ -1276,15 +1252,7 @@ impl Lifecycle {
     ) -> Result<(), Error> {
         if network == DOCKER_NETWORK_NAME {
             let ipv6 = inspected.labels().is_some_and(bridge::takes_ipv6);
-            let namespace = inspected
-                .labels()
-                .and_then(|labels| labels.get(labels::NAMESPACE))
-                .and_then(|namespace| Namespace::parse(namespace).ok());
-            let part = self
-                .specs
-                .address_part(container_id, namespace.as_ref())
-                .await?;
-            return self.docker.join_bridge(container_id, ipv6, part).await;
+            return self.docker.join_bridge(container_id, ipv6).await;
         }
         self.docker.ensure_tunnel_network().await?;
         self.docker
@@ -1391,10 +1359,6 @@ impl Lifecycle {
             .await
     }
 
-    /// Force-remove every managed Container in `namespace`, keeping their Volumes. The
-    /// preview fence keeps their addresses until the next preview start, which writes every
-    /// set from Docker before it runs anything.
-    ///
     /// # Errors
     /// Returns the Docker error of a list or removal that fails.
     pub(crate) async fn remove_namespace(&self, namespace: &Namespace) -> Result<(), Error> {
@@ -1589,16 +1553,9 @@ impl Lifecycle {
 }
 
 impl super::LocalDocker {
-    /// Connects a Container that lost its bridge endpoint at a new address in `part`,
-    /// holding the gate until Docker records it so no create takes the same one.
-    async fn join_bridge(
-        &self,
-        container_id: &ContainerId,
-        ipv6: bool,
-        part: AddressPart,
-    ) -> Result<(), Error> {
-        let mut handed = self.endpoint_creates.lock().await;
-        let address = self.bridge().await?.take(&mut handed, part)?;
+    async fn join_bridge(&self, container_id: &ContainerId, ipv6: bool) -> Result<(), Error> {
+        let mut handed = self.handed.lock().await;
+        let address = self.bridge().await?.take(&mut handed)?;
         let cleared = match self.retired.hand_out(address).await {
             Ok(cleared) => cleared,
             Err(error) => {
@@ -1620,13 +1577,10 @@ impl super::LocalDocker {
         connected.map_err(|error| docker_error(container_id, error))
     }
 
-    /// Creates a Container, at a new address in `part` when it joins the bridge. A
-    /// Container in another's network, or on the host's, takes no address and no part.
     pub(super) async fn create_container(
         &self,
         options: Option<bollard::query_parameters::CreateContainerOptions>,
         mut body: ContainerCreateBody,
-        part: Option<AddressPart>,
     ) -> Result<bollard::models::ContainerCreateResponse, Error> {
         let on_bridge = body
             .host_config
@@ -1636,13 +1590,12 @@ impl super::LocalDocker {
         // Handed out under the lock, which Docker's create runs without: on a slow disk
         // it takes seconds, and other creates take their addresses meanwhile.
         let address = if on_bridge {
-            let mut handed = self.endpoint_creates.lock().await;
-            let part = part.ok_or(bridge::address::NoAddress::NoRecords)?;
+            let mut handed = self.handed.lock().await;
             let bridge = self.bridge().await?;
             if bridge.capacity.free_endpoints() == 0 {
                 return Err(Error::EndpointCapacity);
             }
-            let address = bridge.take(&mut handed, part)?;
+            let address = bridge.take(&mut handed)?;
             let cleared = match self.retired.hand_out(address).await {
                 Ok(cleared) => cleared,
                 Err(error) => {
@@ -1666,7 +1619,7 @@ impl super::LocalDocker {
             crate::trace::docker("create", self.client.create_container(options, body)).await;
         drop(creating);
         if let Some(address) = address {
-            self.endpoint_creates.lock().await.settle(address);
+            self.handed.lock().await.settle(address);
         }
         Ok(created?)
     }
@@ -1891,17 +1844,15 @@ mod tests {
         );
     }
 
-    /// A signed Container takes an Open address, and a signed hook that mounts its
-    /// Service's Volume a signed data one, which the fence closes to unsigned ones.
     #[tokio::test]
-    async fn a_container_joins_the_bridge_at_a_static_address_in_its_part() {
+    async fn a_container_joins_the_bridge_at_a_static_address() {
         let namespace = Namespace::parse("app").unwrap();
         for (kind, sources, address) in [
             (ContainerKind::ServiceContainer, Vec::new(), "10.210.0.2"),
             (
                 ContainerKind::PreDeployHook,
                 vec![crate::docker::test_support::ordinary_source("data")],
-                "10.210.0.160",
+                "10.210.0.2",
             ),
         ] {
             let (runtime, fake) = fake_runtime_with(FakeDocker {

@@ -913,7 +913,6 @@ impl Fleet {
                         bridge: ployz_core::BridgeEndpointCapacity::new(
                             BRIDGE_ENDPOINTS,
                             machine.containers.len() as u64,
-                            ployz_core::FreeAddresses::each(BRIDGE_ENDPOINTS),
                         ),
                     });
                 let mut record = machine.record();

@@ -1094,11 +1094,10 @@ pub enum PlanError {
     HostPortConflict { service: ServiceName },
     #[error("capacity unknown: an eligible Machine did not return fresh bridge telemetry")]
     CapacityUnknown,
-    /// The eligible Servers lack free addresses in the Service's part for its new copies.
     #[error(
-        "Not enough free {part} addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
+        "Not enough free addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
     )]
-    InsufficientCapacity { part: ployz_core::AddressPart },
+    InsufficientCapacity,
     #[error("no machines available that satisfy all constraints: {constraints}")]
     NoEligibleMachines { constraints: EliminatingConstraints },
     #[error("service mode cannot be changed")]
@@ -1164,16 +1163,6 @@ pub enum PlanError {
         all_of(names.iter().map(ToString::to_string))
     )]
     RouteReadsUnbatched {
-        /// The Servers that lack it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
-    /// A Server this Deploy could place on runs a ployz that doesn't count its free
-    /// addresses by part, so the Deploy can't tell whether a new copy fits there.
-    #[error(
-        "Upgrade {} first. Deploys now check each Server's free addresses before they start anything, which only a newer Ployz reports. Nothing changed.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    AddressPartsUnreported {
         /// The Servers that lack it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
@@ -1526,7 +1515,7 @@ impl PlanError {
             // Rests on the Service holding the Volume today, which another Deploy can change.
             Self::VolumeHandoverCycle { .. } => row(Conflict, Invalid, Invalid, false),
             Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }
@@ -1548,9 +1537,7 @@ impl PlanError {
             Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
-            Self::RouteReadsUnbatched { .. } | Self::AddressPartsUnreported { .. } => {
-                row(Unsupported, Unsupported, Unsupported, false)
-            }
+            Self::RouteReadsUnbatched { .. } => row(Unsupported, Unsupported, Unsupported, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1601,7 +1588,7 @@ impl PlanError {
             | Self::HostnameConflict { .. }
             | Self::VolumeHandoverCycle { .. }
             | Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }
@@ -1616,7 +1603,6 @@ impl PlanError {
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::RouteReadsUnbatched { .. }
-            | Self::AddressPartsUnreported { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1649,11 +1635,6 @@ impl PlanError {
                 "reason": "upgrade_required",
                 "servers": names,
                 "capability": ployz_core::READ_ROUTES_BATCH_CAPABILITY,
-            }),
-            Self::AddressPartsUnreported { names } => serde_json::json!({
-                "reason": "upgrade_required",
-                "servers": names,
-                "capability": ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
             }),
             Self::RegionUnmatched { regions } => {
                 let mut details = serde_json::json!({
@@ -1732,7 +1713,7 @@ impl PlanError {
             | Self::HostnameConflict { .. }
             | Self::VolumeHandoverCycle { .. }
             | Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }

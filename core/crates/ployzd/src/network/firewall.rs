@@ -8,8 +8,8 @@ use std::{
 };
 
 use ployz_core::{
-    AddressPart, CLOUDFLARE_EDGE_PORT, CLOUDFLARE_RANGES, ContractDescription, MANAGEMENT_PORT,
-    MachineSubnet, ManagementAddress, RETIRED_FENCE_CAPABILITY, VOLUME_SEND_PORT, mesh_cidr,
+    CLOUDFLARE_EDGE_PORT, CLOUDFLARE_RANGES, ContractDescription, MANAGEMENT_PORT, MachineSubnet,
+    ManagementAddress, RETIRED_FENCE_CAPABILITY, VOLUME_SEND_PORT, mesh_cidr,
 };
 
 use crate::dns;
@@ -29,16 +29,7 @@ const BUILD_CHAIN: &str = "PLOYZ-BUILD";
 const BUILD_FORWARD_CHAIN: &str = "PLOYZ-BUILD-FORWARD";
 /// Hooked first in mangle FORWARD for traffic off the Tunnel Door's bridge.
 const TUNNEL_FORWARD_CHAIN: &str = "PLOYZ-TUNNEL-FORWARD";
-/// Hooked first in DOCKER-USER for traffic into the ployz bridge.
-const FENCE_CHAIN: &str = "PLOYZ-FENCE";
 const RETIRED_CHAIN: &str = "PLOYZ-RETIRED";
-/// Where PLOYZ-FENCE sends each packet between two preview addresses on this bridge. It ends
-/// in a drop, and the daemon puts the preview Namespaces' own chains ahead of it.
-pub(super) const PREVIEW_CHAIN: &str = "PLOYZ-PREVIEW";
-/// The packet mark bit a preview Namespace's chain sets on a pair it lets through.
-/// PLOYZ-FENCE clears it before [`PREVIEW_CHAIN`] and again after reading it, so it never
-/// leaves the fence, and drops what comes back without it.
-pub(super) const PREVIEW_MARK: &str = "0x10000000";
 
 /// Each writer here moves hooks from a listing it read first, and a Build's
 /// fence runs beside the network's periodic re-apply. One writer at a time
@@ -98,14 +89,7 @@ impl Installed {
         if *generation != self.generation {
             return Ok(None);
         }
-        install(
-            self.subnet,
-            self.management_address,
-            self.fence,
-            PreviewSets::Kept,
-            &fenced,
-        )
-        .map(Some)
+        install(self.subnet, self.management_address, self.fence, &fenced).map(Some)
     }
 }
 
@@ -135,13 +119,7 @@ pub fn apply_firewall_rules(
     let fenced = retired.fenced();
     let mut generation = writer();
     *generation += 1;
-    install(
-        subnet,
-        management_address,
-        fence,
-        PreviewSets::Closed,
-        &fenced,
-    )?;
+    install(subnet, management_address, fence, &fenced)?;
     Ok(Installed {
         generation: *generation,
         subnet,
@@ -150,25 +128,14 @@ pub fn apply_firewall_rules(
     })
 }
 
-/// What an install does to the preview Namespaces' chains.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PreviewSets {
-    /// A daemon's first install closes them, so no two previews meet until the daemon has
-    /// read their Containers again and written their chains.
-    Closed,
-    /// A re-apply keeps the chains the daemon wrote, and closes them only when they are gone.
-    Kept,
-}
-
 fn install(
     subnet: MachineSubnet,
     management_address: ManagementAddress,
     fence: BridgeFence,
-    previews: PreviewSets,
     fenced: &Fenced<'_>,
 ) -> Result<Restored, NetworkError> {
     let mut restored = Restored::default();
-    let hooks: Vec<Hook> = hooks(subnet).into_iter().chain(fence_hooks()).collect();
+    let hooks = hooks(subnet);
     let placed = |place| hooks.iter().filter(move |hook: &&Hook| hook.place == place);
     let gateway = subnet.gateway().0;
     let dns_port = dns::PORT;
@@ -180,28 +147,12 @@ fn install(
     }
     let mut ipv4_document =
         Chain::input().document("iptables", &ipv4, &[], &mut restored.displaced)?;
-    if previews == PreviewSets::Closed
-        || !command_succeeds("iptables", &["-t", "filter", "-S", PREVIEW_CHAIN])
-    {
-        ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", closed_preview_chain()));
-    }
     ipv4_document.push_str(&format!("*filter\n{}COMMIT\n", retired_chain(fenced)));
-    ipv4_document.push_str(&Chain::fence().document(
-        "iptables",
-        &fence_rules(),
-        &[retired_hook().rule, outbound_fence().rule],
-        &mut restored.displaced,
-    )?);
     for hook in placed(Place::BehindDockerNat) {
         ipv4_document.push_str(&hook.document(&mut restored.behind_docker_nat)?);
     }
     let moved = &mut restored.displaced;
-    for hook in placed(Place::BehindRetired) {
-        ipv4_document.push_str(&hook.document_behind(&[retired_hook().rule], moved)?);
-    }
-    for hook in placed(Place::First) {
-        ipv4_document.push_str(&hook.document(moved)?);
-    }
+    ipv4_document.push_str(&sections("iptables", &hooks, moved)?);
     // The tunnel's hook first, so the build hook's insert lands above it.
     ipv4_document.push_str(&tunnel_forward_document(
         "iptables",
@@ -230,11 +181,8 @@ fn install(
         for hook in placed(Place::Fence) {
             ipv6_document.push_str(&hook.document(moved)?);
         }
-        let ahead = [container_mesh_fence().rule];
-        for hook in placed(Place::BehindMeshFence) {
-            ipv6_document.push_str(&hook.document_behind(&ahead, moved)?);
-        }
     }
+    ipv6_document.push_str(&sections("ip6tables", &hooks, moved)?);
     // The tunnel's hook first, so the build hook's insert lands above it.
     ipv6_document.push_str(&tunnel_forward_document(
         "ip6tables",
@@ -268,16 +216,10 @@ enum Place {
     /// MASQUERADE each time it creates a network or restarts, so its moves are
     /// recorded apart.
     BehindDockerNat,
-    /// First in its chain, in its family's restore.
     First,
-    /// As [`Place::First`], but right behind the retired fence's hook, so neither moves the
-    /// other. Its section goes before that hook's, whose insert at the top then lands above it.
-    BehindRetired,
     /// First in its chain, in its family's restore, while the install keeps the fence
     /// (see [`keeps_fence`]). Removed while its chain exists.
     Fence,
-    /// As [`Place::Fence`], but right behind the mesh fence, so neither moves the other.
-    BehindMeshFence,
     /// Appended outside the restore (see [`Hook::append`]).
     Appended,
     /// An earlier daemon's: every install and every removal deletes it.
@@ -287,15 +229,8 @@ enum Place {
 /// Every hook, in the order a removal deletes them.
 fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     let mut hooks = vec![
-        // Earlier daemons accepted the mesh into the bridge here. PLOYZ-FENCE now accepts
-        // what of it passes the fence.
-        Hook {
-            program: "iptables",
-            table: "filter",
-            chain: "DOCKER-USER",
-            rule: format!("-i {WIREGUARD_INTERFACE_NAME} -o {DOCKER_NETWORK_NAME} -j ACCEPT"),
-            place: Place::Retired,
-        },
+        retired_hook(),
+        mesh_into_bridge(),
         Hook {
             program: "ip6tables",
             table: "filter",
@@ -320,7 +255,6 @@ fn hooks(subnet: MachineSubnet) -> Vec<Hook> {
     }));
     hooks.push(mss_clamp());
     hooks.push(container_mesh_fence());
-    hooks.push(retired_hook());
     hooks
 }
 
@@ -403,22 +337,83 @@ pub(super) fn rebuild_retired(
     Ok(())
 }
 
-/// The fence's hooks outside PLOYZ-FENCE's own jump. Only [`remove_fence`] takes them
-/// down, once the bridge they guard is gone or a release that doesn't know them takes over.
-fn fence_hooks() -> [Hook; 2] {
-    [outbound_fence(), container_ipv6_fence()]
-}
-
-/// A Container's traffic to a peer's Container passes the fence here too, before Docker's
-/// MASQUERADE could give it this Server's address while the mesh's nat RETURN is
-/// displaced.
-fn outbound_fence() -> Hook {
+/// Docker 28.0 and later drop routed traffic to a Container port nothing publishes, so a
+/// peer's Containers reach this Server's only through this accept.
+fn mesh_into_bridge() -> Hook {
     Hook {
         program: "iptables",
         table: "filter",
         chain: "DOCKER-USER",
-        rule: format!("-i {DOCKER_NETWORK_NAME} -o {WIREGUARD_INTERFACE_NAME} -j {FENCE_CHAIN}"),
-        place: Place::BehindRetired,
+        rule: format!("-i {WIREGUARD_INTERFACE_NAME} -o {DOCKER_NETWORK_NAME} -j ACCEPT"),
+        place: Place::First,
+    }
+}
+
+fn sections(
+    program: &str,
+    hooks: &[Hook],
+    moved: &mut Vec<String>,
+) -> Result<String, NetworkError> {
+    let first: Vec<&Hook> = hooks
+        .iter()
+        .filter(|hook| hook.program == program && hook.place == Place::First)
+        .collect();
+    let tables: BTreeSet<&str> = first.iter().map(|hook| hook.table).collect();
+    let mut document = String::new();
+    for table in tables {
+        let listing = xtables(program, &["-t", table, "-S"])?;
+        let in_table: Vec<&Hook> = first
+            .iter()
+            .copied()
+            .filter(|hook| hook.table == table)
+            .collect();
+        document.push_str(&table_section(
+            table,
+            &String::from_utf8_lossy(&listing.stdout),
+            &in_table,
+            moved,
+        ));
+    }
+    Ok(document)
+}
+
+fn table_section(table: &str, listing: &str, first: &[&Hook], moved: &mut Vec<String>) -> String {
+    let rules: Vec<(&str, &str)> = listing
+        .lines()
+        .filter_map(|line| line.trim_end().strip_prefix("-A ")?.split_once(' '))
+        .collect();
+    let mut lines = String::new();
+    let hooked: BTreeSet<&str> = first.iter().map(|hook| hook.chain).collect();
+    for chain in hooked {
+        let wanted: Vec<&str> = first
+            .iter()
+            .filter(|hook| hook.chain == chain)
+            .map(|hook| hook.rule.as_str())
+            .collect();
+        let in_chain: Vec<&str> = rules
+            .iter()
+            .filter(|(listed, _)| *listed == chain)
+            .map(|(_, rule)| *rule)
+            .collect();
+        if in_chain.starts_with(&wanted) {
+            continue;
+        }
+        for (position, rule) in wanted.iter().enumerate() {
+            if in_chain.get(position) != Some(rule) {
+                moved.push(format!("{table} {chain}: {rule}"));
+            }
+        }
+        for rule in in_chain.iter().filter(|rule| wanted.contains(rule)) {
+            lines.push_str(&format!("-D {chain} {rule}\n"));
+        }
+        for (position, rule) in wanted.iter().enumerate() {
+            lines.push_str(&format!("-I {chain} {} {rule}\n", position + 1));
+        }
+    }
+    if lines.is_empty() {
+        lines
+    } else {
+        format!("*{table}\n{lines}COMMIT\n")
     }
 }
 
@@ -431,27 +426,6 @@ impl Hook {
     /// none when it already is.
     fn document(&self, moved: &mut Vec<String>) -> Result<String, NetworkError> {
         let moves = move_to_top(self.program, self.table, self.chain, &self.rule, moved)?;
-        Ok(if moves.is_empty() {
-            moves
-        } else {
-            format!("*{}\n{moves}COMMIT\n", self.table)
-        })
-    }
-
-    /// As [`Self::document`], but right after the leading rules among `ahead`.
-    fn document_behind(
-        &self,
-        ahead: &[String],
-        moved: &mut Vec<String>,
-    ) -> Result<String, NetworkError> {
-        let moves = move_behind(
-            self.program,
-            self.table,
-            self.chain,
-            &self.rule,
-            ahead,
-            moved,
-        )?;
         Ok(if moves.is_empty() {
             moves
         } else {
@@ -531,193 +505,6 @@ fn container_mesh_fence() -> Hook {
     }
 }
 
-/// Container IPv6 addresses aren't static and Internal DNS answers IPv4 alone, so the
-/// fence can't tell a Container's part over IPv6. No Container reaches another on the
-/// bridge over IPv6; outside clients still reach the Ingress Proxy over it.
-fn container_ipv6_fence() -> Hook {
-    Hook {
-        program: "ip6tables",
-        table: "filter",
-        chain: "DOCKER-USER",
-        rule: format!("-i {DOCKER_NETWORK_NAME} -o {DOCKER_NETWORK_NAME} -j DROP"),
-        place: Place::BehindMeshFence,
-    }
-}
-
-/// `-s` or `-d` over every Machine Subnet's addresses in `part`, by the last octet alone:
-/// the bridge reaches only this Server's subnet, and WireGuard binds each peer's traffic
-/// to its own.
-fn part_match(flag: &str, part: AddressPart) -> String {
-    let (value, mask) = part.last_octet_mask();
-    format!("{flag} 0.0.0.{value}/0.0.0.{mask}")
-}
-
-/// What reaches a Container on the ployz bridge, by the part of its address and the
-/// part of the source's. A Container on this Server arrives from the bridge and one on
-/// a peer from the mesh; either reaches a signed data Container only from Open or
-/// signed data. Anything else reaches one only through a port its signed spec
-/// publishes. Docker's own rules then decide what passes. Traffic from the bridge into
-/// the mesh meets the same bridge rules on its way to a peer's Container.
-///
-/// A preview Container is reached only from Open, signed data and its own preview: Free
-/// never reaches one, a preview reaches no Free Container, and two previews meet only on
-/// one bridge, where [`PREVIEW_CHAIN`] marks only two addresses of one preview Namespace.
-/// The fence drops the rest and never accepts the pair: it carries on through the rules
-/// behind the fence, such as an operator's own in DOCKER-USER. These rules come ahead of
-/// the established-flow return, so they read every packet: membership in a Namespace is
-/// symmetric, so a reply passes as its flow's first packet did, and a flow whose sets no
-/// longer hold both ends stops at its next packet.
-fn fence_rules() -> Vec<String> {
-    let into_data = part_match("-d", AddressPart::SignedData);
-    let into_preview = part_match("-d", AddressPart::Preview);
-    let from_preview = part_match("-s", AddressPart::Preview);
-    let from_free = part_match("-s", AddressPart::Free);
-    let into_free = part_match("-d", AddressPart::Free);
-    // A preview's Containers are signed, but reach no data any more than a Free one.
-    let kept_from_data = [&from_preview, &from_free];
-    let bridge = DOCKER_NETWORK_NAME;
-    let mesh = WIREGUARD_INTERFACE_NAME;
-    let pair = format!("-i {bridge} {from_preview} {into_preview}");
-    let mark = format!("{PREVIEW_MARK}/{PREVIEW_MARK}");
-    let unmark = format!("-j MARK --set-xmark 0x0/{PREVIEW_MARK}");
-    let mut rules = vec![
-        // Only PREVIEW_CHAIN's mark lets a pair by, whatever marked the packet before.
-        format!("{pair} {unmark}"),
-        format!("{pair} -o {bridge} -j {PREVIEW_CHAIN}"),
-        // What PREVIEW_CHAIN leaves unmarked, even emptied, and toward a peer's preview.
-        format!("{pair} -m mark ! --mark {mark} -j DROP"),
-        format!("{pair} {unmark}"),
-        format!("-i {bridge} {from_preview} {into_free} -j DROP"),
-        format!("-i {bridge} {from_free} {into_preview} -j DROP"),
-        // Each Server drops on arrival what a peer's fence drops on leaving.
-        format!("-i {mesh} {from_preview} {into_preview} -j DROP"),
-        format!("-i {mesh} {from_preview} {into_free} -j DROP"),
-        format!("-i {mesh} {from_free} {into_preview} -j DROP"),
-        "-m conntrack --ctstate RELATED,ESTABLISHED -j RETURN".to_owned(),
-    ];
-    for (interface, otherwise) in [(bridge, "RETURN"), (mesh, "ACCEPT")] {
-        rules.extend(
-            kept_from_data
-                .iter()
-                .map(|source| format!("-i {interface} {source} {into_data} -j DROP")),
-        );
-        rules.push(format!("-i {interface} -j {otherwise}"));
-    }
-    rules.push("-m conntrack --ctstate DNAT -j RETURN".to_owned());
-    rules.push(format!("{into_data} -j DROP"));
-    rules.push(format!("{into_preview} -j DROP"));
-    rules
-}
-
-/// [`PREVIEW_CHAIN`] declared with its drop alone, so no two previews meet until the daemon
-/// writes their Namespaces' chains ahead of it.
-pub(super) fn closed_preview_chain() -> String {
-    format!(":{PREVIEW_CHAIN} - [0:0]\n-A {PREVIEW_CHAIN} -j DROP\n")
-}
-
-/// Where the fence lives for the boot to restore before Docker starts any Container. Its
-/// presence says this Server has had a ployz bridge.
-pub const FENCE_FILE: &str = "fence.rules";
-
-/// The fence's restore document in each family: PLOYZ-FENCE and its jump, and the IPv6
-/// bridge drop.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct FenceFile {
-    iptables: String,
-    ip6tables: String,
-}
-
-impl FenceFile {
-    fn new() -> Self {
-        let chain = Chain::fence();
-        let mut iptables = format!(
-            "*filter\n{}:{FENCE_CHAIN} - [0:0]\n",
-            closed_preview_chain()
-        );
-        for rule in fence_rules() {
-            iptables.push_str(&format!("-A {FENCE_CHAIN} {rule}\n"));
-        }
-        let outbound = outbound_fence();
-        iptables.push_str(&format!(
-            "-I {} 1 {}\n-I {} 1 {}\nCOMMIT\n",
-            chain.hook, chain.jump, outbound.chain, outbound.rule
-        ));
-        let drop = container_ipv6_fence();
-        Self {
-            iptables,
-            ip6tables: format!("*filter\n-I {} 1 {}\nCOMMIT\n", drop.chain, drop.rule),
-        }
-    }
-}
-
-/// Write the fence for the boot to restore, before the bridge first exists.
-pub(super) fn write_fence_file(data_dir: &Path) -> io::Result<()> {
-    let body = serde_json::to_vec_pretty(&FenceFile::new()).map_err(io::Error::other)?;
-    crate::filesystem::atomic_write(&data_dir.join(FENCE_FILE), &body, 0o600)
-}
-
-/// Put the fence back before Docker starts at boot, from the host alone: Docker isn't
-/// running, so its IPv6 probe is never asked. Traffic between two Containers on the bridge
-/// passes iptables only through `br_netfilter`, so it is loaded first. A Server with no
-/// fence file never had a bridge, and needs nothing more.
-///
-/// # Errors
-///
-/// Returns why the fence or bridge filtering could not be put in place; Docker must not
-/// start then.
-pub fn restore_fence(data_dir: &Path) -> Result<(), NetworkError> {
-    let ipv6 = Path::new("/proc/net/if_inet6").exists();
-    filter_bridged()?;
-    let path = data_dir.join(FENCE_FILE);
-    let unreadable = |error: &dyn std::fmt::Display| {
-        io::Error::other(format!(
-            "the fence file {} can't be read: {error}",
-            path.display()
-        ))
-    };
-    let body = match std::fs::read(&path) {
-        Ok(body) => body,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(unreadable(&error).into()),
-    };
-    let file: FenceFile = serde_json::from_slice(&body).map_err(|error| unreadable(&error))?;
-    let _writer = writer();
-    for (program, document, on) in [
-        ("iptables", &file.iptables, true),
-        ("ip6tables", &file.ip6tables, ipv6),
-    ] {
-        if !on {
-            continue;
-        }
-        if !command_succeeds(program, &["-t", "filter", "-S", "DOCKER-USER"]) {
-            xtables(program, &["-t", "filter", "-N", "DOCKER-USER"])?;
-        }
-        restore(program, &moving_inserts(program, document)?)?;
-    }
-    Ok(())
-}
-
-/// `document` with each first-place insert into DOCKER-USER taking the place of a copy
-/// already there, so a restore run again leaves one.
-fn moving_inserts(program: &str, document: &str) -> Result<String, NetworkError> {
-    let mut moved = String::new();
-    for line in document.lines() {
-        if let Some(rule) = line.strip_prefix("-I DOCKER-USER 1 ")
-            && rule_exists(
-                program,
-                "filter",
-                "DOCKER-USER",
-                &rule.split(' ').collect::<Vec<_>>(),
-            )?
-        {
-            moved.push_str(&format!("-D DOCKER-USER {rule}\n"));
-        }
-        moved.push_str(line);
-        moved.push('\n');
-    }
-    Ok(moved)
-}
-
 /// Bridged traffic between two Containers on this Server reaches iptables only through
 /// `br_netfilter` and its two sysctls. Docker leaves the module unloaded on some hosts, and
 /// a sysctl.d file applied when it loads, or later, can turn a sysctl off, so each install
@@ -783,8 +570,8 @@ fn turn_on(family: &str, path: &str) -> Result<(), NetworkError> {
     }
 }
 
-/// Docker sends forwarded IPv4 through DOCKER-USER, where the fence hooks, only with its
-/// iptables firewall backend. Without that jump the fence is a chain nothing reaches.
+/// Docker sends forwarded IPv4 through DOCKER-USER, where the mesh's accept hooks, only with
+/// its iptables firewall backend. Without that jump nothing this firewall hooks there runs.
 fn docker_forwards_through_user() -> Result<(), NetworkError> {
     // Docker keeps the old jump when it moves to nftables, so the jump alone proves nothing.
     if let Some(cause) = super::docker_firewall::ipv4_off() {
@@ -803,53 +590,6 @@ fn forwards_through_user(listing: &str) -> bool {
     listing
         .lines()
         .any(|line| line.trim_end() == "-A FORWARD -j DOCKER-USER")
-}
-
-/// Whether PLOYZ-FENCE is in iptables now.
-///
-/// # Errors
-///
-/// Returns why iptables couldn't list its filter table, such as a lock held through a
-/// firewall reload, when the fence may be there or not.
-pub fn fence_active() -> Result<bool, NetworkError> {
-    let listing = xtables("iptables", &["-t", "filter", "-S"])?;
-    Ok(declares_fence(&String::from_utf8_lossy(&listing.stdout)))
-}
-
-/// Whether `iptables -S` declares PLOYZ-FENCE.
-fn declares_fence(listing: &str) -> bool {
-    listing
-        .lines()
-        .any(|line| line.trim_end() == format!("-N {FENCE_CHAIN}"))
-}
-
-/// Take the fence out of both families: once the bridge it guards is gone, or for a release
-/// that doesn't know it.
-///
-/// # Errors
-///
-/// Returns the iptables failures, joined.
-pub fn remove_fence() -> Result<(), NetworkError> {
-    let _writer = writer();
-    let mut failures = Vec::new();
-    // The outbound hook jumps to PLOYZ-FENCE, which the kernel won't delete while
-    // anything still jumps to it, so every hook goes first.
-    let mut results = Vec::new();
-    for hook in fence_hooks() {
-        results.push(hook.delete());
-    }
-    results.push(Chain::fence().remove("iptables"));
-    results.push(super::preview_fence::remove_preview_chains());
-    for result in results {
-        if let Err(error) = result {
-            failures.push(ployz_core::error_chain::inline(&error));
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(NetworkError::Io(io::Error::other(failures.join("; "))))
-    }
 }
 
 /// Docker filters IPv6 itself, so DOCKER-USER exists for the mesh fence. Without it
@@ -1125,7 +865,6 @@ fn ipv4_fence(fence: &ployz_build::Fence) -> Vec<String> {
 
 fn ipv6_fence(fence: &ployz_build::Fence) -> Vec<String> {
     let mesh = mesh_cidr();
-    // A Build reaches the image servers for its image contexts.
     let allowed = vec![format!("-d {mesh} -p tcp --dport {UNREGISTRY_PORT}")];
     let drops = [format!("-d {mesh}")];
     fenced(fence, "::1/128", allowed, &drops, &PRIVATE_V6)
@@ -1204,15 +943,6 @@ impl Chain {
         }
     }
 
-    fn fence() -> Self {
-        Self {
-            table: "filter",
-            hook: "DOCKER-USER",
-            name: FENCE_CHAIN.to_owned(),
-            jump: format!("-o {DOCKER_NETWORK_NAME} -j {FENCE_CHAIN}"),
-        }
-    }
-
     fn tunnel_forward() -> Self {
         Self {
             table: "mangle",
@@ -1232,8 +962,6 @@ impl Chain {
         }
     }
 
-    /// The chains every install writes but the fence's, in the order a removal takes them
-    /// down.
     fn installed() -> [Self; 3] {
         [Self::input(), Self::build_forward(), Self::tunnel_forward()]
     }
@@ -1347,9 +1075,6 @@ pub(super) fn restore(program: &str, document: &str) -> Result<(), NetworkError>
     }
 }
 
-/// Remove the firewall but the fence, and retire the [`Installed`] one so no re-apply puts
-/// it back. The fence stays while its bridge may: Docker keeps the bridge's Containers
-/// running. [`remove_fence`] takes it down once the bridge is gone.
 pub(super) fn remove_firewall_rules(subnet: MachineSubnet) -> Result<(), NetworkError> {
     let mut generation = writer();
     *generation += 1;
@@ -1387,14 +1112,6 @@ pub fn remove_unknown_retired(running: &ContractDescription) -> Result<(), Netwo
     let _writer = writer();
     retired_hook().delete()?;
     remove_retired_chain()
-}
-
-pub fn remove_unknown_fence(data_dir: &Path) -> Result<(), NetworkError> {
-    let knows_the_fence = data_dir.join(FENCE_FILE).exists();
-    if knows_the_fence {
-        return Ok(());
-    }
-    remove_fence()
 }
 
 fn remove_retired_chain() -> Result<(), NetworkError> {
@@ -1661,6 +1378,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_install_puts_the_first_hooks_on_top_of_docker_user_in_order() {
+        let behind = "\
+-N DOCKER-USER
+-A FORWARD -j DOCKER-USER
+-A DOCKER-USER -i ployz-wg -o ployz -j ACCEPT
+-A DOCKER-USER -o ployz -j PLOYZ-RETIRED
+-A DOCKER-USER -j RETURN
+";
+        let first = [retired_hook(), mesh_into_bridge()];
+        let first: Vec<&Hook> = first.iter().collect();
+        let mut moved = Vec::new();
+        assert_eq!(
+            table_section("filter", behind, &first, &mut moved),
+            "\
+*filter
+-D DOCKER-USER -i ployz-wg -o ployz -j ACCEPT
+-D DOCKER-USER -o ployz -j PLOYZ-RETIRED
+-I DOCKER-USER 1 -o ployz -j PLOYZ-RETIRED
+-I DOCKER-USER 2 -i ployz-wg -o ployz -j ACCEPT
+COMMIT
+"
+        );
+        assert_eq!(
+            moved,
+            [
+                "filter DOCKER-USER: -o ployz -j PLOYZ-RETIRED",
+                "filter DOCKER-USER: -i ployz-wg -o ployz -j ACCEPT"
+            ]
+        );
+
+        let converged = "\
+-N DOCKER-USER
+-A FORWARD -j DOCKER-USER
+-A DOCKER-USER -o ployz -j PLOYZ-RETIRED
+-A DOCKER-USER -i ployz-wg -o ployz -j ACCEPT
+-A DOCKER-USER -j RETURN
+";
+        let mut moved = Vec::new();
+        assert_eq!(table_section("filter", converged, &first, &mut moved), "");
+        assert!(moved.is_empty());
+    }
+
     /// Runs `test` as root in a fresh network namespace with
     /// `PLOYZ_TEARDOWN_CHILD` set, then lists each of `tables` there for both
     /// families.
@@ -1711,6 +1471,13 @@ mod tests {
 
     fn in_child() -> bool {
         std::env::var_os("PLOYZ_TEARDOWN_CHILD").is_some()
+    }
+
+    fn docker_user_chain_forwarded() {
+        for program in ["iptables", "ip6tables"] {
+            xtables(program, &["-N", "DOCKER-USER"]).unwrap();
+            xtables(program, &["-I", "FORWARD", "1", "-j", "DOCKER-USER"]).unwrap();
+        }
     }
 
     /// An earlier daemon's loose rules sit alongside this daemon's chain.
@@ -1765,7 +1532,7 @@ mod tests {
     #[ignore = "needs root and ip netns"]
     fn reapplying_an_untouched_firewall_moves_nothing() {
         if in_child() {
-            xtables("iptables", &["-N", "DOCKER-USER"]).unwrap();
+            docker_user_chain_forwarded();
             let installed = apply_firewall_rules(
                 "10.210.1.0/24".parse().unwrap(),
                 ManagementAddress("fdcc::1".parse().unwrap()),
@@ -1906,7 +1673,7 @@ mod tests {
     #[ignore = "needs root and ip netns"]
     fn a_reapply_that_runs_after_teardown_puts_nothing_back() {
         if in_child() {
-            xtables("iptables", &["-N", "DOCKER-USER"]).unwrap();
+            docker_user_chain_forwarded();
             let subnet = "10.210.1.0/24".parse().unwrap();
             let installed = apply_firewall_rules(
                 subnet,
@@ -1925,9 +1692,9 @@ mod tests {
         );
         for rules in listings {
             assert!(
-                rules
-                    .lines()
-                    .all(|line| line.starts_with("-P ") || line == "-N DOCKER-USER"),
+                rules.lines().all(|line| line.starts_with("-P ")
+                    || line == "-N DOCKER-USER"
+                    || line == "-A FORWARD -j DOCKER-USER"),
                 "a hook or chain survived teardown:\n{rules}"
             );
         }

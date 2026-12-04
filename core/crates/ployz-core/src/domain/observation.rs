@@ -307,8 +307,7 @@ pub struct ContainerObservationParts {
 }
 
 /// How a Machine admitted a Container it made. An observation reports a create through
-/// the Machine's own socket as [`Self::Free`], since no Device signed it, while the
-/// Container's address part counts that create as [`Self::Signed`].
+/// the Machine's own socket as [`Self::Free`], since no Device signed it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Admission {

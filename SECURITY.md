@@ -61,7 +61,6 @@ We'd still like these, and we fix them. They rate low because the attacker alrea
 
 - An attack that needs someone already logged into a Server (root or the `ployz` group), an approved computer, or an owner or admin role.
 - An attack that needs a malicious repository, Dockerfile or image that someone with deploy rights chose to deploy.
-- Traffic between containers of the **same** Organization on its own private network, including preview environments of that Organization's own repositories.
 
 If you can reach one of these with less privilege, it's in scope at a higher severity.
 
@@ -78,6 +77,7 @@ If you can reach one of these with less privilege, it's in scope at a higher sev
 - **Agent detection is a convenience, not a boundary.** Permission rules for agents running on your own computer rely on detecting the agent harness, and an agent can hide that. Rules for remote agents and CI keys are enforced by credential.
 - **Anyone logged into one Server reaches the whole cluster.** That includes root and users in the `ployz` group. Each Server holds the cluster's sealing key and can approve a device on the other Servers. If you don't trust someone with your whole cluster, don't give them a login on any of its Servers.
 - **A Git Service's image is whatever your own Server, or GitHub Actions in your repository, builds from the signed commit and recipe.** Floating base-image tags and package registries are trusted at build time.
+- **An Organization's containers reach each other.** On its private network, every container can reach the Organization's other services, preview environments included.
 - **Approving is your call.** If you sign or approve a change that runs hostile code, Ployz runs it.
 
 ## Severity

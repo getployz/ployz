@@ -107,8 +107,8 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Proof:** `ployz ps` shows new container IDs and start times for every named service even with nothing staged
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
-- **Compat:** upgrade: the documented step after upgrading Servers to give every container its new address
-- **Docs:** services/private-networking.md#right-after-upgrading
+- **Compat:** none
+- **Docs:** services/scaling.md#add-a-server
 
 ### DEP-13 Sign a deploy on an approved device
 - **Surface:** CLI

@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use ployz_core::{
     BridgeEndpointCapacity, ContainerId, ContainerObservationParts, ContainerRuntimeObservation,
-    FreeAddresses, Gen, HealthObservation, MachineId, MachineObservation, Namespace,
-    ResolvedServiceSpec, WireGuardPublicKey,
+    Gen, HealthObservation, MachineId, MachineObservation, Namespace, ResolvedServiceSpec,
+    WireGuardPublicKey,
 };
 use serde_json::json;
 
@@ -370,10 +370,7 @@ fn a_full_server_refuses_the_move() {
             .into_iter()
             .map(|hex| {
                 let free = u64::from(hex != '2');
-                (
-                    id(hex),
-                    BridgeEndpointCapacity::new(free, 0, FreeAddresses::each(free)),
-                )
+                (id(hex), BridgeEndpointCapacity::new(free, 0))
             })
             .collect(),
     );

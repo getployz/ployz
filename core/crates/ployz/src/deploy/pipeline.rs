@@ -385,33 +385,6 @@ pub(crate) async fn lacking(
         .collect()
 }
 
-fn capacity_unknown(error: &PlanError) -> bool {
-    matches!(error, PlanError::CapacityUnknown)
-        || matches!(error, PlanError::Service { source, .. } if capacity_unknown(source))
-}
-
-/// A Server whose daemon counts no free addresses by part reports no capacity a Deploy
-/// can place against: name the Servers the Deploy found without capacity when each of
-/// them lacks that count.
-async fn address_parts_unreported(client: &Client, snapshot: &DeploySnapshot) -> Option<PlanError> {
-    let capacity = snapshot.capacity.as_ref()?;
-    let unreported = snapshot
-        .machines
-        .iter()
-        .map(|observed| &observed.machine)
-        .filter(|machine| !capacity.contains_key(&machine.id))
-        .collect::<Vec<_>>();
-    let names = lacking(
-        client,
-        ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
-        unreported.iter().copied(),
-    )
-    .await;
-    // Only when no Server is missing for another reason does an upgrade answer the refusal.
-    (!names.is_empty() && names.len() == unreported.len())
-        .then_some(PlanError::AddressPartsUnreported { names })
-}
-
 fn observed_destroy_loss(
     preview: &DeployPreview,
     volumes: super::VolumeFate,
@@ -1105,15 +1078,7 @@ async fn preview_gathered(
     snapshot: &DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    let preview = match plan_deploy(intent, snapshot) {
-        Err(error) if capacity_unknown(&error) => {
-            return Err(address_parts_unreported(client, snapshot)
-                .await
-                .unwrap_or(error)
-                .into());
-        }
-        planned => planned?,
-    };
+    let preview = plan_deploy(intent, snapshot)?;
     finish_preview(client, snapshot, intent, preview).await
 }
 

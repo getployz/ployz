@@ -591,7 +591,6 @@ const EXTRAS: &[(&str, &str)] = &[
     ("ployz.volume.keep-written.v1", "Container"),
     ("ployz.certificates.policy.v1", "Always"),
     ("ployz.machine.storage-observation.v1", "Always"),
-    ("ployz.machine.bridge-address-parts.v1", "Always"),
     ("ployz.management.scope.v1", "Always"),
     ("ployz.machine.upgrade.exact.v1", "Always"),
     ("ployz.env.sealed.v1", "Always"),

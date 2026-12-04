@@ -588,9 +588,6 @@ fn serves_healthy(runtime: &ContainerRuntimeObservation) -> bool {
     )
 }
 
-/// The Server for one more Container of `spec`. A spec whose image is a tag moves only
-/// to a Server that copies its image by ID, so a Server whose row lacks the pinned route
-/// is left out; when only such Servers fit, they need upgrading.
 pub(crate) fn destination(
     spec: &ResolvedServiceSpec,
     requested: &RequestedServiceSpec,
@@ -1451,11 +1448,7 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(
-                            1,
-                            1,
-                            ployz_core::FreeAddresses::each(1),
-                        ),
+                        ployz_core::BridgeEndpointCapacity::new(1, 1),
                     )]
                     .into(),
                 ),
@@ -1494,8 +1487,6 @@ mod tests {
         }]
     }
 
-    /// A drain can't tell whether the destination admits the copy Signed or Free, so it
-    /// counts the whole bridge: a Server with room in any part takes the move.
     #[test]
     fn a_drain_counts_the_whole_bridge() {
         let service = QualifiedService::parse("app/api").unwrap();
@@ -1504,14 +1495,7 @@ mod tests {
                 capacity: Some(
                     [(
                         machine('b', true).machine.id,
-                        ployz_core::BridgeEndpointCapacity::new(
-                            253,
-                            253 - free_endpoints,
-                            ployz_core::FreeAddresses {
-                                open: 0,
-                                ..ployz_core::FreeAddresses::each(5)
-                            },
-                        ),
+                        ployz_core::BridgeEndpointCapacity::new(253, 253 - free_endpoints),
                     )]
                     .into(),
                 ),
