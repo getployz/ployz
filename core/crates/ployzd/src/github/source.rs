@@ -14,7 +14,7 @@ use serde::Deserialize;
 use thiserror::Error;
 use url::Url;
 
-use super::head::{GithubApi, GithubToken, branch_segments};
+use super::head::{GithubApi, GithubToken};
 
 const TARBALL_TIMEOUT: Duration = Duration::from_secs(600);
 const TARBALL_LIMIT: u64 = 2 << 30;
@@ -23,8 +23,12 @@ const CODELOAD: &str = "codeload.github.com";
 
 #[derive(Debug, Error)]
 pub enum SourceError {
-    #[error("{git_ref} is not a branch or tag name")]
+    #[error("{git_ref} is not a branch name")]
     Ref { git_ref: String },
+    #[error("GitHub names the signed repository {named} now, not {repository}. Deploy again.")]
+    Renamed { repository: String, named: String },
+    #[error("GitHub did not show the branch's head")]
+    Head(#[source] super::head::HeadError),
     #[error("GitHub shows no commit {commit} this Server can read")]
     Unreadable { commit: String },
     #[error(
@@ -41,6 +45,11 @@ pub enum SourceError {
     TooLarge,
     #[error("this server could not keep the commit's files")]
     Io(#[from] std::io::Error),
+}
+
+#[derive(Deserialize)]
+struct Named {
+    full_name: String,
 }
 
 #[derive(Deserialize)]
@@ -73,27 +82,50 @@ impl GithubApi {
     /// GitHub does not answer plainly.
     pub async fn reachable(
         &self,
-        repository_id: u64,
+        (repository_id, repository): (u64, &str),
         git_ref: &str,
         commit: CommitSha,
         credential: Option<&GithubToken>,
     ) -> Result<(), SourceError> {
-        let segments = branch_segments(git_ref).map_err(|_| SourceError::Ref {
-            git_ref: git_ref.to_owned(),
-        })?;
-        let (last, first) = segments.split_last().expect("split yields one segment");
-        let mut compare = self.repository(repository_id);
-        compare
-            .path_segments_mut()
-            .expect("the API URL has a path")
-            .push("compare")
-            .extend(first)
-            .push(&format!("{last}...{commit}"));
-        if let Some(bytes) = self.read(compare, commit, credential).await? {
-            let comparison: Comparison =
-                serde_json::from_slice(&bytes).map_err(|_| SourceError::Malformed)?;
-            if comparison.status == "identical" || comparison.status == "behind" {
-                return Ok(());
+        let named: Named = match self
+            .read(self.repository(repository_id), commit, credential)
+            .await?
+        {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| SourceError::Malformed)?,
+            None => {
+                return Err(SourceError::Unreadable {
+                    commit: commit.to_string(),
+                });
+            }
+        };
+        if !named.full_name.eq_ignore_ascii_case(repository) {
+            return Err(SourceError::Renamed {
+                repository: repository.to_owned(),
+                named: named.full_name,
+            });
+        }
+        let head = match self.branch_head(repository_id, git_ref, credential).await {
+            Ok(head) => Some(head),
+            Err(super::head::HeadError::Branch { .. }) => {
+                return Err(SourceError::Ref {
+                    git_ref: git_ref.to_owned(),
+                });
+            }
+            Err(super::head::HeadError::Unreadable { .. }) => None,
+            Err(error) => return Err(SourceError::Head(error)),
+        };
+        if let Some(head) = head {
+            let mut compare = self.repository(repository_id);
+            compare
+                .path_segments_mut()
+                .expect("the API URL has a path")
+                .extend(["compare", &format!("{head}...{commit}")]);
+            if let Some(bytes) = self.read(compare, commit, credential).await? {
+                let comparison: Comparison =
+                    serde_json::from_slice(&bytes).map_err(|_| SourceError::Malformed)?;
+                if comparison.status == "identical" || comparison.status == "behind" {
+                    return Ok(());
+                }
             }
         }
         let mut pulls = self.repository(repository_id);

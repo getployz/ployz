@@ -14,14 +14,30 @@ const ON_MAIN: &str = "1111111111111111111111111111111111111111";
 const IN_PULL: &str = "2222222222222222222222222222222222222222";
 const FORKED: &str = "3333333333333333333333333333333333333333";
 const OTHER_PULL: &str = "4444444444444444444444444444444444444444";
+const MAIN_HEAD: &str = "5555555555555555555555555555555555555555";
+
+async fn named(Path(id): Path<u64>) -> Response {
+    if id != REPOSITORY {
+        return AxumStatus::NOT_FOUND.into_response();
+    }
+    Json(json!({"full_name": "Acme/Web"})).into_response()
+}
+
+async fn head(Path((id, branch)): Path<(u64, String)>) -> Response {
+    if id != REPOSITORY || branch != "main" {
+        return AxumStatus::NOT_FOUND.into_response();
+    }
+    Json(json!({"ref": "refs/heads/main", "object": {"type": "commit", "sha": MAIN_HEAD}}))
+        .into_response()
+}
 
 async fn compare(Path((id, basehead)): Path<(u64, String)>) -> Response {
     if id != REPOSITORY {
         return AxumStatus::NOT_FOUND.into_response();
     }
     let status = match basehead.split_once("...") {
-        Some(("main", ON_MAIN)) => "behind",
-        Some(("main", _)) => "diverged",
+        Some((MAIN_HEAD, ON_MAIN)) => "behind",
+        Some((MAIN_HEAD, _)) => "diverged",
         _ => return AxumStatus::NOT_FOUND.into_response(),
     };
     Json(json!({"status": status})).into_response()
@@ -41,6 +57,8 @@ async fn pulls(Path((id, commit)): Path<(u64, String)>) -> Response {
 
 async fn api() -> GithubApi {
     let app = Router::new()
+        .route("/repositories/{id}", get(named))
+        .route("/repositories/{id}/git/ref/heads/{*branch}", get(head))
         .route("/repositories/{id}/compare/{*basehead}", get(compare))
         .route("/repositories/{id}/commits/{commit}/pulls", get(pulls));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -52,7 +70,12 @@ async fn api() -> GithubApi {
 async fn reachable(commit: &str) -> Result<(), SourceError> {
     api()
         .await
-        .reachable(REPOSITORY, "main", CommitSha::parse(commit).unwrap(), None)
+        .reachable(
+            (REPOSITORY, "acme/web"),
+            "main",
+            CommitSha::parse(commit).unwrap(),
+            None,
+        )
         .await
 }
 
@@ -77,4 +100,18 @@ async fn a_commit_only_the_fork_network_holds_is_refused() {
             "{commit}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_repository_github_names_otherwise_than_signed_is_refused() {
+    let refused = api()
+        .await
+        .reachable(
+            (REPOSITORY, "acme/other"),
+            "main",
+            CommitSha::parse(ON_MAIN).unwrap(),
+            None,
+        )
+        .await;
+    assert!(matches!(refused, Err(SourceError::Renamed { .. })));
 }

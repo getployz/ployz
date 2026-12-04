@@ -217,7 +217,7 @@ impl SealingKeyStore {
 
     pub(crate) fn source_built(
         &self,
-        source: ployz_core::authority::SignedSource,
+        source: (ployz_core::authority::SignedSource, ployz_core::Namespace),
         image: ployz_core::authority::BuiltImageDigest,
     ) -> Result<Option<ployz_core::authority::SourceBuilt>, OpenError> {
         Ok(self.load()?.source_built(source, image))

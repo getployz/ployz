@@ -107,6 +107,7 @@ async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_t
     let namespace = ployz_core::Namespace::parse("app").unwrap();
     let source = SignedSource {
         repository_id: 42,
+        repository: "acme/web".into(),
         git_ref: "main".to_owned(),
         commit: CommitSha::parse(&"a".repeat(40)).unwrap(),
         policy: PolicyDigest::from_bytes([7; 32]),
@@ -114,6 +115,7 @@ async fn a_creation_of_a_source_s_built_image_carries_the_token_s_versions_and_t
     let image = BuiltImageDigest::parse(&format!("sha256:{}", "b1".repeat(32))).unwrap();
     let built = SourceBuilt {
         source: source.clone(),
+        namespace: namespace.clone(),
         image,
         mac: SourceBuildMac::from_bytes([1; 32]),
     };

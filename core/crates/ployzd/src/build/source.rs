@@ -47,7 +47,7 @@ pub(crate) fn start(
         {
             return;
         }
-        let source = request.source.clone();
+        let (source, namespace) = (request.source.clone(), request.namespace.clone());
         let (submission, checkout) = match captured(&local, request).await {
             Ok(captured) => captured,
             Err(message) => return finish(&events, &message).await,
@@ -76,9 +76,16 @@ pub(crate) fn start(
             ReceiverStream::new(uploaded).chain(requests),
             runner,
             sealing,
-            Caller::Source(source),
+            Caller::Source(source, namespace),
         );
-        while let Some(event) = built.next().await {
+        loop {
+            let event = tokio::select! {
+                event = built.next() => match event {
+                    Some(event) => event,
+                    None => return,
+                },
+                () = events.closed() => return,
+            };
             if let Ok(payload) = &event {
                 match remote::decode(payload) {
                     Ok(Event::Admitted { .. }) => {
@@ -124,7 +131,7 @@ async fn captured(
     let reader = reader.map(|token| GithubToken::new(token.as_str().into()));
     github
         .reachable(
-            source.repository_id,
+            (source.repository_id, &source.repository),
             &source.git_ref,
             source.commit,
             reader.as_ref(),
@@ -168,6 +175,10 @@ async fn captured(
     }
     let mut signed = input.service.clone();
     signed.container.image = source.image().map_err(|_| UNSIGNED.to_owned())?;
+    signed.mount_graph = signed
+        .mount_graph
+        .scope_to_namespace(&namespace)
+        .map_err(|_| UNSIGNED.to_owned())?;
     let update = ResolvedUpdateConfig {
         order: signed.update.order.unwrap_or(UpdateOrder::StartFirst),
         monitor_millis: signed.update.monitor_millis,

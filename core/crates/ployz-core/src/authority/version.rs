@@ -534,6 +534,11 @@ fn requested(
     ])?;
     let mut spec = creation.spec.to_requested();
     if let Some(built) = built {
+        if &built.namespace != namespace {
+            return Err(AuthorityRefusal::Mismatch {
+                field: MismatchField::SourceBuild,
+            });
+        }
         if BuiltImageDigest::named_by(&spec.container.image) != Some(built.image) {
             return Err(AuthorityRefusal::Mismatch {
                 field: MismatchField::Image,

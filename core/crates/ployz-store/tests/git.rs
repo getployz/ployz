@@ -3772,6 +3772,7 @@ fn a_redeploy_of_an_unchanged_git_service_decides_by_its_build() {
 fn signed_source(commit: char) -> ployz_core::authority::SignedSource {
     ployz_core::authority::SignedSource {
         repository_id: 11,
+        repository: "acme/web".into(),
         git_ref: "main".to_owned(),
         commit: ployz_core::authority::CommitSha::parse(&commit.to_string().repeat(40)).unwrap(),
         policy: ployz_core::authority::PolicyDigest::from_bytes([7; 32]),
@@ -3903,6 +3904,7 @@ fn a_copy_of_the_image_a_server_built_from_a_signed_source_finds_that_build_and_
     let image = BuiltImageDigest::parse(&format!("sha256:{}", "b1".repeat(32))).unwrap();
     let built = |source| SourceBuilt {
         source,
+        namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
         image,
         mac: SourceBuildMac::from_bytes([1; 32]),
     };

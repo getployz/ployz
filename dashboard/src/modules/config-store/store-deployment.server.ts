@@ -48,20 +48,21 @@ const checkoutSources = Effect.fn("StoreDeployment.checkoutSources")(function* (
 });
 
 /**
- * A token that only reads the contents of the Deployment's GitHub repository, for each Server to read the branch head an
- * automatic deploy rule builds from before it creates under the rule. None for a public repository, and none when
- * GitHub can't mint one: a Server then reads a public head or refuses.
+ * A token that reads the Deployment's private GitHub repositories of one installation, for each Server to read the branch
+ * head an automatic deploy rule builds from, or the commit a person signed and the pull requests that hold it. None when
+ * every repository is public, and none when GitHub can't mint one: a Server then reads a public repository or refuses.
  */
 const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
   const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
-  for (const source of sources) {
-    if (source.access.type === "public") continue;
-    const authority = yield* GithubAuthority;
-    return yield* authority.readToken(source.access.installationId, { repositoryIds: [source.repository_id], permissions: { contents: "read" } }).pipe(
-      Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
-    );
-  }
-  return null;
+  const first = sources.find((source) => source.access.type !== "public");
+  if (first === undefined || first.access.type === "public") return null;
+  const installationId = first.access.installationId;
+  const repositoryIds = [...new Set(sources.flatMap((source) =>
+    source.access.type !== "public" && source.access.installationId === installationId ? [source.repository_id] : []))];
+  const authority = yield* GithubAuthority;
+  return yield* authority.readToken(installationId, { repositoryIds, permissions: { contents: "read", pull_requests: "read" } }).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
+  );
 });
 
 /**

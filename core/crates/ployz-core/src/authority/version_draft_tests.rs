@@ -611,6 +611,7 @@ fn a_git_service_no_rule_covers_is_signed_as_its_commit_which_a_servers_build_st
         .unwrap();
     let built = crate::authority::SourceBuilt {
         source,
+        namespace: Namespace::parse("shop").unwrap(),
         image: crate::authority::BuiltImageDigest::parse(DIGEST).unwrap(),
         mac: crate::authority::SourceBuildMac::from_bytes([1; 32]),
     };

@@ -51,14 +51,14 @@ struct ExecutionAdmission {
 pub(crate) enum Caller {
     Full,
     Free,
-    Source(ployz_core::authority::SignedSource),
+    Source(ployz_core::authority::SignedSource, ployz_core::Namespace),
 }
 
 impl Caller {
     const fn access(&self) -> Access {
         match self {
             Self::Free => Access::Free,
-            Self::Full | Self::Source(_) => Access::Full,
+            Self::Full | Self::Source(..) => Access::Full,
         }
     }
 }
@@ -246,7 +246,7 @@ async fn attempt(
         },
         // A Free Build reads none of those, so no key's scope bounds it. It is refused
         // before it queues when it asks for another Service's image or a tag.
-        Caller::Source(_) => crate::machine::Bound::unbound(),
+        Caller::Source(..) => crate::machine::Bound::unbound(),
         Caller::Free => {
             if let Input::Start(definition) = &request
                 && let Some(refusal) = definition.free_refusal()
@@ -718,8 +718,8 @@ fn receive_and_execute(
             // A Free Build only loads: its definition was refused otherwise.
             match caller {
                 Caller::Free => free_images(machine_id, completed.images, sealing),
-                Caller::Source(source) => {
-                    source_image(machine_id, completed.images, source, sealing)
+                Caller::Source(source, namespace) => {
+                    source_image(machine_id, completed.images, (source, namespace), sealing)
                 }
                 Caller::Full => match definition.output {
                     Output::Load => Outcome::Images {
@@ -769,7 +769,7 @@ fn free_images(
 fn source_image(
     machine_id: MachineId,
     images: Vec<ployz_build::BuiltImage>,
-    source: &ployz_core::authority::SignedSource,
+    (source, namespace): (&ployz_core::authority::SignedSource, &ployz_core::Namespace),
     sealing: &SealingKeyStore,
 ) -> Outcome {
     let Ok([image]) = <[_; 1]>::try_from(images) else {
@@ -781,7 +781,7 @@ fn source_image(
             "the source Build's image has no content digest",
         );
     };
-    match sealing.source_built(source.clone(), digest) {
+    match sealing.source_built((source.clone(), namespace.clone()), digest) {
         Ok(Some(built)) => Outcome::Source {
             machine_id,
             image,

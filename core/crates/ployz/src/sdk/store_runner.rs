@@ -121,6 +121,16 @@ impl Target {
     }
 }
 
+/// A build's `deployment` with the Configs of `full`, so the Server checks the signed
+/// spec with its Config mounts. Building reads no Config.
+fn with_configs(deployment: &Value, full: &Value) -> Value {
+    let mut deployment = deployment.clone();
+    if let (Value::Object(deployment), Some(configs)) = (&mut deployment, full.get("configs")) {
+        deployment.insert("configs".into(), configs.clone());
+    }
+    deployment
+}
+
 /// The receipts `claimed` holds for `service`, own first, that decode.
 fn receipts(claimed: &Claimed, service: &ServiceName) -> Vec<BuildReceipt> {
     claimed
@@ -995,7 +1005,7 @@ impl Run {
                     service: service.clone(),
                     source: source.clone(),
                     versions: pinned.versions.clone(),
-                    deployment: input.deployment.clone(),
+                    deployment: with_configs(&input.deployment, &claimed.input),
                     platforms: Vec::new(),
                     reader: self.reader.clone(),
                 });

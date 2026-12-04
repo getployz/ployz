@@ -593,6 +593,7 @@ const BUILT: &str = "sha256:0000000000000000000000000000000000000000000000000000
 fn source(commit: char) -> SignedSource {
     SignedSource {
         repository_id: 42,
+        repository: "acme/web".into(),
         git_ref: "main".into(),
         commit: crate::authority::CommitSha::parse(&commit.to_string().repeat(40)).unwrap(),
         policy: crate::authority::PolicyDigest::from_bytes([7; 32]),
@@ -602,6 +603,7 @@ fn source(commit: char) -> SignedSource {
 fn built(source: SignedSource, image: &str) -> SourceBuilt {
     SourceBuilt {
         source,
+        namespace: namespace(),
         image: BuiltImageDigest::parse(image).unwrap(),
         mac: crate::authority::SourceBuildMac::from_bytes([1; 32]),
     }
@@ -704,4 +706,27 @@ fn a_version_of_a_source_admits_no_image_without_a_build_of_it() {
     );
 
     assert!(refused.is_err(), "{refused:?}");
+}
+
+#[test]
+fn a_version_of_a_source_refuses_a_build_made_for_another_environment() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let refused = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+        &SourceBuilt {
+            namespace: Namespace::parse("other").unwrap(),
+            ..built(source('a'), BUILT)
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::SourceBuild
+        })
+    );
 }

@@ -429,7 +429,7 @@ async fn execute_attempt(
 pub(super) enum SourceCompletion {
     Built {
         image: ployz_build::BuiltImage,
-        built: ployz_core::authority::SourceBuilt,
+        built: Box<ployz_core::authority::SourceBuilt>,
         retention: Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>,
     },
     Failed(RemoteBuildFailure),
@@ -517,7 +517,7 @@ pub(super) async fn execute_source(
         {
             SourceCompletion::Built {
                 image,
-                built: *built,
+                built,
                 retention: Arc::new(Mutex::new(responses)),
             }
         }

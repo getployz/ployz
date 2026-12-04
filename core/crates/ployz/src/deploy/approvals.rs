@@ -108,7 +108,7 @@ impl KeptVersions {
             if let Some(digest) =
                 (view.built.as_ref()).and_then(|built| digest(namespace, spec, Some(built)))
             {
-                view.versions = self
+                let signed = self
                     .versions(VersionsQuery {
                         digest,
                         image: None,
@@ -116,6 +116,10 @@ impl KeptVersions {
                     })
                     .await?
                     .versions;
+                match signed.is_empty() {
+                    true => view.built = None,
+                    false => view.versions = signed,
+                }
             }
             Ok::<_, Failure>(view)
         };

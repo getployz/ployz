@@ -310,6 +310,7 @@ pub(crate) fn routed(
         saved,
         (&stored.nodes, target),
     )?;
+    let signed = deployment::versions::signed_sources(tx, &stored.summary.id)?;
     let mut sources = Vec::new();
     for (id, mut source) in git_sources(tx, stored, saved)? {
         (source.builders, source.preferred_machine) = builders::walk(
@@ -321,7 +322,9 @@ pub(crate) fn routed(
         // A build under the automatic deploy rule runs only on the rule's builder, which
         // GitHub runs: a Server would build it with no approval of its own to show, and
         // every Server that enforces refuses that.
-        if super::github::rule_of(tx, stored, &source.service)?.is_some() {
+        if signed.contains(&source.service) {
+            source.builders = vec![Builder::Servers];
+        } else if super::github::rule_of(tx, stored, &source.service)?.is_some() {
             if !source.builders.contains(&Builder::Github) && source.message.is_none() {
                 source.message = Some(
                     "Its automatic deploy rule builds it on GitHub, which your Build Order \

@@ -248,7 +248,7 @@ pub async fn execute_remote_images(
                         placement,
                         built,
                         free: None,
-                        source: Some(source_built),
+                        source: Some(*source_built),
                         _retention: Some(retention),
                     });
                 }

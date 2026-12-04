@@ -632,11 +632,6 @@ export async function run() {
       if (children.length === 0) return notFound;
       return { status: 200, json: children.map((c) => ({ path: `${prefix}${c}`, name: c, type: r.files[`${prefix}${c}`] === undefined ? "dir" : "file" })) };
     }
-    if ((n = /^\/compare\/(.+)\.\.\.([0-9a-f]{40})$/.exec(rest)) && !/^[0-9a-f]{40}$/.test(n[1] ?? "")) {
-      const head = shaOrBranchHead(i, r, n[1] ?? "");
-      if (!head || !shaOrBranchHead(i, r, n[2] ?? "")) return notFound;
-      return { status: 200, json: { status: head === n[2] ? "identical" : "behind", ahead_by: 0, behind_by: head === n[2] ? 0 : 1, commits: [] } };
-    }
     if ((n = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest))) {
       const identical = n[1] === n[2];
       const commit = (sha: string, message: string, hoursAgo: number) =>

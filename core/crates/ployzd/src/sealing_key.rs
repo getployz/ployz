@@ -165,15 +165,16 @@ impl SealingKey {
 
     pub(crate) fn source_built(
         &self,
-        source: ployz_core::authority::SignedSource,
+        (source, namespace): (ployz_core::authority::SignedSource, ployz_core::Namespace),
         image: ployz_core::authority::BuiltImageDigest,
     ) -> Option<ployz_core::authority::SourceBuilt> {
         use hkdf::hmac::Mac as _;
-        let input = ployz_core::authority::SourceBuilt::input(&source, &image).ok()?;
+        let input = ployz_core::authority::SourceBuilt::input(&source, &namespace, &image).ok()?;
         let mut mac = self.source_build();
         mac.update(&input);
         Some(ployz_core::authority::SourceBuilt {
             source,
+            namespace,
             image,
             mac: ployz_core::authority::SourceBuildMac::from_bytes(
                 mac.finalize().into_bytes().into(),
@@ -183,8 +184,11 @@ impl SealingKey {
 
     pub(crate) fn made_source_built(&self, built: &ployz_core::authority::SourceBuilt) -> bool {
         use hkdf::hmac::Mac as _;
-        let Ok(input) = ployz_core::authority::SourceBuilt::input(&built.source, &built.image)
-        else {
+        let Ok(input) = ployz_core::authority::SourceBuilt::input(
+            &built.source,
+            &built.namespace,
+            &built.image,
+        ) else {
             return false;
         };
         let mut mac = self.source_build();

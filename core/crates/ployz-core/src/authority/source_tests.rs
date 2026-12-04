@@ -3,6 +3,7 @@ use super::*;
 fn source() -> SignedSource {
     SignedSource {
         repository_id: 42,
+        repository: "acme/web".into(),
         git_ref: "main".into(),
         commit: CommitSha::parse(&"a".repeat(40)).unwrap(),
         policy: PolicyDigest::from_bytes([7; 32]),
@@ -15,6 +16,10 @@ fn every_part_of_a_source_changes_its_image_token() {
     let changed = [
         SignedSource {
             repository_id: 43,
+            ..source()
+        },
+        SignedSource {
+            repository: "acme/other".into(),
             ..source()
         },
         SignedSource {

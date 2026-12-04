@@ -29,6 +29,9 @@ pub const SOURCE_IMAGE_PREFIX: &str = "ployz-source@sha256:";
 #[serde(deny_unknown_fields)]
 pub struct SignedSource {
     pub repository_id: u64,
+    /// `owner/name`, as the review showed it. A Server builds only while GitHub names
+    /// `repository_id` so.
+    pub repository: String,
     /// The branch or tag the review showed. The commit must be reachable from it, or be
     /// part of a pull request of the repository.
     pub git_ref: String,
@@ -66,6 +69,7 @@ impl SignedSource {
         );
         Ok(Self {
             repository_id: view.repository_id,
+            repository: view.repository.clone(),
             git_ref,
             commit,
             policy: PolicyDigest::of(&policy)?,
@@ -109,22 +113,28 @@ hex_newtype!(
 #[serde(deny_unknown_fields)]
 pub struct SourceBuilt {
     pub source: SignedSource,
+    /// The Namespace whose signed versions the Server checked before it built.
+    pub namespace: crate::Namespace,
     pub image: BuiltImageDigest,
     pub mac: SourceBuildMac,
 }
 
 impl SourceBuilt {
-    /// The bytes the MAC is over: a fixed prefix, the source in canonical JSON, a newline
-    /// and the image. So one build of one source in one Cluster.
+    /// The bytes the MAC is over: a fixed prefix, the source in canonical JSON, a newline,
+    /// the Namespace, a newline and the image. So one build of one source for one
+    /// Namespace in one Cluster.
     ///
     /// # Errors
     /// Returns a [`CanonicalError`] when the source has no canonical form.
     pub fn input(
         source: &SignedSource,
+        namespace: &crate::Namespace,
         image: &BuiltImageDigest,
     ) -> Result<Vec<u8>, CanonicalError> {
         let mut input = crate::separation::SOURCE_BUILD.to_vec();
         input.extend(canonical::to_canonical(source)?.as_bytes());
+        input.push(b'\n');
+        input.extend(namespace.as_str().as_bytes());
         input.push(b'\n');
         input.extend(image.to_string().as_bytes());
         Ok(input)

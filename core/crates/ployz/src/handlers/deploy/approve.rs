@@ -353,9 +353,6 @@ impl Ruled {
                     format!("{why}, so {name} can't build under it. Nothing deployed.")
                 }
                 (None, Some((rule, drafted))) if self.approves(rule, drafted, name) => continue,
-                (None, Some((rule, _))) if rule.ended && rule.service(name).is_some() => format!(
-                    "Automatic deploys are off for {name}. Turn on Deploy every push to deploy it."
-                ),
                 (None, _) => {
                     signed.push(spec);
                     continue;

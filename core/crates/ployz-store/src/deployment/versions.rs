@@ -176,6 +176,19 @@ pub(crate) fn post(
             }
         })
         .collect();
+    let births: Births = (posted.iter())
+        .flat_map(|version| version.births.iter())
+        .map(|(name, birth)| (name.clone(), birth.clone()))
+        .collect();
+    if !births.is_empty() {
+        let saved = super::held_revision(tx, &stored)?;
+        crate::volume::birth::record(
+            tx,
+            (&stored.summary.environment_id, stored.namespace()),
+            &saved,
+            &births,
+        )?;
+    }
     let target = match posted.iter().any(|version| version.source.is_some()) {
         true => {
             let saved = super::held_revision(tx, &stored)?;
@@ -186,12 +199,11 @@ pub(crate) fn post(
     let organization = organization(tx, id)?;
     let mut record = record_of(tx, id)?;
     let mut named = BTreeSet::new();
-    let mut births = Births::new();
     for PostedVersion {
         statement,
         pin,
-        births: minted,
         source,
+        ..
     } in posted
     {
         let body = statement.open().map_err(|refusal| {
@@ -277,20 +289,6 @@ pub(crate) fn post(
                 built: None,
             },
         );
-        births.extend(
-            minted
-                .iter()
-                .map(|(name, birth)| (name.clone(), birth.clone())),
-        );
-    }
-    if !births.is_empty() {
-        let saved = super::held_revision(tx, &stored)?;
-        crate::volume::birth::record(
-            tx,
-            (&stored.summary.environment_id, stored.namespace()),
-            &saved,
-            &births,
-        )?;
     }
     write_record(tx, id, &record)
 }
@@ -1447,7 +1445,6 @@ pub(crate) fn unsigned(
         .as_ref()
         .and_then(crate::auto_rule::opened);
     let ruled = ruled(stored.as_ref());
-    let ended = stored.as_ref().is_some_and(|rule| rule.ended);
     let approved: Vec<ServiceName> = match stored.as_ref().filter(|rule| !rule.ended) {
         Some(rule) => crate::auto_rule::approved(rule, namespace, saved, target),
         None => Vec::new(),
@@ -1498,7 +1495,6 @@ pub(crate) fn unsigned(
         unsigned.push(crate::Unsigned {
             service: spec.name.clone(),
             needs,
-            ended: needs == Needs::Rule && ended,
         });
     }
     Ok(unsigned)
@@ -1590,8 +1586,7 @@ fn saved_service<'a>(
 
 /// Each Service of `target`, by the name it runs under, that builds from a Git repository
 /// and that the live automatic deploy rule doesn't approve as it stands, whether or not it
-/// reaches data: only a Source step signed with the Deploy builds it. None while the
-/// rule is ended, since a person turns automatic deploys back on first.
+/// reaches data: only a Source step signed with the Deploy builds it.
 ///
 /// # Errors
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
@@ -1605,12 +1600,11 @@ pub(crate) fn unsourced(
     let stored = crate::auto_rule::stored(tx, environment)?
         .as_ref()
         .and_then(crate::auto_rule::opened);
-    if stored.as_ref().is_some_and(|rule| rule.ended) {
-        return Ok(Vec::new());
-    }
-    let approved = stored.map_or_else(Vec::new, |rule| {
-        crate::auto_rule::approved(&rule, namespace, saved, target)
-    });
+    let approved = stored
+        .filter(|rule| !rule.ended)
+        .map_or_else(Vec::new, |rule| {
+            crate::auto_rule::approved(&rule, namespace, saved, target)
+        });
     let free = free_builds(
         tx,
         (environment, organization, namespace),
@@ -1790,6 +1784,19 @@ fn last_applied(
         .services
         .remove(service)
         .map(|ran| (deployment, ran)))
+}
+
+/// The Services Deployment `id` builds from a source a person signed.
+pub(crate) fn signed_sources(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+) -> Result<BTreeSet<ServiceName>, RpcError> {
+    Ok(record_of(tx, id)?
+        .services
+        .into_iter()
+        .filter(|(_, ran)| ran.source.is_some())
+        .map(|(service, _)| service)
+        .collect())
 }
 
 fn record_of(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Record, RpcError> {

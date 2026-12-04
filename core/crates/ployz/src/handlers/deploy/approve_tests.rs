@@ -336,21 +336,8 @@ fn a_drafted_rule_that_drops_a_built_service_signs_its_source_though_the_kept_ru
 }
 
 #[test]
-fn a_built_service_whose_rule_was_ended_is_refused_until_the_switch_turns_it_on() {
-    assert_eq!(
-        refusal(&kept_over_web(true)),
-        "Automatic deploys are off for web. Turn on Deploy every push to deploy it."
-    );
-}
-
-#[test]
-fn a_built_service_an_ended_rule_never_covered_is_signed_as_its_source() {
-    let mut ruled = kept_over_web(true);
-    if let Some(rule) = &mut ruled.kept {
-        rule.services.clear();
-    }
-
-    assert_eq!(signed(&ruled, web_and_api()), ["web", "api"]);
+fn a_built_service_whose_rule_was_ended_is_signed_as_its_source() {
+    assert_eq!(signed(&kept_over_web(true), web_and_api()), ["web", "api"]);
 }
 
 #[test]
