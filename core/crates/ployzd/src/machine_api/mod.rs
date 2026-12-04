@@ -257,6 +257,13 @@ fn refuse_local(
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
+    if !request
+        .headers()
+        .contains_key(ployz_core::CLOUD_ROUTED_HEADER)
+        && let Some(refused) = refuse_old_cli(request)
+    {
+        return Some(refused);
+    }
     let set_device = request.uri().path() == op::SetDevice::PATH;
     let relayed = strip_relay_mark(request, local, listener);
     let headers = request.headers_mut();
@@ -335,6 +342,12 @@ async fn refuse_remote(
     if !allowed {
         return Some(tonic::Status::unauthenticated("management credential revoked").into_http());
     }
+    let cloud = record
+        .accepted_label(&remote)
+        .is_some_and(ployz_core::ManagementClientLabel::is_cloud);
+    if !cloud && let Some(refused) = refuse_old_cli(request) {
+        return Some(refused);
+    }
     let scope = record
         .management_scope(&remote)
         .unwrap_or(ManagementScope::Operator);
@@ -385,6 +398,41 @@ struct NeedsManagementConnection;
 )]
 struct NeedsDirectDevice;
 
+/// Details go with it because a CLI before 0.4 prints a daemon's own message only from a
+/// status that carries them.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "This Server runs Ployz {}; your ployz CLI is older than 0.4. Upgrade your CLI: curl -fsSL https://ployz.sh | sh",
+    env!("CARGO_PKG_VERSION")
+)]
+struct CliBefore04;
+
+/// The refusal of a Deploy's change from a ployz CLI before 0.4, whose Deploy this Server
+/// never completes. Its reads and Server upgrades still go through.
+fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>> {
+    const DEPLOY_CHANGES: [&str; 6] = [
+        op::EnsureContainer::PATH,
+        op::UpdateContainerLimits::PATH,
+        op::PrepareVolumes::PATH,
+        op::PullImage::PATH,
+        op::PullImageFromMachine::PATH,
+        op::EnsureImageIngest::PATH,
+    ];
+    let current = request
+        .headers()
+        .get(http::header::USER_AGENT)
+        .and_then(|agent| agent.to_str().ok())
+        .is_some_and(|agent| agent.starts_with("ployz/"));
+    (!current && DEPLOY_CHANGES.contains(&request.uri().path())).then(|| {
+        ployz_core::rpc::hinted_status(
+            tonic::Code::PermissionDenied,
+            &CliBefore04,
+            serde_json::json!({}),
+        )
+        .into_http()
+    })
+}
+
 /// A call `scope` may not make, refused naming its capability.
 fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Body>> {
     if ployz_core::scope_of(path).is_none_or(|needed| scope >= needed) {
@@ -404,3 +452,7 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod relay_tests;
+
+#[cfg(test)]
+#[path = "old_cli_tests.rs"]
+mod old_cli_tests;
