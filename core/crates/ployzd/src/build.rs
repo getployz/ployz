@@ -396,28 +396,7 @@ async fn attempt(
             return outcome;
         }
     };
-    let standing = match &caller {
-        Caller::Rule(build) => local
-            .check_rule_build(
-                &build.rule,
-                &build.namespace,
-                &build.service,
-                ployz_core::authority::Timestamp::now(),
-            )
-            .await
-            .map(drop)
-            .map_err(|error| ployz_core::error_chain::inline(&error)),
-        Caller::Source(source) => match local
-            .source_versions_admit(&source.namespace, &source.resolved, &source.versions)
-            .await
-        {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(refusal)) => Err(format!("{} {refusal}", source::UNSIGNED)),
-            Err(error) => Err(ployz_core::error_chain::inline(&error)),
-        },
-        Caller::Full | Caller::Free => Ok(()),
-    };
-    if let Err(message) = standing {
+    if let Err(message) = standing(&local, &caller).await {
         bound.stopped(crate::machine::Seen::NeverSent);
         return failed(Stage::Admission, message);
     }
@@ -463,7 +442,10 @@ async fn attempt(
     // The execution holds the Build bound until it has returned, which may be after this
     // attempt reported it Unknown: a key change that ends it waits for the execution
     // itself, and hears when its builder didn't confirm it stopped.
+    let runtime = tokio::runtime::Handle::current();
+    let standing_on = local.clone();
     let mut execution = tokio::task::spawn_blocking(move || {
+        let still = |caller: &Caller| runtime.block_on(standing(&standing_on, caller));
         let outcome = match request {
             Input::Start(definition) => receive_and_execute(
                 machine_id,
@@ -474,7 +456,7 @@ async fn attempt(
                     installation,
                 },
                 policy.clone(),
-                (&sealing, &caller),
+                (&sealing, &caller, &still),
                 &bound,
                 &output,
                 &observed,
@@ -645,7 +627,7 @@ fn receive_and_execute(
     mut source: mpsc::Receiver<OpaquePayload>,
     admission: ExecutionAdmission,
     policy: HostPolicy,
-    (sealing, caller): (&SealingKeyStore, &Caller),
+    (sealing, caller, still): (&SealingKeyStore, &Caller, &Standing<'_>),
     bound: &crate::machine::Bound,
     events: &mpsc::Sender<Result<OpaquePayload, Status>>,
     state: &AttemptState,
@@ -687,6 +669,9 @@ fn receive_and_execute(
     };
     let sealed = match record {
         Ok(None) => None,
+        Ok(Some(_)) if let Err(message) = still(caller) => {
+            return failed(Stage::Admission, message);
+        }
         Ok(Some(record)) => match bound.read(|| open_sealed(&record, sealing)) {
             Ok(Ok(opened)) => {
                 let scrub = ployz_build::OutputScrub::new(&opened);
@@ -850,6 +835,33 @@ fn source_image(
                 ployz_core::error_chain::inline(&error)
             ),
         ),
+    }
+}
+
+type Standing<'a> = dyn Fn(&Caller) -> Result<(), String> + 'a;
+
+/// Whether what approved a source or rule Build still does on this Machine.
+async fn standing(local: &crate::machine::LocalMachine, caller: &Caller) -> Result<(), String> {
+    match caller {
+        Caller::Rule(build) => local
+            .check_rule_build(
+                &build.rule,
+                &build.namespace,
+                &build.service,
+                ployz_core::authority::Timestamp::now(),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| ployz_core::error_chain::inline(&error)),
+        Caller::Source(source) => match local
+            .source_versions_admit(&source.namespace, &source.resolved, &source.versions)
+            .await
+        {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(refusal)) => Err(format!("{} {refusal}", source::UNSIGNED)),
+            Err(error) => Err(ployz_core::error_chain::inline(&error)),
+        },
+        Caller::Full | Caller::Free => Ok(()),
     }
 }
 
