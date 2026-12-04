@@ -504,7 +504,9 @@ impl LocalMachine {
                 .observations
                 .into_iter()
                 .filter(|candidate| {
-                    Some(candidate.container_id) != copy.id && candidate.runtime.may_serve()
+                    Some(candidate.container_id) != copy.id
+                        && candidate.runtime.may_serve()
+                        && candidate.address.is_some()
                 })
                 .collect()
         } else {
@@ -567,7 +569,9 @@ impl LocalMachine {
             {
                 return Err(format!("copy {id} is no longer In on its owner"));
             }
-            if none_must_ack && !answer.container.runtime.may_serve() {
+            if none_must_ack
+                && !(answer.container.runtime.may_serve() && answer.container.address.is_some())
+            {
                 return Err(format!("copy {id} can't serve on its owner"));
             }
             if answer.leaving {
@@ -636,7 +640,9 @@ impl LocalMachine {
             .observation()
             .inspect_managed_details(&container, &self.record().id())
             .await
-            .is_ok_and(|details| details.container.runtime.may_serve())
+            .is_ok_and(|details| {
+                details.container.runtime.may_serve() && details.container.address.is_some()
+            })
     }
 
     /// A local copy reads this Machine's own record, since its replicated row may lag.

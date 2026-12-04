@@ -137,7 +137,7 @@ fn candidates<'a>(
             routes.insert(*local, own.get(&service).cloned().unwrap_or_default());
             let acked = |sibling: &ContainerObservation| {
                 if !membership.ackers.must_ack(&copy.resolved_spec) {
-                    return sibling.runtime.may_serve();
+                    return sibling.runtime.may_serve() && sibling.address.is_some();
                 }
                 membership
                     .ackers
@@ -272,7 +272,7 @@ async fn confirmed<H: BootHost>(
     let (machine, container) = (row.machine_id, row.container_id);
     loop {
         if let Some(answer) = host.inspect(machine, container).await {
-            let serves = answer.runtime.may_serve();
+            let serves = answer.runtime.may_serve() && answer.address.is_some();
             let spec = confirmed_row(row, answer).map(|spec| (spec, serves));
             if spec.is_none() {
                 tracing::info!(

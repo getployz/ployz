@@ -521,7 +521,9 @@ fn judge(
         let up_copies: Vec<(MachineId, ContainerId)> = serving_containers(&service.containers)
             .iter()
             .map(|serving| serving.as_observation())
-            .filter(|copy| !down.contains(&copy.machine_id))
+            .filter(|copy| {
+                copy.resolved_spec.publishes_hostname() && !down.contains(&copy.machine_id)
+            })
             .map(|copy| (copy.machine_id, copy.container_id))
             .collect();
         if up_copies.is_empty() {

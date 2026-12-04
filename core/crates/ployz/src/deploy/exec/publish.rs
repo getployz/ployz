@@ -300,7 +300,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     service: service.clone(),
                     container_id: *container_id,
                     rotation: CopyRotation::Pending,
-                    publishes_hostname: true,
+                    publishes_hostname: shared.plan.publishes_hostname(container_id),
                 };
                 shared.report.leave_running(progress, &copy, left_by(error));
                 continue;
@@ -320,7 +320,9 @@ pub(super) async fn publish_group<C: MachineOperations>(
                 let copy = match copy {
                     OldCopy::Observed(copy) => copy,
                     OldCopy::Missing(container_id) => {
-                        if unrouted(client, &machine_id, service, &container_id).await {
+                        if !shared.plan.publishes_hostname(&container_id)
+                            || unrouted(client, &machine_id, service, &container_id).await
+                        {
                             checked.missing += 1;
                         } else {
                             drop(progress.step(StepName::StoppingOld, Some(&service.name)));

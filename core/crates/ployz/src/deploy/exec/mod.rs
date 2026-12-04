@@ -1332,6 +1332,10 @@ impl<'a> PlanFacts<'a> {
         *service != QualifiedService::system_ingress()
     }
 
+    fn publishes_hostname(&self, container_id: &ContainerId) -> bool {
+        !self.facts.unpublished.contains(container_id)
+    }
+
     /// The Service rollout removal `index` retires a copy of.
     fn removed_by(&self, index: usize) -> Option<QualifiedService> {
         self.removals.get(&index).map(|name| self.service(name))
