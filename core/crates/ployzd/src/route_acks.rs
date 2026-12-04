@@ -88,7 +88,7 @@ pub(crate) async fn sample_ackers(
     required_ackers(machines, disabled, local, states.as_ref())
 }
 
-/// The Machines a proxy drops from its routes, the same Down set `ReadRoutes`
+/// The Machines a proxy drops from its routes, the same Down set `ReadLiveRoutes`
 /// and the LastIn guard read.
 pub(crate) async fn load_down(
     machines: &MachineView,
@@ -193,21 +193,6 @@ pub(crate) fn routed(
             IngressRouteRow::UnknownContainers => None,
         })
         .collect()
-}
-
-pub(crate) fn routed_by_service(
-    rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
-) -> BTreeMap<QualifiedService, BTreeMap<MachineId, BTreeSet<ContainerId>>> {
-    let mut routed = BTreeMap::<_, BTreeMap<_, _>>::new();
-    for ((machine, service), row) in rows {
-        if let IngressRouteRow::Acked(ack) = row {
-            routed
-                .entry(service)
-                .or_default()
-                .insert(machine, ack.containers);
-        }
-    }
-    routed
 }
 
 #[cfg(test)]

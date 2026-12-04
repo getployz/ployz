@@ -21,8 +21,8 @@ use ployz_core::{
     MACHINE_STORAGE_OBSERVATION_CAPABILITY, Machine, MachineDetails, MachineId, MachineImages,
     MachineList, MachineName, MachineObservation, MachineRpcServer, MembershipObservation,
     Namespace, OpaquePayload, PROTOCOL_MAJOR, QualifiedService, RequestedServiceSpec,
-    ResolvedServiceSpec, ResolvedUpdateConfig, RotationEdge, RoutesRead, RpcError, RpcRequestBody,
-    RunTarget, ServiceId, ServiceMount, ServiceVolume, ServiceVolumeGraph, ServiceVolumeReference,
+    ResolvedServiceSpec, ResolvedUpdateConfig, RotationEdge, RpcError, RpcRequestBody, RunTarget,
+    ServiceId, ServiceMount, ServiceVolume, ServiceVolumeGraph, ServiceVolumeReference,
     UpdateOrder, VolumeInventory, WireGuardPublicKey,
 };
 use ployz_testkit::{
@@ -784,7 +784,10 @@ impl DeployService {
 
     /// Each proxy routes by the real proxy rule; a sticky one still lists every
     /// copy that left In.
-    fn routes(&self, service: &QualifiedService) -> RoutesRead {
+    fn routes(
+        &self,
+        service: &QualifiedService,
+    ) -> BTreeMap<MachineId, Option<BTreeSet<ContainerId>>> {
         let removed = self.removed.lock().unwrap().clone();
         let mut copies: BTreeMap<ContainerId, QualifiedService> = self
             .listed_containers
@@ -801,7 +804,7 @@ impl DeployService {
                 .map(|(id, rotated)| (*id, rotated.service.clone())),
         );
         let ours = |id: &ContainerId| copies.get(id) == Some(service) && !removed.contains(id);
-        let mut read = self.proxies.read(
+        let mut routes = self.proxies.read(
             service,
             self.machines.iter().map(|observed| observed.machine.id),
             copies
@@ -817,12 +820,12 @@ impl DeployService {
             .filter(|id| ours(id))
             .copied()
             .collect();
-        for (machine, listed) in &mut read.routes {
+        for (machine, listed) in &mut routes {
             if let (true, Some(listed)) = (self.sticky_proxies.contains(machine), listed) {
                 listed.extend(unrouted.iter().copied());
             }
         }
-        read
+        routes
     }
 
     async fn turn(
@@ -973,12 +976,9 @@ impl FakeMachine for DeployService {
         if let Some(refusal) = self.describe_refusal.lock().unwrap().clone() {
             return Err(Status::unauthenticated(refusal));
         }
-        let mut capabilities: BTreeSet<_> = [
-            MACHINE_STORAGE_OBSERVATION_CAPABILITY,
-            ployz_core::READ_ROUTES_BATCH_CAPABILITY,
-        ]
-        .map(|name| CapabilityName::parse(name).unwrap())
-        .into();
+        let mut capabilities: BTreeSet<_> = [MACHINE_STORAGE_OBSERVATION_CAPABILITY]
+            .map(|name| CapabilityName::parse(name).unwrap())
+            .into();
         if self.grants {
             capabilities.extend(
                 [
@@ -1701,45 +1701,21 @@ impl FakeMachine for DeployService {
         }
         reply(set)
     }
-    async fn read_routes(
+    async fn read_live_routes(
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::ReadRoutes(read) = request.into_inner().decode_request().unwrap().body
-        else {
-            panic!("expected a routes read");
-        };
-        reply(self.routes(&read.service))
-    }
-    async fn read_routes_batch(
-        &self,
-        request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::ReadRoutesBatch(read) =
+        let RpcRequestBody::ReadLiveRoutes(read) =
             request.into_inner().decode_request().unwrap().body
         else {
-            panic!("expected a routes batch read");
+            panic!("expected a live routes read");
         };
-        let reads: Vec<_> = read
-            .services
-            .into_iter()
-            .map(|service| (self.routes(&service), service))
-            .collect();
-        let (complete, down) = reads
-            .first()
-            .map(|(read, _)| (read.complete, read.down.clone()))
-            .unwrap_or((true, Default::default()));
-        reply(ployz_core::RoutesBatch {
-            services: reads
-                .into_iter()
-                .map(|(read, service)| ployz_core::ServiceRoutes {
-                    service,
-                    routes: read.routes,
-                })
-                .collect(),
-            complete,
-            down,
-        })
+        reply(ployz_testkit::fake_machine::live_routes(
+            &read.questions,
+            true,
+            BTreeSet::new(),
+            |service| self.routes(service),
+        ))
     }
     async fn read_routed_addresses(
         &self,

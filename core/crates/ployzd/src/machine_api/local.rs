@@ -6,25 +6,27 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::{IpAddr, SocketAddr},
     sync::Arc,
+    time::Duration,
 };
 
 use ployz_core::{
     CapabilityAdvertisement, CertificateMaterialChange, CertificateMaterialPublished, ClientKey,
     ClusterDoorsDeclared, ClusterNamed, ContainerId, ContainerList, ContainerObservation,
     ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate, GateReason,
-    LiveLogTarget, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService, MachineRpc,
-    OpaquePayload, PROTOCOL_MAJOR, RoutedAddresses, RoutedCopies, RoutesBatch, RoutesRead, Rpc,
-    RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest, ServiceRoutes,
+    LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService,
+    MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RouteAnswer, RoutedAddresses, RoutedCopies, Rpc,
+    RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest,
     metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
-use tracing::Instrument as _;
 
 use super::provenance::Provenance;
 use crate::{
     corrosion::{CertificateMaterial, ReplicatedStore},
     docker::{ContainerRuntime, ImageIngest},
+    live_routes::{Heard, Proxy, Waits},
     logs::{RpcStream, open_journal_logs, serve_logs},
     machine::{
         AdmittedSpec, Caller, LocalMachine, LocalMachineError, LocalMachineRecord, RecoveryError,
@@ -33,7 +35,7 @@ use crate::{
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
     progress::ProgressStream,
-    route_acks::{Ackers, routed, routed_by_service},
+    route_acks::Ackers,
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
 };
@@ -48,6 +50,8 @@ pub struct MachineService {
     pub(crate) grants: Arc<crate::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<crate::network::EndpointChooser>,
     pub(crate) published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
+    /// The readers this Machine keeps for route waits it answers, once it publishes routes.
+    pub(crate) route_waits: Option<Waits>,
     /// This Machine's observation of its mesh path to each peer.
     pub(crate) paths: crate::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
@@ -113,6 +117,7 @@ impl MachineService {
                 crate::ingress::PublishedRoutes::default(),
             )
             .1,
+            route_waits: None,
         }
     }
 
@@ -1003,73 +1008,71 @@ impl MachineRpc for MachineService {
         }
     }
 
-    async fn read_routes(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::ReadRoutes>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        let rows = match replicated.service_ingress_routes(&request.service).await {
-            Ok(rows) => rows,
-            Err(error) => return respond(cluster_store_error(error)),
+    async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
+        let request = expect::<op::ReadLiveRoutes>(request)?;
+        let Some(waits) = &self.route_waits else {
+            return respond(RpcError::unavailable(
+                "This Server can't read its proxies' routes yet.",
+            ));
         };
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
             Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
-        let mut routed = routed(rows, &request.service);
-        let routes = listed(&membership.ackers)
-            .map(|machine| (machine, routed.remove(&machine)))
+        let listed: Vec<_> = listed(&membership.ackers).collect();
+        let proxies: Vec<_> = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current)
+            .map(|viewed| {
+                viewed
+                    .observations
+                    .iter()
+                    .filter(|machine| listed.contains(&machine.id))
+                    .map(|machine| Proxy {
+                        id: machine.id,
+                        address: SocketAddr::new(
+                            IpAddr::V6(machine.management_address().0),
+                            MACHINE_API_PORT,
+                        ),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let services: Vec<_> = request
+            .questions
+            .iter()
+            .map(|question| question.service.clone())
             .collect();
-        respond(RoutesRead {
-            routes,
-            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
-            down: membership.down,
-        })
-    }
-
-    async fn read_routes_batch(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::ReadRoutesBatch>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        let span = tracing::info_span!(
-            target: crate::trace::TARGET,
-            "routes.rows",
-            routes.services = request.services.len(),
-            routes.rows = tracing::field::Empty,
-        );
-        let rows = match replicated
-            .services_ingress_routes(&request.services)
-            .instrument(span.clone())
-            .await
-        {
-            Ok(rows) => rows,
-            Err(error) => return respond(cluster_store_error(error)),
-        };
-        span.record("routes.rows", rows.len());
-        // As in `read_routes`, the rows come before the membership sample they are judged by.
-        let membership = match self.local.viewed_route_membership().await {
-            Ok(membership) => membership,
-            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
-            Err(error) => return local_error(error),
-        };
-        let mut routed = routed_by_service(rows);
-        let services = request
-            .services
+        let heard = waits
+            .read(
+                request.questions,
+                &proxies,
+                Duration::from_millis(u64::from(request.within_ms)),
+            )
+            .await;
+        let answers = heard
             .into_iter()
-            .map(|service| {
-                let mut routed = routed.remove(&service).unwrap_or_default();
-                let routes = listed(&membership.ackers)
-                    .map(|machine| (machine, routed.remove(&machine)))
-                    .collect();
-                ServiceRoutes { service, routes }
+            .zip(services)
+            .map(|((token, mut heard), service)| RouteAnswer {
+                token,
+                routes: listed
+                    .iter()
+                    .map(|machine| {
+                        let routes = match heard.remove(machine) {
+                            Some(Heard::Answered(Some(mut answer))) => {
+                                Some(answer.remove(&service).unwrap_or_default())
+                            }
+                            _ => None,
+                        };
+                        (*machine, routes)
+                    })
+                    .collect(),
             })
             .collect();
-        respond(RoutesBatch {
-            services,
+        respond(LiveRoutesRead {
+            answers,
             complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
         })

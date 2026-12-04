@@ -396,15 +396,6 @@ impl FakeCluster {
         self.cluster.lock().unwrap().write(sql, params);
     }
 
-    /// Write a route row whose containers are not a list of Container IDs.
-    pub(crate) fn write_undecodable_route(&self, machine: &str, service: &str) {
-        self.cluster.lock().unwrap().write(
-            "INSERT INTO ingress_routes (machine_id, service_id, containers) \
-             VALUES (?, ?, '{\"not\":\"routes\"}')",
-            [machine, service],
-        );
-    }
-
     /// Write a Machine row whose document has not fully replicated.
     pub(crate) fn write_incomplete_machine(&self, machine: &str) {
         self.cluster.lock().unwrap().write(

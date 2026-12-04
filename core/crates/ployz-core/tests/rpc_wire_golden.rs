@@ -9,13 +9,13 @@ use ployz_core::{
     HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
     ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
     InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
-    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LocalMachineRemoved,
-    LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins, PendingJoinsRequest,
-    PlacementRefusal, PrepareVolumesRequest, PreparedVolumes, PrivateAccessProblem,
-    PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest,
-    PushTargetSet, ReadClusterNameRequest, ReadRoutedAddressesRequest, ReadRoutedCopiesRequest,
-    ReadRoutesBatchRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RoutesBatch,
-    RoutesRead, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
+    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
+    LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
+    PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
+    PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
+    PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
+    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses,
+    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
     SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
     SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
     VolumeRemoved,
@@ -23,6 +23,7 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 const MACHINE_ID: &str = "0123456789abcdef0123456789abcdef";
+const OTHER_MACHINE_ID: &str = "fedcba9876543210fedcba9876543210";
 const CONTAINER_ID: &str = "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd";
 
 macro_rules! wire {
@@ -168,12 +169,36 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
             "hostname": "example.com",
             "change": { "action": "clear" },
         });
-        RoutesRead => json!({ "routes": {}, "complete": false, "down": [] });
-        ReadRoutesBatchRequest => json!({ "services": [] });
-        RoutesBatch => json!({ "services": [], "complete": false, "down": [] });
+        ReadLiveRoutesRequest => json!({
+            "questions": [{
+                "token": { "observer": 7, "reader": 2 },
+                "service": "default/api",
+                "asked": "every",
+                "satisfied": [MACHINE_ID],
+            }],
+            "within_ms": 200,
+        });
+        ReadLiveRoutesRequest => json!({
+            "questions": [{
+                "token": null,
+                "service": "default/api",
+                "asked": { "copies": [CONTAINER_ID] },
+                "satisfied": [],
+            }],
+            "within_ms": 0,
+        });
+        LiveRoutesRead => json!({
+            "answers": [{
+                "token": { "observer": 7, "reader": 2 },
+                "routes": { (MACHINE_ID): { (CONTAINER_ID): "in" }, (OTHER_MACHINE_ID): null },
+            }],
+            "complete": true,
+            "down": [],
+        });
         ReadRoutedAddressesRequest => json!({});
         RoutedAddresses => json!({ "routes": null });
-        ReadRoutedCopiesRequest => json!({ "asked": { "default/api": [CONTAINER_ID] } });
+        ReadRoutedCopiesRequest => json!({ "asked": { "default/api": { "copies": [CONTAINER_ID] } } });
+        ReadRoutedCopiesRequest => json!({ "asked": { "default/api": "every" } });
         RoutedCopies => json!({
             "machine": MACHINE_ID,
             "routes": { "default/api": { (CONTAINER_ID): "possibly_in" } },

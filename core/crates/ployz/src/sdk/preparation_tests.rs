@@ -2169,13 +2169,7 @@ fn free_fixture(
     source.machine.accepts_services = false;
     source.machine.runtime.architecture = "x86_64".into();
     application.machine.runtime.architecture = "x86_64".into();
-    let claimed = |names: &[&str]| {
-        names
-            .iter()
-            .chain([&ployz_core::READ_ROUTES_BATCH_CAPABILITY])
-            .map(|&name| name.to_owned())
-            .collect()
-    };
+    let claimed = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
     source.machine.runtime.capabilities = claimed(builder);
     application.machine.runtime.capabilities = claimed(destination);
     let builds = Arc::new(BuildFixture::default());

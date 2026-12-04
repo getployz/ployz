@@ -112,8 +112,7 @@ macro_rules! rpc_catalog {
                 MintBuildGrant: (mint_build_grant, MintBuildGrantRequest, BuildGrantMinted, MINT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.mint.v1", Container, Operator),
                 InspectBuildGrant: (inspect_build_grant, InspectBuildGrantRequest, BuildGrantInspected, INSPECT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.inspect.v1", Container, Operator),
                 PublishCertificateMaterial: (publish_certificate_material, PublishCertificateMaterialRequest, CertificateMaterialPublished, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, "ployz.certificates.publish.v1", Cluster, Operator),
-                ReadRoutes: (read_routes, ReadRoutesRequest, RoutesRead, READ_ROUTES_CAPABILITY, "ployz.serving.routes.v1", Cluster, Operator),
-                ReadRoutesBatch: (read_routes_batch, ReadRoutesBatchRequest, RoutesBatch, READ_ROUTES_BATCH_CAPABILITY, "ployz.serving.routes.batch.v1", Cluster, Operator),
+                ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, Operator),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, Operator),
                 ReadRoutedCopies: (read_routed_copies, ReadRoutedCopiesRequest, RoutedCopies, READ_ROUTED_COPIES_CAPABILITY, "ployz.serving.routed.v1", Cluster, Operator),
                 SetIngressDoors: (set_ingress_doors, SetIngressDoorsRequest, IngressDoorsSet, SET_INGRESS_DOORS_CAPABILITY, "ployz.ingress.doors.v1", Cluster, Operator),
@@ -185,7 +184,7 @@ macro_rules! rpc_catalog {
                 /// The daemon mints a Build Grant for a holder's own key and returns no grant secret.
                 BUILD_GRANT_HOLDER_CAPABILITY: ("ployz.build.grant.holder.v1", Always),
                 BUILD_GRANT_RULE_CAPABILITY: ("ployz.build.grant.rule.v1", Always),
-                /// A Machine that takes no ingress and runs no Ingress Proxy closes its Caddy config and says so in its `proxy:` row, and `ReadRoutes`, `ReadRoutesBatch`, the LastIn guard and the boot pass skip a Machine whose row says so. It drops its own route acks only once every Machine advertises this.
+                /// A Machine that takes no ingress and runs no Ingress Proxy closes its Caddy config and says so in its `proxy:` row, and `ReadLiveRoutes`, the LastIn guard and the boot pass skip a Machine whose row says so. It drops its own route acks only once every Machine advertises this.
                 INGRESS_DISABLE_CAPABILITY: ("ployz.ingress.disable.v1", Cluster),
                 /// `SetIngressDoors` takes the Tunnel Door with a `sealed_token`, and places the Tunnel Connector.
                 SET_INGRESS_TUNNEL_CAPABILITY: ("ployz.ingress.tunnel.v1", Cluster),

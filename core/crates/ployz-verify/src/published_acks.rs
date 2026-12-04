@@ -8,8 +8,8 @@ use std::{
 use ployz_core::{
     ContainerAddress, ContainerId, ContainerKind, ContainerObservation, ContainerObservationParts,
     ContainerRuntimeObservation, CopyRotation, HealthObservation, MachineId, Namespace,
-    ProxyRoutes, QualifiedService, ResolvedServiceSpec, RoutesRead, ServiceContainer,
-    carried_in_view, is_route_acked, proxy_routes, serving_containers,
+    ProxyRoutes, QualifiedService, ResolvedServiceSpec, Routed, RoutesRead, ServiceContainer,
+    carried_in_view, is_route_acked, proxy_routes, routes_all, routes_none, serving_containers,
 };
 use stateright::{Model, Property};
 
@@ -481,12 +481,21 @@ impl PublishedAcks {
         let view = state.view(replica);
         let routes = ProxyAt::ALL
             .into_iter()
-            .map(|proxy| (proxy.replica().machine(), view.ack(proxy).map(Copies::ids)))
+            .map(|proxy| {
+                let routed = view.ack(proxy).map(|copies| {
+                    copies
+                        .ids()
+                        .into_iter()
+                        .map(|copy| (copy, Routed::In))
+                        .collect()
+                });
+                (proxy.replica().machine(), routed)
+            })
             .collect();
         RoutesRead {
             routes,
             complete: true,
-            down: BTreeSet::new(),
+            ..RoutesRead::default()
         }
     }
 
@@ -495,7 +504,7 @@ impl PublishedAcks {
         state: &State,
         replica: Replica,
         judged: Copies,
-        satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
+        satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
     ) -> bool {
         if !self.reads_rows(state, replica, judged) {
             return true;
@@ -506,7 +515,7 @@ impl PublishedAcks {
 
     fn listed(self, state: &State, replica: Replica, judged: Copies) -> bool {
         let new = Copies::of(NEW).ids();
-        self.waited(state, replica, judged, |routed| new.is_subset(routed))
+        self.waited(state, replica, judged, |routed| routes_all(routed, &new))
     }
 
     fn entry_listed(self, state: &State) -> bool {
@@ -520,7 +529,7 @@ impl PublishedAcks {
     fn none_listed(self, state: &State) -> bool {
         let old = Copies::of(OLD).ids();
         self.waited(state, ENTRY, Copies::of(OLD), |routed| {
-            routed.is_disjoint(&old)
+            routes_none(routed, &old)
         })
     }
 

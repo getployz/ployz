@@ -9,10 +9,11 @@ use ployz_core::{
     ContainerPlacementUpdated, ContainerRefusal, ContainerRefusalReason,
     ContainerRuntimeObservation, CreationKey, DependencyHealthFailure, DockerVolumeId,
     DockerVolumeName, EnsuredContainer, Gen, HealthFailure, HealthObservation, HookFailure,
-    ImagePulled, LastHealthCheck, MembershipObservation, Namespace, NewContainer, OutOfMemory,
-    RotationTarget, RoutesBatch, RpcErrorCode, RunRotation, RunTarget, ServiceName, ServiceResult,
-    ServiceRoutes, UpdateOrder,
+    ImagePulled, LastHealthCheck, LiveRoutesRead, MembershipObservation, Namespace, NewContainer,
+    OutOfMemory, RotationTarget, RouteQuestion, RpcErrorCode, RunRotation, RunTarget, ServiceName,
+    ServiceResult, UpdateOrder,
 };
+use ployz_testkit::fake_machine::live_routes;
 
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::deploy::{DeployOutcome, FailedOperation};
@@ -458,8 +459,8 @@ impl Scripted {
     async fn read_at(
         &self,
         machine_id: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
+        questions: &[RouteQuestion],
+    ) -> Result<LiveRoutesRead, RpcError> {
         if self.read_latency {
             tokio::task::yield_now().await;
         }
@@ -494,25 +495,20 @@ impl Scripted {
                 .filter(|(applied, _)| self.moves().contains(applied))
                 .map(|(_, machine)| *machine),
         );
-        Ok(RoutesBatch {
-            services: services
-                .iter()
-                .map(|service| {
-                    let mut routes = if lags {
-                        self.before(service)
-                    } else {
-                        self.routes(service, true)
-                    };
-                    routes.retain(|machine, _| !down.contains(machine));
-                    ServiceRoutes {
-                        service: service.clone(),
-                        routes,
-                    }
-                })
-                .collect(),
-            complete: !self.incomplete,
-            down,
-        })
+        Ok(live_routes(
+            questions,
+            !self.incomplete,
+            down.clone(),
+            |service| {
+                let mut routes = if lags {
+                    self.before(service)
+                } else {
+                    self.routes(service, true)
+                };
+                routes.retain(|machine, _| !down.contains(machine));
+                routes
+            },
+        ))
     }
 
     /// Every proxy already routes the In copies of `service`, as it would
@@ -1544,11 +1540,12 @@ impl CopyLifecycle for Scripted {
         }
     }
 
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
         observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
+        questions: &[RouteQuestion],
+        _within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError> {
         if observer.is_none() && take_one(&self.timed_out_entry_reads) {
             return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
         }
@@ -1574,7 +1571,7 @@ impl CopyLifecycle for Scripted {
                 ));
             }
         }
-        self.read_at(observer, services).await
+        self.read_at(observer, questions).await
     }
 }
 

@@ -7734,24 +7734,31 @@ mod ensure_container {
     }
 }
 
-mod read_routes {
+mod read_live_routes {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
     use futures_util::{SinkExt, StreamExt};
+    use std::net::{IpAddr, SocketAddr};
+    use std::sync::Arc;
+
     use ployz_core::{
-        ContainerId, Machine, QualifiedService, ReadRoutesBatchRequest, ReadRoutesRequest,
-        RoutesRead, RpcError,
+        Asked, ContainerId, LiveRoutesRead, Machine, QualifiedService, ReadLiveRoutesRequest,
+        RouteQuestion, Routed, RpcError,
     };
+    use ployz_decide::caddy_load::RouteEvidence;
     use serde_json::{Value, json};
     use tokio::net::UnixListener;
+    use tokio::sync::watch;
     use tokio_util::codec::LengthDelimitedCodec;
 
     use super::*;
     use crate::corrosion::{
-        AdminClient, ApiClient, IngressRouteAck, IngressRouteChange, ReplicatedStore,
+        AdminClient, ApiClient, MachineView, ReplicatedStore,
         fake_cluster::{corrosion_db, identity_store},
     };
+    use crate::ingress::PublishedRoutes;
+    use crate::live_routes::{LiveRoutes, Published, Waits};
 
     fn admin_socket(dir: &Path, states: Vec<Value>) -> PathBuf {
         let path = dir.join(format!("admin-{}.sock", MachineId::random()));
@@ -7837,10 +7844,32 @@ mod read_routes {
         QualifiedService::parse("app/api").unwrap()
     }
 
-    async fn read(service: &MachineService) -> Result<RoutesRead, RpcError> {
-        let request = op::ReadRoutes::into_request(ReadRoutesRequest { service: api() });
+    /// `service` reading through each of `answering`'s proxies, every other unanswered.
+    fn reading(
+        mut service: MachineService,
+        answering: BTreeMap<SocketAddr, (MachineId, watch::Receiver<PublishedRoutes>)>,
+    ) -> MachineService {
+        let live = LiveRoutes::new(
+            service.local().record().id(),
+            watch::channel(PublishedRoutes::default()).1,
+            Arc::new(Published(answering)),
+        );
+        service.route_waits = Some(Waits::new(live));
+        service
+    }
+
+    async fn read(service: &MachineService) -> Result<LiveRoutesRead, RpcError> {
+        let request = op::ReadLiveRoutes::into_request(ReadLiveRoutesRequest {
+            questions: vec![RouteQuestion {
+                token: None,
+                service: api(),
+                asked: Asked::Every,
+                satisfied: BTreeSet::new(),
+            }],
+            within_ms: 5_000,
+        });
         let response = service
-            .read_routes(Request::new(request.encode().unwrap()))
+            .read_live_routes(Request::new(request.encode().unwrap()))
             .await
             .unwrap()
             .into_inner()
@@ -7849,7 +7878,7 @@ mod read_routes {
         if let ployz_core::RpcResponseBody::Error(error) = &response.body {
             return Err(error.clone());
         }
-        Ok(response.decode::<op::ReadRoutes>().unwrap())
+        Ok(response.decode::<op::ReadLiveRoutes>().unwrap())
     }
 
     #[tokio::test(start_paused = true)]
@@ -7870,23 +7899,17 @@ mod read_routes {
             .unwrap();
         });
         let replicated = ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap());
-        let service = MachineService::with_cluster(
-            RecordOwner::spawn(enrolled(&dir)).unwrap(),
-            Some((replicated, AdminClient::new(admin_socket(&dir, Vec::new())))),
+        let service = reading(
+            MachineService::with_cluster(
+                RecordOwner::spawn(enrolled(&dir)).unwrap(),
+                Some((replicated, AdminClient::new(admin_socket(&dir, Vec::new())))),
+            ),
+            BTreeMap::new(),
         );
-        let request = op::ReadRoutesBatch::into_request(ReadRoutesBatchRequest {
-            services: BTreeSet::from([api()]),
-        });
 
-        let response = service
-            .read_routes_batch(Request::new(request.encode().unwrap()))
-            .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap();
+        let response = read(&service).await;
 
-        let ployz_core::RpcResponseBody::Error(error) = response.body else {
+        let Err(error) = response else {
             panic!("a stalled store answers no routes");
         };
         assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
@@ -7894,52 +7917,85 @@ mod read_routes {
     }
 
     #[tokio::test]
-    async fn read_names_the_copies_each_machine_routes_for_the_service() {
+    async fn each_listed_machine_answers_from_its_own_proxy() {
         let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
         let (first, second, third) = (row('1', 11), row('2', 12), row('3', 13));
-        let (service, task) = serve(&dir, &[first.clone(), second.clone(), third.clone()]).await;
-        let local = service.local();
-        let replicated = local.replicated().unwrap();
+        let (mut service, task) =
+            serve(&dir, &[first.clone(), second.clone(), third.clone()]).await;
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let machines = MachineView::start(
+            service.local().replicated().unwrap().clone(),
+            shutdown.clone(),
+        );
+        machines
+            .watch()
+            .wait_for(|current| {
+                current
+                    .as_ref()
+                    .is_some_and(|current| current.observations.len() == 3)
+            })
+            .await
+            .unwrap();
+        service.machines = Some(machines);
         let web = QualifiedService::parse("app/web").unwrap();
         let (routed, other) = (
             ContainerId::parse("a".repeat(64)).unwrap(),
             ContainerId::parse("b".repeat(64)).unwrap(),
         );
-        let ack = |containers: &[ContainerId]| {
-            IngressRouteChange::Upsert(IngressRouteAck {
-                containers: containers.iter().copied().collect(),
+        let published = |routes: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>| {
+            let evidence = routes.map_or_else(RouteEvidence::default, |routes| {
+                RouteEvidence::settled(&routes)
+            });
+            watch::channel(PublishedRoutes {
+                evidence,
+                ..PublishedRoutes::default()
             })
+            .1
         };
-        replicated
-            .publish_ingress_routes(
-                &first.id,
-                &BTreeMap::from([(api(), ack(&[routed])), (web.clone(), ack(&[other]))]),
+        let at = |machine: &Machine| {
+            SocketAddr::new(
+                IpAddr::V6(machine.management_address().0),
+                crate::network::MACHINE_API_PORT,
             )
-            .await
-            .unwrap();
-        replicated
-            .publish_ingress_routes(&second.id, &BTreeMap::from([(api(), ack(&[]))]))
-            .await
-            .unwrap();
+        };
+        let service = reading(
+            service,
+            BTreeMap::from([
+                (
+                    at(&first),
+                    (
+                        first.id,
+                        published(Some(BTreeMap::from([
+                            (api(), BTreeSet::from([routed])),
+                            (web.clone(), BTreeSet::from([other])),
+                        ]))),
+                    ),
+                ),
+                (
+                    at(&second),
+                    (
+                        second.id,
+                        published(Some(BTreeMap::from([(web, BTreeSet::from([other]))]))),
+                    ),
+                ),
+                (at(&third), (third.id, published(None))),
+            ]),
+        );
 
-        let read = read(&service).await.unwrap();
+        let read = read(&service).await.unwrap().read(0).unwrap();
 
         assert_eq!(
-            read.routes.get(&first.id),
-            Some(&Some(BTreeSet::from([routed]))),
-            "{read:?}"
+            read.routes,
+            BTreeMap::from([
+                (first.id, Some(BTreeMap::from([(routed, Routed::In)]))),
+                (second.id, Some(BTreeMap::new())),
+                (third.id, None),
+            ]),
+            "a proxy that can't bound what it serves is unknown, not empty: {read:?}"
         );
-        assert_eq!(
-            read.routes.get(&second.id),
-            Some(&Some(BTreeSet::new())),
-            "{read:?}"
-        );
-        assert_eq!(
-            read.routes.get(&third.id),
-            Some(&None),
-            "a Machine with no row is unknown, not empty: {read:?}"
-        );
+        assert!(read.complete, "{read:?}");
+        shutdown.cancel();
         task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
@@ -8096,6 +8152,10 @@ mod read_routed_copies {
         service: &MachineService,
         asked: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
     ) -> RoutedCopies {
+        let asked = asked
+            .into_iter()
+            .map(|(service, copies)| (service, ployz_core::Asked::Copies(copies)))
+            .collect();
         let request = op::ReadRoutedCopies::into_request(ReadRoutedCopiesRequest { asked });
         service
             .read_routed_copies(Request::new(request.encode().unwrap()))
@@ -8187,7 +8247,7 @@ mod cluster_name {
     async fn a_set_name_is_read_back_and_a_rename_replaces_it() {
         let dir = std::env::temp_dir().join(format!("ployzd-name-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_routes::serve(&dir, &[]).await;
+        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
 
         assert_eq!(read(&service).await.name, None);
         for name in ["acme", "beta"] {
@@ -8247,7 +8307,7 @@ mod cluster_doors {
     async fn a_known_set_is_declared_and_answered_back() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_routes::serve(&dir, &[]).await;
+        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
 
         for doors in [IngressDoors::tunnel(), IngressDoors::closed()] {
             let response = declare(&service, doors.clone()).await;
@@ -8270,7 +8330,7 @@ mod cluster_doors {
     async fn a_door_this_release_does_not_know_is_refused_and_nothing_is_declared() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_routes::serve(&dir, &[]).await;
+        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
         let unknown: IngressDoors = serde_json::from_str(r#"["tunnel","warp"]"#).unwrap();
 
         let response = declare(&service, unknown).await;

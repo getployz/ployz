@@ -64,12 +64,16 @@ fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) ->
         routes: acked
             .iter()
             .map(|(machine, copies)| {
-                let copies = copies.iter().copied().map(container_id).collect();
+                let copies = copies
+                    .iter()
+                    .map(|copy| (container_id(*copy), ployz_core::Routed::In))
+                    .collect();
                 (machine.id, Some(copies))
             })
             .collect(),
         complete: true,
         down: down.iter().map(|machine| machine.id).collect(),
+        token: None,
     }
 }
 

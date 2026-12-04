@@ -125,7 +125,7 @@ impl DownMachines {
                 self.down = Some(down);
                 true
             }
-            // A failed sample is unknown evidence, as `ReadRoutes` and the LastIn
+            // A failed sample is unknown evidence, as `ReadLiveRoutes` and the LastIn
             // guard read it, so no Machine stays filtered as Down on a stale set.
             Err(error) => {
                 eprintln!(

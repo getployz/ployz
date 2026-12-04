@@ -1353,7 +1353,13 @@ impl<'a> PlanFacts<'a> {
         let Some(planned) = self.facts.skips_proxy_wait.get(service) else {
             return cleanup::ProxyWait::UntilUnlisted;
         };
-        match client.read_routes(observer, service).await {
+        let question = ployz_core::RouteQuestion {
+            token: None,
+            service: service.clone(),
+            asked: ployz_core::Asked::Every,
+            satisfied: BTreeSet::new(),
+        };
+        match client.read_routes(observer, &question).await {
             Ok(read) if cleanup::retries_cover(&read, planned, brought_in) => {
                 cleanup::ProxyWait::Skip
             }

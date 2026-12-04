@@ -1,13 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
+    AnonymousVolumes, Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
     CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, StopOptions,
-    Unacked,
+    QualifiedService, RouteQuestion, Routed, RoutesRead, RpcError, RpcErrorCode, RunRotation,
+    RunTarget, StopOptions, Unacked, routes_all, routes_none,
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +16,8 @@ use super::CopyLifecycle;
 use ployz_core::error_chain::{then_sentence, with_reason};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
+/// The longest a one-off route read waits for a proxy it hasn't heard.
+pub(crate) const ROUTE_WITHIN: Duration = Duration::from_secs(5);
 /// How long a proxy may stay silent once every other proxy has confirmed a route change
 /// before its Server counts as a gap. A live proxy that missed the change still rereads
 /// the store on its 30 s safety tick, so two ticks covers a slow load; a stopped or
@@ -264,7 +266,8 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
         client,
         observer,
         service,
-        |routed| copies.ids.is_subset(routed),
+        &copies.ids,
+        |routed| routes_all(routed, &copies.ids),
         gaps,
         cancellation,
         deadline,
@@ -287,7 +290,8 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
         client,
         None,
         service,
-        |routed| routed.is_disjoint(&copies.ids),
+        &copies.ids,
+        |routed| routes_none(routed, &copies.ids),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -303,11 +307,13 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     if !copy.publishes_hostname {
         return Ok(Waited::Done);
     }
+    let copies = BTreeSet::from([copy.container_id]);
     wait_routes(
         client,
         Some(&copy.machine_id),
         &copy.service,
-        |routed| !routed.contains(&copy.container_id),
+        &copies,
+        |routed| routes_none(routed, &copies),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -315,23 +321,35 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     .await
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each wait names its copies, what it waits for and where it reads"
+)]
 async fn wait_routes<C: CopyLifecycle>(
     client: &C,
     observer: Option<&MachineId>,
     service: &QualifiedService,
-    satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
+    copies: &BTreeSet<ContainerId>,
+    satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
+    let mut question = RouteQuestion {
+        token: None,
+        service: service.clone(),
+        asked: Asked::Copies(copies.clone()),
+        satisfied: BTreeSet::new(),
+    };
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
         let read = tokio::select! {
-            read = client.read_routes_once(observer, service) => read,
+            read = client.poll_routes(observer, &question) => read,
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+            () = tokio::time::sleep_until(deadline) => return heard.out_of_time(),
         };
         let read = match read {
             Ok(read) => read,
@@ -350,8 +368,15 @@ async fn wait_routes<C: CopyLifecycle>(
             }
         };
         let waiting = still_waiting(&read, &satisfied);
-        for machine in read.routes.keys() {
-            if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
+        question.token = read.token;
+        question.satisfied = read
+            .routes
+            .keys()
+            .filter(|machine| !waiting.machines.contains(machine))
+            .copied()
+            .collect();
+        for machine in &question.satisfied {
+            if confirmed.insert(*machine) {
                 progressed = Instant::now();
             }
         }
@@ -490,11 +515,22 @@ impl Heard {
         }
         ControlFlow::Break(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
+
+    /// The wait's deadline passed with a read still out.
+    fn out_of_time(&mut self) -> Result<Waited, RpcError> {
+        self.last_waiting
+            .take()
+            .map(Waited::TimedOut)
+            .ok_or_else(|| {
+                RpcError::unavailable("No route read was answered before the wait's deadline.")
+                    .timed_out_call()
+            })
+    }
 }
 
 pub(crate) fn still_waiting(
     read: &RoutesRead,
-    satisfied: &impl Fn(&BTreeSet<ContainerId>) -> bool,
+    satisfied: &impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
 ) -> Unconfirmed {
     let mut waiting = Unconfirmed::default();
     for unacked in read.unacked(satisfied) {
@@ -606,22 +642,25 @@ pub(crate) struct PlannedCopies {
     pub(crate) in_snapshot: BTreeSet<ContainerId>,
 }
 
+/// Whether every live proxy's routes for the whole Service, read with [`Asked::Every`],
+/// leave a fenced retry nothing stale to drain. A proxy unanswered, unknown or maybe
+/// routing a copy leaves it something.
 pub(crate) fn retries_cover(
     read: &RoutesRead,
     planned: &PlannedCopies,
     brought_in: &BTreeSet<ContainerId>,
 ) -> bool {
     read.complete
-        && read.routes.values().all(|listed| {
-            listed.as_ref().is_some_and(|listed| {
-                if !listed
-                    .iter()
-                    .all(|copy| planned.in_snapshot.contains(copy) || brought_in.contains(copy))
-                {
+        && read.routes.values().all(|routed| {
+            routed.as_ref().is_some_and(|routed| {
+                if !routed.iter().all(|(copy, routed)| {
+                    *routed == Routed::In
+                        && (planned.in_snapshot.contains(copy) || brought_in.contains(copy))
+                }) {
                     return false;
                 }
-                let stale: BTreeSet<&ContainerId> = listed
-                    .iter()
+                let stale: BTreeSet<&ContainerId> = routed
+                    .keys()
                     .filter(|copy| !planned.planned_in.contains(copy) && !brought_in.contains(copy))
                     .chain(&planned.retiring)
                     .collect();

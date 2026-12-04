@@ -3905,6 +3905,10 @@ fn evidence_of(
             .or_default()
             .insert(copy.container_id);
     }
+    let asked = asked
+        .into_iter()
+        .map(|(service, copies)| (service, ployz_core::Asked::Copies(copies)))
+        .collect();
     let answer = published.evidence.answer(&asked)?;
     Some(answer.into_values().flatten().collect())
 }

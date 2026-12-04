@@ -55,20 +55,90 @@ impl fmt::Debug for CertificateMaterialChange {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct CertificateMaterialPublished {}
 
-/// Read which copies of one Service each live proxy routes, from the target
-/// Machine's replicated store.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ReadRoutesRequest {
-    pub service: QualifiedService,
+/// What a route read asks one proxy about one Service.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(
+    rename_all = "snake_case",
+    bound(deserialize = "C: Ord + Deserialize<'de>")
+)]
+pub enum Asked<C = ContainerId> {
+    /// These copies: the answer names each one the proxy may route.
+    Copies(BTreeSet<C>),
+    /// Every copy: the answer names every copy of the Service the proxy may route.
+    Every,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RoutesRead {
-    /// Each Machine not reported Down and the copies its proxy acks. `None` when its
-    /// row for the Service has not arrived or does not decode: unknown, not empty.
+impl<C: Ord + Clone> Asked<C> {
+    /// Whether an answer to `self` also answers `other`.
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Every, _) => true,
+            (Self::Copies(_), Self::Every) => false,
+            (Self::Copies(asked), Self::Copies(other)) => asked.is_superset(other),
+        }
+    }
+
+    /// One question that answers both.
+    #[must_use]
+    pub fn joined(self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Copies(mut asked), Self::Copies(other)) => {
+                asked.extend(other.iter().cloned());
+                Self::Copies(asked)
+            }
+            (Self::Every, _) | (Self::Copies(_), Self::Every) => Self::Every,
+        }
+    }
+
+    #[must_use]
+    pub fn names(&self, copy: &C) -> bool {
+        match self {
+            Self::Copies(copies) => copies.contains(copy),
+            Self::Every => true,
+        }
+    }
+}
+
+/// An observer's handle on one wait's reads: the observer process that minted it and its
+/// reader there. Only that process compares it; any other treats it as absent.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct RouteToken {
+    pub observer: u64,
+    pub reader: u64,
+}
+
+/// One wait's question in a [`ReadLiveRoutesRequest`].
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct RouteQuestion {
+    /// The token an earlier answer to this wait returned. Only reads the observer sent
+    /// after the token's first question count, so a slow proxy's answer counts later.
     #[serde(default)]
-    pub routes: BTreeMap<MachineId, Option<BTreeSet<ContainerId>>>,
-    /// The Machine list replicated in full, so `routes` names every live Machine.
+    pub token: Option<RouteToken>,
+    pub service: QualifiedService,
+    pub asked: Asked,
+    /// Proxies the wait already has what it needs from, read again only every second.
+    #[serde(default)]
+    pub satisfied: BTreeSet<MachineId>,
+}
+
+/// Ask the target Machine to read each live proxy's own answer to each question, under
+/// one membership sample, and return what it has heard within `within_ms`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReadLiveRoutesRequest {
+    #[serde(default)]
+    pub questions: Vec<RouteQuestion>,
+    /// How long the observer may wait for answers it has not heard yet.
+    #[serde(default)]
+    pub within_ms: u32,
+}
+
+/// Each proxy's answer to each question of a [`ReadLiveRoutesRequest`], in its order.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LiveRoutesRead {
+    #[serde(default)]
+    pub answers: Vec<RouteAnswer>,
+    /// The Machine list replicated in full, so each answer names every live Machine.
     #[serde(default)]
     pub complete: bool,
     /// Machines the membership sample reported Down; their routes no longer count.
@@ -76,52 +146,56 @@ pub struct RoutesRead {
     pub down: BTreeSet<MachineId>,
 }
 
-/// Read which copies of each named Service each live proxy routes, from the target
-/// Machine's replicated store under one membership sample, so one read answers every
-/// Service a Deploy waits on there.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ReadRoutesBatchRequest {
-    #[serde(default)]
-    pub services: BTreeSet<QualifiedService>,
-}
-
-/// [`RoutesRead`] for several Services, read against one membership sample.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RoutesBatch {
-    /// Each Service asked for, with each Machine not reported Down and the copies its
-    /// proxy acks, as [`RoutesRead::routes`].
-    #[serde(default)]
-    pub services: Vec<ServiceRoutes>,
-    /// As [`RoutesRead::complete`], for every Service here.
-    #[serde(default)]
-    pub complete: bool,
-    /// As [`RoutesRead::down`], for every Service here.
-    #[serde(default)]
-    pub down: BTreeSet<MachineId>,
-}
-
-/// One Service's routes in a [`RoutesBatch`].
+/// One question's answers in a [`LiveRoutesRead`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ServiceRoutes {
-    pub service: QualifiedService,
+pub struct RouteAnswer {
+    /// Send it with the wait's next question.
+    pub token: RouteToken,
+    /// Each Machine not reported Down and the asked copies its proxy may route. `None`
+    /// when it hasn't answered since the wait began, answered unknown, or failed.
     #[serde(default)]
-    pub routes: BTreeMap<MachineId, Option<BTreeSet<ContainerId>>>,
+    pub routes: BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>,
 }
 
-impl RoutesBatch {
-    /// `service`'s routes as one [`RoutesRead`]; `None` when the batch didn't answer for it.
+/// One question's answers, as a reader judges them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RoutesRead {
+    /// As [`RouteAnswer::routes`].
+    pub routes: BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>,
+    /// As [`LiveRoutesRead::complete`].
+    pub complete: bool,
+    /// As [`LiveRoutesRead::down`].
+    pub down: BTreeSet<MachineId>,
+    /// As [`RouteAnswer::token`]; `None` for a read no observer answered.
+    pub token: Option<RouteToken>,
+}
+
+impl LiveRoutesRead {
+    /// The answer to the `index`th question, as one [`RoutesRead`].
     #[must_use]
-    pub fn read(&self, service: &QualifiedService) -> Option<RoutesRead> {
-        let routes = self
-            .services
-            .iter()
-            .find(|routes| routes.service == *service)?;
+    pub fn read(&self, index: usize) -> Option<RoutesRead> {
+        let answer = self.answers.get(index)?;
         Some(RoutesRead {
-            routes: routes.routes.clone(),
+            routes: answer.routes.clone(),
             complete: self.complete,
             down: self.down.clone(),
+            token: Some(answer.token),
         })
     }
+}
+
+/// Every copy of `copies` is In, so each config Caddy may serve routes it.
+#[must_use]
+pub fn routes_all(routed: &BTreeMap<ContainerId, Routed>, copies: &BTreeSet<ContainerId>) -> bool {
+    copies
+        .iter()
+        .all(|copy| routed.get(copy) == Some(&Routed::In))
+}
+
+/// No config Caddy may serve routes any copy of `copies`.
+#[must_use]
+pub fn routes_none(routed: &BTreeMap<ContainerId, Routed>, copies: &BTreeSet<ContainerId>) -> bool {
+    copies.iter().all(|copy| !routed.contains_key(copy))
 }
 
 /// Read the address this Machine's proxy routes each copy at.
@@ -142,7 +216,7 @@ pub struct RoutedAddresses {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadRoutedCopiesRequest {
     #[serde(default)]
-    pub asked: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+    pub asked: BTreeMap<QualifiedService, Asked>,
 }
 
 /// One proxy's answer for the copies it was asked about.
@@ -386,12 +460,12 @@ pub struct PrivateAccessSet {
     pub failure: Option<PrivateAccessFailure>,
 }
 
-/// A listed Machine whose proxy has not acked the copies a reader waits for.
+/// A listed Machine whose proxy has not answered with the routes a reader waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unacked {
-    /// Its row arrived without them.
+    /// It answered without them.
     Stale(MachineId),
-    /// Its row has not arrived or does not decode.
+    /// It hasn't answered since the read began, answered unknown, or failed.
     Unanswered(MachineId),
 }
 
@@ -405,11 +479,11 @@ impl Unacked {
 }
 
 impl RoutesRead {
-    /// Each listed Machine outside this read's `down` whose proxy acks no copies
-    /// `satisfied` accepts.
+    /// Each listed Machine outside this read's `down` whose proxy's answer `satisfied`
+    /// doesn't accept.
     pub fn unacked<'read>(
         &'read self,
-        satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool + 'read,
+        satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool + 'read,
     ) -> impl Iterator<Item = Unacked> + 'read {
         self.routes
             .iter()

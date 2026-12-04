@@ -846,8 +846,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::MintBuildGrant(_)
                     | RpcRequestBody::InspectBuildGrant(_)
                     | RpcRequestBody::PublishCertificateMaterial(_)
-                    | RpcRequestBody::ReadRoutes(_)
-                    | RpcRequestBody::ReadRoutesBatch(_)
+                    | RpcRequestBody::ReadLiveRoutes(_)
                     | RpcRequestBody::ReadRoutedAddresses(_)
                     | RpcRequestBody::ReadRoutedCopies(_)
                     | RpcRequestBody::SetIngressDoors(_)
@@ -1048,8 +1047,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
     use ployz_core::{
         BridgeEndpointCapacity, ContainerDetails, ContainerList, EnsuredContainer, Machine,
         MachineList, MachineName, MachineObservation, MembershipObservation, OpaquePayload,
-        RequestedServiceSpec, RoutesBatch, RpcRequestBody, RpcResponse, ServiceMode, ServiceRoutes,
-        WireGuardPublicKey,
+        RequestedServiceSpec, RpcRequestBody, RpcResponse, ServiceMode, WireGuardPublicKey,
     };
     use std::{collections::BTreeMap, sync::Arc};
     use tonic::{Request, Response};
@@ -1128,18 +1126,14 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                             MembershipObservation::Up,
                         )],
                     }),
-                    RpcRequestBody::ReadRoutesBatch(read) => RpcResponse::from(RoutesBatch {
-                        services: read
-                            .services
-                            .into_iter()
-                            .map(|service| ServiceRoutes {
-                                service,
-                                routes: Default::default(),
-                            })
-                            .collect(),
-                        complete: true,
-                        down: Default::default(),
-                    }),
+                    RpcRequestBody::ReadLiveRoutes(read) => {
+                        RpcResponse::from(ployz_testkit::fake_machine::live_routes(
+                            &read.questions,
+                            true,
+                            Default::default(),
+                            |_| Default::default(),
+                        ))
+                    }
                     RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_) => {
                         RpcResponse::from(ployz_core::ImagePulled::default())
                     }

@@ -5,7 +5,7 @@ use ployz_core::MachineId;
 use super::Reach;
 use crate::corrosion::Error as CorrosionError;
 
-/// A failed sample is unknown evidence, as `ReadRoutes` reads it: a Machine seen Down
+/// A failed sample is unknown evidence, as `ReadLiveRoutes` reads it: a Machine seen Down
 /// before must not stay filtered after it recovered.
 #[test]
 fn a_failed_membership_sample_marks_no_machine_down() {

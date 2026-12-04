@@ -721,7 +721,7 @@ mod tests {
             )
         };
         assert!(pulls_on_create(refusal(PULL_IMAGE_CAPABILITY)).is_ok());
-        assert!(pulls_on_create(refusal("ployz.serving.routes.v1")).is_err());
+        assert!(pulls_on_create(refusal("ployz.serving.routes.live.v1")).is_err());
         let failed = RpcError::unavailable("registry unreachable");
         assert_eq!(pulls_on_create(failed.clone()), Err(failed));
     }

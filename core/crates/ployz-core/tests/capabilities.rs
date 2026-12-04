@@ -35,7 +35,6 @@ const FIELD_FLOOR: &[&str] = &[
     "ployz.machine.update.v1",
     "ployz.machine.upgrade.request.v1",
     "ployz.rpc.describe-contract.v1",
-    "ployz.serving.routes.v1",
     "ployz.storage.inspect.v1",
     "ployz.storage.prepare.v1",
     "ployz.volume.copy.floor.v1",
@@ -229,8 +228,8 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: an older daemon's bridge capacity doesn't decode, and a Deploy whose plan then lacks capacity refuses before any change, naming each such Server as one to upgrade",
     ),
     (
-        "ployz.serving.routes.batch.v1",
-        "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
+        "ployz.serving.routes.live.v1",
+        "refused legibly: a Deploy, Drain or status that reads routes through a daemon lacking it fails, naming that Server's refusal",
     ),
     (
         "ployz.ingress.disable.v1",

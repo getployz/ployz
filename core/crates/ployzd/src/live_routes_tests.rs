@@ -10,7 +10,9 @@ use std::{
     time::Duration,
 };
 
-use ployz_core::{ContainerId, MachineId, QualifiedService, Routed, RoutedCopies};
+use ployz_core::{
+    Asked, ContainerId, MachineId, QualifiedService, RouteQuestion, Routed, RoutedCopies,
+};
 use ployz_decide::caddy_load::RouteEvidence;
 use tokio::{
     sync::{Semaphore, watch},
@@ -19,7 +21,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Answer, AskError, Asked, Ended, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, Transport,
+    Answer, AskError, Ended, Heard, LiveRoutes, Pool, Proxy, Question, READ_BOUND, Reading,
+    Transport, Waits,
 };
 use crate::ingress::PublishedRoutes;
 
@@ -128,7 +131,7 @@ impl Drop for InFlight {
 }
 
 impl Transport for Fake {
-    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Asked {
+    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading {
         let fake = self.clone();
         Box::pin(async move {
             let proxy = {
@@ -173,11 +176,12 @@ impl Transport for Fake {
 fn answered(routes: &Answer, question: &Question) -> Answer {
     question
         .iter()
-        .filter_map(|(service, copies)| {
+        .filter_map(|(service, asked)| {
             let routed = routes.get(service)?;
-            let answer: BTreeMap<_, _> = copies
+            let answer: BTreeMap<_, _> = routed
                 .iter()
-                .filter_map(|copy| Some((*copy, *routed.get(copy)?)))
+                .filter(|(copy, _)| asked.names(copy))
+                .map(|(copy, routed)| (*copy, *routed))
                 .collect();
             (!answer.is_empty()).then(|| (service.clone(), answer))
         })
@@ -193,7 +197,10 @@ fn copy(n: u8) -> ContainerId {
 }
 
 fn question(copies: &[u8]) -> Question {
-    BTreeMap::from([(api(), copies.iter().map(|n| copy(*n)).collect())])
+    BTreeMap::from([(
+        api(),
+        Asked::Copies(copies.iter().map(|n| copy(*n)).collect()),
+    )])
 }
 
 fn routes(copies: &[u8]) -> Answer {
@@ -319,6 +326,57 @@ async fn a_read_counts_only_from_its_readers_floor_and_question() {
     assert_eq!(sent[1].question, question(&[1, 2]));
     assert!(sent[1].at - sent[0].at >= Duration::from_millis(200));
     assert_eq!(fake.state.lock().unwrap().most_in_flight, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_s_token_counts_a_read_slower_than_one_question() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let gate = Arc::new(Semaphore::new(0));
+    let proxy = fake.add(
+        MachineId::random(),
+        1,
+        Some(routes(&[1])),
+        Mode::Gated(Arc::clone(&gate)),
+    );
+    let waits = Waits::new(live);
+    let asking = |token| RouteQuestion {
+        token,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1)])),
+        satisfied: BTreeSet::new(),
+    };
+    let within = Duration::from_millis(200);
+
+    let [(token, heard)] = waits
+        .read(vec![asking(None)], &[proxy], within)
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(heard[&proxy.id], Heard::Waiting);
+    gate.add_permits(1);
+    let [(again, heard)] = waits
+        .read(vec![asking(Some(token))], &[proxy], within)
+        .await
+        .try_into()
+        .unwrap();
+
+    assert_eq!(again, token);
+    assert!(
+        answered_in(&heard[&proxy.id], &[1]),
+        "the read the wait's first question sent counts for its next: {heard:?}"
+    );
+    let [(fresh, heard)] = waits
+        .read(vec![asking(None)], &[proxy], Duration::ZERO)
+        .await
+        .try_into()
+        .unwrap();
+    assert_ne!(fresh, token);
+    assert_eq!(
+        heard[&proxy.id],
+        Heard::Waiting,
+        "a wait without its token counts only reads sent from its question"
+    );
 }
 
 #[tokio::test(start_paused = true)]

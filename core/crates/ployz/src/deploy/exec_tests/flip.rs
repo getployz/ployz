@@ -5640,6 +5640,35 @@ async fn a_fenced_replace_waits_on_an_old_copy_it_found_out() {
     client.assert_done();
 }
 
+#[test]
+fn a_proxy_that_may_still_route_a_copy_keeps_the_proxy_wait() {
+    let (machine, copy) = (machine('1'), container('a'));
+    let planned = cleanup::PlannedCopies {
+        planned_in: BTreeSet::from([copy]),
+        retiring: BTreeSet::new(),
+        in_snapshot: BTreeSet::from([copy]),
+    };
+    let read = |routed| ployz_core::RoutesRead {
+        routes: BTreeMap::from([(machine, Some(BTreeMap::from([(copy, routed)])))]),
+        complete: true,
+        ..ployz_core::RoutesRead::default()
+    };
+
+    assert!(cleanup::retries_cover(
+        &read(ployz_core::Routed::In),
+        &planned,
+        &BTreeSet::new()
+    ));
+    assert!(
+        !cleanup::retries_cover(
+            &read(ployz_core::Routed::PossiblyIn),
+            &planned,
+            &BTreeSet::new()
+        ),
+        "a load in doubt may route a copy the plan never saw"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_fenced_service_removal_still_waits_for_proxies() {
     let machine = machine('1');

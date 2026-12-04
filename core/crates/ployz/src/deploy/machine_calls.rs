@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::cluster::{Call, Carried, Deadline};
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
@@ -7,16 +8,17 @@ use ployz_core::{
     ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
     EnsuredContainer, EnvironmentValues, HealthVerdict, ImagePulled, IngressDoorsSet,
-    InspectContainerRequest, ListContainersRequest, MachineFailure, MachineId, MachineName,
-    MachineObservation, MachineTarget, MembershipObservation, Namespace, ObservationGap,
-    ObservationGapReason, ObservationKind, ObservedVolume, PartialResult, PrivateAccessSet,
-    QualifiedService, ReadRoutesBatchRequest, ResolvedServiceSpec, RoutesBatch, RoutesRead,
-    RpcError, RunTarget, RuntimeChangesRequest, SealedLogin, SetIngressDoorsRequest,
+    InspectContainerRequest, ListContainersRequest, LiveRoutesRead, MachineFailure, MachineId,
+    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    ObservationGap, ObservationGapReason, ObservationKind, ObservedVolume, PartialResult,
+    PrivateAccessSet, QualifiedService, ReadLiveRoutesRequest, ResolvedServiceSpec, RouteQuestion,
+    RoutesRead, RpcError, RunTarget, RuntimeChangesRequest, SealedLogin, SetIngressDoorsRequest,
     SetPrivateAccessRequest, SlotKey, UpdateContainerLimitsRequest,
     UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
+use super::cleanup::{ACK_POLL, ROUTE_WITHIN};
 use super::progress::Progress;
 use crate::image::ImageHolders;
 
@@ -162,43 +164,46 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         container_id: &ContainerId,
     ) -> Result<ContainerDetails, RpcError>;
-    /// What each Machine's proxy routes for each of `services`, as `observer` reads it
-    /// under one membership sample: the entry Machine this client reaches when `None`.
-    async fn read_routes_batch(
+    /// Each live proxy's answer to each of `questions`, as `observer` reads them under one
+    /// membership sample: the entry Machine this client reaches when `None`. The observer
+    /// waits up to `within` for a proxy it hasn't heard since a question's wait began.
+    async fn read_live_routes(
         &self,
         observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError>;
-    /// [`Self::read_routes_batch`] for one Service. A client that serves several waiters
-    /// at once answers them from shared reads.
+        questions: &[RouteQuestion],
+        within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError>;
+    /// `question`'s answers from one read, waiting as long as the observer will.
     async fn read_routes(
         &self,
         observer: Option<&MachineId>,
-        service: &QualifiedService,
+        question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
-        let batch = self
-            .read_routes_batch(observer, &BTreeSet::from([service.clone()]))
+        let read = self
+            .read_live_routes(observer, std::slice::from_ref(question), ROUTE_WITHIN)
             .await?;
-        routes_of(&batch, service)
+        answer_of(&read, 0)
     }
-    async fn read_routes_once(
+    /// One poll of a wait's `question`. A client that serves several waits at once answers
+    /// them from shared reads.
+    async fn poll_routes(
         &self,
         observer: Option<&MachineId>,
-        service: &QualifiedService,
+        question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
-        self.read_routes(observer, service).await
+        let read = self
+            .read_live_routes(observer, std::slice::from_ref(question), ACK_POLL)
+            .await?;
+        answer_of(&read, 0)
     }
 }
 
-/// `service`'s routes in `batch`, which a Machine answers for every Service asked.
-pub(crate) fn routes_of(
-    batch: &RoutesBatch,
-    service: &QualifiedService,
-) -> Result<RoutesRead, RpcError> {
-    batch.read(service).ok_or_else(|| {
+/// The answer to the `index`th question of `read`, which a Machine answers for every one.
+pub(crate) fn answer_of(read: &LiveRoutesRead, index: usize) -> Result<RoutesRead, RpcError> {
+    read.read(index).ok_or_else(|| {
         RpcError::new(
             ployz_core::RpcErrorCode::Internal,
-            format!("the routes read answered nothing for {service}"),
+            "the routes read answered fewer questions than it was asked",
         )
     })
 }
@@ -466,15 +471,17 @@ impl CopyLifecycle for Client {
         .map_err(crate::connect::rpc_error)
     }
 
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
         observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
+        questions: &[RouteQuestion],
+        within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError> {
         let target = observer.map(MachineTarget::from);
-        self.call_shared::<op::ReadRoutesBatch>(
-            ReadRoutesBatchRequest {
-                services: services.clone(),
+        self.call_shared::<op::ReadLiveRoutes>(
+            ReadLiveRoutesRequest {
+                questions: questions.to_vec(),
+                within_ms: u32::try_from(within.as_millis()).unwrap_or(u32::MAX),
             },
             Call::once()
                 .toward(target.as_ref())
@@ -853,12 +860,15 @@ impl CopyLifecycle for Approved {
             .await
     }
 
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
         observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
-        self.client.read_routes_batch(observer, services).await
+        questions: &[RouteQuestion],
+        within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError> {
+        self.client
+            .read_live_routes(observer, questions, within)
+            .await
     }
 }
 

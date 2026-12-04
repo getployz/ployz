@@ -24,7 +24,7 @@ pub(crate) use approvals::{Approvals, KeptVersions, RuleProofs, kept_query};
 pub(crate) use exec::{MoveEnd, MoveError, health_error, move_container};
 pub(crate) use machine_calls::{
     Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant,
-    StartedReplica, StartedReplicas, set_each,
+    StartedReplica, StartedReplicas, answer_of, set_each,
 };
 #[cfg(test)]
 pub(crate) use machine_calls::{RedialFailure, Session};
@@ -1168,16 +1168,6 @@ pub enum PlanError {
         /// The Servers left out for it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
-    /// A Server this Deploy waits on route acks through runs a ployz that can't read
-    /// them for several Services at once.
-    #[error(
-        "Upgrade {} first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    RouteReadsUnbatched {
-        /// The Servers that lack it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
     /// A Server this Deploy could place on runs a ployz that doesn't count its free
     /// addresses by part, so the Deploy can't tell whether a new copy fits there.
     #[error(
@@ -1560,7 +1550,7 @@ impl PlanError {
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::FreeReceiptsUntaken { .. } => row(Conflict, Conflict, Internal, false),
-            Self::RouteReadsUnbatched { .. } | Self::AddressPartsUnreported { .. } => {
+            Self::AddressPartsUnreported { .. } => {
                 row(Unsupported, Unsupported, Unsupported, false)
             }
             Self::RegionUnmatched { .. }
@@ -1628,7 +1618,6 @@ impl PlanError {
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::FreeReceiptsUntaken { .. }
-            | Self::RouteReadsUnbatched { .. }
             | Self::AddressPartsUnreported { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
@@ -1658,11 +1647,6 @@ impl PlanError {
             | Self::FreeReceiptsUntaken { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
-            }),
-            Self::RouteReadsUnbatched { names } => serde_json::json!({
-                "reason": "upgrade_required",
-                "servers": names,
-                "capability": ployz_core::READ_ROUTES_BATCH_CAPABILITY,
             }),
             Self::AddressPartsUnreported { names } => serde_json::json!({
                 "reason": "upgrade_required",

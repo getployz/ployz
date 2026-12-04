@@ -97,10 +97,20 @@ pub use transport::{
 
 /// Routes a 0.x release withdrew under a named Stable promise exception: each path, and the
 /// capability an older client calls it by. A daemon refuses them naming that capability.
-pub const WITHDRAWN_ROUTES: &[(&str, &str)] = &[(
-    "/ployz.rpc.v1.MachineRpc/RuntimeWatch",
-    "ployz.runtime.watch.v1",
-)];
+pub const WITHDRAWN_ROUTES: &[(&str, &str)] = &[
+    (
+        "/ployz.rpc.v1.MachineRpc/RuntimeWatch",
+        "ployz.runtime.watch.v1",
+    ),
+    (
+        "/ployz.rpc.v1.MachineRpc/ReadRoutes",
+        "ployz.serving.routes.v1",
+    ),
+    (
+        "/ployz.rpc.v1.MachineRpc/ReadRoutesBatch",
+        "ployz.serving.routes.batch.v1",
+    ),
+];
 
 /// The largest encoded Machine RPC message a daemon sends and a client accepts.
 pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
@@ -501,8 +511,7 @@ define_responses! {
     BuildGrantMinted(BuildGrantMinted) => "build_grant_minted";
     BuildGrantInspected(BuildGrantInspected) => "build_grant_inspected";
     CertificateMaterialPublished(CertificateMaterialPublished) => "certificate_material_published";
-    RoutesRead(RoutesRead) => "routes_read";
-    RoutesBatch(RoutesBatch) => "routes_batch";
+    LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
     RoutedCopies(RoutedCopies) => "routed_copies";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";

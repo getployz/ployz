@@ -1,9 +1,9 @@
-//! One Deploy run's reads of proxy route acks, shared by every Service waiting on them.
+//! One Deploy run's polls of proxy routes, shared by every wait polling them.
 //!
-//! A waiter asks for its Service's routes as one observer reads them: a copy's owner,
-//! or the entry. Every waiter on one observer joins that observer's next round. The
-//! round sends one `ReadRoutesBatch` naming each joined Service, and answers every
-//! waiter from it. So calls per poll grow with the observers waited on, not the Services.
+//! A waiter asks its question as one observer reads it: a copy's owner, or the entry.
+//! Every waiter on one observer joins that observer's next round. The round sends one
+//! `ReadLiveRoutes` naming each joined question, and answers every waiter from it. So
+//! calls per poll grow with the observers waited on, not the waits.
 //!
 //! A round is sent no sooner than [`ACK_POLL`] after the observer's previous one, and
 //! never before every waiter in it joined, so each answer is a read sent after its waiter
@@ -12,25 +12,25 @@
 //! left. A leader that is dropped before its round is answered hands the round on: the
 //! waiters it led join the next round, and one of them leads.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use ployz_core::{MachineId, QualifiedService, RoutesBatch, RoutesRead, RpcError};
+use ployz_core::{LiveRoutesRead, MachineId, RouteQuestion, RoutesRead, RpcError};
 use ployz_decide::route_rounds::{Rounds, Step, Ticket};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::routes_of;
+use super::answer_of;
 use crate::deploy::cleanup::ACK_POLL;
 
 /// The Machine whose replicated view a read reflects; `None` is the entry.
 type Observer = Option<MachineId>;
 
-type Batch = Arc<Result<RoutesBatch, RpcError>>;
+type Batch = Arc<Result<BTreeMap<RouteQuestion, RoutesRead>, RpcError>>;
 
 #[derive(Default)]
 pub(crate) struct RouteWatch {
-    observers: Mutex<BTreeMap<Observer, Rounds<QualifiedService, Batch, Instant>>>,
+    observers: Mutex<BTreeMap<Observer, Rounds<RouteQuestion, Batch, Instant>>>,
     changed: Notify,
 }
 
@@ -42,29 +42,27 @@ struct Place<'w> {
 }
 
 impl RouteWatch {
-    fn rounds(
-        &self,
-    ) -> MutexGuard<'_, BTreeMap<Observer, Rounds<QualifiedService, Batch, Instant>>> {
+    fn rounds(&self) -> MutexGuard<'_, BTreeMap<Observer, Rounds<RouteQuestion, Batch, Instant>>> {
         self.observers.lock().expect("route watch lock")
     }
 
-    /// `service`'s routes as `observer` reads them, from the first round sent after this
-    /// call. `send` reads the batch one round names, when this waiter leads it.
+    /// `question`'s answers as `observer` reads them, from the first round sent after this
+    /// call. `send` reads the questions one round names, when this waiter leads it.
     pub(crate) async fn read<Sent>(
         &self,
         observer: Option<&MachineId>,
-        service: &QualifiedService,
-        send: impl Fn(BTreeSet<QualifiedService>) -> Sent,
+        question: &RouteQuestion,
+        send: impl Fn(Vec<RouteQuestion>) -> Sent,
     ) -> Result<RoutesRead, RpcError>
     where
-        Sent: Future<Output = Result<RoutesBatch, RpcError>>,
+        Sent: Future<Output = Result<LiveRoutesRead, RpcError>>,
     {
         let observer = observer.copied();
         let ticket = self
             .rounds()
             .entry(observer)
             .or_default()
-            .join(service.clone());
+            .join(question.clone());
         let mut place = Place {
             watch: self,
             observer,
@@ -78,7 +76,12 @@ impl RouteWatch {
             match step {
                 Step::Taken(batch) => {
                     return match batch.as_ref() {
-                        Ok(batch) => routes_of(batch, service),
+                        Ok(answers) => answers.get(question).cloned().ok_or_else(|| {
+                            RpcError::new(
+                                ployz_core::RpcErrorCode::Internal,
+                                "the routes read answered fewer questions than it was asked",
+                            )
+                        }),
                         Err(error) => Err(error.clone()),
                     };
                 }
@@ -87,9 +90,17 @@ impl RouteWatch {
                     tokio::time::sleep_until(start).await;
                     // Waiters woken with this one join before the round goes out.
                     tokio::task::yield_now().await;
-                    let services =
-                        place.with(|rounds, ticket| rounds.send(ticket, start + ACK_POLL));
-                    let batch = send(services).await;
+                    let questions: Vec<_> = place
+                        .with(|rounds, ticket| rounds.send(ticket, start + ACK_POLL))
+                        .into_iter()
+                        .collect();
+                    let batch = send(questions.clone()).await.and_then(|read| {
+                        questions
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, question)| Ok((question, answer_of(&read, index)?)))
+                            .collect()
+                    });
                     place.with(|rounds, ticket| rounds.answer(ticket, Arc::new(batch)));
                     self.changed.notify_waiters();
                 }
@@ -101,7 +112,7 @@ impl RouteWatch {
 impl Place<'_> {
     fn with<R>(
         &mut self,
-        decide: impl FnOnce(&mut Rounds<QualifiedService, Batch, Instant>, &mut Ticket) -> R,
+        decide: impl FnOnce(&mut Rounds<RouteQuestion, Batch, Instant>, &mut Ticket) -> R,
     ) -> R {
         let mut observers = self.watch.rounds();
         let rounds = observers

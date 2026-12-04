@@ -16,16 +16,8 @@
 //! says nothing about it. A later failure, an unknown answer or an answer from another
 //! Machine replaces an earlier answer.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the route waits read through these lanes from the next stage"
-    )
-)]
-
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     future::Future,
     net::SocketAddr,
     pin::Pin,
@@ -37,8 +29,8 @@ use std::{
 };
 
 use ployz_core::{
-    ContainerId, MachineId, MachineRpcClient, MachineTarget, QualifiedService,
-    ReadRoutedCopiesRequest, Routed, RoutedCopies, apply_one_target, op,
+    Asked, ContainerId, MachineId, MachineRpcClient, MachineTarget, QualifiedService,
+    ReadRoutedCopiesRequest, RouteQuestion, RouteToken, Routed, RoutedCopies, apply_one_target, op,
 };
 use tokio::{
     sync::{Notify, watch},
@@ -56,8 +48,12 @@ const DIAL_BOUND: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(200);
 const REFRESH: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(30);
+/// How long an observer keeps a wait's reader after the wait's last question.
+const KEEP: Duration = Duration::from_secs(5);
+/// The longest an observer waits for answers it hasn't heard before answering a question.
+pub(crate) const WITHIN: Duration = READ_BOUND;
 
-pub(crate) type Question = BTreeMap<QualifiedService, BTreeSet<ContainerId>>;
+pub(crate) type Question = BTreeMap<QualifiedService, Asked>;
 pub(crate) type Answer = BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>;
 
 /// A proxy to read and where its Machine API listens.
@@ -81,6 +77,13 @@ pub(crate) enum Heard {
 
 /// How a bounded wait on a [`Watch`] ended, with what was heard by then.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the LastIn guard waits through these from the next stage"
+    )
+)]
 pub(crate) enum Ended {
     Done(BTreeMap<MachineId, Heard>),
     TimedOut(BTreeMap<MachineId, Heard>),
@@ -96,12 +99,12 @@ pub(crate) enum AskError {
     Unanswered,
 }
 
-pub(crate) type Asked = Pin<Box<dyn Future<Output = Result<RoutedCopies, AskError>> + Send>>;
+pub(crate) type Reading = Pin<Box<dyn Future<Output = Result<RoutedCopies, AskError>> + Send>>;
 
 /// How a read reaches a Machine API: directly at `address`, or through the Machine at
 /// `address` to `via`. The lane bounds each read and drops it at its bound.
 pub(crate) trait Transport: Send + Sync + 'static {
-    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Asked;
+    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading;
 }
 
 /// This Machine's lanes, one per proxy any reader is waiting on.
@@ -177,67 +180,17 @@ impl LiveRoutes {
         question: Question,
         deadline: Instant,
     ) -> Watch {
-        let id = self.shared.readers.fetch_add(1, Ordering::Relaxed);
-        let heard = Arc::new(Notify::new());
-        let floor = Instant::now();
-        let mut lanes = BTreeMap::new();
-        let mut local = false;
-        let mut all = lock(&self.shared.lanes);
-        for proxy in proxies {
-            if proxy.id == self.shared.local {
-                local = true;
-                continue;
-            }
-            let lane = all
-                .entry(proxy.id)
-                .or_insert_with(|| {
-                    Arc::new(Lane {
-                        proxy: proxy.id,
-                        state: Mutex::new(LaneState {
-                            address: proxy.address,
-                            readers: BTreeMap::new(),
-                            driving: false,
-                            sent: None,
-                            newest: None,
-                            reached: false,
-                        }),
-                        wake: Notify::new(),
-                    })
-                })
-                .clone();
-            let mut state = lock(&lane.state);
-            if state.address != proxy.address {
-                state.address = proxy.address;
-                state.newest = None;
-                state.reached = false;
-            }
-            state.readers.insert(
-                id,
-                Reader {
-                    floor,
-                    question: question.clone(),
-                    deadline,
-                    satisfied: false,
-                    heard: Arc::clone(&heard),
-                },
-            );
-            if !state.driving {
-                state.driving = true;
-                tokio::spawn(drive(Arc::clone(&self.shared), Arc::clone(&lane)));
-            }
-            drop(state);
-            lane.wake.notify_one();
-            lanes.insert(proxy.id, lane);
-        }
-        Watch {
+        let mut watch = Watch {
             shared: Arc::clone(&self.shared),
-            id,
+            id: self.shared.readers.fetch_add(1, Ordering::Relaxed),
             question,
             deadline,
-            heard,
-            lanes,
-            local,
-        }
+            heard: Arc::new(Notify::new()),
+            lanes: BTreeMap::new(),
+            local: false,
+        };
+        watch.proxies(proxies);
+        watch
     }
 }
 
@@ -254,6 +207,89 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
+    /// Read exactly `proxies` from now on: a proxy new to this watch counts only reads sent
+    /// from now, and one left out is no longer read for it.
+    pub(crate) fn proxies(&mut self, proxies: impl IntoIterator<Item = Proxy>) {
+        let proxies: BTreeMap<_, _> = proxies
+            .into_iter()
+            .map(|proxy| (proxy.id, proxy.address))
+            .collect();
+        self.local = proxies.contains_key(&self.shared.local);
+        let left: Vec<_> = self
+            .lanes
+            .keys()
+            .filter(|proxy| !proxies.contains_key(proxy))
+            .copied()
+            .collect();
+        for proxy in left {
+            if let Some(lane) = self.lanes.remove(&proxy) {
+                lock(&lane.state).readers.remove(&self.id);
+                lane.wake.notify_one();
+            }
+        }
+        let floor = Instant::now();
+        let mut all = lock(&self.shared.lanes);
+        for (id, address) in proxies {
+            if id == self.shared.local {
+                continue;
+            }
+            let lane = all
+                .entry(id)
+                .or_insert_with(|| {
+                    Arc::new(Lane {
+                        proxy: id,
+                        state: Mutex::new(LaneState {
+                            address,
+                            readers: BTreeMap::new(),
+                            driving: false,
+                            sent: None,
+                            newest: None,
+                            reached: false,
+                        }),
+                        wake: Notify::new(),
+                    })
+                })
+                .clone();
+            let mut state = lock(&lane.state);
+            if state.address != address {
+                state.address = address;
+                state.newest = None;
+                state.reached = false;
+            }
+            state.readers.entry(self.id).or_insert_with(|| Reader {
+                floor,
+                question: self.question.clone(),
+                deadline: self.deadline,
+                satisfied: false,
+                heard: Arc::clone(&self.heard),
+            });
+            if !state.driving {
+                state.driving = true;
+                tokio::spawn(drive(Arc::clone(&self.shared), Arc::clone(&lane)));
+            }
+            drop(state);
+            lane.wake.notify_one();
+            self.lanes.insert(id, lane);
+        }
+    }
+
+    /// Keep reading until `deadline` rather than the watch's earlier one.
+    pub(crate) fn extend(&mut self, deadline: Instant) {
+        self.deadline = deadline;
+        for lane in self.lanes.values() {
+            if let Some(reader) = lock(&lane.state).readers.get_mut(&self.id) {
+                reader.deadline = deadline;
+            }
+            lane.wake.notify_one();
+        }
+    }
+
+    /// Resolves once some proxy may have said something new.
+    pub(crate) fn changed(&self) -> impl Future<Output = ()> + Send + 'static {
+        let heard = Arc::clone(&self.heard);
+        async move { heard.notified().await }
+    }
+
     /// What each proxy has said so far, without waiting.
     pub(crate) fn heard(&self) -> BTreeMap<MachineId, Heard> {
         let mut heard: BTreeMap<_, _> = self
@@ -286,6 +322,13 @@ impl Watch {
     }
 
     /// Count from `proxy` only reads sent from now: it came back Up or rejoined.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the LastIn guard waits through these from the next stage"
+        )
+    )]
     pub(crate) fn rejoined(&self, proxy: &MachineId) {
         let Some(lane) = self.lanes.get(proxy) else {
             return;
@@ -299,6 +342,13 @@ impl Watch {
 
     /// Wait until `done` holds for what was heard, the watch's deadline passes, or
     /// `cancel` fires, whichever comes first.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the LastIn guard waits through these from the next stage"
+        )
+    )]
     pub(crate) async fn until(
         &self,
         mut done: impl FnMut(&BTreeMap<MachineId, Heard>) -> bool,
@@ -351,11 +401,9 @@ impl Lane {
 }
 
 fn covers(asked: &Question, question: &Question) -> bool {
-    question.iter().all(|(service, copies)| {
-        asked
-            .get(service)
-            .is_some_and(|asked| asked.is_superset(copies))
-    })
+    question
+        .iter()
+        .all(|(service, wanted)| asked.get(service).is_some_and(|asked| asked.covers(wanted)))
 }
 
 /// What the lane sends next, once its readers' needs say when.
@@ -438,11 +486,12 @@ fn next_read(shared: &Shared, lane: &Arc<Lane>) -> Option<Next> {
     };
     let mut question = Question::new();
     for reader in state.readers.values() {
-        for (service, copies) in &reader.question {
-            question
-                .entry(service.clone())
-                .or_default()
-                .extend(copies.iter().copied());
+        for (service, asked) in &reader.question {
+            let joined = match question.remove(service) {
+                Some(joined) => joined.joined(asked),
+                None => asked.clone(),
+            };
+            question.insert(service.clone(), joined);
         }
     }
     Some(Next {
@@ -497,6 +546,177 @@ fn relay(shared: &Shared, proxy: MachineId) -> Option<SocketAddr> {
     let turn = shared.relays.fetch_add(1, Ordering::Relaxed);
     let index = usize::try_from(turn).unwrap_or_default() % reached.len().max(1);
     reached.get(index).map(|(_, address)| *address)
+}
+
+/// The readers an observer keeps for the waits it answers, one per wait token, each
+/// dropped [`KEEP`] after its wait's last question. A wait's reader keeps the floor of the
+/// wait's first question, so a proxy slower than one question's window still counts later.
+#[derive(Clone)]
+pub(crate) struct Waits {
+    live: LiveRoutes,
+    observer: u64,
+    kept: Arc<Mutex<Kept>>,
+}
+
+#[derive(Default)]
+struct Kept {
+    waits: HashMap<u64, KeptWait>,
+    next: u64,
+    sweeping: bool,
+}
+
+struct KeptWait {
+    watch: Watch,
+    service: QualifiedService,
+    asked: Asked,
+    until: Instant,
+}
+
+impl Waits {
+    pub(crate) fn new(live: LiveRoutes) -> Self {
+        Self {
+            live,
+            observer: fastrand::u64(..),
+            kept: Arc::default(),
+        }
+    }
+
+    /// What each of `proxies` has said about each question, waiting up to `within` for
+    /// any that hasn't said anything yet, with the token each wait sends next.
+    pub(crate) async fn read(
+        &self,
+        questions: Vec<RouteQuestion>,
+        proxies: &[Proxy],
+        within: Duration,
+    ) -> Vec<(RouteToken, BTreeMap<MachineId, Heard>)> {
+        let readers: Vec<u64> = {
+            let mut kept = lock(&self.kept);
+            let until = Instant::now() + KEEP;
+            let readers = questions
+                .into_iter()
+                .map(|question| self.keep(&mut kept, question, proxies, until))
+                .collect();
+            if !kept.sweeping {
+                kept.sweeping = true;
+                tokio::spawn(self.clone().sweep());
+            }
+            readers
+        };
+        let end = Instant::now() + within.min(WITHIN);
+        loop {
+            let (heard, changed): (Vec<_>, Vec<_>) = {
+                let kept = lock(&self.kept);
+                readers
+                    .iter()
+                    .map(|reader| {
+                        kept.waits.get(reader).map_or_else(
+                            || (BTreeMap::new(), None),
+                            |wait| (wait.watch.heard(), Some(Box::pin(wait.watch.changed()))),
+                        )
+                    })
+                    .unzip()
+            };
+            let waiting = heard
+                .iter()
+                .any(|heard| heard.values().any(|heard| *heard == Heard::Waiting));
+            if !waiting || Instant::now() >= end {
+                return readers
+                    .iter()
+                    .zip(heard)
+                    .map(|(reader, heard)| {
+                        let token = RouteToken {
+                            observer: self.observer,
+                            reader: *reader,
+                        };
+                        (token, heard)
+                    })
+                    .collect();
+            }
+            let changed: Vec<_> = changed.into_iter().flatten().collect();
+            if changed.is_empty() {
+                tokio::time::sleep_until(end).await;
+                continue;
+            }
+            tokio::select! {
+                _ = futures_util::future::select_all(changed) => {}
+                () = tokio::time::sleep_until(end) => {}
+            }
+        }
+    }
+
+    /// The reader `question` asks through, kept or made, reading `proxies` until `until`.
+    fn keep(
+        &self,
+        kept: &mut Kept,
+        question: RouteQuestion,
+        proxies: &[Proxy],
+        until: Instant,
+    ) -> u64 {
+        let RouteQuestion {
+            token,
+            service,
+            asked,
+            satisfied,
+        } = question;
+        let reused = token
+            .filter(|token| token.observer == self.observer)
+            .map(|token| token.reader)
+            .filter(|reader| {
+                kept.waits
+                    .get(reader)
+                    .is_some_and(|wait| wait.service == service && wait.asked == asked)
+            });
+        let reader = reused.unwrap_or_else(|| {
+            let reader = kept.next;
+            kept.next += 1;
+            let watch = self.live.watch(
+                proxies.iter().copied(),
+                BTreeMap::from([(service.clone(), asked.clone())]),
+                until,
+            );
+            kept.waits.insert(
+                reader,
+                KeptWait {
+                    watch,
+                    service,
+                    asked,
+                    until,
+                },
+            );
+            reader
+        });
+        if let Some(wait) = kept.waits.get_mut(&reader) {
+            wait.watch.proxies(proxies.iter().copied());
+            wait.watch.extend(until);
+            wait.until = until;
+            for proxy in proxies {
+                wait.watch
+                    .satisfied(&proxy.id, satisfied.contains(&proxy.id));
+            }
+        }
+        reader
+    }
+
+    /// Drop each reader its wait stopped asking through, and end once none is kept.
+    async fn sweep(self) {
+        loop {
+            let next = {
+                let mut kept = lock(&self.kept);
+                let now = Instant::now();
+                kept.waits.retain(|_, wait| now < wait.until);
+                if kept.waits.is_empty() {
+                    kept.sweeping = false;
+                    return;
+                }
+                kept.waits
+                    .values()
+                    .map(|wait| wait.until)
+                    .min()
+                    .unwrap_or(now + KEEP)
+            };
+            tokio::time::sleep_until(next).await;
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -632,7 +852,7 @@ impl Drop for Unfinished<'_> {
 }
 
 impl Transport for Pool {
-    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Asked {
+    fn ask(&self, address: SocketAddr, via: Option<MachineId>, question: Question) -> Reading {
         let pool = self.clone();
         Box::pin(async move {
             let lease = pool.lease(address).map_err(|_| AskError::Unreached)?;
@@ -668,6 +888,27 @@ impl Transport for Pool {
                 .and_then(|response| response.decode::<op::ReadRoutedCopies>())
                 .map_err(|_| AskError::Unanswered)
         })
+    }
+}
+
+/// Proxies a test answers by address, each from the routes it published. Any other
+/// address goes unanswered.
+#[cfg(test)]
+pub(crate) struct Published(
+    pub(crate) BTreeMap<SocketAddr, (MachineId, watch::Receiver<PublishedRoutes>)>,
+);
+
+#[cfg(test)]
+impl Transport for Published {
+    fn ask(&self, address: SocketAddr, _via: Option<MachineId>, question: Question) -> Reading {
+        let answer = self
+            .0
+            .get(&address)
+            .map(|(machine, published)| RoutedCopies {
+                machine: *machine,
+                routes: published.borrow().evidence.answer(&question),
+            });
+        Box::pin(async move { answer.ok_or(AskError::Unanswered) })
     }
 }
 

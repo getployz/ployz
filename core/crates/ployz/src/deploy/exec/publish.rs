@@ -9,8 +9,9 @@ use futures_util::FutureExt;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
-    QualifiedService, ResolvedServiceSpec, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
+    AnonymousVolumes, Asked, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
+    QualifiedService, ResolvedServiceSpec, RouteQuestion, RpcError, RpcErrorCode, ServiceName,
+    UpdateOrder, routes_none,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
@@ -595,25 +596,37 @@ async fn unrouted<C: MachineOperations>(
     service: &QualifiedService,
     container_id: &ContainerId,
 ) -> bool {
+    let copies = BTreeSet::from([*container_id]);
     client
-        .read_routes(Some(machine_id), service)
+        .read_routes(Some(machine_id), &asking(service, &copies))
         .await
         .is_ok_and(|read| {
             read.complete
-                && cleanup::still_waiting(&read, &|routed| !routed.contains(container_id))
+                && cleanup::still_waiting(&read, &|routed| routes_none(routed, &copies))
                     .machines
                     .is_empty()
         })
 }
 
+/// A one-off question about `copies` of `service`.
+fn asking(service: &QualifiedService, copies: &BTreeSet<ContainerId>) -> RouteQuestion {
+    RouteQuestion {
+        token: None,
+        service: service.clone(),
+        asked: Asked::Copies(copies.clone()),
+        satisfied: BTreeSet::new(),
+    }
+}
+
 async fn every_proxy_dropped<C: MachineOperations>(client: &C, copy: &cleanup::Copy) -> bool {
+    let copies = BTreeSet::from([copy.container_id]);
     client
-        .read_routes_once(None, &copy.service)
+        .read_routes(None, &asking(&copy.service, &copies))
         .await
         .is_ok_and(|read| {
             read.complete
                 && read.down.is_empty()
-                && cleanup::still_waiting(&read, &|routed| !routed.contains(&copy.container_id))
+                && cleanup::still_waiting(&read, &|routed| routes_none(routed, &copies))
                     .machines
                     .is_empty()
         })
@@ -653,7 +666,10 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
         return None;
     }
     let read = client
-        .read_routes(Some(&copy.machine_id), &copy.service)
+        .read_routes(
+            Some(&copy.machine_id),
+            &asking(&copy.service, &BTreeSet::from([copy.container_id])),
+        )
         .await
         .ok();
     let routing: Vec<MachineId> = gaps
@@ -667,7 +683,7 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
                         .get(gap)
                         .cloned()
                         .flatten()
-                        .is_none_or(|routed| routed.contains(&copy.container_id))
+                        .is_none_or(|routed| routed.contains_key(&copy.container_id))
             })
         })
         .collect();

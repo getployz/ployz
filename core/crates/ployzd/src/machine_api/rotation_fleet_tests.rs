@@ -19,14 +19,14 @@ use std::{
 
 use futures_util::{SinkExt, StreamExt};
 use ployz_core::{
-    AdvertisedEndpoint, AnswerWhen, ConfiguredHealthcheck, ContainerId, ContainerLocator,
+    AdvertisedEndpoint, AnswerWhen, Asked, ConfiguredHealthcheck, ContainerId, ContainerLocator,
     ContainerNow, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
     Departure, DeploymentLogId, EnsureContainerRequest, EnsuredContainer, HealthVerdict,
     HealthcheckCommand, HealthcheckSpec, HttpHealthcheck, KeptNames, Machine, MachineId,
     MachineName, MachineRpc, MachineRuntime, NewContainer, ProxyRoutes, QualifiedService,
-    ReadRoutesRequest, ResolvedServiceSpec, RoutesRead, RpcError, RpcErrorCode, RpcResponse,
-    RpcResponseBody, RunRotation, RunTarget, WireGuardPublicKey, op, proxy_routes,
-    service_containers,
+    ReadLiveRoutesRequest, ResolvedServiceSpec, RouteQuestion, Routed, RoutesRead, RpcError,
+    RpcErrorCode, RpcResponse, RpcResponseBody, RunRotation, RunTarget, WireGuardPublicKey, op,
+    proxy_routes, service_containers,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -47,6 +47,7 @@ use crate::docker::{
     test_support::{FakeDocker, fake_runtime_with, spec_with_sources},
 };
 use crate::ingress::PublishedRoutes;
+use crate::live_routes::{LiveRoutes, Published, Waits};
 use crate::machine::{
     EnsurePause, EnsurePausePoint, LocalMachineError, LocalMachineStore, RecordOwner,
 };
@@ -464,19 +465,63 @@ impl Fleet {
         id
     }
 
+    /// `service`'s routes as `index` reads them, with no proxy answering.
     async fn read_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
-        let request = op::ReadRoutes::into_request(ReadRoutesRequest {
-            service: service.clone(),
+        self.read_live_routes(index, service, None).await
+    }
+
+    /// `service`'s routes as `index` reads them, each proxy answering from what it
+    /// published when `ingress` runs, and none answering without it.
+    async fn read_live_routes(
+        &self,
+        index: usize,
+        service: &QualifiedService,
+        ingress: Option<(&MachineView, &[watch::Receiver<PublishedRoutes>])>,
+    ) -> RoutesRead {
+        let mut reader = self.node(index).service.clone();
+        let (published, answering) = match ingress {
+            Some((machines, publishes)) => {
+                reader.machines = Some(machines.clone());
+                let answering = self
+                    .nodes
+                    .iter()
+                    .zip(publishes)
+                    .map(|(node, published)| {
+                        let address = std::net::SocketAddr::new(
+                            std::net::IpAddr::V6(node.row.management_address().0),
+                            crate::network::MACHINE_API_PORT,
+                        );
+                        (address, (node.row.id, published.clone()))
+                    })
+                    .collect();
+                (publishes[index].clone(), answering)
+            }
+            None => (
+                watch::channel(PublishedRoutes::default()).1,
+                BTreeMap::new(),
+            ),
+        };
+        let live = LiveRoutes::new(self.id(index), published, Arc::new(Published(answering)));
+        reader.route_waits = Some(Waits::new(live));
+        let request = op::ReadLiveRoutes::into_request(ReadLiveRoutesRequest {
+            questions: vec![RouteQuestion {
+                token: None,
+                service: service.clone(),
+                asked: Asked::Every,
+                satisfied: BTreeSet::new(),
+            }],
+            within_ms: 5_000,
         });
-        self.node(index)
-            .service
-            .read_routes(Request::new(request.encode().unwrap()))
+        reader
+            .read_live_routes(Request::new(request.encode().unwrap()))
             .await
             .unwrap()
             .into_inner()
             .decode_response()
             .unwrap()
-            .decode::<op::ReadRoutes>()
+            .decode::<op::ReadLiveRoutes>()
+            .unwrap()
+            .read(0)
             .unwrap()
     }
 }
@@ -1705,13 +1750,18 @@ async fn stale_evidence_keeps_in_copy_routed() {
         .collect();
     assert_eq!(dns_routed, BTreeSet::from([a, b]));
     fleet.acked_by_all(&publishes, &api, &[a, b]).await;
-    let routes = fleet.read_routes(0, &api).await;
+    let routes = fleet
+        .read_live_routes(0, &api, Some((&machines, &publishes)))
+        .await;
     assert!(!routes.down.contains(&fleet.id(1)), "{routes:?}");
     assert!(routes.complete, "{routes:?}");
     assert_eq!(
         routes.routes,
         (0..3)
-            .map(|index| (fleet.id(index), Some(BTreeSet::from([a, b]))))
+            .map(|index| {
+                let routed = BTreeMap::from([(a, Routed::In), (b, Routed::In)]);
+                (fleet.id(index), Some(routed))
+            })
             .collect(),
     );
 }
@@ -2317,10 +2367,8 @@ mod rotation_commands {
         assert_eq!(routes.down, BTreeSet::from([fleet.id(2)]));
         assert_eq!(
             routes.routes,
-            BTreeMap::from([
-                (fleet.id(0), Some(BTreeSet::from([a]))),
-                (fleet.id(1), Some(BTreeSet::from([a]))),
-            ])
+            BTreeMap::from([(fleet.id(0), None), (fleet.id(1), None)]),
+            "a live Machine whose proxy didn't answer is listed unanswered"
         );
         assert!(routes.complete);
         let other = fleet.read_routes(0, &service("web")).await;
@@ -2332,36 +2380,14 @@ mod rotation_commands {
     }
 
     #[tokio::test]
-    async fn read_routes_keeps_unknown_apart_from_empty() {
+    async fn read_routes_lists_a_machine_the_view_has_not_read_in_full() {
         let fleet = Fleet::start().await;
         let api = service("api");
-        let a = fleet.routed(0, "a", "api", 1).await;
-        fleet.ack(0, &api, &[a]).await;
-        fleet
-            .cluster
-            .write_undecodable_route(&fleet.id(1).to_string(), &api.to_string());
-
-        let routes = fleet.read_routes(0, &api).await;
-
-        assert_eq!(
-            routes.routes,
-            BTreeMap::from([
-                (fleet.id(0), Some(BTreeSet::from([a]))),
-                (fleet.id(1), None),
-                (fleet.id(2), None),
-            ])
-        );
-        assert!(routes.complete);
-
-        fleet.ack(2, &api, &[]).await;
         let late = MachineId::random();
         fleet.cluster.write_incomplete_machine(late.as_str());
+
         let routes = fleet.read_routes(0, &api).await;
 
-        assert_eq!(
-            routes.routes.get(&fleet.id(2)),
-            Some(&Some(BTreeSet::new()))
-        );
         assert_eq!(routes.routes.get(&late), Some(&None));
         assert!(!routes.complete, "{routes:?}");
     }

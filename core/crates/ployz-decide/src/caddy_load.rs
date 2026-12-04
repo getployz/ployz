@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::Routed;
+use ployz_core::{Asked, Routed};
 
 /// What `ployzd` tells this module about an input to compare and to attribute.
 pub trait Input {
@@ -298,7 +298,7 @@ impl<S: Ord + Clone, C: Ord + Clone> RouteEvidence<S, C> {
     #[must_use]
     pub fn answer(
         &self,
-        asked: &BTreeMap<S, BTreeSet<C>>,
+        asked: &BTreeMap<S, Asked<C>>,
     ) -> Option<BTreeMap<S, BTreeMap<C, Routed>>> {
         let Self::Bounded(routes) = self else {
             return None;
@@ -306,11 +306,12 @@ impl<S: Ord + Clone, C: Ord + Clone> RouteEvidence<S, C> {
         Some(
             asked
                 .iter()
-                .filter_map(|(service, copies)| {
-                    let routed = routes.get(service)?;
-                    let answered: BTreeMap<_, _> = copies
+                .filter_map(|(service, asked)| {
+                    let answered: BTreeMap<_, _> = routes
+                        .get(service)?
                         .iter()
-                        .filter_map(|copy| Some((copy.clone(), *routed.get(copy)?)))
+                        .filter(|(copy, _)| asked.names(copy))
+                        .map(|(copy, routed)| (copy.clone(), *routed))
                         .collect();
                     (!answered.is_empty()).then(|| (service.clone(), answered))
                 })
@@ -574,6 +575,13 @@ mod tests {
         routes
     }
 
+    fn asking(copies: &[(char, u8)]) -> BTreeMap<char, Asked<u8>> {
+        routes(copies)
+            .into_iter()
+            .map(|(service, copies)| (service, Asked::Copies(copies)))
+            .collect()
+    }
+
     fn answered(copies: &[(char, u8, Routed)]) -> BTreeMap<char, BTreeMap<u8, Routed>> {
         let mut answer = BTreeMap::<char, BTreeMap<u8, Routed>>::new();
         for (service, copy, routed) in copies {
@@ -584,7 +592,7 @@ mod tests {
 
     #[test]
     fn a_change_in_doubt_answers_only_what_every_config_agrees_on() {
-        let asked = routes(&[('a', 1), ('a', 2), ('a', 3), ('b', 9)]);
+        let asked = asking(&[('a', 1), ('a', 2), ('a', 3), ('b', 9)]);
         let before = RouteEvidence::settled(&routes(&[('a', 1), ('a', 2)]));
         assert_eq!(
             before.answer(&asked),
@@ -601,7 +609,7 @@ mod tests {
             ]))
         );
         assert_eq!(
-            loading.widened(&routes(&[('b', 9)])).answer(&asked),
+            loading.clone().widened(&routes(&[('b', 9)])).answer(&asked),
             Some(answered(&[
                 ('a', 1, Routed::PossiblyIn),
                 ('a', 2, Routed::PossiblyIn),
@@ -610,11 +618,20 @@ mod tests {
             ])),
             "a second failure keeps every config either load may have left"
         );
+        assert_eq!(
+            loading.answer(&BTreeMap::from([('a', Asked::Every)])),
+            Some(answered(&[
+                ('a', 1, Routed::PossiblyIn),
+                ('a', 2, Routed::In),
+                ('a', 3, Routed::PossiblyIn),
+            ])),
+            "a whole-Service question names every copy any config may route"
+        );
     }
 
     #[test]
     fn unknown_evidence_answers_nothing_until_an_outcome_settles_it() {
-        let asked = routes(&[('a', 1)]);
+        let asked = asking(&[('a', 1)]);
         let unknown = RouteEvidence::<char, u8>::Unknown;
         assert_eq!(unknown.answer(&asked), None, "unknown is never empty");
         let widened = unknown.widened(&routes(&[('a', 1)]));
