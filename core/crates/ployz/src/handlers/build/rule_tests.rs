@@ -64,9 +64,13 @@ fn rule(policy: BuildPolicy) -> AutoDeployRule {
 
 /// `rule` as a build opens it once Cloud relays it.
 fn opened(rule: &AutoDeployRule) -> Opened {
+    opened_for(rule, &web())
+}
+
+fn opened_for(rule: &AutoDeployRule, service: &ServiceName) -> Opened {
     open(
         &Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap(),
-        &web(),
+        service,
     )
     .unwrap()
 }
@@ -81,6 +85,20 @@ fn checked_in(rule: &AutoDeployRule, deployment: Value) -> CheckedIn {
         deployment,
         approval: None,
     }
+}
+
+fn scope(
+    policy: &BuildPolicy,
+    authority: &CommitAuthority,
+    attest: &AttestKey,
+) -> Result<Option<String>, Error> {
+    cache_scope(
+        &opened(&rule(golden_policy())),
+        &web(),
+        policy,
+        authority,
+        attest,
+    )
 }
 
 /// A one-Service deployment as Cloud relays it, building with `env` as its variables.
@@ -291,24 +309,24 @@ fn a_build_fed_another_attest_key_never_writes_the_clusters_cache_scope() {
     let cluster = X25519Secret::generate().attest();
     let attacker = X25519Secret::generate().attest();
     assert_eq!(
-        cache_scope(&lab_policy(&[]), &CommitAuthority::Head, &cluster).unwrap(),
+        scope(&lab_policy(&[]), &CommitAuthority::Head, &cluster).unwrap(),
         None
     );
     let cached = BuildPolicy {
         cache: PolicyCache::Actions,
         ..lab_policy(&[])
     };
-    let honest = cache_scope(&cached, &CommitAuthority::Head, &cluster)
+    let honest = scope(&cached, &CommitAuthority::Head, &cluster)
         .unwrap()
         .unwrap();
     assert_eq!(
-        cache_scope(&cached, &CommitAuthority::Head, &cluster)
+        scope(&cached, &CommitAuthority::Head, &cluster)
             .unwrap()
             .unwrap(),
         honest
     );
     assert_ne!(
-        cache_scope(&cached, &CommitAuthority::Head, &attacker)
+        scope(&cached, &CommitAuthority::Head, &attacker)
             .unwrap()
             .unwrap(),
         honest
@@ -320,7 +338,7 @@ fn a_build_fed_another_attest_key_never_writes_the_clusters_cache_scope() {
         ..cached
     };
     assert_ne!(
-        cache_scope(&other, &CommitAuthority::Head, &cluster)
+        scope(&other, &CommitAuthority::Head, &cluster)
             .unwrap()
             .unwrap(),
         honest
@@ -338,7 +356,7 @@ fn a_preview_rules_build_reads_and_writes_no_cache_whatever_its_policy_says() {
     let attest = X25519Secret::generate().attest();
     let policy = opened(&preview).policy.unwrap();
     assert_eq!(
-        cache_scope(&policy, &CommitAuthority::Head, &attest).unwrap(),
+        scope(&policy, &CommitAuthority::Head, &attest).unwrap(),
         None
     );
 }
@@ -363,7 +381,7 @@ fn an_approved_commits_build_reads_and_writes_no_cache_whatever_rule_cloud_relay
     let policy = opened(&stripped).policy.unwrap();
     assert_eq!(policy.cache, PolicyCache::Actions);
     let attest = X25519Secret::generate().attest();
-    assert_eq!(cache_scope(&policy, &approved, &attest).unwrap(), None);
+    assert_eq!(scope(&policy, &approved, &attest).unwrap(), None);
 }
 
 #[test]
@@ -380,30 +398,52 @@ fn cloud_takes_only_an_origin() {
 }
 
 #[test]
-fn a_cache_scope_is_the_digest_of_its_own_domain_policy_and_attest_key() {
-    use sha2::Digest as _;
-
+fn a_cache_scope_is_one_services_under_its_rule_generation_secrets_and_attest_key() {
     let attest = AttestKey::from_bytes([0x55; 32]);
     let cached = BuildPolicy {
         cache: PolicyCache::Actions,
         ..lab_policy(&[])
     };
-    let digest = PolicyDigest::of(&cached).unwrap().to_string();
-    let oracle = hex::encode(
-        Sha256::new()
-            .chain_update(b"ployz build cache v1\0")
-            .chain_update(digest.as_bytes())
-            .chain_update(attest.as_bytes())
-            .finalize(),
-    );
-    let scope = cache_scope(&cached, &CommitAuthority::Head, &attest)
+    let honest = scope(&cached, &CommitAuthority::Head, &attest)
         .unwrap()
         .unwrap();
-    assert_eq!(scope, oracle);
     assert_eq!(
-        scope,
-        "7481302a037669b05abeb1239b5f07578a34e39c91311fc9bf9c42ddc94b6468"
+        honest,
+        "1968d401b1c72e992fe4d7160fca591469787e677e07829d99ccfdd980a1fc06"
     );
+    let scope_of = |rule: &AutoDeployRule, service: &ServiceName| {
+        cache_scope(
+            &opened_for(rule, service),
+            service,
+            &cached,
+            &CommitAuthority::Head,
+            &attest,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let golden = rule(golden_policy());
+    assert_eq!(scope_of(&golden, &web()), honest);
+    let api = ServiceName::parse("api").unwrap();
+    let mut both = golden.clone();
+    let mut second = both.services.first().unwrap().clone();
+    second.name = api.clone();
+    both.services.insert(0, second);
+    assert_ne!(scope_of(&both, &api), honest);
+    let next = AutoDeployRule {
+        generation: golden.generation + 1,
+        ..golden.clone()
+    };
+    assert_ne!(scope_of(&next, &web()), honest);
+    let other = AutoDeployRule {
+        rule: RuleId::from_bytes([0xee; 16]),
+        ..golden.clone()
+    };
+    assert_ne!(scope_of(&other, &web()), honest);
+    let mut sealed = golden;
+    sealed.services.first_mut().unwrap().secrets =
+        Some(ployz_core::authority::SealedDigest::parse(&"cd".repeat(32)).unwrap());
+    assert_ne!(scope_of(&sealed, &web()), honest);
 }
 
 #[test]

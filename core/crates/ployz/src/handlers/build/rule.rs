@@ -74,6 +74,8 @@ pub(super) struct Unstartable {
 pub(super) struct Opened {
     pub(super) rule: RuleId,
     pub(super) generation: u64,
+    namespace: ployz_core::Namespace,
+    secrets: Option<ployz_core::authority::SealedDigest>,
     /// The policy a build of the Service runs under; `None` when it names no such Service.
     policy: Option<BuildPolicy>,
 }
@@ -92,6 +94,8 @@ pub(super) fn open(
     Ok(Opened {
         rule: rule.rule,
         generation: rule.generation,
+        namespace: rule.namespace.clone(),
+        secrets: rule.service(service).and_then(|named| named.secrets),
         policy: rule.build_policy(service),
     })
 }
@@ -207,6 +211,8 @@ pub(super) fn built_claim(
 /// admitted, built with the Cluster's own values, and a build fed another key writes a
 /// scope no honest build reads.
 pub(super) fn cache_scope(
+    opened: &Opened,
+    service: &ServiceName,
     policy: &BuildPolicy,
     authority: &CommitAuthority,
     attest: &AttestKey,
@@ -215,12 +221,26 @@ pub(super) fn cache_scope(
         (PolicyCache::Off, _) | (PolicyCache::Actions, CommitAuthority::Approved(_)) => Ok(None),
         (PolicyCache::Actions, CommitAuthority::Head) => {
             let policy = PolicyDigest::of(policy).map_err(Error::command)?;
-            let scope = Sha256::new()
-                .chain_update(separation::BUILD_CACHE)
-                .chain_update(policy.to_string().as_bytes())
-                .chain_update(attest.as_bytes())
-                .finalize();
-            Ok(Some(hex::encode(scope)))
+            let secrets = opened
+                .secrets
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let mut scope = Sha256::new().chain_update(separation::BUILD_CACHE_SERVICE);
+            for field in [
+                opened.namespace.as_str().as_bytes(),
+                service.as_str().as_bytes(),
+                opened.rule.as_bytes(),
+                &opened.generation.to_be_bytes(),
+                policy.to_string().as_bytes(),
+                secrets.as_bytes(),
+                attest.as_bytes(),
+            ] {
+                let length = u32::try_from(field.len()).map_err(Error::command)?;
+                scope.update(length.to_be_bytes());
+                scope.update(field);
+            }
+            Ok(Some(hex::encode(scope.finalize())))
         }
     }
 }

@@ -59,6 +59,8 @@ enum BuildCommandError {
     Rule(&'static str),
     #[error("GitHub didn't build {0}")]
     Unbuilt(String),
+    #[error("the local build state could not be cleared, so no Service builds here: {0}")]
+    StateLeft(String),
     #[error("the image was pushed, but Ployz Cloud did not take its report: {0}")]
     Unreported(String),
 }
@@ -158,6 +160,7 @@ fn build_under_rule(
         return Err(Error::not_found("Ployz Cloud has no build for this run"));
     }
     let mut unbuilt = Vec::new();
+    let mut isolation = Isolation::default();
     for failed in &failed {
         crate::ui::warn(format!(
             "{} was not built: {}",
@@ -167,16 +170,18 @@ fn build_under_rule(
     }
     for checked_in in &builds {
         let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
-        let built = built_under_rule(
-            checked_in,
-            commit,
-            source.clone(),
-            &oidc,
-            &cloud,
-            &events,
-            &runtime,
-            &cancellation,
-        );
+        let built = isolation.around(&cancellation, || {
+            built_under_rule(
+                checked_in,
+                commit,
+                source.clone(),
+                &oidc,
+                &cloud,
+                &events,
+                &runtime,
+                &cancellation,
+            )
+        });
         let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
             let body = FinalReport {
                 from: 0,
@@ -211,6 +216,7 @@ fn build_under_rule(
         };
         if let Err(error) = ended {
             if (builds.len() == 1 && failed.is_empty()) || cancellation.is_cancelled() {
+                isolation.warn_left();
                 return Err(error);
             }
             crate::ui::warn_cause(format!("{} was not built", checked_in.service), &error);
@@ -218,9 +224,48 @@ fn build_under_rule(
         }
     }
     if !unbuilt.is_empty() {
+        isolation.warn_left();
         return Err(BuildCommandError::Unbuilt(unbuilt.join(", ")).into());
     }
+    if let Some(left) = isolation.left {
+        return Err(BuildCommandError::StateLeft(left).into());
+    }
     Ok(out.end())
+}
+
+#[derive(Default)]
+struct Isolation {
+    left: Option<String>,
+}
+
+impl Isolation {
+    fn around<T>(
+        &mut self,
+        cancellation: &CancellationToken,
+        build: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.clear(&ployz_build::Cancellation::from(cancellation.clone()));
+        let built = match &self.left {
+            None => build(),
+            Some(left) => Err(BuildCommandError::StateLeft(left.clone()).into()),
+        };
+        self.clear(&ployz_build::Cancellation::default());
+        built
+    }
+
+    fn warn_left(&self) {
+        if let Some(left) = &self.left {
+            crate::ui::warn(BuildCommandError::StateLeft(left.clone()).to_string());
+        }
+    }
+
+    fn clear(&mut self, cancellation: &ployz_build::Cancellation) {
+        if self.left.is_none() {
+            self.left = ployz_build::forget_local_state(Path::new("docker"), cancellation)
+                .err()
+                .map(|error| error.to_string());
+        }
+    }
 }
 
 /// A rule build's last Build Steps report, which carries its image token.
@@ -302,7 +347,7 @@ fn built_under_rule(
     let mut captured = prepared.capture(Some(opened))?.build;
     captured.pin_local(
         policy.platforms.iter().cloned().collect(),
-        rule::cache_scope(&policy, &authority, &checked_in.attest)?,
+        rule::cache_scope(&relayed, &service, &policy, &authority, &checked_in.attest)?,
     );
     let wanted = async {
         let mut tries = 1;

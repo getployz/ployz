@@ -825,6 +825,93 @@ fn release(docker: &Docker<'_>, name: &str) -> Result<(), BuildError> {
     }
 }
 
+/// Remove this host user's local Ployz builder and its build state, its worker and its
+/// cache volume, so the next local Build starts with nothing an earlier one left. A
+/// build under an automatic deploy rule runs each Service in its own: BuildKit keeps no
+/// secret in its cache keys, so one Service's layers must never meet another's.
+///
+/// # Errors
+/// Refuses a container Ployz did not create holding the worker's name, and reports a
+/// worker or volume Docker did not confirm gone. The slot stays marked then, and the
+/// caller must not build on it.
+pub fn forget_local_state(
+    docker: &std::path::Path,
+    cancellation: &crate::Cancellation,
+) -> Result<(), BuildError> {
+    forget_state_in(&directory(), docker, cancellation)
+}
+
+fn forget_state_in(
+    directory: &std::path::Path,
+    docker: &std::path::Path,
+    cancellation: &crate::Cancellation,
+) -> Result<(), BuildError> {
+    let mut lock = Lock::acquire_in(directory, docker, cancellation)?;
+    lock.quarantine()?;
+    let environment: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let working = std::env::temp_dir();
+    let recorder = lock.recorder();
+    let runner = Docker {
+        program: docker,
+        environment: &environment,
+        working_dir: &working,
+        deadline: crate::Deadline::starting_now(crate::CLEANUP_TIMEOUT),
+        cancellation: None,
+        progress: None,
+        recorder: Some(&recorder),
+    };
+    let name = Access::Full.builder(lock.slot);
+    let parked = lock.take_parked();
+    let forgotten = runner.require_local().and_then(|()| {
+        if holder(&runner, &container(&name))? == Holder::Other {
+            return Err(foreign(&container(&name)));
+        }
+        release(&runner, &name)?;
+        let volume = format!("{}_state", container(&name));
+        match runner.run(
+            "remove the build cache",
+            &["volume", "rm", "--force", &volume],
+            Streams::Captured,
+        ) {
+            Ok(_) => {}
+            Err(error) => return Err(BuildError::UncertainTermination(error.to_string())),
+        }
+        let listed = runner.run(
+            "look for the build cache",
+            &[
+                "volume",
+                "ls",
+                "--quiet",
+                "--filter",
+                &format!("name={volume}"),
+            ],
+            Streams::Captured,
+        )?;
+        if listed.lines().any(|line| line.trim() == volume) {
+            return Err(BuildError::UncertainTermination(format!(
+                "the build cache {volume} is still there after its removal"
+            )));
+        }
+        Ok(())
+    });
+    match forgotten {
+        Ok(()) => {
+            drop(parked);
+            lock.clear()
+        }
+        Err(error) => {
+            if let Some(parked) = parked {
+                lock.park(Parked {
+                    kept: None,
+                    bridge: parked.bridge,
+                });
+            }
+            let _ = lock.disown();
+            Err(error)
+        }
+    }
+}
+
 pub(crate) fn container(builder: &str) -> String {
     format!("{WORKER_PREFIX}{builder}0")
 }
@@ -1870,6 +1957,57 @@ esac
             assert!(error.to_string().contains("build lock"));
             fs::remove_dir_all(directory).unwrap();
         }
+    }
+
+    fn forgetting(stuck: bool) -> (tempfile::TempDir, PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(
+            directory.path(),
+            <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+        )
+        .unwrap();
+        let docker = directory.path().join("docker");
+        let state = directory.path().display();
+        crate::tests::executable(
+            &docker,
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = --ready ] && exit 0\nprintf '%s\\n' \"$*\" >> '{state}/calls'\n{}\
+                 [ \"$1 $2\" = 'context show' ] && echo default && exit 0\n\
+                 [ \"$1 $2\" = 'inspect --type' ] && made_by_ployz \"$6\" && exit 0\n\
+                 [ \"$1 $2\" = 'volume rm' ] && {{ {} touch '{state}/gone'; exit 0; }}\n\
+                 [ \"$1 $2\" = 'volume ls' ] && {{ [ -e '{state}/gone' ] || printf '%s\\n' \"${{5#name=}}\"; exit 0; }}\n\
+                 exit 0\n",
+                crate::tests::made_by_ployz_sh(),
+                if stuck { "exit 0;" } else { "" },
+            ),
+        );
+        (directory, docker)
+    }
+
+    #[test]
+    fn forgetting_local_state_removes_the_worker_and_its_cache_volume() {
+        let (directory, docker) = forgetting(false);
+        forget_state_in(directory.path(), &docker, &crate::Cancellation::default()).unwrap();
+        let calls = fs::read_to_string(directory.path().join("calls")).unwrap();
+        let worker = container(&crate::builder_name());
+        assert!(
+            calls.contains(&format!("rm --force id-{worker}")),
+            "{calls}"
+        );
+        assert!(
+            calls.contains(&format!("volume rm --force {worker}_state")),
+            "{calls}"
+        );
+        assert!(!Lock::marked_in(directory.path(), 0));
+    }
+
+    #[test]
+    fn a_cache_volume_still_listed_after_its_removal_fails_closed_and_keeps_the_slot_marked() {
+        let (directory, docker) = forgetting(true);
+        let error = forget_state_in(directory.path(), &docker, &crate::Cancellation::default())
+            .unwrap_err();
+        assert!(error.is_unknown(), "{error}");
+        assert!(Lock::marked_in(directory.path(), 0));
     }
 
     fn quarantined_slot(slot: usize, mark: &str) -> (tempfile::TempDir, PathBuf) {
