@@ -307,8 +307,6 @@ mod flight {
 
     type Key = (String, Option<(Option<String>, String)>);
 
-    /// The registry pulls running against one Docker, which overlapping pulls of the same
-    /// image with the same login join.
     #[derive(Clone, Default)]
     pub(crate) struct Flights(Arc<Mutex<Table>>);
 
