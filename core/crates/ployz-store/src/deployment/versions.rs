@@ -1786,7 +1786,6 @@ fn last_applied(
         .map(|ran| (deployment, ran)))
 }
 
-/// The Services Deployment `id` builds from a source a person signed.
 pub(crate) fn signed_sources(
     tx: &mut dyn Tx,
     id: &DeploymentId,

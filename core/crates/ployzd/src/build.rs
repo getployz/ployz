@@ -52,12 +52,11 @@ pub(crate) enum Caller {
     Full,
     Free,
     Source(ployz_core::authority::SignedSource, ployz_core::Namespace),
-    Rule(Box<RuleBuild>),
+    Rule(Box<CheckedRuleBuild>),
 }
 
-/// A build of the head of a rule's branch this Server checked against the rule.
 #[derive(Clone, Debug)]
-pub(crate) struct RuleBuild {
+pub(crate) struct CheckedRuleBuild {
     pub(crate) rule: ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
     pub(crate) service: ployz_core::ServiceName,
     pub(crate) policy: ployz_core::authority::PolicyDigest,
@@ -815,7 +814,7 @@ fn source_image(
 fn rule_image(
     machine_id: MachineId,
     images: Vec<ployz_build::BuiltImage>,
-    build: &RuleBuild,
+    build: &CheckedRuleBuild,
     sealing: &SealingKeyStore,
 ) -> Outcome {
     let Ok([image]) = <[_; 1]>::try_from(images) else {

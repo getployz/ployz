@@ -490,13 +490,7 @@ impl LocalMachine {
         })
     }
 
-    /// The rule `signed` as it lets this Server build `service` in `namespace` from the head
-    /// of its branch: signed by this Cluster, naming this Machine, current, and building the
-    /// Service itself from GitHub.
-    ///
-    /// # Errors
-    /// Returns [`Error::RuleGrantRefused`] with the refusal.
-    pub(crate) async fn rule_source(
+    pub(crate) async fn check_rule_build(
         &self,
         signed: &Signed<AutoDeployRule>,
         namespace: &ployz_core::Namespace,

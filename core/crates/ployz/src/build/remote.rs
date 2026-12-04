@@ -437,7 +437,6 @@ pub(super) enum SourceCompletion {
     Withdrawn,
 }
 
-/// What a Server answered for an image it built from a source, by what approved it.
 pub(super) enum SourceProof {
     Signed(Box<ployz_core::authority::SourceBuilt>),
     Rule(Box<ployz_build::remote::RuleBuilt>),

@@ -113,7 +113,6 @@ hex_newtype!(
 #[serde(deny_unknown_fields)]
 pub struct SourceBuilt {
     pub source: SignedSource,
-    /// The Namespace whose signed versions the Server checked before it built.
     pub namespace: crate::Namespace,
     pub image: BuiltImageDigest,
     pub mac: SourceBuildMac,

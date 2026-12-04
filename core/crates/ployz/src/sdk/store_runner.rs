@@ -122,9 +122,7 @@ impl Target {
     }
 }
 
-/// A build's `deployment` with the Configs of `full`, so the Server checks the signed
-/// spec with its Config mounts. Building reads no Config.
-fn with_configs(deployment: &Value, full: &Value) -> Value {
+fn signed_deployment(deployment: &Value, full: &Value) -> Value {
     let mut deployment = deployment.clone();
     if let (Value::Object(deployment), Some(configs)) = (&mut deployment, full.get("configs")) {
         deployment.insert("configs".into(), configs.clone());
@@ -1032,7 +1030,7 @@ impl Run {
                     namespace: claimed.intent.namespace.clone(),
                     service: service.clone(),
                     authority,
-                    deployment: with_configs(&input.deployment, &claimed.input),
+                    deployment: signed_deployment(&input.deployment, &claimed.input),
                     platforms: Vec::new(),
                     reader: self.reader.clone(),
                 });

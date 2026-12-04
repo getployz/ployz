@@ -146,7 +146,7 @@ async fn captured(
         }
         SourceAuthority::Rule(signed) => {
             let rule = local
-                .rule_source(signed, &namespace, &service, Timestamp::now())
+                .check_rule_build(signed, &namespace, &service, Timestamp::now())
                 .await
                 .map_err(|error| format!("{UNRULED} {}", error_chain::inline(&error)))?;
             let source = rule
@@ -228,7 +228,7 @@ async fn captured(
             if derived != policy || template(input.service, &namespace).ok() != approved {
                 return Err(UNRULED.into());
             }
-            Caller::Rule(Box::new(super::RuleBuild {
+            Caller::Rule(Box::new(super::CheckedRuleBuild {
                 policy: PolicyDigest::of(&policy).map_err(|_| UNRULED.to_owned())?,
                 rule: *signed,
                 service: service.clone(),

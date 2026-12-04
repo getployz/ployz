@@ -290,8 +290,6 @@ pub(crate) fn sources_of(tx: &mut dyn Tx, stored: &Stored) -> Result<Vec<GitSour
     routed(tx, stored, &saved, &target)
 }
 
-/// The Git Services `stored` builds from `saved`, each with the Builders it tries: only
-/// the Servers for a source a person signed and for a free Build of `target`.
 pub(crate) fn routed(
     tx: &mut dyn Tx,
     stored: &Stored,

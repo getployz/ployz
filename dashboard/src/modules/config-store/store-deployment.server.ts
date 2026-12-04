@@ -47,12 +47,7 @@ const checkoutSources = Effect.fn("StoreDeployment.checkoutSources")(function* (
   return Object.fromEntries(checkouts.flat());
 });
 
-/**
- * A token that reads the Deployment's private GitHub repositories of one installation, for each Server to read the branch
- * head an automatic deploy rule builds from, or the commit a person signed and the pull requests that hold it. None when
- * every repository is public, and none when GitHub can't mint one: a Server then reads a public repository or refuses.
- */
-const headReader = Effect.fn("StoreDeployment.headReader")(function* (store: ConfigStore, deploymentId: string) {
+const githubReader = Effect.fn("StoreDeployment.githubReader")(function* (store: ConfigStore, deploymentId: string) {
   const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
   const first = sources.find((source) => source.access.type !== "public");
   if (first === undefined || first.access.type === "public") return null;
@@ -93,7 +88,7 @@ export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
       Effect.catchTag("SourceUnreadable", (error) => Effect.succeed({ failure: error.message })),
       Effect.ensuring(recordSteps(store, data.deploymentId, [preparing, fetching])),
     );
-    const reader = yield* headReader(store, data.deploymentId);
+    const reader = yield* githubReader(store, data.deploymentId);
     const withReader = "failure" in sources || reader === null ? sources : { ...sources, reader };
     return yield* storeTry(async () => ({
       ran: await store.runDeployment(data.organizationId, data.deploymentId, runner, connections, withReader, expect),

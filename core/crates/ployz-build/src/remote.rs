@@ -121,10 +121,8 @@ pub struct SourceBuild {
     pub reader: Option<ployz_core::GithubToken>,
 }
 
-/// What approves a source Build.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SourceAuthority {
-    /// A commit a person signed, with the versions that sign the Service's spec with it.
     Signed {
         source: ployz_core::authority::SignedSource,
         versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
@@ -133,8 +131,6 @@ pub enum SourceAuthority {
     Rule(Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>),
 }
 
-/// The verified build a Server issued for an image it built under a rule, with the claim
-/// it covers, which a creation under the rule carries.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RuleBuilt {
     pub claim: ployz_core::authority::BuildClaim,
@@ -176,7 +172,6 @@ pub enum Outcome {
         image: BuiltImage,
         built: Box<ployz_core::authority::SourceBuilt>,
     },
-    /// The image a source Build made under a rule, and the verified build that binds it.
     RuleBuilt {
         machine_id: MachineId,
         image: BuiltImage,

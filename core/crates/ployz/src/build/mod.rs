@@ -154,8 +154,6 @@ pub struct BuiltService {
     /// The Server's answer binding the image to the signed source it built it from, which
     /// a creation of it carries. None for any other Build.
     pub source: Option<ployz_core::authority::SourceBuilt>,
-    /// The verified build a Server issued for the image it built under the automatic
-    /// deploy rule. None for any other Build.
     pub rule_built: Option<ployz_build::remote::RuleBuilt>,
     /// Keeps the Build Machine's temporary image retention alive.
     pub(crate) _retention: Option<Arc<Mutex<tonic::Streaming<ployz_core::OpaquePayload>>>>,

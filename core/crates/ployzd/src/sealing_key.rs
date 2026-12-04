@@ -163,12 +163,9 @@ impl SealingKey {
             .expect("HMAC takes a key of any length")
     }
 
-    /// The verified build of the image this Server built from the head of a rule's branch
-    /// it checked itself: the claim names the commit and the image, with this Cluster's
-    /// attest key, as one a pinned builder's push names.
     pub(crate) fn rule_built(
         &self,
-        build: &crate::build::RuleBuild,
+        build: &crate::build::CheckedRuleBuild,
         image: ployz_core::authority::BuiltImageDigest,
     ) -> Option<ployz_build::remote::RuleBuilt> {
         use hkdf::hmac::Mac as _;
