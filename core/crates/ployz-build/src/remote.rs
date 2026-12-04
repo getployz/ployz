@@ -127,11 +127,10 @@ pub enum SourceAuthority {
         source: ployz_core::authority::SignedSource,
         versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
     },
-    /// The automatic deploy rule, which approves the head of its branch: `commit`, which
-    /// the Deployment pinned.
+    /// The automatic deploy rule, which approves the head of its branch.
     Rule {
         rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
-        commit: ployz_core::authority::CommitSha,
+        pinned: ployz_core::authority::CommitSha,
     },
 }
 

@@ -146,7 +146,7 @@ async fn captured(
         }
         SourceAuthority::Rule {
             rule: signed,
-            commit: pinned,
+            pinned,
         } => {
             let rule = local
                 .check_rule_build(signed, &namespace, &service, Timestamp::now())

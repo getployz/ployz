@@ -396,7 +396,7 @@ async fn attempt(
             return outcome;
         }
     };
-    if let Err(message) = standing(&local, &caller).await {
+    if let Err(message) = still_approved(&local, &caller).await {
         bound.stopped(crate::machine::Seen::NeverSent);
         return failed(Stage::Admission, message);
     }
@@ -445,7 +445,7 @@ async fn attempt(
     let runtime = tokio::runtime::Handle::current();
     let standing_on = local.clone();
     let mut execution = tokio::task::spawn_blocking(move || {
-        let still = |caller: &Caller| runtime.block_on(standing(&standing_on, caller));
+        let still = |caller: &Caller| runtime.block_on(still_approved(&standing_on, caller));
         let outcome = match request {
             Input::Start(definition) => receive_and_execute(
                 machine_id,
@@ -627,7 +627,7 @@ fn receive_and_execute(
     mut source: mpsc::Receiver<OpaquePayload>,
     admission: ExecutionAdmission,
     policy: HostPolicy,
-    (sealing, caller, still): (&SealingKeyStore, &Caller, &Standing<'_>),
+    (sealing, caller, still): (&SealingKeyStore, &Caller, &StillApproved<'_>),
     bound: &crate::machine::Bound,
     events: &mpsc::Sender<Result<OpaquePayload, Status>>,
     state: &AttemptState,
@@ -838,10 +838,12 @@ fn source_image(
     }
 }
 
-type Standing<'a> = dyn Fn(&Caller) -> Result<(), String> + 'a;
+type StillApproved<'a> = dyn Fn(&Caller) -> Result<(), String> + 'a;
 
-/// Whether what approved a source or rule Build still does on this Machine.
-async fn standing(local: &crate::machine::LocalMachine, caller: &Caller) -> Result<(), String> {
+async fn still_approved(
+    local: &crate::machine::LocalMachine,
+    caller: &Caller,
+) -> Result<(), String> {
     match caller {
         Caller::Rule(build) => local
             .check_rule_build(

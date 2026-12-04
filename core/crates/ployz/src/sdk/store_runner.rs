@@ -1029,9 +1029,9 @@ impl Run {
                             && rule.built_by(service) == service
                     })
                 })
-                .map(|(signed, commit)| SourceAuthority::Rule {
+                .map(|(signed, pinned)| SourceAuthority::Rule {
                     rule: Box::new(signed.clone()),
-                    commit,
+                    pinned,
                 });
             if let Some(authority) = signed.or(ruled) {
                 input.source = Some(ployz_build::remote::SourceBuild {
