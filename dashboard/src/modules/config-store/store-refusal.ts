@@ -52,6 +52,7 @@ export const RUNNER_REASONS = {
   no_build: "Ployz isn't waiting for a build from this run. A push builds only while an automatic deploy rule for its branch is on and approved.",
   not_wanted: "This build already checked in or is no longer wanted.",
   no_rule: "This build runs under no automatic deploy rule.",
+  rule_ended: "Automatic deploys from this branch were revoked, so this push deploys nothing. Your next deploy signs a new rule.",
   other_commit: "This run checked out another commit than the one its build pins.",
   starting: "Ployz was still starting this push's builds when the run stopped waiting for them. Deploy again to build it.",
   servers_lack: "Your servers can't seal this build's secrets yet: they're missing the Cluster's Sealing Key. Give them access to it, or recover it.",

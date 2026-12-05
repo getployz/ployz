@@ -195,6 +195,26 @@ pub(crate) async fn forget_servers(
     cli_answer(credential, Method::POST, "forget-servers", &body, approval).await
 }
 
+#[derive(Deserialize)]
+struct Departed {
+    dropped: bool,
+}
+
+pub(crate) async fn drop_departed_row(
+    credential: &Credential,
+    machine: &MachineId,
+) -> Result<bool, StoreCallError> {
+    let departed: Departed = cli_answer(
+        credential,
+        Method::POST,
+        &format!("servers/{machine}/departed"),
+        &serde_json::json!({}),
+        None,
+    )
+    .await?;
+    Ok(departed.dropped)
+}
+
 /// What Cloud's removal of a Server did.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CloudRemoval {

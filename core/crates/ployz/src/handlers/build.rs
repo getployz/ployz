@@ -168,6 +168,12 @@ fn build_under_rule(
             crate::ui::note("Ployz Cloud has nothing for this run to build.");
             return Ok(out.end());
         }
+        Err(error) if error.report().details.get("reason") == Some(&json!("rule_ended")) => {
+            let report = error.report();
+            let said = report.details.get("message").and_then(|said| said.as_str());
+            crate::ui::note(said.unwrap_or("Automatic deploys from this branch were revoked."));
+            return Ok(out.end());
+        }
         checked_in => checked_in?,
     };
     let rule::CheckIns {

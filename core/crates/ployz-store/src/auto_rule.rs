@@ -1,6 +1,6 @@
 use ployz_core::authority::{
     AutoDeployRule, Births, BuildPolicy, PinnedService, PlannedVolumes, RuleBasis, RuleId,
-    RuleSource, SealedDigest, Signed,
+    RuleSource, SealedDigest, Signed, Timestamp,
     rule::{preview_template, template},
     rule_draft::{RuleImageView, RuleSourceView},
     version_draft::{SourceNeed, source_need},
@@ -814,6 +814,18 @@ pub(crate) fn approved_by(
         .filter(|rule| !rule.ended)
         .flat_map(|rule| approved(rule, namespace, saved, target))
         .collect()
+}
+
+#[must_use]
+pub fn revoked_reason(rule: &AutoDeployRule) -> String {
+    let from = rule
+        .source
+        .github()
+        .map_or_else(String::new, |github| format!(" from {}", github.branch));
+    format!(
+        "Automatic deploys{from} were revoked on {}. Your next deploy signs a new rule.",
+        rule.issued_at.day_and_time(Timestamp::now())
+    )
 }
 
 /// Why a push waits for the rule's next approval.

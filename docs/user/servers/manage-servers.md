@@ -423,8 +423,8 @@ the move leaves it. See [Move a volume](../services/move-a-volume.md).
 
 `ployz server rm` and `ployz server forget <server>` work only from an approved device or over
 SSH on a server. Elsewhere they stop before changing anything and name the server that needs an
-approved device. Ployz Cloud drops a server you removed from the CLI once the Cluster no longer
-lists it, within minutes. Ingress doors still change from the dashboard, and a server runs only
+approved device. Ployz Cloud drops a server you removed from the CLI as soon as another server
+confirms the Cluster no longer lists it, so removing the last server next lets go of the Cluster. Ingress doors still change from the dashboard, and a server runs only
 Ployz's own images for them. Private Access turns on from the dashboard once a passkey your
 servers trust approves the key, or with `ployz private-access on` from an approved device. Over
 `--connect ssh://` to that server, both change as before.

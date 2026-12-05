@@ -1,10 +1,12 @@
 import "@tanstack/react-start/server-only";
-import type { RuntimeView } from "@ployz/sdk";
+import type { MachineId, RuntimeView } from "@ployz/sdk";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { departedServers } from "#/modules/machines/departed-servers";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { machineRemoveAttempt, organizationMachine } from "#/modules/machines/tables";
+import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
+import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
 
 /**
@@ -34,3 +36,16 @@ export const recordDepartedServers = Effect.fn("Machines.recordDeparted")(functi
   }
   return held.length === 0 ? "settled" as const : "asked" as const;
 });
+
+export const dropDepartedRow = Effect.fn("Machines.dropDepartedRow")(function* (organizationId: string, machineId: MachineId) {
+  const access = yield* loadOrganizationConnections(organizationId);
+  const runtime = yield* OrganizationRuntime;
+  const session = access.kind === "ready" ? yield* runtime.open(organizationId, { avoiding: machineId }) : null;
+  if (access.kind === "ready" && session?.status === "connected") {
+    yield* recordDepartedServers(organizationId, access.generation, yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS));
+  }
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ machineId: organizationMachine.machineId }).from(organizationMachine)
+    .where(and(eq(organizationMachine.organizationId, organizationId), eq(organizationMachine.machineId, machineId))).limit(1);
+  return { dropped: row === undefined };
+}, Effect.scoped);

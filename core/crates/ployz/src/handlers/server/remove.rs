@@ -263,6 +263,9 @@ fn leave(
         &confirmed,
         &run,
     ))?;
+    if chosen.by_device && *client.connection_source() == crate::context::ConnectionSource::Cloud {
+        runtime.block_on(drop_from_cloud(matches, &chosen.selected));
+    }
     report(
         removal, &options, &chosen, &surveyed, &confirmed, release, out,
     )
@@ -500,6 +503,23 @@ async fn depart(
             error.hint(confirmed.retry.clone())
         })?;
     Ok(None)
+}
+
+async fn drop_from_cloud(matches: &ArgMatches, selected: &Machine) {
+    let dropped = async {
+        let store = CredentialStore::beside(&crate::handlers::config_path(matches)?);
+        let credential = cloud::account::from_env(&store).await?;
+        Ok::<_, Error>(cloud::account::drop_departed_row(&credential, &selected.id).await?)
+    };
+    let still_listed = format!(
+        "Cloud still lists Server {} until it next reads the Cluster without it",
+        selected.name
+    );
+    match dropped.await {
+        Ok(true) => {}
+        Ok(false) => crate::ui::warn(format!("{still_listed}.")),
+        Err(error) => crate::ui::warn(format!("{still_listed}: {}", error.report().message)),
+    }
 }
 
 /// Say how it went, before local cleanup can fail: the removal is committed.
