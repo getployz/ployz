@@ -1313,11 +1313,6 @@ impl LocalMachine {
         }
     }
 
-    /// This Machine's Kept Volumes, each measured if there is time.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable or the record can't be read.
     /// Every Baton record this Machine keeps.
     ///
     /// # Errors
@@ -1332,6 +1327,11 @@ impl LocalMachine {
         })
     }
 
+    /// This Machine's Kept Volumes, each measured if there is time.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
     pub(crate) async fn list_kept_volumes(
         &self,
         _request: ListKeptVolumesRequest,

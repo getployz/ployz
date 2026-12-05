@@ -22,6 +22,8 @@ use ployz_decide::{
 use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
+
+mod hand;
 use crate::docker::{
     ContainerRuntime,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},

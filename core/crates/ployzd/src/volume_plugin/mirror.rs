@@ -10,6 +10,7 @@ use super::{
     PluginError, Result, VolumeName, VolumeStorage,
     copy::{Scope, no_room, refuse},
     marks::{Mark, Write},
+    storage::Holds,
     transfer::STOP_DEADLINE,
 };
 use crate::{
@@ -54,6 +55,13 @@ pub(super) async fn hold(
     Json(request): Json<MirrorHoldRequest>,
 ) -> Json<std::result::Result<(), RpcError>> {
     Json(storage.mirror_hold(&request).await.map_err(RpcError::from))
+}
+
+pub(super) async fn land(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<ployz_core::baton::Landing>,
+) -> Json<std::result::Result<(), RpcError>> {
+    Json(storage.mirror_land(&request).await)
 }
 
 pub(super) async fn usage(
@@ -260,6 +268,109 @@ impl VolumeStorage {
             self.lagging(&scope, &parent, &failure).await?;
         }
         self.seen(&scope, &parent).await
+    }
+
+    /// Makes slot `slot` of `source` the root of `into`, born as `origin`, once its newest
+    /// snapshot is `point`. The root is marked restored for `origin` and unregistered, so
+    /// only Docker's Create of `into` for that origin adopts it. Run again, it finishes a
+    /// landing that stopped after its rename and changes nothing after.
+    async fn mirror_land(
+        &self,
+        landing: &ployz_core::baton::Landing,
+    ) -> std::result::Result<(), RpcError> {
+        let into = VolumeName::try_from(&landing.into)?;
+        let scope = self.scope(&landing.source).await?.ok_or_else(|| {
+            RpcError::from(PluginError::from(
+                "this Server has no Machine Pool".to_owned(),
+            ))
+        })?;
+        let layout = DatasetLayout::of(&scope.pool);
+        let parent = layout.slot_parent(&scope.name);
+        let root = layout.root(&into);
+        if let Some(landed) = VolumeStorage::dataset(&scope.datasets, &scope.pool, &into)? {
+            let origin = self.local_origin(&landed.name, Mark::Origin).await?;
+            let newest = self.newest_snapshot(&landed.name).await?;
+            if origin != Some(landing.origin)
+                || newest.map(|newest| newest.guid) != Some(landing.point)
+            {
+                return Err(refused(format!(
+                    "Volume {into} already holds other data on this Server"
+                )));
+            }
+            if scope.slot().is_some()
+                && VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name).is_none()
+                && self.slot_id(&parent).await? == landing.slot
+            {
+                self.destroy(&parent, Holds::Nothing).await?;
+            }
+            self.zfs(&["inherit", "mountpoint", &root]).await?;
+            self.zfs(&["set", "readonly=off", &root]).await?;
+            return Ok(());
+        }
+        if scope.slot().is_none() || self.slot_id(&parent).await? != landing.slot {
+            return Err(refused(format!(
+                "this Server holds no Mirror of {} to land as {into}",
+                scope.name
+            )));
+        }
+        if self.receives.status(&scope.name).busy() {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::Busy,
+                    format!("Volume {}'s Mirror is still pulling; try again", scope.name),
+                )
+                .await);
+        }
+        let Some(fs) = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
+            .map(|fs| fs.name.clone())
+        else {
+            return Err(refused(format!(
+                "the Mirror of {} here holds no copy yet",
+                scope.name
+            )));
+        };
+        if self.marks(&fs).is_set(Mark::ResumeToken).await? {
+            self.zfs(&["receive", "-A", &fs]).await?;
+        }
+        self.complete(&parent, &fs).await?;
+        let newest = self.newest_snapshot(&fs).await?.map(|newest| newest.guid);
+        if newest != Some(landing.point) {
+            return Err(refuse(
+                CopyRefusal::Behind,
+                None,
+                format!(
+                    "the Mirror of {} here isn't at snapshot {} yet",
+                    scope.name, landing.point
+                ),
+            ));
+        }
+        self.admit_holders(&landing.into, Some(landing.origin))
+            .await
+            .map_err(|unheld| match unheld {
+                super::holders::Unheld::Foreign => {
+                    refused(super::holders::copy_held_for_other_data(&landing.into))
+                }
+                super::holders::Unheld::Unlisted(cause) => refuse(
+                    CopyRefusal::DockerUnavailable,
+                    None,
+                    super::holders::copy_unlisted(&landing.into, &cause),
+                ),
+            })?;
+        let marks = self.marks(&fs);
+        marks.land(landing.point, None::<String>).await?;
+        self.set_verified(&fs, Mark::Origin.name(), &landing.origin.to_string())
+            .await?;
+        marks
+            .apply(&[Write::Set(Mark::Restored, "on".to_owned())])
+            .await?;
+        self.ensure_root(&scope.datasets, &layout.root_parent())
+            .await?;
+        self.zfs(&["rename", &fs, &root]).await?;
+        self.destroy(&parent, Holds::Nothing).await?;
+        self.zfs(&["inherit", "mountpoint", &root]).await?;
+        self.zfs(&["set", "readonly=off", &root]).await?;
+        Ok(())
     }
 
     async fn lagging(

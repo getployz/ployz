@@ -5,8 +5,9 @@ use crate::{
     SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList,
     TrashRestored, VolumeCopyView,
     baton::{
-        BatonStatus, BatonStatusRequest, MirrorVolumeRequest, RollbackVolumeRequest,
-        SnapshotVolumeRequest, VolumeMirrors, VolumeRolledBack, VolumeSnapshotTaken,
+        BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest, MirrorVolumeRequest,
+        RollbackVolumeRequest, SnapshotVolumeRequest, VolumeMirrors, VolumeRolledBack,
+        VolumeSnapshotTaken,
     },
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
@@ -483,6 +484,7 @@ define_responses! {
     VolumeSnapshotTaken(VolumeSnapshotTaken) => "volume_snapshot_taken";
     VolumeRolledBack(VolumeRolledBack) => "volume_rolled_back";
     VolumeMirrors(VolumeMirrors) => "volume_mirrors";
+    BatonHanded(BatonHanded) => "baton_handed";
     PreviewClosed(PreviewClosed) => "preview_closed";
     PreviewsHeld(PreviewsHeld) => "previews_held";
     MachineDetails(MachineDetails) => "machine_details";

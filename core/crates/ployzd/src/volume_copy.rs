@@ -278,6 +278,9 @@ pub const MIRROR_POINT_ROUTE: &str = "Ployz.Mirror.Point";
 pub const MIRROR_HOLD_ROUTE: &str = "Ployz.Mirror.Hold";
 /// On the Volume's own Server: the Mirror holds on its writer roots, which are its Mirrors.
 pub const MIRROR_HOLDS_ROUTE: &str = "Ployz.Mirror.Holds";
+/// On a Baton's successor: its Mirror slot of the giver's Volume made the root of a new
+/// Volume, at the point the Baton passed. Answers the same once landed.
+pub const MIRROR_LAND_ROUTE: &str = "Ployz.Mirror.Land";
 /// On the Volume's own Server: what its writer root takes, against its size limit.
 pub const VOLUME_USAGE_ROUTE: &str = "Ployz.Volume.Usage";
 
