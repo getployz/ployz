@@ -601,6 +601,15 @@ async fn plan_gathered(
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
+    let (plan, tail) = Box::pin(planned(client, machines, intent)).await?;
+    Ok((plan.with_chosen_ssh(client.ssh_named()), tail))
+}
+
+async fn planned(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+) -> Result<(DeployPlan, CensusTail), DeployError> {
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
     };

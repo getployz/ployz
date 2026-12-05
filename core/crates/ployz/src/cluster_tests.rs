@@ -1650,3 +1650,34 @@ async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
     }
     server.abort();
 }
+
+#[test]
+fn advice_names_each_ssh_destination_by_its_machine_without_its_user() {
+    let ssh = |destination: &str, machine: MachineId| {
+        Connection::ssh(crate::context::SshDestination::parse(destination).unwrap())
+            .with_machine_id(machine)
+    };
+    let (v4, v6, unix) = (
+        MachineId::random(),
+        MachineId::random(),
+        MachineId::random(),
+    );
+    let named = super::ssh_named(&[
+        ssh("session-token@203.0.113.9:19040", v4),
+        ssh("root@2001:db8::1", v6),
+        Connection::unix("/run/ployz.sock")
+            .unwrap()
+            .with_machine_id(unix),
+        Connection::ssh(crate::context::SshDestination::parse("root@unnamed").unwrap()),
+    ]);
+    assert_eq!(
+        named
+            .into_iter()
+            .map(|(machine, shown)| (machine, shown.to_string()))
+            .collect::<BTreeMap<_, _>>(),
+        BTreeMap::from([
+            (v4, "ssh://<USER>@203.0.113.9:19040".to_owned()),
+            (v6, "ssh://<USER>@[2001:db8::1]".to_owned()),
+        ])
+    );
+}
