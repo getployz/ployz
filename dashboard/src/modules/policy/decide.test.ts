@@ -141,9 +141,11 @@ describe("decide on a change", () => {
     expect(decide(caller("admin", "dashboard"), "server.remove", at).effect).toBe("allow");
   });
 
-  it("refuses an agent what only a person does, whatever its role", () => {
+  it("refuses an agent or a key what only a person does, whatever its role or grant", () => {
+    const key: Who = { ...member("owner", { permissions: ["environments:approvals", "members:manage", "tokens:create", "org:settings"], environment: null }), via: "cli" };
     for (const permission of ["environments:approvals", "members:manage", "tokens:create", "org:settings"] as const) {
       expect(decide(caller("owner", "agent"), permission)).toMatchObject({ effect: "deny", reason: PERSON_ONLY_REFUSAL, rule: { id: "person:only" } });
+      expect(decide(key, permission)).toMatchObject({ effect: "deny", rule: { id: "person:only" } });
       expect(decide(caller("owner", "cli"), permission).effect).toBe("allow");
     }
   });

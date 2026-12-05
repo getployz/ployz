@@ -90,7 +90,7 @@ export type Decision =
   | { readonly effect: "deny"; readonly reason: string; readonly rule: Rule };
 
 /** What an agent hears when it asks for something only a person does. */
-export const PERSON_ONLY_REFUSAL = "Only a person does this, not an agent.";
+export const PERSON_ONLY_REFUSAL = "Only a person does this, signed in as themselves.";
 
 /**
  * What each Destructive Effect's kind does to what runs: destroy it for good, or interrupt or change it. A detach that
@@ -259,11 +259,11 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     id: "person:only",
     effect: "deny",
     action: PERSON_ONLY.join(", "),
-    who: "an agent",
+    who: "an agent or a key",
     place: null,
     source: "built-in",
     covers: (action) => PERSON_ONLY.some((permission) => permission === action),
-    holds: ({ who }) => kindOf(who) === "agent",
+    holds: ({ who }) => kindOf(who) !== "full",
     reason: () => PERSON_ONLY_REFUSAL,
   },
   {

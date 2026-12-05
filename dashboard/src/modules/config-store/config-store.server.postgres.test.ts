@@ -1394,23 +1394,15 @@ const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent
 const ceilingCloud = storeTestCloudWith(AuthLive);
 const stagingOnly = "This token can deploy only to the Environment it was made for.";
 
-it.live("a CI token that may change what asks first only in staging changes staging, and production refuses", () =>
+// Catches a key changing what asks first: only a person signed in as themselves does, whatever the key's grant names.
+it.live("a token is refused changing what asks first, a CI key or an agent login, even in its own Environment", () =>
   Effect.gen(function* () {
-    yield* Effect.gen(function* () {
-      const { headers, state } = yield* ceilingShop({ permissions: ["environments:approvals"], environment: "00000000-0000-4000-8000-000000004404" }, "cli");
-      const refused = yield* send("write", headers, asksIn("production"));
-      assert.deepStrictEqual([refused.status, refused.json.error?.code, refused.json.error?.message], [403, "forbidden", stagingOnly]);
-      assert.strictEqual((yield* send("write", headers, asksIn("staging"))).status, 200);
-      assert.deepStrictEqual(yield* state, [["production", "ask"], ["staging", "allow"]]);
-    }).pipe(Effect.provide(yield* ceilingCloud));
-  }), 60_000);
-
-it.live("an agent token is refused changing what asks first, even in its own Environment", () =>
-  Effect.gen(function* () {
-    yield* Effect.gen(function* () {
-      const { headers, state } = yield* ceilingShop({ permissions: ["environments:approvals"], environment: "00000000-0000-4000-8000-000000004404" }, "agent");
-      const refused = yield* send("write", headers, asksIn("staging"));
-      assert.deepStrictEqual([refused.status, refused.json.error?.code], [403, "forbidden"]);
-      assert.deepStrictEqual(yield* state, [["production", "ask"], ["staging", "ask"]]);
-    }).pipe(Effect.provide(yield* ceilingCloud));
+    for (const kind of ["cli", "agent"] as const) {
+      yield* Effect.gen(function* () {
+        const { headers, state } = yield* ceilingShop({ permissions: ["environments:approvals"], environment: "00000000-0000-4000-8000-000000004404" }, kind);
+        const refused = yield* send("write", headers, asksIn("staging"));
+        assert.deepStrictEqual([refused.status, refused.json.error?.code], [403, "forbidden"], kind);
+        assert.deepStrictEqual(yield* state, [["production", "ask"], ["staging", "ask"]], kind);
+      }).pipe(Effect.provide(yield* ceilingCloud));
+    }
   }), 60_000);

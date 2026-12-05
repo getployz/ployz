@@ -87,7 +87,7 @@ export const throughAgent = (caller: Partial<Pick<Caller, "credential" | "via">>
 
 const heldBy = (caller: Holder): Permission[] => {
   const role = caller.role !== null ? permissionsOf(caller.role) : caller.support !== null ? permissionsOf("support") : [];
-  const held = throughAgent(caller) ? role.filter((permission) => !PERSON_ONLY.includes(permission)) : role;
+  const held = throughAgent(caller) || caller.credential?.kind === "token" ? role.filter((permission) => !PERSON_ONLY.includes(permission)) : role;
   return caller.credential?.kind === "token" ? granted(held, caller.credential.grant) : held;
 };
 
