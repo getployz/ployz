@@ -147,6 +147,22 @@ impl<'m> Store<'m> {
         }
     }
 
+    /// The Organization's settings for agents, which an Environment's unset ones follow;
+    /// none for the in-process Store, which has no Organization.
+    ///
+    /// # Errors
+    /// Returns a Cloud failure.
+    pub(crate) fn organization_asks(
+        &self,
+    ) -> Result<Option<super::permissions::OrganizationAsks>, Error> {
+        match &self.backend {
+            Backend::Local(..) => Ok(None),
+            Backend::Cloud(runtime, credential) => Ok(Some(
+                runtime.block_on(super::permissions::organization_asks(credential))?,
+            )),
+        }
+    }
+
     /// The subcommand words of this command, `deploy`.
     pub(crate) fn command_path(&self) -> String {
         crate::cli::command_path(self.root)

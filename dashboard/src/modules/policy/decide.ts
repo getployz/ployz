@@ -48,6 +48,9 @@ export type Asks = {
 };
 export type Setting = keyof Asks;
 
+/** The Organization's settings for agents: Server removals, and the deploy settings its Environments follow. */
+export type OrganizationAsks = { readonly serverRemovals: AskOrAllow; readonly agentDeploys: AskOrAllow; readonly destructiveDeploys: AskOrAllow };
+
 /** What decide reads about where an action lands. Every fact absent reads as no. */
 export type Place = {
   /** Defaults to `reads` for a read permission and to `organization` for anything else. */
@@ -273,7 +276,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     id: "agent:deploys",
     setting: "agent_deploys",
     action: "deploy, retry",
-    place: "an Environment's Agent deploys",
+    place: "an Environment's Agent deploys, else the Organization's",
     covers: deploys,
     applies: () => true,
     asks: "This Environment asks a person before an agent deploys.",
@@ -282,7 +285,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     id: "agent:destroys",
     setting: "destructive_deploys",
     action: "Store changes and Environment operations that destroy something",
-    place: "an Environment's Destructive deploys",
+    place: "an Environment's Destructive deploys, else the Organization's",
     covers: (action) => DESTROYING_CHANGES.includes(action) || inEnvironmentOperation(action),
     applies: ({ action, place }) => isStore(action) ? place.destroys !== false : place.destroys === true,
     destroying: true,

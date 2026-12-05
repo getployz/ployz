@@ -1,5 +1,6 @@
 import { refusalFor } from "#/modules/organization/permissions";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { EnvironmentAsks } from "@ployz/sdk";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -11,7 +12,8 @@ import { useStoreWriter } from "#/modules/config-store/store-write";
 import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { AskOrAllowRow } from "#/modules/policy/ask-or-allow";
+import { type AskChoice, AskOrAllowRow } from "#/modules/policy/ask-or-allow";
+import { organizationAsksQueryOptions } from "#/modules/policy/asks.queries";
 import { TRASH_DAYS } from "#/modules/config-store/store-trash";
 import { StoreTeardownSection } from "./store-teardown-section";
 import { StoreAutomaticDeploys } from "./store-automatic-deploys";
@@ -72,14 +74,17 @@ function StoreApprovals({ organizationSlug, projectSlug, environmentSlug, saved 
   const [agentDeploys, holdAgentDeploys] = useCommitHold(saved.agent_deploys);
   const [destructiveDeploys, holdDestructiveDeploys] = useCommitHold(saved.destructive_deploys);
   const gate = useRoleGate(organizationSlug, "environments:approvals", refusalFor("environments:approvals", "change this"));
+  const { data: organization } = useQuery(organizationAsksQueryOptions(organizationSlug));
   const environment = { project: projectSlug, environment: environmentSlug };
+  const held = (next: AskChoice) => next === "organization" ? null : next;
   return (
     <SettingsSection id="approvals" title="Approvals" description="For agents. Your own deploys never ask.">
-      <AskOrAllowRow id="agent-deploys" label="Agent deploys" hint="Any deploy an agent starts." value={agentDeploys} gate={gate}
-        onChange={(next) => holdAgentDeploys(next, writer.commit({ command: "set_environment_asks", environment, agent_deploys: next }))} />
+      <AskOrAllowRow id="agent-deploys" label="Agent deploys" hint="Any deploy an agent starts." value={agentDeploys}
+        follows={{ value: organization?.agentDeploys }} gate={gate}
+        onChange={(next) => holdAgentDeploys(held(next), writer.commit({ command: "set_environment_asks", environment, agent_deploys: next }))} />
       <AskOrAllowRow id="destructive-deploys" label="Destructive deploys" hint="An agent's deploy or action that deletes a service or data."
-        value={destructiveDeploys} gate={gate}
-        onChange={(next) => holdDestructiveDeploys(next, writer.commit({ command: "set_environment_asks", environment, destructive_deploys: next }))} />
+        value={destructiveDeploys} follows={{ value: organization?.destructiveDeploys }} gate={gate}
+        onChange={(next) => holdDestructiveDeploys(held(next), writer.commit({ command: "set_environment_asks", environment, destructive_deploys: next }))} />
     </SettingsSection>
   );
 }

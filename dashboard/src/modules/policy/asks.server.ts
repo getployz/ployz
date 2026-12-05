@@ -1,30 +1,43 @@
 import "@tanstack/react-start/server-only";
-import type { AskOrAllow, ConfigCommand, EnvironmentRef } from "@ployz/sdk";
+import type { ConfigCommand, EnvironmentAsks, EnvironmentRef } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { commandEnvironment } from "#/modules/config-store/store.contract";
 import type { Caller } from "#/modules/identity/actor";
-import { decide, type Decision, kindOf, type Place, storeChange, type Who } from "#/modules/policy/decide";
+import { type Asks, decide, type Decision, kindOf, type OrganizationAsks, type Place, storeChange, type Who } from "#/modules/policy/decide";
 import { organizationAsks } from "#/modules/policy/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden } from "#/server/public-error";
 
-export const serverRemovals = Effect.fn("Policy.serverRemovals")(function* (organizationId: string) {
+export const organizationAsksOf = Effect.fn("Policy.organizationAsks")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ serverRemovals: organizationAsks.serverRemovals }).from(organizationAsks)
-    .where(eq(organizationAsks.organizationId, organizationId)).limit(1);
-  return row?.serverRemovals ?? "ask";
+  const [row] = yield* drizzle.select({
+    serverRemovals: organizationAsks.serverRemovals,
+    agentDeploys: organizationAsks.agentDeploys,
+    destructiveDeploys: organizationAsks.destructiveDeploys,
+  }).from(organizationAsks).where(eq(organizationAsks.organizationId, organizationId)).limit(1);
+  return row ?? { serverRemovals: "ask", agentDeploys: "ask", destructiveDeploys: "ask" } satisfies OrganizationAsks;
 }, Effect.orDie);
 
-export const setServerRemovals = Effect.fn("Policy.setServerRemovals")(function* (caller: Caller, serverRemovals: AskOrAllow) {
+export const serverRemovals = Effect.fn("Policy.serverRemovals")(function* (organizationId: string) {
+  return (yield* organizationAsksOf(organizationId)).serverRemovals;
+});
+
+export const setOrganizationAsks = Effect.fn("Policy.setOrganizationAsks")(function* (caller: Caller, change: Partial<OrganizationAsks>) {
   const decision = decide({ ...caller, support: null }, "environments:approvals");
   if (decision.effect === "deny") return yield* new Forbidden({ message: decision.reason, userFacing: true });
   const { drizzle } = yield* Database;
   yield* drizzle.insert(organizationAsks)
-    .values({ organizationId: caller.organization.id, serverRemovals, changedByUserId: caller.userId })
-    .onConflictDoUpdate({ target: organizationAsks.organizationId, set: { serverRemovals, changedByUserId: caller.userId, updatedAt: sql`now()` } });
-  return { serverRemovals };
+    .values({ organizationId: caller.organization.id, ...change, changedByUserId: caller.userId })
+    .onConflictDoUpdate({ target: organizationAsks.organizationId, set: { ...change, changedByUserId: caller.userId, updatedAt: sql`now()` } });
+  return yield* organizationAsksOf(caller.organization.id);
+});
+
+/** What an Environment's agent settings answer: its own where it set one, else the Organization's. */
+export const resolveAsks = (organization: OrganizationAsks, environment: EnvironmentAsks | null | undefined): Asks => ({
+  agent_deploys: environment?.agent_deploys ?? organization.agentDeploys,
+  destructive_deploys: environment?.destructive_deploys ?? organization.destructiveDeploys,
 });
 
 const NO_REF = { project: null, environment: null };
@@ -72,7 +85,8 @@ export const changeDecision = Effect.fn("Policy.changeDecision")(function* (orga
   if (change === null) return null;
   if (kindOf(who) !== "agent" || facts.approver !== true) return decide(who, change, facts);
   const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed([])));
-  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, lands: { environment: environment.id }, asks: environment.asks }));
+  const organization = yield* organizationAsksOf(organizationId);
+  const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, lands: { environment: environment.id }, asks: resolveAsks(organization, environment.asks) }));
   if (first === undefined) return decide(who, change, facts);
   return rest.reduce((worst, each) => weight(each) > weight(worst) ? each : worst, first);
 });

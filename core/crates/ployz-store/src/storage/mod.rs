@@ -455,6 +455,10 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0072_removal_trash",
         Step::Sql(include_str!("migrations/0072_removal_trash.sql")),
     ),
+    (
+        "0073_environment_asks_inherit",
+        Step::Sql(include_str!("migrations/0073_environment_asks_inherit.sql")),
+    ),
 ];
 
 enum Step {
@@ -1087,5 +1091,65 @@ mod mixed_version_tests {
             })
             .unwrap();
         assert_eq!(migrated.len(), 1);
+    }
+
+    /// Catches the move to settings that follow the Organization dropping an
+    /// Environment's own Allow.
+    #[test]
+    fn an_environment_that_allowed_agents_keeps_it_once_settings_follow_the_organization() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite:{}", dir.path().join("store.db").display());
+        let project = "00000000-0000-4000-8000-000000000001";
+        let (production, staging) = (
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000003",
+        );
+        let older = Storage::open_through(&url, "0072_removal_trash").unwrap();
+        older
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO config_project (id, organization_id, name, default_environment_id) \
+                     VALUES (?1, 'org', 'shop', ?2)",
+                    &[project.into(), production.into()],
+                )?;
+                for (id, name, agents) in [(production, "production", "allow"), (staging, "staging", "ask")] {
+                    tx.execute(
+                        "INSERT INTO config_environment (id, organization_id, project_id, name, \
+                         working_revision, working, agent_deploys) \
+                         VALUES (?1, 'org', ?2, ?3, 1, '{}', ?4)",
+                        &[id.into(), project.into(), name.into(), agents.into()],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        drop(older);
+        let settings = Storage::open(&url)
+            .unwrap()
+            .0
+            .read(|tx| {
+                tx.query(
+                    "SELECT name, agent_deploys, destructive_deploys FROM config_environment \
+                     ORDER BY name",
+                    &[],
+                )
+            })
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row.text(0).unwrap().to_owned(),
+                    row.optional_text(1).unwrap().map(str::to_owned),
+                    row.optional_text(2).unwrap().map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            settings,
+            [
+                ("production".to_owned(), Some("allow".to_owned()), None),
+                ("staging".to_owned(), None, None),
+            ]
+        );
     }
 }

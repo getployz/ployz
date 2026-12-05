@@ -143,8 +143,10 @@ person:
   volume, or restores a volume. **Allow** lets it go ahead once the agent confirms what it
   destroys.
 
-Both start on **Ask first**. Your own deploys and a CI key's never ask. Only an owner or admin can
-change these. From the CLI, run `ployz env asks production --agent-deploys allow`. See
+Both follow the organization's, under **Organization → Permissions → Approvals**, until you pick
+one here, and show what they follow, such as **Ask first (organization)**. Your own deploys and a CI
+key's never ask. Only an owner or admin can change these. From the CLI, run
+`ployz env asks production --agent-deploys allow`. See
 [Permissions](../account/permissions.md).
 
 ### Choose where an environment runs

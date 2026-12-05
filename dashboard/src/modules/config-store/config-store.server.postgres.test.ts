@@ -13,6 +13,8 @@ import type { PolarService } from "#/modules/billing/polar-provider.server";
 import { startFakeHostedDns } from "#/modules/cluster-domain/hosted-dns.test-fixture";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
+import { environmentAsks } from "#/modules/config-store/store-lookup.server";
+import { organizationAsks } from "#/modules/policy/tables";
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import type { Access } from "#/modules/organization/access.server";
@@ -364,19 +366,20 @@ const sharedShop = Effect.fn(function* () {
 const branch = (value: string): ConfigCommand => ({
   command: "edit", environment: here, expect: null, changes: [{ op: "set", path: "web.branch", value }],
 });
-const setAsks = (asks: { agent_deploys?: "ask" | "allow"; destructive_deploys?: "ask" | "allow" }): ConfigCommand => ({
+type AskSetting = "ask" | "allow" | "organization";
+const setAsks = (asks: { agent_deploys?: AskSetting; destructive_deploys?: AskSetting }): ConfigCommand => ({
   command: "set_environment_asks", environment: { project: "shop", environment: "production" }, ...asks,
 });
 const adminOnly = "Only an owner or admin of this Organization can do this.";
 
 it.live(
-  "a new Environment asks first for agent and destructive deploys, and only an owner or admin changes that",
+  "a new Environment follows the Organization for agent and destructive deploys, and only an owner or admin changes that",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
         const { bob, slug, asks, role } = yield* sharedShop();
-        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: "ask", destructive_deploys: "ask" }]]);
+        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: null, destructive_deploys: null }]]);
 
         const refused = yield* Effect.exit(writeStoreAsMember(bob, slug, setAsks({ agent_deploys: "allow" })));
         assert.deepInclude(Exit.isFailure(refused) ? Cause.squash(refused.cause) : null, { _tag: "Forbidden", message: adminOnly });
@@ -386,6 +389,32 @@ it.live(
         assert.isTrue((yield* writeStoreAsMember(bob, slug, setAsks({ agent_deploys: "allow" }))).ok, "an admin lets agents deploy");
         assert.isTrue((yield* writeStoreAsMember(bob, slug, setAsks({ destructive_deploys: "allow" }))).ok);
         assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: "allow", destructive_deploys: "allow" }]]);
+      }).pipe(Effect.provide(cloud));
+    }),
+  60_000,
+);
+
+it.live(
+  "an Environment's agent settings answer the Organization's until it sets its own, and again once set back",
+  () =>
+    Effect.gen(function* () {
+      const cloud = yield* cloudServices();
+      yield* Effect.gen(function* () {
+        const { alice, slug, organizationId } = yield* sharedShop();
+        const { drizzle } = yield* Database;
+        const listing = yield* callStoreAsMember(alice, slug, { operation: "read", query: { query: "environments", project: "shop" } });
+        const production = listing.ok && listing.value.view === "environments" ? listing.value.environments[0]?.id ?? assert.fail("no production") : assert.fail("no environments");
+        const answered = () => environmentAsks(organizationId, "shop", production);
+        assert.deepStrictEqual(yield* answered(), { agent_deploys: "ask", destructive_deploys: "ask" });
+
+        yield* drizzle.insert(organizationAsks).values({ organizationId, agentDeploys: "allow", destructiveDeploys: "allow" });
+        assert.deepStrictEqual(yield* answered(), { agent_deploys: "allow", destructive_deploys: "allow" });
+
+        assert.isTrue((yield* writeStoreAsMember(alice, slug, setAsks({ agent_deploys: "ask" }))).ok);
+        assert.deepStrictEqual(yield* answered(), { agent_deploys: "ask", destructive_deploys: "allow" });
+
+        assert.isTrue((yield* writeStoreAsMember(alice, slug, setAsks({ agent_deploys: "organization" }))).ok);
+        assert.deepStrictEqual(yield* answered(), { agent_deploys: "allow", destructive_deploys: "allow" });
       }).pipe(Effect.provide(cloud));
     }),
   60_000,
@@ -404,7 +433,7 @@ it.live(
         driven.set("x-ployz-agent", "claude-code");
         const cli = yield* send("write", driven, setAsks({ agent_deploys: "allow" }));
         assert.deepStrictEqual([cli.status, cli.json.error?.code], [403, "forbidden"]);
-        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: "ask", destructive_deploys: "ask" }]]);
+        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: null, destructive_deploys: null }]]);
         assert.strictEqual((yield* send("write", signedIn(session), setAsks({ agent_deploys: "allow" }))).status, 200, "Alice herself changes it");
       }).pipe(Effect.provide(cloud));
     }),
@@ -1395,7 +1424,7 @@ it.live("a token is refused changing what asks first, a CI key or an agent login
         const { headers, state } = yield* ceilingShop({ permissions: ["environments:approvals"], environment: "00000000-0000-4000-8000-000000004404" }, kind);
         const refused = yield* send("write", headers, asksIn("staging"));
         assert.deepStrictEqual([refused.status, refused.json.error?.code], [403, "forbidden"], kind);
-        assert.deepStrictEqual(yield* state, [["production", "ask"], ["staging", "ask"]], kind);
+        assert.deepStrictEqual(yield* state, [["production", null], ["staging", null]], kind);
       }).pipe(Effect.provide(yield* ceilingCloud));
     }
   }), 60_000);

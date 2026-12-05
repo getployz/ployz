@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use ployz_core::config::ServiceGitAccess;
 use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Approval, ApprovalDigest, AskOrAllow, AuthorizedRepository, Change, ConfigStore,
-    CreateEnvironment, CreateGitService, CreateProject, CreateService, DiffQuery, Edit,
-    EnvironmentAsks, EnvironmentId, EnvironmentName, EnvironmentRef, EnvironmentsQuery,
+    Actor, Approval, ApprovalDigest, AskOrAllow, AskSetting, AuthorizedRepository, Change,
+    ConfigStore, CreateEnvironment, CreateGitService, CreateProject, CreateService, DiffQuery,
+    Edit, EnvironmentAsks, EnvironmentId, EnvironmentName, EnvironmentRef, EnvironmentsQuery,
     OrganizationId, Permission, Principal, ProjectId, ProjectName, Publish, Published,
     ServiceLineageId, SetEnvironmentAsks, SettingPath, SyncChanges, SyncQuery, Trusted, Written,
 };
@@ -124,20 +124,20 @@ fn asks(store: &ConfigStore, who: &Actor) -> Vec<(String, EnvironmentAsks)> {
         .collect()
 }
 
-const ASK_FIRST: EnvironmentAsks = EnvironmentAsks {
-    agent_deploys: AskOrAllow::Ask,
-    destructive_deploys: AskOrAllow::Ask,
+const FOLLOWS: EnvironmentAsks = EnvironmentAsks {
+    agent_deploys: None,
+    destructive_deploys: None,
 };
 
 #[test]
-fn every_new_environment_asks_first_for_agent_and_destructive_deploys() {
+fn every_new_environment_follows_the_organizations_settings() {
     let (store, who) = shop();
 
     assert_eq!(
         asks(&store, &who),
         [
-            ("production".to_owned(), ASK_FIRST),
-            ("staging".to_owned(), ASK_FIRST),
+            ("production".to_owned(), FOLLOWS),
+            ("staging".to_owned(), FOLLOWS),
         ]
     );
 }
@@ -147,7 +147,7 @@ fn only_a_caller_holding_environments_approvals_changes_what_asks_first() {
     let (store, who) = shop();
     let allow_agents = SetEnvironmentAsks {
         environment: at("production"),
-        agent_deploys: Some(AskOrAllow::Allow),
+        agent_deploys: Some(AskSetting::Allow),
         destructive_deploys: None,
     };
 
@@ -159,7 +159,7 @@ fn only_a_caller_holding_environments_approvals_changes_what_asks_first() {
         refused.message,
         "You can't change when agents ask first here."
     );
-    assert_eq!(asks(&store, &who)[0].1, ASK_FIRST);
+    assert_eq!(asks(&store, &who)[0].1, FOLLOWS);
 
     let Written::EnvironmentAsks(view) = store
         .write_trusted(
@@ -173,16 +173,51 @@ fn only_a_caller_holding_environments_approvals_changes_what_asks_first() {
     };
     assert_eq!(view.environment, EnvironmentId::parse(uuid(2)).unwrap());
     let allowed = EnvironmentAsks {
-        agent_deploys: AskOrAllow::Allow,
-        destructive_deploys: AskOrAllow::Ask,
+        agent_deploys: Some(AskOrAllow::Allow),
+        destructive_deploys: None,
     };
     assert_eq!(view.view.environments[0].asks, allowed);
     assert_eq!(
         asks(&store, &who),
         [
             ("production".to_owned(), allowed),
-            ("staging".to_owned(), ASK_FIRST),
+            ("staging".to_owned(), FOLLOWS),
         ]
+    );
+}
+
+#[test]
+fn an_environment_set_back_to_the_organization_follows_it_again() {
+    let (store, who) = shop();
+    let set = |agent_deploys, destructive_deploys| {
+        store
+            .write_trusted(
+                &who,
+                &SetEnvironmentAsks {
+                    environment: at("production"),
+                    agent_deploys,
+                    destructive_deploys,
+                },
+                &admin(),
+            )
+            .unwrap();
+    };
+    set(Some(AskSetting::Allow), Some(AskSetting::Ask));
+    assert_eq!(
+        asks(&store, &who)[0].1,
+        EnvironmentAsks {
+            agent_deploys: Some(AskOrAllow::Allow),
+            destructive_deploys: Some(AskOrAllow::Ask),
+        }
+    );
+
+    set(Some(AskSetting::Organization), None);
+    assert_eq!(
+        asks(&store, &who)[0].1,
+        EnvironmentAsks {
+            agent_deploys: None,
+            destructive_deploys: Some(AskOrAllow::Ask),
+        }
     );
 }
 

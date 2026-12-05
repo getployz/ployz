@@ -49,8 +49,17 @@ struct Answer {
     #[serde(rename = "as")]
     who: Who,
     environment: Option<Environment>,
-    server_removals: AskOrAllow,
+    organization: OrganizationAsks,
     rules: Vec<Effective>,
+}
+
+/// The Organization's settings for agents: Server removals, and the deploy settings an
+/// Environment follows where it sets none of its own.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(crate) struct OrganizationAsks {
+    pub(crate) agent_deploys: AskOrAllow,
+    pub(crate) destructive_deploys: AskOrAllow,
+    pub(crate) server_removals: AskOrAllow,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -136,6 +145,15 @@ fn ask(root: &ArgMatches, action: Option<&str>) -> Result<Answer, Error> {
     })
 }
 
+/// The Organization's settings for agents, as Cloud keeps them.
+pub(crate) async fn organization_asks(
+    credential: &cloud::account::Credential,
+) -> Result<OrganizationAsks, cloud::login::LoginError> {
+    let answer: Answer =
+        cloud::account::call(credential, Method::GET, "permissions?action=deploy", None).await?;
+    Ok(answer.organization)
+}
+
 /// The effect, then what changes when the action destroys something.
 fn effect(rule: &Effective) -> Cell {
     let tone = |outcome: &Outcome| match outcome.effect {
@@ -184,11 +202,13 @@ fn heading(answer: &Answer) -> String {
         Some(environment) => format!(
             "in {} ({})",
             environment.place,
-            super::env::asks_line(environment.asks)
+            super::env::asks_line(environment.asks, Some(&answer.organization))
         ),
         None => format!(
-            "in this Organization (Server removals: {})",
-            super::env::asks_word(answer.server_removals)
+            "in this Organization (Agent deploys: {}, Destructive deploys: {}, Server removals: {})",
+            super::env::asks_word(answer.organization.agent_deploys),
+            super::env::asks_word(answer.organization.destructive_deploys),
+            super::env::asks_word(answer.organization.server_removals)
         ),
     };
     format!("{who}, as {role}, {place}:")
