@@ -130,7 +130,7 @@ impl LocalMachine {
                     .iter()
                     .filter_map(|mount| mount.point)
                     .collect();
-                self.take_snapshot(name, None, keep).await?.newest
+                self.take_and_prune(name, None, keep).await?.newest
             } else {
                 None
             };
@@ -282,7 +282,7 @@ impl LocalMachine {
                 return Steps::Failed { stopped: true };
             };
             match self
-                .take_snapshot(name, Some(fix.clone()), keep.clone())
+                .take_and_prune(name, Some(fix.clone()), keep.clone())
                 .await
             {
                 Ok(crate::volume_copy::TakenSnapshot {
@@ -298,7 +298,7 @@ impl LocalMachine {
         Steps::Done { newest }
     }
 
-    async fn take_snapshot(
+    async fn take_and_prune(
         &self,
         name: &ployz_core::DockerVolumeName,
         snapshot: Option<String>,
