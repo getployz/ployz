@@ -58,13 +58,24 @@ fn name_of(shared: &Shared<'_>, id: MachineId) -> String {
 pub(super) async fn catch_up<C: MachineOperations>(
     client: &C,
     progress: &Progress,
-    (operation, hand_over): (&ReplacementOperation, &HandOver),
+    (operation, hand_over, old_volumes): (&ReplacementOperation, &HandOver, &[VolumeOrigin]),
     to_name: &str,
     cancellation: &CancellationToken,
 ) -> Result<CaughtUp, ExecutionError> {
     let service = &operation.spec.name;
     let step = progress.step(StepName::CatchingUp, Some(service));
     let to = operation.machine_id;
+    if let Some(new) = origin_of(&operation.spec, &hand_over.new_volume) {
+        let earlier = |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| {
+            passed.volumes.iter().any(|mount| mount.volume == new)
+        };
+        if let Err(why) = bring_home(client, hand_over.from, earlier, old_volumes).await {
+            return Err(failed(
+                service,
+                format!("{service}'s data couldn't come back from an earlier move: {why}"),
+            ));
+        }
+    }
     let mirrors = match client
         .mirror_volume(
             &hand_over.from,
@@ -83,7 +94,8 @@ pub(super) async fn catch_up<C: MachineOperations>(
         return Err(failed(
             service,
             format!(
-                "{to_name} holds no mirror of {service}'s volume, so it can't move there yet. Add one with `ployz volume mirror add`, then deploy again."
+                "{to_name} holds no mirror of {service}'s volume, so it can't move there yet. Add one with `ployz volume mirror {} --to {to_name}`, then deploy again.",
+                hand_over.old_volume
             ),
         ));
     };
@@ -589,13 +601,13 @@ async fn go_back<C: MachineOperations>(
     Ok(())
 }
 
-/// Bring back the Baton `run` handed from `home` to another Server, so the copy it stopped
-/// on `home` can start again on `volumes`, its own data there. Nothing to do when `home`
-/// passed nothing for `run`.
+/// Bring back the Baton a run that ended handed from `home` to another Server, the pass
+/// `which` picks, so the copy it stopped on `home` can start again on `volumes`, its own
+/// data there. Nothing to do when `home` passed no such Baton.
 pub(super) async fn bring_home<C: MachineOperations>(
     client: &C,
     home: MachineId,
-    run: &ployz_core::DeploymentLogId,
+    which: impl Fn(&ployz_core::baton::Passed<ployz_core::baton::MachineIds>) -> bool,
     volumes: &[VolumeOrigin],
 ) -> Result<(), String> {
     if volumes.is_empty() {
@@ -609,12 +621,13 @@ pub(super) async fn bring_home<C: MachineOperations>(
         .batons
         .into_iter()
         .find_map(|kept| match kept.record {
-            Record::Passed(passed) if passed.run == *run => Some((kept.birth, passed)),
+            Record::Passed(passed) if which(&passed) => Some((kept.birth, passed)),
             Record::Passed(_) | Record::Held(_) | Record::Passing(_) => None,
         })
     else {
         return Ok(());
     };
+    let run = &passed.run;
     let (Some(to), Some(first), Some(mine)) =
         (passed.successor, passed.volumes.first(), volumes.first())
     else {

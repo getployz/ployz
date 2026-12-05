@@ -159,6 +159,8 @@ pub(super) struct Facts {
     /// The data Volumes each copy a run handed off mounts, by its Server and that run.
     pub(super) handed_volumes:
         BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
+    /// The born Volumes each copy mounts, by its Container.
+    pub(super) copy_volumes: BTreeMap<ContainerId, Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
@@ -1144,15 +1146,16 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .iter()
                 .filter(|copy| not_switched.holds(copy))
                 .filter_map(|copy| {
-                    let origins = copy
-                        .resolved_spec
-                        .volume_graph()
-                        .mounted_volumes()
-                        .filter_map(|volume| volume.source.birth())
-                        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
-                        .collect();
-                    Some(((copy.machine_id, copy.handed_off.clone()?), origins))
+                    Some((
+                        (copy.machine_id, copy.handed_off.clone()?),
+                        born_volumes(copy),
+                    ))
                 })
+                .collect(),
+            copy_volumes: snapshot
+                .containers
+                .iter()
+                .map(|copy| (copy.container_id.clone(), born_volumes(copy)))
                 .collect(),
             image_hints: crate::image::ImageHints::Unread,
             chosen_ssh: BTreeMap::new(),
@@ -3562,4 +3565,14 @@ mod tests {
             Some(("db", BlockedKind::Wait))
         );
     }
+}
+
+/// The born Volumes `copy` mounts.
+fn born_volumes(copy: &ContainerObservation) -> Vec<ployz_core::VolumeOrigin> {
+    copy.resolved_spec
+        .volume_graph()
+        .mounted_volumes()
+        .filter_map(|volume| volume.source.birth())
+        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
+        .collect()
 }
