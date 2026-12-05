@@ -75,14 +75,13 @@ pub(crate) async fn start_inspected(
         reason = "the one Docker start of a Container, which checks its Volume's holders"
     )]
     crate::trace::docker("start", client.start_container(id, None)).await?;
-    let Some((spec, kind)) = spec.zip(
+    let Some((spec, service)) = spec.zip(
         me.labels()
-            .and_then(|labels| ServiceLabels::parse(labels).ok())
-            .map(|service| service.kind),
+            .and_then(|labels| ServiceLabels::parse(labels).ok()),
     ) else {
         return Ok(());
     };
-    let policy = super::create::docker_restart(kind, spec);
+    let policy = super::create::docker_restart(service.kind, spec, &service.identity.namespace);
     if me
         .restart_policy()
         .is_some_and(|held| Some(held) != policy.name)
