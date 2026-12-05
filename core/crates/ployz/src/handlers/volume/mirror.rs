@@ -635,7 +635,7 @@ async fn handed_to<'a>(
         };
         let Ok(status) = client
             .call_shared::<op::BatonStatus>(
-                BatonStatusRequest {},
+                BatonStatusRequest::default(),
                 Call::once()
                     .to(&MachineTarget::from(&seen.id))
                     .within(Deadline::Target(TARGET_RPC_TIMEOUT)),

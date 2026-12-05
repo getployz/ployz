@@ -258,6 +258,9 @@ pub enum Error {
     /// person's approval of removing that Mirror.
     #[error("This Server removes a mirror only with your approval: {0}")]
     MirrorStopRefused(ployz_core::authority::AuthorityRefusal),
+    /// A start past a Server that can't answer whose confirmation doesn't open here.
+    #[error("This Server starts past a Server that isn't answering only with your approval: {0}")]
+    ConfirmationRefused(ployz_core::authority::AuthorityRefusal),
     #[error("ployz.machine.join.device-approval.v1 needs a signed join approval: {0}")]
     JoinRefused(ployz_core::authority::AuthorityRefusal),
     #[error("could not keep the record of join approvals")]

@@ -16,9 +16,9 @@ use super::{
 use crate::{
     dataset_layout::DatasetLayout,
     volume_copy::{
-        MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorHold, MirrorHoldRequest, MirrorHoldsRequest,
-        MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest, MirrorStarted,
-        MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
+        MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorBatonRequest, MirrorHold, MirrorHoldRequest,
+        MirrorHoldsRequest, MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest,
+        MirrorStarted, MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
     },
 };
 
@@ -62,6 +62,13 @@ pub(super) async fn land(
     Json(request): Json<ployz_core::baton::Landing>,
 ) -> Json<std::result::Result<(), RpcError>> {
     Json(storage.mirror_land(&request).await)
+}
+
+pub(super) async fn baton(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorBatonRequest>,
+) -> Json<std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError>> {
+    Json(storage.mirror_baton(&request.name).await)
 }
 
 pub(super) async fn usage(
@@ -237,6 +244,9 @@ impl VolumeStorage {
                 scope.name
             )));
         }
+        if let Some(stamp) = &request.stamp {
+            self.keep_stamp(&parent, stamp).await?;
+        }
         let Some(upto) = &request.upto else {
             return self.seen(&scope, &parent).await;
         };
@@ -367,6 +377,57 @@ impl VolumeStorage {
         self.zfs(&["inherit", "mountpoint", &root]).await?;
         self.zfs(&["set", "readonly=off", &root]).await?;
         Ok(())
+    }
+
+    async fn stamp_here(&self, parent: &str) -> Result<Option<ployz_core::baton::StampedBaton>> {
+        Ok(self
+            .marks(parent)
+            .local(Mark::MirrorBaton)
+            .await?
+            .and_then(|kept| serde_json::from_str(&kept).ok()))
+    }
+
+    async fn keep_stamp(
+        &self,
+        parent: &str,
+        stamp: &ployz_core::baton::StampedBaton,
+    ) -> std::result::Result<(), RpcError> {
+        let older = self.stamp_here(parent).await?.is_some_and(|kept| {
+            kept.baton.birth == stamp.baton.birth && kept.baton.number > stamp.baton.number
+        });
+        if older {
+            return Ok(());
+        }
+        let value = serde_json::to_string(stamp)
+            .map_err(|error| RpcError::from(PluginError::from(error.to_string())))?;
+        self.marks(parent)
+            .apply(&[Write::Set(Mark::MirrorBaton, value)])
+            .await?;
+        Ok(())
+    }
+
+    async fn mirror_baton(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError> {
+        let Some(scope) = self.scope(wire).await? else {
+            return Ok(None);
+        };
+        if scope.slot().is_none() {
+            return Ok(None);
+        }
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
+        let Some(stamped) = self.stamp_here(&parent).await? else {
+            return Ok(None);
+        };
+        let newest = match VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name) {
+            Some(fs) => {
+                let fs = fs.name.clone();
+                self.newest_snapshot(&fs).await?
+            }
+            None => None,
+        };
+        Ok(Some(ployz_core::baton::MirroredBaton { newest, stamped }))
     }
 
     async fn lagging(

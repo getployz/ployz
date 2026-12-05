@@ -265,6 +265,33 @@ impl SealingKey {
         mac.verify_slice(&tag).is_ok()
     }
 
+    pub(crate) fn stamp(
+        &self,
+        baton: ployz_core::baton::MirrorBaton,
+    ) -> Option<ployz_core::baton::StampedBaton> {
+        use hkdf::hmac::Mac as _;
+        let input = ployz_core::baton::StampedBaton::input(&baton).ok()?;
+        let mut mac = self.baton_receipt();
+        mac.update(&input);
+        Some(ployz_core::baton::StampedBaton {
+            baton,
+            mac: hex::encode(mac.finalize().into_bytes()),
+        })
+    }
+
+    pub(crate) fn made_stamp(&self, stamped: &ployz_core::baton::StampedBaton) -> bool {
+        use hkdf::hmac::Mac as _;
+        let Ok(input) = ployz_core::baton::StampedBaton::input(&stamped.baton) else {
+            return false;
+        };
+        let Ok(tag) = hex::decode(&stamped.mac) else {
+            return false;
+        };
+        let mut mac = self.baton_receipt();
+        mac.update(&input);
+        mac.verify_slice(&tag).is_ok()
+    }
+
     fn baton_receipt(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
         use hkdf::hmac::Mac as _;
         let mut key = Zeroizing::new([0; 32]);

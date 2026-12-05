@@ -99,6 +99,16 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::TrashTerms>();
     declarations.add::<ployz_core::authority::RemovalApproval>();
     declarations.add::<ployz_core::authority::RemovalTerms>();
+    declarations.add::<ployz_core::authority::ConfirmationStep>();
+    declarations.add::<ployz_core::authority::ConfirmationTerms>();
+    declarations.add::<ployz_core::authority::ConfirmationDraft>();
+    declarations.add::<ployz_core::authority::SkippedHolder>();
+    declarations.add::<ployz_core::authority::ConfirmedVolume>();
+    declarations.add::<ployz_core::authority::ConfirmedMirror>();
+    declarations.add::<ployz_core::baton::ServiceBirth>();
+    declarations.add::<crate::failover::FailoverChoice>();
+    declarations.add::<crate::failover::ConfirmedStart>();
+    declarations.add::<crate::failover::Retired>();
     declarations.add::<ployz_core::authority::MirrorStopStep>();
     declarations.add::<ployz_core::authority::MirrorStopTerms>();
     declarations.add::<ployz_core::authority::MirrorStopDraft>();

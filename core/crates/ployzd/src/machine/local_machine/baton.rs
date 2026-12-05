@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
 
+mod confirm;
 mod hand;
 use crate::docker::{
     ContainerRuntime,
