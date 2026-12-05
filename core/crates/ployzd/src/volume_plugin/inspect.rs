@@ -174,6 +174,33 @@ impl VolumeStorage {
             .collect())
     }
 
+    /// Every snapshot of a dataset whatever its name, newest first: its name, guid and
+    /// creation in Unix seconds.
+    pub(super) async fn snapshot_listed(
+        &self,
+        dataset: &str,
+    ) -> Result<Vec<(String, SnapshotGuid, i64)>> {
+        let output = self.list_snapshots(dataset).await?;
+        output
+            .lines()
+            .map(|line| {
+                let invalid = || PluginError::from(format!("invalid ZFS snapshot output: {line}"));
+                let mut fields = line.split('\t');
+                let (Some(full_name), Some(guid), Some(created), None) =
+                    (fields.next(), fields.next(), fields.next(), fields.next())
+                else {
+                    return Err(invalid());
+                };
+                let (_, name) = full_name.split_once('@').ok_or_else(invalid)?;
+                Ok((
+                    name.to_owned(),
+                    SnapshotGuid::new(guid.parse().map_err(|_| invalid())?),
+                    created.parse().map_err(|_| invalid())?,
+                ))
+            })
+            .collect()
+    }
+
     /// The run snapshots of a dataset, newest first. Snapshots with other names are not
     /// the run's and are left out.
     pub(super) async fn snapshots(&self, dataset: &str) -> Result<Vec<Snapshot>> {
