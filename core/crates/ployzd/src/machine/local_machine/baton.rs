@@ -30,6 +30,7 @@ use crate::docker::{
 static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const BACKOFF_RESET_AFTER: Duration = Duration::from_secs(10);
+const REFUSED_RETRY: Duration = Duration::from_secs(30);
 
 type Kept = (ServiceBirth, Record<MachineIds>);
 
@@ -584,9 +585,19 @@ impl LocalMachine {
                 tracing::warn!(error = %inline(&error), "the Baton's reconcile failed");
             }
             let mut killed = HashSet::new();
+            let mut refused = tokio::time::interval_at(
+                tokio::time::Instant::now() + REFUSED_RETRY,
+                REFUSED_RETRY,
+            );
+            refused.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 let event = tokio::select! {
                     () = shutdown.cancelled() => return,
+                    _ = refused.tick() => {
+                        let local = self.clone();
+                        tokio::spawn(async move { local.restart_refused().await });
+                        continue;
+                    }
                     event = events.next() => event,
                 };
                 match event {
@@ -693,6 +704,46 @@ impl LocalMachine {
             Ok(Restart::Skipped) => {}
             Err(error) => {
                 tracing::warn!(container = %id, error = %inline(&error), "the Baton's supervisor couldn't restart a Service Container")
+            }
+        }
+    }
+
+    /// Starts each Service Container a Held record here names whose last start its
+    /// Volume's storage refused, an upgrade still active or the pool not back: Docker never
+    /// retries such a start, and its restart policy for a governed Container is off.
+    async fn restart_refused(&self) {
+        let Ok(containers) = self.docker() else {
+            return;
+        };
+        let lifecycle = containers.lifecycle();
+        let every = match lifecycle.every_governed().await {
+            Ok(every) => every,
+            Err(error) => {
+                tracing::warn!(error = %inline(&error), "the Baton's supervisor couldn't list its Service Containers");
+                return;
+            }
+        };
+        for governed in every {
+            let restarts = governed
+                .restart
+                .is_some_and(|policy| restart_after(policy, 1, 0).is_some());
+            if governed.running
+                || !restarts
+                || !matches!(
+                    lifecycle.storage_refused(&governed.container).await,
+                    Ok(true)
+                )
+            {
+                continue;
+            }
+            match self.restart_named(&governed).await {
+                Ok(Some(())) => {
+                    tracing::info!(container = %governed.container, "the Baton's supervisor started a Service Container its storage had refused")
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(container = %governed.container, error = %inline(&error), "the Baton's supervisor couldn't start a Service Container its storage had refused")
+                }
             }
         }
     }

@@ -1,3 +1,6 @@
+//!   Service Container. Its Volume's storage may refuse that start (an upgrade still
+//!   active, the pool not back), and the supervisor starts it again once storage is back.
+
 use std::fmt::Write as _;
 
 use ployz_core::baton::{Held, Ids, Kind, Mount, Number, Pass, Record, Started, To};
@@ -80,6 +83,8 @@ struct Box {
     docker: Docker,
     policy: bool,
     died: bool,
+    /// Its Volume's storage refused its last start, and nothing started it since.
+    refused: bool,
 }
 
 impl Box {
@@ -120,6 +125,7 @@ struct Seen {
     supervisor_refused: bool,
     supervisor_started: bool,
     finished_at_start: bool,
+    retried: bool,
     may_run: bool,
 }
 
@@ -157,6 +163,7 @@ impl State {
         let b = self.b_mut(container);
         b.docker = Docker::Running;
         b.died = false;
+        b.refused = false;
     }
 }
 
@@ -183,8 +190,12 @@ enum Action {
     HookDone,
     DockerRestart(Container),
     Supervise(Container),
+    /// Storage is back, and the supervisor starts a Container whose start it refused.
+    Retry(Container),
     Crash {
         reboot: bool,
+        /// Storage refuses the daemon start's start of the named Service Container.
+        refused: bool,
     },
 }
 
@@ -288,6 +299,7 @@ impl Model for BatonLocal {
             docker,
             policy: self.policy(),
             died: false,
+            refused: false,
         };
         vec![State {
             record: Record::Held(Held {
@@ -385,13 +397,19 @@ impl Model for BatonLocal {
             if b.docker == Docker::Exited && b.died && b.policy {
                 actions.push(Action::DockerRestart(container));
             }
+            if b.refused {
+                actions.push(Action::Retry(container));
+            }
         }
         if state.b(Container::Hook).docker == Docker::Running {
             actions.push(Action::HookDone);
         }
         if !state.crashed {
-            actions.push(Action::Crash { reboot: false });
-            actions.push(Action::Crash { reboot: true });
+            for reboot in [false, true] {
+                for refused in [false, true] {
+                    actions.push(Action::Crash { reboot, refused });
+                }
+            }
         }
     }
 
@@ -505,7 +523,12 @@ impl Model for BatonLocal {
             Action::HookDone => state.b_mut(Container::Hook).docker = Docker::Exited,
             Action::DockerRestart(container) => state.docker_start(container),
             Action::Supervise(container) => self.supervise(&mut state, container),
-            Action::Crash { reboot } => {
+            Action::Retry(container) => {
+                state.b_mut(container).refused = false;
+                self.supervise(&mut state, container);
+                state.seen.retried |= state.b(container).runs();
+            }
+            Action::Crash { reboot, refused } => {
                 state.crashed = true;
                 state.pass = None;
                 if reboot {
@@ -544,7 +567,11 @@ impl Model for BatonLocal {
                     .copied()
                     && !state.b(named).runs()
                 {
-                    self.supervise(&mut state, named);
+                    if refused {
+                        state.b_mut(named).refused = true;
+                    } else {
+                        self.supervise(&mut state, named);
+                    }
                 }
             }
         }
@@ -596,6 +623,10 @@ impl Model for BatonLocal {
             Property::sometimes("daemon start finishes a Passing", |_, state: &State| {
                 state.seen.finished_at_start
             }),
+            Property::sometimes(
+                "the supervisor starts a Container storage refused once storage is back",
+                |_, state: &State| state.seen.retried,
+            ),
         ]
     }
 }
