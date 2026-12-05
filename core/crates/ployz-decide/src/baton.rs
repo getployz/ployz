@@ -388,6 +388,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
                 .map(|mount| mount.volume.clone())
                 .collect(),
             service: held.service.clone(),
+            signed: pass.signed,
         }),
         To::Nobody => Record::Passed(Passed {
             number: held.number,
@@ -398,6 +399,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             skipped: held.skipped.clone(),
             gave: Vec::new(),
             service: held.service.clone(),
+            signed: pass.signed,
         }),
     }
 }
@@ -427,6 +429,9 @@ pub enum TakeRefused<I: Ids> {
     Stale,
     /// The confirmation was already spent here.
     Spent,
+    /// No person signed the version the receipt's Volumes start under, and this Machine
+    /// didn't hand them to the giver.
+    Unsigned,
 }
 
 /// Whether `record` admits `take`, and the Held record to write. A resend from the run
@@ -475,6 +480,17 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
         Proof::Receipt(receipt) => {
             if receipt.successor != take.me {
                 return Err(TakeRefused::NotMine);
+            }
+            let gave = match record {
+                Some(Record::Passed(passed)) => passed.gave.as_slice(),
+                Some(Record::Held(_) | Record::Passing(_)) | None => &[],
+            };
+            let handed_back = receipt
+                .volumes
+                .iter()
+                .all(|mount| gave.contains(&mount.volume));
+            if !receipt.signed && !handed_back && !matches!(record, Some(Record::Held(_))) {
+                return Err(TakeRefused::Unsigned);
             }
             fresh(
                 receipt.number.next(),
@@ -555,7 +571,7 @@ mod tests {
         baton::{Kind, MachineIds, Mount, Number, Proof, Receipt, Record},
     };
 
-    use super::{Start, StartRefused, Starter, Take, admit_start, take};
+    use super::{Start, StartRefused, Starter, Take, TakeRefused, admit_start, take};
 
     #[test]
     fn data_moved_in_for_one_service_starts_no_other_service() {
@@ -576,6 +592,7 @@ mod tests {
             }],
             skipped: Vec::new(),
             service: Some(s.clone()),
+            signed: true,
         };
         let held = take(
             None,
@@ -604,5 +621,49 @@ mod tests {
             Err(StartRefused::Service { moved: s.clone() })
         );
         assert!(admit_start(Some(&record), &start(&s)).is_ok());
+    }
+
+    #[test]
+    fn an_unsigned_receipt_takes_only_volumes_this_server_handed_away() {
+        let b = MachineId::random();
+        let run = DeploymentLogId::parse("run-1").unwrap();
+        let mine = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let other = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
+        let receipt = |volume| Receipt::<MachineIds> {
+            number: Number::FIRST,
+            branch: None,
+            run: run.clone(),
+            successor: b,
+            volumes: vec![Mount {
+                volume,
+                point: Some(SnapshotGuid::new(7)),
+            }],
+            skipped: Vec::new(),
+            service: None,
+            signed: false,
+        };
+        let passed = Record::Passed(ployz_core::baton::Passed::<MachineIds> {
+            number: Number::FIRST,
+            branch: None,
+            run: run.clone(),
+            successor: Some(MachineId::random()),
+            volumes: Vec::new(),
+            skipped: Vec::new(),
+            gave: vec![mine],
+            service: None,
+            signed: true,
+        });
+        let asked = |volume| Take {
+            proof: Proof::Receipt(receipt(volume)),
+            run: run.clone(),
+            me: b,
+            service: None,
+        };
+        assert_eq!(take(None, &asked(other)), Err(TakeRefused::Unsigned));
+        assert_eq!(
+            take(Some(&passed), &asked(other)),
+            Err(TakeRefused::Unsigned)
+        );
+        assert!(take(Some(&passed), &asked(mine)).is_ok());
     }
 }

@@ -418,6 +418,7 @@ impl Model for BatonLocal {
             Action::Pass { run, number, to_b } => {
                 state.passes += 1;
                 let pass = Pass {
+                    signed: to_b,
                     number: Number(number),
                     to: if to_b {
                         To::Machine(Machine::B)

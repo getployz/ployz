@@ -1,5 +1,6 @@
 use ployz_core::{
-    CopyRotation, DeploymentLogId, DockerVolumeName, MachineId, VolumeOrigin,
+    ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeName, EnsureContainerRequest,
+    MachineId, QualifiedService, RunTarget, VolumeOrigin,
     baton::{
         BatonAsk, BatonHandRequest, BatonHanded, BatonReceipt, KeptBaton, Landing, MachineIds,
         Mount, Number, Pass, Proof, Record, To,
@@ -11,7 +12,7 @@ use ployz_decide::baton::{Begin, Steps, Take, TakeRefused, begin_pass, end_pass,
 use super::{RECORDS, refused};
 use crate::{
     docker::baton_gate::named_volumes,
-    machine::local_machine::{Error, LocalMachine},
+    machine::local_machine::{Admit, Error, LocalMachine},
     sealing_key::SealingKey,
 };
 
@@ -35,15 +36,17 @@ impl LocalMachine {
                 run,
                 successor,
                 back,
+                signed,
             } => {
                 self.hand_pass(
                     &key,
-                    (volume, back),
+                    (volume, back, signed.as_deref()),
                     Pass {
                         number,
                         to: To::Machine(to),
                         run,
                         volumes: successor,
+                        signed: false,
                     },
                 )
                 .await
@@ -55,7 +58,7 @@ impl LocalMachine {
     async fn hand_pass(
         &self,
         key: &SealingKey,
-        (volume, back): (VolumeOrigin, bool),
+        (volume, back, signed): (VolumeOrigin, bool, Option<&EnsureContainerRequest>),
         pass: Pass<MachineIds>,
     ) -> Result<BatonHanded, Error> {
         let containers = self.docker()?;
@@ -77,7 +80,7 @@ impl LocalMachine {
                 "no Baton on this Server names Volume {volume}"
             )));
         };
-        let passing = match begin_pass(Some(&record), &pass) {
+        let mut passing = match begin_pass(Some(&record), &pass) {
             Ok(Begin::Passing(passing)) => passing,
             Ok(Begin::Answer(Record::Passed(passed))) => {
                 return self.passed(key, birth, &passed);
@@ -97,6 +100,11 @@ impl LocalMachine {
                 "Baton number {} still has a copy started on it; deploy again",
                 pass.number.0
             )));
+        }
+        if !back {
+            self.signed_successor(signed, &passing.held, &pass.volumes)
+                .await?;
+            passing.pass.signed = true;
         }
         if back && passing.held.served {
             return Err(refused(format!(
@@ -199,6 +207,62 @@ impl LocalMachine {
             .and_then(|receipt| key.receipt(birth, receipt))
             .ok_or_else(|| refused("the pass made no receipt".to_owned()))?;
         Ok(BatonHanded::Passed { receipt })
+    }
+
+    /// Refuses a pass to another Server unless `signed` admits the successor's new
+    /// Container as its create would, for the Service the Baton last started, mounting
+    /// every Volume `successor` names by birth.
+    async fn signed_successor(
+        &self,
+        signed: Option<&EnsureContainerRequest>,
+        held: &ployz_core::baton::Held<MachineIds>,
+        successor: &[Mount<MachineIds>],
+    ) -> Result<(), Error> {
+        let Some(signed) = signed else {
+            return Err(refused(
+                "a move to another Server carries the version it starts there".to_owned(),
+            ));
+        };
+        let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = &signed.want
+        else {
+            return Err(refused(
+                "a move to another Server carries the new Container it starts".to_owned(),
+            ));
+        };
+        self.admit_spec(
+            &signed.want,
+            signed.rule.as_deref(),
+            &signed.versions,
+            Admit::CheckWithoutPull,
+        )
+        .await?;
+        let service =
+            QualifiedService::new(new.slot.namespace.clone(), new.resolved_spec.name.clone());
+        if let Some(moved) = held.service.as_ref().filter(|moved| **moved != service) {
+            return Err(refused(format!(
+                "{service} isn't {moved}, whose data this is; a rename and a move go in separate deploys"
+            )));
+        }
+        let births: Vec<VolumeOrigin> = new
+            .resolved_spec
+            .volume_graph()
+            .mounted_volumes()
+            .filter_map(|volume| volume.source.birth())
+            .filter_map(|birth| VolumeOrigin::of(birth).ok())
+            .collect();
+        if let Some(unmounted) = successor
+            .iter()
+            .find(|mount| !births.contains(&mount.volume))
+        {
+            return Err(refused(format!(
+                "the version {service} starts with doesn't mount Volume {}",
+                unmounted.volume
+            )));
+        }
+        Ok(())
     }
 
     async fn hand_take(

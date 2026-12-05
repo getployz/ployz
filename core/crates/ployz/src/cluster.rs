@@ -1193,7 +1193,7 @@ impl Client {
         .map_err(|error| answered_by(machine_id, error))
     }
 
-    async fn ensure_request(
+    pub(crate) async fn ensure_request(
         &self,
         mut want: ContainerWant,
         carry: impl AsyncFnOnce(&ContainerWant) -> Carried,

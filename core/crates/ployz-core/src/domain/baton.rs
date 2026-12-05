@@ -168,6 +168,10 @@ pub struct Pass<I: Ids> {
     /// isn't this Server's own, as a go-back names the old Volume at its point; `None`
     /// takes the point this pass fixes, or for a pass to another Server, the one it holds.
     pub volumes: Vec<Mount<I>>,
+    /// A person signed the version that starts on `volumes`, or they are the Volumes the
+    /// successor handed this Machine.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -196,6 +200,8 @@ pub struct Passed<I: Ids> {
     pub gave: Vec<I::Volume>,
     #[serde(default)]
     pub service: Option<I::Service>,
+    #[serde(default)]
+    pub signed: bool,
 }
 
 impl<I: Ids> Passed<I> {
@@ -210,6 +216,7 @@ impl<I: Ids> Passed<I> {
             volumes: self.volumes.clone(),
             skipped: self.skipped.clone(),
             service: self.service.clone(),
+            signed: self.signed,
         })
     }
 }
@@ -227,6 +234,10 @@ pub struct Receipt<I: Ids> {
     /// Only this Service's Container may make the first start on `volumes`.
     #[serde(default)]
     pub service: Option<I::Service>,
+    /// A person signed the version that starts on `volumes`. Without it the successor
+    /// takes only Volumes it handed the giver itself.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 /// A person's signed yes to go past a holder that can't answer, as the target reads it once
@@ -334,6 +345,10 @@ pub enum BatonAsk {
         /// no point is this Server's own newest.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         back: bool,
+        /// The successor's new Container as its create carries it, signed version or rule
+        /// included. A pass to another Server that isn't a go-back needs it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signed: Option<Box<crate::EnsureContainerRequest>>,
     },
     /// To the successor: take with `receipt`, then land each Volume the receipt names from
     /// this Server's Mirror slot. A resend answers what the first did.

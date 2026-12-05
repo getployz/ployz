@@ -322,6 +322,7 @@ mod tests {
             moved: false,
         });
         let pass = Pass {
+            signed: false,
             number: Number::FIRST,
             to: To::Machine(MachineId::random()),
             run: DeploymentLogId::parse("run-2").unwrap(),

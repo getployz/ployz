@@ -6,15 +6,15 @@ use ployz_core::baton::{
 };
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    ContainerObservation, DeployWarning, Drain, ExecutionError, HandOver, MachineAction, MachineId,
+    ContainerObservation, DeployWarning, ExecutionError, HandOver, MachineAction, MachineId,
     ReplacementOperation, RpcError, ServiceName, SlotId, SnapshotGuid, VolumeOrigin,
 };
 use ployz_decide::move_budget::{Catch, catch};
 use tokio_util::sync::CancellationToken;
 
-use super::start::{Attempt, FailedStart, NewCopy, Row, SlotRun, Unstarted, start};
+use super::start::{Attempt, FailedStart, Row, SlotRun, Unstarted, start};
 use super::stop_first::{compensate, stop_old_copy};
-use super::{OperationFailure, Ran, Shared, machine_error, remove_by_id};
+use super::{OperationFailure, Ran, Shared, machine_error};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 
@@ -310,10 +310,11 @@ pub(super) async fn replace<C: MachineOperations>(
         client,
         (operation, hand_over),
         (old_origin, new_origin, slot),
-        shared,
+        (&run, shared),
         cancellation,
     )
     .await;
+    let new_slot = run.slot.clone();
     let attempt = Attempt {
         client,
         row: Some(row),
@@ -322,7 +323,7 @@ pub(super) async fn replace<C: MachineOperations>(
     let (handed, unstarted) = match handed {
         Ok(handed) => {
             let starting = progress.step(StepName::Starting, Some(&service));
-            match start(&attempt, run, FailedStart::Retain).await {
+            match start(&attempt, run, FailedStart::Leave).await {
                 Ok(new_copy) => {
                     let down = down.elapsed();
                     starting.done();
@@ -364,17 +365,11 @@ pub(super) async fn replace<C: MachineOperations>(
     let held_old = match handed {
         None => held_old,
         Some(handed) => {
-            if let Some(made) = unstarted.unhealthy().and_then(NewCopy::made) {
-                let _ = super::stop(
-                    client,
-                    &to,
-                    &made,
-                    Drain::NONE,
-                    None,
-                    Some(shared.plan.run()),
-                )
-                .await;
-                let _ = remove_by_id(client, &to, &made, Drain::NONE).await;
+            if super::stop_slot(client, &to, &new_slot, shared.plan.run())
+                .await
+                .is_ok()
+            {
+                let _ = super::start::discard_attempt(client, &to, new_slot).await;
             }
             match go_back(client, operation, hand_over, &handed, shared).await {
                 Ok(()) => {
@@ -432,7 +427,7 @@ async fn carry<C: MachineOperations>(
     client: &C,
     (operation, hand_over): (&ReplacementOperation, &HandOver),
     (old, new, slot): (VolumeOrigin, VolumeOrigin, SlotId),
-    shared: &Shared<'_>,
+    (run, shared): (&SlotRun<'_>, &Shared<'_>),
     cancellation: &CancellationToken,
 ) -> Result<Handed, Carry> {
     let service = &operation.spec.name;
@@ -476,6 +471,11 @@ async fn carry<C: MachineOperations>(
                     point: Some(point),
                 }],
                 back: false,
+                signed: Some(Box::new(ployz_core::EnsureContainerRequest {
+                    want: super::start::new_want(run),
+                    rule: None,
+                    versions: Vec::new(),
+                })),
             },
         };
         let mut answered = client.baton_hand(&hand_over.from, pass.clone()).await;
@@ -619,6 +619,7 @@ async fn go_back<C: MachineOperations>(
                         point: Some(handed.point),
                     }],
                     back: true,
+                    signed: None,
                 },
             },
         )
@@ -699,6 +700,7 @@ pub(super) async fn bring_home<C: MachineOperations>(
                     run: run.clone(),
                     successor: passed.volumes.clone(),
                     back: false,
+                    signed: None,
                 },
             };
             let BatonHanded::Passed { receipt } =
@@ -733,6 +735,7 @@ pub(super) async fn bring_home<C: MachineOperations>(
                 })
                 .collect(),
             back: true,
+            signed: None,
         },
     };
     let BatonHanded::Passed { receipt } = client.baton_hand(&to, back).await.map_err(why)? else {
@@ -780,6 +783,7 @@ async fn given<C: MachineOperations>(
                 point: Some(handed.point),
             }],
             back: false,
+            signed: None,
         },
     };
     match client.baton_hand(&hand_over.from, pass).await {
