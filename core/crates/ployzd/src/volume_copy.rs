@@ -65,6 +65,8 @@ pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
 /// A snapshot of a Volume's writer root taken when named and absent, its filesystem
 /// synced first, then that Volume's snapshots pruned; answers its newest snapshot.
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
+/// A Volume's snapshots a person can roll back or restore from, newest first.
+pub const SNAPSHOT_LIST_ROUTE: &str = "Ployz.Snapshot.List";
 pub const ROLLBACK_ROUTE: &str = "Ployz.Volume.Rollback";
 /// Sets a Volume's writer root read-only, or writable again: a Volume leaving the Baton's
 /// Held set keeps its data and takes no more writes.

@@ -1204,6 +1204,13 @@ pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
     Run::Result(volume::snapshot::run),
 )
 .docs("services/volumes.md");
+pub(crate) const VOLUME_SNAPSHOTS: Verb = Verb::cloud(
+    "volume snapshots",
+    Never,
+    volume::snapshot::list_command,
+    Run::Result(volume::snapshot::list),
+)
+.docs("services/volumes.md");
 pub(crate) const VOLUME_TRASH_EMPTY: Verb = Verb::local(
     "volume trash empty",
     Always,
@@ -1399,6 +1406,7 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_RUNS,
     VOLUME_SET,
     VOLUME_SNAPSHOT,
+    VOLUME_SNAPSHOTS,
     VOLUME_SYNC,
     VOLUME_TRASH_EMPTY,
     VOLUME_TRASH_LS,

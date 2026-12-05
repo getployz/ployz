@@ -606,6 +606,21 @@ impl LocalMachine {
         Ok(ployz_core::baton::VolumeSnapshotTaken { snapshot, guid })
     }
 
+    /// The snapshots of `request.name` a person can roll back or restore from, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Refuses when the Volume has no writer root here.
+    pub(crate) async fn list_snapshots(
+        &self,
+        request: ployz_core::baton::ListSnapshotsRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshots, Error> {
+        Ok(self
+            .plugin
+            .call(crate::volume_copy::SNAPSHOT_LIST_ROUTE, &request)
+            .await?)
+    }
+
     /// Once an hour until `shutdown`, the Volume loop: an Hourly snapshot of each Volume
     /// written since its newest, and every Volume's snapshots pruned as the Pool's room
     /// calls for, never letting go of a point a Baton record here names.

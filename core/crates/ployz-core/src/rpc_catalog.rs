@@ -105,6 +105,7 @@ macro_rules! rpc_catalog {
                 EmptyTrash: (empty_trash, EmptyTrashRequest, TrashEmptied, EMPTY_TRASH_CAPABILITY, "ployz.volume.trash-empty.v1", Container, Operator),
                 BatonStatus: (baton_status, BatonStatusRequest, BatonStatus, BATON_STATUS_CAPABILITY, "ployz.baton.status.v1", Container, Operator),
                 SnapshotVolume: (snapshot_volume, SnapshotVolumeRequest, VolumeSnapshotTaken, SNAPSHOT_VOLUME_CAPABILITY, "ployz.volume.snapshot.v1", Container, Operator),
+                ListSnapshots: (list_snapshots, ListSnapshotsRequest, VolumeSnapshots, LIST_SNAPSHOTS_CAPABILITY, "ployz.volume.snapshot.list.v1", Container, Operator),
                 RollbackVolume: (rollback_volume, RollbackVolumeRequest, VolumeRolledBack, ROLLBACK_VOLUME_CAPABILITY, "ployz.volume.rollback.v1", Container, Operator),
                 MirrorVolume: (mirror_volume, MirrorVolumeRequest, VolumeMirrors, MIRROR_VOLUME_CAPABILITY, "ployz.volume.mirror.v1", Container, Operator),
                 BatonHand: (baton_hand, BatonHandRequest, BatonHanded, BATON_HAND_CAPABILITY, "ployz.baton.hand.v1", Container, Operator),

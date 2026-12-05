@@ -1,7 +1,10 @@
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineId, MachineTarget, RpcErrorCode, VolumeCopy,
-    baton::{RollbackVolumeRequest, SnapshotAsk, SnapshotVolumeRequest},
+    baton::{
+        ListSnapshotsRequest, RollbackVolumeRequest, SnapshotAsk, SnapshotKind,
+        SnapshotVolumeRequest,
+    },
     op,
 };
 use ployz_store::VolumeQuery;
@@ -11,10 +14,17 @@ use super::restore::{copies, docker_volume};
 use crate::cli::{Rerun, positional, value};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
+use crate::ui::{Cell, Table};
 
 pub(in crate::handlers) fn command(command: Command) -> Command {
     store::scoped(command.about("Take a snapshot of a Volume that Ployz keeps until you delete it"))
+        .arg(positional("volume", true).help("Volume name"))
+}
+
+pub(in crate::handlers) fn list_command(command: Command) -> Command {
+    store::scoped(command.about("List a Volume's snapshots, newest first"))
         .arg(positional("volume", true).help("Volume name"))
 }
 
@@ -123,6 +133,56 @@ pub(in crate::handlers) fn run(
                 taken.snapshot
             ));
         },
+    )
+}
+
+/// `volume snapshots VOLUME`.
+pub(in crate::handlers) fn list(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let (volume, docker) = located(root)?;
+    let (server, listed) = crate::handlers::runtime()?.block_on(async {
+        let writer = writer(matches, &volume, &docker).await?;
+        let listed = writer
+            .client
+            .call_shared::<op::ListSnapshots>(
+                ListSnapshotsRequest {
+                    name: docker.clone(),
+                },
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        Ok::<_, Error>((writer.name, listed))
+    })?;
+    let now = chrono::Utc::now();
+    let mut table = Table::new(
+        ["SNAPSHOT", "KIND", "TAKEN", "SIZE"],
+        format!("{volume} has no snapshots on {server} yet."),
+    );
+    for snapshot in &listed.snapshots {
+        let kind = match snapshot.kind {
+            SnapshotKind::Hourly => "hourly",
+            SnapshotKind::BeforeDeploy => "before a deploy",
+            SnapshotKind::Asked => "asked by its service",
+            SnapshotKind::Manual => "yours",
+        };
+        let taken = chrono::DateTime::from_timestamp(snapshot.created_unix_seconds, 0)
+            .map_or_else(String::new, |at| crate::ui::ago(at, now));
+        table.row([
+            Cell::from(snapshot.snapshot.clone()),
+            Cell::from(kind),
+            Cell::from(taken),
+            Cell::from(size(snapshot.used_bytes)),
+        ]);
+    }
+    out.list(
+        &json!({ "volume": volume, "server": server, "snapshots": listed.snapshots }),
+        &table,
     )
 }
 
