@@ -60,8 +60,25 @@ pub(crate) async fn served(
 }
 
 pub(crate) async fn channel_to(socket: &Path) -> Channel {
-    tonic::transport::Endpoint::try_from("http://machine.invalid")
-        .unwrap()
+    connect(
+        endpoint()
+            .user_agent(ployz_core::CLIENT_USER_AGENT)
+            .unwrap(),
+        socket,
+    )
+    .await
+}
+
+pub(crate) async fn older_cli_channel_to(socket: &Path) -> Channel {
+    connect(endpoint(), socket).await
+}
+
+fn endpoint() -> tonic::transport::Endpoint {
+    tonic::transport::Endpoint::try_from("http://machine.invalid").unwrap()
+}
+
+async fn connect(endpoint: tonic::transport::Endpoint, socket: &Path) -> Channel {
+    endpoint
         .connect_with_connector(Connector(socket.to_owned()))
         .await
         .unwrap()
