@@ -310,6 +310,7 @@ impl Model for BatonLocal {
                 }],
                 skipped: Vec::new(),
                 fault: None,
+                served: true,
             }),
             pass: None,
             boxes: [

@@ -303,6 +303,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             started: Vec::new(),
             skipped: held.skipped.clone(),
             fault,
+            served: held.served,
         })
     };
     let newest = match steps {
@@ -421,6 +422,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
         started: Vec::new(),
         skipped,
         fault: None,
+        served: false,
     };
     let wanted = match &take.proof {
         Proof::Genesis(volumes) => {

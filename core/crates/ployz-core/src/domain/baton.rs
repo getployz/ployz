@@ -77,6 +77,9 @@ pub struct Held<I: Ids> {
     pub skipped: Vec<Skipped<I>>,
     /// Why the pass that made this number failed.
     pub fault: Option<Fault>,
+    /// A Container went In on these Volumes since this Server took the Baton.
+    #[serde(default)]
+    pub served: bool,
 }
 
 impl<I: Ids> Held<I> {

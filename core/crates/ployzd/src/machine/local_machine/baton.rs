@@ -841,6 +841,35 @@ impl LocalMachine {
         }
     }
 
+    pub(super) async fn mark_served(
+        &self,
+        containers: &ContainerRuntime,
+        id: &ContainerId,
+    ) -> Result<(), Error> {
+        let lifecycle = containers.lifecycle();
+        let Some(governed) = lifecycle.governed(id).await? else {
+            return Ok(());
+        };
+        let _records = RECORDS.lock().await;
+        let batons = lifecycle.batons().await?;
+        let Some(KeptBaton { birth, record }) = naming(&batons, &governed.origins()) else {
+            return Ok(());
+        };
+        match record.held() {
+            Some(held) if held.names(id) && !held.served => {
+                let served = Held {
+                    served: true,
+                    ..held.clone()
+                };
+                lifecycle
+                    .keep_baton(birth, &Record::Held(served))
+                    .await
+                    .map_err(Error::from)
+            }
+            Some(_) | None => Ok(()),
+        }
+    }
+
     async fn names_service_container(
         &self,
         containers: &ContainerRuntime,

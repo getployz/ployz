@@ -581,6 +581,7 @@ impl Model for BatonMesh {
                     }],
                     skipped: Vec::new(),
                     fault: None,
+                    served: true,
                 })
             }),
             data: if server == Server::A { 1 } else { 0 },
