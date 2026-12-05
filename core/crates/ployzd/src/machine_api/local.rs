@@ -1301,7 +1301,7 @@ fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
 }
 
 /// The directories a write that ran out of room may have gone to.
-fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, FullUnder)> {
+fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
     let data = ployz_core::MachineLayout::production()
         .data_dir()
         .to_path_buf();
@@ -1310,7 +1310,7 @@ fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, Full
         if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>()
             && sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
         {
-            return Some((vec![data], FullUnder::Any));
+            return Some(vec![data]);
         }
         let io_full = error
             .downcast_ref::<std::io::Error>()
@@ -1319,31 +1319,37 @@ fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, Full
             .downcast_ref::<bollard::errors::Error>()
             .is_some_and(|docker| docker.to_string().contains(crate::docker::OUT_OF_SPACE));
         if io_full || docker_full {
-            return Some((
-                vec![
-                    crate::docker::CONTAINERD_ROOT.into(),
-                    "/var/lib/docker".into(),
-                    data,
-                ],
-                FullUnder::Any,
-            ));
+            return Some(vec![
+                crate::docker::CONTAINERD_ROOT.into(),
+                "/var/lib/docker".into(),
+                data,
+            ]);
         }
         source = error.source();
     }
-    corrosion_in_docker_explains(error).then(|| {
-        (
-            vec![data],
-            FullUnder::Bytes(ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES),
-        )
+    None
+}
+
+fn corrosion_out_of_room(error: &crate::corrosion::Error) -> Option<ployz_core::DiskFull> {
+    if !matches!(error, crate::corrosion::Error::Http(http) if http.is_connect()) {
+        return None;
+    }
+    let data = ployz_core::MachineLayout::production()
+        .data_dir()
+        .to_path_buf();
+    let (_, free_bytes) = crate::host_capacity::filesystem_space(&data).ok()?;
+    (free_bytes < ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES).then(|| ployz_core::DiskFull {
+        dir: data.display().to_string(),
+        free_bytes,
     })
 }
 
-enum FullUnder {
-    Any,
-    Bytes(u64),
-}
-
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
+    if let LocalMachineError::Cluster(corrosion) = error
+        && let Some(full) = corrosion_out_of_room(corrosion)
+    {
+        return Some(RpcError::caused(RpcErrorCode::Unavailable, error).with_evidence(&full));
+    }
     if let LocalMachineError::Departing { .. }
     | LocalMachineError::Docker(
         crate::docker::Error::DiskFull { .. }
@@ -1353,8 +1359,7 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
     {
         return None;
     }
-    let (dirs, full_under) = full_dirs(error)?;
-    let (dir, free_bytes) = dirs
+    let (dir, free_bytes) = full_dirs(error)?
         .into_iter()
         .filter_map(|dir| {
             dir.ancestors().find_map(|on| {
@@ -1362,11 +1367,7 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
                 Some((on.to_path_buf(), free_bytes))
             })
         })
-        .min_by_key(|(_, free_bytes)| *free_bytes)
-        .filter(|(_, free_bytes)| match full_under {
-            FullUnder::Any => true,
-            FullUnder::Bytes(line) => *free_bytes < line,
-        })?;
+        .min_by_key(|(_, free_bytes)| *free_bytes)?;
     Some(
         RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
             dir: dir.display().to_string(),
@@ -1784,6 +1785,9 @@ fn store_error(error: StoreError) -> RpcError {
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
     if error.transient() && crate::docker::unix_socket_down() {
         return RpcError::docker_down();
+    }
+    if let Some(full) = corrosion_out_of_room(&error) {
+        return RpcError::caused(RpcErrorCode::Unavailable, &error).with_evidence(&full);
     }
     let code = if error.transient() {
         RpcErrorCode::Unavailable

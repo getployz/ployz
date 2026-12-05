@@ -136,28 +136,27 @@ impl CorrosionConfig {
                 }
                 ensured
             };
-            let kept = matches!(ensure().await, Ok(Ensure::Keep));
+            let ensured = ensure().await;
+            let kept = matches!(ensured, Ok(Ensure::Keep));
             // Only now does the running Corrosion sync each commit itself. An older one,
             // still serving while the new image pulls, relies on the flag.
-            let refused = clear_sync_writes(&self.paths.data_dir);
-            if let Some(first) = refused.first() {
-                tracing::warn!(
-                    data_dir = %self.paths.data_dir.display(),
-                    refused = refused.len(),
-                    error = %ployz_core::error_chain::inline(first),
-                    "Corrosion's commits stay slow: files in its data directory still write every page synchronously"
-                );
+            if ensured.is_ok() {
+                let refused = clear_sync_writes(&self.paths.data_dir);
+                if let Some(first) = refused.first() {
+                    tracing::warn!(
+                        data_dir = %self.paths.data_dir.display(),
+                        refused = refused.len(),
+                        error = %ployz_core::error_chain::inline(first),
+                        "Corrosion's commits stay slow: files in its data directory still write every page synchronously"
+                    );
+                }
             }
             wait_ready_or_replace(
                 kept,
                 || async { api.query(Statement::new("SELECT 1", [])).await.is_ok() },
                 ensure,
                 || async { Ok(service.service.process().await?) },
-                async {
-                    service.service.remove().await?;
-                    service.start(&files).await?;
-                    Ok(())
-                },
+                async { Ok(service.service.remove().await?) },
             )
             .await?;
             let kept = service.clone();
@@ -465,7 +464,12 @@ where
                 }
                 KeptProcess::Restarted => {
                     tracing::warn!("kept Corrosion did not stay running or answer; replacing it");
-                    replace.await?;
+                    if let Err(error) = replace.await {
+                        tracing::warn!(
+                            error = %ployz_core::error_chain::inline(&error),
+                            "couldn't remove the kept Corrosion; ployzd tries to start it again"
+                        );
+                    }
                 }
             }
         }

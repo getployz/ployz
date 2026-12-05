@@ -398,7 +398,7 @@ fn unshown_reason(
     } else if reported_full {
         Some(format!(
             "Server {server} is down and can't be shown. {}",
-            crate::ui::FULL_DISK_REMEDY
+            crate::ui::REPORTED_FULL_REMEDY
         ))
     } else if error.is_docker_down() {
         Some(format!(

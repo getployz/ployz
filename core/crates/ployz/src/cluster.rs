@@ -977,17 +977,15 @@ impl Client {
         self.call::<op::ListMachines>(request, Call::read()).await
     }
 
-    pub(crate) async fn observe_full_disks(&self, machines: &mut [MachineObservation]) {
+    pub(crate) async fn full_disks(
+        &self,
+        machines: &[MachineObservation],
+    ) -> std::collections::BTreeSet<MachineId> {
         let probes = machines
-            .iter_mut()
+            .iter()
             .filter(|observed| {
                 observed.membership == ployz_core::MembershipObservation::Down
                     && !observed.unarrived()
-                    && !observed
-                        .machine
-                        .runtime
-                        .docker_disk()
-                        .is_some_and(|disk| disk.nearly_full)
             })
             .map(|observed| async move {
                 let target = MachineTarget::from(&observed.machine.id);
@@ -995,18 +993,14 @@ impl Client {
                     InspectRequest::default(),
                     Call::once().to(&target),
                 );
-                if let Ok(Err(error)) =
+                let Ok(Err(error)) =
                     tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, asked).await
-                    && crate::connect::rpc_error(error).disk_full().is_some()
-                {
-                    let runtime = &mut observed.machine.runtime;
-                    runtime.docker_disk_flags = Some(ployz_core::DockerDiskFlags {
-                        nearly_full: true,
-                        ..runtime.docker_disk().unwrap_or_default()
-                    });
-                }
+                else {
+                    return None;
+                };
+                (crate::connect::rpc_error(error).disk_full()).map(|_| observed.machine.id)
             });
-        join_all(probes).await;
+        join_all(probes).await.into_iter().flatten().collect()
     }
 
     pub(crate) async fn observe_machine_storage(

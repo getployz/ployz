@@ -57,9 +57,10 @@ pub(super) fn attention(
             runtime.block_on(async {
                 match route::reach_or_silent(leaf, context).await? {
                     Some(Reach::Dial(mut client)) => {
-                        let mut machines = client.machines().await.map_err(Error::from)?;
-                        client.observe_full_disks(&mut machines).await;
-                        let observed = observe(&client, machines, namespace, rolling_out).await?;
+                        let machines = client.machines().await.map_err(Error::from)?;
+                        let full_disks = client.full_disks(&machines).await;
+                        let observed =
+                            observe(&client, machines, full_disks, namespace, rolling_out).await?;
                         Ok(Some(Some(observed)))
                     }
                     Some(Reach::Ask(_)) if crate::agent_login::acting() => Ok(Some(None)),
@@ -179,6 +180,8 @@ fn nothing_set_up(error: &Error) -> bool {
 
 struct Observed {
     machines: Vec<MachineObservation>,
+    /// The Down Servers whose ployzd answered that their disk is full.
+    full_disks: BTreeSet<MachineId>,
     copies: Copies,
 }
 
@@ -198,12 +201,14 @@ enum Copies {
 async fn observe(
     client: &crate::connect::Client,
     machines: Vec<MachineObservation>,
+    full_disks: BTreeSet<MachineId>,
     namespace: &Namespace,
     rolling_out: Option<String>,
 ) -> Result<Observed, Error> {
     if let Some(deployment) = rolling_out {
         return Ok(Observed {
             machines,
+            full_disks,
             copies: Copies::RollingOut(deployment),
         });
     }
@@ -235,6 +240,7 @@ async fn observe(
         Err(error) => {
             return Ok(Observed {
                 machines,
+                full_disks,
                 copies: Copies::Unlisted(error.into()),
             });
         }
@@ -280,6 +286,7 @@ async fn observe(
     };
     Ok(Observed {
         machines,
+        full_disks,
         copies: Copies::Listed {
             live,
             reads,
@@ -385,7 +392,11 @@ fn judge(
     authored: Option<&BTreeSet<ServiceName>>,
     next: impl Fn(&[&str]) -> String,
 ) -> Check {
-    let Observed { machines, copies } = observed;
+    let Observed {
+        machines,
+        full_disks,
+        copies,
+    } = observed;
     let away: BTreeSet<MachineId> = machines
         .iter()
         .filter(|observed| {
@@ -400,7 +411,7 @@ fn judge(
         attention: machines
             .iter()
             .filter(|observed| away.contains(&observed.machine.id))
-            .map(away_attention)
+            .map(|observed| away_attention(observed, full_disks.contains(&observed.machine.id)))
             .collect(),
         away_may_hold_copies: machines
             .iter()
@@ -729,7 +740,7 @@ fn stale_address(
     )
 }
 
-fn away_attention(observed: &MachineObservation) -> Attention {
+fn away_attention(observed: &MachineObservation, full: bool) -> Attention {
     let (reason, message) = if observed.unarrived() {
         (
             "machine_joining",
@@ -742,18 +753,14 @@ fn away_attention(observed: &MachineObservation) -> Attention {
             ),
         )
     } else if observed.membership == MembershipObservation::Down
-        && observed
-            .machine
-            .runtime
-            .docker_disk()
-            .is_some_and(|disk| disk.nearly_full)
+        && let Some(remedy) = full_remedy(observed, full)
     {
         return Attention::new(
             Some(Subject::DiskFull {
                 machine: observed.machine.name.clone(),
             }),
             "disk_full",
-            format!("Down. {}", crate::ui::FULL_DISK_REMEDY),
+            format!("Down. {remedy}"),
         );
     } else if observed.membership == MembershipObservation::Down {
         (
@@ -773,6 +780,21 @@ fn away_attention(observed: &MachineObservation) -> Attention {
         reason,
         message,
     )
+}
+
+fn full_remedy(observed: &MachineObservation, full: bool) -> Option<&'static str> {
+    if full {
+        Some(crate::ui::FULL_DISK_REMEDY)
+    } else if observed
+        .machine
+        .runtime
+        .docker_disk()
+        .is_some_and(|disk| disk.nearly_full)
+    {
+        Some(crate::ui::REPORTED_FULL_REMEDY)
+    } else {
+        None
+    }
 }
 
 /// Status can't tell a global Service from a replicated one with no copy to read, so the

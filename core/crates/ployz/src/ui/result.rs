@@ -421,14 +421,14 @@ impl Gaps {
             if observed.membership != MembershipObservation::Down {
                 continue;
             }
-            let full = observed
+            let reported_full = observed
                 .machine
                 .runtime
                 .docker_disk()
                 .is_some_and(|disk| disk.nearly_full);
             // One that never joined goes by id: a rerun of its add can reuse the name.
-            let remedy = match (full, observed.unarrived()) {
-                (true, _) => FULL_DISK_REMEDY.to_owned(),
+            let remedy = match (reported_full, observed.unarrived()) {
+                (true, _) => REPORTED_FULL_REMEDY.to_owned(),
                 (false, true) => format!(
                     "If it's gone: {}",
                     crate::enrollment::output::forget_unarrived(id)
@@ -444,6 +444,17 @@ impl Gaps {
                 ),
             };
             self.down_remedies.insert(id, remedy);
+        }
+        self
+    }
+
+    /// Say a Down Machine in `full` is down because its disk is full, as its ployzd answered.
+    #[must_use]
+    pub(crate) fn full_disks(mut self, full: &std::collections::BTreeSet<MachineId>) -> Self {
+        for id in full {
+            if let Some(remedy) = self.down_remedies.get_mut(id) {
+                FULL_DISK_REMEDY.clone_into(remedy);
+            }
         }
         self
     }
@@ -688,6 +699,8 @@ const ROWS_MISSING: &str = "its rows are missing";
 
 pub(crate) const FULL_DISK_REMEDY: &str =
     "Its disk is full. Free space there and it comes back on its own.";
+
+pub(crate) const REPORTED_FULL_REMEDY: &str = "Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own.";
 
 fn unanswered_that(server: &str, missing: &str) -> String {
     format!("{server} did not answer; {missing}.")
@@ -1044,6 +1057,11 @@ mod tests {
         let gaps = Gaps::from_parts(Vec::new(), vec![down.machine.id])
             .observed(std::slice::from_ref(&down));
 
+        assert_eq!(
+            gaps.silence(&down.machine.id, ROWS_MISSING),
+            "q3 is down. Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own."
+        );
+        let gaps = gaps.full_disks(&[down.machine.id].into());
         assert_eq!(
             gaps.silence(&down.machine.id, ROWS_MISSING),
             "q3 is down. Its disk is full. Free space there and it comes back on its own."
