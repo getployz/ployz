@@ -899,7 +899,7 @@ mod tests {
         let failure = failed_pull(48_000_000);
         assert_eq!(
             failure.reason,
-            "The Server's disk is full: 48 MB free under /var/lib/docker"
+            "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
         );
         assert_eq!(
             failure.cause,
