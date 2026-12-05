@@ -118,6 +118,7 @@ async fn copy_writer_promotes_a_pulled_slot_in_this_order() {
     assert_eq!(
         trace(&commands(&test)),
         [
+            "zfs get -H -s local -o value ployz:mirror-home tank/ployz-mirror/data",
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
             "zfs receive -A tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
@@ -158,6 +159,7 @@ async fn copy_writer_leaves_a_cut_slot_registered_and_drops_the_cut_after_the_re
     assert_eq!(
         trace(&commands(&test)),
         [
+            "zfs get -H -s local -o value ployz:mirror-home tank/ployz-mirror/data",
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",

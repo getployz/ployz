@@ -1792,6 +1792,33 @@ async fn stop<C: MachineOperations>(
     .map_err(|error| machine_error(MachineAction::StopContainer, error))
 }
 
+/// Stop whatever holds `slot` on `machine_id` for `run`, so a Baton it started under stays
+/// `run`'s.
+async fn stop_slot<C: MachineOperations>(
+    client: &C,
+    machine_id: &MachineId,
+    slot: &SlotKey,
+    run: &DeploymentLogId,
+) -> Result<(), RpcError> {
+    ignore_not_found(
+        client
+            .ensure_container(
+                machine_id,
+                ContainerWant::Stopped {
+                    container: ContainerLocator::Key(slot.clone()),
+                    drain: Drain::NONE,
+                    stop: StopOptions {
+                        signal: None,
+                        grace_period_seconds: None,
+                    },
+                    run: Some(run.clone()),
+                },
+            )
+            .await
+            .map(|_| ()),
+    )
+}
+
 /// Remove a Container by its id, keeping its anonymous Volumes: an old hook, or a new
 /// copy that failed its health, neither of which a copy replaced.
 async fn remove_by_id<C: MachineOperations>(

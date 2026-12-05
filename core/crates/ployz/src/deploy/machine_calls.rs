@@ -1012,8 +1012,21 @@ impl DeployOperations for Approved {
     async fn baton_hand(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::BatonHandRequest,
+        mut request: ployz_core::baton::BatonHandRequest,
     ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
+        if let ployz_core::baton::BatonAsk::Pass {
+            signed: Some(signed),
+            ..
+        } = &mut request.ask
+        {
+            let carry = async |want: &ContainerWant| {
+                let carried: std::pin::Pin<Box<dyn Future<Output = Carried> + Send + '_>> =
+                    Box::pin(self.approvals.carried(want));
+                carried.await
+            };
+            let want = signed.want.clone();
+            **signed = Box::pin(self.client.ensure_request(want, carry)).await?;
+        }
         self.client.baton_hand(machine_id, request).await
     }
     async fn snapshot_volume(

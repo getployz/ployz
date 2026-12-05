@@ -239,6 +239,7 @@ impl BatonMesh {
                     to,
                     run,
                     volumes: vec![Mount { volume, point }],
+                    signed: matches!(goal, Goal::To(_)),
                 }),
             ))
         };
@@ -556,6 +557,7 @@ impl BatonMesh {
                         volume: target,
                         point: None,
                     }],
+                    signed: false,
                 }),
                 None => return,
             },

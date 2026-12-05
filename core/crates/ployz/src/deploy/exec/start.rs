@@ -435,6 +435,8 @@ async fn emptied<C: CopyLifecycle>(
 pub(super) enum FailedStart {
     Discard,
     Retain,
+    /// A move's start: the move stops what it left under its own run, then removes it.
+    Leave,
 }
 
 /// Who made the Container a start answered with.
@@ -562,7 +564,8 @@ pub(super) async fn start<C: MachineOperations>(
         // A slot held by another spec never held this attempt's Container.
         Err(error) => error.code != RpcErrorCode::Conflict,
     };
-    let keep = adopts || (keyed_by_spec && failed == FailedStart::Retain);
+    let keep =
+        adopts || failed == FailedStart::Leave || (keyed_by_spec && failed == FailedStart::Retain);
     if cleanup
         && !keep
         && let Err(error) = discard_attempt(client, machine_id, slot.clone()).await
@@ -620,6 +623,27 @@ pub(super) async fn discard_attempt<C: MachineOperations>(
         .map(|_| ())
 }
 
+/// What `run`'s create asks of its Machine.
+pub(super) fn new_want(run: &SlotRun<'_>) -> ContainerWant {
+    ContainerWant::Running {
+        container: RunTarget::New(NewContainer {
+            r#gen: run.r#gen,
+            slot: run.slot.clone(),
+            resolved_spec: run.spec.clone(),
+            deployment_id: run.deploy.cloned(),
+            registry_auth: None,
+            registry_login: None,
+            image_prepared: true,
+            answer: run.answer,
+            image_id: None,
+            replaces: run.replaces,
+            source_built: None,
+        }),
+        rotation: RunRotation::Pending,
+        run: None,
+    }
+}
+
 pub(super) async fn run_new<C: MachineOperations>(
     attempt: &Attempt<'_, C>,
     run: SlotRun<'_>,
@@ -634,23 +658,15 @@ pub(super) async fn run_new<C: MachineOperations>(
         replaces,
     } = run;
     attempt.running(OperationPhase::CreatingContainer);
-    let want = ContainerWant::Running {
-        container: RunTarget::New(NewContainer {
-            r#gen,
-            slot: slot.clone(),
-            resolved_spec: spec.clone(),
-            deployment_id: deploy.cloned(),
-            registry_auth: None,
-            registry_login: None,
-            image_prepared: true,
-            answer,
-            image_id: None,
-            replaces,
-            source_built: None,
-        }),
-        rotation: RunRotation::Pending,
-        run: None,
-    };
+    let want = new_want(&SlotRun {
+        machine_id,
+        slot: slot.clone(),
+        spec,
+        deploy,
+        r#gen,
+        answer,
+        replaces,
+    });
     let ensured = attempt.showing(attempt.client.ensure_container(machine_id, want));
     let ensured = match answer {
         AnswerWhen::Started => ensured.await,

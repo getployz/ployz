@@ -223,6 +223,7 @@ impl LocalMachine {
     ) -> Result<Record<MachineIds>, Error> {
         let lifecycle = containers.lifecycle();
         let pass = Pass {
+            signed: false,
             number: held.number,
             to: To::Itself,
             run: run.clone(),
@@ -291,6 +292,7 @@ impl LocalMachine {
             .await?
             .newest;
         let pass = Pass {
+            signed: false,
             number: held.number,
             to: To::Itself,
             run: run.clone(),
@@ -484,6 +486,7 @@ impl LocalMachine {
                 return Ok(());
             };
             let pass = Pass {
+                signed: false,
                 number: held.number,
                 to: To::Nobody,
                 run: person_run(),
