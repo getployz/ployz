@@ -42,7 +42,7 @@ pub use birth::{
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use canonical::{CanonicalError, Timestamp};
-pub use copy::{CopyFacts, CopyStep, CopyVerified, CopyWindow};
+pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
 pub use key::{

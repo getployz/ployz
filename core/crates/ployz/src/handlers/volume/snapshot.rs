@@ -318,31 +318,16 @@ fn restore_step(
     staged: &ployz_store::RestoreStaged,
     (machine, guid, at): (MachineId, ployz_core::SnapshotGuid, u64),
 ) -> Result<ployz_core::authority::Signed<ployz_core::authority::CopyStep>, Error> {
-    use ployz_core::authority::{
-        CopyStep, ProposalApproval, ProposalRef, ProposalStep, Signed, SignerKey, StepDigest,
-        StepKind, Timestamp,
-    };
+    use ployz_core::authority::{CopyStep, CopyTerms, Signed, SignerKey, Timestamp};
     let now = Timestamp::now();
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(Error::command)?;
-    let operation = ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
-        .map_err(Error::command)?;
-    let signer_key = SignerKey::Device(signer.public().into());
-    let source = staged.source.clone();
-    let body = CopyStep {
+    let terms = CopyTerms {
         cluster,
         namespace: staged.namespace.clone(),
-        proposal: ProposalRef {
-            operation,
-            index: 0,
-        },
-        signer: signer_key,
         machine,
-        origin: match &staged.source_birth {
-            Some(birth) => ployz_core::VolumeOrigin::of(birth).map_err(Error::command)?,
-            None => ployz_core::VolumeOrigin::legacy(&source),
-        },
-        source,
+        source: staged.source.clone(),
+        source_birth: staged.source_birth.clone(),
         point: guid,
         taken_at: Timestamp::from_millis(at.saturating_mul(1000)).map_err(Error::command)?,
         into: staged.into.clone(),
@@ -352,24 +337,16 @@ fn restore_step(
             made_at: now,
             nonce: ployz_core::BirthNonce::from_bytes(nonce),
         },
+        operation: ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(Error::command)?,
+        issued_at: now,
+        expires_at: now.plus(10 * 60 * 1000),
     };
-    let unsigned = Signed::unsigned(&body).map_err(Error::command)?;
-    let bundle = Signed::sign(
-        &ProposalApproval {
-            cluster,
-            environment: staged.namespace.clone(),
-            operation,
-            steps: vec![ProposalStep {
-                index: 0,
-                kind: StepKind::Copy,
-                digest: StepDigest::of(&unsigned.body),
-            }],
-            issued_at: now,
-            expires_at: now.plus(10 * 60 * 1000),
-            signer: signer_key,
-        },
-        signer,
+    let (body, bundle) = CopyStep::drafted(&terms, SignerKey::Device(signer.public().into()))
+        .map_err(Error::command)?;
+    Signed::proposed(
+        &body,
+        Signed::sign(&bundle, signer).map_err(Error::command)?,
     )
-    .map_err(Error::command)?;
-    Signed::proposed(&body, bundle).map_err(Error::command)
+    .map_err(Error::command)
 }
