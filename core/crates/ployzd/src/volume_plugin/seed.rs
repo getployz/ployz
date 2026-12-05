@@ -577,8 +577,13 @@ impl VolumeStorage {
             .find(|dataset| dataset.name == root)
             .map(|dataset| dataset.refquota)
         else {
-            return Err(SwitchError::Precondition
-                .rpc_error(format!("Volume {name} has no writer on this Machine")));
+            let message = match copy {
+                Some(_) => format!(
+                    "This Server doesn't write {name}, so it can't restore it. Restore it on the Server that writes it, or move the Service here first with ployz service move."
+                ),
+                None => format!("Volume {name} has no writer on this Machine"),
+            };
+            return Err(SwitchError::Precondition.rpc_error(message));
         };
         let point = self
             .snapshots(&root)
