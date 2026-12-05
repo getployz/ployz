@@ -115,8 +115,8 @@ fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
 
 /// How a Mirror stands, in a person's words.
 fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
-    if let Some(why) = &mirror.silent {
-        return (format!("Not answering: {why}"), Tone::Bad);
+    if mirror.silent.is_some() {
+        return ("Not answering".to_owned(), Tone::Bad);
     }
     if let Some(copying) = &mirror.copying {
         let of = copying
@@ -432,6 +432,34 @@ pub(in crate::handlers) async fn places(
                 });
             }
         }
+    }
+    for mirror in &listed {
+        if places
+            .mirrors
+            .iter()
+            .any(|placed| placed.slot == mirror.slot)
+        {
+            continue;
+        }
+        let name = seen
+            .iter()
+            .find(|seen| seen.id == mirror.to)
+            .map_or_else(|| mirror.to.to_string(), |seen| seen.name.clone());
+        let (state, tone) = match places.silent.iter().position(|kept| kept.server == name) {
+            Some(at) => {
+                places.silent.remove(at);
+                ("Not answering".to_owned(), Tone::Bad)
+            }
+            None => state(mirror, &name),
+        };
+        places.mirrors.push(Placed {
+            mirror: format!("{volume}-{name}"),
+            server: name,
+            slot: mirror.slot,
+            state,
+            tone,
+            size_bytes: mirror.size_bytes,
+        });
     }
     places
 }

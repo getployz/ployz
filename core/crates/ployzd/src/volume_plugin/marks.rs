@@ -109,8 +109,9 @@ pub(super) enum Mark {
     /// On a slot parent a Mirror start made: the management address of the Server that
     /// writes the Volume, the only one that may ask the slot to pull.
     MirrorHome,
-    /// On a slot parent a Mirror start made: `<target> <why>`, the point its last pull
-    /// failed to land and why. It stops counting once the slot holds that point.
+    /// On a slot parent a Mirror start made: `<newest> <why>`, the point the slot held
+    /// when its last pull failed (`-` for none) and why. It stops counting once a later
+    /// point lands.
     MirrorLag,
 }
 
