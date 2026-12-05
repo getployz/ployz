@@ -180,14 +180,12 @@ pub struct SnapshotTakeRequest {
     pub keep: Vec<SnapshotGuid>,
 }
 
-/// The snapshot a take named, and the Volume's newest after it.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct TakenSnapshot {
     pub taken: Option<SnapshotGuid>,
     pub newest: Option<SnapshotGuid>,
 }
 
-/// One hour of the Volume loop.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SnapshotTickRequest {
     /// The UTC hour, `YYYYMMDDHH`, the Hourly snapshots are named by.
@@ -196,7 +194,6 @@ pub struct SnapshotTickRequest {
     pub keep: Vec<SnapshotGuid>,
 }
 
-/// What one hour of the Volume loop did.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct SnapshotTicked {
     pub taken: Vec<String>,
