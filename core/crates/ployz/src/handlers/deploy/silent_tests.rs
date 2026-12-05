@@ -197,7 +197,7 @@ fn refusal(refused: Refused, args: &[&str]) -> crate::failure::Failure {
     refused.error(
         crate::handlers::leaf_matches(&root),
         crate::cli::Rerun::again(&root),
-        &environment,
+        Some(&environment),
     )
 }
 
@@ -683,6 +683,7 @@ fn a_named_image_retry_keeps_the_config_the_environment_and_yes() {
         .error(
             crate::handlers::leaf_matches(&root),
             crate::cli::Rerun::again(&root),
+            None,
         )
         .report();
     assert_eq!(

@@ -200,7 +200,7 @@ pub(in crate::handlers) fn sign(
     edits: &[ImageEdit],
     signing: &DeviceSigning,
 ) -> Result<DeviceApproval, Error> {
-    let refuse = |refused: Refused| refused.error(matches, store.again(), &plan.environment);
+    let refuse = |refused: Refused| refused.error(matches, store.again(), Some(&plan.environment));
     pending(&plan.changes, edits).map_err(refuse)?;
     moves(&plan.regions).map_err(refuse)?;
     let named = plan.target.map(|target| {
@@ -537,7 +537,7 @@ impl Refused {
         self,
         matches: &ArgMatches,
         again: Rerun,
-        environment: &EnvironmentSummary,
+        environment: Option<&EnvironmentSummary>,
     ) -> Error {
         let on_device = |service: &ServiceName| {
             Hint::Next(super::super::store::next(
@@ -576,11 +576,14 @@ impl Refused {
                     Some(_) => "discard it".to_owned(),
                     None => format!("discard every staged change to {node}"),
                 };
-                let discard = super::super::store::next_in(
-                    &environment.project,
-                    &environment.name,
-                    &["discard", path],
-                );
+                let discard = match environment {
+                    Some(environment) => super::super::store::next_in(
+                        &environment.project,
+                        &environment.name,
+                        &["discard", path],
+                    ),
+                    None => super::super::store::next(matches, &["discard", path]),
+                };
                 Error::detailed(
                     RpcErrorCode::ConfirmationRequired,
                     format!(

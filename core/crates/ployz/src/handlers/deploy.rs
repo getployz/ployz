@@ -678,7 +678,11 @@ fn images(
         .iter()
         .find(|(service, _)| !services.is_empty() && !services.contains(service))
     {
-        return Err(silent::Refused::NotShipped(service.clone()).error(matches, store.again()));
+        return Err(silent::Refused::NotShipped(service.clone()).error(
+            matches,
+            store.again(),
+            None,
+        ));
     }
     let runtime: BTreeMap<ServiceName, ServiceName> = store
         .read(&ployz_store::ServicesQuery {
