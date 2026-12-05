@@ -228,11 +228,10 @@ volume. If a server didn't answer, try again when it does, or remove it with `pl
 the service's old container is gone, start it once from its last deploy, or restore the data into
 a new volume.
 
-`ployz deploy` reads your servers' keys and containers over a route whose server answers for
-itself: `--connect`, a context, or the local daemon. Through Ployz Cloud alone it can't, so it
-warns, every mount prints in full and asks, and a volume from before this version is refused.
-Retry with `--connect ssh://<server>`. See
-[Volumes from before 0.4](#volumes-from-before-04).
+`ployz deploy` reads your servers' keys and containers the way it reaches them: through Ployz
+Cloud, as the approval page does, or over `--connect`, a context, or the local daemon. When it
+can't reach them, it warns, every mount prints in full and asks, and a volume from before this
+version is refused. See [Volumes from before 0.4](#volumes-from-before-04).
 
 The signature doesn't cover where a service runs, how many replicas it runs, its
 [count for each region](../services/regions.md#run-a-service-in-more-than-one-region), the order a

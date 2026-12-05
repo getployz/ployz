@@ -445,11 +445,11 @@ impl Relayed {
                     Parent::Missing { deployed: true } => Before::Unknown(Unknown::NoRecord),
                     Parent::Signed { statement, spec } => Approved::verify(
                         &statement,
-                        *spec,
+                        (*spec).clone(),
                         (&trusted, cluster),
                         (namespace, &service),
                     )
-                    .map_or(Before::Unknown(Unknown::Unchecked), Before::Approved),
+                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
                 };
                 (service, before)
             })
