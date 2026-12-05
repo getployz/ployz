@@ -1,11 +1,3 @@
-//! This Machine's Baton for each stateful Service it runs: the gate before a start, the
-//! pass to itself after a stop, the supervisor that restarts the Service Container as
-//! Docker's restart policy would, and the reconcile at daemon start.
-//!
-//! A Container is governed once a Baton record here names its Volumes. The first start a
-//! run makes of a Replicated Service's Container on Provisioned Volumes it doesn't share
-//! takes the Baton's genesis. Every other Container starts as before.
-
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
@@ -32,10 +24,8 @@ use crate::docker::{
     baton_gate::{BatonEvent, Governed, naming},
 };
 
-/// Held while a record is read, decided on and written, so two decisions never interleave.
 static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// A Docker run that lasted this long ends the supervisor's backoff.
 const SETTLED: Duration = Duration::from_secs(10);
 
 type Kept = (ServiceBirth, Record<MachineIds>);
@@ -44,7 +34,6 @@ fn refused(message: String) -> Error {
     Error::Docker(crate::docker::Error::BatonRefused(message))
 }
 
-/// A run for a start or a stop no run asked for: a person's.
 fn person_run() -> DeploymentLogId {
     DeploymentLogId::parse(format!("here-{:016x}", fastrand::u64(..)))
         .expect("a hex run id is valid")
@@ -186,10 +175,6 @@ impl LocalMachine {
         Ok((birth, record))
     }
 
-    /// The pass to itself under `held`'s number, for `run`: Passing written, then, once
-    /// nothing runs on the Volumes, each Volume's filesystem synced and snapshotted, and
-    /// the next number Held by `run` at those points. A failed step ends the pass with
-    /// its fault, and the next first start checks no point.
     async fn pass_itself(
         &self,
         containers: &ContainerRuntime,
@@ -280,7 +265,6 @@ impl LocalMachine {
         Steps::Done { newest }
     }
 
-    /// `name`'s newest snapshot, after taking `fix` when named.
     async fn newest_point(
         &self,
         name: &ployz_core::DockerVolumeName,
@@ -470,8 +454,6 @@ impl LocalMachine {
             .is_some_and(|held| held.service_container() == Some(&governed.container)))
     }
 
-    /// Starts `governed` under its Service's claim, when the Held record still names it as
-    /// the Service Container, it still isn't running, and no Leave is under way.
     async fn restart_named(&self, governed: &Governed) -> Result<Option<()>, Error> {
         let governed = governed.clone();
         self.finish_service(&governed.service.clone(), move |local| async move {
@@ -517,10 +499,6 @@ impl LocalMachine {
         .await
     }
 
-    /// At daemon start: ends each pass a crash left Passing, as failed; stops each
-    /// running Container on Volumes a record names that the record doesn't; starts each
-    /// Service Container a Held record names that isn't running, when its spec's restart
-    /// policy would.
     async fn reconcile_batons(&self, containers: &ContainerRuntime) -> Result<(), Error> {
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;

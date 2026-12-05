@@ -1,10 +1,3 @@
-//! The Baton as Docker's start sees it, and the facts this Machine's Baton work reads from
-//! Docker. A Service Container whose Volumes a Baton record here names starts only while
-//! that record is Held and names it: the Machine's own gate wrote it there before the
-//! start, or it is the one the supervisor restarts. A pre-deploy hook still runs beside
-//! the serving copy, so the Baton doesn't govern hooks. Every other Container starts as
-//! before.
-
 use bollard::{models::RestartPolicyNameEnum, query_parameters::EventsOptionsBuilder};
 use futures_util::{Stream, StreamExt as _};
 use ployz_core::{
@@ -26,7 +19,6 @@ pub struct Governed {
     pub container: ContainerId,
     pub service: QualifiedService,
     pub kind: Kind,
-    /// Each Provisioned Volume it mounts and doesn't share, with the origin it expects.
     pub volumes: Vec<(VolumeOrigin, DockerVolumeName)>,
     pub running: bool,
     pub exit: Option<i64>,
@@ -104,7 +96,6 @@ pub fn named_volumes(record: &Record<MachineIds>) -> &[Mount<MachineIds>] {
     }
 }
 
-/// The record here that names any of `origins`.
 pub fn naming<'a>(batons: &'a [KeptBaton], origins: &[VolumeOrigin]) -> Option<&'a KeptBaton> {
     batons.iter().find(|kept| {
         named_volumes(&kept.record)
@@ -137,10 +128,6 @@ pub(super) async fn check(specs: &MachineSpecStore, me: &Inspected) -> Result<()
 }
 
 impl Lifecycle {
-    /// Keep `record` as this Machine's record of `birth`'s Baton.
-    ///
-    /// # Errors
-    /// The database's.
     pub async fn keep_baton(
         &self,
         birth: &ServiceBirth,
@@ -165,10 +152,6 @@ impl Lifecycle {
         Ok(governed(&me, spec.as_ref()))
     }
 
-    /// Every Ployz Container here that mounts a Provisioned Volume it doesn't share.
-    ///
-    /// # Errors
-    /// The error of a read that failed.
     pub async fn every_governed(&self) -> Result<Vec<Governed>, Error> {
         let mut found = Vec::new();
         for (id, _) in self.docker.managed_containers().await? {
@@ -237,10 +220,6 @@ impl Lifecycle {
         self.stop_if_running(id).await
     }
 
-    /// Whether Docker would restart `id` on its own.
-    ///
-    /// # Errors
-    /// The error of a read that failed.
     pub async fn docker_restarts(&self, id: &ContainerId) -> Result<bool, Error> {
         Ok(inspect(&self.docker.client, &id.to_string())
             .await
@@ -250,13 +229,11 @@ impl Lifecycle {
     }
 }
 
-/// What the Baton's supervisor hears from Docker.
 #[derive(Clone, Debug)]
 pub enum BatonEvent {
     Started(ContainerId),
     /// Docker was asked to signal it: a stop, a kill or a restart through Docker.
     Killed(ContainerId),
-    /// Its process ended with `exit`.
     Died {
         id: ContainerId,
         exit: i64,
