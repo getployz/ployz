@@ -130,6 +130,40 @@ fn signed_deployment(deployment: &Value, full: &Value) -> Value {
     deployment
 }
 
+fn revoked_source(claimed: &Claimed, service: &ServiceName) -> Option<String> {
+    let built = claimed
+        .sources
+        .iter()
+        .find(|source| source.service == *service)?;
+    let branch = built.branch.as_ref()?;
+    claimed.rules.iter().find_map(|signed| {
+        let rule = signed.open().ok()?;
+        let github = rule.source.github()?;
+        (rule.ended
+            && rule.preview.is_none()
+            && rule.service(service).is_some()
+            && github.repository_id == built.repository_id.get()
+            && github.branch == branch.as_str())
+        .then(|| format!("{}:{}", github.repository, github.branch))
+    })
+}
+
+fn revoked_refusal(error: RpcError, revoked: Option<&str>) -> RpcError {
+    match revoked {
+        Some(source)
+            if error_chain::row(&error).contains(ployz_core::BUILD_REFUSED_BY_ENFORCEMENT) =>
+        {
+            RpcError::new(
+                error.code,
+                format!(
+                    "Automatic deploys from {source} are revoked, so your servers refuse this build. Run ployz deploy to approve them again."
+                ),
+            )
+        }
+        _ => error,
+    }
+}
+
 /// The receipts `claimed` holds for `service`, own first, that decode.
 fn receipts(claimed: &Claimed, service: &ServiceName) -> Vec<BuildReceipt> {
     claimed
@@ -992,6 +1026,7 @@ impl Run {
     ) -> Result<Result<BTreeMap<ServiceName, BuildReceipt>, Unbuilt>, RpcError> {
         let mut builds = Vec::new();
         let mut starts = Vec::new();
+        let mut revokes = Vec::new();
         for (index, target) in targets.iter().enumerate() {
             let service = &target.service;
             let mut input = PreparationInput {
@@ -1019,6 +1054,9 @@ impl Run {
                 }
                 Build::Upload { .. } => None,
             };
+            let revoked = (signed.is_none() && pinned.is_some())
+                .then(|| revoked_source(claimed, service))
+                .flatten();
             let ruled = pinned.and_then(|pinned| {
                 let signed = claimed.rules.iter().find(|signed| {
                     signed.open().is_ok_and(|rule| {
@@ -1033,6 +1071,7 @@ impl Run {
                     pinned,
                 })
             });
+            let revoked = revoked.filter(|_| ruled.is_none());
             if let Some(authority) = signed.or(ruled) {
                 input.source = Some(ployz_build::remote::SourceBuild {
                     namespace: claimed.intent.namespace.clone(),
@@ -1049,6 +1088,7 @@ impl Run {
                 Err(error) => return Err(stop_builds(&builds, error).await),
             };
             builds.push((target, running));
+            revokes.push(revoked);
             if let Err(error) = self
                 .report(service, BuildStatus::Building, None, String::new(), None)
                 .await
@@ -1056,12 +1096,11 @@ impl Run {
                 return Err(stop_builds(&builds, error).await);
             }
         }
-        let all = futures_util::future::join_all(
-            builds
-                .iter()
-                .zip(&starts)
-                .map(|((target, running), started)| self.follow(target, running, *started)),
-        );
+        let all = futures_util::future::join_all(builds.iter().zip(&starts).zip(&revokes).map(
+            |(((target, running), started), revoked)| {
+                self.follow(target, running, *started, revoked.as_deref())
+            },
+        ));
         let ended = self
             .renewing(all, || {
                 for (_, running) in &builds {
@@ -1105,6 +1144,7 @@ impl Run {
         target: &Target,
         running: &RunningBuild,
         started: i64,
+        revoked: Option<&str>,
     ) -> Result<Result<BuildReceipt, RpcError>, RpcError> {
         let service = &target.service;
         // GitHub can't build uploaded source: the walk skips it, and says so when the
@@ -1171,11 +1211,14 @@ impl Run {
                     Err(error),
                 )
             }
-            Err(error) => (
-                BuildStatus::Failed,
-                Some(error_chain::row(&error)),
-                Err(error),
-            ),
+            Err(error) => {
+                let error = revoked_refusal(error, revoked);
+                (
+                    BuildStatus::Failed,
+                    Some(error_chain::row(&error)),
+                    Err(error),
+                )
+            }
         };
         build_ended(&mut self.steps(), service, started, ended.is_ok());
         self.report(service, status, message, log, server).await?;

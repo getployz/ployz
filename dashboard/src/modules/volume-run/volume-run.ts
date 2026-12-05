@@ -83,7 +83,7 @@ export type VolumeRunArgs = {
   /**
    * `follows` marks a Deploy's release: it is admitted only while the Volume still finishes on that Machine.
    */
-  release: { readonly plan?: ReleasePlan; readonly follows?: MachineId };
+  release: { readonly plan?: ReleasePlan; readonly follows?: MachineId; readonly unstarted?: MachineId };
   restore: { readonly from: MachineName; readonly machine?: MachineId };
   seed: {
     readonly into: { readonly volumeId: string; readonly dockerVolume: string; readonly name: string };
