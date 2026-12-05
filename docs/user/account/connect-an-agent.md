@@ -39,7 +39,8 @@ pick it.
 The same tools as the [Ployz agent](agent-sidebar.md) in the dashboard. It can create projects,
 change services, configs, volumes and domains, save and deploy, follow and redeploy
 deployments, and work on your servers and volumes. Tell it which project and environment to
-work in.
+work in. After a `git push`, it can wait for the deployment that push starts by naming the
+commit's full SHA.
 
 If a reply gets lost, the agent can resend a write without running it twice, as long as it sends
 the same `request_key` (or `x-ployz-request-key` header) both times. A call without one is a new

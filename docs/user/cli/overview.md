@@ -794,6 +794,14 @@ If the CLI stops following, run `ployz deployment follow 37` to resume watching
 Deployment #37 without starting another deployment. Use `ployz deployment show 37`
 if you only want its current status.
 
+After a `git push`, `ployz deployment follow --commit $(git rev-parse HEAD)` waits for the
+deployment that push starts, then follows it like `ployz deploy`. A push held by
+[Wait for CI](../deploy/github.md#wait-for-ci) waits until its checks pass, and stops if one
+fails or they're still pending 30 minutes after it first sees the hold. If no matching deployment
+appears within 5 minutes, it
+stops with the usual reasons: no automatic deploy covers the branch or **Auto-deploy** is off,
+the push changed no watch path, or the deploy waits for a person's approval. Check `ployz deployment ls` to see what did run.
+
 `ployz deploy` prints **Live** when the last new copy is in rotation and listed by the
 proxies and the Store has recorded the switch. A start-first replacement keeps its
 old copies in rotation until that record commits. You can keep watching `stopping_old`

@@ -93,6 +93,10 @@ on and match their [watch paths](#deploy-only-when-certain-files-change) build t
 Every other service keeps the commit it last built, and one with nothing new to ship keeps
 running as it is.
 
+To wait for the deployment a push starts from your terminal or a script, run
+`ployz deployment follow --commit $(git rev-parse HEAD)` after `git push`. It follows that
+deployment to its end, or stops after 5 minutes and says why if the push deployed nothing.
+
 A volume deletion you confirmed when you saved goes out with the push without asking again. If
 the data changed since, the push keeps it and your next deploy asks; see
 [Confirm a deploy that deletes data](deployments.md#confirm-a-deploy-that-deletes-data).
