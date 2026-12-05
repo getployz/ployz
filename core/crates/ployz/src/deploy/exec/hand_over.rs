@@ -679,9 +679,10 @@ pub(super) async fn bring_home<C: MachineOperations>(
             run: run.clone(),
             successor: volumes
                 .iter()
-                .map(|volume| Mount {
+                .zip(&passed.volumes)
+                .map(|(volume, landed)| Mount {
                     volume: *volume,
-                    point: None,
+                    point: landed.point,
                 })
                 .collect(),
             back: true,
