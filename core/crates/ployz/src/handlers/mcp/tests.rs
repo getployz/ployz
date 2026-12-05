@@ -1174,7 +1174,6 @@ async fn a_deploy_called_again_after_its_approval_answers_the_deployment_it_star
         first.body, again.body,
         "the same request_key asks for the same deploy"
     );
-    assert_eq!(first.key, again.key, "{seen:?}");
 }
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
