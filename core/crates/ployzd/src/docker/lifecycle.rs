@@ -1223,7 +1223,6 @@ impl Lifecycle {
         self.start_unless(container_id, |_| async { Ok(()) }).await
     }
 
-    /// Start `container_id` unless `refuse`, given its inspection, answers why not.
     pub(crate) async fn start_unless<E, F>(
         &self,
         container_id: &ContainerId,

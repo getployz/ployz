@@ -449,7 +449,7 @@ impl LocalMachine {
     }
 
     pub(super) async fn refuse_without_pool(&self) -> Result<(), Error> {
-        if !crate::host_facts::pool_missing(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await {
+        if !crate::host_facts::held_pool_gone(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await {
             return Ok(());
         }
         let mut missing = ployz_core::StorageCapacityError::PoolMissing.into_rpc_error();

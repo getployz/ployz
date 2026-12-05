@@ -560,8 +560,6 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
-    /// Why `machine` went unheard on a read of this snapshot, or `None` when every read of
-    /// it came back.
     pub(crate) fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
         let link_down = dead_links(&self.machines, None)
             .iter()
@@ -574,9 +572,10 @@ impl DeploySnapshot {
             .chain(&self.volume_snapshot.machine_failures)
             .filter(|failure| failure.machine_id == *machine)
             .map(|failure| &failure.error);
-        (storage.into_iter().chain(failures))
-            .map(|error| ployz_core::Unheard::of(error, link_down))
-            .max()
+        ployz_core::Unheard::most_telling(
+            (storage.into_iter().chain(failures))
+                .map(|error| ployz_core::Unheard::of(error, link_down)),
+        )
     }
 
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
@@ -1430,7 +1429,6 @@ impl fmt::Display for MachineNames<'_> {
 /// Why a Deploy could not read a Machine's storage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unread {
-    /// The Machine's reads didn't come back, for the reason given.
     Unheard(ployz_core::Unheard),
     /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
     /// holds.

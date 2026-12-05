@@ -162,11 +162,8 @@ async fn local_storage_at(
     }
 }
 
-/// Whether `zpool` answered that this Machine, which has held a file Pool, has none
-/// imported and its backing file is gone, so no import could bring it back. A device Pool
-/// is never judged missing here: its disk may still be attached.
-pub(crate) async fn pool_missing(program: &Path, timeout: Duration) -> bool {
-    pool_missing_at(
+pub(crate) async fn held_pool_gone(program: &Path, timeout: Duration) -> bool {
+    held_pool_gone_at(
         program,
         timeout,
         &DevicePoolFiles::new(MachineLayout::production().machine_pool_file()),
@@ -175,21 +172,38 @@ pub(crate) async fn pool_missing(program: &Path, timeout: Duration) -> bool {
     .await
 }
 
-async fn pool_missing_at(
+async fn held_pool_gone_at(
     program: &Path,
     timeout: Duration,
     files: &DevicePoolFiles,
     volume_root: &Path,
 ) -> bool {
-    let Some(Ok(output)) = listed_pools(program, timeout).await else {
-        return false;
+    let judged = async {
+        let listed = zpool(program, &machine_pool::ZPOOL_LIST).await?;
+        if !matches!(machine_pool::one_usable(&listed), Ok(None))
+            || !files.has_held_a_pool(volume_root).ok()?
+        {
+            return Some(false);
+        }
+        if files.marker().try_exists().ok()? {
+            let exported = zpool(program, &["import"]).await?;
+            let names = machine_pool::importable_names(&exported).ok()?;
+            return Some(!names.contains(&machine_pool::DEVICE_BACKED_POOL_NAME));
+        }
+        Some(!files.backing().try_exists().ok()?)
     };
-    output.status.success()
-        && String::from_utf8(output.stdout)
-            .is_ok_and(|output| matches!(machine_pool::one_usable(&output), Ok(None)))
-        && !files.marker().try_exists().unwrap_or(true)
-        && !files.backing().try_exists().unwrap_or(true)
-        && files.has_held_a_pool(volume_root).unwrap_or(false)
+    matches!(tokio::time::timeout(timeout, judged).await, Ok(Some(true)))
+}
+
+async fn zpool(program: &Path, args: &[&str]) -> Option<String> {
+    let mut command = tokio::process::Command::new(program);
+    command.args(args).kill_on_drop(true);
+    let output = command.output().await.ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8(output.stdout).ok())
+        .flatten()
 }
 
 async fn listed_pools(
@@ -379,12 +393,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pool_is_missing_only_when_zpool_lists_none_and_its_disk_is_gone() {
+    async fn a_held_pool_is_gone_only_when_zpool_lists_none_and_nothing_could_import_it() {
         let root = tempfile::tempdir().unwrap();
         let program = root.path().join("zpool");
         let files = DevicePoolFiles::new(root.path().join("machine-pool"));
         let volume_root = root.path().join("volumes");
-        let missing = || pool_missing_at(&program, Duration::from_secs(1), &files, &volume_root);
+        let missing = || held_pool_gone_at(&program, Duration::from_secs(1), &files, &volume_root);
         fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -398,6 +412,19 @@ mod tests {
         );
         fs::remove_file(files.backing()).unwrap();
 
+        fs::write(files.marker(), "").unwrap();
+        assert!(missing().await, "a device Pool no scan finds is gone");
+        fs::write(
+            &program,
+            "#!/bin/sh\n[ \"$1\" = import ] && printf '   pool: ployz-device\\n'\nexit 0\n",
+        )
+        .unwrap();
+        assert!(
+            !missing().await,
+            "a device Pool whose disk is attached imports again"
+        );
+        fs::remove_file(files.marker()).unwrap();
+
         fs::write(
             &program,
             "#!/bin/sh\nprintf 'tank\\t2147483648\\t0\\t2147483648\\tONLINE\\toff\\n'\n",
@@ -407,7 +434,9 @@ mod tests {
 
         fs::write(&program, "#!/bin/sh\nwhile :; do :; done\n").unwrap();
         let started = std::time::Instant::now();
-        assert!(!pool_missing_at(&program, Duration::from_millis(10), &files, &volume_root).await);
+        assert!(
+            !held_pool_gone_at(&program, Duration::from_millis(10), &files, &volume_root).await
+        );
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 

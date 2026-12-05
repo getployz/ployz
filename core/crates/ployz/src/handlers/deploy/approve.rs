@@ -1354,7 +1354,6 @@ struct Evidence {
 struct Listing {
     /// The Servers whose listing came back.
     answered: BTreeSet<MachineId>,
-    /// Why each Server whose listing failed went unheard.
     unheard: BTreeMap<MachineId, ployz_core::Unheard>,
     containers: Vec<ContainerObservation>,
 }

@@ -67,8 +67,6 @@ pub enum Unvouched {
          mounts it."
     )]
     Unasked,
-    /// With the Servers that failed or didn't answer, then those whose Docker isn't
-    /// running, then those whose ployzd didn't take the connection, by name.
     #[error(
         "no version you approved mounts it and no server lists a container using it{}. Start \
          its old container once, or restore the data into a new volume.",
@@ -243,7 +241,6 @@ pub struct Held {
     unlisted: Unlisted,
 }
 
-/// The Servers whose listing is missing, by name and by why.
 #[derive(Clone, Debug, Default)]
 pub struct Unlisted(Vec<(String, Unheard)>);
 

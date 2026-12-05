@@ -477,15 +477,12 @@ pub const START_DOCKER: &str = "sudo systemctl start docker";
 
 pub const START_PLOYZD: &str = "sudo systemctl start ployz.socket ployz";
 
-/// Why a Server's answer is missing, as the advice for it names it. A later variant says
-/// more, so the greatest of a Server's reasons is the one to name.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+/// Why a Server's answer is missing, as the advice for it names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unheard {
-    /// It didn't answer, for no reason it told.
     NoAnswer,
     /// Its ployzd didn't take the connection while its link was up.
     DaemonSilent,
-    /// It answered that Docker isn't running.
     DockerDown,
 }
 
@@ -501,6 +498,15 @@ impl Unheard {
         } else {
             Self::NoAnswer
         }
+    }
+
+    /// The reason among `reasons` that tells a person the most.
+    pub fn most_telling(reasons: impl IntoIterator<Item = Self>) -> Option<Self> {
+        reasons.into_iter().max_by_key(|reason| match reason {
+            Self::NoAnswer => 0,
+            Self::DaemonSilent => 1,
+            Self::DockerDown => 2,
+        })
     }
 }
 
