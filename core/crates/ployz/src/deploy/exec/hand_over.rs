@@ -132,7 +132,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
                     format!(
                         "{service} is writing too fast to move within its {} s downtime budget (estimated about {} s down). Raise the budget to move anyway, or move when {service} writes less.",
                         budget.as_secs(),
-                        estimated.as_secs().max(1)
+                        estimated.as_millis().div_ceil(1000).max(1)
                     ),
                 ));
             }
@@ -377,14 +377,17 @@ pub(super) async fn replace<C: MachineOperations>(
         Some(handed) => {
             let (mut fenced, mut went_back) = (None, Err(String::new()));
             for _ in 0..2 {
-                if let Err(error) =
-                    super::stop_slot(client, &to, &new_slot, shared.plan.run()).await
+                if fenced.is_none()
+                    && let Err(error) =
+                        super::stop_slot(client, &to, &new_slot, shared.plan.run()).await
                 {
                     went_back = Err(ployz_core::error_chain::row(&error));
                     break;
                 }
-                (fenced, went_back) = go_back(client, operation, hand_over, &handed, shared).await;
-                if fenced.is_some() {
+                let (passed, went) = go_back(client, operation, hand_over, &handed, shared).await;
+                fenced = fenced.or(passed);
+                went_back = went;
+                if went_back.is_ok() {
                     break;
                 }
             }
@@ -615,24 +618,33 @@ async fn go_back<C: MachineOperations>(
                 ));
             }
             Some(Record::Passing(_) | Record::Passed(_)) | None => {
-                let Some(receipt) = given(client, (hand_over, to), handed, &run).await? else {
-                    return Err("the old Server lost its receipt".to_owned());
-                };
-                match client
-                    .baton_hand(
-                        &to,
-                        BatonHandRequest {
-                            ask: BatonAsk::Take {
-                                receipt,
-                                lands: Vec::new(),
-                            },
-                        },
-                    )
+                if let Some(number) = passed_back(client, (hand_over, to), handed, &run)
                     .await
                     .map_err(why)?
                 {
-                    BatonHanded::Taken { number } => number,
-                    BatonHanded::Passed { .. } => return Err("a take answered a pass".to_owned()),
+                    number
+                } else {
+                    let Some(receipt) = given(client, (hand_over, to), handed, &run).await? else {
+                        return Err("the old Server lost its receipt".to_owned());
+                    };
+                    match client
+                        .baton_hand(
+                            &to,
+                            BatonHandRequest {
+                                ask: BatonAsk::Take {
+                                    receipt,
+                                    lands: Vec::new(),
+                                },
+                            },
+                        )
+                        .await
+                        .map_err(why)?
+                    {
+                        BatonHanded::Taken { number } => number,
+                        BatonHanded::Passed { .. } => {
+                            return Err("a take answered a pass".to_owned());
+                        }
+                    }
                 }
             }
         };
@@ -659,6 +671,15 @@ async fn go_back<C: MachineOperations>(
         let BatonHanded::Passed { receipt } = back else {
             return Err("a pass answered a take".to_owned());
         };
+        if receipt.receipt.successor != hand_over.from
+            || receipt.receipt.volumes
+                != [Mount {
+                    volume: handed.old,
+                    point: Some(handed.point),
+                }]
+        {
+            return Err("the new Server answered with another pass".to_owned());
+        }
         fenced = Some(PassedBack(()));
         client
             .baton_hand(
@@ -791,6 +812,31 @@ pub(super) async fn bring_home<C: MachineOperations>(
     Ok(())
 }
 
+/// The number of the pass back the new Server `to` already made to `home` for `handed`
+/// under `run`, which the same pass asked again answers.
+async fn passed_back<C: MachineOperations>(
+    client: &C,
+    (hand_over, to): (&HandOver, MachineId),
+    handed: &Handed,
+    run: &ployz_core::DeploymentLogId,
+) -> Result<Option<ployz_core::baton::Number>, RpcError> {
+    Ok(client
+        .baton_status(&to)
+        .await?
+        .batons
+        .into_iter()
+        .find_map(|kept| match kept.record {
+            Record::Passed(passed)
+                if passed.run == *run
+                    && passed.successor == Some(hand_over.from)
+                    && passed.gave.contains(&handed.new) =>
+            {
+                Some(passed.number)
+            }
+            Record::Passed(_) | Record::Held(_) | Record::Passing(_) => None,
+        }))
+}
+
 async fn given<C: MachineOperations>(
     client: &C,
     (hand_over, to): (&HandOver, MachineId),
@@ -802,7 +848,9 @@ async fn given<C: MachineOperations>(
         .await
         .map_err(|error| ployz_core::error_chain::row(&error))?;
     let Some(number) = status.batons.iter().find_map(|kept| match &kept.record {
-        Record::Passed(passed) if passed.run == *run => Some(passed.number),
+        Record::Passed(passed) if passed.run == *run && passed.gave.contains(&handed.old) => {
+            Some(passed.number)
+        }
         Record::Passed(_) | Record::Held(_) | Record::Passing(_) => None,
     }) else {
         return Ok(None);

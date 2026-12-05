@@ -72,7 +72,7 @@ impl LocalMachine {
                     .iter()
                     .any(|mount| mount.volume == volume)
                     || matches!(&kept.record, Record::Passed(passed)
-                        if passed.number == pass.number && passed.run == pass.run)
+                        if passed.gave.contains(&volume))
             })
             .cloned()
         else {
