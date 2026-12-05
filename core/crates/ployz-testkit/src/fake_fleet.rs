@@ -1165,6 +1165,7 @@ impl Fleet {
                     reason: ContainerRefusalReason::NotFound,
                     message: format!("no Container {container_id}"),
                     capability: None,
+                    last_in: None,
                 },
             }
             .into());

@@ -381,6 +381,7 @@ async fn a_wait_s_token_counts_a_read_slower_than_one_question() {
         asked: Asked::Copies(BTreeSet::from([copy(1)])),
         satisfied: BTreeSet::new(),
         budget_ms: 5_000,
+        proxies: BTreeSet::new(),
     };
     let within = Duration::from_millis(200);
 
@@ -427,6 +428,7 @@ async fn a_wait_reads_only_while_one_of_its_polls_is_out() {
         asked: Asked::Copies(BTreeSet::from([copy(1)])),
         satisfied: BTreeSet::new(),
         budget_ms: 60_000,
+        proxies: BTreeSet::new(),
     };
 
     let [(token, heard)] = waits
@@ -488,6 +490,7 @@ async fn a_wait_idle_past_its_lifetime_starts_over() {
         asked: Asked::Copies(BTreeSet::from([copy(1)])),
         satisfied: BTreeSet::new(),
         budget_ms: 60_000,
+        proxies: BTreeSet::new(),
     };
 
     let [(token, _)] = waits
@@ -520,6 +523,7 @@ async fn a_poll_dropped_before_it_returns_ends_its_wait_and_its_read() {
         asked: Asked::Copies(BTreeSet::from([copy(1)])),
         satisfied: BTreeSet::new(),
         budget_ms: 60_000,
+        proxies: BTreeSet::new(),
     };
 
     let proxies = [proxy];
@@ -546,6 +550,7 @@ async fn proxies_answering_different_copies_are_read_again_while_the_wait_lasts(
         asked: Asked::Copies(BTreeSet::from([copy(1), copy(2)])),
         satisfied: BTreeSet::new(),
         budget_ms: 60_000,
+        proxies: BTreeSet::new(),
     };
     let [(token, _)] = waits
         .read(
@@ -595,6 +600,7 @@ async fn a_question_s_budget_bounds_its_reads() {
         asked: Asked::Copies(BTreeSet::from([copy(1)])),
         satisfied: BTreeSet::new(),
         budget_ms: 300,
+        proxies: BTreeSet::new(),
     };
 
     let [(_, heard)] = waits

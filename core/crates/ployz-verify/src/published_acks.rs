@@ -18,7 +18,7 @@ use ployz_core::{
 };
 use ployz_decide::{
     caddy_load::RouteEvidence,
-    fenced_skip::{PlannedCopies, retries_cover},
+    fenced_skip::{PlannedCopies, fenced_retry_has_nothing_stale},
 };
 use stateright::{Model, Property};
 
@@ -185,6 +185,8 @@ pub(crate) const DEPENDENT_SEES_NEW: &str =
     "a dependent starts only once its target's view lists the new copy In";
 pub(crate) const LAST_IN_FRESH: &str =
     "LastIn lets an Out through only on answers read after the Out was asked";
+pub(crate) const RETRIES_ON_NEW_EVIDENCE: &str =
+    "an Out LastIn refused for its routes is sent again only once LastIn's answers changed";
 pub(crate) const FENCED_SKIP_KNOWN: &str = "when the run stops the old copy without its unlisting, no proxy the skip didn't see Down routes a copy the plan never saw";
 
 const REMOVAL_FINISHES: &str = "a Deploy that removes the hostname finishes";
@@ -212,9 +214,8 @@ pub(crate) enum Mutation {
     UnsureAsNew,
     CountsAnyRead,
     SkipTrustsUnknownCopies,
-    /// LastIn keeps the reads it had before the Out was asked, as a reader kept per copy
-    /// would.
     LastInReusesEarlierReads,
+    RetriesOnUnchangedEvidence,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -427,6 +428,7 @@ pub(crate) struct Broke {
     dependent_early: bool,
     fenced_unknown: bool,
     last_in_stale: bool,
+    blind_retry: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -453,7 +455,12 @@ pub(crate) struct State {
     dependent_started: bool,
     late_set_aside: bool,
     rejoined_dialing: bool,
+    refused_on: Option<Evidence>,
 }
+
+/// What LastIn read of each proxy for the new copy: `None` for a proxy Down, else its
+/// answer, if one counts.
+type Evidence = [Option<Option<Option<Routed>>>; PROXIES];
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -828,6 +835,24 @@ impl PublishedAcks {
             .is_none()
     }
 
+    /// LastIn's sibling checks pass, so a refusal is for the new copy's routes.
+    fn siblings_confirmed(self, state: &State) -> bool {
+        state.view(OWNER).copy(NEW).is_in()
+            && state.copy(NEW).is_in()
+            && !state.is_down(ProxyAt::P2)
+            && self.question(state, Reader::LastIn).is_some()
+    }
+
+    fn last_in_evidence(self, state: &State) -> Evidence {
+        let new = container_id(NEW);
+        ProxyAt::ALL.map(|proxy| {
+            (!state.is_down(proxy)).then(|| {
+                self.heard(state, Reader::LastIn, proxy)
+                    .map(|routed| routed.get(&new).copied())
+            })
+        })
+    }
+
     fn last_in_allows(self, state: &State) -> bool {
         self.new_copy_holds(state, Reader::LastIn)
     }
@@ -847,7 +872,7 @@ impl PublishedAcks {
         if self.mutated(Mutation::SkipTrustsUnknownCopies) {
             brought_in.extend(read.routes.values().flatten().flat_map(BTreeMap::keys));
         }
-        retries_cover(&read, &planned, &brought_in)
+        fenced_retry_has_nothing_stale(&read, &planned, &brought_in)
     }
 
     fn next_pass(state: &State, at: ProxyAt) -> Next {
@@ -1003,6 +1028,7 @@ impl PublishedAcks {
             dependent_started: false,
             late_set_aside: false,
             rejoined_dialing: false,
+            refused_on: None,
         }
     }
 
@@ -1063,12 +1089,22 @@ impl Model for PublishedAcks {
                 actions.push(Action::RouteNew);
             }
             Run::RoutedNew if self.owner_listed(state) => actions.push(Action::OwnerListed),
-            Run::OwnerListed => actions.push(Action::SendOut),
+            Run::OwnerListed
+                if self.mutated(Mutation::RetriesOnUnchangedEvidence)
+                    || state.refused_on != Some(self.last_in_evidence(state)) =>
+            {
+                actions.push(Action::SendOut);
+            }
             Run::Fencing => actions.push(Action::Fence),
             Run::SentOut if self.none_listed(state) => actions.push(Action::Unlisted),
             Run::Unlisted => actions.push(Action::Stop),
             Run::Stopped => actions.push(Action::Remove),
-            Run::BroughtIn | Run::RoutedNew | Run::SentOut | Run::Refused | Run::Removed => {}
+            Run::BroughtIn
+            | Run::RoutedNew
+            | Run::OwnerListed
+            | Run::SentOut
+            | Run::Refused
+            | Run::Removed => {}
         }
         if state.depended
             && !state.dependent_started
@@ -1196,6 +1232,10 @@ impl Model for PublishedAcks {
                         state.broke.spurious_last_in = true;
                     }
                     state.run = Run::Refused;
+                } else if self.siblings_confirmed(&state) {
+                    let evidence = self.last_in_evidence(&state);
+                    state.broke.blind_retry |= state.refused_on == Some(evidence);
+                    state.refused_on = Some(evidence);
                 } else {
                     return None;
                 }
@@ -1408,6 +1448,9 @@ impl Model for PublishedAcks {
                 !state.broke.fenced_unknown
             }),
             Property::always(LAST_IN_FRESH, |_, state: &State| !state.broke.last_in_stale),
+            Property::always(RETRIES_ON_NEW_EVIDENCE, |_, state: &State| {
+                !state.broke.blind_retry
+            }),
             Property::sometimes(LATE_READ_SET_ASIDE, |_, state: &State| state.late_set_aside),
         ];
         if self.fenced {
@@ -1796,6 +1839,14 @@ mod tests {
                 },
             ),
             G2_PUBLIC,
+        );
+    }
+
+    #[test]
+    fn a_refused_out_waits_for_new_answers() {
+        breaks(
+            mutated(Mutation::RetriesOnUnchangedEvidence, SHIPPED),
+            RETRIES_ON_NEW_EVIDENCE,
         );
     }
 

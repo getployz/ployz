@@ -329,6 +329,7 @@ struct Scripted {
     lagging: Mutex<BTreeMap<MachineId, usize>>,
     rowless: Mutex<BTreeMap<MachineId, usize>>,
     outs_asked: Mutex<usize>,
+    route_polls: Mutex<usize>,
     /// Route reads answer that the Machine list is not replicated in full.
     incomplete: bool,
     /// Once this move is applied, every route read fails.
@@ -409,6 +410,7 @@ impl Scripted {
             lagging: Mutex::new(BTreeMap::new()),
             rowless: Mutex::new(BTreeMap::new()),
             outs_asked: Mutex::new(0),
+            route_polls: Mutex::new(0),
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
@@ -481,6 +483,7 @@ impl Scripted {
         machine_id: Option<&MachineId>,
         questions: &[RouteQuestion],
     ) -> Result<LiveRoutesRead, RpcError> {
+        *self.route_polls.lock().unwrap() += 1;
         if self.read_latency {
             tokio::task::yield_now().await;
         }
@@ -943,10 +946,18 @@ impl Scripted {
                 .map(|outs| *outs -= 1)
                 .is_some();
             if !acked || rowless {
-                return Decision::Refused(refusal(
+                let mut refused = refusal(
                     ContainerRefusalReason::LastIn,
                     "no other In copy is routed by every live proxy",
-                ));
+                );
+                refused.last_in = Some(if rowless || live.is_empty() {
+                    ployz_core::LastInRefused::SiblingOwners
+                } else {
+                    ployz_core::LastInRefused::Routes {
+                        siblings: live.iter().copied().collect(),
+                    }
+                });
+                return Decision::Refused(refused);
             }
         }
         Decision::Write(to)
@@ -1378,6 +1389,7 @@ fn refusal(reason: ContainerRefusalReason, message: &str) -> ContainerRefusal {
         reason,
         message: message.into(),
         capability: None,
+        last_in: None,
     }
 }
 
@@ -2453,9 +2465,16 @@ async fn an_out_answered_after_its_deadline_is_given_up_at_the_deadline() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_out_is_resent_only_once_the_owner_reads_another_copy_routed() {
+async fn an_out_refused_for_routes_is_resent_once_reads_after_it_show_a_sibling_routed() {
     let (owner, other_machine) = (machine('1'), machine('2'));
     let (old, other) = (container('a'), container('b'));
+    let client = Scripted {
+        acks: BTreeMap::from([(other_machine, Ack::After(5))]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&owner, &old, CopyRotation::In)
+    .with_copy(&other_machine, &other, CopyRotation::Pending);
+    client.record(other, |copy| copy.rotation = CopyRotation::In);
     let copy = crate::deploy::cleanup::Copy {
         machine_id: owner,
         service: api(),
@@ -2463,49 +2482,60 @@ async fn a_refused_out_is_resent_only_once_the_owner_reads_another_copy_routed()
         rotation: CopyRotation::In,
         publishes_hostname: true,
     };
-    for flips_in in [Some(Duration::from_secs(3)), None] {
-        let client = Scripted::new(Vec::new())
-            .with_copy(&owner, &old, CopyRotation::In)
-            .with_copy(&other_machine, &other, CopyRotation::Pending);
-        let deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
-        let flip = async {
-            if let Some(after) = flips_in {
-                tokio::time::sleep(after).await;
-                assert_eq!(
-                    *client.outs_asked.lock().unwrap(),
-                    1,
-                    "no resend before then"
-                );
-                client.record(other, |copy| copy.rotation = CopyRotation::In);
-            }
-        };
+    let deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
 
-        let cancellation = CancellationToken::new();
-        let (sent, ()) = tokio::join!(
-            crate::deploy::cleanup::send_out_retrying_last_in(
-                &client,
-                &copy,
-                &cancellation,
-                deadline,
-            ),
-            flip,
-        );
+    let sent = crate::deploy::cleanup::send_out_retrying_last_in(
+        &client,
+        &copy,
+        &CancellationToken::new(),
+        deadline,
+    )
+    .await;
 
-        match flips_in {
-            Some(_) => {
-                assert!(matches!(sent, Ok(Ok(_))), "{sent:?}");
-                assert_eq!(*client.outs_asked.lock().unwrap(), 2);
-            }
-            None => {
-                let Ok(Err(refusal)) = &sent else {
-                    panic!("the copy is left In: {sent:?}");
-                };
-                assert_eq!(refusal.reason, ContainerRefusalReason::LastIn);
-                assert_eq!(tokio::time::Instant::now(), deadline);
-                assert_eq!(*client.outs_asked.lock().unwrap(), 1);
-            }
-        }
-    }
+    assert!(matches!(sent, Ok(Ok(_))), "{sent:?}");
+    assert_eq!(
+        *client.outs_asked.lock().unwrap(),
+        2,
+        "one refusal, then one Out once a proxy's answer changed"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_out_refused_for_its_siblings_backs_off_without_reading_routes() {
+    let (owner, other_machine) = (machine('1'), machine('2'));
+    let (old, other) = (container('a'), container('b'));
+    let client = Scripted::new(Vec::new())
+        .with_copy(&owner, &old, CopyRotation::In)
+        .with_copy(&other_machine, &other, CopyRotation::Pending);
+    let copy = crate::deploy::cleanup::Copy {
+        machine_id: owner,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_secs(60);
+
+    let sent = crate::deploy::cleanup::send_out_retrying_last_in(
+        &client,
+        &copy,
+        &CancellationToken::new(),
+        deadline,
+    )
+    .await;
+
+    let Ok(Err(refusal)) = &sent else {
+        panic!("the copy is left In: {sent:?}");
+    };
+    assert_eq!(refusal.reason, ContainerRefusalReason::LastIn);
+    assert_eq!(tokio::time::Instant::now(), deadline);
+    assert_eq!(*client.route_polls.lock().unwrap(), 0);
+    let outs = *client.outs_asked.lock().unwrap();
+    assert!(
+        (7..=11).contains(&outs),
+        "1 s doubling to 16 s, each jittered down by up to half, sends 7 to 11 Outs in a minute: {outs}"
+    );
 }
 
 #[test]

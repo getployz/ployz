@@ -660,6 +660,7 @@ impl Waits {
             asked,
             satisfied: BTreeSet::new(),
             budget_ms: millis(READ_BOUND),
+            proxies: BTreeSet::new(),
         };
         let readers = self.start(vec![question], proxies);
         let _polling = self.polling(&readers);
@@ -774,7 +775,7 @@ impl Waits {
         &self,
         kept: &mut Kept,
         question: RouteQuestion,
-        proxies: &[Proxy],
+        roster: &[Proxy],
         now: Instant,
     ) -> u64 {
         let RouteQuestion {
@@ -783,7 +784,13 @@ impl Waits {
             asked,
             satisfied,
             budget_ms,
+            proxies: targeted,
         } = question;
+        let proxies: Vec<Proxy> = roster
+            .iter()
+            .filter(|proxy| targeted.is_empty() || targeted.contains(&proxy.id))
+            .copied()
+            .collect();
         let until = now + Duration::from_millis(u64::from(budget_ms)).min(BUDGET);
         let reused = token
             .filter(|token| token.observer == self.observer)

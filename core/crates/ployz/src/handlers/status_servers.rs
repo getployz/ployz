@@ -267,6 +267,7 @@ async fn observe(
                     ),
                     satisfied: BTreeSet::new(),
                     budget_ms: crate::deploy::cleanup::budget(ROUTE_WITHIN),
+                    proxies: BTreeSet::new(),
                 })
                 .collect();
             let read = client

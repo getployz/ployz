@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 use super::error::{RpcError, RpcErrorCode};
@@ -548,6 +548,20 @@ pub struct ContainerRefusal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub capability: Option<String>,
+    /// Which check a [`ContainerRefusalReason::LastIn`] refusal failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_in: Option<LastInRefused>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "check")]
+pub enum LastInRefused {
+    /// Each of these siblings is In on its owner, but no proxy roster confirmed one of
+    /// them routed everywhere.
+    Routes { siblings: BTreeSet<ContainerId> },
+    /// No sibling's owner confirmed it In, serving and not leaving.
+    SiblingOwners,
 }
 
 impl ContainerRefusal {

@@ -67,6 +67,7 @@ fn question(service: &QualifiedService) -> RouteQuestion {
         asked: Asked::Every,
         satisfied: BTreeSet::new(),
         budget_ms: 0,
+        proxies: BTreeSet::new(),
     }
 }
 

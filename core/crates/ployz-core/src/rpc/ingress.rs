@@ -120,6 +120,10 @@ pub struct RouteQuestion {
     /// How long the wait has left. The observer reads proxies for it only while a
     /// question of it is in flight, and never past this.
     pub budget_ms: u32,
+    /// The Machines whose proxies to read and report, Down or not. Empty reads the
+    /// observer's roster.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub proxies: BTreeSet<MachineId>,
 }
 
 /// Ask the target Machine to read each live proxy's own answer to each question, under

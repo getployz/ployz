@@ -331,6 +331,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                         asked: Asked::Every,
                         satisfied: BTreeSet::new(),
                         budget_ms: 0,
+                        proxies: BTreeSet::new(),
                     }],
                     within_ms: 0,
                 },

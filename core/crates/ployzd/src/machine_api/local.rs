@@ -1011,11 +1011,20 @@ impl MachineRpc for MachineService {
             Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
-        let listed: Vec<_> = listed(&membership.ackers).collect();
+        let roster: BTreeSet<_> = listed(&membership.ackers)
+            .chain(membership.down.iter().copied())
+            .collect();
         let services: Vec<_> = request
             .questions
             .iter()
-            .map(|question| question.service.clone())
+            .map(|question| {
+                let listed = if question.proxies.is_empty() {
+                    roster.clone()
+                } else {
+                    question.proxies.clone()
+                };
+                (question.service.clone(), listed)
+            })
             .collect();
         let heard = waits
             .read(
@@ -1027,7 +1036,7 @@ impl MachineRpc for MachineService {
         let answers = heard
             .into_iter()
             .zip(services)
-            .map(|((token, mut heard), service)| RouteAnswer {
+            .map(|((token, mut heard), (service, listed))| RouteAnswer {
                 token,
                 routes: listed
                     .iter()

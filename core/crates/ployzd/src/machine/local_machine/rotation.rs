@@ -17,7 +17,7 @@ use futures_util::{TryFutureExt, future::join_all};
 use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, MachineId,
+    CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, LastInRefused, MachineId,
     QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
@@ -786,13 +786,15 @@ impl LocalMachine {
             format!(" ({})", doubts.join("; "))
         };
         if siblings.is_empty() {
-            return Ok(Some(refuse(
+            let mut refusal = refuse(
                 ContainerRefusalReason::LastIn,
                 format!(
                     "no other copy of {} is In and routed{why}; send allow_empty to empty the Service",
                     copy.service
                 ),
-            )));
+            );
+            refusal.last_in = Some(LastInRefused::SiblingOwners);
+            return Ok(Some(refusal));
         }
         if none_must_ack {
             return Ok(None);
@@ -817,13 +819,17 @@ impl LocalMachine {
         } else {
             format!("not confirmed by {}", unacked.join(", "))
         };
-        Ok(Some(refuse(
+        let mut refusal = refuse(
             ContainerRefusalReason::LastIn,
             format!(
                 "no other In copy of {} is routed by every live proxy: {waiting}{why}",
                 copy.service
             ),
-        )))
+        );
+        refusal.last_in = Some(LastInRefused::Routes {
+            siblings: siblings.into_iter().collect(),
+        });
+        Ok(Some(refusal))
     }
 
     async fn serves_here(&self, container: ContainerId) -> bool {

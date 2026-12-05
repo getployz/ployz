@@ -1387,9 +1387,10 @@ impl<'a> PlanFacts<'a> {
             asked: ployz_core::Asked::Every,
             satisfied: BTreeSet::new(),
             budget_ms: cleanup::budget(cleanup::ROUTE_WITHIN),
+            proxies: BTreeSet::new(),
         };
         match client.read_routes(observer, &question).await {
-            Ok(read) if cleanup::retries_cover(&read, planned, brought_in) => {
+            Ok(read) if cleanup::fenced_retry_has_nothing_stale(&read, planned, brought_in) => {
                 cleanup::ProxyWait::Skip
             }
             Ok(_) | Err(_) => cleanup::ProxyWait::UntilUnlisted,

@@ -517,6 +517,7 @@ impl Fleet {
                 asked: Asked::Every,
                 satisfied: BTreeSet::new(),
                 budget_ms: 5_000,
+                proxies: BTreeSet::new(),
             }],
             within_ms: 5_000,
         });
@@ -967,6 +968,13 @@ fn refused(reply: &EnsuredContainer, reason: ContainerRefusalReason) -> &str {
     &refusal.message
 }
 
+fn last_in_refused(reply: &EnsuredContainer) -> Option<&ployz_core::LastInRefused> {
+    let EnsuredContainer::Refused { refusal, .. } = reply else {
+        panic!("expected a refusal, got {reply:?}");
+    };
+    refusal.last_in.as_ref()
+}
+
 // Lane 2.
 #[tokio::test]
 async fn out_with_an_acked_sibling() {
@@ -994,6 +1002,10 @@ async fn out_of_the_last_in_copy() {
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
 
     refused(&reply, ContainerRefusalReason::LastIn);
+    assert_eq!(
+        last_in_refused(&reply),
+        Some(&ployz_core::LastInRefused::SiblingOwners)
+    );
     assert_eq!(rotation_of(&reply), CopyRotation::In);
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
@@ -1026,6 +1038,12 @@ async fn out_while_a_proxy_has_not_acked() {
     let message = refused(&reply, ContainerRefusalReason::LastIn);
     assert!(message.contains("machine-3"), "{message}");
     assert!(!message.contains("machine-1"), "{message}");
+    assert_eq!(
+        last_in_refused(&reply),
+        Some(&ployz_core::LastInRefused::Routes {
+            siblings: BTreeSet::from([b]),
+        })
+    );
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
@@ -1047,7 +1065,7 @@ async fn out_while_the_unacked_proxy_is_down() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
     let routes = fleet.read_routes(1, &api).await;
     assert_eq!(routes.down, BTreeSet::from([fleet.id(2)]));
-    assert!(!routes.routes.contains_key(&fleet.id(2)), "{routes:?}");
+    assert_eq!(routes.routes.get(&fleet.id(2)), Some(&None), "{routes:?}");
 }
 
 // Lane 7.
@@ -2378,15 +2396,23 @@ mod rotation_commands {
         assert_eq!(routes.down, BTreeSet::from([fleet.id(2)]));
         assert_eq!(
             routes.routes,
-            BTreeMap::from([(fleet.id(0), None), (fleet.id(1), None)]),
-            "a live Machine whose proxy didn't answer is listed unanswered"
+            BTreeMap::from([
+                (fleet.id(0), None),
+                (fleet.id(1), None),
+                (fleet.id(2), None)
+            ]),
+            "a Machine whose proxy didn't answer is listed unanswered, Down or not"
         );
         assert!(routes.complete);
         let other = fleet.read_routes(0, &service("web")).await;
         assert_eq!(
             other.routes,
-            BTreeMap::from([(fleet.id(0), None), (fleet.id(1), None)]),
-            "every live Machine is listed, with no row read"
+            BTreeMap::from([
+                (fleet.id(0), None),
+                (fleet.id(1), None),
+                (fleet.id(2), None)
+            ]),
+            "every Machine is listed, with no row read"
         );
     }
 

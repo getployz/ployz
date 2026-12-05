@@ -187,6 +187,7 @@ impl CopyLifecycle for Cluster {
                             reason: ContainerRefusalReason::LastIn,
                             message: "it is the last copy in rotation".into(),
                             capability: None,
+                            last_in: None,
                         },
                     });
                 }

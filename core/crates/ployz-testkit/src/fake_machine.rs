@@ -126,7 +126,18 @@ pub fn live_routes(
                 observer: 0,
                 reader,
             },
-            routes: routes(&question.service)
+            routes: question
+                .proxies
+                .iter()
+                .map(|machine| (*machine, None))
+                .chain(
+                    routes(&question.service)
+                        .into_iter()
+                        .filter(|(machine, _)| {
+                            question.proxies.is_empty() || question.proxies.contains(machine)
+                        }),
+                )
+                .collect::<BTreeMap<_, _>>()
                 .into_iter()
                 .map(|(machine, listed)| {
                     let routed = listed.map(|listed| {

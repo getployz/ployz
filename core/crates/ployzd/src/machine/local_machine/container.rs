@@ -1691,6 +1691,7 @@ impl LocalMachine {
                     reason: ContainerRefusalReason::InvalidIngress,
                     message: "upgrade the ployz CLI to change this Server's Ingress Proxy".into(),
                     capability,
+                    last_in: None,
                 },
             });
         }
@@ -1750,6 +1751,7 @@ impl LocalMachine {
                             "{message}; upgrade the ployz CLI to change this Server's Ingress Proxy"
                         ),
                         capability,
+                        last_in: None,
                     },
                 })
             }
@@ -3197,6 +3199,7 @@ fn refuse(reason: ContainerRefusalReason, message: impl Into<String>) -> Contain
         reason,
         message: message.into(),
         capability: None,
+        last_in: None,
     }
 }
 
@@ -3265,6 +3268,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
                 reason: ContainerRefusalReason::InvalidIngress,
                 message: ployz_core::error_chain::inline(&error),
                 capability: Some(ployz_core::SET_INGRESS_DOORS_CAPABILITY.to_owned()),
+                last_in: None,
             });
         }
         Error::Docker(

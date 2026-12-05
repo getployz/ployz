@@ -6,9 +6,9 @@ use ployz_core::{
     AnonymousVolumes, Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
     CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HandoffOutcome, HandoffsRestored,
-    HealthVerdict, MachineId, QualifiedService, RestoreStep, RouteQuestion, Routed, RoutesRead,
-    RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions, Unacked, routes_all,
-    routes_none,
+    HealthVerdict, LastInRefused, MachineId, QualifiedService, RestoreStep, RouteQuestion, Routed,
+    RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
+    routes_all, routes_none,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -18,10 +18,12 @@ use tokio_util::sync::CancellationToken;
 use super::CopyLifecycle;
 use super::machine_calls::Observer;
 use ployz_core::error_chain::{then_sentence, with_reason};
-pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, retries_cover};
+pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, fenced_retry_has_nothing_stale};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
 pub(crate) const ROUTE_WITHIN: Duration = Duration::from_secs(5);
+const LAST_IN_BACKOFF: Duration = Duration::from_secs(1);
+const LAST_IN_BACKOFF_CAP: Duration = Duration::from_secs(16);
 
 pub(crate) fn budget(left: Duration) -> u32 {
     u32::try_from(left.as_millis()).unwrap_or(u32::MAX)
@@ -349,6 +351,7 @@ async fn wait_routes<C: CopyLifecycle>(
         asked: Asked::Copies(copies.clone()),
         satisfied: BTreeSet::new(),
         budget_ms: budget(deadline.saturating_duration_since(Instant::now())),
+        proxies: BTreeSet::new(),
     };
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
@@ -357,9 +360,10 @@ async fn wait_routes<C: CopyLifecycle>(
         let asked = Instant::now();
         question.budget_ms = budget(deadline.saturating_duration_since(asked));
         let read = tokio::select! {
-            read = client.poll_routes(observer, &question) => read,
+            biased;
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
             () = tokio::time::sleep_until(deadline) => return heard.out_of_time(),
+            read = client.poll_routes(observer, &question) => read,
         };
         let read = match read {
             Ok(read) => read,
@@ -716,6 +720,7 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
         ))
         .reply_lost_from(&copy.machine_id)
     };
+    let mut backoff = LAST_IN_BACKOFF;
     loop {
         let sent = tokio::select! {
             biased;
@@ -729,83 +734,84 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
             Ok(sent) => return Ok(Ok(sent)),
             Err(refusal) => refusal,
         };
-        if refusal.reason != ContainerRefusalReason::LastIn
-            || !routed_elsewhere(client, copy, cancellation, deadline).await
-        {
+        let retry = match (&refusal.reason, &refusal.last_in) {
+            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings })) => {
+                routed_elsewhere(client, copy, siblings, cancellation, deadline).await
+            }
+            (ContainerRefusalReason::LastIn, _) => {
+                let wait = backoff.mul_f64(0.5 + fastrand::f64() / 2.0);
+                backoff = (backoff * 2).min(LAST_IN_BACKOFF_CAP);
+                tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => false,
+                    () = tokio::time::sleep_until(deadline) => false,
+                    () = tokio::time::sleep(wait) => true,
+                }
+            }
+            _ => false,
+        };
+        if !retry {
             return Ok(Err(refusal));
         }
     }
 }
 
-/// Waits on `copy`'s owner until reads it sends from now on show another copy of its
-/// Service routed In by every proxy it lists and doesn't report Down. False at the
-/// deadline or on cancellation.
 async fn routed_elsewhere<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
+    siblings: &BTreeSet<ContainerId>,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> bool {
     let mut question = RouteQuestion {
         token: None,
         service: copy.service.clone(),
-        asked: Asked::Every,
+        asked: Asked::Copies(siblings.clone()),
         satisfied: BTreeSet::new(),
         budget_ms: 0,
+        proxies: BTreeSet::new(),
     };
     let mut asked = Instant::now();
     loop {
         tokio::select! {
-            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
+            biased;
             () = cancellation.cancelled() => return false,
             () = tokio::time::sleep_until(deadline) => return false,
+            () = tokio::time::sleep_until(asked + ACK_POLL) => {}
         }
         asked = Instant::now();
         question.budget_ms = budget(deadline.saturating_duration_since(asked));
         let read = tokio::select! {
-            read = client.poll_routes(Observer::Machine(copy.machine_id), &question) => read,
+            biased;
             () = cancellation.cancelled() => return false,
             () = tokio::time::sleep_until(deadline) => return false,
+            read = client.poll_routes(Observer::Machine(copy.machine_id), &question) => read,
         };
         if let Ok(read) = read {
             question.token = read.token;
-            let routing = |routed: &BTreeMap<ContainerId, Routed>| {
-                routed
-                    .iter()
-                    .any(|(other, routed)| *other != copy.container_id && *routed == Routed::In)
-            };
             question.satisfied = read
                 .routes
                 .iter()
-                .filter(|(_, routed)| routed.as_ref().is_some_and(routing))
+                .filter(|(_, routed)| {
+                    routed.as_ref().is_some_and(|routed| {
+                        siblings
+                            .iter()
+                            .any(|sibling| routed.get(sibling) == Some(&Routed::In))
+                    })
+                })
                 .map(|(machine, _)| *machine)
                 .collect();
-            if in_on_every_proxy(&read, &copy.container_id) {
+            if read.complete
+                && siblings.iter().any(|sibling| {
+                    read.unacked(|routed| routed.get(sibling) == Some(&Routed::In))
+                        .next()
+                        .is_none()
+                })
+            {
                 return true;
             }
         }
     }
-}
-
-fn in_on_every_proxy(read: &RoutesRead, leaving: &ContainerId) -> bool {
-    let live: Vec<_> = read
-        .routes
-        .iter()
-        .filter(|(machine, _)| !read.down.contains(*machine))
-        .map(|(_, routed)| routed.as_ref())
-        .collect();
-    read.complete
-        && !live.is_empty()
-        && live
-            .iter()
-            .flatten()
-            .flat_map(|routed| routed.keys())
-            .any(|other| {
-                other != leaving
-                    && live.iter().all(|routed| {
-                        routed.is_some_and(|routed| routed.get(other) == Some(&Routed::In))
-                    })
-            })
 }
 
 /// Why `copy`'s owner never read the new copies listed. Nothing was asked of `copy`.

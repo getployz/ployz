@@ -7518,6 +7518,7 @@ mod read_live_routes {
                 asked: Asked::Every,
                 satisfied: BTreeSet::new(),
                 budget_ms: 5_000,
+                proxies: BTreeSet::new(),
             }],
             within_ms: 5_000,
         });

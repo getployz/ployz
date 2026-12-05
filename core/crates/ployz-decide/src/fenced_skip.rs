@@ -9,12 +9,8 @@ pub struct PlannedCopies {
     pub in_snapshot: BTreeSet<ContainerId>,
 }
 
-/// Whether every live proxy's routes for the whole Service, read with
-/// [`ployz_core::Asked::Every`], leave a fenced retry nothing stale to drain. A proxy
-/// unanswered, unknown or maybe routing a copy leaves it something, and so does one routing
-/// a copy the plan never saw, whose address no one fences.
 #[must_use]
-pub fn retries_cover(
+pub fn fenced_retry_has_nothing_stale(
     read: &RoutesRead,
     planned: &PlannedCopies,
     brought_in: &BTreeSet<ContainerId>,

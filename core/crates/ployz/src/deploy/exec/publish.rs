@@ -359,7 +359,13 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     OldCopy::Observed(copy) => copy,
                     OldCopy::Missing(container_id) => {
                         if !shared.plan.publishes_hostname(&container_id)
-                            || unrouted(client, &machine_id, service, &container_id).await
+                            || owner_sees_no_proxy_routing(
+                                client,
+                                &machine_id,
+                                service,
+                                &container_id,
+                            )
+                            .await
                         {
                             checked.missing += 1;
                         } else {
@@ -591,9 +597,7 @@ struct Checked {
     missing: usize,
 }
 
-/// Whether every proxy the owner's route read lists answered that it routes none of a
-/// copy the owner no longer knows. A Machine can lose a copy's record while a stale proxy still routes it.
-pub(super) async fn unrouted<C: MachineOperations>(
+pub(super) async fn owner_sees_no_proxy_routing<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
     service: &QualifiedService,
@@ -620,6 +624,7 @@ fn asking(service: &QualifiedService, copies: &BTreeSet<ContainerId>) -> RouteQu
         asked: Asked::Copies(copies.clone()),
         satisfied: BTreeSet::new(),
         budget_ms: cleanup::budget(cleanup::ROUTE_WITHIN),
+        proxies: BTreeSet::new(),
     }
 }
 
@@ -658,10 +663,6 @@ fn retiring(
     }
 }
 
-/// Of `gaps`, the Servers whose stale proxy may still route `copy`: one the owner's
-/// route read omits, hears routing the copy, or doesn't hear from without reporting it
-/// Down, or any when the read failed. None when there are none: those proxies' last routes
-/// already leave the copy out, so it drains as it would without a gap.
 pub(super) async fn gaps_still_routing<C: MachineOperations>(
     client: &C,
     copy: &cleanup::Copy,
@@ -670,20 +671,24 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     if !copy.publishes_hostname {
         return None;
     }
+    let gaps: BTreeSet<MachineId> = gaps.into_iter().collect();
+    let question = RouteQuestion {
+        proxies: gaps.clone(),
+        ..asking(&copy.service, &BTreeSet::from([copy.container_id]))
+    };
     let read = client
-        .read_routes(
-            Observer::Machine(copy.machine_id),
-            &asking(&copy.service, &BTreeSet::from([copy.container_id])),
-        )
+        .read_routes(Observer::Machine(copy.machine_id), &question)
         .await
         .ok();
     let routing: Vec<MachineId> = gaps
         .into_iter()
         .filter(|gap| {
-            read.as_ref().is_none_or(|read| match read.routes.get(gap) {
-                None => true,
-                Some(None) => !read.down.contains(gap),
-                Some(Some(routed)) => routed.contains_key(&copy.container_id),
+            read.as_ref().is_none_or(|read| {
+                read.routes.get(gap).is_none_or(|routed| {
+                    routed
+                        .as_ref()
+                        .is_none_or(|routed| routed.contains_key(&copy.container_id))
+                })
             })
         })
         .collect();
