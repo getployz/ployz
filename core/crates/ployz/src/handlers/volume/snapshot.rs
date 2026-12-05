@@ -277,24 +277,42 @@ pub(in crate::handlers) fn rollback(
             }
         };
         let step = restore_step(&signer, cluster, &staged, (writer.id, point.guid, at))?;
-        writer
-            .client
-            .call_shared::<op::SeedCopy>(
-                ployz_core::SeedCopyRequest {
-                    seed: ployz_core::SeedVolumeRequest {
-                        name: staged.source.clone(),
-                        into: staged.into.clone(),
-                        guid: point.guid,
-                        r#gen: None,
-                    },
-                    step: step.clone(),
-                },
-                Call::once()
-                    .to(&MachineTarget::from(&writer.id))
-                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-            )
-            .await
-            .map_err(crate::connect::rpc_error)?;
+        let request = ployz_core::SeedCopyRequest {
+            seed: ployz_core::SeedVolumeRequest {
+                name: staged.source.clone(),
+                into: staged.into.clone(),
+                guid: point.guid,
+                r#gen: None,
+            },
+            step: step.clone(),
+        };
+        // The copy lands only on a call that finds it complete, so the same step is sent
+        // until the new Volume is a root. Sent again past its window, it only finishes the
+        // copy underway.
+        loop {
+            let seeded = writer
+                .client
+                .call_shared::<op::SeedCopy>(
+                    request.clone(),
+                    Call::once()
+                        .to(&MachineTarget::from(&writer.id))
+                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)?;
+            match seeded.copy {
+                Some(VolumeCopy::Root { .. }) => break,
+                Some(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+                None => {
+                    return Err(Error::coded(
+                        RpcErrorCode::Unavailable,
+                        format!(
+                            "{server} no longer holds the copy of {volume}. Roll back again."
+                        ),
+                    ));
+                }
+            }
+        }
         store.write(&ployz_store::RecordRestore { environment, step })?;
         Ok::<_, Error>(staged.name)
     })?;
