@@ -51,7 +51,10 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             .handed_volumes
             .get(&(*machine_id, run.clone()))
             .map_or(&[][..], Vec::as_slice);
-        if let Err(why) = super::hand_over::bring_home(client, *machine_id, run, volumes).await {
+        let this_run =
+            |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| passed.run == *run;
+        if let Err(why) = super::hand_over::bring_home(client, *machine_id, this_run, volumes).await
+        {
             return Err(ployz_core::RpcError::new(
                 ployz_core::RpcErrorCode::Unavailable,
                 format!(
