@@ -23,7 +23,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 ### DEP-03 Review changes in Details and deploy them from the dashboard
 - **Surface:** dashboard
 - **Reach:** bottom bar **Details** → type a **Message (optional)** → **Deploy changes**; or **Deploy** in the bar to skip the review
-- **Proof:** the new Deployment's page opens with heading `#N · <message>`; **Deployments** lists the row; with SERVERS=1 the bar shows **Deployed** for a few seconds and the canvas cards lose their pink fields; a member in a Protected Environment sees **Request deploy** instead
+- **Proof:** the new Deployment's page opens with heading `#N · <message>`; **Deployments** lists the row; with SERVERS=1 the bar shows **Deployed** for a few seconds and the canvas cards lose their pink fields; a member sees **Deploy** too
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud (SERVERS=1)
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** Cloud→Server: against an all-0.3.19 Cluster the deploy goes unsigned and applies
@@ -451,10 +451,10 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Compat:** none
 - **Docs:** deploy/github.md#add-a-service-from-a-repository
 
-### DEP-51 Choose the Git branch and protect who changes it
+### DEP-51 Choose the Git branch
 - **Surface:** dashboard
-- **Reach:** **Settings → Source → Branch** pencil → pick `feature`; as a member in a Protected Environment try the same
-- **Proof:** the change stages and the next deploy builds the `feature` head commit; the member can't change it; a deleted branch fails with `The source branch no longer exists.`
+- **Reach:** **Settings → Source → Branch** pencil → pick `feature`
+- **Proof:** the change stages and the next deploy builds the `feature` head commit; a deleted branch fails with `The source branch no longer exists.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1
 - **Compat:** none

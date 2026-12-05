@@ -415,8 +415,8 @@ A server checks these itself, whoever asks. Ployz Cloud carries a signature but 
 These need no signature, from the dashboard or the CLI: restarting, stopping and starting a
 service that already runs, deleting a service, a volume or an environment, removing or
 forgetting a server, upgrading along a Release Channel, and mirroring, syncing, restoring or
-resizing a volume. Each still asks what it asked before: a yes, or, in a
-[Protected Environment](../environments/environments.md), an owner or admin.
+resizing a volume. Each still asks what it asked before: your yes, or, for an agent, what the
+[approval settings](../account/permissions.md#choose-what-asks-first) say.
 
 `ployz volume move` needs no signature either, unless the volume's service runs in a region and
 the move leaves it. See [Move a volume](../services/move-a-volume.md).
@@ -494,8 +494,8 @@ error: Server web-2 runs `shop-production/metrics` on every Server, and draining
 [Move that service off `deploy.mode: global`](../troubleshooting/servers.md#move-a-service-off-deploymode-global),
 then drain again.
 
-An agent's drain waits for you to approve it on a link, and so does an agent turning a server's
-services off.
+An agent can drain a server, or turn its services off, without asking: a drain moves services,
+it doesn't remove them.
 
 Ployz Cloud won't start a drain until it hears the server answer, since a server that doesn't
 answer may run a service it hasn't reported. It waits up to 20 seconds, both when you confirm and
@@ -1201,7 +1201,8 @@ ones that are gone, then remove the server again.
 
 Removing your last server goes through Ployz Cloud, which asks yes or no first (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)). An
-agent can't remove or forget a server through Ployz Cloud. An
+agent's removal or forget waits for a person, unless the organization's
+[**Server removals**](../account/permissions.md#choose-what-asks-first) is **Allow**. An
 [agent sandbox](../account/try-without-an-account.md) that no person has claimed yet doesn't ask,
 since no one could answer. One yes removes the server once, and a yes to a forget doesn't cover a
 removal.

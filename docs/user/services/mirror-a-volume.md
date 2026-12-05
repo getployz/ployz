@@ -94,11 +94,6 @@ Add `--if-old-copy` to delete it only while it is still an old copy. Every clean
 prints for an old copy includes it. A mirror that is the volume's only copy left is removed only
 with `--confirm data`, because its data goes with it.
 
-In a [Protected environment](../environments/environments.md#protect-an-environment),
-`ployz volume mirror rm` from a member, or from a token or an agent without
-`environments:protect`, waits for an owner or admin to approve it. Adding a mirror and syncing
-don't ask.
-
 ## Good to know
 
 - **A mirror isn't an offsite backup.** It holds the data as of its last refresh, on another of

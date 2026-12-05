@@ -79,8 +79,8 @@ and `ployz discard @environment.region` drops it. In Ployz Cloud, the environmen
 counts it and **Details** lists it as **Region**, where you can discard it. To deploy it, run
 `ployz deploy` on an approved device: your servers refuse **Deploy** in the dashboard in this
 version of Ployz, see [Deploy from the dashboard](../deploy/deployments.md#deploy-from-the-dashboard). The
-[Ployz agent](../account/agent-sidebar.md) can stage a region too. Its deploy waits for your
-approval, which shows the region.
+[Ployz agent](../account/agent-sidebar.md) can stage a region too. When its deploy asks for your
+approval, the page shows the region.
 
 Ployz refuses a region none of your servers is in, and stages nothing:
 

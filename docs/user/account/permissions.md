@@ -1,11 +1,88 @@
 ---
 title: Permissions
-description: Who can do what in Ployz, and how to check it with ployz permissions. Roles, tokens, Protected environments and who says yes, in one place.
+description: Who says yes to what in Ployz. Agent deploys and destructive deploys ask first, your own deploys and CI keys don't, and some things only a person does.
 ---
 
-Three things decide what you can do in Ployz: your role, the token you use, and whether the
-environment is Protected. You get the smallest of the three. A token never does more than your
-role, and a Protected environment holds some changes back even from a token that could deploy.
+One rule decides who says yes in Ployz:
+
+- **Your own deploys don't ask.** Deploying is your yes.
+- **A CI key's deploys don't ask.** Making the key was the yes.
+- **An agent's deploys ask a person first**, and so does anything destructive an agent does.
+  Each environment can switch either to **Allow**.
+- **No key means ask.** A deploy your servers need signed, from someone with no key that covers
+  it, such as the Ployz agent, waits for a person's passkey on a link, whatever the settings say.
+- **Some things only a person does:** changing these settings, keys and device approvals,
+  members, GitHub connections, emptying Trash and permanent deletes. An agent that asks for one
+  is refused.
+- **Interruptions just run.** Draining or upgrading a server, and stopping or restarting a
+  service, never ask.
+
+Your role and your token still decide what you can do at all. The settings below decide only
+who says yes.
+
+## Choose what asks first
+
+Each environment has two settings, under its **Settings → Environment → Approvals**:
+
+| Row | Ask first (default) | Allow |
+| --- | --- | --- |
+| **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent deploys like you do. |
+| **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does here waits for a person. | The agent confirms what it destroys, then it runs. |
+
+A new environment starts with both on **Ask first**. Preview environments have them too.
+
+From the CLI, `ployz env asks` shows them, and its flags change them:
+
+```sh
+ployz env asks production
+ployz env asks staging --agent-deploys allow
+ployz env asks staging --destructive-deploys ask
+```
+
+Your organization has one more, **Server removals**, under **Organization → Permissions**. It covers
+an agent removing or forgetting a server, and it starts on **Ask first** too.
+
+Only an owner or admin can change these, and only as themselves. An agent or a key that tries is
+refused.
+
+## What counts as destructive
+
+A change is destructive when it:
+
+- removes a service or a volume;
+- restores a volume, which loses the writes made since that copy;
+- removes or forgets a server;
+- loses a volume's data or recent writes in any other way.
+
+Removing a domain, detaching a volume and stopping or restarting a service aren't destructive.
+
+## What still confirms
+
+The settings decide who says yes. They never drop the questions Ployz asks whoever runs the
+change:
+
+- In the dashboard, the dialog that lists what goes.
+- In a terminal, `y`, or `--yes` ahead of time.
+- When a deploy deletes a volume's data, the question that names each volume.
+- An agent allowed to destroy gets back what the change destroys, and repeats the call with the
+  yes Ployz handed it. If the change differs by then, nothing runs.
+
+See [Destructive actions ask first](organizations.md#destructive-actions-ask-first) for how
+each command asks.
+
+## Who counts as an agent
+
+- The [Ployz agent](agent-sidebar.md) in the dashboard.
+- An agent you [connected to Ployz Cloud](connect-an-agent.md), and `ployz mcp`.
+- Anything signed in with [`ployz login --agent`](../cli/overview.md#log-an-agent-in), always.
+- Your own `ployz` login run by a coding agent, when Ployz recognizes it.
+
+Ployz recognizes a coding agent by the variables its harness sets, such as `CLAUDECODE`,
+`CODEX_THREAD_ID` or `CURSOR_AGENT`, or by `AI_AGENT=<name>`. This is best effort: a program
+running as you can hide them. To be sure an agent's deploys ask, give it `ployz mcp` or an agent
+login. If one of these variables leaks into your own shell, set `AI_AGENT=0` there.
+
+A CI key counts as a CI key, whoever runs it.
 
 ## See what you can do
 
@@ -17,24 +94,18 @@ ployz permissions --as agent --project shop --env production
 ```
 
 ```text
-An agent acting as you, as owner, in shop/production (Protected):
-EFFECT                      ACTION                 PLACE   SOURCE
-✔ allow                     changes:deploy         -       built-in (role:changes:deploy)
-✔ allow                     servers:remove         -       built-in (role:servers:remove)
+An agent acting as you, as admin, in shop/production (Agent deploys: ask first, Destructive deploys: ask first):
+EFFECT                      ACTION                 SOURCE
+✔ allow                     changes:deploy         built-in (role:changes:deploy)
 ...
-allow; ask if it destroys   save                   -       built-in (change:default; agent:store if it destroys)
-ask                         deploy                 -       built-in (agent:deploy)
-allow; ask if it destroys   shut_down              -       built-in (change:default; agent:store if it destroys)
+ask                         deploy                 built-in (agent:deploys)
+allow; ask if it destroys   shut_down              built-in (change:default; agent:destroys if it destroys)
 ```
 
 Without `--env`, it answers for the organization. Add `--project` when several projects have an
-environment by that name. A change that gets a different answer when it destroys something, such
-as a deploy that drops a service, shows both: **allow; ask if it destroys**.
-
-Some actions aren't listed, because the answer depends on what they'd change, so Ployz answers
-when you run them: server, volume and service operations such as a drain or a restart, removing
-an environment or project, and cancelling a deploy. The permission each needs, such as
-`servers:operate` or `environment:delete`, is listed.
+environment by that name. A change that gets a different answer when it destroys something shows
+both: **allow; ask if it destroys**. An answer one of the settings decided shows `setting` as its
+source.
 
 Check one action before you run it, the way a script would:
 
@@ -49,53 +120,17 @@ as it came.
 
 See what someone else gets with `--as`:
 
-- `--as agent` shows an agent acting as you, such as one you connected with `ployz mcp login`.
-- `--as <token ID>` shows a token from **Organization → Tokens**. Owners and admins can check any token in
-  the organization; anyone else can check their own.
+- `--as agent` shows an agent acting as you.
+- `--as <token ID>` shows a token from **Organization → Tokens**. Owners and admins can check any
+  token in the organization; anyone else can check their own.
 
-## Set your organization's own rules
-
-Owners and admins can add rules on top of Ployz's built-in ones. A rule refuses a change, asks a
-person first, or allows it, for every environment or one, and for everyone or one kind of login:
-`full` (you, signed in), `agent`, or `ci` (a token). The changes are `deploy`, `retry`, `save`,
-`sync`, `remove`, `cancel` and `shut_down`. A token made for CI still counts as `ci` when an agent
-uses it.
-
-```sh
-ployz permissions ask deploy --env production --for agent
-ployz permissions deny remove --env production --for ci
-ployz permissions allow deploy --env staging --for agent
-ployz permissions rm <rule ID>
-```
-
-Or use **Organization → Settings → Permissions** in the dashboard. `ployz permissions` lists every
-rule with who set it and when, and each answer names the rule behind it. Both also list every
-Protected environment as a built-in Protected rule. You turn that one on and off in the
-environment's settings or with `ployz env protect`, not here.
-
-- **deny** refuses the change wherever it starts. A refusal beats asking first, and asking first
-  beats allowing.
-- **ask** makes the change wait for a person to approve it with a passkey. It works for `deploy`.
-  In the dashboard, your own click answers it.
-- **allow** lets an agent's change go ahead without asking you first. In a Protected environment
-  it lets an owner's or admin's agent, or their own `--for full` login, deploy without asking, while the person who set it is
-  still an owner or admin. It never lifts a member's ask there, a refusal, or what your role or a
-  token's grant leaves out.
-
-A `ployz deploy` with nobody to ask, such as one an agent runs, acts on these rules without
-prompting. An allow rule you set for `deploy` lets it deploy; Ployz's built-in allow alone, or a
-deploy that turns on automatic deploys, stops once and names `--yes`, so the agent continues or
-shows it to you first. An ask prints an approval link, and a deny stops naming the rule. `ployz deploy --dry-run --json`
-answers before anything runs. See [When nobody is there to answer](../cli/overview.md#when-nobody-is-there-to-answer).
-
-An agent or a token can't change these rules, and none of them can loosen what asks before keys,
-members or the rules themselves change.
+`ployz permissions` only shows and checks. To change what asks, use the settings above.
 
 ## Pick a role for each person
 
 Everyone in an organization is an **Owner**, **Admin** or **Member**. Members deploy, stage
-changes and approve requests. Admins also invite people, manage servers and delete projects.
-Owners also manage billing. The full table is under
+changes and approve requests. Admins also invite people, manage servers, delete projects and
+change what asks first. Owners also manage billing. The full table is under
 [Invite people](organizations.md#invite-people).
 
 When your role can't do something, Ployz says who can, such as "Only an owner or admin of this
@@ -105,54 +140,24 @@ Organization can do this."
 
 A CI key's token acts as the person who made it, narrowed to one job: it reads what they can
 read, and stages and deploys changes. When the key names one environment, it deploys only
-there. It can't take anything off your servers: a deploy that removes a service, volume or
-domain, or `ployz env shutdown`, needs a person. So does a deploy that
+there. Its deploys don't ask anyone.
+
+It can't take anything off your servers: a deploy that removes a service, volume or domain, or
+`ployz env shutdown`, needs a person. So does a deploy that
 [prunes](../deploy/deployments.md) a service running in the environment that the environment
 doesn't hold. Use `ployz deploy --no-prune` to keep it. Tokens made before CI keys keep the
 preset they were made with until they expire or you revoke them.
 
-Give CI a key for the environment it ships to, with `ployz key add --ci --env ENV`. Only an owner or
-admin can make one for a Protected environment. When an owner or admin makes a key for one
-environment, that's their approval for its deploys there, so they don't wait for anyone, Protected
-or not. The key shows **Deploys without approval** under **Organization → Tokens**, and
-`ployz permissions` lists the rule. It still can't destroy anything. See
-[Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect
-with [`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, and that token can't approve anything.
-
-## Protect production
-
-A Protected environment keeps its riskiest changes for owners and admins. Only they can connect a
-repository, change the deploy branch, turn protection off, or make a CI key for it. A new
-project's default environment starts Protected. See
-[Protect an environment](../environments/environments.md#protect-an-environment).
-
-A member can still deploy, stop and restart there. Each waits for an owner or admin who didn't ask.
-A CI key an owner or admin made for it deploys there without waiting.
-Anything else only an owner or admin can do is refused with **An owner or admin does this.**
-
-A merge into a Protected environment's deploy branch still deploys. Use GitHub branch protection to
-decide who can merge. See [Protected environments](../deploy/github.md#protected-environments).
-
-## Say yes to what removes something
-
-A change that would delete a service, volume or domain, remove a server or the organization, take
-a project or environment off your servers, or turn protection off shows what it removes first.
-
-- In a terminal, `ployz` asks yes or no, even with `--json`. Pass `--yes` to answer ahead. With
-  no terminal and no `--yes`, it changes nothing, exits 4 and names the command with `--yes`.
-- In the dashboard, confirming the dialog is your yes.
-- An agent's deploy, stop or restart comes back as a link. Open it, read what it does, and approve
-  or deny. Any other removal from an agent is refused with where a person does it.
-- A CI token can't say yes. A change through one that destroys something is refused: run it from
-  your own `ployz login`, or in Ployz Cloud.
-
-[Destructive actions ask first](organizations.md#destructive-actions-ask-first) has the full list.
+Give CI a key for the environment it ships to, with `ployz key add --ci --env ENV`. See
+[Deploy from CI](../cli/overview.md#deploy-from-ci). An agent you connect with
+[`ployz login --agent`](../cli/overview.md#log-an-agent-in) gets its own token, which counts as
+an agent and can't approve anything.
 
 ## Good to know
 
-- Nobody approves their own request, and an agent can't approve anything.
-- Protected guards what runs through Ployz. An admin with a shell on a server can still reach any
-  environment on it.
-- Leaving an organization ends your access and your tokens at once.
-
-**Next:** [protect your production environment](../environments/environments.md#protect-an-environment).
+- **Nobody approves their own request.** An agent can't approve anything.
+- **Merges still deploy.** A merge into an environment's deploy branch deploys. Use GitHub branch
+  protection to decide who can merge. See [Who can merge](../deploy/github.md#who-can-merge).
+- **A shell reaches everything.** These settings guard what runs through Ployz. An admin with a
+  shell on a server can still reach any environment on it.
+- **Leaving ends access at once.** Leaving an organization ends your access and your tokens.

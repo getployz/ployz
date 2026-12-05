@@ -62,11 +62,6 @@ in Ployz Cloud and print its id. Add `--wait` to wait for it to finish. A volume
 time, and none while a deploy runs in its environment. `ployz volume runs data` lists what ran on
 the volume and how it ended. `ployz volume release data` stops a mirror that's still running.
 
-In a [Protected environment](../environments/environments.md#protect-an-environment), a
-move, restore, release, mirror removal or resize from a member, or from a token or an agent without
-`environments:protect`, is refused with **An owner or admin does this.** Adding a mirror and
-syncing don't ask.
-
 If a run stops partway or a command is refused, see
 [Troubleshooting volumes](../troubleshooting/volumes.md).
 

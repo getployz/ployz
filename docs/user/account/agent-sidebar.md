@@ -1,11 +1,11 @@
 ---
 title: The Ployz agent
-description: Ask the agent in the dashboard about your app, have it deploy for you, and approve each deploy.
+description: Ask the agent in the dashboard about your app, have it deploy for you, and approve what it asks.
 ---
 
 The Ployz agent opens from the **Agent** button at the right end of the top bar, on every organization page. Ask it about your projects
-and deployments, or ask it to change something and deploy. Before every deploy, it stops and
-asks you.
+and deployments, or ask it to change something and deploy. By default, it asks you before every
+deploy.
 
 The agent works in the project and environment you're looking at, unless you name another, and
 keeps working in them after either is renamed. If the environment you're looking at is gone, or
@@ -15,8 +15,7 @@ can create or rename a project, add, change and rename services, [configs](../se
 and volumes, add and change domains, check a domain and list the DNS records it still needs,
 review what's staged, restore or undo a saved version, save without deploying, and deploy. It can
 also remove services, volumes, domains and configs, discard staged changes, remove an environment
-or a project with its volumes' data, protect or unprotect a project's own environment, and turn
-preview environments on or off. It can list an
+or a project with its volumes' data, and turn preview environments on or off. It can list an
 environment's deployments, follow one to its end and say which variables it left out, as
 `ployz deploy` does, redeploy a failed, cancelled or unknown one, start
 a queued one now, and cancel one, like the
@@ -55,7 +54,7 @@ replied. It can:
   mirror, or restore a volume from a server's copy (**volume mirror**, **volume move**,
   **volume release**, **volume mirror remove**, **volume restore**). To refresh a mirror, ask for a
   **volume mirror** to the same server again.
-- Rename the cluster, which asks you first (**cluster name**).
+- Rename the cluster (**cluster name**).
 - Read a connected GitHub repository, or tell you how to connect one (**github ls**,
   **github connect**).
 
@@ -98,22 +97,24 @@ CLI at once can leave it either running or stopped.
 
 ## Approve or deny a deploy
 
-Every deploy the agent starts waits for you, as a card like **Deploy shop/production** with
-**Review and approve**. A coding agent you connected gives you the same page as a link. The page
+While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
+starts waits for you, as a card like **Deploy shop/production** with **Review and approve**. A coding agent you connected gives you the same page as a link. The page
 shows what the deploy destroys and, when your servers need a signature, each service it
 changes, with **Show** for every detail. Click **Deploy** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
 approve it. If the environment changed since the agent asked, the page says **This deploy changed
 since it was asked for. Ask again.** and denies it. A deploy that can't ask anyone, like one whose
-servers don't answer, is refused with the reason instead. In a Protected environment, only an
-owner or admin approves a deploy from someone who can't protect it.
+servers don't answer, is refused with the reason instead.
 
-Anything else the agent would do that removes something waits for you too, as a card marked
-**Proposal** titled by what it does, like **Forget fra-1** or **Release pg-data**. That covers a
-save that removes a running service, deletes or detaches a volume or removes a domain, a redeploy,
-removing, forgetting or cleaning up a server, turning web traffic off on a server, a volume command
-that deletes data, restoring a volume, taking an environment or a project off your servers,
-unprotecting an environment, renaming the cluster, switching web traffic, and changing a member's
-role or removing a member. The card lists what it destroys, like **Removes server fra-1**.
+With **Allow**, the agent deploys without asking. A deploy your servers need signed still waits
+for you, because the agent holds no key to sign it.
+
+Anything [destructive](permissions.md#what-counts-as-destructive) the agent would do waits for you
+too, as a card marked **Proposal** titled by what it does, like **Forget fra-1**. That covers a
+save or deploy that removes a service or a volume, restoring a volume, and removing or forgetting
+a server. The card lists what it destroys, like
+**Removes server fra-1**. The environment's **Destructive deploys** setting, and for servers the
+organization's **Server removals**, can let these go ahead without you. See
+[Permissions](permissions.md#choose-what-asks-first).
 
 1. Read what it destroys.
 2. Click **Approve** and tap once. It runs as whoever asked, exactly as the card
@@ -125,15 +126,9 @@ nothing runs, and the card under **Recent** reads **Failed: What this would do c
 was approved, so it didn't run. Ask again.** Otherwise it reads **Done**, or **Started** for a
 server or volume operation, which you follow on that server or volume.
 
-A stop or restart the agent asks for becomes a card marked **Proposal**, like **Stop web in
-shop/production**. See [Approve several steps at once](#approve-several-steps-at-once).
-
-A member's deploy, stop or restart in a
-[Protected environment](../environments/environments.md#protect-an-environment), and anything the
-agent asks for there, also appears under
-**Waiting on you**, for owners and admins. The card says who asked, like **Asked by Linus**.
-Approving it runs it as the member who asked. Only an owner or admin who didn't ask can approve or
-deny it.
+A stop, start or restart runs without asking, and so does draining or upgrading a server.
+Some things the agent never does, such as changing these settings, managing members or keys, or
+connecting GitHub: it says a person does them, and where.
 
 ## Approve several steps at once
 
@@ -159,9 +154,6 @@ under **Recent** and shows each step as **Done**, **Failed** with why, or **Not 
 the agent how far the plan got. A proposal holds only restarts, stops and starts; a deploy or a
 settings change still asks on its own card.
 
-A proposal in a [Protected environment](../environments/environments.md#protect-an-environment)
-can only be presented by an owner or admin.
-
 ## Your passkey approves
 
 Approving any proposal takes one tap of your passkey, over every step the card shows, in order.
@@ -181,14 +173,13 @@ runs the step. Your servers don't, so these steps rely on Ployz Cloud itself bei
 - **Approving never deletes data on its own.** When a deploy or save would delete a volume's
   data, the agent stops and tells you which volumes. It goes ahead only if you ask it to, like
   "save, accepting the volume loss", and only in the same project and environment.
-- **Deploys and interruptions ask.** Every deploy the agent starts waits for you, even one that
-  only rolls out a new image, changes variables or scales a service. A stop or restart waits on a
-  **Proposal** card, and so does draining a server, turning its services off, or anything else
-  that removes something. Starting a service never asks, and neither does upgrading a server.
+- **Deploys ask; interruptions don't.** By default every deploy the agent starts waits for you,
+  even one that only rolls out a new image, changes variables or scales a service. Starting,
+  stopping and restarting a service, and draining, upgrading or turning off a server's services,
+  never ask. Only a person changes what asks, under the environment's
+  **Settings → Environment → Approvals**.
 - **You approve one plan.** If the environment changes before you approve a deploy, the page says
   so, and the agent asks again about the new one.
-- **Asking is always on.** No setting turns it off. See
-  [Destructive actions ask first](organizations.md#destructive-actions-ask-first).
 - **Pictures show as links.** When a reply includes an image, you see its full address as a link
   instead of the picture. Nothing loads until you click it, so a log line or repository file can't
   get the agent to send your data to another site inside an image address.
