@@ -261,6 +261,7 @@ impl Unlisted {
             .and(stopped(&self.named(Unheard::DockerDown)))
             .and(silent(&self.named(Unheard::DaemonSilent)))
             .and(full(&self.named(Unheard::DiskFull)))
+            .and(reported_full(&self.named(Unheard::ReportedFull)))
     }
 }
 
@@ -869,6 +870,15 @@ fn full(names: &[&str]) -> Shown {
         names => Shown::words("; the disk is full on ")
             .and(Shown::list(names.iter().map(|name| Shown::text(name))))
             .and_words(". Free space there, then deploy again"),
+    }
+}
+
+fn reported_full(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; no answer from ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(", whose disk was nearly full when it last reported. If that's why, free space there, then deploy again"),
     }
 }
 

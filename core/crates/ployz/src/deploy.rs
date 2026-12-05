@@ -576,10 +576,18 @@ impl DeploySnapshot {
             .chain(&self.volume_snapshot.machine_failures)
             .filter(|failure| failure.machine_id == *machine)
             .map(|failure| &failure.error);
-        ployz_core::Unheard::most_telling(
+        let reported_full = (self.machines.iter())
+            .find(|observed| observed.machine.id == *machine)
+            .and_then(|observed| observed.machine.runtime.docker_disk())
+            .is_some_and(|disk| disk.nearly_full);
+        let unheard = ployz_core::Unheard::most_telling(
             (storage.into_iter().chain(failures))
                 .map(|error| ployz_core::Unheard::of(error, link_down)),
-        )
+        );
+        match unheard {
+            None if reported_full => Some(ployz_core::Unheard::ReportedFull),
+            unheard => unheard.map(|unheard| unheard.or_reported_full(reported_full)),
+        }
     }
 
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
@@ -1446,6 +1454,9 @@ impl Unread {
             Self::Unheard(ployz_core::Unheard::DiskFull) => format!(
                 "{machine}'s disk is full, so Volume {name}'s copies are unknown. Free space there, then deploy again. Until then, deploy the other services by name"
             ),
+            Self::Unheard(ployz_core::Unheard::ReportedFull) => format!(
+                "{machine} did not answer, and its disk was nearly full when it last reported, so Volume {name}'s copies are unknown. If that's why, free space there, then deploy again. Until then, deploy the other services by name"
+            ),
             Self::Unheard(ployz_core::Unheard::DaemonSilent) => format!(
                 "{machine} is up, but its ployzd isn't answering, so Volume {name}'s copies are unknown. If ployzd stopped, start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_PLOYZD
@@ -1471,6 +1482,9 @@ fn holder_unknown(name: &str, machine: &MachineName, unheard: ployz_core::Unhear
         ),
         ployz_core::Unheard::DiskFull => format!(
             "{machine}'s disk is full, so {unknown}. Free space there, then deploy again. {until}"
+        ),
+        ployz_core::Unheard::ReportedFull => format!(
+            "{machine} did not answer, and its disk was nearly full when it last reported, so {unknown}. If that's why, free space there, then deploy again. {until}"
         ),
     }
 }

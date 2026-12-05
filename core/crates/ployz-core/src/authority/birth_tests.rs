@@ -625,20 +625,29 @@ fn a_server_that_doesnt_answer_keeps_a_mount_from_collapsing() {
 #[test]
 fn a_server_whose_disk_is_full_is_named_with_freeing_space_not_removal() {
     let base = files(Some(&previews()));
-    let (_, confirm) = reviewed_unheard(
-        &base,
-        approved(&base),
-        &[listed(&base, true, false)],
-        vec![("web-2".to_owned(), crate::Unheard::DiskFull)],
-        &Births::new(),
-    )
-    .unwrap();
-    assert_eq!(confirm.len(), 1, "{confirm:#?}");
-    assert!(
-        confirm[0].contains("the disk is full on web-2. Free space there, then deploy again"),
-        "{confirm:#?}"
-    );
-    assert!(!confirm[0].contains("server rm"), "{confirm:#?}");
+    for (why, said) in [
+        (
+            crate::Unheard::DiskFull,
+            "the disk is full on web-2. Free space there, then deploy again",
+        ),
+        (
+            crate::Unheard::ReportedFull,
+            "no answer from web-2, whose disk was nearly full when it last reported. If that's why, free space there",
+        ),
+    ] {
+        let (_, confirm) = reviewed_unheard(
+            &base,
+            approved(&base),
+            &[listed(&base, true, false)],
+            vec![("web-2".to_owned(), why)],
+            &Births::new(),
+        )
+        .unwrap();
+        assert_eq!(confirm.len(), 1, "{confirm:#?}");
+        assert!(confirm[0].contains(said), "{confirm:#?}");
+        assert!(!confirm[0].contains("server rm"), "{confirm:#?}");
+        assert!(!confirm[0].contains("forget"), "{confirm:#?}");
+    }
 }
 
 #[test]

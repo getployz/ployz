@@ -1390,6 +1390,10 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     let unlinked: BTreeSet<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
         .map(|link| link.machine)
         .collect();
+    let reported_full: BTreeSet<MachineId> = (machines.iter())
+        .filter(|seen| (seen.machine.runtime.docker_disk()).is_some_and(|disk| disk.nearly_full))
+        .map(|seen| seen.machine.id)
+        .collect();
     let listing = if decided.recv().unwrap_or(false) {
         let (live, down_with_full_disk) = runtime.block_on(async {
             tokio::join!(
@@ -1405,7 +1409,8 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
             unheard: (live.failures.iter())
                 .map(|failure| {
                     let link_down = unlinked.contains(&failure.machine_id);
-                    let why = ployz_core::Unheard::of(&failure.error, link_down);
+                    let why = ployz_core::Unheard::of(&failure.error, link_down)
+                        .or_reported_full(reported_full.contains(&failure.machine_id));
                     (failure.machine_id, why)
                 })
                 .chain(

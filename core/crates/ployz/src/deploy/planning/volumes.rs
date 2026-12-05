@@ -313,6 +313,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             .or_else(|| unread(Unread::Unheard(Unheard::DiskFull)))
             .or_else(|| unread(Unread::Unheard(Unheard::DockerDown)))
             .or_else(|| unread(Unread::Unheard(Unheard::DaemonSilent)))
+            .or_else(|| unread(Unread::Unheard(Unheard::ReportedFull)))
             .or_else(|| unread(Unread::Unheard(Unheard::NoAnswer)))
     }
 
