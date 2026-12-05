@@ -110,6 +110,7 @@ impl Permission {
             Self::ServersOperate => "operate servers",
             Self::ServersRemove => "remove servers",
             Self::ServersShell => "reach servers directly",
+            Self::TrashDelete => "delete things in Trash for good",
         }
     }
 }
