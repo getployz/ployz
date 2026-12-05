@@ -1034,11 +1034,18 @@ impl Run {
                         pinned,
                     });
                 }
-                let source = claimed.sources.iter().find(|source| source.service == *service)?;
+                let source = claimed
+                    .sources
+                    .iter()
+                    .find(|source| source.service == *service)?;
                 Some(SourceAuthority::Preview {
                     rule: rule_box,
                     pinned,
-                    branch: source.branch.as_ref().map(ToString::to_string).unwrap_or_default(),
+                    branch: source
+                        .branch
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
                     authority: claimed
                         .authorities
                         .get(service)

@@ -533,7 +533,10 @@ pub(super) async fn execute_source(
             && ruled.as_ref().is_some_and(|terms| {
                 built.claim.commit == terms.pinned
                     && built.claim.authority == terms.authority
-                    && terms.rule.open().is_ok_and(|rule| rule.rule == built.claim.rule)
+                    && terms
+                        .rule
+                        .open()
+                        .is_ok_and(|rule| rule.rule == built.claim.rule)
             })
             && matches!(built.claim.stage, BuildStage::Built { image: built, .. } if made(&image) == Some(built)) =>
         {

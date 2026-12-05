@@ -32,9 +32,9 @@ pub(crate) use sources::{
 
 use ployz_core::authority::{CommitApproval, CommitAuthority, SelectedCommit, Signed};
 use ployz_core::{RpcError, ServiceName};
-use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use crate::deployment::{Stored, clipped};

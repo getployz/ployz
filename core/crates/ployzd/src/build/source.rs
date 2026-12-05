@@ -179,7 +179,12 @@ async fn captured(
                 }
             }
             github
-                .owned_by(source.repository_id, source.owner_id, pinned, reader.as_ref())
+                .owned_by(
+                    source.repository_id,
+                    source.owner_id,
+                    pinned,
+                    reader.as_ref(),
+                )
                 .await
                 .map_err(|error| error_chain::inline(&error))?;
             let policy = rule
@@ -265,7 +270,8 @@ async fn captured(
             }))
         }
         (
-            SourceAuthority::Rule { rule: signed, .. } | SourceAuthority::Preview { rule: signed, .. },
+            SourceAuthority::Rule { rule: signed, .. }
+            | SourceAuthority::Preview { rule: signed, .. },
             Some((rule, policy, authority)),
         ) => {
             let derived = BuildPolicy::derive(
