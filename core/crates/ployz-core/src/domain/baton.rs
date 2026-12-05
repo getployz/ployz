@@ -179,6 +179,9 @@ pub struct Passed<I: Ids> {
     /// The successor's Volumes, at the points it starts from.
     pub volumes: Vec<Mount<I>>,
     pub skipped: Vec<Skipped<I>>,
+    /// The Volumes this Machine held before the pass.
+    #[serde(default)]
+    pub gave: Vec<I::Volume>,
 }
 
 impl<I: Ids> Passed<I> {
